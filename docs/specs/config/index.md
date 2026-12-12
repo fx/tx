@@ -2,179 +2,239 @@
 
 ## Overview
 
-`tx` provides a bundled config plugin that lets any plugin persist a small JSON value across invocations, scoped to the current user rather than the current working directory. The plugin MUST expose that capability through the generic registry rather than through core vocabulary, and its contract MUST let a plugin declare the shape it expects under its own key before reading or writing it, so a corrupt or foreign value is rejected rather than silently trusted. The persisted document lives at a fixed, documented location rather than an internal implementation detail, so a user MAY hand-edit or pre-seed it directly; no `tx` command is required to create or populate it.
+`tx` persists a small amount of state per user: the host's own settings, and the values plugins choose to keep between runs. On the desktop all of it lives in one JSON document at a fixed, documented location, so a user MAY read, hand-edit, or pre-seed it without running any `tx` command. On the web the same values live in the browser that created them.
 
-[Change 0018](../../changes/0018-add-config-store-and-marketplace-installs.md) specifies the config capability and its first consumer, the marketplace plugin's configured-marketplace list. The bundled provider is implemented under `plugins/config/` and composed only in `cli.ts`; the marketplace plugin consumes it at command time for explicit configured installs and add/remove write-back. The requirements below describe current behavior.
+This spec owns that document and the `storage` capability, `tx.storage`, through which a plugin reads and writes its own values and nothing else. [Plugin System: Capabilities](../plugin-system/index.md#capabilities) names the capability and gates it: a plugin MUST declare `storage` in its manifest, and the user MUST have approved it, before any call succeeds.
 
-[Change 0031](../../changes/0031-publish-the-dialogs-and-config-contracts.md) publishes this contract at `@fx/tx/config` and renames the capability's registry key to that same specifier, so a consumer imports the contract rather than restating it, under [Plugin System: Published Capability Contracts](../plugin-system/index.md#published-capability-contracts). That change is complete — publication, the key rename, and the move of the marketplace plugin, the capability tests, and [the plugin guide](../../manual/plugins.md) off their local copies of the shape — so every requirement below describes current behavior.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0054](../../changes/0054-add-plugin-storage.md) plans the work.
 
 ## Background
 
-Plugins already receive generic process and identity context through the [Plugin System](../plugin-system/), and a plugin MAY resolve its own platform-appropriate data paths and own its own mutable state, per [Architecture: State Ownership](../architecture/index.md#state-ownership). Nothing shared validates what a plugin persists there, so each plugin that wants durable state re-derives its own data directory, its own file format, and its own defense against a hand-edited or stale file.
+Plugins are isolated and have no file access, per [Plugin System: Isolation](../plugin-system/index.md#isolation). Persisting a value is therefore something only the host can do on a plugin's behalf, and the host decides what each plugin can see. A plugin sees its own values. It cannot see another plugin's, and it cannot see the host's.
 
-The [Plugin System: Generic Registry](../plugin-system/index.md#generic-registry) explicitly leaves persistence, schemas, and runtime type validation out of its own contract; it is a keyed bag for in-memory capabilities, not a store. The config plugin is, like the dialogs plugin, a concrete capability built on top of that registry rather than a change to it: the registry stays a generic, persistence-free bag, and the config plugin is one more opaque value living inside it.
+The host has settings of its own to keep as well — in `tx` 3.0.0, the list of marketplaces a user wants installed. Keeping them in the same document as plugin values gives a user one file to read, edit, back up, or seed on a new machine.
 
-The first concrete need is the marketplace plugin's list of marketplaces a user wants installed, specified in [Plugin System: Configured Marketplaces](../plugin-system/index.md#configured-marketplaces). A later plugin collecting input through the [Dialogs](../dialogs/) text input MAY persist what it collects through this same capability; this spec keeps the key and value shape generic enough for that without designing that plugin.
+Related specs: [Architecture: State Ownership](../architecture/index.md#state-ownership) owns who may hold state and where. [Plugin System](../plugin-system/) owns capabilities, approval, and the configured-marketplace list.
 
 ## Requirements
 
-### Config Capability
-
-- The bundled config plugin MUST register one config capability under the opaque registry key `@fx/tx/config`, which is also the specifier its contract is published at under [Plugin System: Published Capability Contracts](../plugin-system/index.md#published-capability-contracts), and MUST NOT claim a command namespace.
-- A consumer MUST read the capability while its command runs, after plugin initialization has completed, rather than snapshotting it during initialization.
-- The config contract MUST be published from the package as a types-only import under [Plugin System: Published Capability Contracts](../plugin-system/index.md#published-capability-contracts), so a consumer types the capability by importing the contract rather than by restating it; the capability MUST NOT add config types or runtime values to `@fx/tx/plugin`.
-- The capability MUST persist independently of the current working directory, scoped to the current user, so the same key returns the same value regardless of where `tx` is invoked from.
-
-Conceptual internal shape:
-
-```ts
-type ConfigValidator<T> = (value: unknown) => value is T
-
-type Config = {
-  define<T>(key: string, isValid: ConfigValidator<T>): void
-  read<T>(key: string): Promise<T | undefined>
-  write<T>(key: string, value: T): Promise<void>
-}
-```
-
-The exact structural representation MAY vary, but it MUST preserve the owned contracts above.
-
-#### Scenario: Capability used by a command
-
-- **GIVEN** the config provider and an internal consumer initialized successfully
-- **WHEN** the consumer reads `@fx/tx/config` while its command runs
-- **THEN** it can define, read, and write its own key without importing the provider's implementation
-
-#### Scenario: Provider claims no namespace
-
-- **GIVEN** the config plugin registers its capability and no commands
-- **WHEN** root help is rendered
-- **THEN** no config namespace appears
-
-### Key Definition
-
-- A consumer MUST call `define` for a key, supplying a type guard, before calling `read` or `write` for that key in the same process.
-- `read` or `write` called for a key that has not been defined in that process MUST reject without touching the persisted document.
-- `define` MUST reject a second call for a key already defined in that process, so a key's expected shape has exactly one definition per run.
-- A key MUST be an opaque string compared by exact equality; the host MUST NOT reserve, normalize, parse, trim, or namespace it. A consumer SHOULD use a key that identifies itself, such as its own plugin identity name, to avoid an accidental collision with an unrelated plugin, but the host MUST NOT enforce that.
-
-#### Scenario: Define before use
-
-- **GIVEN** a consumer has not yet called `define` for a key
-- **WHEN** it calls `read` or `write` for that key
-- **THEN** the call rejects and the persisted document is unchanged
-
-#### Scenario: Duplicate definition rejected
-
-- **GIVEN** a consumer has already called `define` for a key in the current process
-- **WHEN** `define` is called again for that same key
-- **THEN** the second call rejects and the key's original guard remains in effect
-
-### Reading and Writing
-
-- `read` MUST return the persisted value for a defined key when one exists and the key's guard accepts it.
-- `read` MUST resolve with `undefined`, not reject, when no value is persisted under a defined key.
-- `read` MUST reject when a value is persisted under a defined key but that key's guard rejects it, and MUST NOT affect reading any other key.
-- `write` MUST reject a value that the key's own guard rejects, before persisting anything.
-- `write` MUST persist a value accepted by the key's guard so that a subsequent `read` for that key, in the same process or a later one, resolves with a value equivalent to what was written.
-- A single provider instance MUST serialize its write transactions in invocation order, preserving unrelated properties, and a rejected write MUST NOT prevent later writes from proceeding.
-- A value written and later read back MUST be encoded and decoded as JSON; a consumer's guard is responsible for accepting only values that survive that round trip unchanged.
-
-#### Scenario: Read before any write
-
-- **GIVEN** a defined key with nothing ever written under it
-- **WHEN** a consumer calls `read`
-- **THEN** it resolves with `undefined`
-
-#### Scenario: Write then read
-
-- **GIVEN** a defined key and a value its guard accepts
-- **WHEN** a consumer writes that value and a later process reads the same key with an equivalent guard
-- **THEN** the read resolves with a value equivalent to what was written
-
-#### Scenario: Guard rejects a foreign value
-
-- **GIVEN** a key's persisted value no longer matches the shape its guard expects
-- **WHEN** a consumer reads that key
-- **THEN** the read rejects and reading an unrelated, validly-shaped key still succeeds
-
-#### Scenario: Invalid write rejected
-
-- **GIVEN** a value that a key's guard rejects
-- **WHEN** a consumer calls `write` with it
-- **THEN** the call rejects and the previously persisted value for that key, if any, is unchanged
-
 ### Storage and Persistence
 
-- The capability MUST persist every key's value in one document per user, independent of any single plugin's own data directory.
-- The document MUST be named `config.json` inside a `tx` subdirectory of the current platform's per-user data directory: `$XDG_DATA_HOME/tx` when set to an absolute path, otherwise `~/.local/share/tx`, on Linux and other non-Windows, non-macOS platforms; `~/Library/Application Support/tx` on macOS; and `%LOCALAPPDATA%\tx`, falling back to `%APPDATA%\tx`, falling back to `~/AppData/Local/tx` when neither is set, on Windows — the same convention `tx`'s bundled marketplace plugin already resolves its own data directory from. This location MUST be fixed and documented, not an internal implementation detail, so a user or an external script can locate and hand-edit the file without running any `tx` command.
-- The document's top level MUST be a JSON object whose properties are the defined keys, so a user hand-editing one plugin's key does not have to touch or understand another's.
+- On the desktop, everything this spec persists MUST live in one document per user, independent of the current working directory, so the same value is read wherever `tx` is run from.
+- The document MUST be named `config.json` inside a `tx` subdirectory of the platform's per-user data directory: `$XDG_DATA_HOME/tx` when that variable is set to an absolute path, otherwise `~/.local/share/tx`, on Linux and other non-Windows, non-macOS platforms; `~/Library/Application Support/tx` on macOS; and `%LOCALAPPDATA%\tx`, falling back to `%APPDATA%\tx`, falling back to `~/AppData/Local/tx` when neither is set, on Windows. macOS and Windows are not supported targets of `tx` 3.0.0, per [Architecture: Platforms and Distribution](../architecture/index.md#platforms-and-distribution); their locations are reserved for when they are. This is the same directory installed marketplaces live under.
+- This location MUST be fixed and documented, not an implementation detail, so a user or an external script can locate and hand-edit the file without running any `tx` command.
+- The document's top level MUST be a JSON object. Its properties are the host properties [Host Properties](#host-properties) defines and the `plugins` property [Plugin Storage](#plugin-storage) defines.
+- A top-level property that neither section defines MUST be preserved exactly as it is by every write, and MUST NOT be exposed to any plugin.
 - A write MUST be atomic: an interruption during a write MUST leave the previously persisted document intact rather than a partially written one.
-- The document MUST tolerate being absent; a first write MUST create it and every intermediate directory it needs.
-- A read or write MUST reject when the persisted document exists but either cannot be parsed as JSON or parses to a JSON value whose top level is not an object, rather than silently treating it as empty, coercing it, or discarding its content.
-- Two `tx` invocations writing at the same time MAY race; the capability MUST NOT corrupt the document when they do, but it MUST NOT provide mutual exclusion across processes. Whichever write finishes last is the value a later read observes.
+- The document MUST tolerate being absent. A first write MUST create it and every intermediate directory it needs; reading MUST NOT create anything.
+- A read or write MUST reject when the document exists but either cannot be parsed as JSON or parses to a value whose top level is not an object, rather than silently treating it as empty, coercing it, or discarding its content. The document MUST be left exactly as it was.
+- Writes made within one running `tx` — by one plugin, by several, or by the host — MUST be applied in the order they were made, each preserving every property it does not own. A write that fails MUST NOT prevent later writes from proceeding.
+- Two `tx` processes writing at the same time MAY race. The document MUST NOT be corrupted when they do, but `tx` MUST NOT provide mutual exclusion across processes. Whichever write finishes last is what a later read observes.
+- A value written and later read back MUST be encoded and decoded as JSON.
 
 #### Scenario: First write creates the document
 
-- **GIVEN** no config document exists yet for the current user
-- **WHEN** a consumer writes a value for a defined key
-- **THEN** the document is created and a later read of that key resolves with that value
+- **GIVEN** no document exists yet for the current user
+- **WHEN** a plugin approved for `storage` writes a value
+- **THEN** the document and the directories it needs are created, and a later read of that key resolves with that value
 
 #### Scenario: Corrupt document reported rather than discarded
 
-- **GIVEN** the persisted document exists but is not valid JSON
-- **WHEN** a consumer calls `read` or `write`
-- **THEN** the call rejects and the document is left exactly as it was
+- **GIVEN** the document exists but is not valid JSON
+- **WHEN** a plugin reads or writes a value, or a host command reads a host property
+- **THEN** the operation fails and the document is left exactly as it was
 
 #### Scenario: Non-object document root rejected
 
-- **GIVEN** the persisted document exists, parses as valid JSON, and its top level is an array, string, number, boolean, or `null`
-- **WHEN** a consumer calls `read` or `write`
-- **THEN** the call rejects and the document is left exactly as it was
+- **GIVEN** the document exists, parses as valid JSON, and its top level is an array, string, number, boolean, or `null`
+- **WHEN** it is read or written
+- **THEN** the operation fails and the document is left exactly as it was
+
+#### Scenario: Writes in one run do not lose each other
+
+- **GIVEN** two plugins that each write a value during the same application session, and a host property already in the document
+- **WHEN** both writes complete
+- **THEN** the document holds both values and the host property is unchanged
+
+### Host Properties
+
+- The host MUST reserve top-level properties of the document for its own use. In `tx` 3.0.0 there is exactly one: `marketplace`, the configured-marketplace list, whose shape and use [Plugin System: Configured Marketplaces](../plugin-system/index.md#configured-marketplaces) owns.
+- `marketplace` MUST be a top-level property of the document, beside `plugins` and never under it, so a user can find and seed it without knowing how plugin values are laid out.
+- A plugin MUST NOT be able to read, write, list, or remove a host property by any means. No key a plugin can pass to `tx.storage` names one.
+- A later release MAY reserve further top-level properties. Reserving one is not a breaking change, because no plugin can reach the top level.
+
+#### Scenario: The configured list is a top-level property
+
+- **GIVEN** a document whose top-level `marketplace` property lists two marketplaces
+- **WHEN** the user runs `tx marketplace install`
+- **THEN** both entries are read as the configured list
+
+#### Scenario: A plugin cannot reach a host property
+
+- **GIVEN** a plugin approved for `storage`
+- **WHEN** it reads, writes, and removes the key `marketplace`, and every other key it can construct
+- **THEN** it reads and changes only values of its own, and the document's `marketplace` property is unchanged
+
+### Plugin Storage
+
+```ts
+type Storage = {
+  /** The value stored under this key, or undefined when there is none. */
+  read(key: string): Promise<unknown>;
+  /** Store a value under this key, replacing any value already there. */
+  write(key: string, value: unknown): Promise<void>;
+  /** Remove this key and its value. */
+  remove(key: string): Promise<void>;
+};
+```
+
+- `tx.storage` MUST be gated as [Plugin System: Capabilities](../plugin-system/index.md#capabilities) requires of every capability: a call by a plugin that has not declared `storage`, or whose declaration the user has not approved, MUST be refused and MUST NOT read or change anything.
+- Each plugin MUST have its own storage, identified by the local name of its marketplace and its own name. Every key a plugin passes MUST refer to that plugin's storage and no other.
+- A plugin MUST NOT be able to name, read, list, write, or remove another plugin's values, whether that plugin belongs to another marketplace or to its own.
+- A plugin's values MUST be the same whether it runs as a screen or as a headless command, and MUST persist between runs.
+- In the document, plugin values MUST live under a top-level `plugins` property: a JSON object keyed by `<marketplace>/<plugin>`, each of whose values is a JSON object keyed by the plugin's own keys.
+- Hand-editing remains supported: a value a user writes into the document under a plugin's entry MUST be what that plugin next reads, and an entry a user seeds before a marketplace is installed MUST be read by its plugin once it is.
+- A `plugins` property, or a plugin's entry under it, that exists and is not a JSON object MUST make that plugin's reads and writes reject, and MUST be left exactly as it is.
+- The amount one plugin may store MUST be bounded. A write that would exceed the bound MUST be rejected without changing the document.
+- Removing a marketplace MUST delete the stored values of all of its plugins. Without this, a different marketplace later installed under the same name would read what the earlier one stored.
+- If deleting those values fails, `marketplace remove` MUST still report the removal it performed as successful, and MUST separately report that stored values remain and where.
+- Values belonging to a plugin that its marketplace has stopped declaring MUST be kept until the marketplace is removed, so a plugin that is renamed back, or restored by moving to another version, finds them.
+- Withdrawing or lacking approval MUST NOT delete anything. A plugin that is withheld keeps its values and reads them again once approved.
+
+#### Scenario: Two plugins, one key
+
+- **GIVEN** two plugins approved for `storage`, each writing a different value under the key `settings`
+- **WHEN** each reads `settings`
+- **THEN** each reads the value it wrote
+
+#### Scenario: Stored values go with the marketplace
+
+- **GIVEN** a marketplace `tools` whose plugin `notes` has stored values
+- **WHEN** the user removes `tools`, adds a different marketplace under the name `tools` that also declares a plugin `notes`, and that plugin reads its keys
+- **THEN** every read resolves with `undefined`
+
+#### Scenario: An unapproved plugin stores nothing
+
+- **GIVEN** a plugin that calls `tx.storage.write` without declaring `storage`
+- **WHEN** the call is made
+- **THEN** it is refused with an error naming the capability, and the document is unchanged or still absent
+
+### Reading and Writing
+
+- `read` MUST resolve with the stored value when one exists under that key, and MUST resolve with `undefined`, not reject, when none does.
+- `write` MUST store the value so that a later `read` of that key, in the same run or a later one, resolves with a value equivalent to what was written.
+- A value MUST be plain data that JSON represents exactly: `null`, booleans, finite numbers, strings, and arrays and plain objects of these. Anything else — `undefined`, a function, a symbol, a non-finite number, a structure that refers to itself — MUST make `write` reject without touching the document, rather than being stored as something else.
+- `remove` MUST delete the key and its value, and MUST resolve whether or not the key existed. A `read` after it resolves with `undefined`.
+- A key MUST be an opaque string compared by exact equality. The host MUST NOT normalize, parse, trim, or otherwise interpret it.
+- The host MUST NOT validate what a plugin stores beyond the rules above, and MUST NOT validate what a plugin reads. A plugin is responsible for checking that a value it reads has the shape it expects, since the document can be hand-edited and an older version of the plugin may have written it.
+- A failure to read or write the document MUST reject the call that needed it, with a message a plugin can show, and MUST NOT be a plugin failure by itself.
+
+#### Scenario: Read before any write
+
+- **GIVEN** a key under which nothing was ever written
+- **WHEN** a plugin reads it
+- **THEN** the read resolves with `undefined`
+
+#### Scenario: Write then read in a later run
+
+- **GIVEN** a plugin that writes an object under a key and exits
+- **WHEN** the plugin runs again and reads that key
+- **THEN** the read resolves with an equivalent object
+
+#### Scenario: A value JSON cannot represent is rejected
+
+- **GIVEN** a key holding a stored value
+- **WHEN** a plugin writes a function, or an object that contains itself, under that key
+- **THEN** the write rejects and the previously stored value is unchanged
+
+#### Scenario: Remove
+
+- **GIVEN** a key holding a stored value
+- **WHEN** a plugin removes it and then reads it
+- **THEN** the read resolves with `undefined`, and removing it a second time also resolves
+
+### Web Storage
+
+- On the web, `tx.storage` MUST behave as [Plugin Storage](#plugin-storage) and [Reading and Writing](#reading-and-writing) require, with the same API and the same isolation between plugins.
+- Values MUST be kept in browser storage scoped to the deployment's origin, per [Architecture: State Ownership](../architecture/index.md#state-ownership). There is no file, and nothing stored MUST leave the browser.
+- Storage on the web is per browser. It MUST NOT be assumed to be shared with the desktop document or with another browser.
+- [Storage and Persistence](#storage-and-persistence) governs the desktop document only. Its guarantee that a stored value survives an interrupted write MUST hold on the web as well.
+
+#### Scenario: The same plugin on the web
+
+- **GIVEN** a plugin approved for `storage` in a web deployment
+- **WHEN** it writes a value, the page is reloaded, and it reads the key
+- **THEN** it reads the value it wrote, and nothing was sent to any server to store it
 
 ## Design
 
 ### Ownership
 
-The config plugin is an ordinary bundled provider outside `src/`. Core stores its value under an opaque key and has no config vocabulary. Internal consumers depend on a small structural `Config` shape, not on the provider's module graph, exactly as they depend on the `Dialogs` shape rather than the dialogs plugin's implementation.
+The host owns the document and is the only thing that opens it. Host commands read and write host properties directly. A plugin's calls arrive from its isolate as a key and a plain value, and the host maps them onto that plugin's entry; a plugin never holds a path, a handle, or the document.
 
-The provider resolves its own platform-appropriate data directory the same way the marketplace plugin resolves its own, per [Architecture: State Ownership](../architecture/index.md#state-ownership) — independently, since a bundled plugin's complete module graph must stay self-contained and neither bundled plugin imports the other.
+### Document Shape
 
-### Registry Use
+```json
+{
+  "marketplace": [
+    { "source": "https://github.com/example/tools.git", "name": "tools" }
+  ],
+  "plugins": {
+    "tools/notes": {
+      "settings": { "pageSize": 40 },
+      "lastOpened": "inbox"
+    }
+  }
+}
+```
 
-The provider registers during initialization. Consumers read the committed value inside command actions, when all successful root and child plugins have initialized. Repository composition supplies one config provider; behavior with additional values under the same registry key belongs to neither this spec nor the initial consumer contract, exactly as for dialogs.
+One document means there is one place to look, and it can be read and edited by hand. Nesting plugin values under `plugins`, by marketplace and plugin, means a user editing one plugin's values does not have to understand another's, and the host can find and delete a marketplace's values without knowing what they mean.
 
-### Key Ownership Within One Process
+### Why Plugins Are Keyed by Marketplace and Plugin
 
-`define`'s single-definition-per-key rule is enforced only for the lifetime of one `tx` invocation, not across the persisted document's history. A plugin's command action typically defines the one key it owns and then reads or writes it; two of that plugin's own commands never run in the same process, so they never contend for the same definition. The rule exists to catch two different plugins accidentally choosing the same key, not to model ownership of the persisted document itself.
+A plugin's name alone is not an identity: [Plugin System: Plugin Names](../plugin-system/index.md#plugin-names) lets two marketplaces declare the same name and decides between them. The pair is what the user installed and approved, so it is what stored values belong to. It is also why removal has to delete them — the pair is a name, and a name can be reused by something else.
+
+### Why a Plugin Validates What It Reads
+
+The host cannot check that a stored value has the shape a plugin expects. A checking function cannot be handed across the boundary between a plugin's isolate and the host, and running plugin code inside the host to validate a value would undo the isolation. A plugin therefore validates what it reads, in its own code, where it already knows the shape it wants. The host checks only what it can check without the plugin: that a value is plain data, and that it fits.
+
+### The Size Bound
+
+The bound on what one plugin may store is a design value that [Change 0054](../../changes/0054-add-plugin-storage.md) sets. It exists so that one plugin cannot make the document, which every `tx` command that touches state reads whole, slow or unwieldy for the rest.
 
 ## Constraints
 
-- One JSON document holds every key; per-plugin files, directories, or namespacing beyond the opaque key are out of scope.
-- A schema description language, a validation library dependency, and anything beyond a plain type-guard function are out of scope; a consumer's guard is ordinary code.
-- Migration or versioning of a persisted shape is out of scope; a consumer that changes its own shape is responsible for tolerating or rejecting what an older version wrote.
-- Cross-process locking, transactions spanning more than one `write` call, partial or nested key paths within a value, encryption, and access control are out of scope.
-- A `tx config` inspection or editing command is out of scope. End-user access to the persisted document is by hand-editing the fixed-location file directly, per [Storage and Persistence](#storage-and-persistence); the capability's programmatic surface is consumed by other plugins, not exposed as end-user vocabulary, in this spec.
-- Listing every defined or persisted key, subscribing to changes, and deleting a single key without writing a replacement value are out of scope.
+- Storage is not a secret store. Values are plain JSON in a file readable by anything running as the user, and in browser storage on the web. A plugin MUST NOT keep credentials in it; see [Plugin System: Constraints](../plugin-system/index.md#constraints).
+- The document holds what the user configured and what plugins chose to store, locally only. The host adds nothing that identifies the user, and transmits none of it, per [Architecture: State Ownership](../architecture/index.md#state-ownership).
+- Encryption, schemas, a validation language, and migration or versioning of a stored shape are out of scope. A plugin that changes its own shape is responsible for tolerating or rejecting what an older version wrote.
+- Cross-process locking and transactions spanning more than one call are out of scope.
+- Listing a plugin's keys and subscribing to changes are out of scope.
+- A `tx config` inspection or editing command is out of scope. A user reaches the document by editing the file.
+- Sharing values between plugins is out of scope: there is no key two plugins can both read.
+- Two web deployments served from one origin share that origin's browser storage. Whether they are kept apart is an open question.
 
 ## Open Questions
 
-- A `tx config` command that lists or edits persisted keys MAY be specified when a concrete need for direct end-user access arises.
-- Deleting a key outright, rather than writing a new value over it, MAY be specified when a concrete consumer needs it.
-- A future plugin that collects input through [Dialogs](../dialogs/) text input and persists it through this capability is anticipated but not designed here.
+- Should there be a `tx config` command that lists or edits what is persisted, for users who would rather not edit the file?
+- Should a plugin be able to list its own keys?
+- Should there be a capability for secrets, backed by the operating system's own store, so plugins have somewhere safe to keep a credential? [Plugin System: Open Questions](../plugin-system/index.md#open-questions) tracks it with the other capabilities.
+- Should stored values sync between the desktop and the web, or between browsers? Today they are separate by construction.
+- Should browser storage be scoped to a deployment's path rather than its origin, so two deployments under one origin cannot read each other's plugin values?
+- What is the size bound, and is it per plugin, per marketplace, or both?
 
 ## References
 
-- [Plugin System](../plugin-system/)
-- [Plugin System: Configured Marketplaces](../plugin-system/index.md#configured-marketplaces)
 - [Architecture](../architecture/)
-- [Dialogs](../dialogs/)
-- [Change 0018: Add Config Store and Marketplace Installs](../../changes/0018-add-config-store-and-marketplace-installs.md)
+- [Architecture: State Ownership](../architecture/index.md#state-ownership)
+- [Plugin System](../plugin-system/)
+- [Plugin System: Capabilities](../plugin-system/index.md#capabilities)
+- [Plugin System: Configured Marketplaces](../plugin-system/index.md#configured-marketplaces)
+- [Updates](../updates/)
+- [Change 0054: Add Plugin Storage](../../changes/0054-add-plugin-storage.md)
+- [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/)
 
 ## Changelog
 
 | Date | Change | Document |
 |------|--------|----------|
-| 2026-08-31 | Initial desired config capability, key definition, and persistence behavior | [0018-add-config-store-and-marketplace-installs](../../changes/0018-add-config-store-and-marketplace-installs.md) |
-| 2026-09-06 | Required the config contract to be published at `@fx/tx/config` as a types-only import, replacing the local structural copy every consumer maintained | [0031-publish-the-dialogs-and-config-contracts](../../changes/0031-publish-the-dialogs-and-config-contracts.md) |
-| 2026-10-28 | Specify serialization and failure recovery for writes through one provider instance | [0043-fix-config-writes-and-text-leaves](../../changes/0043-fix-config-writes-and-text-leaves.md) |
+| 2026-12-12 | Initial spec for `tx` 3 | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |

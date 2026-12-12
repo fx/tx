@@ -2,310 +2,294 @@
 
 ## Overview
 
-`tx` is a small, extensible command-line toolbox. The host MUST be written in TypeScript, MUST run on Bun, and SHOULD be distributable as a single executable. Core implementation under `src/` is feature-neutral; user-facing functionality MAY live in public or private plugins.
+`tx` is an extensible toolbox that looks and feels like a terminal application and is not one. It is an application that draws a grid of monospace cells itself, driven primarily from the keyboard, and it runs as a desktop window and as a web page from one codebase. Every feature a user sees is supplied by a plugin written in TypeScript that the host runs in isolation, and plugins build on each other through the host; the host owns rendering, input, plugin isolation, marketplaces, updates, and the command line.
 
-The generic core and fully plugin-owned marketplace boundary approved in [Change 0003](../../changes/0003-externalize-marketplace-plugin.md) are implemented.
+On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin MAY offer a headless command that reads arguments and standard input, writes standard output, and sets an exit code.
+
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work.
+
+## Background
+
+The design rests on four decisions, each exercised by a prototype built outside this repository:
+
+- A Rust host renders with a GPU-accelerated UI framework that targets Linux, macOS, Windows and the web from one codebase.
+- Plugins are TypeScript, have their types stripped by the host, and run in an embedded JavaScript engine on the desktop and in a dedicated worker on the web.
+- A plugin never touches the renderer. It returns a plain description of its screen — a tree of text, rows, columns, boxes and images measured in character cells — and the host draws it.
+- A plugin starts with no access to files, the network, processes or the clipboard, and receives only what the host hands it.
+
+The prototype was run on Linux (Wayland) and in Chromium with WebGPU. It rendered the same plugin on both, delivered keys, reloaded an edited plugin without restarting, showed a plugin's exception without taking the host down, stopped a plugin that never returned, copied text to the clipboard, and drew vector and raster images. It did not cover touch input, any browser other than Chromium, Android, iOS, macOS or Windows.
+
+Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and capabilities. [UI](../ui/) owns the screen description and input. [Dialogs](../dialogs/), [Grid](../grid/) and [Theming](../theming/) own the interactive and tabular nodes and their appearance. [Config](../config/) owns persisted values. [Updates](../updates/) owns `tx update`.
 
 ## Requirements
 
-### Core CLI
+### Product Shape
 
-- The host MUST define exactly two root options — help, spelled `--help` and `-h`, and version, spelled `--version` and `-V` — and MUST recognize them only as the first argument. Both forms of each MUST behave identically.
-- When a root option is the first argument, core MUST produce that option's output, ignore every remaining argument, and exit successfully. `tx --version extra` and `tx -h notes` behave exactly as `tx --version` and `tx -h`.
-- Any first argument that is not a root option MUST select a plugin namespace. Every argument after that namespace, including options and help requests, MUST be interpreted by the owning plugin.
-- Core MUST NOT interpret, reserve, consume, or reorder any argument that follows the plugin namespace.
-- Core MUST NOT reserve a top-level word for help; a plugin MAY reserve one inside its own namespace.
-- Running `tx` without arguments MUST show root help on standard error and exit non-zero.
-- Root help MUST list every claimed plugin namespace with the description its owner supplied.
-- A root help request MUST print root help on standard output and exit successfully.
-- An unrecognized first argument MUST report a useful error on standard error and exit non-zero.
-- Any failure — unrecognized namespace, usage rejected by a plugin, or a command that throws — MUST exit non-zero. Core MUST NOT distinguish usage failures from runtime failures by exit code.
-- Help and version requests MUST exit successfully.
-- Either version form MUST print the version and exit successfully before plugin initialization, and only when no plugin namespace precedes it.
-- A plugin initialization failure MUST be reported on standard error and MUST NOT change the process exit code; the exit code MUST be the result of the dispatched command alone.
-- Nesting below a plugin namespace MUST support arbitrary depth and MUST be defined by the owning plugin.
-- Every byte a command writes MUST go through the injected process context streams.
-- Dispatch MUST NOT terminate the process. Requests to exit — including help, version, and usage errors — MUST resolve to an exit code returned to the composition root.
-- Core implementation under `src/` MUST own only generic plugin hosting, generic context and dependency injection, root program construction, namespace claiming, output routing, and exit-code mapping.
-- No module under `src/` MUST import, name, or select a default plugin.
+- `tx` MUST be an application that renders its own interface as a grid of monospace cells. It MUST NOT require a terminal emulator to display that interface.
+- Every screen other than the host's own diagnostics MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define. The host MUST NOT contain feature-specific screens that a plugin could not have been written to provide.
+- The interface MUST be fully operable from the keyboard on the desktop and on the web.
+- The same plugin source MUST run unmodified on every supported platform. Where a platform cannot provide something a plugin asks for, the difference MUST surface as a refused capability under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), never as a second plugin API.
+- A failure in one plugin MUST NOT terminate the application, corrupt another plugin's screen, or prevent another plugin from running.
 
-#### Scenario: Root help
+#### Scenario: One plugin, two platforms
 
-- **GIVEN** `tx` is installed
+- **GIVEN** a plugin installed on a Linux desktop and published with a web deployment
+- **WHEN** it is opened in the desktop window and in a browser
+- **THEN** both show the same screen and answer the same keys, with no platform-specific code in the plugin
+
+#### Scenario: A failing plugin stays contained
+
+- **GIVEN** two installed plugins, one of which throws while describing its screen
+- **WHEN** the user opens the failing plugin and then the other
+- **THEN** the first shows a diagnostic in place of its screen, the second works normally, and the application keeps running
+
+### Command Line
+
+This section applies to the desktop executable. The web target has no command line; see [Web Target](#web-target).
+
+- `tx` with no arguments MUST open the application on its home screen.
+- The host MUST recognise exactly two root options, `--help` (`-h`) and `--version` (`-V`), and only as the first argument.
+- `--version` MUST print the version and exit successfully without reading any marketplace or running any plugin.
+- `--help` MUST print root usage to standard output and exit successfully. Root usage MUST list the host commands and the name of every installed plugin, with the description its manifest declares when it declares one.
+- The host MUST reserve the names `marketplace` and `update` for its own commands, owned by [Plugin System](../plugin-system/) and [Updates](../updates/). Host commands MUST run without opening a window and MUST NOT require a display.
+- Any other first argument MUST name an installed plugin. Every argument after the name belongs to that plugin, including arguments that look like options; the host MUST NOT interpret them.
+- When the named plugin offers a command, `tx <plugin> [arguments]` MUST run that command headless under [Plugin System: Plugin Commands](../plugin-system/index.md#plugin-commands). When it offers only a screen, the same invocation MUST open the application on that screen and hand it the arguments. A plugin that offers neither MUST be reported as an error.
+- A first argument that is neither a root option, a host command, nor an installed plugin MUST be reported as an unknown command on standard error, naming it and `tx --help`, and MUST exit non-zero.
+- Resolving a name MUST read only what is installed. It MUST NOT contact a remote, and it MUST NOT run any plugin other than the one named and, when that plugin calls them, the plugins it declares it uses under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities).
+- A headless invocation MUST write results to standard output and diagnostics to standard error, and MUST NOT open a window unless the command asks to open its screen.
+- Exit codes: a host command or headless plugin command that succeeds MUST exit 0. A host failure MUST exit 1. A plugin command's own exit status MUST become the process exit status. An application session the user ends normally MUST exit 0. Failing to open a window MUST exit 1 with a diagnostic on standard error.
+
+#### Scenario: Bare invocation opens the application
+
+- **GIVEN** a desktop session with a display
 - **WHEN** the user runs `tx`
-- **THEN** the CLI lists the available plugin namespaces with their descriptions on standard error and exits non-zero
+- **THEN** a window opens on the home screen, and the process exits 0 when the user quits
 
-#### Scenario: Nested command
+#### Scenario: Arguments belong to the plugin
 
-- **GIVEN** the plugin `notes` defines `daily open` inside its namespace
-- **WHEN** the user runs `tx notes daily open today`
-- **THEN** the plugin's `daily open` command runs and receives `today`
+- **GIVEN** an installed plugin `notes` that offers a command
+- **WHEN** the user runs `tx notes --help list -V`
+- **THEN** the command receives `--help`, `list` and `-V` unchanged, and the host prints neither its own help nor its version
 
-#### Scenario: Options belong to the plugin
+#### Scenario: A screen-only plugin opens the application
 
-- **GIVEN** the plugin `notes` accepts arbitrary options
-- **WHEN** the user runs `tx notes --version`
-- **THEN** the plugin receives `--version` as its own argument and the CLI does not print the tx version
+- **GIVEN** an installed plugin `board` that offers a screen and no command
+- **WHEN** the user runs `tx board sprint-12`
+- **THEN** the application opens directly on that plugin's screen, which receives `sprint-12`
 
-#### Scenario: Help belongs to the plugin
+#### Scenario: Host commands need no display
 
-- **GIVEN** the plugin `notes` defines a `daily` command with its own options
-- **WHEN** the user runs `tx notes daily --help`
-- **THEN** the plugin prints its own usage, including its options, on standard output and the CLI exits successfully
+- **GIVEN** a session with no display server
+- **WHEN** the user runs `tx marketplace list` or `tx --version`
+- **THEN** the command completes normally and no window is attempted
 
-#### Scenario: Host survives a plugin help request
+#### Scenario: Only the named plugin runs
 
-- **GIVEN** a plugin command prints help or rejects its arguments
-- **WHEN** dispatch handles that outcome
-- **THEN** the process is not terminated from inside the command, the text appears on the injected streams, and dispatch returns the corresponding exit code
+- **GIVEN** three installed plugins, one of which fails whenever it is loaded
+- **WHEN** the user runs a command offered by one of the other two, which uses nothing from the failing one
+- **THEN** the failing plugin is never loaded, nothing about it is reported, and the exit status is the command's own
 
-### Runtime and Distribution
+### Application Shell
 
-- The host MUST target Bun and TypeScript.
-- The supported platforms are Linux x64 with glibc and the Bun baseline CPU target, and Linux arm64 with glibc.
-- Every run of the deterministic production build MUST create both standalone executables: `dist/tx` using `bun-linux-x64-baseline` and `dist/tx-linux-arm64` using `bun-linux-arm64`. The build MUST NOT select a subset of them, and a failure to create either MUST fail the build.
-- A compiled executable MAY load trusted plugin source and dependencies from plugin-owned storage, or from a location that storage references rather than from the storage itself.
-- The public GitHub Packages package MUST be named `@fx/tx`, expose the `tx` command from `dist/tx`, and use a strict file allowlist. It MUST declare Linux x64 as its only CPU and MUST NOT contain the arm64 executable.
-- GitHub Releases MUST provide the Linux x64 executable as `tx-linux-x64`, the Linux arm64 executable as `tx-linux-arm64`, and one SHA-256 checksum file, `SHA256SUMS`, covering both, suitable for mise's GitHub backend. Those assets are also what an executable no version manager owns replaces itself from; where one does own it, self-update delegates to that manager instead. [Updates: Executable Updates](../updates/index.md#executable-updates) owns both paths and the platforms they reach.
-- `package.json`, Release Please output, the `v` tag, GitHub Release, compiled `tx --version`, packed package, and published package MUST use one identical version.
-- The executables MUST embed the production builds of the libraries they bundle: React, its reconciler, and its scheduler MUST NOT run their development builds, in tx or in a plugin rendering with the React tx injects.
-- Text measurement by the bundled Ink MUST return exactly `string-width`'s results while measuring each distinct grapheme cluster once rather than on every call, so that measuring every visible row on every frame stays cheap.
+- The application MUST open on a home screen that lists every installed plugin by name, with its declared description when present, and lets the user open one from the keyboard.
+- Opening a plugin MUST replace the home screen with that plugin's screen. Exactly one plugin's screen is shown at a time.
+- The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, and reloading the plugin on screen — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
+- The home screen MUST show the reserved keys.
+- Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left.
+- Reloading MUST discard the state of the plugin on screen, read its source again, and start it afresh, without restarting the application or disturbing any other plugin.
+- A plugin that is refused — incompatible, unapproved, invalid, or failing — MUST be shown as a diagnostic screen that states the reason and the remedy, and MUST leave the reserved keys working.
 
-#### Scenario: Standalone host
+#### Scenario: Edit, reload, see the change
 
-- **GIVEN** a compiled `tx` executable
-- **WHEN** the user runs it on supported Linux x64 or arm64 glibc
-- **THEN** the generic host starts without a separately installed Node.js or Bun runtime
+- **GIVEN** a plugin from a local marketplace source open in the application
+- **WHEN** its author edits the source and presses the reload key
+- **THEN** the edited plugin is on screen without the application having restarted
 
-#### Scenario: Production React
+#### Scenario: Reserved keys never reach a plugin
 
-- **GIVEN** the production build has run
-- **WHEN** either standalone executable is inspected
-- **THEN** it carries React's production error decoder, none of React's development warnings, and `string-width` caching its per-cluster widths
+- **GIVEN** a plugin that records every key it receives
+- **WHEN** the user presses the key that returns to the home screen
+- **THEN** the home screen is shown and the plugin recorded nothing
 
-#### Scenario: Version without plugins
+### Platforms and Distribution
 
-- **GIVEN** plugin discovery or initialization would fail
-- **WHEN** the user runs `tx --version`
-- **THEN** the CLI prints the package version and exits successfully before plugin initialization
+- `tx` 3.0.0 MUST support two targets: Linux desktop, on x64 and arm64 with glibc, under both Wayland and X11; and the web, in a browser that provides WebGPU or WebGL 2.
+- Android, iOS, macOS and Windows are planned and MUST NOT be claimed as supported until a release is tested on them.
+- The desktop executable MUST start without a separately installed language runtime. It MAY depend on the graphics and windowing libraries of a desktop Linux installation, and the commands that open no window MUST NOT require them to be usable.
+- Every release MUST publish, under one version: `tx-linux-x64`, `tx-linux-arm64`, a web bundle `tx-web.tar.gz` holding the static files of the web target, and one `SHA256SUMS` covering all three.
+- The package `@fx/tx` MUST be published with each release, carrying the x64 executable and the type declarations of the plugin API that release implements.
+- The executable, the web bundle, the package, and the plugin API declarations MUST report the same version.
+- The web bundle MUST be servable as static files by any web server, MUST NOT require cross-origin isolation headers, and MUST work when served from a path other than the origin root.
+- The interface MUST be drawn in a monospace font shipped with `tx`, so a cell has the same proportions on every platform and no plugin depends on a font the user has installed.
+
+#### Scenario: Standalone executable
+
+- **GIVEN** a supported Linux desktop with no language runtime or toolchain installed
+- **WHEN** the user runs the released executable
+- **THEN** it starts and reports the release version
+
+#### Scenario: Static web deployment
+
+- **GIVEN** the extracted web bundle served by a plain static file server under `/tools/tx/`
+- **WHEN** a supported browser opens that address
+- **THEN** the application starts and shows its home screen
+
+### Web Target
+
+- The web target MUST present the same application shell and run the same plugins as the desktop.
+- The page address MAY name a plugin to open and arguments for it, as the web equivalent of `tx <plugin> [arguments]`. A name that is not a valid plugin name MUST be ignored rather than used to locate a file.
+- The web target MUST NOT offer host commands, headless plugin commands, marketplace management, or `tx update`. Which marketplaces a deployment offers is decided by whoever publishes it, under [Plugin System: Web Deployments](../plugin-system/index.md#web-deployments).
+- A plugin on the web MUST be subject to the same isolation and the same capability rules as on the desktop. A capability the browser cannot provide MUST be refused, per [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
+- State the web target persists MUST stay in the browser that created it; see [State Ownership](#state-ownership).
+
+#### Scenario: Address names a plugin
+
+- **GIVEN** a web deployment offering a plugin `board`
+- **WHEN** a browser opens the application with an address naming `board`
+- **THEN** the application opens directly on that plugin's screen
 
 ### State Ownership
 
-- Mutable feature state MUST live outside the executable.
-- Generic core modules MUST NOT own marketplace storage locations, manifests, names, discovery, Git operations, or dependency installation.
-- A plugin MAY own mutable state and resolve its own platform-appropriate data paths through standard Node.js or Bun APIs.
-- Plugin-owned state MAY reference a directory outside it that the user supplied. Removing that state MUST remove only the reference, never the referenced directory.
-- Removing plugin-owned state MAY reset that plugin's installed data without changing the generic host contract.
-- The initial architecture MUST NOT require a database.
+- Mutable state MUST live outside the executable and outside the web bundle.
+- On the desktop, everything `tx` persists MUST live under the per-user data directory [Config: Storage and Persistence](../config/index.md#storage-and-persistence) defines. The host MUST NOT require a database.
+- The host owns installed marketplaces, capability approvals, and the persisted document. A plugin owns only the values it stores through [Config](../config/), and MUST NOT be able to read or change another plugin's values or any host state.
+- Removing state that references a directory the user owns MUST remove only the reference.
+- On the web, persisted state MUST be kept in browser storage scoped to the deployment's origin, and MUST NOT be sent anywhere by the host.
+- The host itself MUST contact a remote only while running a marketplace or update command the user invoked, or while fetching the files of a web deployment from its own origin. It MUST NOT collect or transmit usage data.
 
 #### Scenario: Fresh state
 
-- **GIVEN** no marketplace plugin data directory exists
-- **WHEN** `tx` starts
-- **THEN** the generic host initializes and the marketplace plugin creates its state only when its own behavior requires it
-
-### Composition Root
-
-- A repository composition root outside `src/` MUST supply an ordered list of default plugin definitions to the host.
-- Default plugin ordering MUST be explicit at the composition root. Ordering is observable rather than cosmetic: it fixes the order in which contributed update participants run. A default plugin that owns the executable itself MUST therefore be composed after every other default plugin, so that whatever the others own is updated before the executable is replaced.
-- The composition root MAY import default plugin entries; core implementation under `src/` MUST NOT.
-- A default plugin MUST be removable or replaceable without adding feature-specific vocabulary to `src/`.
-
-#### Scenario: Neutral core
-
-- **GIVEN** the default marketplace plugin is removed from repository composition
-- **WHEN** the host is built
-- **THEN** no module under `src/` requires marketplace code or marketplace-specific public types
+- **GIVEN** a user with no `tx` data directory
+- **WHEN** they run `tx --help`
+- **THEN** usage is printed, no plugin is listed, and nothing is created on disk
 
 ### Development Conventions
 
-- Production code MUST be TypeScript.
-- Formatting and linting MUST use Biome.
-- Tests MUST use Bun's test runner.
-- New observable behavior MUST have automated tests.
-- Tests MUST maintain 100% statement, function, and line coverage across production source files.
-- Coverage exclusions MUST be limited to generated or non-executable files and MUST be documented in configuration.
-- Committed tests MUST NOT contain focused or skipped cases without a documented reason.
-- TypeScript MUST pass with no type errors.
-- Every first-party executable file committed to the repository MUST be reachable by the linter, the type checker, and the test suite. A file MUST NOT escape those gates by carrying no extension, by sitting outside the checked paths, or by being imported from nowhere.
-- The repository MUST ship a runnable demonstration of the bundled plugins' interactive behavior, it MUST be invocable through a package script like every other documented entry point, and the README MUST document how to run it and that it runs from a source checkout rather than from the published package.
-- The demonstration MUST be held to the same lint, type-check, and coverage rules as every other production source file; it MUST NOT be added to the coverage exclusions.
-
-#### Scenario: No unchecked first-party file
-
-- **GIVEN** a first-party executable file is committed
-- **WHEN** the documented validation command runs
-- **THEN** the file is linted, type checked, and counted against the coverage thresholds
-
-#### Scenario: Demonstration runs from a script
-
-- **GIVEN** a developer has a source checkout and installed dependencies
-- **WHEN** they run the documented demonstration script
-- **THEN** the bundled dialogs render and the README describes that invocation
+- The host MUST be written in Rust. Plugins, including the ones `tx` ships, MUST be written in TypeScript against the published plugin API.
+- Every tool the build, the tests and the checks need MUST be pinned in the repository's `mise` configuration, and one `mise` task MUST run the complete local validation that CI runs.
+- Rust code MUST be formatted by the standard formatter and MUST pass the standard linter with warnings treated as errors.
+- The plugin API declarations and every plugin shipped with `tx` MUST pass the TypeScript compiler in strict mode. A declaration that the host does not implement, or a host behavior the declarations omit, is a defect.
+- New observable behavior MUST have automated tests. Behavior that differs between the desktop and web targets MUST be tested on both.
+- The web target MUST have automated tests that run the built bundle in a real browser engine.
+- Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser: the plugin runtime, the screen description, layout, the command line, marketplaces, capabilities, persisted state, and updates. Rendering and platform glue MAY be excluded; every exclusion MUST be listed in configuration with its reason.
+- Committed tests MUST NOT be ignored or focused without a documented reason.
+- Dependencies MUST be locked by committed lockfiles. A dependency whose licence is not permissive, or that carries a known critical advisory, MUST fail validation until it is explicitly accepted in configuration with a reason.
+- A demonstration plugin exercising every node and capability MUST be kept in the repository, MUST be type checked with the rest, and MUST be runnable on both targets with one documented command each.
 
 #### Scenario: Local quality checks
 
-- **GIVEN** a developer has installed locked dependencies
-- **WHEN** they run the documented validation command
-- **THEN** formatting, linting, type checking, tests, all Bun-supported 100% coverage thresholds, and the production build succeed
+- **GIVEN** a clean checkout with `mise` installed
+- **WHEN** a contributor runs the validation task
+- **THEN** formatting, linting, plugin type checking, tests on both targets, coverage thresholds, dependency checks, and both production builds run, and any failure fails the task
 
 ### Continuous Integration
 
-- Continuous integration MUST use GitHub Actions.
-- CI MUST run for every pull request and every push to the default branch.
-- CI MUST install dependencies from the committed Bun lockfile without updating it.
-- CI MUST run Biome formatting and lint checks, TypeScript checking, Bun tests with coverage, and the production build.
-- A run whose changed files are limited to documentation — paths under `docs/` and files named `*.md` — MUST report success without installing dependencies or running those commands. Every other run MUST run them in full, including a run that changes documentation alongside anything else.
-- Documentation-only detection MUST fail safe. When the changed files cannot be determined — no base commit to compare against, an unknown base, or an empty diff — the run MUST execute the full suite rather than skip it.
-- Skipping MUST NOT change what reports. The required `CI` check MUST still be produced for a documentation-only run, because a required check that never reports blocks the pull request instead of exempting it.
-- CI MUST fail when any command fails or any coverage category falls below 100%.
+- Continuous integration MUST use GitHub Actions and MUST run for every pull request and every push to the default branch.
+- CI MUST install tools and dependencies from the committed `mise` configuration and lockfiles without updating them, and MUST run the same validation task contributors run.
+- A run whose changed files are limited to documentation — paths under `docs/` and files named `*.md` — MUST report success without running the validation task. Every other run MUST run it in full, including a run that changes documentation alongside anything else.
+- Documentation-only detection MUST fail safe. When the changed files cannot be determined, the run MUST execute the full validation.
+- Skipping MUST NOT change what reports. The required `CI` check MUST still be produced for a documentation-only run.
 - Required checks MUST NOT use failure suppression.
 - CI MUST also support explicit `workflow_dispatch` without changing the required `CI` job name.
-- Release Please MUST use the manifest/node release type and conventional commits; release PRs MUST be merged manually.
-- Release orchestration MUST run after successful push-to-`main` CI, dispatch CI for each Release Please PR head, and verify the dispatched run uses the exact head SHA.
-- A release created by Release Please MUST be built, checked, packaged, published to GitHub Packages, and uploaded to the existing GitHub Release in the same workflow invocation.
-- Before the package is published or any release asset is uploaded, the arm64 executable MUST be run natively on an arm64 runner and MUST report the release version and print root help. If it does not, the release workflow MUST NOT publish the package or upload any asset for that release.
+- Releases MUST be driven by Release Please from conventional commits, and release pull requests MUST be merged manually.
+- Release orchestration MUST run after successful push-to-default-branch CI, dispatch CI for each release pull request head, and verify the dispatched run used the exact head commit.
+- A release MUST be built, validated, packaged, and published in one workflow invocation.
+- Before anything is published, each executable MUST be run natively on its own architecture and MUST report the release version and print root usage, and the web bundle MUST be started in a browser engine and MUST show the home screen. If any of these fails, the workflow MUST NOT publish the package or upload any asset for that release.
 - Release automation MUST use `GITHUB_TOKEN`, MUST NOT rely on token-created tag or release events to trigger publication, and MUST NOT use `pull_request_target` or weaken required CI.
 - Publishing MUST be idempotent: an existing package version MUST NOT be overwritten, while release assets MAY be replaced safely on retry.
 
-#### Scenario: Release PR CI
-
-- **GIVEN** Release Please creates or updates a release PR with `GITHUB_TOKEN`
-- **WHEN** release orchestration processes that PR
-- **THEN** it explicitly dispatches CI and waits for a successful `workflow_dispatch` run at the exact PR head SHA
-
-#### Scenario: arm64 smoke test gates publication
-
-- **GIVEN** Release Please has created a release and both executables have been built
-- **WHEN** the arm64 executable fails to report the release version or to print root help on a native arm64 runner
-- **THEN** the release workflow fails without publishing the package or uploading any release asset
-
 #### Scenario: Documentation-only pull request
 
-- **GIVEN** a pull request changes only paths under `docs/` and files named `*.md`
+- **GIVEN** a pull request changing only files under `docs/`
 - **WHEN** CI runs
-- **THEN** the required `CI` check reports success without installing dependencies or running the quality commands
+- **THEN** the required `CI` check reports success without running the validation task
 
-#### Scenario: Documentation alongside source
+#### Scenario: A broken target blocks the release
 
-- **GIVEN** a pull request changes a documentation file and a source file
-- **WHEN** CI runs
-- **THEN** the full suite runs, exactly as it would without the documentation change
-
-#### Scenario: Undeterminable diff
-
-- **GIVEN** CI cannot determine which files changed
-- **WHEN** it decides whether to skip
-- **THEN** it runs the full suite
-
-#### Scenario: Coverage regression
-
-- **GIVEN** a change reduces any coverage category below 100%
-- **WHEN** CI runs
-- **THEN** the test job fails and the change cannot satisfy the merge gates
-
-#### Scenario: Formatting regression
-
-- **GIVEN** a committed file does not match Biome formatting
-- **WHEN** CI runs
-- **THEN** the quality job fails
+- **GIVEN** a release whose arm64 executable fails to start, or whose web bundle fails to show the home screen
+- **WHEN** the release workflow reaches its pre-publication checks
+- **THEN** no package is published and no asset is uploaded for that release
 
 ## Design
 
 ### Components
 
-Generic core implementation in `src/` has four responsibilities:
+The host has six responsibilities and nothing else:
 
-1. Initialize generic plugin definitions and isolate failures.
-2. Atomically commit every contribution a successful plugin staged — commands, lazy child definitions, and the update participants specified by [Plugin System: Update Participation](../plugin-system/index.md#update-participation).
-3. Build one root program in which each plugin owns a namespace named after its identity.
-4. Resolve the first argument to a namespace, delegate the rest to its owner, and map the outcome to an exit code.
+1. **Shell** — the window or page, the home screen, the reserved keys, and the diagnostic screens.
+2. **Renderer** — turning a screen description into drawn cells, and input events into keys. It is the only component that knows the UI framework.
+3. **Plugin runtime** — stripping types, running each plugin in its own isolate, enforcing its budgets, exposing the plugin API, and carrying calls between plugins.
+4. **Capabilities** — the clipboard, storage, network, and process access a plugin may be granted, and the record of what the user approved.
+5. **Marketplaces and updates** — installing, validating, listing, pinning, and updating marketplaces and the executable.
+6. **Command line** — resolving the first argument, running host commands, and running plugin commands headless.
 
-The repository composition root lives outside `src/` and supplies ordered default definitions. Feature implementations, including marketplace management, live outside `src/` and depend only on the public plugin contract, the published capability contracts they consume, and standard runtime APIs.
+Components 3 to 6 do not depend on the renderer, which is what lets the command line run with no display and lets most of the host be tested without a window. No daemon, registry service, signing system, or database is part of the design.
 
-No general daemon, registry service, sandbox, signing system, or database is part of the initial architecture.
+### Why a Described Screen Rather Than a Renderer API
+
+A plugin that returns a description cannot hold a reference into the renderer, so the renderer can change, be replaced, or differ per platform without breaking any plugin. A description is also something a program can write as easily as a person, which is what makes it practical for a plugin to be generated or modified while the application is running. The cost is that a plugin can only draw what the description vocabulary allows; [UI](../ui/) owns that vocabulary and how it grows.
+
+### Why There Is a Command Line
+
+A screen cannot be piped. Scripts, and programs that launch other programs, need arguments, standard streams and an exit code. Rather than a second tool, a plugin offers a screen, a command, or both, through one API in one isolate with one set of capabilities. A command that needs the user hands over to its screen instead of drawing in the terminal, so there is one way to draw.
+
+### Why Only the Named Plugin Runs
+
+The host finds a plugin, and everything it uses, from manifests alone. It therefore runs only the plugin that was asked for, and starts a plugin it uses only when it is first called. Startup cost does not grow with the number of installed plugins, and a broken plugin is silent until something asks for it.
 
 ### Project Shape
 
 ```text
-src/
-  cli.ts
-  commands.ts
-  context.ts
-  plugin.ts
-  plugins.ts
-plugins/
-  marketplace/
-<repository composition root>
-test/
+crates/         Rust host: runtime, capabilities, marketplaces, command line, renderer, shell
+plugins/        TypeScript: plugin API declarations, shipped plugins, the demonstration plugin
+web/            Page shell and worker bootstrap for the web target
+assets/         Bundled font and its licence
+docs/           Specs, changes, manual
 ```
 
-The exact filenames MAY change, but the composition and ownership boundaries MUST remain observable in the module graph.
+The split inside `crates/` follows the components above; the one firm rule is that only the renderer and shell depend on the UI framework.
 
-### Quality Commands
+### Reserved Keys
 
-The package scripts SHOULD expose one stable local and CI interface:
-
-```text
-bun run format
-bun run lint
-bun run typecheck
-bun run test
-bun run build
-bun run check
-```
-
-`bun run check` includes the landing site tests and build, including its coverage and TypeScript checks. Install both the root and `site/` dependencies from their lockfiles before running it; the site uses GitHub Packages and its registry token as configured in `site/.npmrc`. CI uses non-writing commands and installs both dependency sets with frozen Bun lockfiles.
-
-The demonstration is a script alongside these rather than one of them, and the distinction that settles it is executed against checked. The script is never *executed* by `check` or by CI: it is run by a developer looking at the bundled dialogs, because it waits for a person at a terminal. Its source is *checked* by both, exactly like any other source in the repository — the same lint, type-check, and coverage rules — which is what the [Development Conventions](#development-conventions) requirement above says.
-
-### Command Resolution
-
-Resolution is one level deep. The first argument names a plugin namespace; everything after it is the owning plugin's input, parsed by the plugin's own command definitions. Core never inspects that remainder, which is why an option means whatever the plugin says it means — including options core itself defines at the root.
-
-Because a plugin's commands, options, and help are declared rather than hand-parsed, root help, namespace help, and per-command help are all generated from the same declarations, and no plugin has to hand-write a usage string.
+The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers reserve both, along with most other Ctrl combinations, so the web bindings must differ. The bindings are recorded in [Open Questions](#open-questions) until they are settled; the requirement is only that they are few, fixed, documented, and shown on the home screen.
 
 ## Constraints
 
-- Plugins are trusted personal code and are not sandboxed.
-- Plugin signing, provenance, rollback, and hosted catalogs are out of scope.
-- Errors from one plugin MUST be reported cleanly and MUST NOT prevent unrelated committed commands from dispatching.
+- Plugins are untrusted by default: a plugin has no authority beyond rendering its own screen until the user approves a capability it declares. Signing, provenance, rollback, and hosted catalogs are out of scope.
+- Isolation on the web relies on the browser's worker boundary and is weaker than on the desktop, where the plugin engine has no platform APIs to begin with. [Plugin System: Isolation](../plugin-system/index.md#isolation) states what is guaranteed on each.
+- The UI framework is pre-1.0 and its Android backend is unofficial. Its version is pinned exactly, and platform support follows what it supports.
+- No performance budget is specified yet. The product intent is that input-to-paint is imperceptible and startup is immediate; numbers are an open question.
+- Pointer and touch input are not specified for 3.0.0. See [UI: Open Questions](../ui/index.md#open-questions).
 
 ## Open Questions
 
-- Additional supported operating systems and libc variants — macOS, Windows, musl — and an arm64 npm package may be decided in a future change.
-- Plugin initialization is eager: on every invocation that reaches dispatch, every installed plugin loads to contribute its namespace and description. Making it lazy is worth revisiting if startup cost comes to justify the added caching contract.
-- Automatic update checking is prohibited outright rather than deferred; [Updates](../updates/) owns that prohibition and the user-invoked update lifecycle that replaces it.
+- Which keys does the host reserve on each target? The desktop prototype used Ctrl+Q and Ctrl+R; the key that returns to the home screen is undecided, and none of these is available in a browser.
+- What are the startup and input-latency budgets, and are they enforced in CI?
+- Which platform comes after Linux and the web: Android (unofficial backend), or macOS and Windows (official backends, untested here)?
+- Should the home screen be replaceable by a plugin?
+- Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
+- Should an arm64 package be published alongside the x64 one?
+- Should the web bundle be published to the project's own site as a hosted instance, and if so with which marketplaces?
+- Automatic update checking is prohibited outright, not deferred; see [Updates: Never Automatic](../updates/index.md#never-automatic).
 
 ## References
 
 - [Plugin System](../plugin-system/)
+- [UI](../ui/)
+- [Dialogs](../dialogs/)
+- [Grid](../grid/)
+- [Theming](../theming/)
+- [Config](../config/)
 - [Updates](../updates/)
-- [Change 0003: Externalize Marketplace Plugin](../../changes/0003-externalize-marketplace-plugin.md)
-- [Change 0007: Delegate Dispatch to Plugins](../../changes/0007-delegate-dispatch-to-plugins.md)
-- [Change 0008: Link Local Marketplace Sources](../../changes/0008-link-local-marketplace-sources.md)
-- [Change 0009: Skip Quality Commands for Documentation](../../changes/0009-skip-quality-commands-for-documentation.md)
-- [Change 0015: Update the tx Executable](../../changes/0015-update-the-tx-executable.md)
-- [Change 0032: Publish a Linux arm64 Executable](../../changes/0032-publish-a-linux-arm64-executable.md)
-- [Bun executables](https://bun.sh/docs/bundler/executables)
-- [GitHub-hosted runners](https://docs.github.com/en/actions/using-github-hosted-runners/using-github-hosted-runners/about-github-hosted-runners)
+- [Change 0047: Bootstrap the v3 Host](../../changes/0047-bootstrap-the-v3-host.md)
+- [Change 0050: Add the Web Target](../../changes/0050-add-the-web-target.md)
+- [Change 0052: Add the Launch Surface](../../changes/0052-add-the-launch-surface.md)
+- [Change 0059: Release 3.0.0](../../changes/0059-release-3-0-0.md)
+- [GPUI](https://gpui.rs/)
+- [mise](https://mise.jdx.dev/)
 
 ## Changelog
 
 | Date | Change | Document |
 |------|--------|----------|
-| 2026-08-02 | Initial desired architecture | [0001-bootstrap-core-cli](../../changes/0001-bootstrap-core-cli.md) |
-| 2026-08-02 | Made user-facing core features first-party plugins | [0002-add-plugin-marketplaces](../../changes/0002-add-plugin-marketplaces.md) |
-| 2026-08-02 | Required Biome, Bun tests, 100% coverage, and complete CI | [0001-bootstrap-core-cli](../../changes/0001-bootstrap-core-cli.md) |
-| 2026-08-02 | Separated bundled feature implementations from generic core runtime infrastructure | [0002-add-plugin-marketplaces](../../changes/0002-add-plugin-marketplaces.md) |
-| 2026-08-03 | Made repository composition neutral and limited `src/` to the generic plugin host | [0003-externalize-marketplace-plugin](../../changes/0003-externalize-marketplace-plugin.md) |
-| 2026-08-03 | Defined scoped package publishing, Linux x64 release assets, version invariants, manual Release Please approvals, and exact-head dispatched CI | [0004-automate-versioning-and-publishing](../../changes/0004-automate-versioning-and-publishing.md) |
-| 2026-08-04 | Limited plugin initialization failures to standard-error diagnostics without changing dispatched exit codes | [0006-isolate-plugin-failure-exit-codes](../../changes/0006-isolate-plugin-failure-exit-codes.md) |
-| 2026-08-05 | Delegated everything after the plugin namespace to its owner, settled the parser question, and collapsed usage and runtime failures onto one exit code | [0007-delegate-dispatch-to-plugins](../../changes/0007-delegate-dispatch-to-plugins.md) |
-| 2026-08-06 | Allowed plugin-owned storage to reference a user-supplied directory outside it, and required removal to drop only the reference | [0008-link-local-marketplace-sources](../../changes/0008-link-local-marketplace-sources.md) |
-| 2026-08-06 | Exempted documentation-only runs from the CI quality commands while still reporting the required check | [0009-skip-quality-commands-for-documentation](../../changes/0009-skip-quality-commands-for-documentation.md) |
-| 2026-08-07 | Made composition order observable through update-participant ordering, and made the published release assets the executable's own update source | [0015-update-the-tx-executable](../../changes/0015-update-the-tx-executable.md) |
-| 2026-09-05 | Every first-party executable file must be linted, type checked and covered; the demonstration became a documented script | [0024-relocate-and-cover-the-demo](../../changes/0024-relocate-and-cover-the-demo.md) |
-| 2026-09-06 | Widened the plugin dependency boundary to include the published capability contracts a plugin consumes, alongside the public plugin contract | [0030-publish-bundled-capability-contracts](../../changes/0030-publish-bundled-capability-contracts.md) |
-| 2026-10-01 | Added Linux arm64 glibc as a supported platform: both executables built every run, `tx-linux-arm64` published beside `tx-linux-x64` under one `SHA256SUMS`, the package kept x64-only, and publication gated on a native arm64 smoke test | [0032-publish-a-linux-arm64-executable](../../changes/0032-publish-a-linux-arm64-executable.md) |
-| 2026-10-10 | Required production library builds and cached text measurement in the executable | [0035-production-react-and-cached-widths](../../changes/0035-production-react-and-cached-widths.md) |
+| 2026-12-12 | Initial spec for `tx` 3 | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
