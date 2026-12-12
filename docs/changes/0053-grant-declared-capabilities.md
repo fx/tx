@@ -6,7 +6,7 @@ Make capabilities real: record approvals, ask for them on the command line and i
 
 **Spec:** [Plugin System](../specs/plugin-system/)
 **Status:** draft
-**Depends On:** 0048, 0051, 0052
+**Depends On:** 0048, 0050, 0051, 0052
 
 ## Motivation
 
@@ -39,6 +39,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - `exec` MUST spawn the program directly with an argument vector. No code path may build a command string.
 - The size bounds on clipboard writes, responses, and collected output MUST be enforced and tested.
 - Deleting approval records on removal, ordered before the marketplace is removed, and discarding stale records on `add`, extend the commands from [0051](./0051-add-marketplaces.md).
+- The request and result types of `fetch` and `exec` MUST be added to the published declarations exactly as [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities) defines them.
 
 #### Scenario: Both surfaces show the same approval
 
@@ -104,4 +105,4 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## References
 
 - Spec: [Plugin System](../specs/plugin-system/)
-- Related changes: [0048-run-plugins-in-an-isolate](./0048-run-plugins-in-an-isolate.md), [0051-add-marketplaces](./0051-add-marketplaces.md), [0052-add-the-launch-surface](./0052-add-the-launch-surface.md)
+- Related changes: [0048-run-plugins-in-an-isolate](./0048-run-plugins-in-an-isolate.md), [0050-add-the-web-target](./0050-add-the-web-target.md), [0051-add-marketplaces](./0051-add-marketplaces.md), [0052-add-the-launch-surface](./0052-add-the-launch-surface.md)

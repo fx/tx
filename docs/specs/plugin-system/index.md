@@ -166,13 +166,53 @@ type Invocation = {
 
 A capability is access to something outside the plugin. The host provides four; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
 
+```ts
+type FetchRequest = {
+  url: string;
+  /** "GET" when absent. */
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+};
+
+type FetchResponse = {
+  readonly status: number;
+  /** Header names in lower case; a repeated header's values joined with ", ". */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The body as received. */
+  readonly bytes: Uint8Array;
+  /** The body decoded as UTF-8. */
+  readonly text: string;
+};
+
+type ExecRequest = {
+  /** A declared program name. */
+  program: string;
+  args?: readonly string[];
+  /** Working directory. Absent: the directory tx was run from. */
+  cwd?: string;
+  /** Text given to the program on standard input. Absent: its standard input is empty. */
+  stdin?: string;
+  /** In a headless command only: run attached to the command's own standard streams. */
+  attach?: boolean;
+};
+
+type ExecResult = {
+  /** The exit status, or null when a signal ended the program. */
+  readonly status: number | null;
+  /** Collected output decoded as UTF-8. Empty when the program ran attached. */
+  readonly stdout: string;
+  readonly stderr: string;
+};
+```
+
 - A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), and `exec` (a non-empty array of program names). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
 - **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered. The text a plugin may write in one call is bounded.
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
-- **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded.
-- **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web.
+- **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
+- **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
 
 #### Scenario: An undeclared origin is refused
@@ -226,7 +266,7 @@ const open = await github.issues("fx/tx");
 - A provider acts with its own approved capabilities and no others. Using a provider MUST NOT give the caller any capability: the caller receives results, and nothing else.
 - A provider answering a call is not answering a key and is not showing a screen. The `clipboard` capability's key-press rule is therefore not met by a call, and the members of `tx` that show something are refused, as [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) states. A provider MAY return [UI](../ui/) description nodes as data for the caller to place in its own screen; it MUST NOT be able to draw on a caller's screen.
 - An exception or rejection in a provider's function MUST reject the caller's promise with the provider's message, and MUST NOT be a plugin failure of the caller. When a provider itself fails, every call waiting on it MUST reject, the callers MUST keep running, and the next call MUST start the provider afresh.
-- Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also start afresh every provider it uses. Calls other plugins were waiting on from those providers MUST reject.
+- Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also start afresh every provider it uses, directly or through other providers, so that an edited provider takes effect. A call another plugin was waiting on from such a provider MUST reject, exactly as when a provider fails.
 - Removing a marketplace SHOULD report the plugins of other marketplaces that use what it provides.
 - Provided capabilities MUST work the same on every target and in headless commands, where the providers a command uses run in the same process for as long as the command does.
 - A provider's `version` is its author's promise: changing a provided function so that existing callers break SHOULD be released as a new major version.

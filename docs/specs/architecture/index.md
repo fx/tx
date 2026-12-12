@@ -96,7 +96,7 @@ This section applies to the desktop executable. The web target has no command li
 - The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, and reloading the plugin on screen — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
 - The home screen MUST show the reserved keys.
 - Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left.
-- Reloading MUST discard the state of the plugin on screen, read its source again, and start it afresh, without restarting the application or disturbing any other plugin.
+- Reloading MUST discard the state of the plugin on screen, read its source again, and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the providers the reloaded plugin uses, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) restarts with it.
 - A plugin that is refused — incompatible, unapproved, invalid, or failing — MUST be shown as a diagnostic screen that states the reason and the remedy, and MUST leave the reserved keys working.
 
 #### Scenario: Edit, reload, see the change

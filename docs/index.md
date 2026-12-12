@@ -22,8 +22,8 @@
 | 0049 | [Render the UI Tree](changes/0049-render-the-ui-tree.md) | [UI](specs/ui/) | draft | 0047, 0048 |
 | 0050 | [Add the Web Target](changes/0050-add-the-web-target.md) | [Architecture](specs/architecture/) | draft | 0049 |
 | 0051 | [Add Marketplaces](changes/0051-add-marketplaces.md) | [Plugin System](specs/plugin-system/) | draft | 0047 |
-| 0052 | [Add the Launch Surface](changes/0052-add-the-launch-surface.md) | [Architecture](specs/architecture/) | draft | 0049, 0051 |
-| 0053 | [Grant Declared Capabilities](changes/0053-grant-declared-capabilities.md) | [Plugin System](specs/plugin-system/) | draft | 0048, 0051, 0052 |
+| 0052 | [Add the Launch Surface](changes/0052-add-the-launch-surface.md) | [Architecture](specs/architecture/) | draft | 0049, 0050, 0051 |
+| 0053 | [Grant Declared Capabilities](changes/0053-grant-declared-capabilities.md) | [Plugin System](specs/plugin-system/) | draft | 0048, 0050, 0051, 0052 |
 | 0054 | [Add Plugin Storage](changes/0054-add-plugin-storage.md) | [Config](specs/config/) | draft | 0053 |
 | 0055 | [Theme the Application](changes/0055-theme-the-application.md) | [Theming](specs/theming/) | draft | 0049 |
 | 0056 | [Add Select and Input Nodes](changes/0056-add-select-and-input-nodes.md) | [Dialogs](specs/dialogs/) | draft | 0049, 0055 |

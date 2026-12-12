@@ -6,7 +6,7 @@ Give `tx` its two ways in: the command line that resolves a name to a host comma
 
 **Spec:** [Architecture](../specs/architecture/)
 **Status:** draft
-**Depends On:** 0049, 0051
+**Depends On:** 0049, 0050, 0051
 
 ## Motivation
 
@@ -37,6 +37,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The home screen MUST be a plugin shipped with `tx`, written in TypeScript against the published declarations. What it needs beyond them — the list of installed plugins and the ability to open one — MUST be a host-reserved capability that no marketplace can declare.
 - The desktop reserved keys MUST be settled here and recorded in the Architecture spec.
 - Refused plugins MUST be shown through the failure screen path from [0049](./0049-render-the-ui-tree.md); the approval screen itself arrives with [0053](./0053-grant-declared-capabilities.md).
+- On the web, the home screen MUST list the plugins of the deployment's marketplaces, read and validated by the same `tx-market` code the desktop uses, as [Plugin System: Web Deployments](../specs/plugin-system/index.md#web-deployments) requires. This is where the web target first loads a marketplace rather than a single bundled plugin.
 
 #### Scenario: Headless without a display
 
@@ -83,6 +84,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - [ ] Opening a screen from the command line
   - [ ] `tx <plugin> [arguments]` for a screen-only plugin
   - [ ] A command handing over to its screen
+- [ ] Marketplaces on the web
+  - [ ] Read the deployment's marketplace index and manifests and validate them with `tx-market`
+  - [ ] List and open their plugins from the home screen, with a browser test
 
 ## Open Questions
 
@@ -92,4 +96,4 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## References
 
 - Spec: [Architecture](../specs/architecture/)
-- Related changes: [0049-render-the-ui-tree](./0049-render-the-ui-tree.md), [0051-add-marketplaces](./0051-add-marketplaces.md)
+- Related changes: [0049-render-the-ui-tree](./0049-render-the-ui-tree.md), [0050-add-the-web-target](./0050-add-the-web-target.md), [0051-add-marketplaces](./0051-add-marketplaces.md)

@@ -452,14 +452,14 @@ changes:
     description: Resolve the command line, run plugin commands headless, and ship the home screen that opens and switches plugins
     spec: architecture
     status: draft
-    depends_on: ["0049", "0051"]
+    depends_on: ["0049", "0050", "0051"]
   - id: "0053"
     name: grant-declared-capabilities
     path: changes/0053-grant-declared-capabilities.md
     description: Record what the user approved per plugin, ask for approval on the command line and in the application, and implement clipboard, fetch and exec
     spec: plugin-system
     status: draft
-    depends_on: ["0048", "0051", "0052"]
+    depends_on: ["0048", "0050", "0051", "0052"]
   - id: "0054"
     name: add-plugin-storage
     path: changes/0054-add-plugin-storage.md
