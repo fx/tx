@@ -709,7 +709,7 @@ The web target cannot clone a repository. A deployment offers the marketplaces i
 
 - A web deployment MUST offer exactly the marketplaces published under `marketplaces/` beside the application: an index naming them, and one directory per marketplace holding its `.tx/config.json` and the files its plugins need.
 - The web target MUST validate each offered marketplace by the rules of [Marketplace Manifest](#marketplace-manifest), [Plugin Names](#plugin-names), [Provided Capabilities](#provided-capabilities) and [Marketplace Compatibility](#marketplace-compatibility), and MUST apply [Approval](#approval) per browser.
-- `tx marketplace export <directory> [names...]` MUST write that layout for the named installed marketplaces, or for all of them. It MUST write only each marketplace's manifest and the directories its plugin entries live in, and MUST state, before writing, that everything it writes will be readable by anyone who can reach the deployment.
+- `tx marketplace export <directory> [names...]` MUST write that layout for the named installed marketplaces, or for all of them. By default it MUST write only each marketplace's manifest and the directories its plugin entries live in. It MUST accept an explicit request to write instead every file of each marketplace other than version control metadata, for a marketplace whose plugins import modules or show assets outside those directories. Either way it MUST state, before writing, that everything it writes will be readable by anyone who can reach the deployment.
 - Export MUST refuse to write into a directory that is not empty and was not produced by a previous export.
 - Export SHOULD warn when an exported plugin uses a plugin that is not being exported with it.
 - The web target MUST NOT add, remove, update, or pin a marketplace.
@@ -796,7 +796,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - Should approval be revocable without removing the marketplace?
 - Should marketplaces be manageable from inside the application as well as from the command line?
 - Should the host offer a declarative way to describe a command's arguments, so plugins do not each parse them by hand and root usage can show them?
-- Whether a marketplace author can declare, short of `--full`, that their plugins reach outside the directories derived from the manifest, so a reduced retrieval is never attempted, remains unresolved. The same question applies to `marketplace export`.
+- Whether a marketplace author can declare, short of the user asking for the complete tree, that their plugins reach outside the directories derived from the manifest, so a reduced retrieval is never attempted, remains unresolved. The same question applies to `marketplace export`.
 - Should `marketplace export` be able to verify that a plugin's whole module graph and assets were exported, by resolving its imports?
 - How is isolation on the web enforced beyond removing globals — in particular, whether a content security policy can restrict plugin code without also blocking the `fetch` capability, which must reach origins unknown when the bundle is built?
 

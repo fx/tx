@@ -34,7 +34,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The headless path MUST NOT link against or initialise anything that needs a display. CI MUST run the headless tests in an environment with no display server.
 - A plugin command MUST run in the same runtime and isolate as a screen, through the interface from [0048](./0048-run-plugins-in-an-isolate.md).
 - Standard input MUST be delivered as it arrives, and an interrupt from the terminal MUST end the process leaving the terminal usable.
-- The home screen MUST be a plugin shipped with `tx`, written in TypeScript against the published declarations. What it needs beyond them — the list of installed plugins and the ability to open one — MUST be a host-reserved capability that no marketplace can declare.
+- The home screen MUST be a host screen: the host builds its description and draws it through the same path as a plugin's. Listing installed plugins and opening one MUST NOT be offered to any plugin, and the plugin API MUST stay exactly what [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api) publishes.
 - The desktop reserved keys MUST be settled here and recorded in the Architecture spec.
 - Refused plugins MUST be shown through the failure screen path from [0049](./0049-render-the-ui-tree.md); the approval screen itself arrives with [0053](./0053-grant-declared-capabilities.md).
 - On the web, the home screen MUST list the plugins of the deployment's marketplaces, read and validated by the same `tx-market` code the desktop uses, as [Plugin System: Web Deployments](../specs/plugin-system/index.md#web-deployments) requires. This is where the web target first loads a marketplace rather than a single bundled plugin.
@@ -53,12 +53,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Decisions
 
-- **Decision**: Ship the home screen as a plugin.
-  - **Why**: It keeps the host free of feature screens and proves the plugin API is enough to build one.
-  - **Alternatives considered**: A host-drawn launcher, which would be the one screen no plugin could have provided.
-- **Decision**: Reserve the home screen's extra access to plugins shipped with `tx`.
-  - **Why**: Listing and opening other plugins is authority a marketplace plugin should not get by declaring it.
-  - **Alternatives considered**: A general `plugins` capability any plugin may declare, which the approval model has no wording for yet.
+- **Decision**: Draw the home screen in the host, from a description.
+  - **Why**: Listing and opening other plugins is authority no plugin holds. A host screen needs no member beyond the published API and still exercises the description path.
+  - **Alternatives considered**: Shipping it as a plugin with a host-reserved capability, which would make the published API not the whole API.
 
 ### Non-Goals
 
@@ -78,7 +75,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Exit status from the returned value; failures on standard error
   - [ ] Tests that run with no display server
 - [ ] Home screen and switching
-  - [ ] Home screen plugin listing installed plugins and showing the reserved keys
+  - [ ] Host home screen listing installed plugins and showing the reserved keys
   - [ ] Open, return, keep state for the session, and reload
   - [ ] Record the desktop reserved keys in the Architecture spec
 - [ ] Opening a screen from the command line

@@ -76,7 +76,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Live references recorded by real path, never written into
   - [ ] The configured list, write-back from `add` and `remove`, and `marketplace install`
 - [ ] Web export
-  - [ ] `marketplace export` writing the index and per-marketplace directories
+  - [ ] `marketplace export` writing the index and per-marketplace directories, by default the manifest and entry directories and on request every file but version control metadata
   - [ ] The warning before writing and the refusal to write into a foreign non-empty directory
 
 ## Open Questions
