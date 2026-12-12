@@ -757,6 +757,8 @@ These are starting values, taken from the prototype. They are design values, not
 | Plugin memory, where enforceable | 64 MiB |
 | One clipboard write | 1 MiB |
 | One asset | 8 MiB |
+| One `fetch` response | to be set by [Change 0053](../../changes/0053-grant-declared-capabilities.md) |
+| Collected output of one program | to be set by [Change 0053](../../changes/0053-grant-declared-capabilities.md) |
 | Arguments or result of one call between plugins | to be set by [Change 0060](../../changes/0060-let-plugins-provide-capabilities.md) |
 
 ### Storage Layout

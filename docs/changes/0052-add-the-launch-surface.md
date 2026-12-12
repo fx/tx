@@ -87,7 +87,6 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Open Questions
 
-- [ ] Which key returns to the home screen on the desktop?
 - [ ] Does a plugin left for the home screen keep running for the whole session? The spec says its state is kept; whether it may be suspended is open in the Architecture spec.
 
 ## References

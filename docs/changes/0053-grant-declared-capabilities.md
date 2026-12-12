@@ -37,7 +37,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The approval text MUST be produced by one function used by the command line and the application, so both always show the same thing.
 - `fetch` on the desktop MUST check the origin before connecting and on every redirect, and MUST NOT send cookies, stored credentials, or identifying headers. On the web it MUST go through the page with credentials omitted and with a redirect treated as a failed request.
 - `exec` MUST spawn the program directly with an argument vector. No code path may build a command string.
-- The size bounds on clipboard writes, responses, and collected output MUST be enforced and tested.
+- The size bounds on clipboard writes, responses, and collected output MUST be enforced and tested. The bounds on a response and on collected output MUST be chosen here and recorded in [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 - Deleting approval records on removal, ordered before the marketplace is removed, and discarding stale records on `add`, extend the commands from [0051](./0051-add-marketplaces.md).
 - The request and result types of `fetch` and `exec` MUST be added to the published declarations exactly as [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities) defines them.
 
@@ -100,7 +100,6 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Open Questions
 
 - [ ] Which HTTP client is used on the desktop? It must be permissively licensed, maintained, and able to disable automatic redirects.
-- [ ] What are the bounds on a response and on collected output?
 
 ## References
 

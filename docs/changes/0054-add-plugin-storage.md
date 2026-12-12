@@ -73,7 +73,7 @@ The document logic lives beside the marketplace code in the host and is the only
 
 ## Open Questions
 
-- [ ] What is the per-plugin size bound?
+None.
 
 ## References
 

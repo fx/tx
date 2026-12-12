@@ -92,7 +92,6 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Open Questions
 
-- [ ] What is the bound on a call's arguments and result?
 - [ ] Does the time bound on a provider's synchronous run need to differ from a screen's, given that several callers may be waiting on it?
 
 ## References

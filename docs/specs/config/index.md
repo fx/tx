@@ -219,7 +219,7 @@ The bound on what one plugin may store is a design value that [Change 0054](../.
 - Should a plugin be able to list its own keys?
 - Should there be a capability for secrets, backed by the operating system's own store, so plugins have somewhere safe to keep a credential? [Plugin System: Open Questions](../plugin-system/index.md#open-questions) tracks it with the other capabilities.
 - Should stored values sync between the desktop and the web, or between browsers? Today they are separate by construction.
-- What is the size bound, and is it per plugin, per marketplace, or both?
+- What is the per-plugin size bound? [Change 0054](../../changes/0054-add-plugin-storage.md) chooses it and records it here.
 
 ## References
 
