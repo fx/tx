@@ -34,7 +34,7 @@ The [Config](../specs/config/) spec owns the behavior this change implements, in
 - The minimal document reader and writer [0051](./0051-add-marketplaces.md) introduced MUST be replaced by this implementation, leaving one owner of the document.
 - Deleting a marketplace's stored values on removal, ordered before the marketplace is removed and failing the removal when it cannot be done, extends `marketplace remove` from [0051](./0051-add-marketplaces.md).
 - The per-plugin size bound MUST be chosen here and recorded in the Config spec.
-- On the web, stored values MUST be kept in browser storage scoped to the deployment's origin and MUST be covered by a browser test.
+- On the web, stored values MUST be kept in browser storage, apart per deployment as [Architecture: State Ownership](../specs/architecture/index.md#state-ownership) defines one, and MUST be covered by a browser test.
 
 ## Design
 
@@ -66,7 +66,7 @@ The document logic lives beside the marketplace code in the host and is the only
   - [ ] Read, write and remove scoped to one plugin
   - [ ] Plain-data validation and the per-plugin size bound
 - [ ] Storage on the web
-  - [ ] The same interface over origin-scoped browser storage
+  - [ ] The same interface over browser storage kept apart per deployment
   - [ ] Browser test
 - [ ] Cleanup on removal
   - [ ] Delete a marketplace's stored values when it is removed

@@ -84,7 +84,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] `marketplace approve`
 - [ ] Approval in the application
   - [ ] Approval screen for a withheld plugin on the desktop
-  - [ ] The same on the web, recorded in browser storage
+  - [ ] The same on the web, recorded in browser storage per deployment
 - [ ] Clipboard
   - [ ] Writes honoured only while answering a key or the event it caused
   - [ ] Refusal in headless commands and the size bound

@@ -156,7 +156,7 @@ type Storage = {
 ### Web Storage
 
 - On the web, `tx.storage` MUST behave as [Plugin Storage](#plugin-storage) and [Reading and Writing](#reading-and-writing) require, with the same API and the same isolation between plugins.
-- Values MUST be kept in browser storage scoped to the deployment's origin, per [Architecture: State Ownership](../architecture/index.md#state-ownership). There is no file, and nothing stored MUST leave the browser.
+- Values MUST be kept in browser storage, apart from every other deployment's, as [Architecture: State Ownership](../architecture/index.md#state-ownership) defines a deployment. There is no file, and nothing stored MUST leave the browser.
 - Storage on the web is per browser. It MUST NOT be assumed to be shared with the desktop document or with another browser.
 - [Storage and Persistence](#storage-and-persistence) governs the desktop document only. Its guarantee that a stored value survives an interrupted write MUST hold on the web as well.
 
@@ -211,7 +211,7 @@ The bound on what one plugin may store is a design value that [Change 0054](../.
 - Listing a plugin's keys and subscribing to changes are out of scope.
 - A `tx config` inspection or editing command is out of scope. A user reaches the document by editing the file.
 - Sharing values between plugins is out of scope: there is no key two plugins can both read.
-- Two web deployments served from one origin share that origin's browser storage. Whether they are kept apart is an open question.
+- A browser shares storage among all pages of an origin. `tx` keeps deployments on one origin apart, but a page on that origin that is not `tx` can read what `tx` stored. A deployment's origin should serve nothing its publisher does not trust.
 
 ## Open Questions
 
@@ -219,7 +219,6 @@ The bound on what one plugin may store is a design value that [Change 0054](../.
 - Should a plugin be able to list its own keys?
 - Should there be a capability for secrets, backed by the operating system's own store, so plugins have somewhere safe to keep a credential? [Plugin System: Open Questions](../plugin-system/index.md#open-questions) tracks it with the other capabilities.
 - Should stored values sync between the desktop and the web, or between browsers? Today they are separate by construction.
-- Should browser storage be scoped to a deployment's path rather than its origin, so two deployments under one origin cannot read each other's plugin values?
 - What is the size bound, and is it per plugin, per marketplace, or both?
 
 ## References

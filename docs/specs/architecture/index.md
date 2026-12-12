@@ -154,7 +154,7 @@ This section applies to the desktop executable. The web target has no command li
 - On the desktop, everything `tx` persists MUST live under the per-user data directory [Config: Storage and Persistence](../config/index.md#storage-and-persistence) defines. The host MUST NOT require a database.
 - The host owns installed marketplaces, capability approvals, and the persisted document. A plugin owns only the values it stores through [Config](../config/), and MUST NOT be able to read or change another plugin's values or any host state.
 - Removing state that references a directory the user owns MUST remove only the reference.
-- On the web, persisted state MUST be kept in browser storage scoped to the deployment's origin, and MUST NOT be sent anywhere by the host.
+- On the web, persisted state — stored values and approvals — MUST be kept in browser storage, MUST be kept apart per deployment, and MUST NOT be sent anywhere by the host. A deployment is identified by the address its application is served from: the origin and path, without query or fragment. Two deployments on one origin therefore share no state, and a deployment updated at the same address keeps its state.
 - The host itself MUST contact a remote only while running a marketplace or update command the user invoked, or while fetching the files of a web deployment from its own origin. It MUST NOT collect or transmit usage data.
 
 #### Scenario: Fresh state
