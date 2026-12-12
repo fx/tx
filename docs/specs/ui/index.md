@@ -121,7 +121,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - Every size and position in a description MUST be in cells. One cell is the box of one character of the bundled monospace font; a plugin MUST NOT be able to learn or depend on its size in pixels.
 - A node with a `width` or `height` MUST be given exactly that size along that direction, cut off if its parent has less.
 - A node with neither takes the size of its content. A node whose content size depends on the width it is given — a [Grid](../grid/) flow, for instance — is given the width its parent has left, and its own spec states how it uses it.
-- Among the children of a row or column, those with `grow` MUST share equally the space left after the others are measured.
+- Among the children of a row or column, those with `grow` MUST share equally the space left after the others are measured. Cells that do not divide evenly MUST go one each to the growing children in order, first to last.
 - Content that does not fit the space it is given MUST be cut off at the edge of that space. It MUST NOT be drawn outside it, wrap, or push other nodes.
 - The root node is given the whole available space.
 - Layout MUST be the same on every target for the same description and size.

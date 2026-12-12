@@ -2,7 +2,7 @@
 
 ## Overview
 
-`tx` is an extensible toolbox that looks and feels like a terminal application and is not one. It is an application that draws a grid of monospace cells itself, driven primarily from the keyboard, and it runs as a desktop window and as a web page from one codebase. Every feature a user sees is supplied by a plugin written in TypeScript that the host runs in isolation, and plugins build on each other through the host; the host owns rendering, input, plugin isolation, marketplaces, updates, and the command line.
+`tx` is an extensible toolbox that looks and feels like a terminal application and is not one. It is an application that draws a grid of monospace cells itself, driven primarily from the keyboard, and it runs as a desktop window and as a web page from one codebase. Features are supplied by plugins written in TypeScript that the host runs in isolation, and plugins build on each other through the host; the host owns rendering, input, plugin isolation, approval, the home screen, marketplaces, updates, and the command line.
 
 On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin MAY offer a headless command that reads arguments and standard input, writes standard output, and sets an exit code.
 
@@ -26,7 +26,7 @@ Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and
 ### Product Shape
 
 - `tx` MUST be an application that renders its own interface as a grid of monospace cells. It MUST NOT require a terminal emulator to display that interface.
-- Every screen other than the host's own diagnostics MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define. The host MUST NOT contain feature-specific screens that a plugin could not have been written to provide.
+- The host's own screens MUST be only the home screen, the approval screen, and its diagnostics: the screens that list, open, approve, or report on plugins, which no plugin may do. Every other screen MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define.
 - The interface MUST be fully operable from the keyboard on the desktop and on the web.
 - The same plugin source MUST run unmodified on every supported platform. Where a platform cannot provide something a plugin asks for, the difference MUST surface as a refused capability under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), never as a second plugin API.
 - A failure in one plugin MUST NOT terminate the application, corrupt another plugin's screen, or prevent another plugin from running.
@@ -216,7 +216,7 @@ This section applies to the desktop executable. The web target has no command li
 
 The host has six responsibilities and nothing else:
 
-1. **Shell** — the window or page, the home screen, the reserved keys, and the diagnostic screens.
+1. **Shell** — the window or page, the home screen, the approval screen, the reserved keys, and the diagnostic screens.
 2. **Renderer** — turning a screen description into drawn cells, and input events into keys. It is the only component that knows the UI framework.
 3. **Plugin runtime** — stripping types, running each plugin in its own isolate, enforcing its budgets, exposing the plugin API, and carrying calls between plugins.
 4. **Capabilities** — the clipboard, storage, network, and process access a plugin may be granted, and the record of what the user approved.
