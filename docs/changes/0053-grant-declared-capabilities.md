@@ -33,9 +33,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - This change gives untrusted code outbound network access and the ability to run local programs, gated by approval. It MUST be reviewed for security before it merges, and every refusal path in the spec MUST have a test.
 - Comparison of declared against approved capabilities MUST be exact and canonical: origins compared after normalising case and default ports, program names compared byte for byte.
-- Approval records MUST be written atomically under the per-user data directory and MUST contain only the marketplace name, the plugin name, and the approved capabilities.
+- Approval records MUST be written atomically under the per-user data directory. What a record holds is owned by the spec; [0060](./0060-let-plugins-provide-capabilities.md) adds what it holds for the plugins a plugin uses.
 - The approval text MUST be produced by one function used by the command line and the application, so both always show the same thing.
-- `fetch` on the desktop MUST check the origin before connecting and on every redirect, and MUST NOT send cookies, stored credentials, or identifying headers. On the web it MUST go through the page with credentials omitted.
+- `fetch` on the desktop MUST check the origin before connecting and on every redirect, and MUST NOT send cookies, stored credentials, or identifying headers. On the web it MUST go through the page with credentials omitted and with a redirect treated as a failed request.
 - `exec` MUST spawn the program directly with an argument vector. No code path may build a command string.
 - The size bounds on clipboard writes, responses, and collected output MUST be enforced and tested.
 - Deleting approval records on removal, ordered before the marketplace is removed, and discarding stale records on `add`, extend the commands from [0051](./0051-add-marketplaces.md).
@@ -58,8 +58,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Compute the grant when the plugin loads and never widen it.
   - **Why**: A grant that cannot change at run time is one thing to reason about and test.
   - **Alternatives considered**: Asking at first use, which the spec rejects.
-- **Decision**: Follow redirects in the host, one hop at a time.
-  - **Why**: It is the only way to check every hop against the declared origins.
+- **Decision**: On the desktop, follow redirects in the host, one hop at a time; on the web, follow none.
+  - **Why**: It is the only way to check every hop against the declared origins. A page cannot inspect a redirect before the browser follows it, so the web target cannot check a hop and refuses them all.
   - **Alternatives considered**: Letting the HTTP client follow redirects, which can leave the declared origins unseen.
 - **Decision**: Use the platform's certificate trust for `fetch`.
   - **Why**: Users expect `tx` to trust what their system trusts, including private authorities.
@@ -91,7 +91,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - [ ] Fetch
   - [ ] Origin check before connecting and on each redirect
   - [ ] No ambient credentials or identifying headers; response size bound
-  - [ ] Web implementation with credentials omitted
+  - [ ] Web implementation with credentials omitted and redirects failing
 - [ ] Exec
   - [ ] Direct spawn by name from `PATH` with an argument vector and bounded collected output
   - [ ] The attached mode for headless commands
