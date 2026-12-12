@@ -810,7 +810,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Config](../config/)
 - [Updates](../updates/)
 - [Change 0048: Run Plugins in an Isolate](../../changes/0048-run-plugins-in-an-isolate.md)
-- [Change 0051: Port Marketplaces to the v3 Host](../../changes/0051-add-marketplaces.md)
+- [Change 0051: Add Marketplaces](../../changes/0051-add-marketplaces.md)
 - [Change 0052: Add the Launch Surface](../../changes/0052-add-the-launch-surface.md)
 - [Change 0053: Grant Declared Capabilities](../../changes/0053-grant-declared-capabilities.md)
 - [Change 0060: Let Plugins Provide Capabilities](../../changes/0060-let-plugins-provide-capabilities.md)

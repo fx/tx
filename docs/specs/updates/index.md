@@ -404,7 +404,7 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 - [Architecture](../architecture/)
 - [Plugin System](../plugin-system/)
 - [Config](../config/)
-- [Change 0058: Port Updates to the v3 Host](../../changes/0058-add-updates.md)
+- [Change 0058: Add Updates](../../changes/0058-add-updates.md)
 - [Git fast-forward merges](https://git-scm.com/docs/git-merge#_fast_forward_merge)
 - [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 

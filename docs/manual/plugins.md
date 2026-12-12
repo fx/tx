@@ -1,6 +1,6 @@
 # Plugins
 
-> **This guide describes `tx` 2.** It is kept until it is rewritten for `tx` 3 by [change 0059](../changes/0059-release-3-0-0.md). No plugin written from it runs under `tx` 3, whose plugin API is described by the [Plugin System](../specs/plugin-system/) and [UI](../specs/ui/) specs. Links from this guide to specs point at the specs as of `tx` 2.2.1.
+> **This guide describes `tx` 2.** It is kept until it is rewritten for `tx` 3 by [change 0059](../changes/0059-release-3-0-0.md). No plugin written from it runs under `tx` 3, whose plugin API is described by the [Plugin System](../specs/plugin-system/) and [UI](../specs/ui/) specs. Those two links are the only ones on this page that lead to `tx` 3; every other link from this guide to a spec points at that spec as of `tx` 2.2.1.
 
 Plugins extend `tx` with commands and other plugins. Install only code you trust: plugins are not sandboxed and run with the same permissions as `tx`. Git clones, plugin modules, dependencies, and package lifecycle scripts are trusted execution surfaces; there is no signing, provenance, permissions, rollback, catalog, or automatic-update layer.
 
