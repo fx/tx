@@ -197,22 +197,23 @@ Comments:
 - Source code MUST NOT contain comments: no line, block or documentation comment in any language, and no documentation written as an attribute. This applies to product code, tests, fixtures, build scripts and tooling alike, including the plugin API declarations and the plugins shipped with `tx`. What names, types and tests cannot say belongs in a spec, a change document or the manual. Plugins kept outside this repository are not bound by this section.
 - The only text permitted in comment syntax is a directive that a tool requires inside the file and reads as an instruction, not as prose. Every permitted directive MUST be listed in the check's configuration with the tool that requires it. A directive that suppresses a diagnostic MUST NOT be permitted.
 - The validation task MUST enforce the comment rule with a check that parses each file, so that comment markers inside a string are not findings and no comment form escapes. The check MUST have a fixture for every comment form of every language it covers and for every permitted directive, and nothing written in a file MUST be able to switch the check off for that file.
-- Every tracked file MUST be classified in configuration as source, configuration or data, documentation, or asset, and validation MUST fail on a file that is not classified. Configuration, data and documentation are outside the comment rule; configuration is where the reason for an exception is recorded.
+- Every tracked file MUST be classified in configuration as source, rejected fixture, configuration or data, documentation, or asset, and validation MUST fail on a file that is not classified. Configuration, data and documentation are outside the comment rule; configuration is where the reason for an exception is recorded.
+- A rejected fixture is a file that exists to be rejected by one check: a comment for the comment check, a suppression directive, a violation of a lint rule, a program that has to fail to compile. It is outside the rules of this section that it exists to break. It MUST live with the check it tests, MUST be read only by that check's test, which fails unless the expected diagnostic is reported for it, and MUST NOT be imported, built or shipped by anything else.
 - A file MAY be excluded from the checks of this section only when it is not written as part of this codebase: it is generated, vendored, or awaiting removal. Each excluded file MUST be listed in configuration by name with its reason, and an exclusion MUST NOT name a directory in which source is written.
 
 Linting:
 
 - Every source file MUST be formatted by its language's formatter and MUST pass its language's linter. A language MUST NOT be used for source until the validation task formats it, lints it and checks it for comments.
 - Each language's lint configuration MUST start from the strictest rule set its linter publishes for general use, and the TypeScript compiler MUST run with its strictness options on, not only strict mode. A rule or option left out MUST be listed in configuration with its reason. A rule that demands a comment MUST be left out.
-- Every diagnostic a compiler, formatter or linter reports MUST fail validation. There is no warning level.
+- Every diagnostic a compiler, formatter or linter reports for source MUST fail validation. There is no warning level.
 - Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it.
 - Unsafe Rust MUST be reported as a diagnostic like any other.
-- A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. It MUST NOT cover a directory, a crate or a package. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
+- A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. It MUST NOT cover a module, a directory, a crate or a package, and validation MUST fail on an exception that does. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
 - A pull request that removes a rule, lowers its level or adds an exception MUST say so in its description, with the reason. Weakening the configuration to land a change is a defect in the change.
 
 Review:
 
-- When a review, by a person or by an automated reviewer, reports something a lint rule could have reported, the pull request that fixes it MUST add or tighten that rule, MUST add a fixture the rule rejects, and MUST fix every instance the rule then reports. Fixing only the reported instance does not close the finding.
+- When a review, by a person or by an automated reviewer, reports something a lint rule could have reported, the pull request that fixes it MUST add or tighten that rule and MUST fix every instance the rule then reports. Fixing only the reported instance does not close the finding.
 - The rule MUST be an existing rule of the compiler or of the language's linter where one fits, and otherwise a project rule. Project rules MUST live in one place in the repository, run in the validation task, and each have a fixture it rejects and a fixture it accepts. A finding that no rule can express is closed by its fix alone, and the reply to the finding says that no rule fits.
 - A review MUST NOT ask for a comment. It asks for a clearer name, a narrower type, a smaller unit, a test, or a change to a spec.
 - The repository's instructions for contributors and for reviewers, automated ones included, MUST state the rules of this section, so that they are followed without being asked for. They MUST be in place before the first source file of the host is merged.
@@ -249,9 +250,9 @@ Review:
 
 #### Scenario: A review finding becomes a rule
 
-- **GIVEN** a review that reports a pattern a lint rule can describe, in one function
+- **GIVEN** a review that reports, in one function, a pattern that no existing rule covers and a project rule can describe
 - **WHEN** the finding is fixed
-- **THEN** the same pull request adds the rule and a fixture it rejects, the validation task passes, and no other instance of the pattern is left in the repository
+- **THEN** the same pull request adds the project rule with a fixture it rejects and a fixture it accepts, the validation task passes, and no other instance of the pattern is left in the repository
 
 ### Continuous Integration
 

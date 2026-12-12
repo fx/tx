@@ -23,7 +23,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
-- A review finding that a lint rule can express MUST be closed by adding the rule, with its fixture, in the pull request that fixes it.
+- A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
 - Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
 - The `mise` validation task MUST pass locally, and CI runs the same task.
 

@@ -23,7 +23,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
-- A review finding that a lint rule can express MUST be closed by adding the rule, with its fixture, in the pull request that fixes it.
+- A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
 - Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
 - The `mise` validation task MUST pass locally, and CI runs the same task.
 
@@ -42,8 +42,10 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The lint configuration, the comment check, the suppression check, the file classification and the project rule set MUST be merged in the first pull request of this change that adds a source file, and that pull request MUST pass them.
 - The comment check added here MUST cover Rust, including documentation comments and the `doc` attribute. [0048](./0048-run-plugins-in-an-isolate.md) extends it to TypeScript and JavaScript and [0050](./0050-add-the-web-target.md) to the page shell, each before it adds a file in that language. The list of permitted directives MUST start empty.
 - Every suppression directive that a tool in the validation task reads from a comment MUST also be rejected as text anywhere in a source file, by a check separate from the comment rule. The rule engine honours its own suppression comment, so the comment rule alone can be switched off from inside a file. Rust attributes are not this check's business: the lint table rejects `#[allow]` and leaves `#[expect]` with a reason as the exception form.
+- The lint table does not limit where an `#[expect]` sits, so a project rule MUST reject one written as an inner attribute or placed on a module or an `impl` block, which would cover a crate, a file or several items. Fixtures MUST show that rule rejecting each placement, and the lint table rejecting an `#[allow]` wrapped in `cfg_attr`.
+- Fixtures that a check must reject MUST live under `lint/` beside the rule they test and MUST be classified as rejected fixtures, so that they are read by that rule's test and by nothing else.
 - The files on `v3` when this change starts are awaiting removal by [0059](./0059-release-3-0-0.md) and are outside these checks until then. They MUST be excluded as a list of file names taken from the branch at that point, never as a directory pattern, so that a file added afterwards is always checked. A file MUST NOT be added to the list unless it arrives by merging the default branch.
-- `AGENTS.md` and `REVIEW.md` on `v3` MUST state the rules of [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) in this change, ahead of their rewrite in [0059](./0059-release-3-0-0.md): source carries no comments; an exception takes only the form that section allows and is named in the pull request description; a review finding that a rule can express is closed by adding the rule, its fixture and the fix for every instance; a reviewer names the rule when it reports such a finding and never asks for a comment.
+- `AGENTS.md` and `REVIEW.md` on `v3` MUST state the rules of [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) in this change, ahead of their rewrite in [0059](./0059-release-3-0-0.md): source carries no comments; an exception takes only the form that section allows and is named in the pull request description; a review finding that a rule can express is closed by adding the rule and the fix for every instance; a reviewer names the rule when it reports such a finding and never asks for a comment.
 
 #### Scenario: The renderer boundary is enforced
 
@@ -123,6 +125,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
   - [ ] Add the workspace lint table and the check that fails a crate that does not inherit it
   - [ ] Pin the rule engine in `mise`; add the Rust comment rules and the `doc` attribute rule under `lint/`, with a fixture for each comment form and one with comment markers inside strings
   - [ ] Add the text check for suppression directives written as comments, with a fixture for each tool's directive
+  - [ ] Add the project rule that rejects an `#[expect]` as an inner attribute, on a module or on an `impl` block, with a fixture for each and one for `#[allow]` inside `cfg_attr`
   - [ ] Add the file classification and the list of files excluded until [0059](./0059-release-3-0-0.md) removes them
   - [ ] State the rules in `AGENTS.md` and `REVIEW.md`
 - [ ] Workspace and toolchain
