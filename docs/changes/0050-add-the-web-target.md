@@ -17,12 +17,13 @@ Build `tx` for the browser: the same shell and renderer compiled to WebAssembly,
 
 ### Testing Requirements
 
-This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
-- Rust MUST pass the formatter and the linter with warnings treated as errors; the plugin API declarations and every shipped plugin MUST pass the TypeScript compiler in strict mode.
-- Committed tests MUST NOT be ignored or focused without a documented reason.
+- Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
+- A review finding that a lint rule can express MUST be closed by adding the rule, with its fixture, in the pull request that fixes it.
+- Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
 - The `mise` validation task MUST pass locally, and CI runs the same task.
 
 Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
@@ -38,6 +39,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The browser tests MUST be part of the validation task and MUST run the built bundle, including the layout and key parity cases from [0049](./0049-render-the-ui-tree.md).
 - A browser test MUST show, in every tested browser, that each reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell) reaches the application and that the browser does not act on it. A key a browser withholds MUST be rebound in the Architecture spec for every target, not worked around on the web alone.
 - This change adds code that restricts what untrusted plugin code can reach in a browser. It MUST be reviewed for security before it merges.
+- The page shell's HTML, CSS and JavaScript MUST be formatted, linted and checked for comments, with fixtures for their comment forms, before this change adds a file in any of them, as [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) requires.
 
 #### Scenario: Isolation probes run in a real browser
 
@@ -77,6 +79,7 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
   - [ ] Stop a worker that exceeds the time bound and report it as a plugin failure
   - [ ] Close dynamic `import()`, script loading, nested workers, storage, and timers
 - [ ] Page shell and bundle
+  - [ ] Extend formatting, linting and the comment rules to HTML, CSS and the page's JavaScript
   - [ ] Page shell, worker bootstrap, and address handling that names a plugin
   - [ ] Production bundle build that works from a sub-path
   - [ ] Report raw and compressed bundle size in CI
@@ -92,6 +95,7 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
 - [ ] Can a content security policy restrict plugin workers without also blocking the `fetch` capability, which must reach origins unknown when the bundle is built? Tracked in [Plugin System: Open Questions](../specs/plugin-system/index.md#open-questions).
 - [ ] Which browsers are tested? The prototype ran only in Chromium with WebGPU; the spec also names WebGL 2.
 - [ ] Is there a bundle size budget? The prototype measured about 17.5 MB raw and 3.4 MB compressed without size optimisation.
+- [ ] Which formatter and linter cover the page shell's HTML? If none meets [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments), the page is produced by the build and classified as generated.
 
 ## References
 

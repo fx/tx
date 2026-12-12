@@ -2,7 +2,7 @@
 
 ## Summary
 
-Stand up the Rust host that `tx` 3 is built in: the workspace, a window that draws a grid of monospace cells in the bundled font, the pinned toolchain, and the validation task and CI job that every later change is gated by. Implements the foundations of the [Architecture](../specs/architecture/) spec.
+Stand up the Rust host that `tx` 3 is built in: the workspace, a window that draws a grid of monospace cells in the bundled font, the pinned toolchain, the lint and no-comment gates, and the validation task and CI job that every later change is gated by. Implements the foundations of the [Architecture](../specs/architecture/) spec.
 
 **Spec:** [Architecture](../specs/architecture/)
 **Status:** draft
@@ -18,32 +18,50 @@ Stand up the Rust host that `tx` 3 is built in: the workspace, a window that dra
 
 ### Testing Requirements
 
-This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
-- Rust MUST pass the formatter and the linter with warnings treated as errors; the plugin API declarations and every shipped plugin MUST pass the TypeScript compiler in strict mode.
-- Committed tests MUST NOT be ignored or focused without a documented reason.
+- Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
+- A review finding that a lint rule can express MUST be closed by adding the rule, with its fixture, in the pull request that fixes it.
+- Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
 - The `mise` validation task MUST pass locally, and CI runs the same task.
 
 Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
 
 ### Functional requirements
 
-[Architecture: Product Shape](../specs/architecture/index.md#product-shape), [Platforms and Distribution](../specs/architecture/index.md#platforms-and-distribution), [Development Conventions](../specs/architecture/index.md#development-conventions) and [Continuous Integration](../specs/architecture/index.md#continuous-integration) own the behavior this change begins to implement. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
+[Architecture: Product Shape](../specs/architecture/index.md#product-shape), [Platforms and Distribution](../specs/architecture/index.md#platforms-and-distribution), [Development Conventions](../specs/architecture/index.md#development-conventions), [Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Continuous Integration](../specs/architecture/index.md#continuous-integration) own the behavior this change begins to implement. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
 
 - Work for 3.0.0 MUST land on a long-lived `v3` branch. CI MUST run for pull requests that target it and for pushes to it, release tooling MUST NOT release from it, and the default branch MUST keep building and releasing unchanged until `v3` is merged into it. No change document does that: the maintainer merges `v3` by hand once the work is complete.
 - The UI framework MUST be depended on by the renderer and shell crates only, and the validation task MUST fail when any other crate depends on it.
-- The validation task MUST be one `mise` task that runs formatting, linting, tests, coverage thresholds, and the dependency licence and advisory check. The TypeScript and web steps are added by [0048](./0048-run-plugins-in-an-isolate.md) and [0050](./0050-add-the-web-target.md) to the same task.
+- The validation task MUST be one `mise` task that runs formatting, linting, the comment check, the suppression check, the file classification check, the project rules with their fixtures, tests, coverage thresholds, and the dependency licence and advisory check. The TypeScript and web steps are added by [0048](./0048-run-plugins-in-an-isolate.md) and [0050](./0050-add-the-web-target.md) to the same task.
 - The coverage configuration MUST list every excluded path with its reason, and MUST start with only the renderer and shell crates excluded.
 - The CI workflow MUST keep the required job name `CI` and the documentation-only skip the current workflow has.
 - The window MUST draw with the bundled font in regular and bold, and the font's licence MUST ship beside it.
+- The lint configuration, the comment check, the suppression check, the file classification and the project rule set MUST be merged in the first pull request of this change that adds a source file, and that pull request MUST pass them.
+- The comment check added here MUST cover Rust, including documentation comments and the `doc` attribute. [0048](./0048-run-plugins-in-an-isolate.md) extends it to TypeScript and JavaScript and [0050](./0050-add-the-web-target.md) to the page shell, each before it adds a file in that language. The list of permitted directives MUST start empty.
+- The suppression directives of every tool the validation task runs MUST also be rejected as text anywhere in a source file, by a check separate from the comment rule. The rule engine honours its own suppression comment, so the comment rule alone can be switched off from inside a file.
+- The files on `v3` when this change starts are awaiting removal by [0059](./0059-release-3-0-0.md) and are outside these checks until then. They MUST be excluded as a list of file names taken from the branch at that point, never as a directory pattern, so that a file added afterwards is always checked. A file MUST NOT be added to the list unless it arrives by merging the default branch.
+- `AGENTS.md` and `REVIEW.md` on `v3` MUST state the rules of [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) in this change, ahead of their rewrite in [0059](./0059-release-3-0-0.md): source carries no comments; an exception takes only the checked form and is named in the pull request description; a review finding that a rule can express is closed by adding the rule, its fixture and the fix for every instance; a reviewer names the rule when it reports such a finding and never asks for a comment.
 
 #### Scenario: The renderer boundary is enforced
 
 - **GIVEN** a crate other than the renderer or shell that adds a dependency on the UI framework
 - **WHEN** the validation task runs
 - **THEN** it fails and names the crate
+
+#### Scenario: The rule engine's own suppression does not hide a comment
+
+- **GIVEN** a Rust file with a comment on a line that ends in the rule engine's suppression directive
+- **WHEN** the validation task runs
+- **THEN** it fails and names the directive
+
+#### Scenario: A new file under an old directory is checked
+
+- **GIVEN** a pull request that adds a file with a comment beside files that are excluded as awaiting removal
+- **WHEN** the validation task runs
+- **THEN** it fails on the new file
 
 ## Design
 
@@ -73,6 +91,21 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 - **Decision**: Measure coverage with an LLVM-based coverage tool and check licences and advisories with a dependency auditing tool, both pinned through `mise`.
   - **Why**: They are the standard tools for a Rust workspace and both are permissively licensed.
   - **Alternatives considered**: No coverage gate, which leaves the coverage rule unenforced.
+- **Decision**: Lint Rust from one workspace lint table that every crate inherits, denying compiler warnings, `unsafe_code`, Clippy's default and `pedantic` groups, and a named set of `restriction` lints that includes `allow_attributes` and `allow_attributes_without_reason`.
+  - **Why**: `pedantic` is the strictest group Clippy publishes for general use; `restriction` is published as a menu to pick from. The two attribute lints leave `#[expect(..., reason = "...")]` as the only way to make an exception: it sits on one item, carries its reason, and is itself reported once the lint stops firing.
+  - **Alternatives considered**: Clippy's defaults, which leaves the stricter rules to be introduced later against existing code; `#[allow]`, which never reports that it has gone stale.
+- **Decision**: Leave out the lints that demand a comment, with that reason recorded beside them: `missing_docs`, `clippy::missing_errors_doc`, `clippy::missing_panics_doc`, `clippy::missing_safety_doc` and `clippy::undocumented_unsafe_blocks`. The configuration is the authoritative list.
+  - **Why**: They contradict the comment ban, and two of them are in `pedantic`, where they would reject every public function that returns a `Result` or can panic.
+  - **Alternatives considered**: Keeping them and permitting documentation comments, which reopens the question of which prose is allowed.
+- **Decision**: Enforce the comment ban and the project rules with ast-grep, pinned through `mise`, with rules and fixtures in one `lint/` directory.
+  - **Why**: It matches syntax-tree nodes, so a string is never taken for a comment; one tool covers Rust, TypeScript, JavaScript, HTML and CSS; a rule is a few lines of configuration with its own test command, which keeps turning a review finding into a rule cheap; and it is MIT licensed. Tried against version 0.51.3: the `line_comment` and `block_comment` kinds reported all six Rust comment forms, an `attribute` rule reported `#[doc = "..."]`, the `comment` kind reported every TypeScript form, and none reported comment markers inside a string or a template literal.
+  - **Alternatives considered**: Custom Clippy lints, which need a nightly toolchain and cover only Rust; a text search, which cannot tell a comment from a string; rules written as plugins of the TypeScript linter, whose findings a comment can suppress.
+- **Decision**: Reject suppression directives with a text search, separate from the rule engine.
+  - **Why**: In the same trial a comment on a line ending in `ast-grep-ignore` was not reported. A directive is a fixed token, so a text search for it misses nothing, and rejecting the token inside a string as well costs nothing.
+  - **Alternatives considered**: Relying on the comment rule alone.
+- **Decision**: Write no shell scripts: build and check steps are `mise` tasks or Rust.
+  - **Why**: A language may hold source only once it is formatted, linted and checked for comments, and the usual shell linter is licensed GPL-3.0, which the dependency rule sends to the maintainer for acceptance first.
+  - **Alternatives considered**: Adding a shell linter now, for scripts that do not exist.
 
 ### Non-Goals
 
@@ -86,6 +119,12 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 - [ ] Branch
   - [ ] Create the `v3` branch from the default branch and run CI on it
   - [ ] Confirm release tooling ignores it
+- [ ] Lint and comment gates, in the first pull request that adds source
+  - [ ] Add the workspace lint table and the check that fails a crate that does not inherit it
+  - [ ] Pin the rule engine in `mise`; add the Rust comment rules and the `doc` attribute rule under `lint/`, with a fixture for each comment form and one with comment markers inside strings
+  - [ ] Add the text check for suppression directives, with a fixture for each tool's directive
+  - [ ] Add the file classification and the list of files excluded until [0059](./0059-release-3-0-0.md) removes them
+  - [ ] State the rules in `AGENTS.md` and `REVIEW.md`
 - [ ] Workspace and toolchain
   - [ ] Create the Cargo workspace and the crates above, with `tx-render` the only crate depending on the UI framework
   - [ ] Pin Rust, the TypeScript compiler, and every build tool in `mise.toml`
@@ -95,7 +134,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
   - [ ] Report a window that cannot open on standard error and exit 1
   - [ ] Unit-test cell metrics and the quit path that does not need a display
 - [ ] Quality gates
-  - [ ] Add formatter, linter with warnings as errors, tests, and coverage thresholds with the exclusion list
+  - [ ] Add the formatter, tests, and coverage thresholds with the exclusion list
   - [ ] Add the dependency licence and advisory check with an explicit allow list
   - [ ] Add the check that only the renderer and shell depend on the UI framework
   - [ ] Expose all of it as one `mise` task
@@ -106,6 +145,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 ## Open Questions
 
 - [ ] Is 100% line and function coverage for everything outside the renderer and shell the intended bar?
+- [ ] Which Clippy `restriction` lints join the starting set beyond the two attribute lints? Candidates are `unwrap_used`, `dbg_macro`, `todo` and `unimplemented`.
 
 ## References
 
