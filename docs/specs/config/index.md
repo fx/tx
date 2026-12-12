@@ -96,8 +96,8 @@ type Storage = {
 - Hand-editing remains supported: a value a user writes into the document under a plugin's entry MUST be what that plugin next reads, and an entry a user seeds before a marketplace is installed MUST be read by its plugin once it is.
 - A `plugins` property, or a plugin's entry under it, that exists and is not a JSON object MUST make that plugin's reads and writes reject, and MUST be left exactly as it is.
 - The amount one plugin may store MUST be bounded. A write that would exceed the bound MUST be rejected without changing the document.
-- Removing a marketplace MUST delete the stored values of all of its plugins. Without this, a different marketplace later installed under the same name would read what the earlier one stored.
-- If deleting those values fails, `marketplace remove` MUST still report the removal it performed as successful, and MUST separately report that stored values remain and where.
+- Removing a marketplace MUST delete every entry under `plugins` keyed by that marketplace's name, whatever the entry holds, and MUST do so before the marketplace itself is removed. Without this, a different marketplace later installed under the same name would read what the earlier one stored.
+- When those entries cannot be deleted — the document cannot be read, parsed, or written — `marketplace remove` MUST fail, MUST leave the marketplace installed, and MUST name the document. A marketplace MUST NOT be left removed while values stored under its name remain.
 - Values belonging to a plugin that its marketplace has stopped declaring MUST be kept until the marketplace is removed, so a plugin that is renamed back, or restored by moving to another version, finds them.
 - Withdrawing or lacking approval MUST NOT delete anything. A plugin that is withheld keeps its values and reads them again once approved.
 

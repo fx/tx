@@ -221,7 +221,7 @@ const open = await github.issues("fx/tx");
 - A plugin MUST NOT run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, the owner's version is outside the accepted range, the owner is itself refused or withheld, or the declarations form a cycle. The diagnostic MUST name the plugin that is needed, the range that was asked for, what was found, and the remedy. The host MUST NOT install, update, or approve anything in order to satisfy a `uses`.
 - Arguments and results MUST be plain data and MUST cross as copies; a function, a class instance, or anything else that is not plain data MUST make the call reject. A call to a function the provider does not offer MUST reject with an error naming it. The size of a call's arguments and of its result is bounded.
 - Every call MUST carry the identity of the calling plugin, supplied by the host. A caller MUST NOT be able to set or alter it.
-- A provider MUST NOT be loaded until a plugin that uses it first calls it. It runs in its own isolate under [Isolation](#isolation), and there MUST be exactly one running instance of a plugin per running `tx`: every caller reaches the same instance, and so do the plugin's own screen and command when it has them.
+- The host MUST NOT load a plugin because another plugin declares that it uses it. A provider that is not already running MUST be loaded when a call first reaches it. It runs in its own isolate under [Isolation](#isolation), and there MUST be exactly one running instance of a plugin per running `tx`: every caller reaches the same instance, and so do the plugin's own screen and command when it has them.
 - Calls MUST be delivered to a provider in the order they were made. A call lasts until the value the provider's function returned settles.
 - A provider acts with its own approved capabilities and no others. Using a provider MUST NOT give the caller any capability: the caller receives results, and nothing else.
 - A provider answering a call is not answering a key and is not showing a screen. The `clipboard` capability's key-press rule is therefore not met by a call, and the members of `tx` that show something are refused, as [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) states. A provider MAY return [UI](../ui/) description nodes as data for the caller to place in its own screen; it MUST NOT be able to draw on a caller's screen.
@@ -266,15 +266,17 @@ const open = await github.issues("fx/tx");
 - A plugin MUST NOT run while its manifest declares, for it, a capability or a `uses` the user has not approved. A plugin that declares neither needs no approval.
 - Approval MUST be an explicit act of the user who will run the plugin: a confirmation given interactively, or an option given on the command that states the intent. It MUST NOT be inferred from installing, updating, or having approved something else.
 - What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; every origin for `fetch`; every program name for `exec`, with a statement that the program runs with the user's permissions; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
-- The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it when it was approved. A record MUST hold nothing else.
+- The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it and what that provider was shown as able to reach. A record MUST hold nothing else.
 - When a marketplace's manifest later declares, for a plugin, a capability, origin, program or `uses` outside what is recorded, that plugin MUST be withheld until the user approves the new declaration. A declaration that only removes something needs no new approval, and narrows what the plugin may reach immediately.
 - When the plugin that owns a used name comes to belong to a different marketplace than the one recorded, the using plugin MUST be withheld until the user approves the new provider.
-- A request to approve a widened declaration of a provider MUST also list the installed plugins that use it, since what they can cause is widening with it.
+- When a plugin it uses comes to be able to reach more than the record shows for it — because that provider's own approval widened, or the approval of a plugin that provider uses did — the using plugin MUST be withheld until the user approves the wider reach.
+- A request to approve a widened declaration of a provider MUST also show the installed plugins that use it, directly or through other plugins, since what they can cause widens with it. Approving that request MUST approve the wider reach for the plugins it showed, and for no others.
 - `tx marketplace add` MUST ask for approval when it is run on a terminal, after validating the marketplace and before reporting success. When it is not run on a terminal it MUST NOT ask and MUST approve only if `--approve` was given. A marketplace whose declarations were not approved MUST still be installed, MUST have the affected plugins withheld, and the command MUST say how to approve or remove it.
 - `tx marketplace approve <name>` MUST show what the marketplace declares beyond what is recorded and ask for approval. Not run on a terminal, it MUST require `--approve`.
 - `tx marketplace install` MUST follow the same rule as `add` for each marketplace it installs.
 - In the application, opening a withheld plugin MUST show the same information and let the user approve from the keyboard, on the desktop and on the web alike.
-- Removing a marketplace MUST delete its approval records.
+- Removing a marketplace MUST delete its approval records before the marketplace itself is removed. When they cannot be deleted, the marketplace MUST NOT be removed and the command MUST fail.
+- `tx marketplace add` MUST discard any approval record already held under the name it installs, before it asks for approval. An approval never precedes the marketplace it approves.
 - A withheld plugin MUST be reported as withheld, with the command that approves it, wherever it is asked for. It MUST remain listed.
 
 #### Scenario: Approval at installation
@@ -294,6 +296,12 @@ const open = await github.issues("fx/tx");
 - **GIVEN** an approved plugin whose marketplace is updated, or whose local source is edited, to declare one more origin
 - **WHEN** the plugin is next asked for
 - **THEN** it does not run, the new origin is shown, and it runs again once approved
+
+#### Scenario: A provider that widens stops the plugins that use it
+
+- **GIVEN** an approved plugin `notes` that uses `github`, where `github` is approved for `fetch` to one origin
+- **WHEN** `github`'s marketplace is updated to declare `exec` of one program
+- **THEN** neither plugin runs, the request to approve `github` shows the program and shows `notes` as a plugin that uses it, and both run once the user approves that request
 
 #### Scenario: Approval shows what a used plugin can reach
 
@@ -365,6 +373,7 @@ const open = await github.issues("fx/tx");
 - The host MUST own marketplace storage, local names, discovery, ordering, Git operations, diagnostics, and the commands `tx marketplace add`, `list`, `remove`, `install`, `approve`, `pin`, `unpin` and `export`. `install` is owned by [Configured Marketplaces](#configured-marketplaces), `approve` by [Approval](#approval), `pin` and `unpin` by [Updates: Marketplace Versions and Pins](../updates/index.md#marketplace-versions-and-pins), and `export` by [Web Deployments](#web-deployments).
 - An installed marketplace MUST have a local name. `--name` sets it; otherwise it MUST be derived from the last component of the source — with a `.git` suffix removed for a Git source — and a name that cannot be derived safely MUST be reported as requiring `--name`. A name already installed MUST be rejected.
 - Installed marketplaces MUST live under the per-user data directory, one entry per name, per [Architecture: State Ownership](../architecture/index.md#state-ownership).
+- What `marketplace remove` deletes before the marketplace itself, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
 - `marketplace add` MUST accept Git clone sources and expand bare GitHub `owner/repository` shorthand to its HTTPS clone source.
 - A Git source that is HTTP(S), whether typed as such or produced by shorthand expansion, MUST be attempted over HTTP(S) first.
 - When that attempt fails, for any reason, `marketplace add` MUST retry the clone exactly once against the SSH source derived from it, under the same requested name and the same target path. A Git source that is not HTTP(S) MUST be attempted exactly once.

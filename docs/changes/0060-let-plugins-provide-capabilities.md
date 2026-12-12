@@ -35,7 +35,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The runtime interface from [0048](./0048-run-plugins-in-an-isolate.md) MUST gain call delivery, so the desktop engine and the web worker implement it once and nothing above them differs.
 - Every call MUST pass through the host. Two isolates MUST NOT be connected directly, on any target, because the host is where caller identity is attached and where `uses`, bounds and approval are enforced.
 - The approval text function from [0053](./0053-grant-declared-capabilities.md) MUST be extended to show each used plugin with its marketplace and its reach through the plugins it uses in turn; it MUST NOT be duplicated.
-- The approval store MUST record, per used name, the marketplace that provided it when it was approved.
+- The approval store MUST gain, per used name, the providing marketplace and the reach that was shown, and the comparison that withholds a using plugin when either changes.
 - The bound on the size of a call's arguments and result MUST be chosen here and recorded in [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 - Every refusal and withholding path in the spec MUST have a test: an undeclared `use`, a missing provider, a version outside the range, a cycle, a withheld provider, a provider whose marketplace changed, arguments that are not plain data, and a function the provider does not offer.
 - A test MUST show that a caller cannot set or alter the identity a provider is told.
@@ -82,7 +82,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Provider failure rejects waiting calls and the next call starts it afresh; reload restarts used providers
 - [ ] Approval
   - [ ] Show each used plugin, its marketplace, and its reach in the approval text
-  - [ ] Record the providing marketplace and withhold when it changes
+  - [ ] Record the providing marketplace and the reach shown; withhold when either changes
   - [ ] List the plugins that use a provider when its declaration widens
 - [ ] Web and headless
   - [ ] Call delivery in the web worker runtime, with browser tests

@@ -32,7 +32,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 The [Config](../specs/config/) spec owns the behavior this change implements, in full. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
 
 - The minimal document reader and writer [0051](./0051-add-marketplaces.md) introduced MUST be replaced by this implementation, leaving one owner of the document.
-- Deleting a marketplace's stored values on removal extends `marketplace remove` from [0051](./0051-add-marketplaces.md).
+- Deleting a marketplace's stored values on removal, ordered before the marketplace is removed and failing the removal when it cannot be done, extends `marketplace remove` from [0051](./0051-add-marketplaces.md).
 - The per-plugin size bound MUST be chosen here and recorded in the Config spec.
 - On the web, stored values MUST be kept in browser storage scoped to the deployment's origin and MUST be covered by a browser test.
 

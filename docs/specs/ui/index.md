@@ -85,7 +85,7 @@ type Style = {
 type Sizing = {
   /** Take the space left over along the parent's direction. */
   grow?: boolean;
-  /** Fixed size, in cells. */
+  /** Fixed size, in cells: a whole number, zero or more. */
   width?: number;
   height?: number;
 };
@@ -99,7 +99,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a negative or non-finite size, or a colour that is not `#rrggbb` MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height` or `gap` that is not a whole number of cells, zero or more, or a colour that is not `#rrggbb` MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
 - A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.

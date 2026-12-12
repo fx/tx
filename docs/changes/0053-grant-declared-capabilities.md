@@ -38,7 +38,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - `fetch` on the desktop MUST check the origin before connecting and on every redirect, and MUST NOT send cookies, stored credentials, or identifying headers. On the web it MUST go through the page with credentials omitted.
 - `exec` MUST spawn the program directly with an argument vector. No code path may build a command string.
 - The size bounds on clipboard writes, responses, and collected output MUST be enforced and tested.
-- Removing a marketplace MUST delete its approval records, extending `remove` from [0051](./0051-add-marketplaces.md).
+- Deleting approval records on removal, ordered before the marketplace is removed, and discarding stale records on `add`, extend the commands from [0051](./0051-add-marketplaces.md).
 
 #### Scenario: Both surfaces show the same approval
 
