@@ -34,7 +34,7 @@ The [Grid](../specs/grid/) spec owns the behavior this change implements, in ful
 - Geometry MUST be pure functions in `tx-ui` shared by the node and by printing, so the two can never disagree.
 - Printing MUST go through the headless output path from [0052](./0052-add-the-launch-surface.md) and the colour decision from [0055](./0055-theme-the-application.md).
 - Row selection MUST be built on the dialog state machine from [0056](./0056-add-select-and-input-nodes.md), not beside it.
-- Character width MUST use the answer [0049](./0049-render-the-ui-tree.md) settled, so printed and drawn columns align the same way.
+- Character width MUST use the one measure [0049](./0049-render-the-ui-tree.md) is required to decide and record, so printed and drawn columns align the same way.
 - The demonstration plugin MUST gain grid scenarios, the printing ones as its command.
 
 ## Design

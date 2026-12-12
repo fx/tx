@@ -37,6 +37,7 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 - Key names MUST be normalised from the UI framework's names in one table that [0050](./0050-add-the-web-target.md) reuses.
 - Vector images SHOULD be rasterised at the size they occupy on screen times the display scale; the prototype rasterised at the size the markup stated.
 - The prototype's demonstration plugin MUST be ported to the `tx` API and kept type-checked, growing with each later change.
+- How many cells a character that is not one cell wide occupies MUST be decided here and recorded in [UI: Cells and Layout](../specs/ui/index.md#cells-and-layout), as one measure for drawn and printed text, because [0057](./0057-add-grid-nodes-and-printing.md) aligns columns with it.
 
 ## Design
 
@@ -82,10 +83,13 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
   - [ ] Keep host paths and environment values out of it
 - [ ] Demonstration plugin
   - [ ] Port the prototype's plugin to the `tx` API, exercising every node in this change
+- [ ] Character width
+  - [ ] Decide the cell width of wide, combining and emoji characters and record it in the UI spec
+  - [ ] One measuring function, with reference cases
 
 ## Open Questions
 
-- [ ] How wide is a character that is not one cell wide? The spec leaves it open; layout needs an answer before [0057](./0057-add-grid-nodes-and-printing.md) aligns columns.
+None.
 
 ## References
 

@@ -222,7 +222,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - Should there be a scrolling container, and wrapped text?
 - Should text on screen be selectable with a pointer, on the desktop and on the web?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
-- How wide is a character that is not one cell wide, and is that width the same as [Grid](../grid/) uses to align columns?
+- How wide is a character that is not one cell wide? [Change 0049](../../changes/0049-render-the-ui-tree.md) decides it and records it here, as the one measure [Grid](../grid/) also uses to align columns.
 - Should a description be able to request animation, such as a spinner, without the plugin running a timer?
 - Should vector images be drawn at the display's density rather than at the size their own markup states? The prototype needed markup about twice the on-screen size to stay sharp.
 - Should a plugin be able to draw over the whole window, including where the host would show its own hints?
