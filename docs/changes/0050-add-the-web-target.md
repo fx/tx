@@ -36,7 +36,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The time bound MUST be enforced by stopping the worker; the memory bound cannot be enforced in a browser, and the documentation MUST say so.
 - The bundle MUST build with the stable toolchain, MUST NOT need cross-origin isolation headers, and MUST be tested served from a path below the origin root.
 - The browser tests MUST be part of the validation task and MUST run the built bundle, including the layout and key parity cases from [0049](./0049-render-the-ui-tree.md).
-- The reserved keys for the web MUST be settled here and recorded in the Architecture spec, since browsers reserve the desktop prototype's bindings.
+- A browser test MUST show, in every tested browser, that each reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell) reaches the application and that the browser does not act on it. A key a browser withholds MUST be rebound in the Architecture spec for every target, not worked around on the web alone.
 - This change adds code that restricts what untrusted plugin code can reach in a browser. It MUST be reviewed for security before it merges.
 
 #### Scenario: Isolation probes run in a real browser
@@ -85,7 +85,7 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
   - [ ] Rendering, keys, reload, failure screen, time bound, isolation probes
   - [ ] Layout and key parity with the desktop
 - [ ] Reserved keys on the web
-  - [ ] Choose bindings no supported browser reserves and record them in the Architecture spec
+  - [ ] Browser test that each reserved key reaches the application; rebind in the Architecture spec if a browser withholds one
 
 ## Open Questions
 

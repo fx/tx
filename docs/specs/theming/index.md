@@ -22,7 +22,7 @@ Theming resolves both by giving the decision one owner. `tx` draws its own inter
 
 ### Themes
 
-- Exactly one theme MUST be in effect for the application, and everything the host draws — the home screen, the failure screen, every node of a plugin's description — MUST take its appearance from it.
+- Exactly one theme MUST be in effect for the application, and everything the host draws — the approval screen, every diagnostic, every node of a plugin's description — MUST take its appearance from it.
 - A theme MUST define the canvas: the background colour, the default foreground colour, the colour each named hue is drawn in, and the colour dimmed text is drawn in.
 - A theme MUST define an appearance for every variable [Theme Variables](#theme-variables) names, so nothing that names one has to handle an unresolved variable.
 - The host MUST NOT name a colour, a dim, a bold, or an inversion itself where a variable exists for the role it is drawing.
@@ -103,7 +103,7 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 #### Scenario: Nothing shipped carries a hue
 
 - **GIVEN** the default theme
-- **WHEN** the home screen, a select, and a grid naming `positive`, `caution`, and `danger` are drawn
+- **WHEN** a diagnostic, a select, and a grid naming `positive`, `caution`, and `danger` are drawn
 - **THEN** every cell on screen is the background, the foreground, the dimmed colour, or the inversion of one of them
 
 ### Colour Enablement

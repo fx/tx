@@ -32,7 +32,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 [Architecture: Product Shape](../specs/architecture/index.md#product-shape), [Platforms and Distribution](../specs/architecture/index.md#platforms-and-distribution), [Development Conventions](../specs/architecture/index.md#development-conventions) and [Continuous Integration](../specs/architecture/index.md#continuous-integration) own the behavior this change begins to implement. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
 
-- This work MUST land where it cannot break what is released: the default branch MUST keep building and releasing unchanged until [0059](./0059-release-3-0-0.md) replaces what is on it. See Open Questions for where that is.
+- Work for 3.0.0 MUST land on a long-lived `v3` branch. CI MUST run for pull requests that target it and for pushes to it, release tooling MUST NOT release from it, and the default branch MUST keep building and releasing unchanged until [0059](./0059-release-3-0-0.md) merges `v3` into it.
 - The UI framework MUST be depended on by the renderer and shell crates only, and the validation task MUST fail when any other crate depends on it.
 - The validation task MUST be one `mise` task that runs formatting, linting, tests, coverage thresholds, and the dependency licence and advisory check. The TypeScript and web steps are added by [0048](./0048-run-plugins-in-an-isolate.md) and [0050](./0050-add-the-web-target.md) to the same task.
 - The coverage configuration MUST list every excluded path with its reason, and MUST start with only the renderer and shell crates excluded.
@@ -83,6 +83,9 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 
 ## Tasks
 
+- [ ] Branch
+  - [ ] Create the `v3` branch from the default branch and run CI on it
+  - [ ] Confirm release tooling ignores it
 - [ ] Workspace and toolchain
   - [ ] Create the Cargo workspace and the crates above, with `tx-render` the only crate depending on the UI framework
   - [ ] Pin Rust, the TypeScript compiler, and every build tool in `mise.toml`
@@ -102,7 +105,6 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 
 ## Open Questions
 
-- [ ] Where does this work land until 3.0.0? Recommended: a long-lived `v3` branch that CI also runs on, with the default branch continuing to release fixes, merged by [0059](./0059-release-3-0-0.md). The alternative, landing on the default branch, makes every merged `feat` a release candidate containing unfinished work.
 - [ ] Is 100% line and function coverage for everything outside the renderer and shell the intended bar?
 
 ## References

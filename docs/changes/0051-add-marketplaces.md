@@ -37,6 +37,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - Capability declarations are validated for shape here. Until [0053](./0053-grant-declared-capabilities.md) lands, a plugin that declares any capability is installed and withheld.
 - The `<source>@<ref>` suffix, `pin`, `unpin`, and choosing a compatible version at addition are owned by [Updates](../specs/updates/) and implemented in [0058](./0058-add-updates.md); until then `add` installs the default branch tip.
 - The `provides` and `uses` members are validated and resolved by [0060](./0060-let-plugins-provide-capabilities.md); until then a plugin that declares either is installed and withheld.
+- The `home` member is validated here; which plugin has the home screen is resolved, and reported by `marketplace list`, in [0052](./0052-add-the-launch-surface.md).
 - This change runs Git against remotes and handles credentials in URLs. The redaction and non-interactive rules MUST each have tests, and the change MUST be reviewed for security before it merges.
 
 ## Design

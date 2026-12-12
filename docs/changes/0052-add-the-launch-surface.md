@@ -2,7 +2,7 @@
 
 ## Summary
 
-Give `tx` its two ways in: the command line that resolves a name to a host command or a plugin and runs plugin commands headless, and the application shell with a home screen that lists, opens and switches plugins. Implements [Architecture: Command Line](../specs/architecture/index.md#command-line), [Application Shell](../specs/architecture/index.md#application-shell) and [Plugin System: Plugin Commands](../specs/plugin-system/index.md#plugin-commands).
+Give `tx` its two ways in: the command line that resolves a name to a host command or a plugin and runs plugin commands headless, and the application shell, which opens on the plugin that claims the home screen and switches between plugins. Implements [Architecture: Command Line](../specs/architecture/index.md#command-line), [Application Shell](../specs/architecture/index.md#application-shell) and [Plugin System: Plugin Commands](../specs/plugin-system/index.md#plugin-commands).
 
 **Spec:** [Architecture](../specs/architecture/)
 **Status:** draft
@@ -11,7 +11,7 @@ Give `tx` its two ways in: the command line that resolves a name to a host comma
 ## Motivation
 
 - `tx` has a command line: host commands, and plugin commands that scripts and other programs run. Neither exists in the prototype, which opened one plugin given as a path.
-- With marketplaces installed there must be a way to find and open a plugin from inside the application.
+- The application has no screen of its own to open on. It needs the rule that gives the home screen to a plugin, and something to show when no plugin claims it.
 
 ## Requirements
 
@@ -34,10 +34,10 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The headless path MUST NOT link against or initialise anything that needs a display. CI MUST run the headless tests in an environment with no display server.
 - A plugin command MUST run in the same runtime and isolate as a screen, through the interface from [0048](./0048-run-plugins-in-an-isolate.md).
 - Standard input MUST be delivered as it arrives, and an interrupt from the terminal MUST end the process leaving the terminal usable.
-- The home screen MUST be a host screen: the host builds its description and draws it through the same path as a plugin's. Listing installed plugins and opening one MUST NOT be offered to any plugin, and the plugin API MUST stay exactly what [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api) publishes.
-- The desktop reserved keys MUST be settled here and recorded in the Architecture spec.
+- Which plugin has the home screen MUST be computed in `tx-market` from manifests, beside name ownership, as [Plugin System: Home Screen](../specs/plugin-system/index.md#home-screen) defines. The host MUST NOT draw a launcher of its own; with no claim it shows the diagnostic the Architecture spec requires. The `plugins` capability a launcher needs arrives with [0053](./0053-grant-declared-capabilities.md).
+- The reserved keys MUST be bound as [Architecture: Application Shell](../specs/architecture/index.md#application-shell) records them, in one place both targets share.
 - Refused plugins MUST be shown through the failure screen path from [0049](./0049-render-the-ui-tree.md); the approval screen itself arrives with [0053](./0053-grant-declared-capabilities.md).
-- On the web, the home screen MUST list the plugins of the deployment's marketplaces, read and validated by the same `tx-market` code the desktop uses, as [Plugin System: Web Deployments](../specs/plugin-system/index.md#web-deployments) requires. This is where the web target first loads a marketplace rather than a single bundled plugin.
+- On the web, plugin names and the home screen claim MUST be resolved from the deployment's marketplaces, read and validated by the same `tx-market` code the desktop uses, as [Plugin System: Web Deployments](../specs/plugin-system/index.md#web-deployments) requires. This is where the web target first loads a marketplace rather than a single bundled plugin.
 
 #### Scenario: Headless without a display
 
@@ -53,9 +53,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Decisions
 
-- **Decision**: Draw the home screen in the host, from a description.
-  - **Why**: Listing and opening other plugins is authority no plugin holds. A host screen needs no member beyond the published API and still exercises the description path.
-  - **Alternatives considered**: Shipping it as a plugin with a host-reserved capability, which would make the published API not the whole API.
+- **Decision**: Give the home screen to a plugin and draw no launcher in the host.
+  - **Why**: A launcher is a feature. The host stays a surface, and the first claim is decidable from manifests with nothing to store.
+  - **Alternatives considered**: A host-drawn launcher, which would be the one screen no plugin could replace.
 
 ### Non-Goals
 
@@ -75,15 +75,14 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Exit status from the returned value; failures on standard error
   - [ ] Tests that run with no display server
 - [ ] Home screen and switching
-  - [ ] Host home screen listing installed plugins and showing the reserved keys
+  - [ ] Resolve the home screen claim; show the no-claim diagnostic with the reserved keys
   - [ ] Open, return, keep state for the session, and reload
-  - [ ] Record the desktop reserved keys in the Architecture spec
 - [ ] Opening a screen from the command line
   - [ ] `tx <plugin> [arguments]` for a screen-only plugin
   - [ ] A command handing over to its screen
 - [ ] Marketplaces on the web
   - [ ] Read the deployment's marketplace index and manifests and validate them with `tx-market`
-  - [ ] List and open their plugins from the home screen, with a browser test
+  - [ ] Resolve names and the home screen claim from them and open a plugin by address, with a browser test
 
 ## Open Questions
 

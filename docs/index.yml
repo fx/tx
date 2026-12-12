@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, headless commands, declared capabilities and approval, capabilities plugins provide to each other, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, headless commands, declared capabilities and approval, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -449,7 +449,7 @@ changes:
   - id: "0052"
     name: add-the-launch-surface
     path: changes/0052-add-the-launch-surface.md
-    description: Resolve the command line, run plugin commands headless, and ship the home screen that opens and switches plugins
+    description: Resolve the command line, run plugin commands headless, and open the application on the plugin that claims the home screen
     spec: architecture
     status: draft
     depends_on: ["0049", "0050", "0051"]

@@ -22,7 +22,7 @@ Related specs: [Architecture](../architecture/) owns the command line, the appli
 
 ### Plugin Model
 
-- A plugin MUST be identified by the `name` its marketplace manifest gives it. That name is what the user types after `tx`, what the home screen lists, and what another plugin names to use it.
+- A plugin MUST be identified by the `name` its marketplace manifest gives it. That name is what the user types after `tx`, what `tx.plugins` reports and opens, and what another plugin names to use it.
 - A plugin's code MUST be the file its manifest `entry` names, together with any modules that file imports by relative path. A relative import MUST resolve to a file inside the plugin's own marketplace after symbolic links are resolved; anything else — a bare module name, an absolute path, a URL, or a path that leaves the marketplace — MUST be refused with a diagnostic naming the specifier.
 - Plugin source MUST be accepted as TypeScript or JavaScript modules. The host MUST remove type syntax before running it and MUST NOT require a build step, a compiler, or a package manager on the user's machine.
 - The host MUST NOT type-check a plugin when loading it. A type error does not prevent a plugin from running; a syntax error does, and MUST be reported with the file and position.
@@ -65,6 +65,7 @@ declare const tx: {
   readonly storage: Storage;                              // owned by Config
   fetch(request: FetchRequest): Promise<FetchResponse>;
   exec(request: ExecRequest): Promise<ExecResult>;
+  readonly plugins: Plugins;
 
   /** Interactive requests and tabular output. Owned by Dialogs and Grid. */
   select<T>(request: SelectRequest<T>): Promise<SelectResult<T> | undefined>;
@@ -164,7 +165,7 @@ type Invocation = {
 
 ### Capabilities
 
-A capability is access to something outside the plugin. The host provides four; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
+A capability is access to something outside the plugin. The host provides five; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
 
 ```ts
 type FetchRequest = {
@@ -204,15 +205,29 @@ type ExecResult = {
   readonly stdout: string;
   readonly stderr: string;
 };
+
+type PluginInfo = {
+  readonly name: string;
+  readonly marketplace: string;
+  readonly description?: string;
+};
+
+type Plugins = {
+  /** Every plugin that owns its name, in listing order. */
+  list(): Promise<readonly PluginInfo[]>;
+  /** Open a plugin's screen in place of this one. */
+  open(name: string, args?: readonly string[]): void;
+};
 ```
 
-- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), and `exec` (a non-empty array of program names). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
+- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), `exec` (a non-empty array of program names), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
 - **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered. The text a plugin may write in one call is bounded.
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
 - **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
 - **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
+- **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name, args)` MUST open that plugin in the application exactly as the user naming it would, including the approval request or diagnostic when it is withheld or refused, and MUST be refused for a name no plugin owns. `open` MUST be honoured only while the calling plugin's screen is the one being shown; at any other time, and in a headless command, it MUST be refused. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
 
 #### Scenario: An undeclared origin is refused
@@ -360,7 +375,7 @@ const open = await github.issues("fx/tx");
 
 - A marketplace MUST carry its manifest at `.tx/config.json`, relative to the repository root.
 - The manifest MUST be a JSON object with a non-empty `plugins` array, and MAY carry the compatibility fields [Marketplace Compatibility](#marketplace-compatibility) owns. Keys this document does not define MUST be ignored at the top level.
-- Each element of `plugins` MUST be an object with a `name` and an `entry`. It MAY carry a `description` string, the `capabilities` object [Capabilities](#capabilities) owns, and the `provides` and `uses` objects [Provided Capabilities](#provided-capabilities) owns.
+- Each element of `plugins` MUST be an object with a `name` and an `entry`. It MAY carry a `description` string, a `home` boolean that [Home Screen](#home-screen) owns, the `capabilities` object [Capabilities](#capabilities) owns, and the `provides` and `uses` objects [Provided Capabilities](#provided-capabilities) owns.
 - `name` MUST begin with an ASCII letter or digit and continue with ASCII letters, digits, `.`, `_` or `-`; MUST be unique within the manifest; and MUST NOT be a name [Architecture: Command Line](../architecture/index.md#command-line) reserves.
 - `entry` MUST be a non-empty repository-relative path that stays inside the marketplace, and MUST resolve, after symbolic links are resolved, to a regular file inside the marketplace.
 - An element carrying a `package` member MUST be refused with a diagnostic stating that the plugin targets an earlier major version of `tx`. `tx` installs no dependencies and runs no lifecycle scripts.
@@ -399,7 +414,7 @@ const open = await github.issues("fx/tx");
 ### Plugin Names
 
 - A plugin name MUST refer to at most one plugin. Where more than one installed marketplace declares the same name, the plugin of the marketplace whose name sorts first owns it, and within one marketplace the manifest already forbids duplicates.
-- A plugin that does not own its name MUST NOT be reachable by that name — from the command line, from the application, or by a plugin that uses that name — MUST NOT be listed on the home screen or in root usage, and MUST be reported, naming both marketplaces, by `tx marketplace add` when the addition creates the conflict and by `tx marketplace list` thereafter.
+- A plugin that does not own its name MUST NOT be reachable by that name — from the command line, from the application, or by a plugin that uses that name — MUST NOT be reported by `tx.plugins.list` or in root usage, and MUST be reported, naming both marketplaces, by `tx marketplace add` when the addition creates the conflict and by `tx marketplace list` thereafter.
 - Marketplace order MUST be the order of marketplace names compared by code unit, and MUST be the same on every invocation.
 - Deciding who owns a name MUST read only manifests. It MUST NOT load any plugin.
 
@@ -408,6 +423,28 @@ const open = await github.issues("fx/tx");
 - **GIVEN** installed marketplaces `alpha` and `beta`, both declaring a plugin `notes`
 - **WHEN** the user runs `tx notes`, and then `tx marketplace list`
 - **THEN** the plugin from `alpha` runs, and the listing reports that `beta`'s `notes` is hidden by `alpha`'s
+
+### Home Screen
+
+The host has no home screen of its own. A plugin claims it.
+
+- A plugin claims the home screen by declaring `"home": true` in its manifest entry.
+- The home screen MUST be the screen of the first plugin that claims it and owns its name, taking marketplaces in the order [Plugin Names](#plugin-names) defines and, within a marketplace, plugins in manifest order. A later claim MUST have no effect and MUST NOT be an error.
+- Which plugin has the home screen MUST be decided from manifests alone, without loading any plugin. `tx marketplace list` MUST report which plugin has it and which claims lost to it.
+- The plugin that has the home screen is an ordinary plugin. It MUST be isolated, approved, withheld and refused by the same rules as any other, and MUST have no access another plugin could not declare. When it is withheld, refused, or offers no screen, the home screen MUST show that approval request or diagnostic; the host MUST NOT fall through to the next claim.
+- What the application shows when nothing claims the home screen is owned by [Architecture: Application Shell](../architecture/index.md#application-shell).
+
+#### Scenario: The first claim wins
+
+- **GIVEN** installed marketplaces `alpha` and `beta`, each with a plugin that declares `"home": true`
+- **WHEN** the user runs `tx`, and then `tx marketplace list`
+- **THEN** the application opens on `alpha`'s plugin, and the listing reports that it has the home screen and that `beta`'s claim lost to it
+
+#### Scenario: A launcher is an ordinary plugin
+
+- **GIVEN** a plugin that claims the home screen and is approved for `plugins`
+- **WHEN** it lists the installed plugins and the user picks one
+- **THEN** the picked plugin's screen replaces it, and the key that returns to the home screen brings the launcher back as it was left
 
 ### Marketplace Management
 
@@ -719,13 +756,13 @@ The web target cannot clone a repository. A deployment offers the marketplaces i
 
 - **GIVEN** two installed marketplaces exported into a web bundle's `marketplaces/` directory
 - **WHEN** a browser opens the deployment
-- **THEN** the home screen lists the plugins of those two marketplaces and no others
+- **THEN** the plugins of those two marketplaces, and no others, can be opened and are what `tx.plugins.list` reports
 
 ## Design
 
 ### Ownership
 
-The host owns everything in this document: loading and isolating plugins, the `tx` object, capabilities and approval, carrying calls between plugins, and marketplaces. The home screen and the approval screen are the host's own, because they list, open and approve plugins, which no plugin may do. Every other screen `tx` ships is an ordinary plugin that uses the same API as any other.
+The host owns everything in this document: loading and isolating plugins, the `tx` object, capabilities and approval, carrying calls between plugins, and marketplaces. The approval screen and the diagnostics are the host's own, because approving and reporting on plugins is something no plugin may do. Every other screen, the home screen included, is an ordinary plugin's and uses the same API as any other.
 
 ### Why Isolation Is the Default
 
@@ -742,6 +779,10 @@ Isolates share no objects, so one plugin cannot hand another a function or a com
 The host being in the middle is also what makes the arrangement safe to approve. A caller borrows what its provider can reach, so approval shows the provider's reach beside the caller's own; the provider is told by the host who is calling, so it can refuse; and a provider with broad access that changes hands, or widens, stops its callers until the user has looked again.
 
 A provider is named by its plugin name rather than by a separate capability name so that there is one namespace to own, list, collide in, and approve. A plugin that wants to offer two things offers two plugins.
+
+### Why the Home Screen Is a Plugin's
+
+A launcher is a feature, and features belong to plugins. A host-drawn home screen would be the one screen no plugin could replace, and would need the host to decide what a launcher looks like. Instead the host offers a surface and one capability, `plugins`, that any plugin may declare and the user approves like any other; a launcher is then an ordinary plugin that claims the home screen. The first claim wins because that is decidable from manifests with no setting to store; letting the user choose is an open question.
 
 ### Why There Are No Package Dependencies
 

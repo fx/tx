@@ -2,7 +2,7 @@
 
 ## Overview
 
-`tx` is an extensible toolbox that looks and feels like a terminal application and is not one. It is an application that draws a grid of monospace cells itself, driven primarily from the keyboard, and it runs as a desktop window and as a web page from one codebase. Features are supplied by plugins written in TypeScript that the host runs in isolation, and plugins build on each other through the host; the host owns rendering, input, plugin isolation, approval, the home screen, marketplaces, updates, and the command line.
+`tx` is an extensible toolbox that looks and feels like a terminal application and is not one. It is an application that draws a grid of monospace cells itself, driven primarily from the keyboard, and it runs as a desktop window and as a web page from one codebase. Features are supplied by plugins written in TypeScript that the host runs in isolation, and plugins build on each other through the host; the host owns rendering, input, plugin isolation, approval, marketplaces, updates, and the command line. The host has no screens of its own beyond approval and diagnostics: it is a surface, and even the screen it opens on belongs to a plugin.
 
 On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin MAY offer a headless command that reads arguments and standard input, writes standard output, and sets an exit code.
 
@@ -26,7 +26,7 @@ Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and
 ### Product Shape
 
 - `tx` MUST be an application that renders its own interface as a grid of monospace cells. It MUST NOT require a terminal emulator to display that interface.
-- The host's own screens MUST be only the home screen, the approval screen, and its diagnostics: the screens that list, open, approve, or report on plugins, which no plugin may do. Every other screen MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define.
+- The host's own screens MUST be only the approval screen and its diagnostics: the screens that approve or report on plugins, which no plugin may do. Every other screen, the home screen included, MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define.
 - The interface MUST be fully operable from the keyboard on the desktop and on the web.
 - The same plugin source MUST run unmodified on every supported platform. Where a platform cannot provide something a plugin asks for, the difference MUST surface as a refused capability under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), never as a second plugin API.
 - A failure in one plugin MUST NOT terminate the application, corrupt another plugin's screen, or prevent another plugin from running.
@@ -47,7 +47,7 @@ Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and
 
 This section applies to the desktop executable. The web target has no command line; see [Web Target](#web-target).
 
-- `tx` with no arguments MUST open the application on its home screen.
+- `tx` with no arguments MUST open the application on the home screen, as [Application Shell](#application-shell) defines it.
 - The host MUST recognise exactly two root options, `--help` (`-h`) and `--version` (`-V`), and only as the first argument.
 - `--version` MUST print the version and exit successfully without reading any marketplace or running any plugin.
 - `--help` MUST print root usage to standard output and exit successfully. Root usage MUST list the host commands and the name of every installed plugin, with the description its manifest declares when it declares one.
@@ -91,10 +91,12 @@ This section applies to the desktop executable. The web target has no command li
 
 ### Application Shell
 
-- The application MUST open on a home screen that lists every installed plugin by name, with its declared description when present, and lets the user open one from the keyboard.
-- Opening a plugin MUST replace the home screen with that plugin's screen. Exactly one plugin's screen is shown at a time.
+- The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it.
+- When no installed plugin claims the home screen, the application MUST show in its place a diagnostic that says so and says how to open a plugin by name.
+- Opening a plugin MUST replace what is shown with that plugin's screen. Exactly one plugin's screen is shown at a time.
 - The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, and reloading the plugin on screen — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
-- The home screen MUST show the reserved keys.
+- The reserved keys MUST be the same on every target, pressed with no modifier: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits. F10 MUST do nothing on the web, where closing the page belongs to the browser.
+- Root usage and every diagnostic the host shows MUST name the reserved keys.
 - Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left.
 - Reloading MUST discard the state of the plugin on screen, read its source again, and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the providers the reloaded plugin uses, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) restarts with it.
 - A plugin that is refused — incompatible, unapproved, invalid, or failing — MUST be shown as a diagnostic screen that states the reason and the remedy, and MUST leave the reserved keys working.
@@ -110,6 +112,12 @@ This section applies to the desktop executable. The web target has no command li
 - **GIVEN** a plugin that records every key it receives
 - **WHEN** the user presses the key that returns to the home screen
 - **THEN** the home screen is shown and the plugin recorded nothing
+
+#### Scenario: Nothing claims the home screen
+
+- **GIVEN** installed marketplaces none of whose plugins claims the home screen
+- **WHEN** the user runs `tx` with no arguments
+- **THEN** the application opens on a diagnostic that says no plugin claims the home screen, names the reserved keys, and says how to open a plugin by name
 
 ### Platforms and Distribution
 
@@ -132,7 +140,7 @@ This section applies to the desktop executable. The web target has no command li
 
 - **GIVEN** the extracted web bundle served by a plain static file server under `/tools/tx/`
 - **WHEN** a supported browser opens that address
-- **THEN** the application starts and shows its home screen
+- **THEN** the application starts and shows the home screen
 
 ### Web Target
 
@@ -194,7 +202,7 @@ This section applies to the desktop executable. The web target has no command li
 - Releases MUST be driven by Release Please from conventional commits, and release pull requests MUST be merged manually.
 - Release orchestration MUST run after successful push-to-default-branch CI, dispatch CI for each release pull request head, and verify the dispatched run used the exact head commit.
 - A release MUST be built, validated, packaged, and published in one workflow invocation.
-- Before anything is published, each executable MUST be run natively on its own architecture and MUST report the release version and print root usage, and the web bundle MUST be started in a browser engine and MUST show the home screen. If any of these fails, the workflow MUST NOT publish the package or upload any asset for that release.
+- Before anything is published, each executable MUST be run natively on its own architecture and MUST report the release version and print root usage, and the web bundle MUST be started in a browser engine and MUST draw its opening screen. If any of these fails, the workflow MUST NOT publish the package or upload any asset for that release.
 - Release automation MUST use `GITHUB_TOKEN`, MUST NOT rely on token-created tag or release events to trigger publication, and MUST NOT use `pull_request_target` or weaken required CI.
 - Publishing MUST be idempotent: an existing package version MUST NOT be overwritten, while release assets MAY be replaced safely on retry.
 
@@ -206,7 +214,7 @@ This section applies to the desktop executable. The web target has no command li
 
 #### Scenario: A broken target blocks the release
 
-- **GIVEN** a release whose arm64 executable fails to start, or whose web bundle fails to show the home screen
+- **GIVEN** a release whose arm64 executable fails to start, or whose web bundle fails to draw its opening screen
 - **WHEN** the release workflow reaches its pre-publication checks
 - **THEN** no package is published and no asset is uploaded for that release
 
@@ -216,7 +224,7 @@ This section applies to the desktop executable. The web target has no command li
 
 The host has six responsibilities and nothing else:
 
-1. **Shell** — the window or page, the home screen, the approval screen, the reserved keys, and the diagnostic screens.
+1. **Shell** — the window or page, the approval screen, the reserved keys, and the diagnostic screens.
 2. **Renderer** — turning a screen description into drawn cells, and input events into keys. It is the only component that knows the UI framework.
 3. **Plugin runtime** — stripping types, running each plugin in its own isolate, enforcing its budgets, exposing the plugin API, and carrying calls between plugins.
 4. **Capabilities** — the clipboard, storage, network, and process access a plugin may be granted, and the record of what the user approved.
@@ -251,7 +259,7 @@ The split inside `crates/` follows the components above; the one firm rule is th
 
 ### Reserved Keys
 
-The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers reserve both, along with most other Ctrl combinations, so the web bindings must differ. The bindings are recorded in [Open Questions](#open-questions) until they are settled; the requirement is only that they are few, fixed, documented, and shown on the home screen.
+The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers keep both for themselves, along with most other Ctrl combinations: Ctrl+R reloads the page and Ctrl+Q and Ctrl+W close things. Function keys are bound instead, the same on every target, so that documentation, diagnostics and habit carry over, and because a row of function keys is what the Norton Commander look already implies. F8, F9 and F10 were chosen as keys browsers do not act on or let a page take; [Change 0050](../../changes/0050-add-the-web-target.md) confirms that in each tested browser, and a key a browser withholds is rebound here, for every target.
 
 ## Constraints
 
@@ -263,10 +271,10 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 
 ## Open Questions
 
-- Which keys does the host reserve on each target? The desktop prototype used Ctrl+Q and Ctrl+R; the key that returns to the home screen is undecided, and none of these is available in a browser.
 - What are the startup and input-latency budgets, and are they enforced in CI?
 - Which platform comes after Linux and the web: Android (unofficial backend), or macOS and Windows (official backends, untested here)?
-- Should the home screen be replaceable by a plugin?
+- Should `tx` ship or recommend a launcher plugin, so that a new installation does not open on the notice that nothing claims the home screen?
+- When several plugins claim the home screen, the first wins. Should the user be able to choose?
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
 - Should an arm64 package be published alongside the x64 one?
 - Should the web bundle be published to the project's own site as a hosted instance, and if so with which marketplaces?
