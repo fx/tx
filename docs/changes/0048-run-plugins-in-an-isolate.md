@@ -39,7 +39,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - A failure MUST carry positions in the plugin's original source, not in the stripped output.
 - The memory bound MUST have a test; the prototype set it and never exercised it.
 - The formatter, the linter and the comment check MUST cover TypeScript and JavaScript before this change adds a file in either, as [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) requires. The declarations file, the fixture plugin and every plugin added later carry no comments, documentation comments included.
-- Every form TypeScript offers for an exception inside a file is a comment, so none is available: an exception MUST be an entry in the linter's configuration scoped to a path, with its reason.
+- Every form TypeScript offers for an exception inside a file is a comment, so none is available: an exception MUST be an entry in the linter's configuration that names one rule and one file, with its reason.
 - A test that a misuse of the plugin API fails to type-check MUST be a fixture that the validation task compiles and expects to fail with a named diagnostic. It MUST NOT be a `@ts-expect-error` comment.
 
 #### Scenario: Declarations and host agree

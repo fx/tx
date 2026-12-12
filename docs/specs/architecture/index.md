@@ -207,13 +207,13 @@ Linting:
 - Every diagnostic a compiler, formatter or linter reports MUST fail validation. There is no warning level.
 - Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it.
 - Unsafe Rust MUST be reported as a diagnostic like any other.
-- A diagnostic MUST NOT be suppressed by a comment, for a whole file, crate or package, or without a stated reason. An exception MUST cover the smallest item or path the tool can express, MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
+- A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. It MUST NOT cover a directory, a crate or a package. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
 - A pull request that removes a rule, lowers its level or adds an exception MUST say so in its description, with the reason. Weakening the configuration to land a change is a defect in the change.
 
 Review:
 
 - When a review, by a person or by an automated reviewer, reports something a lint rule could have reported, the pull request that fixes it MUST add or tighten that rule, MUST add a fixture the rule rejects, and MUST fix every instance the rule then reports. Fixing only the reported instance does not close the finding.
-- The rule MUST be an existing rule of the compiler or of the language's linter where one fits, and otherwise a project rule. Project rules MUST live in one place in the repository, run in the validation task, and each have a fixture it rejects and a fixture it accepts. A finding no rule can express is closed by a type or a test, and the reply to the finding says that no rule fits.
+- The rule MUST be an existing rule of the compiler or of the language's linter where one fits, and otherwise a project rule. Project rules MUST live in one place in the repository, run in the validation task, and each have a fixture it rejects and a fixture it accepts. A finding that no rule can express is closed by its fix alone, and the reply to the finding says that no rule fits.
 - A review MUST NOT ask for a comment. It asks for a clearer name, a narrower type, a smaller unit, a test, or a change to a spec.
 - The repository's instructions for contributors and for reviewers, automated ones included, MUST state the rules of this section, so that they are followed without being asked for. They MUST be in place before the first source file of the host is merged.
 

@@ -41,9 +41,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The window MUST draw with the bundled font in regular and bold, and the font's licence MUST ship beside it.
 - The lint configuration, the comment check, the suppression check, the file classification and the project rule set MUST be merged in the first pull request of this change that adds a source file, and that pull request MUST pass them.
 - The comment check added here MUST cover Rust, including documentation comments and the `doc` attribute. [0048](./0048-run-plugins-in-an-isolate.md) extends it to TypeScript and JavaScript and [0050](./0050-add-the-web-target.md) to the page shell, each before it adds a file in that language. The list of permitted directives MUST start empty.
-- The suppression directives of every tool the validation task runs MUST also be rejected as text anywhere in a source file, by a check separate from the comment rule. The rule engine honours its own suppression comment, so the comment rule alone can be switched off from inside a file.
+- Every suppression directive that a tool in the validation task reads from a comment MUST also be rejected as text anywhere in a source file, by a check separate from the comment rule. The rule engine honours its own suppression comment, so the comment rule alone can be switched off from inside a file. Rust attributes are not this check's business: the lint table rejects `#[allow]` and leaves `#[expect]` with a reason as the exception form.
 - The files on `v3` when this change starts are awaiting removal by [0059](./0059-release-3-0-0.md) and are outside these checks until then. They MUST be excluded as a list of file names taken from the branch at that point, never as a directory pattern, so that a file added afterwards is always checked. A file MUST NOT be added to the list unless it arrives by merging the default branch.
-- `AGENTS.md` and `REVIEW.md` on `v3` MUST state the rules of [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) in this change, ahead of their rewrite in [0059](./0059-release-3-0-0.md): source carries no comments; an exception takes only the checked form and is named in the pull request description; a review finding that a rule can express is closed by adding the rule, its fixture and the fix for every instance; a reviewer names the rule when it reports such a finding and never asks for a comment.
+- `AGENTS.md` and `REVIEW.md` on `v3` MUST state the rules of [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) in this change, ahead of their rewrite in [0059](./0059-release-3-0-0.md): source carries no comments; an exception takes only the form that section allows and is named in the pull request description; a review finding that a rule can express is closed by adding the rule, its fixture and the fix for every instance; a reviewer names the rule when it reports such a finding and never asks for a comment.
 
 #### Scenario: The renderer boundary is enforced
 
@@ -100,7 +100,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 - **Decision**: Enforce the comment ban and the project rules with ast-grep, pinned through `mise`, with rules and fixtures in one `lint/` directory.
   - **Why**: It matches syntax-tree nodes, so a string is never taken for a comment; one tool covers Rust, TypeScript, JavaScript, HTML and CSS; a rule is a few lines of configuration with its own test command, which keeps turning a review finding into a rule cheap; and it is MIT licensed. Tried against version 0.51.3: the `line_comment` and `block_comment` kinds reported all six Rust comment forms, an `attribute` rule reported `#[doc = "..."]`, the `comment` kind reported every TypeScript form, and none reported comment markers inside a string or a template literal.
   - **Alternatives considered**: Custom Clippy lints, which need a nightly toolchain and cover only Rust; a text search, which cannot tell a comment from a string; rules written as plugins of the TypeScript linter, whose findings a comment can suppress.
-- **Decision**: Reject suppression directives with a text search, separate from the rule engine.
+- **Decision**: Reject suppression directives written as comments with a text search, separate from the rule engine.
   - **Why**: In the same trial a comment on a line ending in `ast-grep-ignore` was not reported. A directive is a fixed token, so a text search for it misses nothing, and rejecting the token inside a string as well costs nothing.
   - **Alternatives considered**: Relying on the comment rule alone.
 - **Decision**: Write no shell scripts: build and check steps are `mise` tasks or Rust.
@@ -122,7 +122,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 - [ ] Lint and comment gates, in the first pull request that adds source
   - [ ] Add the workspace lint table and the check that fails a crate that does not inherit it
   - [ ] Pin the rule engine in `mise`; add the Rust comment rules and the `doc` attribute rule under `lint/`, with a fixture for each comment form and one with comment markers inside strings
-  - [ ] Add the text check for suppression directives, with a fixture for each tool's directive
+  - [ ] Add the text check for suppression directives written as comments, with a fixture for each tool's directive
   - [ ] Add the file classification and the list of files excluded until [0059](./0059-release-3-0-0.md) removes them
   - [ ] State the rules in `AGENTS.md` and `REVIEW.md`
 - [ ] Workspace and toolchain
