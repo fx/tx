@@ -176,12 +176,11 @@ This section applies to the desktop executable. The web target has no command li
 
 - The host MUST be written in Rust. Plugins, including the ones `tx` ships, MUST be written in TypeScript against the published plugin API.
 - Every tool the build, the tests and the checks need MUST be pinned in the repository's `mise` configuration, and one `mise` task MUST run the complete local validation that CI runs.
-- Rust code MUST be formatted by the standard formatter and MUST pass the standard linter with warnings treated as errors.
-- The plugin API declarations and every plugin shipped with `tx` MUST pass the TypeScript compiler in strict mode. A declaration that the host does not implement, or a host behavior the declarations omit, is a defect.
+- The plugin API declarations and every plugin shipped with `tx` MUST pass the TypeScript compiler in strict mode. Formatting, linting and the ban on comments are owned by [Linting and Comments](#linting-and-comments). A declaration that the host does not implement, or a host behavior the declarations omit, is a defect.
 - New observable behavior MUST have automated tests. Behavior that differs between the desktop and web targets MUST be tested on both.
 - The web target MUST have automated tests that run the built bundle in a real browser engine.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser: the plugin runtime, the screen description, layout, the command line, marketplaces, capabilities, persisted state, and updates. Rendering and platform glue MAY be excluded; every exclusion MUST be listed in configuration with its reason.
-- Committed tests MUST NOT be ignored or focused without a documented reason.
+- Committed tests MUST NOT be focused. A committed test MUST NOT be ignored unless the ignore states its reason in a form the test tool records, which is never a comment.
 - Dependencies MUST be locked by committed lockfiles. A dependency whose licence is not permissive, or that carries a known critical advisory, MUST fail validation until it is explicitly accepted in configuration with a reason.
 - A demonstration plugin exercising every node and capability MUST be kept in the repository, MUST be type checked with the rest, and MUST be runnable on both targets with one documented command each.
 
@@ -189,7 +188,71 @@ This section applies to the desktop executable. The web target has no command li
 
 - **GIVEN** a clean checkout with `mise` installed
 - **WHEN** a contributor runs the validation task
-- **THEN** formatting, linting, plugin type checking, tests on both targets, coverage thresholds, dependency checks, and both production builds run, and any failure fails the task
+- **THEN** formatting, linting, the comment check, plugin type checking, tests on both targets, coverage thresholds, dependency checks, and both production builds run, and any failure fails the task
+
+### Linting and Comments
+
+Comments:
+
+- Source code MUST NOT contain comments: no line, block or documentation comment in any language, and no documentation written as an attribute. This applies to product code, tests, fixtures, build scripts and tooling alike, including the plugin API declarations and the plugins shipped with `tx`. What names, types and tests cannot say belongs in a spec, a change document or the manual. Plugins kept outside this repository are not bound by this section.
+- The only text permitted in comment syntax is a directive that a tool requires inside the file and reads as an instruction, not as prose. Every permitted directive MUST be listed in the check's configuration with the tool that requires it. A directive that suppresses a diagnostic MUST NOT be permitted.
+- The validation task MUST enforce the comment rule with a check that parses each file, so that comment markers inside a string are not findings and no comment form escapes. The check MUST have a fixture for every comment form of every language it covers and for every permitted directive, and nothing written in a file MUST be able to switch the check off for that file.
+- Every tracked file MUST be classified in configuration as source, rejected fixture, configuration or data, documentation, or asset, and validation MUST fail on a file that is not classified. Configuration, data and documentation are outside the comment rule; configuration is where the reason for an exception is recorded.
+- A rejected fixture is a file that exists to be rejected by one check: a comment for the comment check, a suppression directive, a violation of a lint rule, a program that has to fail to compile. It is outside the rules of this section that it exists to break. It MUST live with the check it tests, MUST be read only by that check's test, which fails unless the expected diagnostic is reported for it, and MUST NOT be imported, built or shipped by anything else.
+- A file MAY be excluded from the checks of this section only when it is not written as part of this codebase: it is generated, vendored, or awaiting removal. Each excluded file MUST be listed in configuration by name with its reason, and an exclusion MUST NOT name a directory in which source is written.
+
+Linting:
+
+- Every source file MUST be formatted by its language's formatter and MUST pass its language's linter. A language MUST NOT be used for source until the validation task formats it, lints it and checks it for comments.
+- Each language's lint configuration MUST start from the strictest rule set its linter publishes for general use, and the TypeScript compiler MUST run with its strictness options on, not only strict mode. A rule or option left out MUST be listed in configuration with its reason. A rule that demands a comment MUST be left out.
+- Every diagnostic a compiler, formatter or linter reports for source MUST fail validation. There is no warning level.
+- Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it.
+- Unsafe Rust MUST be reported as a diagnostic like any other.
+- A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item that contains no other item, where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. Validation MUST fail on an exception that covers more. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
+- A pull request that removes a rule, lowers its level or adds an exception MUST say so in its description, with the reason. Weakening the configuration to land a change is a defect in the change.
+
+Review:
+
+- When a review, by a person or by an automated reviewer, reports something a lint rule could have reported, the pull request that fixes it MUST add or tighten that rule and MUST fix every instance the rule then reports. Fixing only the reported instance does not close the finding.
+- The rule MUST be an existing rule of the compiler or of the language's linter where one fits, and otherwise a project rule. Project rules MUST live in one place in the repository, run in the validation task, and each have a fixture it rejects and a fixture it accepts. A finding that no rule can express is closed by its fix alone, and the reply to the finding says that no rule fits.
+- A review MUST NOT ask for a comment. It asks for a clearer name, a narrower type, a smaller unit, a test, or a change to a spec.
+- The repository's instructions for contributors and for reviewers, automated ones included, MUST state the rules of this section, so that they are followed without being asked for. They MUST be in place before the first source file of the host is merged.
+
+#### Scenario: A comment fails validation
+
+- **GIVEN** a source file in which a public function carries a documentation comment
+- **WHEN** the validation task runs
+- **THEN** it fails and names the file and the line of the comment
+
+#### Scenario: A comment marker inside a string is not a comment
+
+- **GIVEN** a source file whose only `//` is inside a string holding an address
+- **WHEN** the validation task runs
+- **THEN** the comment check reports nothing for that file
+
+#### Scenario: A suppression written as a comment fails validation
+
+- **GIVEN** a source file containing a linter's suppression directive in a comment
+- **WHEN** the validation task runs
+- **THEN** it fails on the directive, whether or not the suppressed diagnostic would have been reported
+
+#### Scenario: An exception that no longer applies fails validation
+
+- **GIVEN** an exception with a stated reason on one function, written in a form the tool checks, and a later change after which the diagnostic no longer occurs there
+- **WHEN** the validation task runs
+- **THEN** it fails and names the exception
+
+#### Scenario: A file in an unclassified language fails validation
+
+- **GIVEN** a pull request that adds a script in a language the configuration does not classify
+- **WHEN** the validation task runs
+- **THEN** it fails and names the file
+
+#### Scenario: A review finding becomes a rule
+
+- **GIVEN** a review that reports, in one function, a pattern that no existing rule covers and a project rule can describe
+- **WHEN** the finding is fixed
+- **THEN** the same pull request adds the project rule with a fixture it rejects and a fixture it accepts, the validation task passes, and no other instance of the pattern is left in the repository
 
 ### Continuous Integration
 
@@ -253,10 +316,19 @@ crates/         Rust host: runtime, capabilities, marketplaces, command line, re
 plugins/        TypeScript: plugin API declarations, shipped plugins, the demonstration plugin
 web/            Page shell and worker bootstrap for the web target
 assets/         Bundled font and its licence
+lint/           Project lint rules and their fixtures
 docs/           Specs, changes, manual
 ```
 
 The split inside `crates/` follows the components above; the one firm rule is that only the renderer and shell depend on the UI framework.
+
+### Why No Comments, and Why Lint First
+
+A comment is the one part of a source file that nothing checks. It is not compiled, typed, tested or run, so it drifts from the code beside it and a reader cannot tell when it has. Generated code makes this worse: a comment is the cheapest thing to produce and the most expensive to keep true. The ban moves explanation to where something holds it to account: a name the compiler resolves, a type, a test, or a spec that review holds the code to.
+
+Documentation comments are included. An exception for them would have to be policed by review, which is the cost the rule removes, and a checker that allows one comment form has to judge prose. The price is that an editor shows a plugin author no description for a member of the plugin API; the [Plugin System](../plugin-system/) spec and the manual carry that instead, and the open question below records it.
+
+Linting comes first because a lint rule is the cheapest review there is. It runs before any reviewer sees the change, on every change, and it does not forget. A review finding fixed by hand is paid for again the next time the pattern is written; the same finding turned into a rule is paid for once. So the configuration starts strict, while there is no code to fix, and grows from what reviews find.
 
 ### Reserved Keys
 
@@ -280,6 +352,7 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
 - Should an arm64 package be published alongside the x64 one?
 - Should the web bundle be published to the project's own site as a hosted instance, and if so with which marketplaces?
+- Should the plugin API declarations be allowed documentation comments, so that an editor shows a plugin author a description of each member? For now they are banned like every other comment; see [Linting and Comments](#linting-and-comments).
 - Automatic update checking is prohibited outright, not deferred; see [Updates: Never Automatic](../updates/index.md#never-automatic).
 
 ## References
@@ -303,3 +376,4 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
+| 2026-12-12 | No comments in source, strict linting, and review findings turned into lint rules | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |

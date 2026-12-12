@@ -414,7 +414,7 @@ changes:
   - id: "0047"
     name: bootstrap-the-v3-host
     path: changes/0047-bootstrap-the-v3-host.md
-    description: Stand up the Rust workspace, the window that draws a cell grid, the pinned toolchain, and the validation task and CI that gate every later v3 change
+    description: Stand up the Rust workspace, the window that draws a cell grid, the pinned toolchain, the lint and no-comment gates, and the validation task and CI that gate every later v3 change
     spec: architecture
     status: draft
     depends_on: []

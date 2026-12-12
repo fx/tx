@@ -17,12 +17,13 @@ Load a plugin from TypeScript source and run it in its own bounded isolate on th
 
 ### Testing Requirements
 
-This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
-- Rust MUST pass the formatter and the linter with warnings treated as errors; the plugin API declarations and every shipped plugin MUST pass the TypeScript compiler in strict mode.
-- Committed tests MUST NOT be ignored or focused without a documented reason.
+- Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
+- A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
+- Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
 - The `mise` validation task MUST pass locally, and CI runs the same task.
 
 Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
@@ -37,6 +38,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The published declarations MUST live in the repository as one file, be type-checked by the validation task together with a fixture plugin, and be checked against the running host: a member declared and missing at run time, or present and undeclared, MUST fail a test.
 - A failure MUST carry positions in the plugin's original source, not in the stripped output.
 - The memory bound MUST have a test; the prototype set it and never exercised it.
+- The formatter, the linter and the comment check MUST cover TypeScript and JavaScript before this change adds a file in either, as [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) requires. The declarations file, the fixture plugin and every plugin added later carry no comments, documentation comments included.
+- Every form TypeScript offers for an exception inside a file is a comment, so none is available: an exception MUST be an entry in the linter's configuration that names one rule and one file, with its reason.
+- A test that a misuse of the plugin API fails to type-check MUST be a rejected fixture, as [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) defines one: the validation task compiles it apart from the source and fails unless the named diagnostic is reported. It MUST NOT be a `@ts-expect-error` comment.
 
 #### Scenario: Declarations and host agree
 
@@ -61,6 +65,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: One isolate per plugin, never shared.
   - **Why**: It is what makes one plugin unable to read another.
   - **Alternatives considered**: One engine with several contexts, which is cheaper and shares a heap limit and an interrupt.
+- **Decision**: Format and lint TypeScript with Biome, pinned through `mise`, configured from the strictest rule set it publishes with every finding an error, and compile with the strictness options beyond `strict` switched on.
+  - **Why**: It is one binary that needs no Node.js toolchain, formats and lints in one pass, and is licensed MIT or Apache-2.0. Its suppression comments are rejected by the text check from [0047](./0047-bootstrap-the-v3-host.md).
+  - **Alternatives considered**: typescript-eslint's strict type-checked set, which has more rules that use type information and needs a Node.js toolchain; it is the fallback if reviews keep finding what Biome cannot express.
 
 ### Non-Goals
 
@@ -85,6 +92,11 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - [ ] Declarations
   - [ ] Add the declarations file and a fixture plugin, type-checked in strict mode by the validation task
   - [ ] Add the declarations-to-host parity test
+- [ ] TypeScript lint and comment gates, before the first TypeScript file
+  - [ ] Extend the comment rules and fixtures under `lint/` to TypeScript and JavaScript
+  - [ ] Add the formatter and linter with every finding an error, and the compiler strictness options beyond `strict`
+  - [ ] Add the text check's fixtures for the linter's and the compiler's suppression directives
+  - [ ] Add the negative type fixtures, classified as rejected fixtures and compiled apart from the source
 
 ## Open Questions
 
