@@ -709,7 +709,7 @@ The web target cannot clone a repository. A deployment offers the marketplaces i
 
 - A web deployment MUST offer exactly the marketplaces published under `marketplaces/` beside the application: an index naming them, and one directory per marketplace holding its `.tx/config.json` and the files its plugins need.
 - The web target MUST validate each offered marketplace by the rules of [Marketplace Manifest](#marketplace-manifest), [Plugin Names](#plugin-names), [Provided Capabilities](#provided-capabilities) and [Marketplace Compatibility](#marketplace-compatibility), and MUST apply [Approval](#approval) per browser.
-- `tx marketplace export <directory> [names...]` MUST write that layout for the named installed marketplaces, or for all of them. By default it MUST write only each marketplace's manifest and the directories its plugin entries live in. It MUST accept an explicit request to write instead every file of each marketplace other than version control metadata, for a marketplace whose plugins import modules or show assets outside those directories. Either way it MUST state, before writing, that everything it writes will be readable by anyone who can reach the deployment.
+- `tx marketplace export <directory> [names...]` MUST write that layout for the named installed marketplaces, or for all of them. By default it MUST write only each marketplace's manifest and the directories its plugin entries live in. It MUST accept an explicit request to write instead every file of each marketplace other than version control metadata, for a marketplace whose plugins import modules or show assets outside those directories. When such a marketplace was installed with a reduced retrieval under [Minimal Clone Footprint](#minimal-clone-footprint), export MUST first retrieve its complete tree at the installed commit, and MUST fail without writing that marketplace when it cannot. Either way it MUST state, before writing, that everything it writes will be readable by anyone who can reach the deployment.
 - Export MUST refuse to write into a directory that is not empty and was not produced by a previous export.
 - Export SHOULD warn when an exported plugin uses a plugin that is not being exported with it.
 - The web target MUST NOT add, remove, update, or pin a marketplace.
@@ -724,7 +724,7 @@ The web target cannot clone a repository. A deployment offers the marketplaces i
 
 ### Ownership
 
-The host owns everything in this document: loading and isolating plugins, the `tx` object, capabilities and approval, carrying calls between plugins, and marketplaces. The screens `tx` ships are ordinary plugins that use the same API as any other.
+The host owns everything in this document: loading and isolating plugins, the `tx` object, capabilities and approval, carrying calls between plugins, and marketplaces. The home screen and the approval screen are the host's own, because they list, open and approve plugins, which no plugin may do. Every other screen `tx` ships is an ordinary plugin that uses the same API as any other.
 
 ### Why Isolation Is the Default
 
