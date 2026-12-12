@@ -40,7 +40,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The size bounds on clipboard writes, responses, and collected output MUST be enforced and tested. The bounds on a response and on collected output MUST be chosen here and recorded in [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 - Deleting approval records on removal, ordered before the marketplace is removed, and discarding stale records on `add`, extend the commands from [0051](./0051-add-marketplaces.md).
 - The request and result types of `fetch` and `exec` MUST be added to the published declarations exactly as [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities) defines them.
-- The `plugins` capability MUST read the same name ownership the command line uses, and its `open` MUST go through the shell's own path for opening a plugin, so approval, refusal and state keeping cannot differ between a launcher and the command line.
+- The `plugins` capability MUST read the same name ownership the command line uses, and its `open` MUST go through the shell's own path for opening a plugin's screen, so approval, refusal and state keeping cannot differ between a launcher and any other way a screen is opened. It never runs a headless command.
 
 #### Scenario: Both surfaces show the same approval
 

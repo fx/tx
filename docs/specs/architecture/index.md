@@ -91,8 +91,8 @@ This section applies to the desktop executable. The web target has no command li
 
 ### Application Shell
 
-- The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it.
-- When no installed plugin claims the home screen, the application MUST show in its place a diagnostic that says so and says how to open a plugin by name.
+- The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it whenever it is started without naming a plugin.
+- When no installed plugin claims the home screen, the application MUST show, wherever the home screen would be shown, a diagnostic that says so and says how to open a plugin by name.
 - Opening a plugin MUST replace what is shown with that plugin's screen. Exactly one plugin's screen is shown at a time.
 - The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, and reloading the plugin on screen — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
 - The reserved keys MUST be the same on every target, pressed with no modifier: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits. F10 MUST do nothing on the web, where closing the page belongs to the browser.
