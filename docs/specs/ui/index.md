@@ -45,7 +45,7 @@ type NodeEvent =
 - `view` MUST be given the space available to the plugin, in cells.
 - The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key or event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available.
 - The host MAY ask for a description at any other time, and MAY ask more than once for the same state. `view` MUST therefore be free of side effects the user could observe; a plugin that changes its state in `view` has undefined presentation.
-- When a screen is opened with arguments — from the command line, from a web address, or by its own command — `open` MUST be called with them before the first `view`. A screen with no `open` ignores arguments.
+- When a screen is opened with arguments — from the command line or by its own command — `open` MUST be called with them before the first `view`. A screen with no `open` ignores arguments.
 - A plugin whose screen is not being shown MUST NOT be asked for a description.
 
 #### Scenario: The screen follows the plugin's state

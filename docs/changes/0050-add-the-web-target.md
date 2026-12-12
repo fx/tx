@@ -77,7 +77,7 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
   - [ ] Stop a worker that exceeds the time bound and report it as a plugin failure
   - [ ] Close dynamic `import()`, script loading, nested workers, storage, and timers
 - [ ] Page shell and bundle
-  - [ ] Page shell, worker bootstrap, and address handling that names a plugin and its arguments
+  - [ ] Page shell, worker bootstrap, and address handling that names a plugin
   - [ ] Production bundle build that works from a sub-path
   - [ ] Report raw and compressed bundle size in CI
 - [ ] Browser tests

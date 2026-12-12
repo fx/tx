@@ -145,7 +145,8 @@ This section applies to the desktop executable. The web target has no command li
 ### Web Target
 
 - The web target MUST present the same application shell and run the same plugins as the desktop.
-- The page address MAY name a plugin to open and arguments for it, as the web equivalent of `tx <plugin> [arguments]`. A name that is not a valid plugin name MUST be ignored rather than used to locate a file.
+- The web target MUST open the plugin a page address names in the query parameter `plugin`, as the web equivalent of `tx <plugin>`; an address without one opens the home screen. A value that is not the name of an installed plugin MUST be reported as an unknown plugin and MUST NOT be used to locate a file.
+- An address MUST NOT be able to give a plugin arguments. A link is written by whoever sends it, not by the user who follows it, so arguments in one would let a stranger steer a plugin the user has approved.
 - The web target MUST NOT offer host commands, headless plugin commands, marketplace management, or `tx update`. Which marketplaces a deployment offers is decided by whoever publishes it, under [Plugin System: Web Deployments](../plugin-system/index.md#web-deployments).
 - A plugin on the web MUST be subject to the same isolation and the same capability rules as on the desktop. A capability the browser cannot provide MUST be refused, per [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
 - State the web target persists MUST stay in the browser that created it; see [State Ownership](#state-ownership).
@@ -273,6 +274,7 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 
 - What are the startup and input-latency budgets, and are they enforced in CI?
 - Which platform comes after Linux and the web: Android (unofficial backend), or macOS and Windows (official backends, untested here)?
+- Should a web address be able to carry arguments for the plugin it names, and if so how does the user confirm them before the plugin acts?
 - Should `tx` ship or recommend a launcher plugin, so that a new installation does not open on the notice that nothing claims the home screen?
 - When several plugins claim the home screen, the first wins. Should the user be able to choose?
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
