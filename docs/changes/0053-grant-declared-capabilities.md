@@ -99,7 +99,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Refusal on the web
 - [ ] Plugins
   - [ ] `list` from name ownership without loading a plugin
-  - [ ] `open` honoured only for the plugin on screen; refusal elsewhere and in headless commands
+  - [ ] `open` with no arguments, honoured only for the plugin on screen while it answers a key; refusal elsewhere and in headless commands
   - [ ] A launcher in the demonstration marketplace that claims the home screen and uses it
 
 ## Open Questions
