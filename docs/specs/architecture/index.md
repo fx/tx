@@ -208,7 +208,7 @@ Linting:
 - Every diagnostic a compiler, formatter or linter reports for source MUST fail validation. There is no warning level.
 - Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it.
 - Unsafe Rust MUST be reported as a diagnostic like any other.
-- A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. It MUST NOT cover a module, a directory, a crate or a package, and validation MUST fail on an exception that does. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
+- A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item that contains no other item, where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. Validation MUST fail on an exception that covers more. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
 - A pull request that removes a rule, lowers its level or adds an exception MUST say so in its description, with the reason. Weakening the configuration to land a change is a defect in the change.
 
 Review:
