@@ -51,6 +51,7 @@ type ThemeVariable =
   | "positive" | "caution" | "danger"
 
 // What a theme holds. This is the host's, not something a plugin can reach.
+// `Color` is defined by UI: Description.
 type Theme = {
   readonly background: Color
   readonly foreground: Color

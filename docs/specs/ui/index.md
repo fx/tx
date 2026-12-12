@@ -73,6 +73,9 @@ type Node = TextNode | RowNode | ColNode | BoxNode | ImageNode
           | SelectNode | InputNode      // owned by Dialogs
           | GridNode | GridSelectNode;  // owned by Grid
 
+/** A colour, written "#rrggbb". */
+type Color = string;
+
 type Style = {
   /** A named appearance. Owned by Theming. */
   variable?: ThemeVariable;
