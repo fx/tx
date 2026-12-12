@@ -1,0 +1,97 @@
+# 0049: Render the UI Tree
+
+## Summary
+
+Turn a plugin's description into a drawn screen on the desktop: validation, cell layout, drawing, the cycle that asks for a new description, keys and focus routing, images, reload, and the failure screen. Implements the [UI](../specs/ui/) spec.
+
+**Spec:** [UI](../specs/ui/)
+**Status:** draft
+**Depends On:** 0047, 0048
+
+## Motivation
+
+- The prototype drew text, rows, columns, boxes and images and delivered keys, in one file with layout delegated to the UI framework. Layout must be the host's own and identical on every target, and it must be testable without a window.
+- The screen size, arguments, events, and focus routing in the spec were not prototyped.
+
+## Requirements
+
+### Testing Requirements
+
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+
+- New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
+- Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
+- Rust MUST pass the formatter and the linter with warnings treated as errors; the plugin API declarations and every shipped plugin MUST pass the TypeScript compiler in strict mode.
+- Committed tests MUST NOT be ignored or focused without a documented reason.
+- The `mise` validation task MUST pass locally, and CI runs the same task.
+
+Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
+
+### Functional requirements
+
+The [UI](../specs/ui/) spec owns the behavior this change implements, in full. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
+
+- Description types, whole-description validation, and layout MUST live in `tx-ui` with no dependency on the UI framework, and layout MUST be a pure function from a description and a size to positioned cells, so it is tested to the coverage bar and reused unchanged on the web.
+- The renderer MUST draw from the laid-out result, not lay out again by its own rules.
+- Focus routing MUST be built here against a test-only interactive node, since the real ones arrive in [0056](./0056-add-select-and-input-nodes.md) and [0057](./0057-add-grid-nodes-and-printing.md).
+- Key names MUST be normalised from the UI framework's names in one table that [0050](./0050-add-the-web-target.md) reuses.
+- Vector images SHOULD be rasterised at the size they occupy on screen times the display scale; the prototype rasterised at the size the markup stated.
+- The prototype's demonstration plugin MUST be ported to the `tx` API and kept type-checked, growing with each later change.
+- How many cells a character that is not one cell wide occupies MUST be decided here and recorded in [UI: Cells and Layout](../specs/ui/index.md#cells-and-layout), as one measure for drawn and printed text, because [0057](./0057-add-grid-nodes-and-printing.md) aligns columns with it.
+
+## Design
+
+### Approach
+
+`tx-ui` gains the node types, a validator that reports the path to the first offending node, and the layout pass. `tx-render` gains a view that asks the plugin runtime for a description after each key, event, delivered result, resize, and image arrival; hands it to `tx-ui`; and draws the result. Images are keyed by content or path, loaded off the drawing path, and cached until the description stops naming them. The failure screen is a host-built description drawn through the same path.
+
+### Decisions
+
+- **Decision**: Own layout instead of using the UI framework's.
+  - **Why**: It is the only way to guarantee identical layout on every target and to test it without a window.
+  - **Alternatives considered**: Mapping nodes to framework layout elements as the prototype did, which ties layout to the framework and to a display.
+- **Decision**: Build the failure screen as a description.
+  - **Why**: One drawing path, and it exercises the same code plugins do.
+  - **Alternatives considered**: A separate hand-drawn error view.
+
+### Non-Goals
+
+- Interactive and tabular nodes ([0056](./0056-add-select-and-input-nodes.md), [0057](./0057-add-grid-nodes-and-printing.md)).
+- Resolving theme variables beyond passing them through ([0055](./0055-theme-the-application.md)).
+- Pointer and touch input, scrolling, and text wrapping, which the spec leaves open.
+- The web target ([0050](./0050-add-the-web-target.md)).
+
+## Tasks
+
+- [ ] Description, validation, and layout
+  - [ ] Node types and whole-description validation with path reporting
+  - [ ] Cell layout for text, rows, columns, boxes, fixed sizes, `grow`, `gap`, and clipping
+- [ ] Drawing and the description cycle
+  - [ ] Draw from the laid-out result
+  - [ ] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
+  - [ ] Pass the available size to `view` and arguments to `open`
+- [ ] Keys, focus routing, and reload
+  - [ ] Normalise key names in one table and filter reserved keys
+  - [ ] Route keys to a focused node first and deliver its events with its `id`
+  - [ ] Reload the plugin on screen without restarting
+- [ ] Images
+  - [ ] Inline vector markup with external references disabled
+  - [ ] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
+  - [ ] Empty while loading, placeholder on failure
+- [ ] Failure screen
+  - [ ] Show name, message, file and position, and the reload and home keys
+  - [ ] Keep host paths and environment values out of it
+- [ ] Demonstration plugin
+  - [ ] Port the prototype's plugin to the `tx` API, exercising every node in this change
+- [ ] Character width
+  - [ ] Decide the cell width of wide, combining and emoji characters and record it in the UI spec
+  - [ ] One measuring function, with reference cases
+
+## Open Questions
+
+None.
+
+## References
+
+- Spec: [UI](../specs/ui/)
+- Related changes: [0047-bootstrap-the-v3-host](./0047-bootstrap-the-v3-host.md), [0048-run-plugins-in-an-isolate](./0048-run-plugins-in-an-isolate.md)

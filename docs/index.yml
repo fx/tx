@@ -4,44 +4,48 @@
 specs:
   - name: architecture
     path: specs/architecture/
-    description: Generic core runtime, neutral composition, packaging, and development conventions for tx.
-    status: active
-  - name: plugin-system
-    path: specs/plugin-system/
-    description: Generic plugin hosting, opaque capability registration, and externalized marketplace-plugin ownership contracts.
-    status: active
-  - name: dialogs
-    path: specs/dialogs/
-    description: Shared terminal dialogs supplied by a bundled plugin, covering selection with type-to-filter and a bounded viewport, per-column multi-select, aligned multi-cell option rows with headers, text input composed through user-provided options, embeddable components for a plugin's own interface, and a themed Norton Commander presentation.
-    status: active
-  - name: updates
-    path: specs/updates/
-    description: User-invoked updating of marketplaces and the executable through generic update participants, with automatic checking prohibited.
+    description: Product shape, command line, application shell, platforms and distribution, state ownership, and development and release conventions of tx.
     status: active
   - name: config
     path: specs/config/
-    description: Shared per-user JSON config persistence supplied by a bundled plugin, covering validated key definition, reads, writes, and atomic storage.
+    description: The per-user persisted document and the storage capability scoped to one plugin, on the desktop and in the browser.
     status: active
-  - name: theming
-    path: specs/theming/
-    description: Named appearance variables supplied by a bundled plugin, covering the default greyscale Norton Commander theme, plugin overrides, and colour enablement.
+  - name: dialogs
+    path: specs/dialogs/
+    description: Host-owned select and input dialogs as promise forms and description nodes, covering type-to-filter, a bounded viewport, sub-dialog columns, per-column multi-select, user-provided options, and the Norton Commander presentation.
     status: active
   - name: grid
     path: specs/grid/
-    description: Aligned cell layout supplied by a bundled plugin, covering table and flowed presentations, one-shot printing, interactive row selection, row actions, and embeddable components for a plugin's own interface.
+    description: Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations.
+    status: active
+  - name: plugin-system
+    path: specs/plugin-system/
+    description: Isolated TypeScript plugins, the tx plugin API, headless commands, declared capabilities and approval, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    status: active
+  - name: theming
+    path: specs/theming/
+    description: Named appearance variables, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output.
+    status: active
+  - name: ui
+    path: specs/ui/
+    description: The screen contract and description vocabulary plugins return, cell layout, keys and focus routing, images, and the failure screen.
+    status: active
+  - name: updates
+    path: specs/updates/
+    description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited.
     status: active
 
 changes:
   - id: "0001"
     name: bootstrap-core-cli
-    path: changes/0001-bootstrap-core-cli.md
+    path: changes/archive/0001-bootstrap-core-cli.md
     description: Create the Bun and TypeScript core CLI with command dispatch, Biome, 100% coverage, and CI.
     spec: architecture
     status: complete
     depends_on: []
   - id: "0002"
     name: add-plugin-marketplaces
-    path: changes/0002-add-plugin-marketplaces.md
+    path: changes/archive/0002-add-plugin-marketplaces.md
     description: Add the shared plugin runtime, first-party marketplace plugin, external marketplaces, and injected dependencies.
     spec: plugin-system
     status: complete
@@ -49,7 +53,7 @@ changes:
       - "0001"
   - id: "0003"
     name: externalize-marketplace-plugin
-    path: changes/0003-externalize-marketplace-plugin.md
+    path: changes/archive/0003-externalize-marketplace-plugin.md
     description: Reduce core to a generic plugin host and move all marketplace ownership into an externalizable default plugin.
     spec: plugin-system
     status: complete
@@ -57,7 +61,7 @@ changes:
       - "0002"
   - id: "0004"
     name: automate-versioning-and-publishing
-    path: changes/0004-automate-versioning-and-publishing.md
+    path: changes/archive/0004-automate-versioning-and-publishing.md
     description: Publish the scoped package and checksummed Linux x64 executable through manually approved Release Please releases.
     spec: architecture
     status: complete
@@ -65,7 +69,7 @@ changes:
       - "0003"
   - id: "0005"
     name: install-per-plugin-dependencies
-    path: changes/0005-install-per-plugin-dependencies.md
+    path: changes/archive/0005-install-per-plugin-dependencies.md
     description: Select, validate, deduplicate, and install dependency manifests per configured marketplace plugin.
     spec: plugin-system
     status: complete
@@ -73,7 +77,7 @@ changes:
       - "0004"
   - id: "0006"
     name: isolate-plugin-failure-exit-codes
-    path: changes/0006-isolate-plugin-failure-exit-codes.md
+    path: changes/archive/0006-isolate-plugin-failure-exit-codes.md
     description: Report plugin initialization failures as diagnostics without changing a dispatched command's exit code.
     spec: plugin-system
     status: complete
@@ -81,7 +85,7 @@ changes:
       - "0005"
   - id: "0007"
     name: delegate-dispatch-to-plugins
-    path: changes/0007-delegate-dispatch-to-plugins.md
+    path: changes/archive/0007-delegate-dispatch-to-plugins.md
     description: Give each plugin one identity-named namespace and delegate every argument after it, including options and help, to its owner via Commander.
     spec: plugin-system
     status: complete
@@ -89,7 +93,7 @@ changes:
       - "0006"
   - id: "0008"
     name: link-local-marketplace-sources
-    path: changes/0008-link-local-marketplace-sources.md
+    path: changes/archive/0008-link-local-marketplace-sources.md
     description: Add a local directory as a live marketplace reference so authors can run uncommitted plugin work against the real executable.
     spec: plugin-system
     status: complete
@@ -97,14 +101,14 @@ changes:
       - "0007"
   - id: "0009"
     name: skip-quality-commands-for-documentation
-    path: changes/0009-skip-quality-commands-for-documentation.md
+    path: changes/archive/0009-skip-quality-commands-for-documentation.md
     description: Skip the CI quality commands for documentation-only runs while still reporting the required check.
     spec: architecture
     status: complete
     depends_on: []
   - id: "0010"
     name: retry-marketplace-clones-over-ssh
-    path: changes/0010-retry-marketplace-clones-over-ssh.md
+    path: changes/archive/0010-retry-marketplace-clones-over-ssh.md
     description: Retry a failed HTTP(S) marketplace clone once against the SSH source derived from it so private repositories install.
     spec: plugin-system
     status: complete
@@ -112,7 +116,7 @@ changes:
       - "0008"
   - id: "0011"
     name: resolve-plugin-dependencies-by-node-rules
-    path: changes/0011-resolve-plugin-dependencies-by-node-rules.md
+    path: changes/archive/0011-resolve-plugin-dependencies-by-node-rules.md
     description: Load plugin entries through Bun's bundler so their dependencies resolve by Node's rules inside the compiled executable.
     spec: plugin-system
     status: complete
@@ -120,7 +124,7 @@ changes:
       - "0005"
   - id: "0012"
     name: add-generic-update-lifecycle
-    path: changes/0012-add-generic-update-lifecycle.md
+    path: changes/archive/0012-add-generic-update-lifecycle.md
     description: Add generic update participants to the host and a bundled update plugin owning tx update and its dry run.
     spec: updates
     status: complete
@@ -128,7 +132,7 @@ changes:
       - "0007"
   - id: "0013"
     name: update-installed-marketplaces
-    path: changes/0013-update-installed-marketplaces.md
+    path: changes/archive/0013-update-installed-marketplaces.md
     description: Contribute a marketplace update participant that fetches, moves a clean checkout forward, reprepares it, and restores it on failure.
     spec: updates
     status: complete
@@ -136,7 +140,7 @@ changes:
       - "0012"
   - id: "0014"
     name: pin-marketplace-versions
-    path: changes/0014-pin-marketplace-versions.md
+    path: changes/archive/0014-pin-marketplace-versions.md
     description: Accept a version suffix on a marketplace source, record the pin in its checkout, and honor it when updating.
     spec: updates
     status: complete
@@ -144,7 +148,7 @@ changes:
       - "0013"
   - id: "0015"
     name: update-the-tx-executable
-    path: changes/0015-update-the-tx-executable.md
+    path: changes/archive/0015-update-the-tx-executable.md
     description: Contribute an executable update participant that delegates to a version manager or verifies and atomically replaces the published executable.
     spec: updates
     status: complete
@@ -152,14 +156,14 @@ changes:
       - "0012"
   - id: "0016"
     name: add-plugin-capabilities-and-dialogs
-    path: changes/0016-add-plugin-capabilities-and-dialogs.md
+    path: changes/archive/0016-add-plugin-capabilities-and-dialogs.md
     description: Add an opaque plugin registry and a bundled dialogs provider whose initial capability is single-choice selection.
     spec: dialogs
     status: complete
     depends_on: []
   - id: "0017"
     name: add-dialog-text-input-and-composition
-    path: changes/0017-add-dialog-text-input-and-composition.md
+    path: changes/archive/0017-add-dialog-text-input-and-composition.md
     description: Add a text input dialog and let a select option be marked as user-provided so choosing it collects and submits the values it declares.
     spec: dialogs
     status: complete
@@ -167,7 +171,7 @@ changes:
       - "0016"
   - id: "0018"
     name: add-config-store-and-marketplace-installs
-    path: changes/0018-add-config-store-and-marketplace-installs.md
+    path: changes/archive/0018-add-config-store-and-marketplace-installs.md
     description: Add a bundled config plugin for validated per-user JSON persistence, and let the marketplace plugin seed and explicitly install a configured marketplace list.
     spec: config
     status: complete
@@ -175,14 +179,14 @@ changes:
       - "0016"
   - id: "0019"
     name: reduce-marketplace-clone-footprint
-    path: changes/0019-reduce-marketplace-clone-footprint.md
+    path: changes/archive/0019-reduce-marketplace-clone-footprint.md
     description: Let Git-sourced marketplace install and update retrieve only the manifest and its referenced plugin content instead of the marketplace's complete tree, with a fallback to a complete retrieval.
     spec: plugin-system
     status: complete
     depends_on: []
   - id: "0020"
     name: add-select-filter-and-viewport
-    path: changes/0020-add-select-filter-and-viewport.md
+    path: changes/archive/0020-add-select-filter-and-viewport.md
     description: Add a type-to-filter input to the select dialog, enabled per request or automatically for long lists, and bound the option list to a scrolling viewport with Home, End, and Page navigation.
     spec: dialogs
     status: complete
@@ -190,7 +194,7 @@ changes:
       - "0017"
   - id: "0021"
     name: restyle-dialogs-as-norton-commander
-    path: changes/0021-restyle-dialogs-as-norton-commander.md
+    path: changes/archive/0021-restyle-dialogs-as-norton-commander.md
     description: Restyle the dialogs in greyscale Norton Commander fashion with framed titled panels, an inverted cursor bar, key hints, truncation, and bounded caret, pulse, and confirmation animations.
     spec: dialogs
     status: complete
@@ -198,7 +202,7 @@ changes:
       - "0020"
   - id: "0022"
     name: exempt-and-verify-the-tx-self-update
-    path: changes/0022-exempt-and-verify-the-tx-self-update.md
+    path: changes/archive/0022-exempt-and-verify-the-tx-self-update.md
     description: Run the delegated tx upgrade without the manager's minimum-release-age deferral, and report it as applied only when the manager afterwards reports a newer version installed.
     spec: updates
     status: complete
@@ -206,7 +210,7 @@ changes:
       - "0015"
   - id: "0023"
     name: render-sub-dialogs-as-columns
-    path: changes/0023-render-sub-dialogs-as-columns.md
+    path: changes/archive/0023-render-sub-dialogs-as-columns.md
     description: Lay the select out as a column browser inside one frame, open a sub-dialog with Enter or the right arrow under a root-only expand binding, filter live at every column, and set the filter and overflow counts into the frame's edges.
     spec: dialogs
     status: complete
@@ -214,28 +218,28 @@ changes:
       - "0021"
   - id: "0024"
     name: relocate-and-cover-the-demo
-    path: changes/0024-relocate-and-cover-the-demo.md
+    path: changes/archive/0024-relocate-and-cover-the-demo.md
     description: Move the repository-root demo into checked source, run it through a bun package script, document it in the README, and hold it to the lint, type-check, and coverage gates.
     spec: architecture
     status: complete
     depends_on: []
   - id: "0025"
     name: guarantee-cell-width-by-construction
-    path: changes/0025-guarantee-cell-width-by-construction.md
+    path: changes/archive/0025-guarantee-cell-width-by-construction.md
     description: Make a select column's cell occupy exactly its measured width by construction, dropping the sub-dialog marker on a column too narrow for it, rather than relying on the frame's row truncation.
     spec: dialogs
     status: complete
     depends_on: []
   - id: "0026"
     name: add-theme-variables
-    path: changes/0026-add-theme-variables.md
+    path: changes/archive/0026-add-theme-variables.md
     description: Add a bundled theme plugin supplying named appearance variables, make the existing greyscale look its default theme, and move every dialogs appearance decision behind it without changing a rendered byte.
     spec: theming
     status: complete
     depends_on: []
   - id: "0027"
     name: add-multi-cell-select-rows
-    path: changes/0027-add-multi-cell-select-rows.md
+    path: changes/archive/0027-add-multi-cell-select-rows.md
     description: Let a select option declare aligned cells instead of one label, let a column declare headers over them, and match filter terms within a cell rather than across the join.
     spec: dialogs
     status: complete
@@ -244,7 +248,7 @@ changes:
       - "0026"
   - id: "0028"
     name: add-the-grid-plugin
-    path: changes/0028-add-the-grid-plugin.md
+    path: changes/archive/0028-add-the-grid-plugin.md
     description: Add a bundled grid plugin supplying aligned table and flowed cell layouts that print once and terminate, with sanitized cells, display-width measurement, and themed appearances.
     spec: grid
     status: complete
@@ -252,7 +256,7 @@ changes:
       - "0026"
   - id: "0029"
     name: add-interactive-grid-row-actions
-    path: changes/0029-add-interactive-grid-row-actions.md
+    path: changes/archive/0029-add-interactive-grid-row-actions.md
     description: Present grid rows as a select, offer the actions declared for a chosen row as its sub-dialog, report both, and guarantee the terminal is fit to hand to a launched process once the selection settles.
     spec: grid
     status: complete
@@ -261,7 +265,7 @@ changes:
       - "0028"
   - id: "0030"
     name: publish-bundled-capability-contracts
-    path: changes/0030-publish-bundled-capability-contracts.md
+    path: changes/archive/0030-publish-bundled-capability-contracts.md
     description: Make every bundled registry key the specifier its contract is published at, establish types-only subpath publication, extend boundary enforcement to cover it, and publish the theming and grid contracts.
     spec: plugin-system
     status: complete
@@ -270,7 +274,7 @@ changes:
       - "0028"
   - id: "0031"
     name: publish-the-dialogs-and-config-contracts
-    path: changes/0031-publish-the-dialogs-and-config-contracts.md
+    path: changes/archive/0031-publish-the-dialogs-and-config-contracts.md
     description: Publish the dialogs and config contracts over the established mechanism and retire every remaining restated copy of a capability's vocabulary.
     spec: dialogs
     status: complete
@@ -278,7 +282,7 @@ changes:
       - "0030"
   - id: "0032"
     name: publish-a-linux-arm64-executable
-    path: changes/0032-publish-a-linux-arm64-executable.md
+    path: changes/archive/0032-publish-a-linux-arm64-executable.md
     description: Publish a standalone Linux arm64 executable beside the x64 one under one SHA256SUMS, gate every publication on a native arm64 smoke test, and let an arm64 tx update itself.
     spec: architecture
     status: complete
@@ -287,7 +291,7 @@ changes:
       - "0015"
   - id: "0033"
     name: upgrade-to-ink-8-and-react-19-3
-    path: changes/0033-upgrade-to-ink-8-and-react-19-3.md
+    path: changes/archive/0033-upgrade-to-ink-8-and-react-19-3.md
     description: Upgrade the runtime to Ink 8 and React 19.3, record that changing the injected React or Ink is a breaking change to the plugin contract, and drop the text entry's control-sequence shape test that Ink 8 makes dead.
     spec: plugin-system
     status: complete
@@ -296,7 +300,7 @@ changes:
       - "0017"
   - id: "0034"
     name: add-marketplace-tx-compatibility
-    path: changes/0034-add-marketplace-tx-compatibility.md
+    path: changes/archive/0034-add-marketplace-tx-compatibility.md
     description: Let a marketplace declare its version, the tx range it supports, and a release history of immutable commits; refuse to load an incompatible marketplace unless TX_IGNORE_COMPATIBILITY=1; and install the newest compatible release on add and update.
     spec: updates
     status: complete
@@ -306,7 +310,7 @@ changes:
       - "0019"
   - id: "0035"
     name: production-react-and-cached-widths
-    path: changes/0035-production-react-and-cached-widths.md
+    path: changes/archive/0035-production-react-and-cached-widths.md
     description: Build the executables with NODE_ENV=production so tx and every plugin run React's production build, and rewrite string-width as it is bundled so it measures each distinct grapheme cluster once, with unchanged results.
     spec: architecture
     status: complete
@@ -314,7 +318,7 @@ changes:
       - "0033"
   - id: "0036"
     name: add-embeddable-dialog-components
-    path: changes/0036-add-embeddable-dialog-components.md
+    path: changes/archive/0036-add-embeddable-dialog-components.md
     description: Expose the dialogs as Select and Input components a plugin renders inside its own render session, sized and focused through shared width, height, and isActive props, and make select and input those components mounted in a session of the provider's own.
     spec: dialogs
     status: complete
@@ -325,7 +329,7 @@ changes:
       - "0033"
   - id: "0037"
     name: add-multi-select
-    path: changes/0037-add-multi-select.md
+    path: changes/archive/0037-add-multi-select.md
     description: Let a select column declare multiple so Space ticks options and Enter takes every tick, and give every select result a selected list holding the ticked values or the completing option's value alone.
     spec: dialogs
     status: complete
@@ -334,7 +338,7 @@ changes:
       - "0036"
   - id: "0038"
     name: add-embeddable-grid-components
-    path: changes/0038-add-embeddable-grid-components.md
+    path: changes/archive/0038-add-embeddable-grid-components.md
     description: Expose the grid as a Grid component drawing the printed lines for a given width and a SelectGrid component driving rows over the dialogs' embeddable Select, leaving print and select unchanged.
     spec: grid
     status: complete
@@ -344,7 +348,7 @@ changes:
       - "0036"
   - id: "0039"
     name: take-every-tick-and-paint-dialog-rows
-    path: changes/0039-take-every-tick-and-paint-dialog-rows.md
+    path: changes/archive/0039-take-every-tick-and-paint-dialog-rows.md
     description: Take the ticks of every column opened during a dialog, answer a carriage return inside one input event as Enter, and paint every row of a dialog to its widest row so a host can draw a component over its own content.
     spec: dialogs
     status: complete
@@ -353,7 +357,7 @@ changes:
       - "0037"
   - id: "0040"
     name: paint-dialog-rows-to-their-own-width
-    path: changes/0040-paint-dialog-rows-to-their-own-width.md
+    path: changes/archive/0040-paint-dialog-rows-to-their-own-width.md
     description: Paint each row of a dialog only to its own width — a frame row to its closing border, the hint line to its last character — so a host's content shows through beside a frame narrower than its hint line.
     spec: dialogs
     status: complete
@@ -361,7 +365,7 @@ changes:
       - "0039"
   - id: "0041"
     name: let-a-host-hide-the-key-hint-line
-    path: changes/0041-let-a-host-hide-the-key-hint-line.md
+    path: changes/archive/0041-let-a-host-hide-the-key-hint-line.md
     description: Add an optional keyHints prop to the embeddable components with which a host that shows its own key help turns the key hint line off, giving its row to the options and laying the component out in its frame's width.
     spec: dialogs
     status: complete
@@ -369,14 +373,14 @@ changes:
       - "0040"
   - id: "0042"
     name: harden-quality-and-dependencies
-    path: changes/0042-harden-quality-and-dependencies.md
+    path: changes/archive/0042-harden-quality-and-dependencies.md
     description: Update runtime and dependencies, make packed-consumer tests independent of global cache state, and validate the site and coverage in CI.
     spec: architecture
     status: complete
     depends_on: []
   - id: "0043"
     name: fix-config-writes-and-text-leaves
-    path: changes/0043-fix-config-writes-and-text-leaves.md
+    path: changes/archive/0043-fix-config-writes-and-text-leaves.md
     description: Serialize same-instance config writes and restore text leaf caret animation.
     spec: config
     status: complete
@@ -385,7 +389,7 @@ changes:
       - "0023"
   - id: "0044"
     name: consolidate-marketplace-and-terminal-helpers
-    path: changes/0044-consolidate-marketplace-and-terminal-helpers.md
+    path: changes/archive/0044-consolidate-marketplace-and-terminal-helpers.md
     description: Reuse marketplace semantic version logic and shared terminal test fixtures.
     spec: plugin-system
     status: complete
@@ -394,16 +398,114 @@ changes:
       - "0043"
   - id: "0045"
     name: organize-change-history
-    path: changes/0045-organize-change-history.md
+    path: changes/archive/0045-organize-change-history.md
     description: Group completed change navigation and triage historical open questions against current evidence.
     spec: architecture
     status: complete
     depends_on: []
   - id: "0046"
     name: adopt-upstream-ui-controls
-    path: changes/0046-adopt-upstream-ui-controls.md
+    path: changes/archive/0046-adopt-upstream-ui-controls.md
     description: Adopt shared command and theme controls and explicitly scan site and library sources.
     spec: architecture
     status: complete
     depends_on:
       - "0042"
+  - id: "0047"
+    name: bootstrap-the-v3-host
+    path: changes/0047-bootstrap-the-v3-host.md
+    description: Stand up the Rust workspace, the window that draws a cell grid, the pinned toolchain, and the validation task and CI that gate every later v3 change
+    spec: architecture
+    status: draft
+    depends_on: []
+  - id: "0048"
+    name: run-plugins-in-an-isolate
+    path: changes/0048-run-plugins-in-an-isolate.md
+    description: Strip types from plugin source, load its modules from inside its marketplace, and run it in a bounded isolate exposing the tx object
+    spec: plugin-system
+    status: draft
+    depends_on: ["0047"]
+  - id: "0049"
+    name: render-the-ui-tree
+    path: changes/0049-render-the-ui-tree.md
+    description: Validate a plugin's screen description, lay it out in cells, draw it, deliver keys, load images, and show the failure screen
+    spec: ui
+    status: draft
+    depends_on: ["0047", "0048"]
+  - id: "0050"
+    name: add-the-web-target
+    path: changes/0050-add-the-web-target.md
+    description: Run the same shell and plugins in a browser from a static bundle, with plugins isolated in workers and tested in a real browser engine
+    spec: architecture
+    status: draft
+    depends_on: ["0049"]
+  - id: "0051"
+    name: add-marketplaces
+    path: changes/0051-add-marketplaces.md
+    description: Implement marketplace manifests, names, add, list, remove, install, reduced retrieval, local sources, compatibility and web export
+    spec: plugin-system
+    status: draft
+    depends_on: ["0047"]
+  - id: "0052"
+    name: add-the-launch-surface
+    path: changes/0052-add-the-launch-surface.md
+    description: Resolve the command line, run plugin commands headless, and open the application on the plugin that claims the home screen
+    spec: architecture
+    status: draft
+    depends_on: ["0049", "0050", "0051"]
+  - id: "0053"
+    name: grant-declared-capabilities
+    path: changes/0053-grant-declared-capabilities.md
+    description: Record what the user approved per plugin, ask for approval on the command line and in the application, and implement clipboard, fetch and exec
+    spec: plugin-system
+    status: draft
+    depends_on: ["0048", "0050", "0051", "0052"]
+  - id: "0054"
+    name: add-plugin-storage
+    path: changes/0054-add-plugin-storage.md
+    description: Implement the persisted document and the storage capability, scoped per plugin, on the desktop and in the browser
+    spec: config
+    status: draft
+    depends_on: ["0053"]
+  - id: "0055"
+    name: theme-the-application
+    path: changes/0055-theme-the-application.md
+    description: Resolve theme variables in descriptions against the default greyscale theme, and decide colour for headless output
+    spec: theming
+    status: draft
+    depends_on: ["0049"]
+  - id: "0056"
+    name: add-select-and-input-nodes
+    path: changes/0056-add-select-and-input-nodes.md
+    description: Implement the select and input dialogs as host-owned nodes and promise forms, with their keys, filter, viewport, columns, multi-select and presentation
+    spec: dialogs
+    status: draft
+    depends_on: ["0049", "0055"]
+  - id: "0057"
+    name: add-grid-nodes-and-printing
+    path: changes/0057-add-grid-nodes-and-printing.md
+    description: Implement table and flow layout as a grid node, a row-selecting node, and printing from headless commands
+    spec: grid
+    status: draft
+    depends_on: ["0052", "0055", "0056"]
+  - id: "0058"
+    name: add-updates
+    path: changes/0058-add-updates.md
+    description: Implement tx update, marketplace versions, pins and compatible-version selection, and executable self-update
+    spec: updates
+    status: draft
+    depends_on: ["0051", "0053"]
+  - id: "0059"
+    name: release-3-0-0
+    path: changes/0059-release-3-0-0.md
+    description: Build and publish the v3 executables, web bundle and package, rewrite the plugin manual and repository instructions, remove tx 2, and manage the crossing from 2.x
+    spec: architecture
+    status: draft
+    depends_on: ["0047", "0048", "0049", "0050", "0051", "0052", "0053", "0054", "0055", "0056", "0057", "0058", "0060"]
+  - id: "0060"
+    name: let-plugins-provide-capabilities
+    path: changes/0060-let-plugins-provide-capabilities.md
+    description: Let a plugin provide named functions that other plugins declare they use, with calls carried by the host, approval that shows a provider's reach, and withholding when something used is missing
+    spec: plugin-system
+    status: draft
+    depends_on: ["0052", "0053"]

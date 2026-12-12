@@ -1,0 +1,87 @@
+# 0056: Add Select and Input Nodes
+
+## Summary
+
+Implement the select and input dialogs as host-owned interactive nodes and promise forms, with their keys, filter, viewport, sub-dialog columns, multi-select and Norton Commander presentation. Implements the [Dialogs](../specs/dialogs/) spec.
+
+**Spec:** [Dialogs](../specs/dialogs/)
+**Status:** draft
+**Depends On:** 0049, 0055
+
+## Motivation
+
+- Most plugins are built from a list to choose from and a line to type into. Host-owned dialogs give every plugin the same behavior and keep key handling out of the plugin's isolate.
+- The Dialogs spec is the largest behavioral contract in `tx`. It needs an implementation that can be tested without a window.
+
+## Requirements
+
+### Testing Requirements
+
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+
+- New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
+- Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
+- Rust MUST pass the formatter and the linter with warnings treated as errors; the plugin API declarations and every shipped plugin MUST pass the TypeScript compiler in strict mode.
+- Committed tests MUST NOT be ignored or focused without a documented reason.
+- The `mise` validation task MUST pass locally, and CI runs the same task.
+
+Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
+
+### Functional requirements
+
+The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, in full. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
+
+- The interaction — request validation, movement, filtering, the viewport, ticks, columns, field collection — MUST be a state machine in `tx-ui` with no dependency on the UI framework, producing cells, so it meets the coverage bar and runs identically on both targets.
+- The reference renderings in the spec MUST be reproduced by tests that compare laid-out cells.
+- Animations MUST be driven by the host and MUST NOT run plugin code.
+- The demonstration plugin MUST gain a scenario for every dialog behavior this change implements.
+
+## Design
+
+### Approach
+
+`tx-ui` gains a dialog state machine keyed by node `id`, fed keys by the focus routing from [0049](./0049-render-the-ui-tree.md), and rendered to cells through theme variables from [0055](./0055-theme-the-application.md). The shell keeps a node's state for as long as the spec says it survives. The promise forms are the same machine shown over the plugin's screen, settling a pending call in the plugin instead of emitting an event.
+
+### Decisions
+
+- **Decision**: One state machine behind both the node and the promise form.
+  - **Why**: The spec describes one dialog with two ways to place it.
+  - **Alternatives considered**: Separate implementations, which drift.
+- **Decision**: Test presentation as cell comparisons.
+  - **Why**: The spec fixes glyphs, hint wording and windowing in cells, so a test can assert exactly that.
+  - **Alternatives considered**: Screenshot tests, which are slow and tied to a font and a GPU.
+
+### Non-Goals
+
+- A confirm dialog and further field types.
+- Pointer and touch activation.
+- Match highlighting and the other items the spec lists as out of scope or open.
+
+## Tasks
+
+- [ ] Select: validation, movement, filter, viewport
+  - [ ] Request validation and plain-data checks
+  - [ ] Movement, taking, cancelling, filter terms, and the bounded viewport with hidden counts
+- [ ] Fields and text input
+  - [ ] Text input and paste
+  - [ ] Field collection and user-provided options
+- [ ] Columns and multi-select
+  - [ ] Sub-dialog columns, the `expand` bindings, back-navigation, and result merging
+  - [ ] Per-column ticks, pre-ticks, and the `selected` list
+- [ ] Presentation
+  - [ ] Frames, titles, cursor bar, edge-set filter and counts, hint line, glyphs, truncation, column dropping
+  - [ ] Caret blink, confirmation flash, overflow pulse
+- [ ] Node and promise forms
+  - [ ] Nodes with `id`, `focus`, `keyHints`, events, and state retention
+  - [ ] Promise forms over the plugin's screen; refusal in headless commands
+- [ ] Demonstration scenarios
+  - [ ] Add the dialog scenarios to the demonstration plugin
+
+## Open Questions
+
+None.
+
+## References
+
+- Spec: [Dialogs](../specs/dialogs/)
+- Related changes: [0049-render-the-ui-tree](./0049-render-the-ui-tree.md), [0055-theme-the-application](./0055-theme-the-application.md)

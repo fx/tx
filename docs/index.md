@@ -4,69 +4,86 @@
 
 | Spec | Description | Status |
 |------|-------------|--------|
-| [Architecture](specs/architecture/) | Generic core runtime, neutral composition, packaging, and development conventions for tx. | active |
-| [Plugin System](specs/plugin-system/) | Generic plugin hosting, opaque capability registration, and externalized marketplace-plugin ownership contracts. | active |
-| [Dialogs](specs/dialogs/) | Shared terminal dialogs supplied by a bundled plugin, covering selection with type-to-filter and a bounded viewport, per-column multi-select, aligned multi-cell option rows with headers, text input composed through user-provided options, embeddable components for a plugin's own interface, and a themed Norton Commander presentation. | active |
-| [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable through generic update participants, with automatic checking prohibited. | active |
-| [Config](specs/config/) | Shared per-user JSON config persistence supplied by a bundled plugin, covering validated key definition, reads, writes, and atomic storage. | active |
-| [Theming](specs/theming/) | Named appearance variables supplied by a bundled plugin, covering the default greyscale Norton Commander theme, plugin overrides, and colour enablement. | active |
-| [Grid](specs/grid/) | Aligned cell layout supplied by a bundled plugin, covering table and flowed presentations, one-shot printing, interactive row selection, row actions, and embeddable components for a plugin's own interface. | active |
+| [Architecture](specs/architecture/) | Product shape, command line, application shell, platforms and distribution, state ownership, and development and release conventions of tx. | active |
+| [Config](specs/config/) | The per-user persisted document and the storage capability scoped to one plugin, on the desktop and in the browser. | active |
+| [Dialogs](specs/dialogs/) | Host-owned select and input dialogs as promise forms and description nodes, covering type-to-filter, a bounded viewport, sub-dialog columns, per-column multi-select, user-provided options, and the Norton Commander presentation. | active |
+| [Grid](specs/grid/) | Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations. | active |
+| [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, headless commands, declared capabilities and approval, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
+| [Theming](specs/theming/) | Named appearance variables, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
+| [UI](specs/ui/) | The screen contract and description vocabulary plugins return, cell layout, keys and focus routing, images, and the failure screen. | active |
+| [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited. | active |
 
 ## Changes
 
 | # | Change | Spec | Status | Depends On |
 |---|--------|------|--------|------------|
-| 0042 | [Harden Quality and Dependencies](changes/0042-harden-quality-and-dependencies.md) | [Architecture](specs/architecture/) | complete | — |
-| 0043 | [Fix Config Writes and Text Leaves](changes/0043-fix-config-writes-and-text-leaves.md) | [Config](specs/config/) | complete | 0018, 0023 |
-| 0044 | [Consolidate Marketplace and Terminal Helpers](changes/0044-consolidate-marketplace-and-terminal-helpers.md) | [Plugin System](specs/plugin-system/) | complete | 0042, 0043 |
-| 0045 | [Organize Change History](changes/0045-organize-change-history.md) | [Architecture](specs/architecture/) | complete | — |
-| 0046 | [Adopt Upstream UI Controls](changes/0046-adopt-upstream-ui-controls.md) | [Architecture](specs/architecture/) | complete | 0042 |
+| 0047 | [Bootstrap the v3 Host](changes/0047-bootstrap-the-v3-host.md) | [Architecture](specs/architecture/) | draft | — |
+| 0048 | [Run Plugins in an Isolate](changes/0048-run-plugins-in-an-isolate.md) | [Plugin System](specs/plugin-system/) | draft | 0047 |
+| 0049 | [Render the UI Tree](changes/0049-render-the-ui-tree.md) | [UI](specs/ui/) | draft | 0047, 0048 |
+| 0050 | [Add the Web Target](changes/0050-add-the-web-target.md) | [Architecture](specs/architecture/) | draft | 0049 |
+| 0051 | [Add Marketplaces](changes/0051-add-marketplaces.md) | [Plugin System](specs/plugin-system/) | draft | 0047 |
+| 0052 | [Add the Launch Surface](changes/0052-add-the-launch-surface.md) | [Architecture](specs/architecture/) | draft | 0049, 0050, 0051 |
+| 0053 | [Grant Declared Capabilities](changes/0053-grant-declared-capabilities.md) | [Plugin System](specs/plugin-system/) | draft | 0048, 0050, 0051, 0052 |
+| 0054 | [Add Plugin Storage](changes/0054-add-plugin-storage.md) | [Config](specs/config/) | draft | 0053 |
+| 0055 | [Theme the Application](changes/0055-theme-the-application.md) | [Theming](specs/theming/) | draft | 0049 |
+| 0056 | [Add Select and Input Nodes](changes/0056-add-select-and-input-nodes.md) | [Dialogs](specs/dialogs/) | draft | 0049, 0055 |
+| 0057 | [Add Grid Nodes and Printing](changes/0057-add-grid-nodes-and-printing.md) | [Grid](specs/grid/) | draft | 0052, 0055, 0056 |
+| 0058 | [Add Updates](changes/0058-add-updates.md) | [Updates](specs/updates/) | draft | 0051, 0053 |
+| 0059 | [Release 3.0.0](changes/0059-release-3-0-0.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058, 0060 |
+| 0060 | [Let Plugins Provide Capabilities](changes/0060-let-plugins-provide-capabilities.md) | [Plugin System](specs/plugin-system/) | draft | 0052, 0053 |
 
 <details>
-<summary>Completed history: 0001–0041</summary>
+<summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
+
+These changes built `tx` 1 and 2. They are complete and kept in [`changes/archive/`](changes/archive/) for the record; the specs above now describe `tx` 3.
 
 | # | Change | Spec | Status | Depends On |
 |---|--------|------|--------|------------|
-| 0001 | [Bootstrap Core CLI](changes/0001-bootstrap-core-cli.md) | [Architecture](specs/architecture/) | complete | — |
-| 0002 | [Add Plugin Marketplaces](changes/0002-add-plugin-marketplaces.md) | [Plugin System](specs/plugin-system/) | complete | 0001 |
-| 0003 | [Externalize Marketplace Plugin](changes/0003-externalize-marketplace-plugin.md) | [Plugin System](specs/plugin-system/) | complete | 0002 |
-| 0004 | [Automate Versioning and Publishing](changes/0004-automate-versioning-and-publishing.md) | [Architecture](specs/architecture/) | complete | 0003 |
-| 0005 | [Install Per-Plugin Dependencies](changes/0005-install-per-plugin-dependencies.md) | [Plugin System](specs/plugin-system/) | complete | 0004 |
-| 0006 | [Isolate Plugin Failure Exit Codes](changes/0006-isolate-plugin-failure-exit-codes.md) | [Plugin System](specs/plugin-system/) | complete | 0005 |
-| 0007 | [Delegate Dispatch to Plugins](changes/0007-delegate-dispatch-to-plugins.md) | [Plugin System](specs/plugin-system/) | complete | 0006 |
-| 0008 | [Link Local Marketplace Sources](changes/0008-link-local-marketplace-sources.md) | [Plugin System](specs/plugin-system/) | complete | 0007 |
-| 0009 | [Skip Quality Commands for Documentation](changes/0009-skip-quality-commands-for-documentation.md) | [Architecture](specs/architecture/) | complete | — |
-| 0010 | [Retry Marketplace Clones Over SSH](changes/0010-retry-marketplace-clones-over-ssh.md) | [Plugin System](specs/plugin-system/) | complete | 0008 |
-| 0011 | [Resolve Plugin Dependencies By Node Rules](changes/0011-resolve-plugin-dependencies-by-node-rules.md) | [Plugin System](specs/plugin-system/) | complete | 0005 |
-| 0012 | [Add a Generic Update Lifecycle](changes/0012-add-generic-update-lifecycle.md) | [Updates](specs/updates/) | complete | 0007 |
-| 0013 | [Update Installed Marketplaces](changes/0013-update-installed-marketplaces.md) | [Updates](specs/updates/) | complete | 0012 |
-| 0014 | [Pin Marketplace Versions](changes/0014-pin-marketplace-versions.md) | [Updates](specs/updates/) | complete | 0013 |
-| 0015 | [Update the tx Executable](changes/0015-update-the-tx-executable.md) | [Updates](specs/updates/) | complete | 0012 |
-| 0016 | [Add Plugin Capabilities and Dialogs](changes/0016-add-plugin-capabilities-and-dialogs.md) | [Dialogs](specs/dialogs/) | complete | — |
-| 0017 | [Add Dialog Text Input and Composition](changes/0017-add-dialog-text-input-and-composition.md) | [Dialogs](specs/dialogs/) | complete | 0016 |
-| 0018 | [Add Config Store and Marketplace Installs](changes/0018-add-config-store-and-marketplace-installs.md) | [Config](specs/config/) | complete | 0016 |
-| 0019 | [Reduce Marketplace Clone Footprint](changes/0019-reduce-marketplace-clone-footprint.md) | [Plugin System](specs/plugin-system/) | complete | — |
-| 0020 | [Add Select Filter and Viewport](changes/0020-add-select-filter-and-viewport.md) | [Dialogs](specs/dialogs/) | complete | 0017 |
-| 0021 | [Restyle Dialogs as Norton Commander](changes/0021-restyle-dialogs-as-norton-commander.md) | [Dialogs](specs/dialogs/) | complete | 0020 |
-| 0022 | [Exempt and Verify the tx Self-Update](changes/0022-exempt-and-verify-the-tx-self-update.md) | [Updates](specs/updates/) | complete | 0015 |
-| 0023 | [Render Sub-Dialogs as Columns](changes/0023-render-sub-dialogs-as-columns.md) | [Dialogs](specs/dialogs/) | complete | 0021 |
-| 0024 | [Relocate and Cover the Demo](changes/0024-relocate-and-cover-the-demo.md) | [Architecture](specs/architecture/) | complete | — |
-| 0025 | [Guarantee Cell Width by Construction](changes/0025-guarantee-cell-width-by-construction.md) | [Dialogs](specs/dialogs/) | complete | — |
-| 0026 | [Add Theme Variables](changes/0026-add-theme-variables.md) | [Theming](specs/theming/) | complete | — |
-| 0027 | [Add Multi-Cell Select Rows](changes/0027-add-multi-cell-select-rows.md) | [Dialogs](specs/dialogs/) | complete | 0025, 0026 |
-| 0028 | [Add the Grid Plugin](changes/0028-add-the-grid-plugin.md) | [Grid](specs/grid/) | complete | 0026 |
-| 0029 | [Add Interactive Grid Row Actions](changes/0029-add-interactive-grid-row-actions.md) | [Grid](specs/grid/) | complete | 0027, 0028 |
-| 0030 | [Publish Bundled Capability Contracts](changes/0030-publish-bundled-capability-contracts.md) | [Plugin System](specs/plugin-system/) | complete | 0026, 0028 |
-| 0031 | [Publish the Dialogs and Config Contracts](changes/0031-publish-the-dialogs-and-config-contracts.md) | [Dialogs](specs/dialogs/) | complete | 0030 |
-| 0032 | [Publish a Linux arm64 Executable](changes/0032-publish-a-linux-arm64-executable.md) | [Architecture](specs/architecture/) | complete | 0004, 0015 |
-| 0033 | [Upgrade to Ink 8 and React 19.3](changes/0033-upgrade-to-ink-8-and-react-19-3.md) | [Plugin System](specs/plugin-system/) | complete | 0003, 0017 |
-| 0034 | [Add Marketplace tx Compatibility](changes/0034-add-marketplace-tx-compatibility.md) | [Updates](specs/updates/) | complete | 0013, 0014, 0019 |
-| 0035 | [Production React and Cached Text Widths](changes/0035-production-react-and-cached-widths.md) | [Architecture](specs/architecture/) | complete | 0033 |
-| 0036 | [Add Embeddable Dialog Components](changes/0036-add-embeddable-dialog-components.md) | [Dialogs](specs/dialogs/) | complete | 0017, 0023, 0031, 0033 |
-| 0037 | [Add Multi-Select](changes/0037-add-multi-select.md) | [Dialogs](specs/dialogs/) | complete | 0027, 0036 |
-| 0038 | [Add Embeddable Grid Components](changes/0038-add-embeddable-grid-components.md) | [Grid](specs/grid/) | complete | 0029, 0030, 0036 |
-| 0039 | [Take Every Tick and Paint Dialog Rows](changes/0039-take-every-tick-and-paint-dialog-rows.md) | [Dialogs](specs/dialogs/) | complete | 0036, 0037 |
-| 0040 | [Paint Dialog Rows to Their Own Width](changes/0040-paint-dialog-rows-to-their-own-width.md) | [Dialogs](specs/dialogs/) | complete | 0039 |
-| 0041 | [Let a Host Hide the Key Hint Line](changes/0041-let-a-host-hide-the-key-hint-line.md) | [Dialogs](specs/dialogs/) | complete | 0040 |
+| 0001 | [Bootstrap Core CLI](changes/archive/0001-bootstrap-core-cli.md) | [Architecture](specs/architecture/) | complete | — |
+| 0002 | [Add Plugin Marketplaces](changes/archive/0002-add-plugin-marketplaces.md) | [Plugin System](specs/plugin-system/) | complete | 0001 |
+| 0003 | [Externalize Marketplace Plugin](changes/archive/0003-externalize-marketplace-plugin.md) | [Plugin System](specs/plugin-system/) | complete | 0002 |
+| 0004 | [Automate Versioning and Publishing](changes/archive/0004-automate-versioning-and-publishing.md) | [Architecture](specs/architecture/) | complete | 0003 |
+| 0005 | [Install Per-Plugin Dependencies](changes/archive/0005-install-per-plugin-dependencies.md) | [Plugin System](specs/plugin-system/) | complete | 0004 |
+| 0006 | [Isolate Plugin Failure Exit Codes](changes/archive/0006-isolate-plugin-failure-exit-codes.md) | [Plugin System](specs/plugin-system/) | complete | 0005 |
+| 0007 | [Delegate Dispatch to Plugins](changes/archive/0007-delegate-dispatch-to-plugins.md) | [Plugin System](specs/plugin-system/) | complete | 0006 |
+| 0008 | [Link Local Marketplace Sources](changes/archive/0008-link-local-marketplace-sources.md) | [Plugin System](specs/plugin-system/) | complete | 0007 |
+| 0009 | [Skip Quality Commands for Documentation](changes/archive/0009-skip-quality-commands-for-documentation.md) | [Architecture](specs/architecture/) | complete | — |
+| 0010 | [Retry Marketplace Clones Over SSH](changes/archive/0010-retry-marketplace-clones-over-ssh.md) | [Plugin System](specs/plugin-system/) | complete | 0008 |
+| 0011 | [Resolve Plugin Dependencies By Node Rules](changes/archive/0011-resolve-plugin-dependencies-by-node-rules.md) | [Plugin System](specs/plugin-system/) | complete | 0005 |
+| 0012 | [Add a Generic Update Lifecycle](changes/archive/0012-add-generic-update-lifecycle.md) | [Updates](specs/updates/) | complete | 0007 |
+| 0013 | [Update Installed Marketplaces](changes/archive/0013-update-installed-marketplaces.md) | [Updates](specs/updates/) | complete | 0012 |
+| 0014 | [Pin Marketplace Versions](changes/archive/0014-pin-marketplace-versions.md) | [Updates](specs/updates/) | complete | 0013 |
+| 0015 | [Update the tx Executable](changes/archive/0015-update-the-tx-executable.md) | [Updates](specs/updates/) | complete | 0012 |
+| 0016 | [Add Plugin Capabilities and Dialogs](changes/archive/0016-add-plugin-capabilities-and-dialogs.md) | [Dialogs](specs/dialogs/) | complete | — |
+| 0017 | [Add Dialog Text Input and Composition](changes/archive/0017-add-dialog-text-input-and-composition.md) | [Dialogs](specs/dialogs/) | complete | 0016 |
+| 0018 | [Add Config Store and Marketplace Installs](changes/archive/0018-add-config-store-and-marketplace-installs.md) | [Config](specs/config/) | complete | 0016 |
+| 0019 | [Reduce Marketplace Clone Footprint](changes/archive/0019-reduce-marketplace-clone-footprint.md) | [Plugin System](specs/plugin-system/) | complete | — |
+| 0020 | [Add Select Filter and Viewport](changes/archive/0020-add-select-filter-and-viewport.md) | [Dialogs](specs/dialogs/) | complete | 0017 |
+| 0021 | [Restyle Dialogs as Norton Commander](changes/archive/0021-restyle-dialogs-as-norton-commander.md) | [Dialogs](specs/dialogs/) | complete | 0020 |
+| 0022 | [Exempt and Verify the tx Self-Update](changes/archive/0022-exempt-and-verify-the-tx-self-update.md) | [Updates](specs/updates/) | complete | 0015 |
+| 0023 | [Render Sub-Dialogs as Columns](changes/archive/0023-render-sub-dialogs-as-columns.md) | [Dialogs](specs/dialogs/) | complete | 0021 |
+| 0024 | [Relocate and Cover the Demo](changes/archive/0024-relocate-and-cover-the-demo.md) | [Architecture](specs/architecture/) | complete | — |
+| 0025 | [Guarantee Cell Width by Construction](changes/archive/0025-guarantee-cell-width-by-construction.md) | [Dialogs](specs/dialogs/) | complete | — |
+| 0026 | [Add Theme Variables](changes/archive/0026-add-theme-variables.md) | [Theming](specs/theming/) | complete | — |
+| 0027 | [Add Multi-Cell Select Rows](changes/archive/0027-add-multi-cell-select-rows.md) | [Dialogs](specs/dialogs/) | complete | 0025, 0026 |
+| 0028 | [Add the Grid Plugin](changes/archive/0028-add-the-grid-plugin.md) | [Grid](specs/grid/) | complete | 0026 |
+| 0029 | [Add Interactive Grid Row Actions](changes/archive/0029-add-interactive-grid-row-actions.md) | [Grid](specs/grid/) | complete | 0027, 0028 |
+| 0030 | [Publish Bundled Capability Contracts](changes/archive/0030-publish-bundled-capability-contracts.md) | [Plugin System](specs/plugin-system/) | complete | 0026, 0028 |
+| 0031 | [Publish the Dialogs and Config Contracts](changes/archive/0031-publish-the-dialogs-and-config-contracts.md) | [Dialogs](specs/dialogs/) | complete | 0030 |
+| 0032 | [Publish a Linux arm64 Executable](changes/archive/0032-publish-a-linux-arm64-executable.md) | [Architecture](specs/architecture/) | complete | 0004, 0015 |
+| 0033 | [Upgrade to Ink 8 and React 19.3](changes/archive/0033-upgrade-to-ink-8-and-react-19-3.md) | [Plugin System](specs/plugin-system/) | complete | 0003, 0017 |
+| 0034 | [Add Marketplace tx Compatibility](changes/archive/0034-add-marketplace-tx-compatibility.md) | [Updates](specs/updates/) | complete | 0013, 0014, 0019 |
+| 0035 | [Production React and Cached Text Widths](changes/archive/0035-production-react-and-cached-widths.md) | [Architecture](specs/architecture/) | complete | 0033 |
+| 0036 | [Add Embeddable Dialog Components](changes/archive/0036-add-embeddable-dialog-components.md) | [Dialogs](specs/dialogs/) | complete | 0017, 0023, 0031, 0033 |
+| 0037 | [Add Multi-Select](changes/archive/0037-add-multi-select.md) | [Dialogs](specs/dialogs/) | complete | 0027, 0036 |
+| 0038 | [Add Embeddable Grid Components](changes/archive/0038-add-embeddable-grid-components.md) | [Grid](specs/grid/) | complete | 0029, 0030, 0036 |
+| 0039 | [Take Every Tick and Paint Dialog Rows](changes/archive/0039-take-every-tick-and-paint-dialog-rows.md) | [Dialogs](specs/dialogs/) | complete | 0036, 0037 |
+| 0040 | [Paint Dialog Rows to Their Own Width](changes/archive/0040-paint-dialog-rows-to-their-own-width.md) | [Dialogs](specs/dialogs/) | complete | 0039 |
+| 0041 | [Let a Host Hide the Key Hint Line](changes/archive/0041-let-a-host-hide-the-key-hint-line.md) | [Dialogs](specs/dialogs/) | complete | 0040 |
+| 0042 | [Harden Quality and Dependencies](changes/archive/0042-harden-quality-and-dependencies.md) | [Architecture](specs/architecture/) | complete | — |
+| 0043 | [Fix Config Writes and Text Leaves](changes/archive/0043-fix-config-writes-and-text-leaves.md) | [Config](specs/config/) | complete | 0018, 0023 |
+| 0044 | [Consolidate Marketplace and Terminal Helpers](changes/archive/0044-consolidate-marketplace-and-terminal-helpers.md) | [Plugin System](specs/plugin-system/) | complete | 0042, 0043 |
+| 0045 | [Organize Change History](changes/archive/0045-organize-change-history.md) | [Architecture](specs/architecture/) | complete | — |
+| 0046 | [Adopt Upstream UI Controls](changes/archive/0046-adopt-upstream-ui-controls.md) | [Architecture](specs/architecture/) | complete | 0042 |
 
 </details>

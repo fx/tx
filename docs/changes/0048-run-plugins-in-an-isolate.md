@@ -1,0 +1,97 @@
+# 0048: Run Plugins in an Isolate
+
+## Summary
+
+Load a plugin from TypeScript source and run it in its own bounded isolate on the desktop: type stripping, module loading confined to the marketplace, the `tx` object, registration of a screen or command, time and memory bounds, and structured failures. Implements [Plugin System: Plugin Model](../specs/plugin-system/index.md#plugin-model), [Plugin API](../specs/plugin-system/index.md#plugin-api) and [Isolation](../specs/plugin-system/index.md#isolation).
+
+**Spec:** [Plugin System](../specs/plugin-system/)
+**Status:** draft
+**Depends On:** 0047
+
+## Motivation
+
+- Everything else depends on a plugin being unable to reach anything the host did not hand it. That starts with how a plugin is loaded and run.
+- The prototype proved type stripping, a bounded isolate, and failure containment for a single-file plugin. It did not load more than one file, did not test the memory bound, and exposed its API under a different name.
+
+## Requirements
+
+### Testing Requirements
+
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+
+- New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both.
+- Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
+- Rust MUST pass the formatter and the linter with warnings treated as errors; the plugin API declarations and every shipped plugin MUST pass the TypeScript compiler in strict mode.
+- Committed tests MUST NOT be ignored or focused without a documented reason.
+- The `mise` validation task MUST pass locally, and CI runs the same task.
+
+Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
+
+### Functional requirements
+
+[Plugin System: Plugin Model](../specs/plugin-system/index.md#plugin-model), [Plugin API](../specs/plugin-system/index.md#plugin-api) and [Isolation](../specs/plugin-system/index.md#isolation) own the behavior this change implements. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
+
+- The plugin runtime MUST sit behind one interface that the desktop engine implements here and the web worker implements in [0050](./0050-add-the-web-target.md), so every later change is written once.
+- Module loading across files was not prototyped and MUST be built and tested here, including refusal of bare names, absolute paths, URLs, and paths that leave the marketplace through a symbolic link.
+- Every capability member of `tx` MUST exist and refuse in this change; [0053](./0053-grant-declared-capabilities.md) makes them work, and [0060](./0060-let-plugins-provide-capabilities.md) adds `tx.provide` and `tx.use`.
+- The published declarations MUST live in the repository as one file, be type-checked by the validation task together with a fixture plugin, and be checked against the running host: a member declared and missing at run time, or present and undeclared, MUST fail a test.
+- A failure MUST carry positions in the plugin's original source, not in the stripped output.
+- The memory bound MUST have a test; the prototype set it and never exercised it.
+
+#### Scenario: Declarations and host agree
+
+- **GIVEN** the declarations file and the `tx` object the host builds
+- **WHEN** the parity test runs
+- **THEN** every declared member exists on the object with the declared kind, and the object has no member the declarations omit
+
+## Design
+
+### Approach
+
+`tx-plugin` owns: stripping types from each module, resolving and loading modules from inside the marketplace root, creating one isolate per plugin, installing the `tx` object, recording what the entry registered, and running calls into the plugin under the time bound. The prototype's approach carries over: a small prelude installed before plugin code holds plugin state in a closure rather than on globals, and the host talks to the plugin through values, never through shared objects.
+
+### Decisions
+
+- **Decision**: Use an embedded JavaScript engine with no platform APIs on the desktop, and strip types with a Rust-native TypeScript transformer.
+  - **Why**: The prototype used this pair; the engine starts with nothing to remove, and the transformer needs no Node.js.
+  - **Alternatives considered**: Embedding a full browser engine, which is far larger and brings ambient APIs that must then be removed.
+- **Decision**: Enable enum evaluation in the transformer explicitly.
+  - **Why**: The prototype crashed on `enum` without it.
+  - **Alternatives considered**: Forbidding enums, which breaks ordinary TypeScript.
+- **Decision**: One isolate per plugin, never shared.
+  - **Why**: It is what makes one plugin unable to read another.
+  - **Alternatives considered**: One engine with several contexts, which is cheaper and shares a heap limit and an interrupt.
+
+### Non-Goals
+
+- Drawing anything ([0049](./0049-render-the-ui-tree.md)).
+- The web runtime ([0050](./0050-add-the-web-target.md)).
+- Working capabilities and approval ([0053](./0053-grant-declared-capabilities.md)).
+- Headless commands beyond recording that one was registered ([0052](./0052-add-the-launch-surface.md)).
+
+## Tasks
+
+- [ ] Type stripping and module loading
+  - [ ] Strip types per module, keeping constructs with runtime meaning
+  - [ ] Resolve relative imports inside the marketplace root after symbolic links are resolved; refuse everything else by specifier
+  - [ ] Report syntax errors with file and position
+- [ ] Isolate, `tx` object, and registration
+  - [ ] Create one isolate per plugin and install the `tx` object with `version`, `mount`, `command`, and refusing capability members
+  - [ ] Fail a plugin that registers nothing, or registers a screen or a command twice
+- [ ] Bounds and failures
+  - [ ] Interrupt a synchronous run that exceeds the time bound
+  - [ ] Enforce and test the memory bound
+  - [ ] Report failures with message, original file, and position
+- [ ] Declarations
+  - [ ] Add the declarations file and a fixture plugin, type-checked in strict mode by the validation task
+  - [ ] Add the declarations-to-host parity test
+
+## Open Questions
+
+- [ ] How are positions mapped back to the original source: source maps from the transformer, or stripping that preserves positions?
+- [ ] Is a dynamic `import()` resolved by the same rules as a static one, or refused outright? The spec requires only that it cannot leave the marketplace.
+
+## References
+
+- Spec: [Plugin System](../specs/plugin-system/)
+- Related changes: [0047-bootstrap-the-v3-host](./0047-bootstrap-the-v3-host.md)
