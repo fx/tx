@@ -9,6 +9,7 @@
 - Plugins sabotaging themselves: a plugin that patches its own globals or prototypes (Array.prototype, Promise, Object) can change how its own results are checked or reported. That is not a finding as long as the host still never draws or accepts a value that is not a valid description, and the plugin still fails within the time and memory bounds. Such a plugin can only harm itself.
 - Layout clipping: a node with a fixed `width` or `height` is laid out at exactly that size, and its children are given space within it; whatever falls beyond the parent's edge is then cut off. Children are not re-allocated within the clipped size. This is UI § Cells and Layout ("given exactly that size … cut off if its parent has less"), not a finding.
 - Screen handlers: `open`, `key` and `event` return `void` by contract (UI § Screens). `open` is called before the first `view`, and a promise a handler returns is not awaited and does not delay a view; a rejection still fails the plugin. An asynchronous result reaches the screen through the redraw on its delivery, which docs/changes/0053 owns. Viewing a screen whose async `open` has not settled is not a finding.
+- Empty cell lists: an empty `cells` array is not a list of cells (Dialogs § Select Request). An option declaring a `label` alongside `cells: []` has declared exactly one shape and is accepted; an option with only `cells: []` has declared neither and is rejected. No separate validation of an empty cell list exists or is wanted, so accepting the first is not a finding.
 
 ## Critical: Trusted Marketplace Execution
 
