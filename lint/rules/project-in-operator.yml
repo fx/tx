@@ -1,0 +1,16 @@
+id: project-in-operator
+language: TypeScript
+severity: error
+message: The plugin host tells properties apart by own properties only. Use `intrinsic.hasOwn`; `in` also sees what a plugin puts on a prototype.
+files:
+  - crates/tx-plugin/src/**/*.ts
+rule:
+  any:
+    - kind: binary_expression
+      has:
+        field: operator
+        regex: ^in$
+    - kind: for_in_statement
+      has:
+        field: operator
+        regex: ^in$

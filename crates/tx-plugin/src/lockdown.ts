@@ -84,7 +84,7 @@ const constant = (scope: object, key: PropertyKey): boolean => {
   const found = intrinsic.descriptor(scope, key);
   return (
     found !== undefined &&
-    "value" in found &&
+    intrinsic.hasOwn(found, "value") &&
     found.writable === false &&
     found.configurable === false &&
     inert(found.value)
@@ -96,7 +96,7 @@ const kept = (scope: object, key: PropertyKey): boolean => {
     return false;
   }
   const found = intrinsic.descriptor(scope, key);
-  return found !== undefined && "value" in found && language.has(found.value);
+  return found !== undefined && intrinsic.hasOwn(found, "value") && language.has(found.value);
 };
 
 export const lockdown = (): string | undefined => {

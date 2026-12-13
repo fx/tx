@@ -24,6 +24,9 @@ interface Found {
 
 type Resolution = Found | Refusal;
 
+const isFound = (resolution: Resolution): resolution is Found =>
+  intrinsic.hasOwn(resolution, "module");
+
 interface Loaded {
   readonly exports: object;
   evaluating: boolean;
@@ -148,7 +151,7 @@ export class Runner {
     if (resolution === undefined) {
       return intrinsic.reject(missing(specifier));
     }
-    if ("module" in resolution) {
+    if (isFound(resolution)) {
       return this.#load(resolution.module, chain);
     }
     const refusal = new intrinsic.error(resolution.message);

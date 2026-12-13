@@ -1,0 +1,23 @@
+id: project-in-operator
+valid:
+  - |
+    const found = intrinsic.hasOwn(resolution, "module");
+  - |
+    for (const key of intrinsic.ownKeys(scope)) {
+      visit(key);
+    }
+  - |
+    const inside = "module in resolution";
+  - |
+    type Keys = { [Key in Names]: string };
+invalid:
+  - |
+    const found = "module" in resolution;
+  - |
+    if (!("value" in descriptor)) {
+      refuse();
+    }
+  - |
+    for (const key in scope) {
+      visit(key);
+    }

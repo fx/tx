@@ -697,6 +697,23 @@ fn a_missing_file_is_named_with_the_reason_the_deployment_gave() {
 }
 
 #[test]
+fn a_polluted_object_prototype_does_not_turn_a_refused_import_into_a_module() {
+    let caught = command(&[
+        (
+            "index.ts",
+            "const proto = Object.prototype as Record<string, unknown>;\nproto.module = \"lib.ts\";\nproto.found = \"lib.ts\";\nconst outcome = await import(\"lodash\").then((module: { value?: number }) => `loaded ${module.value}`, (error: Error) => error.message);\ndelete proto.module;\ndelete proto.found;\ntx.command(() => outcome);\n",
+        ),
+        ("lib.ts", "export const value = 3;\n"),
+    ]);
+    assert_eq!(
+        caught,
+        Ok(Reply::Value(json!(
+            "cannot load the import \"lodash\": a plugin imports only files of its own marketplace, by a relative path"
+        )))
+    );
+}
+
+#[test]
 fn a_dynamic_import_follows_the_rules_of_a_static_one() {
     let caught = command(&[
         (
