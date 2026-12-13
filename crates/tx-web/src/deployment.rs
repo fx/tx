@@ -71,7 +71,7 @@ async fn marketplaces<F: Fetch>(fetch: &F) -> Result<Vec<String>, Failure> {
 
 struct Offered {
     name: String,
-    manifest: Manifest,
+    manifest: Option<Manifest>,
     refusal: Option<String>,
 }
 
@@ -79,7 +79,6 @@ struct Reader<'f, F> {
     fetch: &'f F,
     names: Result<Vec<String>, Failure>,
     read: Vec<Offered>,
-    broken: Option<Failure>,
 }
 
 impl<'f, F: Fetch> Reader<'f, F> {
@@ -88,55 +87,54 @@ impl<'f, F: Fetch> Reader<'f, F> {
             fetch,
             names: marketplaces(fetch).await,
             read: Vec::new(),
-            broken: None,
         }
     }
 
     async fn next(&mut self) -> Result<bool, Failure> {
         let names = self.names.as_ref().map_err(Clone::clone)?;
-        if let Some(failure) = &self.broken {
-            return Err(failure.clone());
-        }
         let Some(name) = names.get(self.read.len()).cloned() else {
             return Ok(false);
         };
-        match offered(self.fetch, name).await {
-            Ok(offered) => {
-                self.read.push(offered);
-                Ok(true)
-            }
-            Err(failure) => {
-                self.broken = Some(failure.clone());
-                Err(failure)
-            }
-        }
+        let offered = offered(self.fetch, name).await;
+        self.read.push(offered);
+        Ok(true)
     }
 
     fn offerings(&self) -> Vec<Offering<'_>> {
         self.read
             .iter()
             .map(|offered| Offering {
-                manifest: Some(&offered.manifest),
+                name: &offered.name,
+                manifest: offered.manifest.as_ref(),
                 refusal: offered.refusal.as_deref(),
             })
             .collect()
     }
 }
 
-async fn offered<F: Fetch>(fetch: &F, name: String) -> Result<Offered, Failure> {
-    let what = format!("the manifest of the marketplace \"{name}\"");
-    let bytes = fetched(fetch, &format!("{name}/{MANIFEST}"), &what).await?;
-    let manifest = Manifest::parse(&bytes)
-        .map_err(|error| refused(format!("marketplace \"{name}\": {error}")))?;
-    let refusal = match compatibility::deployed(&name, &manifest, VERSION) {
-        Compatibility::Refused(reason) => Some(reason),
-        Compatibility::Compatible | Compatibility::Overridden(_) => None,
+async fn manifest<F: Fetch>(fetch: &F, name: &str) -> Result<Manifest, String> {
+    let bytes = fetched(fetch, &format!("{name}/{MANIFEST}"), MANIFEST)
+        .await
+        .map_err(|failure| failure.message)?;
+    Manifest::parse(&bytes).map_err(|error| error.to_string())
+}
+
+async fn offered<F: Fetch>(fetch: &F, name: String) -> Offered {
+    let (manifest, refusal) = match manifest(fetch, &name).await {
+        Ok(manifest) => {
+            let refusal = match compatibility::deployed(&name, &manifest, VERSION) {
+                Compatibility::Refused(reason) => Some(reason),
+                Compatibility::Compatible | Compatibility::Overridden(_) => None,
+            };
+            (Some(manifest), refusal)
+        }
+        Err(reason) => (None, Some(reason)),
     };
-    Ok(Offered {
+    Offered {
         name,
         manifest,
         refusal,
-    })
+    }
 }
 
 fn launch(offered: &Offered, plugin: &Declared) -> Result<Launch, Failure> {
@@ -165,11 +163,15 @@ async fn find<F: Fetch>(reader: &mut Reader<'_, F>, name: &str) -> Result<Launch
             break;
         }
     }
-    if let Resolution::Incompatible { reason, .. } = launch::resolve(&reader.offerings(), name) {
+    let offerings = reader.offerings();
+    if let Resolution::Incompatible { reason, .. } = launch::resolve(&offerings, name) {
         return Err(refused(reason));
     }
-    Err(refused(format!(
-        "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
+    Err(refused(launch::unknown(
+        &offerings,
+        &format!(
+            "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
+        ),
     )))
 }
 

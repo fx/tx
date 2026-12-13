@@ -13,6 +13,7 @@ pub const DEMO: &str = "demo";
 pub const RELOAD: &str = "reload/index.ts";
 pub const ELSEWHERE: &str = "elsewhere";
 pub const OLD: &str = "aaa-old";
+pub const BROKEN: &str = "aab-broken";
 pub const LAUNCH: &str = "launch";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
@@ -245,6 +246,10 @@ impl Deployment {
             declared.to_string().as_bytes(),
         )?;
         write(&old.join("index.ts"), ANCIENT.as_bytes())?;
+        write(
+            &deployment.marketplace(BROKEN).join(".tx/config.json"),
+            b"[]",
+        )?;
         let launch = deployment.marketplace(LAUNCH);
         let claims = json!({ "plugins": [
             { "name": "counter", "entry": "counter/index.ts", "home": true },
@@ -275,7 +280,7 @@ impl Deployment {
     }
 
     pub fn offer(&self, added: &[&str]) -> Result<(), String> {
-        let mut offered = vec![OLD, MARKETPLACE, DEMO];
+        let mut offered = vec![OLD, BROKEN, MARKETPLACE, DEMO];
         offered.extend_from_slice(added);
         write(
             &self.root().join("_index.json"),

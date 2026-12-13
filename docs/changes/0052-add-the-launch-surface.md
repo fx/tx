@@ -57,6 +57,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Give the home screen to a plugin and draw no launcher in the host.
   - **Why**: A launcher is a feature. The host stays a surface, and the first claim is decidable from manifests with nothing to store.
   - **Alternatives considered**: A host-drawn launcher, which would be the one screen no plugin could replace.
+- **Decision**: A marketplace whose manifest cannot be read or is invalid owns no name and makes no home screen claim, on the desktop and on the web alike, and the marketplaces after it are read as usual. When a requested name resolves to no plugin, the diagnostic names every such marketplace and what is wrong with it, since it may be the one offering the name.
+  - **Why**: [Plugin System: Marketplace Management](../specs/plugin-system/index.md#marketplace-management) requires a broken marketplace to be reported when one of its plugins is asked for and to affect no other marketplace. Which plugins it offers cannot be read, so an unknown name is the only point at which it can be reported. The web follows the same `tx-market` rule, which reverses the web target of [0050](./0050-add-the-web-target.md), where the first manifest that could not be read refused every plugin after it.
 
 ### Non-Goals
 

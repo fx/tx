@@ -261,7 +261,7 @@ fn counted(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.shows("counter 1")?;
     page.close()?;
     Ok(vec![String::from(
-        "the first claim that owns its name wins over the claim of a marketplace for another tx",
+        "the first claim that owns its name wins over the claim of a marketplace for another tx and past a broken one",
     )])
 }
 
@@ -476,6 +476,10 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let cases = [
         ("?plugin=crash", "broken on purpose"),
         ("?plugin=nosuch", "unknown plugin \"nosuch\""),
+        (
+            "?plugin=nosuch",
+            "aab-broken is broken and may offer it: invalid manifest",
+        ),
         ("?plugin=..%2Fboard", "valid plugin name"),
         (
             "?plugin=update",

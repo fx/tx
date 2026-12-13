@@ -208,7 +208,7 @@ fn a_deployment_that_cannot_be_read_is_reported() {
                 json!({ "marketplaces": ["tools"] }).to_string(),
             )],
             String::from(
-                "cannot read the manifest of the marketplace \"tools\": no such file in the deployment (HTTP 404)",
+                "unknown plugin \"board\": no marketplace of this deployment offers a plugin by that name; marketplace tools is broken and may offer it: cannot read .tx/config.json: no such file in the deployment (HTTP 404)",
             ),
         ),
     ] {
@@ -261,7 +261,9 @@ fn a_file_of_the_deployment_is_read_only_up_to_its_bound() {
 
 fn desktop(manifest: &[u8]) -> String {
     let error = Manifest::parse(manifest).expect_err("the desktop refuses the manifest");
-    format!("marketplace \"tools\": {error}")
+    format!(
+        "unknown plugin \"board\": no marketplace of this deployment offers a plugin by that name; marketplace tools is broken and may offer it: {error}"
+    )
 }
 
 #[test]
@@ -414,7 +416,8 @@ fn the_home_screen_belongs_to_the_first_claim_that_owns_its_name() {
 }
 
 #[test]
-fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known() {
+fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known_and_a_broken_marketplace_owns_nothing()
+ {
     let mut claimed = offering(&[(
         "alpha",
         json!({ "plugins": [{ "name": "launcher", "entry": "l.ts", "home": true }] }),
@@ -434,7 +437,7 @@ fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known() {
         start.first,
         First::Plugin(launched("alpha", "l.ts", "launcher"))
     );
-    let unreadable = "cannot read the manifest of the marketplace \"zeta\": no such file in the deployment (HTTP 404)";
+    let unreadable = "unknown plugin \"board\": no marketplace of this deployment offers a plugin by that name; marketplace zeta is broken and may offer it: cannot read .tx/config.json: no such file in the deployment (HTTP 404)";
     let start = started(&claimed, "?plugin=board");
     assert_eq!(start.first, refused("board", unreadable));
     assert_eq!(
@@ -453,13 +456,7 @@ fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known() {
         start.first,
         First::Plugin(launched("games", "board/index.ts", "board"))
     );
-    assert_eq!(
-        start.home,
-        Home::Refused {
-            name: String::from("tx"),
-            failure: failure(unreadable)
-        }
-    );
+    assert_eq!(start.home, Home::Unclaimed);
     let start = started(&site(&[]), "");
     assert_eq!(start.first, First::Home);
     assert_eq!(
@@ -532,5 +529,40 @@ fn a_marketplace_for_another_tx_is_refused_and_owns_no_name() {
     assert_eq!(
         first(&site, "?plugin=board"),
         First::Plugin(launched("bbb", "b.ts", "board"))
+    );
+}
+
+#[test]
+fn a_broken_marketplace_does_not_hide_the_healthy_ones_after_it() {
+    let mut site = offering(&[(
+        "bbb",
+        json!({ "plugins": [
+            { "name": "launcher", "entry": "l.ts", "home": true },
+            { "name": "board", "entry": "b.ts" }
+        ] }),
+    )]);
+    site.0.insert(
+        String::from("_index.json"),
+        json!({ "marketplaces": ["bbb", "aaa", "aab"] })
+            .to_string()
+            .into_bytes(),
+    );
+    site.0
+        .insert(String::from("aab/.tx/config.json"), b"[]".to_vec());
+    let start = started(&site, "?plugin=board");
+    assert_eq!(start.first, First::Plugin(launched("bbb", "b.ts", "board")));
+    assert_eq!(
+        start.home,
+        Home::Claimed(launched("bbb", "l.ts", "launcher"))
+    );
+    let invalid = Manifest::parse(b"[]").expect_err("the desktop refuses the manifest");
+    assert_eq!(
+        first(&site, "?plugin=chess"),
+        refused(
+            "chess",
+            &format!(
+                "unknown plugin \"chess\": no marketplace of this deployment offers a plugin by that name; marketplace aaa is broken and may offer it: cannot read .tx/config.json: no such file in the deployment (HTTP 404); marketplace aab is broken and may offer it: {invalid}"
+            )
+        )
     );
 }
