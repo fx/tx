@@ -7,16 +7,26 @@ valid:
     #[expect(dead_code, reason = "fixture")]
     struct Leaf { field: u8 }
   - |
+    #[expect(dead_code, reason = "fixture")]
+    enum Choice { First, Second }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    const LIMIT: u8 = 1;
+  - |
     impl Leaf {
         #[expect(clippy::unused_self, reason = "fixture")]
         #[must_use]
         fn method(&self) -> u8 { 0 }
     }
   - |
-    fn statement() {
-        #[expect(unused_variables, reason = "fixture")]
-        let unused = 0;
+    #[expect(clippy::useless_format, reason = "fixture")]
+    fn expression_macro() -> String {
+        let text = format!("text");
+        text
     }
+  - |
+    #[cfg_attr(test, expect(dead_code, reason = "fixture"))]
+    fn conditional_leaf() {}
   - |
     #[must_use]
     mod plain {}
@@ -55,3 +65,51 @@ invalid:
   - |
     #[cfg_attr(test, expect(dead_code, reason = "fixture"))]
     mod conditional {}
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    fn braced_macro() {
+        some_macro! { fn generated() {} }
+    }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    fn statement_macro() {
+        some_macro!(generated);
+    }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    fn tail_macro() -> u8 {
+        some_macro!()
+    }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    some_macro! { fn generated() {} }
+  - |
+    fn statement() {
+        #[expect(unused_variables, reason = "fixture")]
+        let unused = 0;
+    }
+  - |
+    fn expression() {
+        #[expect(unused_must_use, reason = "fixture")]
+        compute();
+    }
+  - |
+    struct Fields {
+        #[expect(dead_code, reason = "fixture")]
+        field: u8,
+    }
+  - |
+    enum Variants {
+        #[expect(dead_code, reason = "fixture")]
+        Variant,
+    }
+  - |
+    fn arms(value: u8) -> u8 {
+        match value {
+            #[expect(unreachable_patterns, reason = "fixture")]
+            0 => 1,
+            _ => 2,
+        }
+    }
+  - |
+    fn parameters(#[expect(unused_variables, reason = "fixture")] value: u8) {}
