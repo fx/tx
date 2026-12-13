@@ -46,6 +46,39 @@ tx.mount({
 });
 "#;
 
+const REFUSED: &str = "tx.use is answered only after the plugin's entry module has evaluated; await a provider from a command, a key or a view";
+
+const EAGER: &str = r#"type Lowest = { get: () => Promise<string>; calls: () => Promise<number> };
+const lowest = tx.use<Lowest>("c");
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+let shown = "none";
+try {
+  shown = await lowest.get();
+} catch (error) {
+  shown = `refused ${message(error)}`;
+}
+const early = lowest.get().then((value) => `answered ${value}`, (error: unknown) => `refused later ${message(error)}`);
+const show = (value: unknown): void => { shown = String(value); };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "e") {
+      early.then(show);
+    }
+    if (key.key === "l") {
+      lowest.get().then(show);
+    }
+    if (key.key === "n") {
+      lowest.calls().then(show);
+    }
+  },
+});
+"#;
+
+const UNCAUGHT: &str = r#"const value = await tx.use<{ get: () => Promise<string> }>("c").get();
+tx.mount({ view: () => ({ type: "text", text: value }) });
+"#;
+
 #[derive(Clone)]
 struct Counted {
     desktop: Desktop,
@@ -72,7 +105,13 @@ struct Layers {
 impl Layers {
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        for (name, source) in [("c.ts", LOWEST), ("b.ts", MIDDLE), ("a.ts", TOP)] {
+        for (name, source) in [
+            ("c.ts", LOWEST),
+            ("b.ts", MIDDLE),
+            ("a.ts", TOP),
+            ("eager.ts", EAGER),
+            ("uncaught.ts", UNCAUGHT),
+        ] {
             fs::write(directory.path().join(name), source).expect("the module is written");
         }
         let engine = Counted {
@@ -161,4 +200,33 @@ fn a_call_its_caller_queued_before_failing_never_reaches_the_provider() {
     let mut again = block_on(layers.routed.reload(&layers.top())).expect("the caller restarts");
     assert_eq!(press(&mut again, "c"), Ok(()));
     assert_eq!(shown(&mut again), Ok(String::from("0")));
+}
+
+#[test]
+fn a_provider_awaited_while_the_entry_module_evaluates_is_refused_and_one_not_awaited_is_answered()
+{
+    let layers = Layers::new();
+    let eager = layers.plugin("eager", &[layers.lowest()]);
+    let mut handle = block_on(layers.routed.start(&eager)).expect("the plugin catches and mounts");
+    assert_eq!(shown(&mut handle), Ok(format!("refused {REFUSED}")));
+    assert_eq!(press(&mut handle, "e"), Ok(()));
+    assert_eq!(shown(&mut handle), Ok(String::from("answered c for eager")));
+    assert_eq!(press(&mut handle, "n"), Ok(()));
+    assert_eq!(shown(&mut handle), Ok(String::from("1")));
+    assert_eq!(press(&mut handle, "l"), Ok(()));
+    assert_eq!(shown(&mut handle), Ok(String::from("c for eager")));
+    assert_eq!(press(&mut handle, "n"), Ok(()));
+    assert_eq!(shown(&mut handle), Ok(String::from("2")));
+    assert_eq!(layers.started(), ["eager", "c"]);
+}
+
+#[test]
+fn an_entry_module_that_awaits_a_provider_uncaught_fails_with_the_refusal() {
+    let layers = Layers::new();
+    let uncaught = layers.plugin("uncaught", &[layers.lowest()]);
+    let failure = block_on(layers.routed.start(&uncaught))
+        .err()
+        .expect("the refusal is uncaught");
+    assert!(failure.message.contains(REFUSED), "{failure:?}");
+    assert_eq!(layers.started(), ["uncaught"]);
 }

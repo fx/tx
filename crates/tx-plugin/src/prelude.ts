@@ -17,6 +17,7 @@ interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly offered: () => Offered;
   readonly problem: () => string | undefined;
   readonly seal: () => void;
+  readonly refuse: () => boolean;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
   readonly length: (text: string) => number;
   readonly copied: Copier;
@@ -31,6 +32,7 @@ interface Offers {
   command: Command | undefined;
   provided: object | undefined;
   sealed: boolean;
+  refusable: boolean;
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
@@ -148,6 +150,7 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     command: undefined,
     provided: undefined,
     sealed: false,
+    refusable: true,
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
@@ -155,7 +158,10 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
   });
   Object.defineProperty(globalThis, "tx", { value: api(version, offers, hooks) });
   return Object.freeze({
-    complete: connection.settle,
+    complete: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined): void => {
+      offers.refusable = true;
+      connection.settle(id, ok, json, bytes);
+    },
     waiting: connection.waiting,
     offered: (): Offered => ({
       screen: offers.screen !== undefined,
@@ -165,6 +171,11 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     problem: (): string | undefined => offers.problem,
     seal: (): void => {
       offers.sealed = true;
+    },
+    refuse: (): boolean => {
+      const refused = offers.refusable && hooks.provision.refuse(offers.requests);
+      offers.refusable = false;
+      return refused;
     },
     call: caller(offers, hooks),
     length: (text: string): number => text.length,

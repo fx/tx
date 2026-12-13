@@ -3372,3 +3372,207 @@ fn a_call_value_at_the_nesting_bound_crosses_and_one_level_deeper_is_refused_on_
         ]
     );
 }
+
+const EVALUATING: &str = "tx.use is answered only after the plugin's entry module has evaluated; await a provider from a command, a key or a view";
+
+const EAGER_USER: &str = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+let shown = "none";
+try {
+  shown = await words.get();
+} catch (error) {
+  shown = `refused ${message(error)}`;
+}
+const early = words.get().then((value) => `answered ${value}`, (error: unknown) => `refused later ${message(error)}`);
+const show = (value: unknown): void => { shown = String(value); };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "e") {
+      early.then(show);
+    }
+    if (key.key === "l") {
+      words.get().then(show);
+    }
+  },
+});
+"#;
+
+const UNCAUGHT_USER: &str = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+const value = await words.get();
+tx.mount({ view: () => ({ type: "text", text: value }) });
+"#;
+
+fn users(source: &str) -> (Result<DesktopIsolate, Failure>, Result<Page, Failure>) {
+    users_within(source, Limits::default())
+}
+
+fn users_within(
+    source: &str,
+    limits: Limits,
+) -> (Result<DesktopIsolate, Failure>, Result<Page, Failure>) {
+    let files = [("index.ts", source)];
+    let grant = || Grant {
+        uses: vec![String::from("words")],
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let desktop = Desktop::new(VERSION, limits).start(&Plugin {
+        grant: grant(),
+        ..marketplace.plugin("index.ts")
+    });
+    let page = Page::granted(&files, "index.ts", limits, Gate::new(grant(), Target::Web));
+    (desktop, page)
+}
+
+const STUCK_TWICE: &str = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+try {
+  await words.get();
+} catch {}
+const value = await words.get();
+tx.mount({ view: () => ({ type: "text", text: value }) });
+"#;
+
+#[test]
+fn a_provider_awaited_while_the_entry_module_evaluates_is_refused_and_one_not_awaited_is_answered_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(EAGER_USER);
+    let mut desktop = desktop.expect("the plugin catches and mounts on the desktop");
+    let mut page = page.expect("the plugin catches and mounts on the web");
+    let steps = [
+        Step::View,
+        Step::Requests,
+        Step::Settle(2, Settlement::Fulfil(Some(json!("words answers")))),
+        Step::Key("e"),
+        Step::View,
+        Step::Key("l"),
+        Step::Requests,
+        Step::Settle(3, Settlement::Fulfil(Some(json!("words answers again")))),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    let text =
+        |text: String| Seen::Replied(Ok(Reply::Value(json!({ "type": "text", "text": text }))));
+    let nothing = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    let call = |id: u64| {
+        Seen::Asked(Ok(vec![HostRequest {
+            id,
+            member: String::from("call"),
+            argument: json!({ "provider": "words", "function": "get", "args": [] }),
+        }]))
+    };
+    assert_eq!(
+        on_the_web,
+        [
+            text(format!("refused {EVALUATING}")),
+            call(2),
+            Seen::Done(Ok(())),
+            nothing(),
+            text(String::from("answered words answers")),
+            nothing(),
+            call(3),
+            Seen::Done(Ok(())),
+            text(String::from("words answers again")),
+        ]
+    );
+}
+
+#[test]
+fn an_entry_module_still_stuck_after_its_provider_calls_are_refused_is_unfinished_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(STUCK_TWICE);
+    let on_desktop = desktop
+        .err()
+        .expect("the module is unfinished on the desktop");
+    let on_the_web = page.err().expect("the module is unfinished on the web");
+    assert_eq!(on_the_web, on_desktop);
+    assert_eq!(
+        on_the_web,
+        Failure {
+            cause: Cause::Load,
+            message: String::from(
+                "the entry module did not finish evaluating: it awaits something that never settles"
+            ),
+            position: None,
+        }
+    );
+}
+
+#[test]
+fn the_demonstration_wordcount_asks_for_its_greeting_while_it_evaluates_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(include_str!("../../../plugins/demo/wordcount.ts"));
+    let mut desktop = desktop.expect("wordcount starts on the desktop");
+    let mut page = page.expect("wordcount starts on the web");
+    let steps = [
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("words greets wordcount")))),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    assert_eq!(
+        on_the_web[0],
+        Seen::Asked(Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("call"),
+            argument: json!({ "provider": "words", "function": "greet", "args": [] }),
+        }]))
+    );
+    let Seen::Replied(Ok(Reply::Value(view))) = &on_the_web[2] else {
+        panic!("the view is described, not {on_the_web:?}");
+    };
+    assert!(
+        view.to_string().contains("words greets wordcount"),
+        "{view}"
+    );
+}
+
+#[test]
+fn an_entry_module_that_awaits_a_provider_uncaught_fails_with_the_refusal_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(UNCAUGHT_USER);
+    let on_desktop = desktop
+        .err()
+        .expect("the refusal is uncaught on the desktop");
+    let on_the_web = page.err().expect("the refusal is uncaught on the web");
+    assert_eq!(on_the_web, on_desktop);
+    assert_eq!(
+        on_the_web,
+        Failure {
+            cause: Cause::Exception,
+            message: format!("Error: {EVALUATING}"),
+            position: None,
+        }
+    );
+}
+
+#[test]
+fn an_entry_module_that_runs_on_after_its_provider_call_is_refused_is_stopped_by_the_time_bound_on_the_web_as_on_the_desktop()
+ {
+    let source = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+try {
+  await words.get();
+} catch {}
+for (;;) {}
+"#;
+    let limits = Limits {
+        time: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let (desktop, page) = users_within(source, limits);
+    let on_desktop = desktop.err().expect("the run is stopped on the desktop");
+    let on_the_web = page.err().expect("the run is stopped on the web");
+    assert_eq!(on_the_web, unpositioned_in_time(on_desktop));
+    assert_eq!(
+        on_the_web,
+        Failure {
+            cause: Cause::Time,
+            message: String::from("the plugin ran longer than the time bound of 50 ms"),
+            position: None,
+        }
+    );
+}

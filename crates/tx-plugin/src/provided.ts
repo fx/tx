@@ -13,6 +13,10 @@ interface Depth {
   readonly reason: string;
 }
 
+interface Taken {
+  readonly id: number;
+}
+
 type Carrier = (value: unknown, path: string, depth: Depth) => ReturnType<Copier>;
 
 const intrinsic = Object.freeze({
@@ -26,6 +30,7 @@ const intrinsic = Object.freeze({
   isArray: Array.isArray,
   string: String,
   stringify: JSON.stringify,
+  parse: JSON.parse,
   resolve: Promise.resolve.bind(Promise) as (value: unknown) => Promise<unknown>,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
   settle: Promise.prototype.then,
@@ -38,6 +43,9 @@ const intrinsic = Object.freeze({
 const CALL_DEPTH = 64;
 
 const deep = `nests deeper than ${CALL_DEPTH} levels of arrays and objects, the bound on a call`;
+
+const unanswered =
+  "tx.use is answered only after the plugin's entry module has evaluated; await a provider from a command, a key or a view";
 
 const resultDepth: Depth = Object.freeze({ levels: CALL_DEPTH, reason: deep });
 
@@ -167,6 +175,16 @@ const deliver = (
   settled(requests, copied, id, outcome);
 };
 
+const refuse = (requests: Requests): boolean => {
+  const asked = intrinsic.parse(requests.taken()) as readonly Taken[];
+  let index = 0;
+  while (index < asked.length) {
+    requests.settle((asked[index] as Taken).id, false, unanswered);
+    index += 1;
+  }
+  return asked.length > 0;
+};
+
 const using =
   (requests: Requests, connection: Connection, copied: Carrier) =>
   <T>(provider: string): T => {
@@ -193,6 +211,7 @@ export interface Provision {
     delivered: readonly unknown[],
   ) => void;
   readonly use: (requests: Requests, connection: Connection) => <T>(provider: string) => T;
+  readonly refuse: (requests: Requests) => boolean;
 }
 
 export function provision(copier: Carrier): Provision {
@@ -206,5 +225,6 @@ export function provision(copier: Carrier): Provision {
       deliver(requests, copier, provided, delivered);
     },
     use: (requests: Requests, connection: Connection) => using(requests, connection, copier),
+    refuse,
   });
 }

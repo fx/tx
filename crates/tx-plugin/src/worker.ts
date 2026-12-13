@@ -1,5 +1,5 @@
 import { type Ask, connect } from "./capabilities.ts";
-import { Channel, record, type Scope } from "./channel.ts";
+import { Channel, record, type Scope, type Settled, watch } from "./channel.ts";
 import { capped } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
 import { invocations } from "./invocation.ts";
@@ -25,15 +25,9 @@ interface Completed {
   readonly bytes: Uint8Array | undefined;
 }
 
-type Settled =
-  | { readonly state: "pending" }
-  | { readonly state: "fulfilled"; readonly value: unknown }
-  | { readonly state: "rejected"; readonly reason: unknown };
-
 const UNFINISHED =
   "the entry module did not finish evaluating: it awaits something that never settles";
 const OUTCOME = 3;
-const discard = (): undefined => undefined;
 
 const asker =
   (channel: Channel, state: State): Ask =>
@@ -47,19 +41,6 @@ const asker =
     }
     return refused;
   };
-
-const watch = (promise: Promise<unknown>): (() => Settled) => {
-  let settled: Settled = { state: "pending" };
-  promise.then(
-    (value: unknown) => {
-      settled = { state: "fulfilled", value };
-    },
-    (reason: unknown) => {
-      settled = { state: "rejected", reason };
-    },
-  );
-  return () => settled;
-};
 
 const registered = (channel: Channel, host: Host): boolean => {
   const problem = host.problem();
@@ -236,6 +217,10 @@ function started(channel: Channel, host: Host, state: State): void {
     channel.send("loading", "true");
     return;
   }
+  if (outcome.state === "pending" && host.refuse()) {
+    channel.after(() => started(channel, host, state));
+    return;
+  }
   state.evaluation = undefined;
   if (outcome.state === "rejected") {
     channel.fail("exception", outcome.reason);
@@ -282,7 +267,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   const installed = install(configuration.version, copied, {
     ask: requests,
     connection: connect(asker(channel, state), stored),
-    emit: discard,
+    emit: (): undefined => undefined,
     provision: provision(carried),
     invocations: invocations(),
   });

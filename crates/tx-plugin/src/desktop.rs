@@ -449,10 +449,18 @@ fn evaluated<'js>(
         let completion = capabilities
             .outstanding()
             .then(|| capabilities.wait())
-            .flatten()
-            .ok_or_else(|| Failure::new(Cause::Load, UNFINISHED))?;
+            .flatten();
         let _again = sandbox.arm();
-        delivered(sandbox, ctx, host, completion)?;
+        match completion {
+            Some(completion) => delivered(sandbox, ctx, host, completion)?,
+            None => {
+                if !sandbox.run(ctx, || {
+                    host.get::<_, Function>("refuse")?.call::<_, bool>(())
+                })? {
+                    return Err(Failure::new(Cause::Load, UNFINISHED));
+                }
+            }
+        }
     }
     Ok(())
 }
