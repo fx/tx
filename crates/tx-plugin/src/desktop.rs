@@ -7,8 +7,8 @@ use std::{
 };
 
 use rquickjs::{
-    Context, Ctx, Error, Exception, Function, Module, Object, Persistent, Promise, Runtime,
-    Value as JsValue,
+    Coerced, Context, Ctx, Error, Exception, Function, Module, Object, Persistent, Promise,
+    Runtime, String as JsString, Value as JsValue,
     context::intrinsic,
     loader::{ImportAttributes, Loader, Resolver},
     module::Declared,
@@ -28,6 +28,9 @@ const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "out of memory";
 const STACK: usize = 512 * 1024;
 const MIB: usize = 1024 * 1024;
+const TEXT_LIMIT: usize = 16 * 1024;
+const TRUNCATED: &str = " [truncated]";
+const RESULT_SHARE: usize = 16;
 
 type Intrinsics = (
     intrinsic::Date,
@@ -62,21 +65,39 @@ struct Thrown {
     stack: Option<String>,
 }
 
+fn capped(text: JsString<'_>) -> Option<String> {
+    let text = text.to_cstring().ok()?;
+    let bytes = text.as_bytes();
+    let kept = String::from_utf8_lossy(bytes.get(..TEXT_LIMIT).unwrap_or(bytes));
+    let marker = if bytes.len() > TEXT_LIMIT {
+        TRUNCATED
+    } else {
+        ""
+    };
+    Some(format!("{kept}{marker}"))
+}
+
+fn property(exception: &Exception<'_>, key: &str) -> Option<String> {
+    let text: Option<Coerced<JsString>> = exception.get(key).ok()?;
+    text.and_then(|text| capped(text.0))
+}
+
 fn describe(value: &JsValue<'_>) -> Thrown {
     if let Some(exception) = value.as_exception() {
-        let name: String = exception.get("name").unwrap_or_default();
-        let message = [name, exception.message().unwrap_or_default()]
+        let name: Option<JsString> = exception.get("name").ok().flatten();
+        let message = [name.and_then(capped), property(exception, "message")]
             .into_iter()
+            .flatten()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(": ");
-        let stack = exception.stack();
+        let stack = property(exception, "stack");
         drop(value.ctx().catch());
         return Thrown { message, stack };
     }
     let message = value
         .as_string()
-        .and_then(|text| text.to_string().ok())
+        .and_then(|text| capped(text.clone()))
         .unwrap_or_else(|| format!("a thrown {}", value.type_name()));
     Thrown {
         message,
@@ -208,7 +229,7 @@ impl Loader for Load {
     }
 }
 
-type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Thrown)>>>;
+type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
 struct Sandbox {
     limits: Limits,
@@ -264,7 +285,8 @@ impl Sandbox {
         let outcome = work().and_then(|value| Self::drain(ctx).map(|()| value));
         let unhandled = self.rejections.borrow_mut().drain(..).next();
         let value = outcome.map_err(|error| self.caught(ctx, &error))?;
-        self.unhandled(unhandled.map(|(_, reason)| reason))?;
+        let reason = unhandled.and_then(|(_, reason)| reason.restore(ctx).ok());
+        self.unhandled(reason.map(|reason| describe(&reason)))?;
         Ok(value)
     }
 
@@ -340,10 +362,10 @@ impl Engine for Desktop {
                         stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
                     });
                 } else {
-                    let described = describe(&reason);
-                    tracked
-                        .borrow_mut()
-                        .push((Persistent::save(&ctx, promise), described));
+                    tracked.borrow_mut().push((
+                        Persistent::save(&ctx, promise),
+                        Persistent::save(&ctx, reason),
+                    ));
                 }
             },
         )));
@@ -455,12 +477,21 @@ impl Isolate for DesktopIsolate {
             let Some(value) = settled else {
                 return Ok(Reply::Waiting);
             };
+            let limit = sandbox.limits.memory / RESULT_SHARE;
             let text = sandbox.run(&ctx, || {
-                ctx.json_stringify(value)?
-                    .map(|text| text.to_string())
-                    .transpose()
+                let Some(text) = ctx.json_stringify(value)? else {
+                    return Ok(Some(String::from("null")));
+                };
+                let text = text.to_cstring()?;
+                Ok((text.len() <= limit).then(|| String::from_utf8_lossy(text.as_bytes()).into_owned()))
             })?;
-            text.map_or(Ok(Value::Null), |text| serde_json::from_str(&text))
+            let text = text.ok_or_else(|| {
+                Failure::new(
+                    Cause::Exception,
+                    format!("the plugin returned more than {limit} bytes of data, a sixteenth of the memory bound"),
+                )
+            })?;
+            serde_json::from_str(&text)
                 .map(Reply::Value)
                 .map_err(|error| {
                     Failure::new(

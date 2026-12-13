@@ -1010,7 +1010,7 @@ fn a_rejection_raised_while_the_host_describes_a_rejection_fails_only_the_plugin
     ))
     .failure("index.ts");
     assert_eq!(failure.cause, Cause::Exception);
-    assert_eq!(failure.message, "Error: inner");
+    assert_eq!(failure.message, "Error: outer");
     let mut isolate = single(&format!(
         "{REENTRANT}tx.command(() => {{ void Promise.reject(reentrant()); return 1; }});\n"
     ))
@@ -1018,14 +1018,13 @@ fn a_rejection_raised_while_the_host_describes_a_rejection_fails_only_the_plugin
     .expect("the plugin starts");
     let failure = run(&mut isolate).expect_err("the rejection is not handled");
     assert_eq!(failure.cause, Cause::Exception);
-    assert_eq!(failure.message, "Error: inner");
+    assert_eq!(failure.message, "Error: outer");
     let mut handled = single(&format!(
         "{REENTRANT}tx.command(() => {{ const failed = Promise.reject(reentrant()); failed.catch(() => undefined); return 1; }});\n"
     ))
     .start("index.ts")
     .expect("the plugin starts");
-    let failure = run(&mut handled).expect_err("the inner rejection is not handled");
-    assert_eq!(failure.message, "Error: inner");
+    assert_eq!(run(&mut handled), Ok(Reply::Value(json!(1))));
 }
 
 #[test]
@@ -1037,4 +1036,48 @@ fn a_refusal_whose_error_runs_plugin_code_fails_only_the_plugin() {
     .failure("index.ts");
     assert_eq!(failure.cause, Cause::Exception);
     assert_eq!(failure.message, "Error: inner");
+}
+
+#[test]
+fn what_the_host_keeps_of_plugin_text_is_bounded() {
+    let limit = 16 * 1024;
+    let thrown = single("throw \"y\".repeat(1 << 20);\n").failure("index.ts");
+    assert_eq!(thrown.message, format!("{} [truncated]", "y".repeat(limit)));
+    let error = single("throw new Error(\"z\".repeat(1 << 20));\n").failure("index.ts");
+    assert_eq!(
+        error.message,
+        format!("Error: {} [truncated]", "z".repeat(limit))
+    );
+    let split = single("throw \"a\" + \"é\".repeat(1 << 16);\n").failure("index.ts");
+    assert!(
+        split.message.ends_with("\u{fffd} [truncated]"),
+        "{}",
+        &split.message[split.message.len() - 32..]
+    );
+    let exact = single("throw \"b\".repeat(16 * 1024);\n").failure("index.ts");
+    assert_eq!(exact.message, "b".repeat(limit));
+}
+
+#[test]
+fn results_are_bounded_by_the_memory_bound() {
+    let limits = Limits {
+        memory: 1024 * 1024,
+        ..Limits::default()
+    };
+    let source = "tx.command((size: number) => \"r\".repeat(size));\n";
+    let mut isolate = single(source)
+        .start_with("index.ts", limits)
+        .expect("the plugin starts");
+    assert_eq!(
+        isolate.call(Offer::Command, "", &[json!(65_534)]),
+        Ok(Reply::Value(json!("r".repeat(65_534))))
+    );
+    let failure = isolate
+        .call(Offer::Command, "", &[json!(65_535)])
+        .expect_err("the result is too large");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(
+        failure.message,
+        "the plugin returned more than 65536 bytes of data, a sixteenth of the memory bound"
+    );
 }
