@@ -71,14 +71,18 @@ const intrinsic = Object.freeze({
   isInteger: Number.isInteger,
   stringify: JSON.stringify,
   create: Object.create,
-  detach: Reflect.setPrototypeOf,
   assign: Object.assign,
+  orphan: Object.setPrototypeOf,
+  promise: Promise,
+  reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
 
 const OUT = 1;
 const ERR = 2;
 const LOWEST = 0;
 const HIGHEST = 255;
+
+const detached = (): Asked[] => intrinsic.orphan([], null);
 
 interface Copied {
   readonly problem: string | undefined;
@@ -134,20 +138,15 @@ const ask = (
   argument: unknown,
   dialog: boolean,
 ): Promise<unknown> => {
-  const checked = offers.copied(argument, "request");
-  if (checked.problem !== undefined) {
-    return Promise.reject(new TypeError(`tx.${member} expects plain data: ${checked.problem}`));
-  }
   const id = offers.next;
   offers.next += 1;
-  return new Promise((resolve, reject) => {
+  return new intrinsic.promise((resolve, reject) => {
     const waiter: Waiter = intrinsic.create(null);
     const asked: Asked = intrinsic.create(null);
     intrinsic.assign(waiter, { resolve, reject, dialog });
-    intrinsic.assign(asked, { id, member, argument: checked.copy });
+    intrinsic.assign(asked, { id, member, argument });
     offers.waiting[id] = waiter;
     offers.asked[offers.asked.length] = asked;
-    offers.dialog ||= dialog;
   });
 };
 
@@ -172,9 +171,21 @@ const shown =
   (request: unknown): Promise<never> => {
     const reason = unshown(offers);
     if (reason !== undefined) {
-      return Promise.reject(new Error(`tx.${member} is refused: ${reason}`));
+      return intrinsic.reject(new Error(`tx.${member} is refused: ${reason}`));
     }
-    return ask(offers, member, request, true) as Promise<never>;
+    offers.dialog = true;
+    let checked: Copied;
+    try {
+      checked = offers.copied(request, "request");
+    } catch (error) {
+      offers.dialog = false;
+      return intrinsic.reject(error);
+    }
+    if (checked.problem !== undefined) {
+      offers.dialog = false;
+      return intrinsic.reject(new TypeError(`tx.${member} expects plain data: ${checked.problem}`));
+    }
+    return ask(offers, member, checked.copy, true) as Promise<never>;
   };
 
 const api = (version: string, offers: Offers): Tx =>
@@ -185,6 +196,7 @@ const api = (version: string, offers: Offers): Tx =>
       if (typeof screen !== "object" || screen === null || typeof screen.view !== "function") {
         throw new TypeError("tx.mount expects a screen: an object with a view function");
       }
+      admit(offers, "mount", offers.screen !== undefined);
       offers.screen = screen;
     },
     command: (run: Command): void => {
@@ -351,7 +363,7 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     showing: false,
     dialog: false,
     next: 1,
-    asked: [],
+    asked: detached(),
     waiting: intrinsic.create(null),
     copied,
   });
@@ -377,8 +389,7 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     verdict,
     taken: (): string => {
       const { asked } = offers;
-      offers.asked = [];
-      intrinsic.detach(asked, null);
+      offers.asked = detached();
       return intrinsic.stringify(asked);
     },
     settle: (id: number, fulfilled: boolean, outcome: unknown): void => {

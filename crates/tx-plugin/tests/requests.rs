@@ -286,3 +286,51 @@ fn a_shown_screen_asks_from_its_handlers_and_their_continuations_until_it_is_hid
         json!("tx.input is refused: the plugin's screen is not being shown")
     );
 }
+
+const REENTRANT: &str = "const notes: string[] = [];\nconst note = (label: string) => (outcome: unknown): void => { notes.push(`${label} ${outcome instanceof Error ? outcome.message : JSON.stringify(outcome) ?? \"undefined\"}`); };\nconst inner = (): void => { tx.select({ message: \"Inner\", options: [{ label: \"b\", value: 2 }] }).then(note(\"inner\"), note(\"inner\")); };\ntx.mount({\n  view: () => ({ type: \"text\", text: notes.join(\" | \") }),\n  key: (key: Key) => {\n    if (key.key === \"g\") { tx.select({ get message() { inner(); return \"Outer\"; }, options: [{ label: \"a\", value: 1 }] }).then(note(\"outer\"), note(\"outer\")); }\n    if (key.key === \"t\") { tx.input({ get message(): string { throw new Error(\"getter broke\"); } }).then(note(\"thrown\"), note(\"thrown\")); }\n    if (key.key === \"i\") { tx.input({ message: \"Later\" }).then(note(\"later\"), note(\"later\")); }\n  },\n});\n";
+
+#[test]
+fn a_dialog_asked_for_while_a_request_is_copied_is_refused_and_the_first_is_kept() {
+    let mut started = showing(REENTRANT);
+    let isolate = &mut started.isolate;
+    key(isolate, "g");
+    assert_eq!(
+        isolate.requests(),
+        Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("select"),
+            argument: json!({ "message": "Outer", "options": [{ "label": "a", "value": 1 }] }),
+        }])
+    );
+    assert_eq!(
+        shown(isolate),
+        json!("inner tx.select is refused: a dialog is already open")
+    );
+    let result = json!({ "selected": [1], "value": 1, "values": {} });
+    assert_eq!(isolate.settle(1, Settlement::Fulfil(Some(result))), Ok(()));
+    assert_eq!(
+        shown(isolate),
+        json!(
+            "inner tx.select is refused: a dialog is already open | outer {\"selected\":[1],\"value\":1,\"values\":{}}"
+        )
+    );
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+}
+
+#[test]
+fn a_request_whose_copy_throws_is_rejected_and_frees_the_dialog() {
+    let mut started = showing(REENTRANT);
+    let isolate = &mut started.isolate;
+    key(isolate, "t");
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+    assert_eq!(shown(isolate), json!("thrown getter broke"));
+    key(isolate, "i");
+    assert_eq!(
+        isolate.requests(),
+        Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("input"),
+            argument: json!({ "message": "Later" }),
+        }])
+    );
+}
