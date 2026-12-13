@@ -14,6 +14,24 @@ const ENDLESS: [&str; 2] = [
     "/tools/tx/marketplaces/fixtures/endless/index.ts",
     "/tools/tx/marketplaces/fixtures/huge/big.png",
 ];
+pub const REDIRECTS: [(&str, &str); 4] = [
+    (
+        "/tools/tx/marketplaces/fixtures/moved/index.ts",
+        "/tools/tx/marketplaces/elsewhere/index.ts",
+    ),
+    (
+        "/tools/tx/marketplaces/fixtures/away/lib.ts",
+        "http://localhost:{port}/tools/tx/marketplaces/elsewhere/lib.ts",
+    ),
+    (
+        "/tools/tx/marketplaces/fixtures/astray/near.png",
+        "/tools/tx/marketplaces/elsewhere/red.png",
+    ),
+    (
+        "/tools/tx/marketplaces/fixtures/astray/far.png",
+        "http://localhost:{port}/tools/tx/marketplaces/elsewhere/far.png",
+    ),
+];
 const CHUNK: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,6 +121,7 @@ fn endless(stream: &mut TcpStream, path: &str, streams: &Streams) {
 
 fn serve(
     mut stream: TcpStream,
+    port: u16,
     bundle: &Path,
     deployment: &Path,
     requests: &Mutex<Vec<String>>,
@@ -124,6 +143,17 @@ fn serve(
     }
     if ENDLESS.contains(&path.as_str()) {
         endless(&mut stream, &path, streams);
+        return;
+    }
+    if let Some((_, location)) = REDIRECTS.iter().find(|(source, _)| *source == path) {
+        let location = location.replace("{port}", &port.to_string());
+        respond(
+            &mut stream,
+            "302 Found",
+            "text/plain",
+            b"",
+            &format!("Location: {location}\r\n"),
+        );
         return;
     }
     if path == PREFIX.trim_end_matches('/') {
@@ -171,7 +201,7 @@ impl Server {
                     Arc::clone(&log),
                     Arc::clone(&endless),
                 );
-                thread::spawn(move || serve(stream, &bundle, &deployment, &log, &endless));
+                thread::spawn(move || serve(stream, port, &bundle, &deployment, &log, &endless));
             }
         });
         Ok(Self {

@@ -11,6 +11,7 @@ use tempfile::TempDir;
 pub const MARKETPLACE: &str = "fixtures";
 pub const DEMO: &str = "demo";
 pub const RELOAD: &str = "reload/index.ts";
+pub const ELSEWHERE: &str = "elsewhere";
 
 const BOARD: &str = r#"import { label } from "./lib.ts";
 
@@ -132,6 +133,12 @@ tx.mount({
 
 const HUGE: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"huge asset\" }, { type: \"image\", src: \"big.png\", width: 8, height: 4 }] }),\n});\n";
 
+const AWAY: &str = "import { word } from \"./lib.ts\";\ntx.mount({ view: () => ({ type: \"text\", text: word }) });\n";
+
+const ASTRAY: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"astray assets\" }, { type: \"image\", src: \"near.png\", width: 8, height: 4 }, { type: \"image\", src: \"far.png\", width: 8, height: 4 }] }),\n});\n";
+
+const ARRIVED: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"elsewhere\" }) });\n";
+
 pub fn reload(generation: u32) -> String {
     format!(
         "tx.mount({{ view: () => ({{ type: \"text\", text: \"generation {generation}\" }}) }});\n"
@@ -171,8 +178,11 @@ impl Deployment {
             { "name": "reload", "entry": RELOAD },
             { "name": "endless", "entry": "endless/index.ts" },
             { "name": "huge", "entry": "huge/index.ts" },
+            { "name": "moved", "entry": "moved/index.ts" },
+            { "name": "away", "entry": "away/index.ts" },
+            { "name": "astray", "entry": "astray/index.ts" },
         ] });
-        let files: [(&str, Vec<u8>); 9] = [
+        let files: [(&str, Vec<u8>); 11] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -182,9 +192,21 @@ impl Deployment {
             ("probe/index.ts", PROBE.into()),
             (RELOAD, reload(1).into_bytes()),
             ("huge/index.ts", HUGE.into()),
+            ("away/index.ts", AWAY.into()),
+            ("astray/index.ts", ASTRAY.into()),
         ];
         for (name, bytes) in files {
             write(&fixtures.join(name), &bytes)?;
+        }
+        let elsewhere = deployment.marketplace(ELSEWHERE);
+        let arrived: [(&str, Vec<u8>); 4] = [
+            ("index.ts", ARRIVED.into()),
+            ("lib.ts", "export const word = \"elsewhere\";\n".into()),
+            ("red.png", red()?),
+            ("far.png", red()?),
+        ];
+        for (name, bytes) in arrived {
+            write(&elsewhere.join(name), &bytes)?;
         }
         let demo = deployment.marketplace(DEMO);
         let source = repository.join("plugins/demo");

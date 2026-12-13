@@ -13,7 +13,7 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     Blob, BlobPropertyBag, ErrorEvent, MessageEvent, ReadableStreamDefaultReader, RequestCache,
-    RequestInit, Response, Url, Window, Worker,
+    RequestInit, RequestRedirect, Response, ResponseType, Url, Window, Worker,
 };
 
 use crate::{
@@ -81,6 +81,7 @@ impl Deployment {
         };
         let init = RequestInit::new();
         init.set_cache(RequestCache::NoStore);
+        init.set_redirect(RequestRedirect::Manual);
         let response = JsFuture::from(window()?.fetch_with_str_and_init(&url, &init))
             .await
             .map_err(|error| {
@@ -90,6 +91,11 @@ impl Deployment {
                 )
             })?;
         let response: Response = response.unchecked_into();
+        if response.type_() == ResponseType::Opaqueredirect || response.redirected() {
+            return Err(format!(
+                "the deployment redirected the request for {name}, which is refused"
+            ));
+        }
         if !response.ok() {
             let status = response.status();
             if status == NOT_FOUND {

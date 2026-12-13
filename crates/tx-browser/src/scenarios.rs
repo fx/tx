@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 9] = [
+pub const SCENARIOS: [(&str, Scenario); 10] = [
     ("home screen", home),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
@@ -32,6 +32,10 @@ pub const SCENARIOS: [(&str, Scenario); 9] = [
     ("the time bound ends a runaway plugin and F8 recovers", time),
     ("the worker reaches no browser facility", isolation),
     ("a module or an asset is read only up to its bound", bounded),
+    (
+        "a deployment redirect is refused, never followed",
+        redirected,
+    ),
 ];
 
 struct Stroke {
@@ -505,4 +509,77 @@ fn bounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     )?;
     page.close()?;
     Ok(vec![module, asset])
+}
+
+const REFUSED: &str = "which is refused";
+
+fn squashed(text: &str) -> String {
+    text.chars()
+        .filter(|character| !character.is_whitespace())
+        .collect()
+}
+
+fn requested(server: &Server, path: &str) -> bool {
+    server.requests().iter().any(|request| request == path)
+}
+
+fn settled(server: &Server, paths: &[&str]) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    while !paths.iter().all(|path| requested(server, path)) {
+        if started.elapsed() > std::time::Duration::from_secs(20) {
+            return Err(format!("the page never requested all of {paths:?}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    Ok(())
+}
+
+fn redirected(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let server = context.server;
+    let graphics = context.browser.graphics;
+    let mut notes = Vec::new();
+    for plugin in ["moved", "away"] {
+        let mut page = open(context, &format!("?plugin={plugin}"), HEIGHT)?;
+        let screen = page.shows("redirected")?;
+        page.close()?;
+        let shown = squashed(&screen.text.concat());
+        let wanted = format!("the deployment redirected the request for {plugin}/");
+        if !shown.contains(&squashed(&wanted)) || !shown.contains(&squashed(REFUSED)) {
+            return Err(format!(
+                "{plugin} did not fail with the refusal\n{}",
+                screen.text.join("\n")
+            ));
+        }
+        notes.push(format!("{plugin}: {}", screen.flat()));
+    }
+    let mut page = open(context, "?plugin=astray", HEIGHT)?;
+    page.shows("astray assets")?;
+    let sources: Vec<&str> = server::REDIRECTS
+        .iter()
+        .map(|(source, _)| *source)
+        .filter(|source| source.contains("/astray/"))
+        .collect();
+    settled(server, &sources)?;
+    let session = page.session.clone();
+    let red = red(page.browser, &session)?;
+    page.close()?;
+    if graphics == Graphics::WebGl2 && red > 0 {
+        return Err(format!(
+            "{red} red pixels on screen: a redirected asset was drawn"
+        ));
+    }
+    let elsewhere = format!("{}marketplaces/{}/", server::PREFIX, fixtures::ELSEWHERE);
+    let followed: Vec<String> = server
+        .requests()
+        .into_iter()
+        .filter(|request| request.starts_with(&elsewhere))
+        .collect();
+    if !followed.is_empty() {
+        return Err(format!("the page followed a redirect to {followed:?}"));
+    }
+    notes.push(String::from(
+        "no redirect target was requested and no redirected asset was drawn",
+    ));
+    Ok(notes)
 }
