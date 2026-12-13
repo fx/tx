@@ -388,7 +388,7 @@ fn crates_are_read_from_cargo() {
 const SCRIPT_CLASSES: &str = r#"
 source = ["**/*.rs", "**/*.ts"]
 rejected-fixture = ["fixtures/**", "**/rejected/*.ts"]
-configuration = ["lint/**", "**/tsconfig.json"]
+configuration = ["lint/**", "**/tsconfig.json", "**/biome.json"]
 documentation = []
 asset = []
 
@@ -552,4 +552,105 @@ fn a_rejected_type_fixture_passes_only_when_its_diagnostic_is_reported() {
             "{report}"
         );
     }
+}
+
+const EXCEPTION: &str = "{\n      \"includes\": [\"api/index.ts\"],\n      \"linter\": { \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }\n    }";
+
+fn with_exceptions(entries: &[&str]) -> Repository {
+    let base = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("biome.jsonc"))
+        .expect("the linter configuration");
+    let end = base.rfind('}').expect("a closing brace");
+    let configuration = format!(
+        "{},\n  \"overrides\": [\n    {}\n  ]\n}}\n",
+        base[..end].trim_end(),
+        entries.join(",\n    ")
+    );
+    with_project()
+        .write("lint/biome.jsonc", &configuration)
+        .write("api/index.ts", "export default tx.version;\n")
+}
+
+#[test]
+fn an_exception_for_one_rule_in_one_file_with_a_reason_passes() {
+    let repository = with_exceptions(&[&format!(
+        "// The default export is the API.\n    {EXCEPTION}"
+    )]);
+    assert_eq!(
+        repository.check("typescript"),
+        (Verdict::Pass, String::new())
+    );
+}
+
+#[test]
+fn an_exception_without_a_reason_fails() {
+    let (verdict, report) = with_exceptions(&[EXCEPTION]).check("typescript");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "lint/biome.jsonc: the exception for style/noDefaultExport in api/index.ts states no reason in a comment before it"
+    );
+}
+
+#[test]
+fn an_exception_that_covers_more_than_one_rule_in_one_file_fails() {
+    let wider = [
+        EXCEPTION.replace("[\"api/index.ts\"]", "[\"api/*.ts\"]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "[\"api/index.ts\", \"api/tx.d.ts\"]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "[\"api/tsconfig.json\"]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "[7]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "\"api/index.ts\""),
+        EXCEPTION.replace("{ \"noDefaultExport\": \"off\" }", "\"off\""),
+        EXCEPTION.replace("\"off\" }", "\"off\", \"noVar\": \"off\" }"),
+        EXCEPTION.replace(
+            "\"style\": {",
+            "\"suspicious\": { \"noVar\": \"off\" }, \"style\": {",
+        ),
+        EXCEPTION.replace("{ \"rules\"", "{ \"enabled\": false, \"rules\""),
+        EXCEPTION.replace("{ \"rules\"", "{ \"domains\""),
+        EXCEPTION.replace(
+            "\"linter\"",
+            "\"formatter\": { \"enabled\": false },\n      \"linter\"",
+        ),
+        EXCEPTION.replace("\"linter\"", "\"assist\""),
+        EXCEPTION.replace(
+            "{ \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }",
+            "{ \"rules\": \"off\" }",
+        ),
+        EXCEPTION.replace(
+            "{ \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }",
+            "false",
+        ),
+        "\"api/index.ts\"".to_owned(),
+    ];
+    for entry in &wider {
+        let reasoned = format!("// Too wide.\n    {entry}");
+        let (verdict, report) = with_exceptions(&[&reasoned]).check("typescript");
+        assert_eq!(verdict, Verdict::Fail, "{entry}");
+        assert_eq!(
+            report,
+            "lint/biome.jsonc: an exception names one source file under `includes` and one rule under `linter.rules`, and nothing else",
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn the_linter_is_configured_once() {
+    let (verdict, report) = with_project()
+        .write("api/biome.json", "{ \"root\": false }\n")
+        .check("typescript");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "api/biome.json: the linter is configured once, in lint/biome.jsonc"
+    );
+}
+
+#[test]
+fn an_unreadable_linter_configuration_is_an_error() {
+    let (verdict, report) = with_project()
+        .write("lint/biome.jsonc", "{ \"overrides\": [ }")
+        .check("typescript");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.starts_with("tx-lint: "), "{report}");
 }

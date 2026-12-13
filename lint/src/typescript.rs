@@ -5,6 +5,9 @@ use std::{
     process::{Command, Output},
 };
 
+use jsonc_parser::{
+    CollectOptions, CommentCollectionStrategy, CommentMap, ParseOptions, ast, parse_to_ast,
+};
 use serde_json::{Map, Value};
 
 use crate::{Failure, classification, repository};
@@ -15,6 +18,8 @@ const PROJECT: &str = "tsconfig.json";
 const REJECTED: &str = "rejected";
 const EXTENSIONS: [&str; 8] = ["ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx"];
 const PROJECT_KEYS: [&str; 3] = ["extends", "include", "files"];
+const LINTER_CONFIGURATIONS: [&str; 2] = ["biome.json", "biome.jsonc"];
+const EXCEPTION_KEYS: [&str; 2] = ["includes", "linter"];
 
 fn is_script(path: &str) -> bool {
     Path::new(path)
@@ -44,10 +49,102 @@ fn lines(output: &Output) -> Vec<String> {
         .collect()
 }
 
+fn only<T>(items: &[T]) -> Option<&T> {
+    match items {
+        [item] => Some(item),
+        _ => None,
+    }
+}
+
+fn exception_scope(entry: &ast::Object<'_>, sources: &[String]) -> Option<(String, String)> {
+    let keys: BTreeSet<&str> = entry
+        .properties
+        .iter()
+        .map(|property| property.name.as_str())
+        .collect();
+    if entry.properties.len() != EXCEPTION_KEYS.len() || keys != BTreeSet::from(EXCEPTION_KEYS) {
+        return None;
+    }
+    let file = only(&entry.get_array("includes")?.elements)?
+        .as_string_lit()?
+        .value
+        .to_string();
+    let linter = entry.get_object("linter")?;
+    let rules = only(&linter.properties)
+        .filter(|property| property.name.as_str() == "rules")?
+        .value
+        .as_object()?;
+    let group = only(&rules.properties)?;
+    let rule = only(&group.value.as_object()?.properties)?;
+    sources.contains(&file).then(|| {
+        (
+            file,
+            format!("{}/{}", group.name.as_str(), rule.name.as_str()),
+        )
+    })
+}
+
+fn exception_finding(
+    entry: &ast::Value<'_>,
+    comments: &CommentMap<'_>,
+    sources: &[String],
+) -> Option<String> {
+    let Some((file, rule)) = entry
+        .as_object()
+        .and_then(|entry| exception_scope(entry, sources))
+    else {
+        return Some(format!(
+            "{FORMATTER}: an exception names one source file under `includes` and one rule under `linter.rules`, and nothing else"
+        ));
+    };
+    let reasoned = comments
+        .get(&entry.as_object()?.range.start)
+        .is_some_and(|found| !found.is_empty());
+    (!reasoned).then(|| {
+        format!("{FORMATTER}: the exception for {rule} in {file} states no reason in a comment before it")
+    })
+}
+
+fn exceptions(root: &Path, sources: &[String]) -> Result<Vec<String>, Failure> {
+    let text = fs::read_to_string(root.join(FORMATTER))?;
+    let collect = CollectOptions {
+        comments: CommentCollectionStrategy::Separate,
+        tokens: false,
+    };
+    let parsed = parse_to_ast(&text, &collect, &ParseOptions::default())?;
+    let comments = parsed.comments.unwrap_or_default();
+    let entries = parsed
+        .value
+        .as_ref()
+        .and_then(ast::Value::as_object)
+        .and_then(|configuration| configuration.get_array("overrides"))
+        .map_or(&[][..], |overrides| &overrides.elements);
+    Ok(entries
+        .iter()
+        .filter_map(|entry| exception_finding(entry, &comments, sources))
+        .collect())
+}
+
+fn configurations(root: &Path) -> Result<Vec<String>, Failure> {
+    Ok(classification::configuration(root)?
+        .into_iter()
+        .filter(|path| path != FORMATTER)
+        .filter(|path| {
+            Path::new(path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| LINTER_CONFIGURATIONS.contains(&name))
+        })
+        .map(|path| format!("{path}: the linter is configured once, in {FORMATTER}"))
+        .collect())
+}
+
 pub fn format_and_lint(root: &Path) -> Result<Vec<String>, Failure> {
     let files = scripts(root)?;
-    if files.is_empty() {
-        return Ok(files);
+    let mut findings = configurations(root)?;
+    findings.extend(exceptions(root, &files)?);
+    if files.is_empty() || !findings.is_empty() {
+        return Ok(findings);
     }
     let output = Command::new("biome")
         .args(["ci", "--config-path", FORMATTER, "--error-on-warnings"])
