@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::{path::Path, rc::Rc, time::Duration};
 
 use tx_plugin::{Engine, Failure, Plugin};
 
 use crate::{
-    Frame, Inert, Launch, Node, Press, Reserved, Session, Size, Theme, diagnostic, layout,
+    Clock, Frame, Launch, Node, Press, Reserved, Session, Size, Theme, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +45,7 @@ fn unclaimed() -> Node {
 
 pub struct Sessions<E: Engine> {
     engine: E,
+    clock: Rc<dyn Clock>,
     home: Home,
     opened: Vec<Session<E>>,
     showing: Showing,
@@ -53,9 +54,15 @@ pub struct Sessions<E: Engine> {
 }
 
 impl<E: Engine + Clone> Sessions<E> {
-    pub async fn start(engine: E, start: Start<E::Isolate>, size: Size) -> Self {
+    pub async fn start(
+        engine: E,
+        start: Start<E::Isolate>,
+        clock: Rc<dyn Clock>,
+        size: Size,
+    ) -> Self {
         let mut sessions = Self {
             engine,
+            clock,
             home: start.home,
             opened: Vec::new(),
             showing: Showing::Unclaimed,
@@ -71,7 +78,7 @@ impl<E: Engine + Clone> Sessions<E> {
                     sessions.engine.clone(),
                     launch,
                     isolate,
-                    Box::new(Inert),
+                    Rc::clone(&sessions.clock),
                     size,
                 )
                 .await;
@@ -119,6 +126,17 @@ impl<E: Engine + Clone> Sessions<E> {
         }
     }
 
+    #[must_use]
+    pub fn due(&self) -> Option<Duration> {
+        self.current().and_then(Session::due)
+    }
+
+    pub async fn tick(&mut self) {
+        if let Some(session) = self.current_mut() {
+            session.tick().await;
+        }
+    }
+
     pub async fn open(&mut self, launch: Launch) {
         let size = self.size;
         let kept = self
@@ -129,7 +147,8 @@ impl<E: Engine + Clone> Sessions<E> {
             self.opened[index].resize(size).await;
             index
         } else {
-            let session = Session::open(self.engine.clone(), launch, Box::new(Inert), size).await;
+            let clock = Rc::clone(&self.clock);
+            let session = Session::open(self.engine.clone(), launch, clock, size).await;
             self.opened.push(session);
             self.opened.len() - 1
         };

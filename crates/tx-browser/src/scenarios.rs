@@ -1,8 +1,8 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
-use tx_ui::{Inert, Launch, Modifier, Modifiers, Press, Session, Size, press};
+use tx_ui::{Launch, Modifier, Modifiers, Press, Session, Size, Steady, press};
 
 use crate::{
     browser::{Browser, Graphics, HEIGHT},
@@ -150,7 +150,7 @@ fn run_natively(
     };
     let engine = Desktop::new(env!("CARGO_PKG_VERSION"), Limits::default());
     Ok(block_on(async {
-        let mut session = Session::open(engine, launch, Box::new(Inert), size).await;
+        let mut session = Session::open(engine, launch, Rc::new(Steady::started()), size).await;
         for press in &presses {
             session.press(press).await;
         }

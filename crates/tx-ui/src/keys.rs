@@ -76,6 +76,11 @@ pub struct Key {
 
 impl Key {
     #[must_use]
+    pub fn pastes(&self) -> bool {
+        self.key == "v" && self.modifiers == Modifiers::default().with(Modifier::Ctrl, true)
+    }
+
+    #[must_use]
     pub fn to_value(&self) -> Value {
         let mut value = json!({
             "key": self.key,
@@ -102,6 +107,18 @@ pub enum Reserved {
 pub enum Press {
     Reserved(Reserved),
     Key(Key),
+    Paste { key: Key, text: String },
+}
+
+#[must_use]
+pub fn pasted(press: Press, clipboard: impl FnOnce() -> Option<String>) -> Press {
+    match press {
+        Press::Key(key) if key.pastes() => Press::Paste {
+            key,
+            text: clipboard().unwrap_or_default(),
+        },
+        other => other,
+    }
 }
 
 #[derive(Debug, Default)]
@@ -169,7 +186,7 @@ pub fn press(framework: &str, typed: Option<&str>, modifiers: Modifiers) -> Opti
 mod tests {
     use serde_json::json;
 
-    use super::{Key, Modifier, Modifiers, Press, Reserved, press};
+    use super::{Key, Modifier, Modifiers, Press, Reserved, pasted, press};
 
     fn plain(key: &str, typed: Option<&str>) -> Press {
         Press::Key(Key {
@@ -295,5 +312,45 @@ mod tests {
             enter.to_value(),
             json!({ "key": "enter", "ctrl": false, "alt": false, "shift": false, "meta": false })
         );
+    }
+
+    #[test]
+    fn only_ctrl_v_reads_the_clipboard_and_carries_what_it_held() {
+        let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
+        let key = Key {
+            key: String::from("v"),
+            char: Some(String::from("v")),
+            modifiers: ctrl,
+        };
+        let reads = std::cell::Cell::new(0);
+        let clipboard = || {
+            reads.set(reads.get() + 1);
+            Some(String::from("ab"))
+        };
+        assert_eq!(press("v", Some("v"), ctrl), Some(Press::Key(key.clone())));
+        assert_eq!(
+            pasted(Press::Key(key.clone()), clipboard),
+            Press::Paste {
+                key: key.clone(),
+                text: String::from("ab")
+            }
+        );
+        assert_eq!(
+            pasted(Press::Key(key.clone()), || None),
+            Press::Paste {
+                key,
+                text: String::new()
+            }
+        );
+        let untouched = [
+            press("v", Some("v"), Modifiers::default()),
+            press("v", Some("V"), ctrl.with(Modifier::Shift, true)),
+            press("c", Some("c"), ctrl),
+            press("f8", None, Modifiers::default()),
+        ];
+        for press in untouched.into_iter().flatten() {
+            assert_eq!(pasted(press.clone(), clipboard), press);
+        }
+        assert_eq!(reads.get(), 1);
     }
 }

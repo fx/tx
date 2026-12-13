@@ -1,8 +1,8 @@
-use std::path::PathBuf;
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
-    Assets, Inert, Launch, Modifiers, Rect, Request, Session, Size, Source, Theme, Variable, load,
+    Assets, Clock, Launch, Modifiers, Rect, Request, Session, Size, Source, Theme, Variable, load,
     press,
 };
 
@@ -13,6 +13,15 @@ const SIZE: Size = Size {
 
 fn demo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo")
+}
+
+#[derive(Clone, Default)]
+struct Manual(Rc<Cell<Duration>>);
+
+impl Clock for Manual {
+    fn now(&self) -> Duration {
+        self.0.get()
+    }
 }
 
 fn open() -> Session<Desktop> {
@@ -26,7 +35,7 @@ fn open() -> Session<Desktop> {
             name: String::from("demo"),
             args: Vec::new(),
         },
-        Box::new(Inert),
+        Rc::new(Manual::default()),
         SIZE,
     ))
 }

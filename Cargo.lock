@@ -5766,8 +5766,11 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "js-sys",
  "tx-plugin",
  "tx-ui",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

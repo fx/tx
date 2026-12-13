@@ -14,5 +14,10 @@ image = { version = "=0.25.10", default-features = false }
 tx-plugin = { path = "../tx-plugin" }
 tx-ui = { path = "../tx-ui" }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "=0.3.107"
+wasm-bindgen-futures = "=0.4.80"
+web-sys = { version = "=0.3.107", features = ["Performance", "Window"] }
+
 [lints]
 workspace = true

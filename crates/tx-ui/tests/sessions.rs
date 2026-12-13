@@ -1,9 +1,11 @@
-use std::{fs, path::Path};
+use std::{fs, path::Path, rc::Rc};
 
 use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Offer, Plugin, block_on};
-use tx_ui::{First, Home, KEYS, Launch, Modifiers, Press, Reserved, Sessions, Size, Start, press};
+use tx_ui::{
+    First, Home, KEYS, Launch, Modifiers, Press, Reserved, Sessions, Size, Start, Steady, press,
+};
 
 const SIZE: Size = Size {
     columns: 60,
@@ -49,7 +51,12 @@ fn engine() -> Desktop {
 }
 
 fn start(home: Home, first: First<<Desktop as tx_plugin::Engine>::Isolate>) -> Sessions<Desktop> {
-    block_on(Sessions::start(engine(), Start { home, first }, SIZE))
+    block_on(Sessions::start(
+        engine(),
+        Start { home, first },
+        Rc::new(Steady::started()),
+        SIZE,
+    ))
 }
 
 fn shown(sessions: &Sessions<Desktop>) -> String {

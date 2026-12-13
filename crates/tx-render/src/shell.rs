@@ -7,7 +7,7 @@ use gpui::{
 use tx_plugin::Plugin;
 use tx_ui::{
     Assets, Cache, FONT_FAMILY, FONTS, Frame, Modifier, Modifiers, Node, Pacer, Press, Request,
-    Reserved, Size, Theme, layout, press,
+    Reserved, Size, Theme, layout, pasted, press,
 };
 
 use crate::{
@@ -143,6 +143,9 @@ impl Shell {
             target::quit(cx);
             return;
         }
+        let pressed = pasted(pressed, || {
+            cx.read_from_clipboard().and_then(|item| item.text())
+        });
         let now = self.pacer.press(pressed);
         self.deliver(now);
     }

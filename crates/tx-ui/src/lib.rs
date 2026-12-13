@@ -1,5 +1,6 @@
 mod colour;
 mod description;
+mod dialog;
 mod keys;
 mod layout;
 mod picture;
@@ -12,18 +13,17 @@ pub use colour::hues_enabled;
 pub use description::{
     Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
 };
-pub use keys::{Key, Modifier, Modifiers, Pacer, Press, Reserved, press};
-pub use layout::{Cell, Frame, Glyph, Placement, Rect, Size, layout};
+pub use keys::{Key, Modifier, Modifiers, Pacer, Press, Reserved, pasted, press};
+pub use layout::{Cell, Drawing, Frame, Glyph, Nodes, Placement, Rect, Run, Size, compose, layout};
 #[cfg(not(target_family = "wasm"))]
 pub use picture::load;
 pub use picture::{
     ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, inline,
     oversized, rendered,
 };
-pub use session::{
-    Answer, Inert, Interaction, KEYS, Launch, NodeEvent, Session, diagnostic, unclaimed,
-    unclaimed_on_the_web,
-};
+#[cfg(not(target_family = "wasm"))]
+pub use session::Steady;
+pub use session::{Clock, KEYS, Launch, Session, diagnostic, unclaimed, unclaimed_on_the_web};
 pub use sessions::{First, Home, Sessions, Start};
 pub use theme::{Appearance, Hue, Hues, Ink, Theme, Variable, Variables};
 pub use width::{clusters, width};
