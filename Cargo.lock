@@ -5692,7 +5692,9 @@ version = "0.0.0"
 dependencies = [
  "tempfile",
  "tx-market",
+ "tx-plugin",
  "tx-render",
+ "tx-ui",
 ]
 
 [[package]]
@@ -5733,13 +5735,27 @@ dependencies = [
 name = "tx-render"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "gpui",
  "gpui_platform",
+ "image",
+ "tx-plugin",
+ "tx-ui",
 ]
 
 [[package]]
 name = "tx-ui"
 version = "0.0.0"
+dependencies = [
+ "image",
+ "libc",
+ "resvg",
+ "serde_json",
+ "tempfile",
+ "tx-plugin",
+ "unicode-segmentation",
+ "unicode-width",
+]
 
 [[package]]
 name = "tx-update"

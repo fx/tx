@@ -5,7 +5,7 @@
 Turn a plugin's description into a drawn screen on the desktop: validation, cell layout, drawing, the cycle that asks for a new description, keys and focus routing, images, reload, and the failure screen. Implements the [UI](../specs/ui/) spec.
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0047, 0048
 
 ## Motivation
@@ -54,6 +54,9 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 - **Decision**: Build the failure screen as a description.
   - **Why**: One drawing path, and it exercises the same code plugins do.
   - **Alternatives considered**: A separate hand-drawn error view.
+- **Decision**: Measure text in grapheme clusters, each as wide as Unicode Standard Annex #11 and the emoji sequence rules make it outside an East Asian context, capped at two cells; controls and zero-width clusters occupy nothing. Recorded in [UI: Cells and Layout](../specs/ui/index.md#cells-and-layout).
+  - **Why**: It is what common terminals and `wcwidth` do, so text drawn by `tx` and text a command prints line up the same way, and a cluster never splits across cells.
+  - **Alternatives considered**: One cell per character, which misaligns every column after a wide character or an accent; and measuring with the font's own advances, which is not the same on every target and does not apply to printed text.
 
 ### Non-Goals
 
@@ -64,29 +67,29 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 
 ## Tasks
 
-- [ ] Description, validation, and layout
-  - [ ] Node types and whole-description validation with path reporting
-  - [ ] Cell layout for text, rows, columns, boxes, fixed sizes, `grow`, `gap`, and clipping
-- [ ] Drawing and the description cycle
-  - [ ] Draw from the laid-out result
-  - [ ] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
-  - [ ] Pass the available size to `view` and arguments to `open`
-- [ ] Keys, focus routing, and reload
-  - [ ] Normalise key names in one table and filter reserved keys
-  - [ ] Route keys to a focused node first and deliver its events with its `id`
-  - [ ] Reload the plugin on screen without restarting
-- [ ] Images
-  - [ ] Inline vector markup with external references disabled
-  - [ ] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
-  - [ ] Empty while loading, placeholder on failure
-- [ ] Failure screen
-  - [ ] Show name, message, file and position, and the reload and home keys
-  - [ ] Keep host paths and environment values out of it
-- [ ] Demonstration plugin
-  - [ ] Port the prototype's plugin to the `tx` API, exercising every node in this change
-- [ ] Character width
-  - [ ] Decide the cell width of wide, combining and emoji characters and record it in the UI spec
-  - [ ] One measuring function, with reference cases
+- [x] Description, validation, and layout
+  - [x] Node types and whole-description validation with path reporting
+  - [x] Cell layout for text, rows, columns, boxes, fixed sizes, `grow`, `gap`, and clipping
+- [x] Drawing and the description cycle
+  - [x] Draw from the laid-out result
+  - [x] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
+  - [x] Pass the available size to `view` and arguments to `open`
+- [x] Keys, focus routing, and reload
+  - [x] Normalise key names in one table and filter reserved keys
+  - [x] Route keys to a focused node first and deliver its events with its `id`
+  - [x] Reload the plugin on screen without restarting
+- [x] Images
+  - [x] Inline vector markup with external references disabled
+  - [x] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
+  - [x] Empty while loading, placeholder on failure
+- [x] Failure screen
+  - [x] Show name, message, file and position, and the reload and home keys
+  - [x] Keep host paths and environment values out of it
+- [x] Demonstration plugin
+  - [x] Port the prototype's plugin to the `tx` API, exercising every node in this change
+- [x] Character width
+  - [x] Decide the cell width of wide, combining and emoji characters and record it in the UI spec
+  - [x] One measuring function, with reference cases
 
 ## Open Questions
 

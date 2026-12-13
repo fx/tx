@@ -1,0 +1,58 @@
+use std::{sync::mpsc, thread};
+
+use tx_plugin::{Desktop, Limits};
+use tx_ui::{Frame, Inert, Launch, Press, Session, Size};
+
+const STACK: usize = 64 * 1024 * 1024;
+
+pub enum Message {
+    Press(Press),
+    Resize(Size),
+    ImageArrived,
+}
+
+pub struct Update {
+    pub frame: Frame,
+    pub answered: bool,
+}
+
+pub fn spawn(
+    launch: Launch,
+    size: Size,
+) -> (mpsc::Sender<Message>, async_channel::Receiver<Update>) {
+    let (sender, messages) = mpsc::channel();
+    let (frames, updates) = async_channel::unbounded();
+    let started = thread::Builder::new()
+        .name(String::from("tx-plugin"))
+        .stack_size(STACK)
+        .spawn(move || {
+            let engine = Desktop::new(env!("CARGO_PKG_VERSION"), Limits::default());
+            let mut session = Session::open(engine, launch, Box::new(Inert), size);
+            let first = Update {
+                frame: session.frame().clone(),
+                answered: false,
+            };
+            if frames.send_blocking(first).is_err() {
+                return;
+            }
+            for message in messages {
+                let answered = matches!(message, Message::Press(_));
+                match message {
+                    Message::Press(press) => session.press(&press),
+                    Message::Resize(size) => session.resize(size),
+                    Message::ImageArrived => session.image_arrived(),
+                }
+                let update = Update {
+                    frame: session.frame().clone(),
+                    answered,
+                };
+                if frames.send_blocking(update).is_err() {
+                    return;
+                }
+            }
+        });
+    if let Err(error) = started {
+        eprintln!("tx: cannot start the plugin: {error}");
+    }
+    (sender, updates)
+}

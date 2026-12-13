@@ -1,0 +1,356 @@
+use std::{cmp::Reverse, path::Path};
+
+use serde_json::{Value, json};
+use tx_plugin::{Cause, Engine, Failure, Isolate, Offer, Plugin, Reply};
+
+use crate::{
+    CHROME, Description, Frame, Interactive, Key, Node, Press, Reserved, Size, Style, clusters,
+    layout, validate,
+};
+
+pub const KEYS: &str = "F8 reload   F9 home   F10 quit";
+const MARKETPLACE: &str = "<marketplace>";
+const NOT_STARTED: &str = "the plugin has not started";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NodeEvent {
+    Submit { id: String, result: Value },
+    Cancel { id: String },
+}
+
+impl NodeEvent {
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::Submit { id, result } => json!({ "id": id, "type": "submit", "result": result }),
+            Self::Cancel { id } => json!({ "id": id, "type": "cancel" }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    Passed,
+    Consumed,
+    Settled(NodeEvent),
+}
+
+pub trait Interaction {
+    fn kinds(&self) -> &[&'static str];
+
+    fn offer(&mut self, node: &Interactive, key: &Key) -> Answer;
+}
+
+pub struct Inert;
+
+impl Interaction for Inert {
+    fn kinds(&self) -> &[&'static str] {
+        &[]
+    }
+
+    fn offer(&mut self, _: &Interactive, _: &Key) -> Answer {
+        Answer::Passed
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub plugin: Plugin,
+    pub name: String,
+    pub args: Vec<String>,
+}
+
+fn emphasis(text: String) -> Node {
+    Node::text(text).styled(Style {
+        bold: Some(true),
+        ..Style::default()
+    })
+}
+
+fn hint() -> Node {
+    Node::text(KEYS).styled(Style {
+        variable: Some(CHROME.to_owned()),
+        ..Style::default()
+    })
+}
+
+fn redact(message: &str, marketplace: &Path) -> String {
+    let mut forms: Vec<String> = [
+        Some(marketplace.to_path_buf()),
+        marketplace.canonicalize().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|path| path.display().to_string())
+    .filter(|form| form.len() > 1)
+    .collect();
+    forms.sort_by_key(|form| Reverse(form.len()));
+    forms.into_iter().fold(message.to_owned(), |message, form| {
+        message.replace(&form, MARKETPLACE)
+    })
+}
+
+fn wrapped(text: &str, columns: u16) -> Vec<String> {
+    let columns = u32::from(columns).max(1);
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        let mut current = String::new();
+        let mut used = 0;
+        for (cluster, cells) in clusters(line) {
+            if used + cells > columns && !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+                used = 0;
+            }
+            current.push_str(cluster);
+            used += cells;
+        }
+        lines.push(current);
+    }
+    lines
+}
+
+#[must_use]
+pub fn diagnostic(name: &str, failure: &Failure, marketplace: &Path, size: Size) -> Node {
+    let rows = usize::from(size.rows);
+    if rows < 2 {
+        return Node::col(vec![hint()]);
+    }
+    let mut message = wrapped(&redact(&failure.message, marketplace), size.columns);
+    let mut position = failure
+        .position
+        .as_ref()
+        .map(|position| Node::text(format!("at {position}")));
+    let mut spacer = Some(Node::text(""));
+    let used = |message: &[String], position: &Option<Node>, spacer: &Option<Node>| {
+        2 + message.len() + usize::from(position.is_some()) + usize::from(spacer.is_some())
+    };
+    if used(&message, &position, &spacer) > rows {
+        spacer = None;
+    }
+    if used(&message, &position, &spacer) > rows {
+        position = None;
+    }
+    message.truncate(rows - 2);
+    let mut lines = vec![emphasis(format!("{name} failed"))];
+    lines.extend(message.into_iter().map(Node::text));
+    lines.extend(position);
+    lines.extend(spacer);
+    lines.push(hint());
+    Node::col(lines)
+}
+
+#[must_use]
+pub fn idle() -> Node {
+    Node::col(vec![
+        emphasis(String::from("tx: no plugin to open")),
+        Node::text("Run tx <path to a plugin's entry file> [arguments] to open one."),
+        Node::text(""),
+        hint(),
+    ])
+}
+
+fn failure(message: impl Into<String>) -> Failure {
+    Failure {
+        cause: Cause::Exception,
+        message: message.into(),
+        position: None,
+    }
+}
+
+enum Shown<I> {
+    Running {
+        isolate: I,
+        focused: Option<Interactive>,
+    },
+    Failed(Failure),
+}
+
+pub struct Session<E: Engine> {
+    engine: E,
+    launch: Launch,
+    interaction: Box<dyn Interaction>,
+    size: Size,
+    shown: Shown<E::Isolate>,
+    frame: Frame,
+}
+
+impl<E: Engine> Session<E> {
+    pub fn open(engine: E, launch: Launch, interaction: Box<dyn Interaction>, size: Size) -> Self {
+        let shown = Shown::Failed(failure(NOT_STARTED));
+        let frame = layout(&Node::col(Vec::new()), size);
+        let mut session = Self {
+            engine,
+            launch,
+            interaction,
+            size,
+            shown,
+            frame,
+        };
+        session.start();
+        session
+    }
+
+    #[must_use]
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    #[must_use]
+    pub fn failure(&self) -> Option<&Failure> {
+        match &self.shown {
+            Shown::Running { .. } => None,
+            Shown::Failed(failure) => Some(failure),
+        }
+    }
+
+    pub fn press(&mut self, press: &Press) {
+        match press {
+            Press::Key(key) => self.key(key),
+            Press::Reserved(Reserved::Reload) => self.start(),
+            Press::Reserved(Reserved::Home | Reserved::Quit) => {}
+        }
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        if size != self.size {
+            self.size = size;
+            self.view();
+        }
+    }
+
+    pub fn delivered(&mut self) {
+        self.view();
+    }
+
+    pub fn image_arrived(&mut self) {
+        self.view();
+    }
+
+    fn start(&mut self) {
+        self.shown = Shown::Failed(failure(NOT_STARTED));
+        let started = self
+            .engine
+            .start(&self.launch.plugin)
+            .and_then(|mut isolate| {
+                if !self.launch.args.is_empty() {
+                    let args = Value::from(self.launch.args.clone());
+                    isolate.call(Offer::Screen, "open", &[args])?;
+                }
+                Ok(isolate)
+            });
+        match started {
+            Ok(isolate) => {
+                self.shown = Shown::Running {
+                    isolate,
+                    focused: None,
+                };
+                self.view();
+            }
+            Err(failure) => self.fail(failure),
+        }
+    }
+
+    fn key(&mut self, key: &Key) {
+        let Shown::Running { isolate, focused } = &mut self.shown else {
+            return;
+        };
+        let answer = focused
+            .as_ref()
+            .map_or(Answer::Passed, |node| self.interaction.offer(node, key));
+        let outcome = match answer {
+            Answer::Passed => isolate.call(Offer::Screen, "key", &[key.to_value()]),
+            Answer::Consumed => Ok(Reply::Waiting),
+            Answer::Settled(event) => isolate.call(Offer::Screen, "event", &[event.to_value()]),
+        };
+        match outcome {
+            Ok(_) => self.view(),
+            Err(failure) => self.fail(failure),
+        }
+    }
+
+    fn view(&mut self) {
+        let (isolate, focused) = match &mut self.shown {
+            Shown::Running { isolate, focused } => (isolate, focused),
+            Shown::Failed(failure) => {
+                let marketplace = &self.launch.plugin.marketplace;
+                let shown = diagnostic(&self.launch.name, failure, marketplace, self.size);
+                self.frame = layout(&shown, self.size);
+                return;
+            }
+        };
+        let kinds = self.interaction.kinds();
+        let described = isolate
+            .call(Offer::Screen, "view", &[self.size.to_value()])
+            .and_then(|reply| match reply {
+                Reply::Value(value) => {
+                    validate(&value, kinds).map_err(|invalid| failure(invalid.to_string()))
+                }
+                Reply::Waiting => Err(failure(
+                    "the screen's view returned a promise that has not settled, not a description",
+                )),
+            });
+        match described {
+            Ok(Description { root, focused: now }) => {
+                *focused = now;
+                self.frame = layout(&root, self.size);
+            }
+            Err(failure) => self.fail(failure),
+        }
+    }
+
+    fn fail(&mut self, failure: Failure) {
+        let marketplace = &self.launch.plugin.marketplace;
+        let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
+        self.shown = Shown::Failed(failure);
+        self.frame = layout(&shown, self.size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{Answer, Inert, Interaction, MARKETPLACE, redact, wrapped};
+    use crate::{Interactive, Key, Modifiers};
+
+    #[test]
+    fn without_interactive_nodes_every_key_passes() {
+        let node = Interactive {
+            kind: String::from("probe"),
+            id: String::from("p"),
+            focus: true,
+            path: String::from("root"),
+            members: serde_json::Map::new(),
+        };
+        let key = Key {
+            key: String::from("a"),
+            char: None,
+            modifiers: Modifiers::default(),
+        };
+        assert_eq!(Inert.kinds(), &[] as &[&str]);
+        assert_eq!(Inert.offer(&node, &key), Answer::Passed);
+    }
+
+    #[test]
+    fn the_failure_message_is_wrapped_to_the_screen() {
+        assert_eq!(wrapped("abcdef\ngh", 4), ["abcd", "ef", "gh"]);
+        assert_eq!(wrapped("a中b", 2), ["a", "中", "b"]);
+        assert_eq!(wrapped("中", 1), ["中"]);
+        assert_eq!(wrapped("ab", 0), ["a", "b"]);
+        assert_eq!(wrapped("", 4), [""]);
+    }
+
+    #[test]
+    fn a_marketplace_path_is_never_shown() {
+        let marketplace = Path::new("/home/someone/market");
+        assert_eq!(
+            redact(
+                "cannot open the marketplace /home/someone/market: gone",
+                marketplace
+            ),
+            format!("cannot open the marketplace {MARKETPLACE}: gone")
+        );
+        assert_eq!(redact("a/b", Path::new("/")), "a/b");
+        assert_eq!(redact("a.b", Path::new(".")), "a.b");
+    }
+}

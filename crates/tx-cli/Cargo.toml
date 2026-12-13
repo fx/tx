@@ -12,7 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 tx-market = { path = "../tx-market" }
+tx-plugin = { path = "../tx-plugin" }
 tx-render = { path = "../tx-render" }
+tx-ui = { path = "../tx-ui" }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

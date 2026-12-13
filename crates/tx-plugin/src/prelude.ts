@@ -11,6 +11,7 @@ interface Host {
   readonly seal: () => void;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
   readonly length: (text: string) => number;
+  readonly copied: Copier;
 }
 
 interface Offers {
@@ -19,6 +20,14 @@ interface Offers {
   sealed: boolean;
   problem: string | undefined;
 }
+
+const intrinsic = Object.freeze({
+  read: Reflect.get,
+  apply: Reflect.apply,
+  freeze: Object.freeze,
+});
+
+type Copier = (value: unknown) => unknown;
 
 const refusal = (capability: string): Error =>
   new Error(
@@ -92,7 +101,7 @@ const fields = (data: unknown): object => {
 };
 
 const invocation = (data: unknown): unknown =>
-  Object.freeze({
+  intrinsic.freeze({
     ...fields(data),
     read: (): Promise<never> => Promise.reject(unprovided("read")),
     out: (): never => {
@@ -106,6 +115,8 @@ const invocation = (data: unknown): unknown =>
     },
   });
 
+const nothing = (): undefined => undefined;
+
 const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
 
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
@@ -113,22 +124,29 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
     if (offers.command === undefined) {
       throw new Error("the plugin offers no command");
     }
-    return Reflect.apply(offers.command, undefined, [invocation(args[0])]);
+    return intrinsic.apply(offers.command, undefined, [invocation(args[0])]);
   }
   if (offers.screen === undefined) {
     throw new Error("the plugin offers no screen");
   }
-  const method: unknown = Reflect.get(offers.screen, member);
+  const method: unknown = intrinsic.read(offers.screen, member);
   if (method === undefined && optionalMembers.has(member)) {
     return undefined;
   }
   if (typeof method !== "function") {
     throw new TypeError(`the plugin's screen has no ${member} function`);
   }
-  return Reflect.apply(method, offers.screen, args);
+  const result: unknown = intrinsic.apply(method, offers.screen, args);
+  if (member === "view") {
+    return result;
+  }
+  if (result instanceof Promise) {
+    return result.then(nothing);
+  }
+  return undefined;
 };
 
-export function install(version: string): Host {
+export function install(version: string, copied: Copier): Host {
   const offers: Offers = {
     screen: undefined,
     command: undefined,
@@ -148,5 +166,6 @@ export function install(version: string): Host {
     call: (target: Offer, member: string, args: readonly unknown[]): unknown =>
       call(offers, target, member, args),
     length: (text: string): number => text.length,
+    copied,
   });
 }

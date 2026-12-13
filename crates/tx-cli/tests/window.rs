@@ -37,10 +37,10 @@ fn finish(mut child: Child) -> (Option<i32>, String, String) {
     (status.code(), stdout, stderr)
 }
 
-#[test]
-fn a_window_that_cannot_open_is_reported_and_exits_1() {
+fn without_a_display(args: &[&str]) {
     let runtime = tempfile::tempdir().expect("an empty runtime directory");
     let child = Command::new(env!("CARGO_BIN_EXE_tx"))
+        .args(args)
         .env("XDG_RUNTIME_DIR", runtime.path())
         .env("WAYLAND_DISPLAY", "tx-test-no-compositor")
         .env_remove("WAYLAND_SOCKET")
@@ -59,4 +59,14 @@ fn a_window_that_cannot_open_is_reported_and_exits_1() {
             .any(|line| line == "tx: failed to open a window"),
         "{stderr}"
     );
+}
+
+#[test]
+fn a_window_that_cannot_open_is_reported_and_exits_1() {
+    without_a_display(&[]);
+}
+
+#[test]
+fn a_plugin_given_by_path_without_a_display_is_reported_and_exits_1() {
+    without_a_display(&["plugins/demo/index.ts", "first", "second"]);
 }

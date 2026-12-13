@@ -125,6 +125,12 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - Content that does not fit the space it is given MUST be cut off at the edge of that space. It MUST NOT be drawn outside it, wrap, or push other nodes.
 - The root node is given the whole available space.
 - Layout MUST be the same on every target for the same description and size.
+- Text MUST be measured by one function, the same for drawn text and for text a command prints, so columns line up wherever it appears:
+  - Text is divided into extended grapheme clusters, as [Unicode Standard Annex #29](https://www.unicode.org/reports/tr29/) defines them, and each cluster occupies a whole number of cells, never part of one.
+  - A cluster occupies the width [Unicode Standard Annex #11](https://www.unicode.org/reports/tr11/) gives it outside an East Asian context, together with the emoji sequence rules of [Unicode Technical Standard #51](https://www.unicode.org/reports/tr51/), and never more than two cells. A cluster of East Asian Wide or Fullwidth characters, an emoji presented as emoji, an emoji modifier sequence, a well-formed emoji ZWJ sequence, and a pair of regional indicators each occupy two cells. An East Asian Ambiguous character, and an emoji in text presentation, occupy one.
+  - A combining mark, a zero-width joiner, a variation selector, and any other character of zero width occupy no cell of their own: they belong to the cluster before them. A cluster that measures zero cells, such as a combining mark at the start of a line, is not drawn.
+  - A cluster that begins with a control character occupies no cell and is not drawn. A line break in `text` starts a new line instead; a tab is a control character like any other.
+  - A two-cell cluster that does not fit whole before the edge of the space it is drawn in MUST NOT be drawn, not even in part.
 
 #### Scenario: The same layout on both targets
 
@@ -203,6 +209,10 @@ Returning the whole screen each time means there is no stale state to reconcile 
 
 A list with a filter, a cursor, a scrolling window and key hints is a lot of behavior to get right. Describing it as one node that the host animates and answers keys for gives every plugin the same behavior for free, keeps key latency out of the plugin's isolate, and leaves the plugin with only what it must decide: what to offer and what to do with the answer.
 
+### Why Text Is Measured the Way Terminals Measure It
+
+Plugins written for `tx` print through terminals as well as drawing on its own canvas, and [Grid](../grid/) aligns columns in both. The measure above is the one modern terminals and the `wcwidth` family of functions converge on — East Asian Width for wide characters, the emoji sequence rules for emoji, zero for combining marks — applied to whole grapheme clusters, so a character with its accents, or a family emoji, never splits across cells or puts the cursor between its parts. Capping a cluster at two cells keeps every glyph inside the box a terminal would give it. Ambiguous characters take one cell because `tx` draws outside an East Asian context and the bundled font draws them narrow. Controls draw nothing because a plugin cannot move the cursor; a tab has no tab stops to move to.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -212,7 +222,6 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - There is no scrolling container, no text wrapping, and no absolute positioning in 3.0.0. A plugin that shows more than fits must window its own content or use a node that has a viewport of its own.
 - Pointer and touch input are not delivered to plugins, and text on screen cannot be selected with a pointer. Copying is by the `clipboard` capability.
 - The interface is drawn on a GPU surface and exposes no accessibility tree. This is a known gap.
-- The width of characters that occupy more or less than one cell — East Asian wide characters, emoji, combining marks — is not specified here.
 - Animation is not expressible: a description is static until the next one.
 - Text entry is by key events; input methods that compose characters are not specified.
 
@@ -222,7 +231,6 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - Should there be a scrolling container, and wrapped text?
 - Should text on screen be selectable with a pointer, on the desktop and on the web?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
-- How wide is a character that is not one cell wide? [Change 0049](../../changes/0049-render-the-ui-tree.md) decides it and records it here, as the one measure [Grid](../grid/) also uses to align columns.
 - Should a description be able to request animation, such as a spinner, without the plugin running a timer?
 - Should vector images be drawn at the display's density rather than at the size their own markup states? The prototype needed markup about twice the on-screen size to stay sharp.
 - Should a plugin be able to draw over the whole window, including where the host would show its own hints?
@@ -241,3 +249,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |
+| 2026-12-12 | Decide how many cells a character occupies | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |

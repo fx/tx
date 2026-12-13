@@ -25,6 +25,8 @@ use crate::{
 
 const PRELUDE: &str = include_str!("prelude.ts");
 const PRELUDE_NAME: &str = "tx:prelude";
+const PLAIN: &str = include_str!("plain.ts");
+const PLAIN_NAME: &str = "tx:plain";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const STACK: usize = 512 * 1024;
@@ -429,6 +431,7 @@ impl Engine for Desktop {
             slice,
         };
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
+        let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
             let host: Object = sandbox.run(&ctx, || {
@@ -436,9 +439,11 @@ impl Engine for Desktop {
                 for name in AMBIENT {
                     globals.remove(name)?;
                 }
+                let (checks, _) = Module::declare(ctx.clone(), PLAIN_NAME, plain.code)?.eval()?;
+                let copied: Function = checks.get("copied")?;
                 let (module, _) = Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
                 let install: Function = module.get("install")?;
-                install.call((self.version.as_str(),))
+                install.call((self.version.as_str(), copied))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
@@ -523,6 +528,17 @@ impl Isolate for DesktopIsolate {
             let Some(value) = settled else {
                 return Ok(Reply::Waiting);
             };
+            let (impure, value): (Option<JsString>, JsValue) = sandbox.run(&ctx, || {
+                let checked: Object = host.get::<_, Function>("copied")?.call((value,))?;
+                Ok((checked.get("problem")?, checked.get("copy")?))
+            })?;
+            if let Some(impurity) = impure {
+                let impurity = capped(&sandbox.slice, impurity).unwrap_or_default();
+                return Err(Failure::new(
+                    Cause::Exception,
+                    format!("the plugin returned a value that is not plain data: {impurity}"),
+                ));
+            }
             let limit = sandbox.limits.memory / RESULT_SHARE;
             let text = sandbox.run(&ctx, || {
                 let Some(text) = ctx.json_stringify(value)? else {

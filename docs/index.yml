@@ -430,7 +430,7 @@ changes:
     path: changes/0049-render-the-ui-tree.md
     description: Validate a plugin's screen description, lay it out in cells, draw it, deliver keys, load images, and show the failure screen
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0047", "0048"]
   - id: "0050"
     name: add-the-web-target
