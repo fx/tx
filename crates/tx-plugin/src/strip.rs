@@ -1,4 +1,8 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    panic::{self, UnwindSafe},
+    path::Path,
+};
 
 use oxc::{
     allocator::Allocator,
@@ -80,7 +84,23 @@ impl<'a> Lines<'a> {
     }
 }
 
+fn contained<T>(
+    name: &str,
+    work: impl FnOnce() -> Result<T, Failure> + UnwindSafe,
+) -> Result<T, Failure> {
+    panic::catch_unwind(work).unwrap_or_else(|_| {
+        Err(Failure::new(
+            Cause::Load,
+            format!("cannot load {name}: the TypeScript transformer failed on it"),
+        ))
+    })
+}
+
 pub fn strip(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+    contained(name, || transform(name, source, language))
+}
+
+fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
     let allocator = Allocator::default();
     let source_type = match language {
         Language::TypeScript => SourceType::ts(),
@@ -132,19 +152,41 @@ pub fn strip(name: &str, source: &str, language: Language) -> Result<Stripped, F
 impl Stripped {
     #[must_use]
     pub fn original(&self, line: u32, column: u32) -> Option<Position> {
-        let table = self.map.generate_lookup_table();
-        let token =
-            self.map
-                .lookup_token_approx(&table, line.checked_sub(1)?, column.saturating_sub(1))?;
+        let map = &self.map;
+        let found = panic::catch_unwind(|| {
+            let table = map.generate_lookup_table();
+            map.lookup_token_approx(&table, line.checked_sub(1)?, column.saturating_sub(1))
+                .map(|token| (token.get_src_line(), token.get_src_col()))
+        });
+        let (source_line, source_column) = found.ok().flatten()?;
         Some(Position {
             file: self.name.clone(),
-            line: token.get_src_line() + 1,
-            column: token.get_src_col() + 1,
+            line: source_line.saturating_add(1),
+            column: source_column.saturating_add(1),
         })
     }
 
     #[must_use]
     pub fn request(&self, specifier: &str) -> Option<Position> {
         self.requests.get(specifier).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contained;
+    use crate::failure::{Cause, Failure};
+
+    #[test]
+    fn a_panic_while_stripping_is_a_load_failure_of_that_module() {
+        let failure = contained::<()>("lib.ts", || panic!("a transformer defect"))
+            .expect_err("the panic is contained");
+        assert_eq!(
+            failure,
+            Failure::new(
+                Cause::Load,
+                "cannot load lib.ts: the TypeScript transformer failed on it"
+            )
+        );
     }
 }
