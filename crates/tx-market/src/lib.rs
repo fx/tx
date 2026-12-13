@@ -6,6 +6,8 @@ pub mod approval;
 #[cfg(not(target_family = "wasm"))]
 pub mod catalog;
 #[cfg(not(target_family = "wasm"))]
+pub mod checkout;
+#[cfg(not(target_family = "wasm"))]
 pub mod command;
 pub mod compatibility;
 #[cfg(not(target_family = "wasm"))]
@@ -19,6 +21,8 @@ pub mod manifest;
 pub mod name;
 #[cfg(not(target_family = "wasm"))]
 pub mod retrieve;
+#[cfg(not(target_family = "wasm"))]
+pub mod select;
 pub mod source;
 #[cfg(not(target_family = "wasm"))]
 pub mod store;

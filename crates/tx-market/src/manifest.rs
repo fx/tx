@@ -23,7 +23,15 @@ pub const MANIFEST: &str = ".tx/config.json";
 pub struct Manifest {
     pub version: Option<Version>,
     pub tx: Option<Requirement>,
+    pub versions: Vec<Release>,
     pub plugins: Vec<Plugin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub version: Version,
+    pub commit: String,
+    pub tx: Requirement,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,11 +136,11 @@ fn is_commit(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn versions(value: &Value) -> Check<()> {
+fn versions(value: &Value) -> Check<Vec<Release>> {
     let elements = value
         .as_array()
         .ok_or_else(|| "versions: must be an array".to_owned())?;
-    let mut seen: Vec<Version> = Vec::new();
+    let mut seen: Vec<Release> = Vec::new();
     for (index, element) in elements.iter().enumerate() {
         let field = format!("versions[{index}]");
         let object = element
@@ -151,21 +159,25 @@ fn versions(value: &Value) -> Check<()> {
                 "{field}.ref: must be a full commit name in lowercase hexadecimal"
             ));
         }
-        requirement(
+        let tx = requirement(
             object.get("tx").unwrap_or(&Value::Null),
             &format!("{field}.tx"),
         )?;
         if let Some(earlier) = seen
             .iter()
-            .position(|earlier| earlier.precedence(&parsed).is_eq())
+            .position(|earlier| earlier.version.precedence(&parsed).is_eq())
         {
             return Err(format!(
                 "{field}.version: {parsed} repeats the version of versions[{earlier}]"
             ));
         }
-        seen.push(parsed);
+        seen.push(Release {
+            version: parsed,
+            commit: reference.to_owned(),
+            tx,
+        });
     }
-    Ok(())
+    Ok(seen)
 }
 
 static ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
@@ -342,9 +354,10 @@ fn parse_object(object: &Map<String, Value>) -> Check<Manifest> {
         Some(value) => Some(requirement(value, "tx")?),
         None => None,
     };
-    if let Some(value) = object.get("versions") {
-        versions(value)?;
-    }
+    let versions = match object.get("versions") {
+        Some(value) => versions(value)?,
+        None => Vec::new(),
+    };
     let elements = object
         .get("plugins")
         .and_then(Value::as_array)
@@ -359,6 +372,7 @@ fn parse_object(object: &Map<String, Value>) -> Check<Manifest> {
     Ok(Manifest {
         version,
         tx,
+        versions,
         plugins,
     })
 }

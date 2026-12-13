@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use crate::{
     describe,
     name::{derive_git_name, derive_local_name, is_name},
-    source::{Source, classify},
+    source::{Source, classify_requested},
 };
 
 pub const PROPERTY: &str = "marketplace";
@@ -29,7 +29,7 @@ impl Entry {
                 Err(format!("{name:?} is not a marketplace name"))
             };
         }
-        let derived = match classify(&self.source, directory)? {
+        let derived = match classify_requested(&self.source, directory)?.0 {
             Source::Local(path) => derive_local_name(&path),
             Source::Git(source) => derive_git_name(&source),
         };

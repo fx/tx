@@ -1,37 +1,46 @@
+mod pin;
+
 use std::{
     ffi::OsString,
+    fs,
     io::{BufRead, Write},
     path::PathBuf,
 };
 
 use crate::{
     approval::{self, Request as Asking, Standing},
-    catalog::{Catalog, State},
+    catalog::{Catalog, Marketplace, State},
     compatibility::{self, Compatibility, OVERRIDE},
     configured,
     export::{self, Request},
-    git::{Environment, Git},
+    git::{self, Environment, Git},
     launch::{Claims, Found},
     manifest::Manifest,
     name::{derive_git_name, derive_local_name, is_name},
     retrieve::Retrieval,
-    source::{Source, classify, credential_free},
+    source::{Source, classify_requested, credential_free},
     store::{Store, discard},
 };
 
 pub const USAGE: &str = "usage: tx marketplace <command>
 
 commands:
-  add <source> [--name <name>] [--full] [--approve]
+  add <source>[@<ref>] [--name <name>] [--full] [--approve]
                                           install a marketplace from a Git source or a local directory
   list                                    list installed marketplaces and their plugins
   remove <name>                           remove an installed marketplace
+  pin <name> <ref>                        update a marketplace to a tag, branch or commit from now on
+  unpin <name>                            update a marketplace to its remote's default branch again
   install [--approve]                     install every configured marketplace that is not installed
   approve <name> [--approve]              approve what a marketplace's plugins declare
   export <directory> [<name>...] [--full] write installed marketplaces for a web deployment
 
 --approve approves what the marketplace's plugins declare without asking; off a terminal nothing
 is approved without it.";
+
+pub const LIVE: &str = "live";
+pub const UNLABELLED: &str = "<unknown>";
+pub const UNDECLARED: &str = "<none>";
 
 pub struct Context<'a> {
     pub directory: PathBuf,
@@ -91,7 +100,7 @@ impl Context<'_> {
         full: bool,
         consent: Consent,
     ) -> Result<Added, String> {
-        let classified = classify(source, &self.directory)?;
+        let (classified, reference) = classify_requested(source, &self.directory)?;
         let derived = match &classified {
             Source::Local(path) => derive_local_name(path),
             Source::Git(source) => derive_git_name(source),
@@ -115,6 +124,7 @@ impl Context<'_> {
         }
         store.forget_approvals(&name)?;
         let cloned = matches!(classified, Source::Git(_));
+        let mut selected = None;
         let (manifest, recorded, published) = match classified {
             Source::Local(path) => {
                 let manifest = Manifest::load(&path).map_err(|error| error.to_string())?;
@@ -128,6 +138,8 @@ impl Context<'_> {
                     directory: &self.directory,
                     environment: &self.environment,
                     full,
+                    reference: reference.as_deref(),
+                    running: &self.version,
                 };
                 let retrieved = match retrieval.retrieve(&source) {
                     Ok(retrieved) => retrieved,
@@ -144,12 +156,20 @@ impl Context<'_> {
                         Err(failure)
                     }
                 };
-                (retrieved.manifest, credential_free(&source), published)
+                selected = retrieved.selected;
+                let recorded = match &reference {
+                    Some(reference) => format!("{}@{reference}", credential_free(&source)),
+                    None => credential_free(&source),
+                };
+                (retrieved.manifest, recorded, published)
             }
         };
         published.map_err(String::from)?;
         let approval = self.ask(store, &name, &manifest, consent)?;
         self.say(&format!("Installed marketplace {name} from {recorded}."));
+        if let Some(selected) = selected {
+            self.say(&selected);
+        }
         self.report_approval(&name, &approval);
         self.report_added(store, &name, &manifest, cloned);
         Ok(Added { name, recorded })
@@ -303,9 +323,14 @@ impl Context<'_> {
         }
         let claims = catalog.claims();
         for (index, marketplace) in catalog.marketplaces.iter().enumerate() {
+            let declared = marketplace
+                .manifest()
+                .and_then(|manifest| manifest.version.as_ref())
+                .map_or_else(|| UNDECLARED.to_owned(), ToString::to_string);
             self.say(&format!(
-                "{} {}",
+                "{} {} {} {declared}",
                 marketplace.name,
+                self.label(marketplace),
                 marketplace.source_or_placeholder()
             ));
             let (manifest, compatibility) = match &marketplace.state {
@@ -358,6 +383,23 @@ impl Context<'_> {
             }
         }
         0
+    }
+
+    fn label(&self, marketplace: &Marketplace) -> String {
+        if marketplace.cloned {
+            return git::run(
+                self.git,
+                &marketplace.path,
+                &git::args(&["describe", "--tags", "--always", "HEAD"]),
+                &self.environment,
+            )
+            .map_or_else(|_| UNLABELLED.to_owned(), |label| label.trim().to_owned());
+        }
+        if fs::read_link(&marketplace.path).is_ok() {
+            LIVE.to_owned()
+        } else {
+            UNLABELLED.to_owned()
+        }
     }
 
     fn command_remove(&mut self, store: &Store, arguments: &[String]) -> u8 {
@@ -583,6 +625,8 @@ pub fn run(arguments: &[OsString], context: &mut Context<'_>) -> u8 {
         "add" => context.command_add(&store, rest),
         "list" if rest.is_empty() => context.command_list(&store),
         "remove" => context.command_remove(&store, rest),
+        "pin" => context.command_pin(&store, rest),
+        "unpin" => context.command_unpin(&store, rest),
         "install" => context.command_install(&store, rest),
         "approve" => context.command_approve(&store, rest),
         "export" => context.command_export(&store, rest),

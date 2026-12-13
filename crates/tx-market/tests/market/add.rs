@@ -150,7 +150,13 @@ fn a_git_source_installs_with_a_reduced_retrieval() {
         json!({"marketplace": [{"source": source, "name": "tools"}]})
     );
     let listing = sandbox.run(&["list"]);
-    assert_eq!(listing.out, format!("tools {source}\n  notes\n"));
+    assert_eq!(
+        listing.out,
+        format!(
+            "tools {} {source} <none>\n  notes\n",
+            sandbox.label("tools")
+        )
+    );
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
     let again = sandbox.run(&["add", &source]);
     assert_eq!(again.err, "tx: marketplace tools is already installed\n");
@@ -398,7 +404,10 @@ fn a_failed_https_clone_is_retried_over_ssh() {
     let listing = sandbox.run(&["list"]);
     assert_eq!(
         listing.out,
-        "tools git@example.invalid:owner/tools.git\n  notes\n"
+        format!(
+            "tools {} git@example.invalid:owner/tools.git <none>\n  notes\n",
+            sandbox.label("tools")
+        )
     );
     assert!(
         git.calls_to(&["config", "--get"])
@@ -452,6 +461,8 @@ fn both_failed_attempts_are_reported_without_credentials() {
         directory: &sandbox.path("work"),
         environment: &environment,
         full: true,
+        reference: None,
+        running: crate::support::VERSION,
     };
     let failure = retrieval.retrieve(&source).expect_err("both attempts fail");
     assert_eq!(failure.causes.len(), 2);
@@ -486,7 +497,10 @@ fn a_recorded_source_never_carries_a_credential() {
     let listing = sandbox.run(&["list"]);
     assert_eq!(
         listing.out,
-        "tools https://example.invalid/owner/tools.git\n  notes\n"
+        format!(
+            "tools {} https://example.invalid/owner/tools.git <none>\n  notes\n",
+            sandbox.label("tools")
+        )
     );
 }
 
@@ -576,7 +590,8 @@ fn an_incompatible_marketplace_is_installed_with_a_warning() {
         "tx: warning: its plugins will be refused: marketplace tools requires tx ^4.0.0, but this is tx 3.2.0; set TX_IGNORE_COMPATIBILITY=1 to load it anyway\n"
     );
     let bare = sandbox.repository("cloned", &files(&owned));
-    let cloned = sandbox.run(&["add", &Sandbox::url(&bare)]);
+    let cloned = sandbox.run(&["add", &format!("{}@main", Sandbox::url(&bare))]);
+    assert_eq!(cloned.code, 0, "{cloned:?}");
     assert!(cloned.err.contains("`tx update`"), "{cloned:?}");
     assert!(
         cloned.err.contains("`tx marketplace pin cloned <ref>`"),
@@ -769,7 +784,10 @@ fn each_attempt_stages_into_its_own_fresh_directory() {
     assert!(sandbox.store().path("requested/.git").is_dir());
     assert_eq!(
         sandbox.run(&["list"]).out,
-        "requested git@example.invalid:owner/tools.git\n  notes\n"
+        format!(
+            "requested {} git@example.invalid:owner/tools.git <none>\n  notes\n",
+            sandbox.label("requested")
+        )
     );
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
 }

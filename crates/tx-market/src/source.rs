@@ -82,6 +82,54 @@ pub fn classify(source: &str, directory: &Path) -> Result<Source, String> {
     }
 }
 
+fn authority_end(source: &str) -> usize {
+    if has_scheme(source) {
+        let start = source.find("://").map_or(0, |at| at + 3);
+        return source[start..]
+            .find('/')
+            .map_or(source.len(), |slash| start + slash);
+    }
+    if has_scp_syntax(source) {
+        return source.find(':').unwrap_or_default();
+    }
+    0
+}
+
+#[must_use]
+pub fn split_ref(source: &str) -> (&str, Option<&str>) {
+    let end = authority_end(source);
+    match source[end..].rfind('@') {
+        Some(at) => (&source[..end + at], Some(&source[end + at + 1..])),
+        None => (source, None),
+    }
+}
+
+pub fn classify_requested(
+    typed: &str,
+    directory: &Path,
+) -> Result<(Source, Option<String>), String> {
+    let classified = classify(typed, directory)?;
+    if matches!(classified, Source::Local(_)) {
+        return Ok((classified, None));
+    }
+    let (base, reference) = split_ref(typed);
+    let Some(reference) = reference else {
+        return Ok((classified, None));
+    };
+    if reference.is_empty() {
+        return Err(format!(
+            "the version suffix of {} is empty; name a tag, a branch or a commit after the @",
+            credential_free(typed)
+        ));
+    }
+    match classify(base, directory)? {
+        Source::Local(_) => Err(format!(
+            "the local source {base} cannot carry a version: a local marketplace is a live reference, so there is no version to pin it to"
+        )),
+        git @ Source::Git(_) => Ok((git, Some(reference.to_owned()))),
+    }
+}
+
 struct Url<'a> {
     scheme: &'a str,
     authority_start: usize,

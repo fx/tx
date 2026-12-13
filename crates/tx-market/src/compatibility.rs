@@ -11,7 +11,8 @@ pub enum Compatibility {
     Overridden(String),
 }
 
-fn unsatisfied<'a>(manifest: &'a Manifest, running: &str) -> Option<&'a str> {
+#[must_use]
+pub fn unsatisfied<'a>(manifest: &'a Manifest, running: &str) -> Option<&'a str> {
     let requirement = manifest.tx.as_ref()?;
     let satisfied =
         Version::parse(running).is_some_and(|version| requirement.range.matches(&version));
