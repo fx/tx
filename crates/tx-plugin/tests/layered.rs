@@ -101,6 +101,46 @@ const UNCAUGHT: &str = r#"const value = await tx.use<{ get: () => Promise<string
 tx.mount({ view: () => ({ type: "text", text: value }) });
 "#;
 
+const HOLDING: &str = r#"const held: ((value: string) => void)[] = [];
+tx.provide({
+  wait: () => new Promise<string>((resolve) => { held.push(resolve); }),
+  release: () => {
+    for (const resolve of held.splice(0)) {
+      resolve("released");
+    }
+    return "ok";
+  },
+});
+"#;
+
+const ORDERING: &str = r#"const calls: string[] = [];
+tx.provide({
+  order: (call: Call) => {
+    calls.push(call.caller.plugin);
+    return calls.join(",");
+  },
+});
+"#;
+
+const CALLING: &str = r#"type Remote = Record<string, (...args: unknown[]) => Promise<unknown>>;
+let shown = "none";
+const show = (value: unknown): void => { shown = String(value); };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "w") {
+      tx.use<Remote>("q").wait().then(() => tx.use<Remote>("p").order()).then(show);
+    }
+    if (key.key === "r") {
+      tx.use<Remote>("q").release().then(show);
+    }
+    if (key.key === "o") {
+      tx.use<Remote>("p").order().then(show);
+    }
+  },
+});
+"#;
+
 #[derive(Clone)]
 struct Counted {
     desktop: Desktop,
@@ -133,6 +173,9 @@ impl Layers {
             ("a.ts", TOP),
             ("eager.ts", EAGER),
             ("uncaught.ts", UNCAUGHT),
+            ("q.ts", HOLDING),
+            ("p.ts", ORDERING),
+            ("caller.ts", CALLING),
         ] {
             fs::write(directory.path().join(name), source).expect("the module is written");
         }
@@ -327,4 +370,24 @@ fn a_provider_reloaded_on_its_own_answers_its_running_users_as_the_new_instance(
     assert_eq!(press(&mut top, "c"), Ok(()));
     assert_eq!(shown(&mut top), Ok(String::from("1")));
     assert_eq!(layers.started(), ["a", "b", "c", "c"]);
+}
+
+#[test]
+fn calls_from_several_callers_reach_a_provider_in_the_order_they_were_made() {
+    let layers = Layers::new();
+    let provider = |name: &str| Plugin {
+        provides: true,
+        ..layers.plugin(name, &[])
+    };
+    let caller = |name: &str| Plugin {
+        entry: String::from("caller.ts"),
+        ..layers.plugin(name, &[provider("q"), provider("p")])
+    };
+    let mut z = block_on(layers.routed.start(&caller("z"))).expect("z starts");
+    let mut a = block_on(layers.routed.start(&caller("a"))).expect("a starts");
+    assert_eq!(press(&mut z, "w"), Ok(()));
+    assert_eq!(press(&mut a, "w"), Ok(()));
+    assert_eq!(press(&mut z, "r"), Ok(()));
+    assert_eq!(press(&mut z, "o"), Ok(()));
+    assert_eq!(shown(&mut z), Ok(String::from("z,a,z")));
 }

@@ -198,6 +198,22 @@ impl<E: Engine> Pool<E> {
         self.calls.pop_front()
     }
 
+    fn absorb(
+        &mut self,
+        caller: &Caller,
+        isolate: E::Isolate,
+        outcome: Result<Option<Vec<HostRequest>>, Failure>,
+        touched: bool,
+    ) {
+        let Ok(Some(requests)) = self.restore(caller, isolate, outcome) else {
+            return;
+        };
+        self.mark(caller, false, touched);
+        for request in requests {
+            self.sort(caller, request);
+        }
+    }
+
     fn mark(&mut self, caller: &Caller, dirty: bool, touched: bool) {
         if let Some(entry) = self.entry(caller) {
             entry.dirty |= dirty;
@@ -326,6 +342,16 @@ async fn started<E: Engine + Clone>(pool: &Shared<E>, plugin: &Plugin) -> Result
     Ok(pool.borrow_mut().insert(plugin, isolate))
 }
 
+async fn gathered<I: Isolate>(
+    isolate: &mut I,
+    ran: Result<bool, Failure>,
+) -> Result<Option<Vec<HostRequest>>, Failure> {
+    if !ran? {
+        return Ok(None);
+    }
+    isolate.requests().await.map(Some)
+}
+
 async fn flush<E: Engine>(pool: &Shared<E>) -> bool {
     let items: Vec<_> = pool.borrow_mut().outbox.drain(..).collect();
     let mut progressed = false;
@@ -334,11 +360,9 @@ async fn flush<E: Engine>(pool: &Shared<E>) -> bool {
         match claim {
             Claim::Ready(mut isolate) => {
                 progressed = true;
-                let outcome = isolate.settle(request, settlement).await;
-                let mut shared = pool.borrow_mut();
-                if shared.restore(&caller, isolate, outcome).is_ok() {
-                    shared.mark(&caller, true, true);
-                }
+                let settled = isolate.settle(request, settlement).await.map(|()| true);
+                let outcome = gathered(&mut isolate, settled).await;
+                pool.borrow_mut().absorb(&caller, isolate, outcome, true);
             }
             Claim::Taken => pool
                 .borrow_mut()
@@ -395,7 +419,7 @@ async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
             "marketplace": call.caller.0.marketplace,
             "plugin": call.caller.0.plugin,
         });
-        let outcome = isolate
+        let answered = isolate
             .call(
                 Offer::Provider,
                 "",
@@ -406,11 +430,10 @@ async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
                     call.args,
                 ],
             )
-            .await;
-        let mut shared = pool.borrow_mut();
-        if shared.restore(&provider, isolate, outcome).is_ok() {
-            shared.mark(&provider, true, false);
-        }
+            .await
+            .map(|_| true);
+        let outcome = gathered(&mut isolate, answered).await;
+        pool.borrow_mut().absorb(&provider, isolate, outcome, false);
     }
 }
 
@@ -432,19 +455,17 @@ async fn collect<E: Engine>(pool: &Shared<E>) -> bool {
 async fn resumed<E: Engine>(pool: &Shared<E>) {
     let live = pool.borrow_mut().live_isolates(false);
     for (caller, mut isolate) in live {
-        let outcome = isolate.resume().await;
-        let mut shared = pool.borrow_mut();
-        if let Ok(true) = shared.restore(&caller, isolate, outcome) {
-            shared.mark(&caller, true, true);
-        }
+        let resumed = isolate.resume().await;
+        let outcome = gathered(&mut isolate, resumed).await;
+        pool.borrow_mut().absorb(&caller, isolate, outcome, true);
     }
 }
 
 async fn pump<E: Engine + Clone>(pool: &Shared<E>) -> bool {
     for _ in 0..ROUNDS {
+        let collected = collect(pool).await;
         let flushed = flush(pool).await;
         let delivered = deliver(pool).await;
-        let collected = collect(pool).await;
         if !(flushed || delivered || collected) {
             return true;
         }

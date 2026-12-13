@@ -47,7 +47,7 @@ const special: Record<string, () => Promise<unknown>> = {
   plainless: () => provider.echo(() => 1),
   ordered: () => Promise.all([provider.order(1), provider.order(2), provider.order(3)]),
   undeclared: async () => tx.use("other"),
-  chain: async () => { for (let index = 0; index < 600; index += 1) { await provider.echo(index); } return "done"; },
+  chain: async () => { for (let index = 0; index < 1500; index += 1) { await provider.echo(index); } return "done"; },
   huge: () => provider.echo("y".repeat(1100000)),
   forged: () => provider.who({ marketplace: "forged", plugin: "forged" }),
   symbol: async () => typeof (provider as unknown as Record<symbol, unknown>)[Symbol.iterator],
