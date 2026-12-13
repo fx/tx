@@ -110,7 +110,73 @@ type InputNode = Sizing & {
   readonly keyHints?: boolean;
 };
 
-type Node = TextNode | RowNode | ColNode | BoxNode | ImageNode | SelectNode | InputNode;
+interface GridCell {
+  readonly text: string;
+  readonly variable?: ThemeVariable;
+  readonly align?: "start" | "end";
+}
+
+type GridRow = readonly (GridCell | string)[];
+
+interface GridContent {
+  readonly layout?: "table" | "flow";
+  readonly headers?: readonly string[];
+  readonly rows: readonly GridRow[];
+  readonly empty?: string;
+  readonly summary?: string;
+}
+
+type GridNode = Sizing & GridContent & { readonly type: "grid" };
+
+type GridRequest = GridContent & { readonly colour?: boolean };
+
+interface GridAction<A> {
+  readonly label: string;
+  readonly value: A;
+}
+
+interface GridSelectRow<T, A> {
+  readonly cells: GridRow;
+  readonly value: T;
+  readonly actions?: readonly GridAction<A>[];
+}
+
+interface GridSelectRequest<T, A> {
+  readonly message: string;
+  readonly headers?: readonly string[];
+  readonly rows: readonly GridSelectRow<T, A>[];
+}
+
+interface GridSelection<T, A> {
+  readonly value: T;
+  readonly action?: A;
+}
+
+type GridSelectNode<T = unknown, A = unknown> = Sizing & {
+  readonly type: "grid-select";
+  readonly id: string;
+  readonly request: GridSelectRequest<T, A>;
+  readonly focus?: boolean;
+  readonly keyHints?: boolean;
+};
+
+interface GridApi {
+  readonly print: (request: GridRequest) => void;
+  readonly select: <T, A = never>(
+    request: GridSelectRequest<T, A>,
+  ) => Promise<GridSelection<T, A> | undefined>;
+}
+
+type Node =
+  | TextNode
+  | RowNode
+  | ColNode
+  | BoxNode
+  | ImageNode
+  | SelectNode
+  | InputNode
+  | GridNode
+  | GridSelectNode;
 
 interface Key {
   key: string;
@@ -206,6 +272,7 @@ interface Tx {
   readonly command: (run: Command) => void;
   readonly select: <T>(request: SelectRequest<T>) => Promise<SelectResult<T> | undefined>;
   readonly input: (request: InputRequest) => Promise<string | undefined>;
+  readonly grid: GridApi;
   readonly clipboard: Clipboard;
   readonly storage: Storage;
   readonly fetch: (request: FetchRequest) => Promise<FetchResponse>;

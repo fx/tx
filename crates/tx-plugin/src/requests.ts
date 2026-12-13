@@ -17,6 +17,13 @@ interface Copied {
 
 type Copier = (value: unknown, path?: string) => Copied;
 
+type Emit = (stream: number, text: string) => unknown;
+
+interface Grid {
+  readonly print: (request: unknown) => void;
+  readonly select: (request: unknown) => Promise<never>;
+}
+
 interface State {
   headless: boolean;
   showing: boolean;
@@ -26,11 +33,13 @@ interface State {
   readonly waiting: Record<number, Waiter>;
   readonly copied: Copier;
   readonly screened: () => boolean;
+  readonly emit: Emit;
 }
 
 interface Requests {
   readonly select: (request: unknown) => Promise<never>;
   readonly input: (request: unknown) => Promise<never>;
+  readonly grid: Grid;
   readonly command: () => void;
   readonly taken: () => string;
   readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
@@ -40,6 +49,7 @@ interface Requests {
 type Asking = (
   copied: Copier,
   screened: () => boolean,
+  emit: Emit,
   waiting?: Record<number, Waiter>,
 ) => Requests;
 
@@ -53,6 +63,10 @@ const intrinsic = Object.freeze({
   promise: Promise,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
+
+const PRINTED = 3;
+const UNPRINTABLE =
+  "tx.grid.print is refused: a screen shows a grid as a grid node, and only a command prints one";
 
 const detached = (): Asked[] => intrinsic.orphan([], null);
 
@@ -112,6 +126,22 @@ const shown =
     return ask(state, member, checked.copy, true) as Promise<never>;
   };
 
+const print =
+  (state: State) =>
+  (request: unknown): void => {
+    if (!state.headless) {
+      throw new Error(UNPRINTABLE);
+    }
+    const checked = state.copied(request, "request");
+    if (checked.problem !== undefined) {
+      throw new TypeError(`tx.grid.print expects plain data: ${checked.problem}`);
+    }
+    const problem = state.emit(PRINTED, intrinsic.stringify(checked.copy) ?? "null");
+    if (typeof problem === "string") {
+      throw new TypeError(`tx.grid.print was refused: ${problem}`);
+    }
+  };
+
 const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown): void => {
   const waiter = state.waiting[id];
   if (waiter === undefined) {
@@ -128,7 +158,7 @@ const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown):
   }
 };
 
-const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) => {
+const requests: Asking = (copied, screened, emit, waiting = intrinsic.create(null)) => {
   const state: State = intrinsic.create(null);
   intrinsic.assign(state, {
     headless: false,
@@ -139,10 +169,12 @@ const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) =>
     waiting,
     copied,
     screened,
+    emit,
   });
   return intrinsic.freeze({
     select: shown(state, "select"),
     input: shown(state, "input"),
+    grid: intrinsic.freeze({ print: print(state), select: shown(state, "grid.select") }),
     command: (): void => {
       state.headless = true;
     },

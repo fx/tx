@@ -34,6 +34,8 @@ pub trait Streams {
 
     fn err(&mut self, text: &str);
 
+    fn print(&mut self, request: &Value) -> Result<(), String>;
+
     fn read(&mut self) -> Option<Vec<u8>>;
 }
 

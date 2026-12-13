@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::VecDeque, fs, rc::Rc};
 
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     Cause, Desktop, DesktopIsolate, Ending, Failure, Invocation, Limits, Offer, Plugin, Position,
@@ -10,6 +11,7 @@ use tx_plugin::{
 enum Event {
     Out(String),
     Err(String),
+    Print(Value),
     Read,
 }
 
@@ -17,6 +19,7 @@ enum Event {
 struct Recorder {
     events: Rc<RefCell<Vec<Event>>>,
     input: Rc<RefCell<VecDeque<Vec<u8>>>>,
+    refusal: Option<String>,
 }
 
 impl Recorder {
@@ -41,6 +44,11 @@ impl Streams for Recorder {
 
     fn err(&mut self, text: &str) {
         self.events.borrow_mut().push(Event::Err(text.to_owned()));
+    }
+
+    fn print(&mut self, request: &Value) -> Result<(), String> {
+        self.events.borrow_mut().push(Event::Print(request.clone()));
+        self.refusal.clone().map_or(Ok(()), Err)
     }
 
     fn read(&mut self) -> Option<Vec<u8>> {
@@ -458,4 +466,69 @@ fn a_read_or_an_open_made_after_awaiting_is_seen() {
             "{awaits}"
         );
     }
+}
+
+#[test]
+fn a_printed_grid_reaches_the_streams_in_order_with_the_rest_of_the_output() {
+    let recorder = Recorder::default();
+    let source = "tx.command((invocation: Invocation) => {\n  invocation.out(\"before\\n\");\n  tx.grid.print({ headers: [\"host\"], rows: [[\"alpha\"], [{ text: \"beta\", variable: \"danger\" }]], colour: true });\n  (tx.grid.print as (request?: unknown) => void)();\n  invocation.out(\"after\\n\");\n});\n";
+    assert_eq!(run(source, &recorder), Ok(Ending::Status(0)));
+    assert_eq!(
+        recorder.events(),
+        [
+            out("before\n"),
+            Event::Print(json!({
+                "headers": ["host"],
+                "rows": [["alpha"], [{ "text": "beta", "variable": "danger" }]],
+                "colour": true,
+            })),
+            Event::Print(Value::Null),
+            out("after\n"),
+        ]
+    );
+}
+
+#[test]
+fn a_print_the_host_refuses_throws_its_reason_and_impure_data_never_leaves() {
+    let recorder = Recorder {
+        refusal: Some(String::from("request has no rows")),
+        ..Recorder::default()
+    };
+    let source = "tx.command((invocation: Invocation) => {\n  for (const request of [{}, { rows: [], colour: () => true }]) {\n    try {\n      tx.grid.print(request as GridRequest);\n    } catch (error) {\n      invocation.out(`${(error as Error).name}: ${(error as Error).message}\\n`);\n    }\n  }\n  tx.grid.select({ message: \"m\", rows: [] }).catch((error: Error) => invocation.err(error.message));\n});\n";
+    assert_eq!(run(source, &recorder), Ok(Ending::Status(0)));
+    let events = recorder.events();
+    assert_eq!(events[0], Event::Print(json!({})));
+    assert_eq!(
+        events[1],
+        out("TypeError: tx.grid.print was refused: request has no rows\n")
+    );
+    let Event::Out(impure) = &events[2] else {
+        panic!("the impure request was refused: {events:?}");
+    };
+    assert!(
+        impure.starts_with("TypeError: tx.grid.print expects plain data: request.colour"),
+        "{impure}"
+    );
+    assert_eq!(
+        events[3..],
+        [Event::Err(String::from(
+            "tx.grid.select is refused: a command cannot show a dialog"
+        ))]
+    );
+}
+
+#[test]
+fn printing_outside_a_command_is_refused_naming_the_grid_node() {
+    let market = plugin(
+        "let said = \"\";\ntry {\n  tx.grid.print({ rows: [] });\n} catch (error) {\n  said = (error as Error).message;\n}\ntx.mount({ view: () => ({ type: \"text\", text: said }) });\n",
+    );
+    let mut isolate = market.start();
+    let size = json!({ "columns": 10, "rows": 1 });
+    assert_eq!(
+        isolate.call(Offer::Screen, "view", &[size]),
+        Ok(Reply::Value(json!({
+            "type": "text",
+            "text": "tx.grid.print is refused: a screen shows a grid as a grid node, and only a command prints one",
+        })))
+    );
 }

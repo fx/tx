@@ -4,9 +4,10 @@ use std::{
 };
 
 use tx_plugin::{
-    DesktopIsolate, Ending, Engine, Failure, Invocation, Isolate, Streams, Terminal, block_on,
+    DesktopIsolate, Ending, Engine, Failure, Invocation, Isolate, Streams, Terminal, Value,
+    block_on,
 };
-use tx_ui::{First, Launch};
+use tx_ui::{First, Launch, printed};
 
 use crate::host::Host;
 
@@ -17,7 +18,9 @@ pub enum Outcome {
     Open(Box<First<DesktopIsolate>>),
 }
 
-struct Standard;
+struct Standard {
+    terminal: Terminal,
+}
 
 impl Streams for Standard {
     fn out(&mut self, text: &str) {
@@ -28,6 +31,12 @@ impl Streams for Standard {
 
     fn err(&mut self, text: &str) {
         let _ = io::stderr().lock().write_all(text.as_bytes());
+    }
+
+    fn print(&mut self, request: &Value) -> Result<(), String> {
+        let text = printed(request, &self.terminal, |name| env::var_os(name))?;
+        self.out(&text);
+        Ok(())
     }
 
     fn read(&mut self) -> Option<Vec<u8>> {
@@ -84,7 +93,11 @@ pub fn run(engine: &Host, launch: Launch) -> Outcome {
     if !isolate.offered().command {
         return Outcome::Open(Box::new(First::Running { launch, isolate }));
     }
-    match isolate.command(&invocation(&launch.args), Box::new(Standard)) {
+    let invocation = invocation(&launch.args);
+    let streams = Standard {
+        terminal: invocation.terminal,
+    };
+    match isolate.command(&invocation, Box::new(streams)) {
         Ok(Ending::Status(code)) => Outcome::Exit(code),
         Ok(Ending::Open(args)) => Outcome::Open(Box::new(First::Running {
             launch: Launch { args, ..launch },

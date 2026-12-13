@@ -95,6 +95,7 @@ const api = (version: string, offers: Offers, connection: Connection): Tx =>
     },
     select: offers.requests.select,
     input: offers.requests.input,
+    grid: offers.requests.grid,
     ...connection.api,
   });
 
@@ -251,7 +252,7 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
-    requests: ask(copied, () => offers.screen !== undefined),
+    requests: ask(copied, () => offers.screen !== undefined, emit),
   });
   Object.defineProperty(globalThis, "tx", { value: api(version, offers, connection) });
   return Object.freeze({

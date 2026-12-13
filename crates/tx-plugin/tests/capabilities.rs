@@ -171,6 +171,11 @@ impl Streams for Recorded {
         self.0.borrow_mut().push(format!("err: {text}"));
     }
 
+    fn print(&mut self, request: &Value) -> Result<(), String> {
+        self.0.borrow_mut().push(format!("print: {request}"));
+        Ok(())
+    }
+
     fn read(&mut self) -> Option<Vec<u8>> {
         None
     }
