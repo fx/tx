@@ -13,6 +13,7 @@ pub mod configured;
 pub mod export;
 #[cfg(not(target_family = "wasm"))]
 pub mod git;
+pub mod launch;
 pub mod manifest;
 pub mod name;
 #[cfg(not(target_family = "wasm"))]

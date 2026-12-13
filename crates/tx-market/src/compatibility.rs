@@ -11,6 +11,22 @@ pub enum Compatibility {
     Overridden(String),
 }
 
+fn unsatisfied<'a>(manifest: &'a Manifest, running: &str) -> Option<&'a str> {
+    let requirement = manifest.tx.as_ref()?;
+    let satisfied =
+        Version::parse(running).is_some_and(|version| requirement.range.matches(&version));
+    (!satisfied).then_some(requirement.text.as_str())
+}
+
+#[must_use]
+pub fn deployed(name: &str, manifest: &Manifest, running: &str) -> Compatibility {
+    unsatisfied(manifest, running).map_or(Compatibility::Compatible, |range| {
+        Compatibility::Refused(format!(
+            "marketplace {name} requires tx {range}, but this is tx {running}; the deployment must offer a version of it that supports this tx"
+        ))
+    })
+}
+
 #[must_use]
 pub fn check(
     name: &str,
@@ -19,13 +35,9 @@ pub fn check(
     running: &str,
     ignore: Option<&OsStr>,
 ) -> Compatibility {
-    let Some(requirement) = &manifest.tx else {
+    let Some(range) = unsatisfied(manifest, running) else {
         return Compatibility::Compatible;
     };
-    if Version::parse(running).is_some_and(|version| requirement.range.matches(&version)) {
-        return Compatibility::Compatible;
-    }
-    let range = &requirement.text;
     if ignore == Some(OsStr::new("1")) {
         return Compatibility::Overridden(format!(
             "loading marketplace {name}, which requires tx {range}, under tx {running} because {OVERRIDE}=1"

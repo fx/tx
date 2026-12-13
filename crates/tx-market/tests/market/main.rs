@@ -3,6 +3,7 @@ mod cli;
 mod configured;
 mod export;
 mod git;
+mod home;
 mod install;
 mod list;
 mod manifest;

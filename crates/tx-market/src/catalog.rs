@@ -1,8 +1,13 @@
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     compatibility::{self, Compatibility, OVERRIDE},
     git::{self, Environment, Git},
+    launch::{self, Claims, Offering},
     manifest::{Manifest, Plugin},
     source::credential_free,
     store::{Installed, Kind, Store},
@@ -22,6 +27,7 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Marketplace {
     pub name: String,
+    pub path: PathBuf,
     pub source: Option<String>,
     pub cloned: bool,
     pub state: State,
@@ -49,6 +55,21 @@ impl Marketplace {
         match &self.state {
             State::Ready { manifest, .. } => Some(manifest),
             State::Broken(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn offering(&self) -> Offering<'_> {
+        let refusal = match &self.state {
+            State::Ready {
+                compatibility: Compatibility::Refused(reason),
+                ..
+            } => Some(reason.as_str()),
+            _ => None,
+        };
+        Offering {
+            manifest: self.manifest(),
+            refusal,
         }
     }
 }
@@ -96,12 +117,15 @@ fn reference_problem(target: &Path) -> Option<String> {
 
 fn marketplace(
     installed: Installed,
-    git: &dyn Git,
+    git: Option<&dyn Git>,
     environment: &Environment,
     running: &str,
 ) -> Marketplace {
     let (source, problem) = match &installed.kind {
-        Kind::Checkout => (checkout_source(git, &installed.path, environment), None),
+        Kind::Checkout => (
+            git.and_then(|git| checkout_source(git, &installed.path, environment)),
+            None,
+        ),
         Kind::Reference(target) => (
             Some(target.display().to_string()),
             reference_problem(&installed.path),
@@ -130,6 +154,7 @@ fn marketplace(
     };
     Marketplace {
         name: installed.name,
+        path: installed.path,
         source,
         cloned,
         state,
@@ -140,6 +165,19 @@ impl Catalog {
     pub fn load(
         store: &Store,
         git: &dyn Git,
+        environment: &Environment,
+        running: &str,
+    ) -> Result<Self, String> {
+        Self::gather(store, Some(git), environment, running)
+    }
+
+    pub fn read(store: &Store, environment: &Environment, running: &str) -> Result<Self, String> {
+        Self::gather(store, None, environment, running)
+    }
+
+    fn gather(
+        store: &Store,
+        git: Option<&dyn Git>,
         environment: &Environment,
         running: &str,
     ) -> Result<Self, String> {
@@ -163,15 +201,22 @@ impl Catalog {
     }
 
     #[must_use]
+    pub fn offerings(&self) -> Vec<Offering<'_>> {
+        self.marketplaces
+            .iter()
+            .map(Marketplace::offering)
+            .collect()
+    }
+
+    #[must_use]
     pub fn owner(&self, plugin: &str) -> Option<(&Marketplace, &Plugin)> {
-        self.marketplaces.iter().find_map(|marketplace| {
-            marketplace
-                .owning_manifest()?
-                .plugins
-                .iter()
-                .find(|candidate| candidate.name == plugin)
-                .map(|candidate| (marketplace, candidate))
-        })
+        let found = launch::owner(&self.offerings(), plugin)?;
+        Some((self.marketplaces.get(found.marketplace)?, found.plugin))
+    }
+
+    #[must_use]
+    pub fn claims(&self) -> Claims<'_> {
+        launch::claims(&self.offerings())
     }
 
     #[must_use]
