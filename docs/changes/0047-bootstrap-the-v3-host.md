@@ -5,7 +5,7 @@
 Stand up the Rust host that `tx` 3 is built in: the workspace, a window that draws a grid of monospace cells in the bundled font, the pinned toolchain, the lint and no-comment gates, and the validation task and CI job that every later change is gated by. Implements the foundations of the [Architecture](../specs/architecture/) spec.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -118,37 +118,39 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 
 ## Tasks
 
-- [ ] Branch
-  - [ ] Create the `v3` branch from the default branch and run CI on it
-  - [ ] Confirm release tooling ignores it
-- [ ] Lint and comment gates, in the first pull request that adds source
-  - [ ] Add the workspace lint table and the check that fails a crate that does not inherit it
-  - [ ] Pin the rule engine in `mise`; add the Rust comment rules and the `doc` attribute rule under `lint/`, with a fixture for each comment form and one with comment markers inside strings
-  - [ ] Add the text check for suppression directives written as comments, with a fixture for each tool's directive
-  - [ ] Add the project rule that rejects an `#[expect]` as an inner attribute or on anything that contains another item, with a fixture for a module, a trait, an `impl` block and a function with a nested item, and one for `#[allow]` inside `cfg_attr`
-  - [ ] Add the file classification and the list of files excluded until [0059](./0059-release-3-0-0.md) removes them
-  - [ ] State the rules in `AGENTS.md` and `REVIEW.md`
-- [ ] Workspace and toolchain
-  - [ ] Create the Cargo workspace and the crates above, with `tx-render` the only crate depending on the UI framework
-  - [ ] Pin Rust, the TypeScript compiler, and every build tool in `mise.toml`
-  - [ ] Add the bundled font and its licence under `assets/`
-- [ ] Window and cell grid
-  - [ ] Open a window, draw a sample grid in regular and bold, and quit on the quit key
-  - [ ] Report a window that cannot open on standard error and exit 1
-  - [ ] Unit-test cell metrics and the quit path that does not need a display
-- [ ] Quality gates
-  - [ ] Add the formatter, tests, and coverage thresholds with the exclusion list
-  - [ ] Add the dependency licence and advisory check with an explicit allow list
-  - [ ] Add the check that only the renderer and shell depend on the UI framework
-  - [ ] Expose all of it as one `mise` task
-- [ ] CI
-  - [ ] Add a workflow that runs the validation task with tools and dependencies installed from the committed pins and lockfiles
-  - [ ] Keep the required `CI` job name, `workflow_dispatch`, and the fail-safe documentation-only skip
+- [x] Branch
+  - [x] Create the `v3` branch from the default branch and run CI on it
+  - [x] Confirm release tooling ignores it
+- [x] Lint and comment gates, in the first pull request that adds source
+  - [x] Add the workspace lint table and the check that fails a crate that does not inherit it
+  - [x] Pin the rule engine in `mise`; add the Rust comment rules and the `doc` attribute rule under `lint/`, with a fixture for each comment form and one with comment markers inside strings
+  - [x] Add the text check for suppression directives written as comments, with a fixture for each tool's directive
+  - [x] Add the project rule that rejects an `#[expect]` as an inner attribute or on anything that contains another item, with a fixture for a module, a trait, an `impl` block and a function with a nested item, and one for `#[allow]` inside `cfg_attr`
+  - [x] Add the file classification and the list of files excluded until [0059](./0059-release-3-0-0.md) removes them
+  - [x] State the rules in `AGENTS.md` and `REVIEW.md`
+- [x] Workspace and toolchain
+  - [x] Create the Cargo workspace and the crates above, with `tx-render` the only crate depending on the UI framework
+  - [x] Pin Rust, the TypeScript compiler, and every build tool in `mise.toml`
+  - [x] Add the bundled font and its licence under `assets/`
+- [x] Window and cell grid
+  - [x] Open a window, draw a sample grid in regular and bold, and quit on the quit key
+  - [x] Report a window that cannot open on standard error and exit 1
+  - [x] Unit-test cell metrics and the quit path that does not need a display
+- [x] Quality gates
+  - [x] Add the formatter, tests, and coverage thresholds with the exclusion list
+  - [x] Add the dependency licence and advisory check with an explicit allow list
+  - [x] Add the check that only the renderer and shell depend on the UI framework
+  - [x] Expose all of it as one `mise` task
+- [x] CI
+  - [x] Add a workflow that runs the validation task with tools and dependencies installed from the committed pins and lockfiles
+  - [x] Keep the required `CI` job name, `workflow_dispatch`, and the fail-safe documentation-only skip
 
 ## Open Questions
 
-- [ ] Is 100% line and function coverage for everything outside the renderer and shell the intended bar?
-- [ ] Which Clippy `restriction` lints join the starting set beyond the two attribute lints? Candidates are `unwrap_used`, `dbg_macro`, `todo` and `unimplemented`.
+- [x] Is 100% line and function coverage for everything outside the renderer and shell the intended bar?
+  - Resolved 2026-12-12: yes, as [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions) states. The coverage configuration starts with only `tx-render` excluded.
+- [x] Which Clippy `restriction` lints join the starting set beyond the two attribute lints? Candidates are `unwrap_used`, `dbg_macro`, `todo` and `unimplemented`.
+  - Resolved 2026-12-12: all four join `allow_attributes` and `allow_attributes_without_reason`.
 
 ## References
 

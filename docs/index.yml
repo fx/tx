@@ -416,7 +416,7 @@ changes:
     path: changes/0047-bootstrap-the-v3-host.md
     description: Stand up the Rust workspace, the window that draws a cell grid, the pinned toolchain, the lint and no-comment gates, and the validation task and CI that gate every later v3 change
     spec: architecture
-    status: draft
+    status: complete
     depends_on: []
   - id: "0048"
     name: run-plugins-in-an-isolate
