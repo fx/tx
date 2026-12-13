@@ -8,7 +8,6 @@ rejected-fixture = [
   "lint/rule-tests/*.yml",
 ]
 configuration = [
-  ".coderabbit.yaml",
   ".github/workflows/*.yml",
   ".gitignore",
   ".release-please-manifest.json",
