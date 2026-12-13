@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
     path::Path,
+    time::Duration,
 };
 
 use serde_json::{Map, Value, json};
@@ -31,8 +32,8 @@ const HOSTS: [(&str, &str); 12] = [
     ("./verdicts.ts", include_str!("verdicts.ts")),
     ("./worker.ts", include_str!("worker.ts")),
 ];
-const LINKER: &str = "const hosts = new Map();\nconst host = (name, body) => () => {\n  const exports = Object.create(null);\n  hosts.set(name, exports);\n  return body((specifier) => Promise.resolve(hosts.get(specifier)), undefined, exports, undefined, undefined);\n};\n[\n";
-const BOOT: &str = "].reduce((done, next) => done.then(next), Promise.resolve()).then(() => hosts.get(\"./worker.ts\").boot(units, settings));\n})([\n";
+const LINKER: &str = "const post = globalThis.postMessage.bind(globalThis);\nconst hosts = new Map();\nconst host = (name, body) => () => {\n  const exports = Object.create(null);\n  hosts.set(name, exports);\n  return body((specifier) => Promise.resolve(hosts.get(specifier)), undefined, exports, undefined, undefined);\n};\n[\n";
+const BOOT: &str = "].reduce((done, next) => done.then(next), Promise.resolve()).then(() => hosts.get(\"./worker.ts\").boot(units, settings)).catch((error) => post(JSON.stringify({ failure: { cause: \"load\", message: `the plugin's worker could not start: ${error instanceof Error ? error.message : String(error)}`, stack: null } })));\n})([\n";
 const PARAMETERS: &str = "__vite_ssr_import__, __vite_ssr_dynamic_import__, __vite_ssr_exports__, __vite_ssr_exportAll__, __vite_ssr_import_meta__";
 const REPLY_FRAME: usize = r#"{"reply":}"#.len();
 const NOT_UNDERSTOOD: &str = "the plugin's worker sent a message the host does not understand";
@@ -363,6 +364,24 @@ impl Script {
             Err(message) => (false, message, None),
         };
         (json!([completion.id, ok, text]).to_string(), bytes)
+    }
+
+    pub const START_UP: Duration = Duration::from_secs(30);
+
+    #[must_use]
+    pub fn beginning() -> String {
+        json!(["begin"]).to_string()
+    }
+
+    #[must_use]
+    pub fn stalled() -> Failure {
+        Failure::new(
+            Cause::Load,
+            format!(
+                "the plugin's worker did not start within {} ms",
+                Self::START_UP.as_millis()
+            ),
+        )
     }
 
     #[must_use]

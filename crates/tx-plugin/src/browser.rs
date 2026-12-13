@@ -494,18 +494,13 @@ fn settlement(completion: Completion) -> Result<JsValue, Failure> {
 }
 
 impl WebIsolate {
-    async fn receive(&mut self, deadline: Option<f64>) -> Answer {
+    async fn receive(&mut self, deadline: f64, late: Failure) -> Answer {
         let Ok(window) = window() else {
             return Answer::Failed(Script::crashed("the page has no window"));
         };
-        let (promise, handle) = deadline.map_or_else(
-            || (Promise::new(&mut |_, _| {}), None),
-            |deadline| {
-                let remaining = (deadline - js_sys::Date::now()).max(0.0);
-                let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
-                sleep(&window, milliseconds)
-            },
-        );
+        let remaining = (deadline - js_sys::Date::now()).max(0.0);
+        let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
+        let (promise, handle) = sleep(&window, milliseconds);
         let mut timer = pin!(JsFuture::from(promise));
         let mailbox = &self.mailbox;
         let outcome = poll_fn(|context| {
@@ -525,7 +520,7 @@ impl WebIsolate {
             Some(Err(message)) => Answer::Failed(Script::crashed(&message)),
             None => {
                 self.worker.terminate();
-                Answer::Failed(self.script.overdue())
+                Answer::Failed(late)
             }
         }
     }
@@ -534,14 +529,23 @@ impl WebIsolate {
         js_sys::Date::now() + self.limits.time.as_secs_f64() * 1000.0
     }
 
-    async fn answered(&mut self, message: &JsValue) -> Result<Answer, Failure> {
-        self.mailbox.borrow_mut().messages.clear();
+    async fn bounded(&mut self, deadline: f64) -> Answer {
+        let overdue = self.script.overdue();
+        self.receive(deadline, overdue).await
+    }
+
+    fn post(&self, message: &JsValue) -> Result<(), Failure> {
         self.worker
             .post_message(message)
-            .map_err(|error| Script::crashed(&described(&error)))?;
+            .map_err(|error| Script::crashed(&described(&error)))
+    }
+
+    async fn answered(&mut self, message: &JsValue) -> Result<Answer, Failure> {
+        self.mailbox.borrow_mut().messages.clear();
+        self.post(message)?;
         let deadline = self.deadline();
         loop {
-            match self.receive(Some(deadline)).await {
+            match self.bounded(deadline).await {
                 Answer::Asked(asked) => self.page.handle(asked),
                 Answer::Failed(failure) => return Err(failure),
                 answer => return Ok(answer),
@@ -616,22 +620,21 @@ impl Engine for Web {
         )
         .await?;
         let mut isolate = spawn(script, self.limits, page)?;
-        match isolate.receive(None).await {
+        let watchdog = js_sys::Date::now() + Script::START_UP.as_secs_f64() * 1000.0;
+        match isolate.receive(watchdog, Script::stalled()).await {
             Answer::Ready => {}
             Answer::Failed(failure) => return Err(failure),
             _ => return Err(misunderstood()),
         }
         let mut deadline = isolate.deadline();
+        isolate.post(&JsValue::from_str(&Script::beginning()))?;
         loop {
-            match isolate.receive(Some(deadline)).await {
+            match isolate.bounded(deadline).await {
                 Answer::Asked(asked) => isolate.page.handle(asked),
                 Answer::Loading => {
                     let completion = isolate.page.next().await;
                     let message = settlement(completion)?;
-                    isolate
-                        .worker
-                        .post_message(&message)
-                        .map_err(|error| Script::crashed(&described(&error)))?;
+                    isolate.post(&message)?;
                     deadline = isolate.deadline();
                 }
                 Answer::Started(offered) => {

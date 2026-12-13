@@ -29,6 +29,8 @@ type Listen = <Kind extends keyof Events>(
   listener: (event: Events[Kind]) => void,
 ) => void;
 
+const BEGIN = '["begin"]';
+
 const record = <Fields extends object>(): Partial<Fields> => intrinsic.create(null);
 
 const failure = (cause: string, message: string, stack: string | null): object => {
@@ -51,6 +53,7 @@ export class Channel {
   readonly #rejections = queue<{ readonly reason: unknown }>();
   readonly #runner: Runner;
   readonly #listen: Listen;
+  #begin: (() => void) | undefined;
 
   constructor(scope: Scope, runner: Runner) {
     this.#post = scope.postMessage.bind(scope);
@@ -69,7 +72,20 @@ export class Channel {
   }
 
   receive(handler: (data: unknown) => void): void {
-    this.#listen("message", (event: Received): void => handler(event.data));
+    this.#listen("message", (event: Received): void => {
+      if (event.data === BEGIN) {
+        const begin = this.#begin;
+        this.#begin = undefined;
+        begin?.();
+      } else if (this.#begin === undefined) {
+        handler(event.data);
+      }
+    });
+  }
+
+  ready(begin: () => void): void {
+    this.#begin = begin;
+    this.send("ready", "true");
   }
 
   after(then: () => void): void {

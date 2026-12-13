@@ -795,6 +795,7 @@ These are starting values, taken from the prototype. They are design values, not
 | Limit | Value |
 |---|---|
 | One synchronous run of plugin code | 1 second |
+| Start-up of a plugin's worker on the web, before any plugin code runs | 30 seconds; a worker that has not reported it is ready by then fails to start with a diagnostic naming start-up. This is host start-up, not plugin code, and is not charged to the bound above |
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
 | Values one plugin stores | 1 MiB, per [Config: The Size Bound](../config/index.md#the-size-bound) |
@@ -871,3 +872,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-12 | Open question on deeply nested plugin source overflowing the stack while types are stripped | [0048-run-plugins-in-an-isolate](../../changes/0048-run-plugins-in-an-isolate.md) |
 | 2026-12-13 | The web's content security policy recorded against the open question on web isolation; the memory bound is not enforced on the web | [0050-add-the-web-target](../../changes/0050-add-the-web-target.md) |
 | 2026-12-13 | The per-plugin storage bound added to the initial limits | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
+| 2026-12-13 | The start-up watchdog for a plugin's worker on the web added to the initial limits | — |
