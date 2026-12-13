@@ -1,5 +1,6 @@
 import { described } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
+import { queue } from "./queue.ts";
 import type { Runner } from "./runner.ts";
 
 interface Rejection {
@@ -27,36 +28,6 @@ type Listen = <Kind extends keyof Events>(
   kind: Kind,
   listener: (event: Events[Kind]) => void,
 ) => void;
-
-interface Queue<T> {
-  readonly add: (value: T) => void;
-  readonly take: () => T | undefined;
-  readonly clear: () => void;
-}
-
-const queue = <T>(): Queue<T> => {
-  const held: Record<number, T | undefined> = intrinsic.create(null);
-  let first = 0;
-  let next = 0;
-  return {
-    add: (value: T): void => {
-      held[next] = value;
-      next += 1;
-    },
-    take: (): T | undefined => {
-      if (first === next) {
-        return undefined;
-      }
-      const value = held[first];
-      held[first] = undefined;
-      first += 1;
-      return value;
-    },
-    clear: (): void => {
-      first = next;
-    },
-  };
-};
 
 const record = <Fields extends object>(): Partial<Fields> => intrinsic.create(null);
 

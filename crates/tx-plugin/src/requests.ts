@@ -23,7 +23,7 @@ interface State {
   dialog: boolean;
   next: number;
   asked: Asked[];
-  readonly waiting: Record<number, Waiter | undefined>;
+  readonly waiting: Record<number, Waiter>;
   readonly copied: Copier;
   readonly screened: () => boolean;
 }
@@ -37,7 +37,11 @@ interface Requests {
   readonly show: (showing: boolean) => void;
 }
 
-type Asking = (copied: Copier, screened: () => boolean) => Requests;
+type Asking = (
+  copied: Copier,
+  screened: () => boolean,
+  waiting?: Record<number, Waiter>,
+) => Requests;
 
 const intrinsic = Object.freeze({
   freeze: Object.freeze,
@@ -45,6 +49,7 @@ const intrinsic = Object.freeze({
   create: Object.create,
   assign: Object.assign,
   orphan: Object.setPrototypeOf,
+  remove: Reflect.deleteProperty,
   promise: Promise,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
@@ -112,7 +117,7 @@ const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown):
   if (waiter === undefined) {
     return;
   }
-  state.waiting[id] = undefined;
+  intrinsic.remove(state.waiting, id);
   if (waiter.dialog) {
     state.dialog = false;
   }
@@ -123,7 +128,7 @@ const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown):
   }
 };
 
-const requests: Asking = (copied, screened) => {
+const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) => {
   const state: State = intrinsic.create(null);
   intrinsic.assign(state, {
     headless: false,
@@ -131,7 +136,7 @@ const requests: Asking = (copied, screened) => {
     dialog: false,
     next: 1,
     asked: detached(),
-    waiting: intrinsic.create(null),
+    waiting,
     copied,
     screened,
   });

@@ -803,9 +803,43 @@ impl DesktopIsolate {
 
 #[cfg(test)]
 mod tests {
-    use rquickjs::Error;
+    use rquickjs::{Context, Error, Function, Module, Runtime};
 
-    use super::{Thrown, thrown};
+    use super::{REQUESTS, Thrown, thrown};
+    use crate::strip::{Language, strip};
+
+    const QUEUE: &str = include_str!("queue.ts");
+
+    fn drained(name: &str, source: &str, export: &str, script: &str) -> String {
+        let runtime = Runtime::new().expect("a runtime");
+        let context = Context::full(&runtime).expect("a context");
+        let stripped = strip(name, source, Language::TypeScript).expect("the module strips");
+        context.with(|ctx| {
+            let (module, _) = Module::declare(ctx.clone(), name, stripped.code)
+                .and_then(Module::eval)
+                .expect("the module evaluates");
+            let made: Function = module.get(export).expect("the export");
+            ctx.globals()
+                .set(export, made)
+                .expect("the export is reachable");
+            ctx.eval::<String, _>(script).expect("the script runs")
+        })
+    }
+
+    #[test]
+    fn a_queue_keeps_nothing_it_has_handed_out_or_cleared() {
+        let script = "const held = Object.create(null);\nconst made = queue(held);\nmade.add(1); made.add(2); made.add(3);\nconst taken = [made.take(), made.take()];\nmade.clear();\nmade.add(4);\ntaken.push(made.take(), made.take());\n`${JSON.stringify(taken)} ${Reflect.ownKeys(held).length}`";
+        assert_eq!(
+            drained("tx:queue", QUEUE, "queue", script),
+            "[1,2,4,null] 0"
+        );
+    }
+
+    #[test]
+    fn a_settled_request_leaves_no_waiter_behind() {
+        let script = "const waiting = Object.create(null);\nconst copied = (value) => ({ problem: undefined, copy: value });\nconst made = requests(copied, () => true, waiting);\nmade.show(true);\nmade.input({ message: \"a\" });\nconst one = Reflect.ownKeys(waiting).length;\nmade.settle(1, true, \"x\");\n`${one} ${Reflect.ownKeys(waiting).length}`";
+        assert_eq!(drained("tx:requests", REQUESTS, "requests", script), "1 0");
+    }
 
     #[test]
     fn an_engine_error_that_threw_nothing_is_described_by_its_text() {
