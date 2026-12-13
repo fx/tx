@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use tx_plugin::{Cause, Engine, Failure, Isolate, Offer, Plugin, Reply};
 
 use crate::{
-    CHROME, Description, Frame, Interactive, Key, Node, Press, Reserved, Size, Style, clusters,
-    layout, validate,
+    Description, Frame, Interactive, Key, Node, Press, Reserved, Size, Style, Theme, Variable,
+    clusters, layout, validate,
 };
 
 pub const KEYS: &str = "F8 reload   F9 home   F10 quit";
@@ -61,17 +61,11 @@ pub struct Launch {
 }
 
 fn emphasis(text: String) -> Node {
-    Node::text(text).styled(Style {
-        bold: Some(true),
-        ..Style::default()
-    })
+    Node::text(text).styled(Style::from(Variable::Strong))
 }
 
 fn hint() -> Node {
-    Node::text(KEYS).styled(Style {
-        variable: Some(CHROME.to_owned()),
-        ..Style::default()
-    })
+    Node::text(KEYS).styled(Style::from(Variable::Chrome))
 }
 
 fn redact(message: &str, marketplace: &Path) -> String {
@@ -177,7 +171,7 @@ pub struct Session<E: Engine> {
 impl<E: Engine> Session<E> {
     pub fn open(engine: E, launch: Launch, interaction: Box<dyn Interaction>, size: Size) -> Self {
         let shown = Shown::Failed(failure(NOT_STARTED));
-        let frame = layout(&Node::col(Vec::new()), size);
+        let frame = layout(&Node::col(Vec::new()), size, &Theme::DEFAULT);
         let mut session = Self {
             engine,
             launch,
@@ -274,7 +268,7 @@ impl<E: Engine> Session<E> {
             Shown::Failed(failure) => {
                 let marketplace = &self.launch.plugin.marketplace;
                 let shown = diagnostic(&self.launch.name, failure, marketplace, self.size);
-                self.frame = layout(&shown, self.size);
+                self.frame = layout(&shown, self.size, &Theme::DEFAULT);
                 return;
             }
         };
@@ -292,7 +286,7 @@ impl<E: Engine> Session<E> {
         match described {
             Ok(Description { root, focused: now }) => {
                 *focused = now;
-                self.frame = layout(&root, self.size);
+                self.frame = layout(&root, self.size, &Theme::DEFAULT);
             }
             Err(failure) => self.fail(failure),
         }
@@ -302,7 +296,7 @@ impl<E: Engine> Session<E> {
         let marketplace = &self.launch.plugin.marketplace;
         let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
         self.shown = Shown::Failed(failure);
-        self.frame = layout(&shown, self.size);
+        self.frame = layout(&shown, self.size, &Theme::DEFAULT);
     }
 }
 

@@ -472,7 +472,7 @@ changes:
     path: changes/0055-theme-the-application.md
     description: Resolve theme variables in descriptions against the default greyscale theme, and decide colour for headless output
     spec: theming
-    status: draft
+    status: complete
     depends_on: ["0049"]
   - id: "0056"
     name: add-select-and-input-nodes

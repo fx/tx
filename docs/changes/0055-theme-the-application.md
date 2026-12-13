@@ -5,7 +5,7 @@
 Give named appearances their meaning in the application: the default greyscale theme with its canvas colours, resolution of `variable` on nodes, and the colour decision for text that headless commands print. Implements the [Theming](../specs/theming/) spec.
 
 **Spec:** [Theming](../specs/theming/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049
 
 ## Motivation
@@ -59,14 +59,14 @@ The [Theming](../specs/theming/) spec owns the behavior this change implements, 
 
 ## Tasks
 
-- [ ] Variables and the default theme
-  - [ ] The variable set and the default theme's concrete colours
-  - [ ] Record the colours in the Theming spec
-- [ ] Resolution in descriptions
-  - [ ] Resolve `variable` with explicit style taking precedence and container defaults
-  - [ ] Frame of a box drawn in `chrome` unless set
-- [ ] Colour for headless output
-  - [ ] The precedence function and its table-driven tests
+- [x] Variables and the default theme
+  - [x] The variable set and the default theme's concrete colours
+  - [x] Record the colours in the Theming spec
+- [x] Resolution in descriptions
+  - [x] Resolve `variable` with explicit style taking precedence and container defaults
+  - [x] Frame of a box drawn in `chrome` unless set
+- [x] Colour for headless output
+  - [x] The precedence function and its table-driven tests
 
 ## Open Questions
 

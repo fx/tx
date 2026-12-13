@@ -8,7 +8,8 @@ export const view = (size: Size, pressed: number): Node => ({
     {
       type: "box",
       title: "size",
-      children: [{ type: "text", text: `${size.columns}x${size.rows}` }],
+      variable: "muted",
+      children: [{ type: "text", text: `${size.columns}x${size.rows}`, variable: "strong" }],
     },
     {
       type: "row",

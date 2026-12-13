@@ -12,7 +12,7 @@ use gpui::{
 };
 use tx_ui::{
     Assets, Cache, FONT_FAMILY, FONTS, Frame, Launch, Modifier, Modifiers, Pacer, Press, Request,
-    Reserved, Size, idle, layout, load, press,
+    Reserved, Size, Theme, idle, layout, load, press,
 };
 
 use crate::{
@@ -21,8 +21,7 @@ use crate::{
     runtime::{self, Message, Update},
 };
 
-const BACKGROUND: u32 = 0x000b_0f14;
-const FOREGROUND: u32 = 0x00d1_d5db;
+const THEME: Theme = Theme::DEFAULT;
 const FONT_SIZE: Pixels = px(14.);
 const LINE_HEIGHT: Pixels = px(20.);
 
@@ -171,7 +170,7 @@ impl Render for Shell {
         };
 
         match mem::replace(&mut self.screen, Screen::Idle) {
-            Screen::Idle => self.frame = Some(layout(&idle(), size)),
+            Screen::Idle => self.frame = Some(layout(&idle(), size, &THEME)),
             Screen::Waiting(launch) => self.start(launch, size, cx),
             running @ Screen::Running { .. } => {
                 self.screen = running;
@@ -185,14 +184,14 @@ impl Render for Shell {
         let frame = self
             .frame
             .take()
-            .unwrap_or_else(|| layout(&idle(), Size::default()));
+            .unwrap_or_else(|| layout(&idle(), Size::default(), &THEME));
         let requests: Vec<Request> = frame
             .images()
             .iter()
             .map(|placement| draw::request(placement, metrics))
             .collect();
         self.load(&requests, cx);
-        let elements = draw::elements(&frame, &self.images, metrics);
+        let elements = draw::elements(&frame, &self.images, metrics, &THEME);
         self.frame = Some(frame);
         if mem::take(&mut self.answered) {
             let next = self.pacer.presented();
@@ -205,8 +204,8 @@ impl Render for Shell {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(FOREGROUND))
+            .bg(rgb(THEME.background.rgb()))
+            .text_color(rgb(THEME.foreground.rgb()))
             .font_family(FONT_FAMILY)
             .text_size(FONT_SIZE)
             .line_height(LINE_HEIGHT)

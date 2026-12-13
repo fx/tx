@@ -1,6 +1,4 @@
-use crate::{Content, Node, Sizing, Source, Style, clusters, width};
-
-pub const CHROME: &str = "chrome";
+use crate::{Content, Ink, Node, Sizing, Source, Style, Theme, Variable, clusters, width};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Size {
@@ -42,10 +40,10 @@ pub enum Glyph {
     Covered,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub glyph: Glyph,
-    pub style: Style,
+    pub ink: Ink,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,21 +225,14 @@ fn measure(node: &Node) -> Measured<'_> {
     }
 }
 
-fn inherit(parent: &Style, own: &Style) -> Style {
+fn frame_style(own: &Style) -> Style {
     Style {
-        variable: own.variable.clone().or_else(|| parent.variable.clone()),
-        fg: own.fg.or(parent.fg),
-        bg: own.bg.or(parent.bg),
-        bold: own.bold.or(parent.bold),
-    }
-}
-
-fn frame_style(own: &Style, effective: &Style) -> Style {
-    Style {
-        variable: Some(own.variable.clone().unwrap_or_else(|| CHROME.to_owned())),
-        fg: own.fg,
-        bg: effective.bg,
-        bold: own.bold,
+        variable: Some(
+            own.variable
+                .clone()
+                .unwrap_or_else(|| Variable::Chrome.name().to_owned()),
+        ),
+        ..own.clone()
     }
 }
 
@@ -285,20 +276,18 @@ fn border(rect: Rect, x: u32, y: u32) -> Option<&'static str> {
     }
 }
 
-struct Painter {
+struct Painter<'a> {
+    theme: &'a Theme,
     columns: u32,
     cells: Vec<Cell>,
     images: Vec<Placement>,
 }
 
-impl Painter {
-    fn put(&mut self, x: u32, y: u32, glyph: Glyph, style: &Style) {
+impl Painter<'_> {
+    fn put(&mut self, x: u32, y: u32, glyph: Glyph, ink: Ink) {
         let index = usize::try_from(u64::from(y) * u64::from(self.columns) + u64::from(x))
             .unwrap_or(usize::MAX);
-        let replacement = Cell {
-            glyph,
-            style: style.clone(),
-        };
+        let replacement = Cell { glyph, ink };
         drop(
             self.cells
                 .get_mut(index)
@@ -306,15 +295,15 @@ impl Painter {
         );
     }
 
-    fn fill(&mut self, visible: Rect, style: &Style) {
+    fn fill(&mut self, visible: Rect, ink: Ink) {
         for y in visible.y..visible.bottom() {
             for x in visible.x..visible.right() {
-                self.put(x, y, Glyph::Blank, style);
+                self.put(x, y, Glyph::Blank, ink);
             }
         }
     }
 
-    fn line(&mut self, line: &str, x: u32, y: u32, right: u32, style: &Style) {
+    fn line(&mut self, line: &str, x: u32, y: u32, right: u32, ink: Ink) {
         let mut x = x;
         for (cluster, cells) in clusters(line) {
             if cells == 0 {
@@ -324,26 +313,26 @@ impl Painter {
                 break;
             }
             if cells == 1 {
-                self.put(x, y, Glyph::Narrow(cluster.to_owned()), style);
+                self.put(x, y, Glyph::Narrow(cluster.to_owned()), ink);
             } else {
-                self.put(x, y, Glyph::Wide(cluster.to_owned()), style);
-                self.put(x + 1, y, Glyph::Covered, style);
+                self.put(x, y, Glyph::Wide(cluster.to_owned()), ink);
+                self.put(x + 1, y, Glyph::Covered, ink);
             }
             x += cells;
         }
     }
 
-    fn frame(&mut self, rect: Rect, visible: Rect, title: Option<&str>, style: &Style) {
+    fn frame(&mut self, rect: Rect, visible: Rect, title: Option<&str>, ink: Ink) {
         for y in visible.y..visible.bottom() {
             for x in visible.x..visible.right() {
                 if let Some(glyph) = border(rect, x, y) {
-                    self.put(x, y, Glyph::Narrow(glyph.to_owned()), style);
+                    self.put(x, y, Glyph::Narrow(glyph.to_owned()), ink);
                 }
             }
         }
         if let Some(title) = title.filter(|_| visible.height > 0) {
             let right = visible.right().min(rect.right().saturating_sub(2));
-            self.line(title, rect.x.saturating_add(2), rect.y, right, style);
+            self.line(title, rect.x.saturating_add(2), rect.y, right, ink);
         }
     }
 
@@ -353,7 +342,7 @@ impl Painter {
         gap: u32,
         rect: Rect,
         clip: Clip,
-        style: &Style,
+        ink: Ink,
         axis: Axis,
     ) {
         let growing = count(children.iter().filter(|child| child.grows(axis)).count());
@@ -377,41 +366,34 @@ impl Painter {
             };
             let cross = axis.cross(child.width, child.height);
             let placed = axis.rect(cursor, axis.cross(rect.x, rect.y), main, cross);
-            self.place(child, placed, clip, style);
+            self.place(child, placed, clip, ink);
             cursor = cursor.saturating_add(main).saturating_add(gap);
         }
     }
 
-    fn place(&mut self, measured: &Measured<'_>, rect: Rect, clip: Clip, inherited: &Style) {
+    fn place(&mut self, measured: &Measured<'_>, rect: Rect, clip: Clip, inherited: Ink) {
         let node = measured.node;
-        let style = inherit(inherited, &node.style);
+        let ink = self.theme.resolve(inherited, &node.style);
         let clip = clip.within(rect);
         let visible = clip.visible(rect);
-        if node.style.bg.is_some() {
-            self.fill(visible, &style);
+        if node.style.bg.is_some() || ink.bg != inherited.bg {
+            self.fill(visible, ink);
         }
         match &node.content {
             Content::Text(text) => {
                 for (y, line) in (rect.y..clip.bottom).zip(text.split('\n')) {
-                    self.line(line, rect.x, y, clip.right, &style);
+                    self.line(line, rect.x, y, clip.right, ink);
                 }
             }
             Content::Row { gap, .. } => {
-                self.stack(
-                    &measured.children,
-                    *gap,
-                    rect,
-                    clip,
-                    &style,
-                    Axis::Horizontal,
-                );
+                self.stack(&measured.children, *gap, rect, clip, ink, Axis::Horizontal);
             }
             Content::Col { gap, .. } => {
-                self.stack(&measured.children, *gap, rect, clip, &style, Axis::Vertical);
+                self.stack(&measured.children, *gap, rect, clip, ink, Axis::Vertical);
             }
             Content::Box { title, .. } => {
-                let edge = frame_style(&node.style, &style);
-                self.frame(rect, visible, title.as_deref(), &edge);
+                let edge = self.theme.resolve(inherited, &frame_style(&node.style));
+                self.frame(rect, visible, title.as_deref(), edge);
                 let inner = Rect {
                     x: rect.x.saturating_add(1),
                     y: rect.y.saturating_add(1),
@@ -419,7 +401,7 @@ impl Painter {
                     height: rect.height.saturating_sub(2),
                 };
                 let clip = clip.within(inner);
-                self.stack(&measured.children, 0, inner, clip, &style, Axis::Vertical);
+                self.stack(&measured.children, 0, inner, clip, ink, Axis::Vertical);
             }
             Content::Image(source) => {
                 if visible.width > 0 && visible.height > 0 {
@@ -436,12 +418,18 @@ impl Painter {
 }
 
 #[must_use]
-pub fn layout(node: &Node, size: Size) -> Frame {
+pub fn layout(node: &Node, size: Size, theme: &Theme) -> Frame {
     let columns = u32::from(size.columns);
     let rows = u32::from(size.rows);
+    let canvas = theme.canvas();
+    let blank = Cell {
+        glyph: Glyph::Blank,
+        ink: canvas,
+    };
     let mut painter = Painter {
+        theme,
         columns,
-        cells: vec![Cell::default(); usize::from(size.columns) * usize::from(size.rows)],
+        cells: vec![blank; usize::from(size.columns) * usize::from(size.rows)],
         images: Vec::new(),
     };
     let measured = measure(node);
@@ -455,7 +443,7 @@ pub fn layout(node: &Node, size: Size) -> Frame {
         right: columns,
         bottom: rows,
     };
-    painter.place(&measured, rect, clip, &Style::default());
+    painter.place(&measured, rect, clip, canvas);
     Frame {
         size,
         cells: painter.cells,

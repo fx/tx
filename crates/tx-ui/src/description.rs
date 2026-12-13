@@ -13,6 +13,16 @@ pub struct Color {
 
 impl Color {
     #[must_use]
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
+    #[must_use]
+    pub const fn grey(level: u8) -> Self {
+        Self::new(level, level, level)
+    }
+
+    #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#')?;
         if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
