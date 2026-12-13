@@ -494,13 +494,18 @@ fn settlement(completion: Completion) -> Result<JsValue, Failure> {
 }
 
 impl WebIsolate {
-    async fn receive(&mut self, deadline: f64) -> Answer {
+    async fn receive(&mut self, deadline: Option<f64>) -> Answer {
         let Ok(window) = window() else {
             return Answer::Failed(Script::crashed("the page has no window"));
         };
-        let remaining = (deadline - js_sys::Date::now()).max(0.0);
-        let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
-        let (promise, handle) = sleep(&window, milliseconds);
+        let (promise, handle) = deadline.map_or_else(
+            || (Promise::new(&mut |_, _| {}), None),
+            |deadline| {
+                let remaining = (deadline - js_sys::Date::now()).max(0.0);
+                let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
+                sleep(&window, milliseconds)
+            },
+        );
         let mut timer = pin!(JsFuture::from(promise));
         let mailbox = &self.mailbox;
         let outcome = poll_fn(|context| {
@@ -536,7 +541,7 @@ impl WebIsolate {
             .map_err(|error| Script::crashed(&described(&error)))?;
         let deadline = self.deadline();
         loop {
-            match self.receive(deadline).await {
+            match self.receive(Some(deadline)).await {
                 Answer::Asked(asked) => self.page.handle(asked),
                 Answer::Failed(failure) => return Err(failure),
                 answer => return Ok(answer),
@@ -611,9 +616,14 @@ impl Engine for Web {
         )
         .await?;
         let mut isolate = spawn(script, self.limits, page)?;
+        match isolate.receive(None).await {
+            Answer::Ready => {}
+            Answer::Failed(failure) => return Err(failure),
+            _ => return Err(misunderstood()),
+        }
         let mut deadline = isolate.deadline();
         loop {
-            match isolate.receive(deadline).await {
+            match isolate.receive(Some(deadline)).await {
                 Answer::Asked(asked) => isolate.page.handle(asked),
                 Answer::Loading => {
                     let completion = isolate.page.next().await;

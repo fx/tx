@@ -287,6 +287,7 @@ export function boot(units: readonly Unit[], settings: string): void {
     emit: discard,
   });
   host = installed;
+  channel.send("ready", "true");
   try {
     state.evaluation = watch(runner.load(configuration.entry));
   } catch (error) {

@@ -23,6 +23,7 @@ use tx_plugin::{Change, Entry, Name, Shelf, stored};
 const VERSION: &str = "3.0.0-test";
 const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
 const MISSING: &str = "no such file in the deployment (HTTP 404)";
+const READY: &str = r#"{"ready":true}"#;
 const HARNESS: &str = r#"(() => {
   const queue = [];
   const apply = Reflect.apply;
@@ -213,8 +214,12 @@ impl Page {
         )));
         let sent: Rc<RefCell<Vec<String>>> = Rc::default();
         let outbox = Rc::clone(&sent);
+        let armed = Rc::clone(&deadline);
         let harness = context.with(|ctx| {
             let outgoing = Function::new(ctx.clone(), move |text: String| {
+                if text == READY {
+                    armed.set(Some(Instant::now() + limits.time));
+                }
                 outbox.borrow_mut().push(text);
             })
             .expect("a send function");
@@ -243,12 +248,13 @@ impl Page {
             context,
             _runtime: runtime,
         };
-        let mut answer = page.exchange(|ctx, script, _| {
+        let mut answer = page.exchange(None, |ctx, script, _| {
             let mut options = EvalOptions::default();
             options.strict = false;
             options.filename = Some(SOURCE.to_owned());
             let _: rquickjs::Result<()> = ctx.eval_with_options(script.text(), options);
         });
+        let ready = page.sent.borrow().first().map(String::as_str) == Some(READY);
         while answer == Answer::Loading {
             let asked = page.asked.remove(0);
             let completion = page.respond(asked);
@@ -256,6 +262,7 @@ impl Page {
         }
         match answer {
             Answer::Started(offered) => {
+                assert!(ready, "the worker reports ready before anything else");
                 page.offered = offered;
                 Ok(page)
             }
@@ -264,10 +271,14 @@ impl Page {
         }
     }
 
-    fn exchange(&mut self, send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>)) -> Answer {
+    fn exchange(
+        &mut self,
+        bound: Option<Duration>,
+        send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>),
+    ) -> Answer {
         self.sent.borrow_mut().clear();
         self.expired.set(false);
-        self.deadline.set(Some(Instant::now() + self.limits.time));
+        self.deadline.set(bound.map(|bound| Instant::now() + bound));
         let script = &self.script;
         let harness = &self.harness;
         let rejections = &self.rejections;
@@ -304,6 +315,7 @@ impl Page {
         for answer in answers {
             match answer {
                 Answer::Asked(asked) => self.asked.push(asked),
+                Answer::Ready if bound.is_none() => {}
                 other => panic!("the worker answered {other:?} before it finished"),
             }
         }
@@ -354,7 +366,7 @@ impl Page {
 
     fn settlement(&mut self, completion: Completion) -> Answer {
         let (settle, bytes) = Script::settlement(completion);
-        self.exchange(|ctx, _, harness| {
+        self.exchange(Some(self.limits.time), |ctx, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let message = Object::new(ctx.clone()).expect("a message");
             message
@@ -411,7 +423,7 @@ impl Page {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }
-        let answer = self.exchange(|_, _, harness| {
+        let answer = self.exchange(Some(self.limits.time), |_, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let _: rquickjs::Result<()> = deliver.call((request,));
         });
@@ -1307,6 +1319,26 @@ fn a_run_past_the_time_bound_is_stopped_as_on_the_desktop() {
 }
 
 #[test]
+fn the_time_a_worker_takes_to_start_is_not_charged_to_the_time_bound() {
+    let limits = Limits {
+        time: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let setup = "const Pair = globalThis.MessageChannel; globalThis.MessageChannel = class { constructor() { const end = Date.now() + 200; while (Date.now() < end) {} return new Pair(); } };";
+    let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
+    let mut page = Page::boot(script, limits, setup).expect("the plugin starts");
+    assert_eq!(
+        page.call(Offer::Command, "", &[]),
+        Ok(Reply::Value(json!(1)))
+    );
+    let script = prepared(&[("index.ts", "for (;;) {}\n")]);
+    let failure = Page::boot(script, limits, setup)
+        .err()
+        .map(|failure| failure.cause);
+    assert_eq!(failure, Some(Cause::Time));
+}
+
+#[test]
 fn the_worker_leaves_the_plugin_only_the_language() {
     let (_, replies) = parity(
         &[(
@@ -1921,6 +1953,7 @@ fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
         r#"{"request":"no"}"#,
         r#"{"settled":false}"#,
         r#"{"loading":false}"#,
+        r#"{"ready":false}"#,
     ] {
         assert_eq!(
             script.answer(message, SOURCE),
@@ -1951,6 +1984,7 @@ fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
         script.answer(r#"{"loading":true}"#, SOURCE),
         Answer::Loading
     );
+    assert_eq!(script.answer(r#"{"ready":true}"#, SOURCE), Answer::Ready);
 }
 
 const AWAITED: &str = r#"

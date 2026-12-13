@@ -51,6 +51,7 @@ pub struct Asked {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
+    Ready,
     Started(Offered),
     Reply(Reply),
     Asked(Asked),
@@ -446,6 +447,7 @@ impl Script {
             "waiting" => (payload == Value::Bool(true)).then_some(Answer::Reply(Reply::Waiting)),
             "settled" => (payload == Value::Bool(true)).then_some(Answer::Settled),
             "loading" => (payload == Value::Bool(true)).then_some(Answer::Loading),
+            "ready" => (payload == Value::Bool(true)).then_some(Answer::Ready),
             "request" => asked(&payload).map(Answer::Asked),
             "failure" => self.failure(&payload, source).map(Answer::Failed),
             _ => None,
