@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 15] = [
+pub const SCENARIOS: [(&str, Scenario); 16] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -33,6 +33,10 @@ pub const SCENARIOS: [(&str, Scenario); 15] = [
     (
         "a promise-form dialog takes keys, settles after its flash and refuses a second",
         dialogs,
+    ),
+    (
+        "a grid node draws its table and printing from a screen is refused",
+        grid,
     ),
     ("each reserved key reaches the application", reserved),
     ("F8 reloads the edited plugin", reload),
@@ -462,6 +466,46 @@ fn dialogs(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(vec![
         format!("answered: {answered}"),
         format!("second dialog: {refused}"),
+    ])
+}
+
+const GRID_TABLE: [&str; 8] = [
+    "host       state     load   region",
+    "alpha      up         0.42  eu-west",
+    "beta       down          —  eu-west",
+    "gamma      up         1.07  us-east",
+    "delta      draining  12.50  ap-south",
+    "漢字-edge  up         0.03  ap-east",
+    "",
+    "5 hosts, 1 down",
+];
+
+const UNPRINTABLE: &str = "tx.grid.print is refused: a screen shows a grid as a grid node";
+
+fn grid(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    page.click()?;
+    for _ in 0..2 {
+        page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    }
+    page.shows("a table of hosts")?;
+    chosen(&mut page, 0)?;
+    let table = page.shows("5 hosts, 1 down")?;
+    if table.text.get(..GRID_TABLE.len()) != Some(&GRID_TABLE.map(String::from)[..]) {
+        return Err(format!(
+            "the table differs from the desktop's\n{}",
+            table.text.join("\n")
+        ));
+    }
+    page.key(&named("Escape", "Escape", 27, "escape").down)?;
+    page.shows("print from the screen")?;
+    chosen(&mut page, 5)?;
+    page.shows(UNPRINTABLE)?;
+    page.close()?;
+    Ok(vec![
+        format!("{} table lines as on the desktop", GRID_TABLE.len()),
+        format!("print refused: {UNPRINTABLE}"),
     ])
 }
 
