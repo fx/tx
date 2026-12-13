@@ -6,6 +6,7 @@ source = [
   "plugins/api/*.ts",
   "plugins/api/fixture/*.ts",
   "plugins/demo/*.ts",
+  "site/*.css",
   "web/*.css",
   "web/*.js",
 ]
@@ -38,6 +39,7 @@ configuration = [
   "plugins/demo/.tx/config.json",
   "plugins/demo/tsconfig.json",
   "release-please-config.json",
+  "site/CNAME",
   "web/size.json",
   "web/tsconfig.json",
 ]
@@ -50,5 +52,6 @@ asset = [
   "assets/fonts/*/*.ttf",
   "assets/fonts/*/LICENSE",
   "plugins/demo/assets/*.png",
+  "site/favicon.svg",
 ]
 

@@ -7,6 +7,7 @@ name: Pages
       - main
     paths:
       - site/**
+      - crates/tx-site/**
       - .github/workflows/pages.yml
 
 permissions:
@@ -23,32 +24,27 @@ jobs:
     runs-on: self-hosted
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # The site is built by the tx-site crate, so only the Rust toolchain is needed.
+      - uses: jdx/mise-action@v5
         with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - name: Install
-        working-directory: site
+          version: 2026.8.11
+          install: true
+          install_args: rust
+          cache: true
         env:
-          # site/.npmrc reads this to authenticate against GitHub Packages,
-          # which requires a token even for public packages.
-          GITHUB_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-        run: bun install --frozen-lockfile --ignore-scripts
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
       - name: Build
-        working-directory: site
-        run: bun run build
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+        run: mise run site:build
       # No configure-pages step: it exists to hand a base path to a static site
-      # generator, and nothing here consumes its outputs. Vite builds against
-      # the site root because Pages serves this from a custom domain. Keeping it
-      # would mean granting the build job pages: write for a no-op.
+      # generator, and nothing here consumes its outputs. The site links its
+      # files relatively, so it works from the custom domain's root.
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site/dist
+          path: target/site
 
   deploy:
     name: Deploy

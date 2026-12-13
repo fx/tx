@@ -136,3 +136,7 @@ run = [
 [tasks."release:sums"]
 description = "Write target/dist/SHA256SUMS over both executables and the web bundle"
 run = "cargo run --quiet --locked --package tx-release -- sums target/dist"
+
+[tasks."site:build"]
+description = "Build the project description site from site/ into target/site"
+run = "cargo run --quiet --locked --package tx-site -- site target/site"
