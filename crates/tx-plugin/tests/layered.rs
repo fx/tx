@@ -1,10 +1,21 @@
-use std::{cell::RefCell, fs, future, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    fs, future,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Desktop, DesktopIsolate, Engine, Failure, Grant, Handle, Identity, Isolate, Limits, Offer,
-    Plugin, Reply, Routed, block_on,
+    Desktop, DesktopIsolate, Ending, Engine, Failure, Grant, Handle, Identity, Invocation, Isolate,
+    Limits, Offer, Plugin, Reply, Routed, Signal, Streams, block_on,
 };
 
 const SIZE: &str = r#"{ "columns": 80, "rows": 24 }"#;
@@ -22,6 +33,13 @@ tx.provide({
 const MIDDLE: &str = r#"const lowest = tx.use<{ get: () => Promise<string> }>("c");
 tx.provide({
   relay: async (call: Call) => `b for ${call.caller.plugin} after ${await lowest.get()}`,
+  repeat: async (_call: Call, times: number) => {
+    let last = "";
+    for (let index = 0; index < times; index += 1) {
+      last = await lowest.get();
+    }
+    return last;
+  },
 });
 "#;
 
@@ -43,6 +61,10 @@ tx.mount({
       void tx.use<Remote>("c").get();
     }
   },
+});
+tx.command(async (invocation: Invocation) => {
+  invocation.out(String(await tx.use<Remote>("b").repeat(Number(invocation.args[0]))));
+  return 0;
 });
 "#;
 
@@ -229,4 +251,80 @@ fn an_entry_module_that_awaits_a_provider_uncaught_fails_with_the_refusal() {
         .expect("the refusal is uncaught");
     assert!(failure.message.contains(REFUSED), "{failure:?}");
     assert_eq!(layers.started(), ["uncaught"]);
+}
+
+struct Out(Arc<std::sync::Mutex<String>>);
+
+impl Streams for Out {
+    fn out(&mut self, text: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_str(text);
+    }
+
+    fn err(&mut self, _: &str) {}
+
+    fn print(&mut self, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn read(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+#[test]
+fn a_headless_command_whose_call_chain_outlasts_one_pump_keeps_pumping_and_finishes() {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let layers = Layers::new();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&wakes);
+        let routed = layers.routed.clone().notifying(
+            Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+            Arc::new(Signal::default()),
+        );
+        let mut top = block_on(routed.start(&layers.top())).expect("the top layer starts");
+        let printed = Arc::new(std::sync::Mutex::new(String::new()));
+        let invocation = Invocation {
+            args: vec![String::from("3000")],
+            ..Invocation::default()
+        };
+        let ended = top.command(&invocation, Box::new(Out(Arc::clone(&printed))));
+        let printed = printed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        drop(sender.send((ended, printed, wakes.load(Ordering::SeqCst))));
+    });
+    let (ended, printed, wakes) = receiver
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the command finishes instead of waiting for a wake no one sends");
+    assert_eq!(ended, Ok(Ending::Status(0)));
+    assert_eq!(printed, "c for b");
+    assert!(wakes >= 1, "the chain outlasted one pump {wakes} times");
+}
+
+#[test]
+fn a_provider_reloaded_on_its_own_answers_its_running_users_as_the_new_instance() {
+    let layers = Layers::new();
+    let mut top = block_on(layers.routed.start(&layers.top())).expect("the top layer starts");
+    assert_eq!(press(&mut top, "r"), Ok(()));
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("1")));
+    let reloaded = block_on(layers.routed.reload(&layers.lowest())).expect("the provider reloads");
+    assert!(!reloaded.offered().screen);
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("0")));
+    assert_eq!(press(&mut top, "r"), Ok(()));
+    assert_eq!(
+        shown(&mut top),
+        Ok(String::from("\"b for a after c for b\""))
+    );
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("1")));
+    assert_eq!(layers.started(), ["a", "b", "c", "c"]);
 }
