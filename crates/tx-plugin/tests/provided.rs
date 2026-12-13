@@ -656,3 +656,39 @@ fn the_engine_behind_the_router_is_reachable() {
     let _ = start(&cloned, &fixture.market.provider());
     assert_eq!(fixture.engine.started(), ["provider"]);
 }
+
+fn screen(handle: &mut Handle<Counted>) -> String {
+    let size: Value = serde_json::from_str(SIZE).expect("a size");
+    match block_on(handle.call(Offer::Screen, "view", &[size])) {
+        Ok(Reply::Value(value)) => value.to_string(),
+        other => panic!("the view must return a description, not {other:?}"),
+    }
+}
+
+#[test]
+fn the_demonstration_wordcount_counts_through_words_and_is_greeted_by_name() {
+    let fixture = fixture();
+    fixture
+        .market
+        .write("words.ts", include_str!("../../../plugins/demo/words.ts"));
+    fixture.market.write(
+        "wordcount.ts",
+        include_str!("../../../plugins/demo/wordcount.ts"),
+    );
+    let words = Plugin {
+        provides: true,
+        ..fixture.market.plugin("demo", "words", "words.ts")
+    };
+    let mut wordcount = fixture.market.plugin("demo", "wordcount", "wordcount.ts");
+    wordcount.grant.uses = vec![String::from("words")];
+    wordcount.uses.insert(String::from("words"), words);
+    let mut handle = start(&fixture.routed, &wordcount);
+    assert_eq!(block_on(handle.requests()), Ok(Vec::new()));
+    assert!(screen(&mut handle).contains("words answers wordcount of marketplace demo"));
+    for typed in ["a", " ", "b"] {
+        let key = json!({ "key": typed, "char": typed, "ctrl": false, "alt": false, "shift": false, "meta": false });
+        block_on(handle.call(Offer::Screen, "key", &[key])).expect("the key is handled");
+        assert_eq!(block_on(handle.requests()), Ok(Vec::new()));
+    }
+    assert!(screen(&mut handle).contains("2 words"));
+}

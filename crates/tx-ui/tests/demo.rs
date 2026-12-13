@@ -404,7 +404,15 @@ fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
             )
         })
         .collect();
-    assert_eq!(claims, [("launcher", true, true), ("demo", false, false)]);
+    assert_eq!(
+        claims,
+        [
+            ("launcher", true, true),
+            ("demo", false, false),
+            ("words", false, false),
+            ("wordcount", false, false)
+        ]
+    );
 }
 
 #[test]
