@@ -18,11 +18,23 @@ name: Release build
   workflow_dispatch:
   pull_request:
     paths:
+      - .cargo/**
       - .github/workflows/release.yml
       - .github/workflows/release-build.yml
-      - crates/tx-release/**
+      - .release-please-manifest.json
+      - Cargo.lock
+      - Cargo.toml
+      - LICENSE
+      - README.md
+      - assets/**
+      - crates/**
+      - mise.lock
+      - mise.toml
       - package.json
+      - plugins/api/**
+      - plugins/demo/**
       - release-please-config.json
+      - web/**
 
 permissions: {}
 
