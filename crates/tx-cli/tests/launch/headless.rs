@@ -155,7 +155,9 @@ fn standard_input_is_read_as_it_arrives_and_output_is_not_held() {
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
     let mut line = String::new();
     for piece in ["one", "two"] {
-        writeln!(stdin, "{piece}").expect("input is written");
+        stdin
+            .write_all(format!("{piece}\n").as_bytes())
+            .expect("input is written");
         stdin.flush().expect("input is flushed");
         line.clear();
         stdout.read_line(&mut line).expect("a line arrives");
