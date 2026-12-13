@@ -447,6 +447,18 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_cell_list_beside_a_label_declares_only_the_label() {
+        let (request, _) = select(&json!({
+            "message": "m",
+            "options": [{ "label": "a", "cells": [] }, plain("b")],
+        }))
+        .expect("an empty cell list is not a list of cells");
+        assert_eq!(request.cells, None);
+        assert_eq!(request.options[0].runs(), [String::from("a")]);
+        assert_eq!(request.options[1].runs(), [String::from("b")]);
+    }
+
+    #[test]
     fn an_input_request_is_read() {
         assert_eq!(
             input(&json!({ "message": "Name", "initialValue": "main" })),
