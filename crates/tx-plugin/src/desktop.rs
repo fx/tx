@@ -667,11 +667,12 @@ impl DesktopIsolate {
             let _armed = sandbox.arm();
             let host = sandbox.run(&ctx, || self.host.clone().restore(&ctx))?;
             offered_by(sandbox, &ctx, &host)?;
-            let (opened, reading): (Option<Vec<String>>, bool) = sandbox.run(&ctx, || {
+            let asked = sandbox.run(&ctx, || {
                 let opened = host.get::<_, Function>("opened")?.call(())?;
                 let reading = host.get::<_, Function>("reading")?.call(())?;
                 Ok((opened, reading))
-            })?;
+            });
+            let (opened, reading): (Option<Vec<String>>, bool) = asked?;
             if let Some(args) = opened {
                 return Ok(Step::Ended(Ending::Open(args)));
             }
@@ -683,10 +684,11 @@ impl DesktopIsolate {
             let Some(value) = settled else {
                 return Ok(if reading { Step::Reading } else { Step::Stuck });
             };
-            let (status, problem): (u8, Option<String>) = sandbox.run(&ctx, || {
+            let judged = sandbox.run(&ctx, || {
                 let verdict: Object = host.get::<_, Function>("verdict")?.call((value,))?;
                 Ok((verdict.get("status")?, verdict.get("problem")?))
-            })?;
+            });
+            let (status, problem): (u8, Option<String>) = judged?;
             problem.map_or(Ok(Step::Ended(Ending::Status(status))), |problem| {
                 Err(Failure::new(Cause::Exception, problem))
             })
