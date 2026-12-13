@@ -301,7 +301,7 @@ fn a_clean_source_has_no_suppressions() {
     let repository = Repository::with_rules()
         .write(
             "lint/suppressions.toml",
-            "[[directive]]\ntool = \"example\"\ntoken = \"example-ignore\"\n",
+            "[[directive]]\ntool = \"example\"\ntoken = \"example-ignore\"\nfixture = \"example.rs\"\n",
         )
         .write("old/legacy.rs", "")
         .write("src/lib.rs", "pub fn f() {}\n");

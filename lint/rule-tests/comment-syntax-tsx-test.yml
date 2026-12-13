@@ -1,0 +1,17 @@
+id: comment-syntax-tsx
+valid:
+  - |
+    const element = <text value="// not a comment" />;
+  - |
+    const markers: string = "// /* */ /** */";
+invalid:
+  - |
+    const element = <row>{/* inside markup */}</row>;
+  - |
+    const line = 1; // line
+  - |
+    /** documentation */
+    function documented(): void {}
+  - |
+    #!/usr/bin/env node
+    const shebang = 1;

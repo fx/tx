@@ -21,8 +21,8 @@ fn every_suppression_directive_is_rejected_in_its_fixture() {
     let directives = directives(&repository()).expect("the suppression directives");
     assert!(!directives.is_empty());
     for directive in &directives {
-        let name = format!("fixtures/suppressions/{}.rs", directive.tool);
-        let fixture = fs::read_to_string(lint().join(&name)).expect("a fixture for each tool");
+        let name = format!("fixtures/suppressions/{}", directive.fixture);
+        let fixture = fs::read_to_string(lint().join(&name)).expect("a fixture for each directive");
         let findings = find(&name, &fixture, &directives);
         assert_eq!(findings.len(), 1, "{name}");
         assert!(findings[0].contains(&format!("`{}`", directive.token)));

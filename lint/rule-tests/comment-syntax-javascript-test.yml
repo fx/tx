@@ -1,0 +1,28 @@
+id: comment-syntax-javascript
+valid:
+  - |
+    const address = "https://example.com/path";
+  - |
+    const markers = '// /* */ /** */ #!';
+  - |
+    const template = `/* not a comment */ ${markers} // nor this`;
+  - |
+    const pattern = /\/\*/u;
+  - |
+    const ratio = width / height / depth;
+invalid:
+  - |
+    const line = 1; // line
+  - |
+    const block = 1; /* block */
+  - |
+    /** documentation */
+    function documented() {}
+  - |
+    /**
+     * @param {string} value
+     */
+    function typed(value) {}
+  - |
+    #!/usr/bin/env node
+    const shebang = 1;

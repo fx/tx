@@ -1,0 +1,34 @@
+id: comment-syntax-typescript
+valid:
+  - |
+    const address: string = "https://example.com/path";
+  - |
+    const markers = "// /* */ /** */ #!";
+  - |
+    const template = `/* not a comment */ ${markers} // nor this`;
+  - |
+    const pattern: RegExp = /\/\*/u;
+  - |
+    const ratio = width / height / depth;
+  - |
+    type Pair = { readonly first: string; readonly second: string };
+invalid:
+  - |
+    const line = 1; // line
+  - |
+    const block = 1; /* block */
+  - |
+    /** documentation */
+    function documented(): void {}
+  - |
+    type Inline = /* inside a type */ string;
+  - |
+    interface Shape {
+      // member
+      readonly area: number;
+    }
+  - |
+    /// <reference types="node" />
+  - |
+    #!/usr/bin/env node
+    const shebang = 1;
