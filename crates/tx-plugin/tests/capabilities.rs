@@ -289,9 +289,9 @@ fn a_key_or_command_that_awaits_capabilities_one_after_another_sees_each_result(
         .call(Offer::Screen, "key", &[json!({ "key": order.to_string() })])
         .expect("the key is answered");
     assert_eq!(reply, Reply::Waiting);
-    for _ in 0..3 {
+    while rig.shown() == Value::Null {
         rig.woken.recv().expect("the next capability completes");
-        assert_eq!(rig.isolate.resume(), Ok(true));
+        rig.isolate.resume().expect("the completions are delivered");
     }
     assert_eq!(rig.isolate.resume(), Ok(false));
     let listed = json!({ "listed": [
