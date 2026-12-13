@@ -27,8 +27,22 @@ type Resolution = Found | Refusal;
 interface Loaded {
   readonly exports: object;
   evaluating: boolean;
-  done: Promise<object>;
+  readonly done: Promise<object>;
 }
+
+interface Chain {
+  readonly name: string;
+  readonly parent: Chain | undefined;
+}
+
+const within = (chain: Chain | undefined, name: string): boolean => {
+  for (let link = chain; link !== undefined; link = link.parent) {
+    if (link.name === name) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const exporter =
   (exports: object) =>
@@ -74,9 +88,13 @@ export class Runner {
   }
 
   load(name: string): Promise<object> {
+    return this.#load(name, undefined);
+  }
+
+  #load(name: string, chain: Chain | undefined): Promise<object> {
     const known = this.#records.get(name);
     if (known !== undefined) {
-      if (known.evaluating) {
+      if (known.evaluating && within(chain, name)) {
         return intrinsic.resolve(known.exports);
       }
       return known.done;
@@ -87,25 +105,37 @@ export class Runner {
     }
     const exports: object = intrinsic.create(null);
     intrinsic.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-    const record: Loaded = { exports, evaluating: true, done: intrinsic.resolve(exports) };
+    let settle: (value: object) => void = () => undefined;
+    let fail: (reason: unknown) => void = () => undefined;
+    const done = new intrinsic.promise<object>((resolve, reject) => {
+      settle = resolve;
+      fail = reject;
+    });
+    const record: Loaded = { exports, evaluating: true, done };
     this.#records.set(name, record);
-    const importer = (specifier: string): Promise<object> => this.#import(name, specifier);
+    const ancestry: Chain = intrinsic.freeze({ name, parent: chain });
+    const importer = (specifier: string): Promise<object> =>
+      this.#import(name, specifier, ancestry);
     const later = (specifier: unknown): Promise<object> => {
       if (typeof specifier === "string") {
-        return this.#import(name, specifier);
+        return this.#import(name, specifier, undefined);
       }
       return intrinsic.reject(computed(specifier));
     };
-    record.done = body(importer, later, exports, exporter(exports), intrinsic.freeze({})).then(
+    body(importer, later, exports, exporter(exports), intrinsic.freeze({})).then(
       () => {
         record.evaluating = false;
-        return exports;
+        settle(exports);
+      },
+      (reason: unknown) => {
+        record.evaluating = false;
+        fail(reason);
       },
     );
     return record.done;
   }
 
-  #import(from: string, specifier: string): Promise<object> {
+  #import(from: string, specifier: string, chain: Chain | undefined): Promise<object> {
     const table = this.#configuration.resolutions;
     if (!intrinsic.hasOwn(table, from)) {
       return intrinsic.reject(missing(specifier));
@@ -119,7 +149,7 @@ export class Runner {
       return intrinsic.reject(missing(specifier));
     }
     if ("module" in resolution) {
-      return this.load(resolution.module);
+      return this.#load(resolution.module, chain);
     }
     const refusal = new intrinsic.error(resolution.message);
     this.#refusals.set(refusal, resolution.refused);

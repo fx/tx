@@ -467,6 +467,133 @@ fn modules_that_import_each_other_evaluate_once() {
 }
 
 #[test]
+fn a_module_imported_again_after_it_evaluated_is_the_same_module() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "import { count } from \"./counter.ts\";\nconst again = await import(\"./counter.ts\");\nconst third = await import(\"./counter.ts\");\ntx.command(() => [count, again.count, third.count, again === third, (globalThis as { runs?: number }).runs]);\n",
+        ),
+        (
+            "counter.ts",
+            "const scope = globalThis as { runs?: number };\nscope.runs = (scope.runs ?? 0) + 1;\nexport const count = scope.runs;\n",
+        ),
+    ]);
+    assert_eq!(reply, Ok(Reply::Value(json!([1, 1, 1, true, 1]))));
+}
+
+#[test]
+fn an_import_of_a_module_still_evaluating_waits_for_it_unless_it_closes_a_cycle() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "const [first, second] = await Promise.all([import(\"./slow.ts\"), import(\"./slow.ts\")]);\nconst pending = import(\"./later.ts\");\nconst other = await import(\"./other.ts\");\nconst late = await pending;\ntx.command(() => [first.ready, second.ready, first === second, other.seen, late.ready]);\n",
+        ),
+        (
+            "slow.ts",
+            "await Promise.resolve();\nawait Promise.resolve();\nexport const ready = \"ready\";\n",
+        ),
+        (
+            "later.ts",
+            "await Promise.resolve();\nawait Promise.resolve();\nexport const ready = \"later ready\";\n",
+        ),
+        (
+            "other.ts",
+            "import { ready } from \"./later.ts\";\nexport const seen = ready;\n",
+        ),
+    ]);
+    assert_eq!(
+        reply,
+        Ok(Reply::Value(json!([
+            "ready",
+            "ready",
+            true,
+            "later ready",
+            "later ready"
+        ])))
+    );
+}
+
+#[test]
+fn a_cycle_sees_the_partial_module_statically_and_the_finished_one_dynamically() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "import { value, read, later } from \"./a.ts\";\ntx.command(async () => [value, read(), await later]);\n",
+        ),
+        (
+            "a.ts",
+            "import { reader, eventually } from \"./b.ts\";\nexport const value = \"a\";\nexport const read = (): string => reader();\nexport const later = eventually;\n",
+        ),
+        (
+            "b.ts",
+            "import * as a from \"./a.ts\";\nexport const reader = (): string => `read ${a.value}`;\nexport const eventually = import(\"./a.ts\").then((finished) => `later ${finished.value}`);\n",
+        ),
+    ]);
+    assert_eq!(reply, Ok(Reply::Value(json!(["a", "read a", "later a"]))));
+    let (started, _) = parity(
+        &[
+            ("index.ts", "import \"./a.ts\";\ntx.command(() => 1);\n"),
+            ("a.ts", "import \"./b.ts\";\nexport const value = 1;\n"),
+            (
+                "b.ts",
+                "const a = await import(\"./a.ts\");\nexport const seen = a.value;\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(
+        started.err().map(|failure| failure.cause),
+        Some(Cause::Load)
+    );
+}
+
+#[test]
+fn every_import_of_a_module_that_failed_rejects_with_its_error() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "const errors: unknown[] = [];\nfor (const load of [() => import(\"./bad.ts\"), () => import(\"./bad.ts\"), () => import(\"./user.ts\")]) {\n  errors.push(await load().then(() => \"loaded\", (error: unknown) => error));\n}\ntx.command(() => [...errors.map((error) => (error as Error).message ?? error), errors[0] === errors[1], errors[1] === errors[2]]);\n",
+        ),
+        (
+            "bad.ts",
+            "export const before = 1;\nthrow new Error(\"bad\");\n",
+        ),
+        (
+            "user.ts",
+            "import { before } from \"./bad.ts\";\nexport const used = before;\n",
+        ),
+    ]);
+    assert_eq!(
+        reply,
+        Ok(Reply::Value(json!(["bad", "bad", "bad", true, true])))
+    );
+    let concurrent = command(&[
+        (
+            "index.ts",
+            "const outcomes = await Promise.allSettled([import(\"./bad.ts\"), import(\"./bad.ts\")]);\ntx.command(() => outcomes.map((outcome) => outcome.status === \"rejected\" ? (outcome.reason as Error).message : \"loaded\"));\n",
+        ),
+        (
+            "bad.ts",
+            "await Promise.resolve();\nthrow new Error(\"bad later\");\n",
+        ),
+    ]);
+    assert_eq!(
+        concurrent,
+        Ok(Reply::Value(json!(["bad later", "bad later"])))
+    );
+    let statically = start_failure(&[
+        (
+            "index.ts",
+            "await import(\"./bad.ts\").catch(() => undefined);\nawait import(\"./user.ts\");\n",
+        ),
+        ("bad.ts", "throw new Error(\"bad\");\n"),
+        ("user.ts", "import \"./bad.ts\";\n"),
+    ]);
+    assert_eq!(statically.cause, Cause::Exception);
+    assert_eq!(statically.message, "Error: bad");
+}
+
+#[test]
 fn load_failures_match_the_desktop() {
     let syntax = start_failure(&[("index.ts", "const answer = ;\n")]);
     assert_eq!(syntax.cause, Cause::Load);
