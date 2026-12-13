@@ -214,7 +214,15 @@ mod tests {
             refused(&directory.open("fetcher"))
                 .starts_with("cannot read the approvals of marketplace tools: ")
         );
-        assert!(directory.approve(&approval).is_err());
+        assert!(
+            directory
+                .approve(&approval)
+                .is_err_and(|message| message.contains("is not an approval record"))
+        );
+        assert_eq!(
+            fs::read_to_string(approvals.join("tools.json")).expect("the record"),
+            "{"
+        );
         fs::remove_dir_all(data.0.path().join("tx/marketplaces/tools")).expect("removed");
         assert_eq!(
             directory.approve(&approval),

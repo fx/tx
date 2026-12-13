@@ -548,6 +548,23 @@ fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
             },
         ]
     );
+    let kept = ledger
+        .0
+        .borrow_mut()
+        .insert(String::from("alpha"), String::from("{"))
+        .expect("the approval is kept");
+    let Opening::Refused { failure: shown, .. } = deployed.open("launcher") else {
+        panic!("a corrupt record refuses the plugin");
+    };
+    let unreadable = "cannot read the approvals of marketplace alpha: it is not valid JSON: ";
+    assert!(shown.message.starts_with(unreadable), "{shown:?}");
+    assert!(
+        deployed
+            .approve(&approval)
+            .is_err_and(|message| message.starts_with(unreadable))
+    );
+    assert_eq!(ledger.0.borrow()["alpha"], "{");
+    ledger.0.borrow_mut().insert(String::from("alpha"), kept);
     let mut broken = approval;
     broken.request = Value::Null;
     assert!(deployed.approve(&broken).is_err());

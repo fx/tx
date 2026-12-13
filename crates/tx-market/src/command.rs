@@ -55,6 +55,10 @@ struct Added {
     recorded: String,
 }
 
+fn unread(message: &str) -> String {
+    format!("{message}; nothing was approved, and the record was left as it is")
+}
+
 enum Approval {
     Nothing,
     Approved(Asking),
@@ -144,7 +148,7 @@ impl Context<'_> {
             }
         };
         published.map_err(String::from)?;
-        let approval = self.ask(store, &name, &manifest, consent);
+        let approval = self.ask(store, &name, &manifest, consent)?;
         self.say(&format!("Installed marketplace {name} from {recorded}."));
         self.report_approval(&name, &approval);
         self.report_added(store, &name, &manifest, cloned);
@@ -165,11 +169,11 @@ impl Context<'_> {
         name: &str,
         manifest: &Manifest,
         consent: Consent,
-    ) -> Approval {
-        let mut record = store.approved(name).unwrap_or_default();
+    ) -> Result<Approval, String> {
+        let mut record = store.approved(name).map_err(|message| unread(&message))?;
         let request = approval::request(name, &manifest.plugins, &record);
         if request.is_empty() {
-            return Approval::Nothing;
+            return Ok(Approval::Nothing);
         }
         for line in request.text() {
             self.say(&line);
@@ -179,14 +183,14 @@ impl Context<'_> {
             Consent::Ask => self.terminal && self.confirm(),
         };
         if !approved {
-            return Approval::Declined(request);
+            return Ok(Approval::Declined(request));
         }
         request.grant(&mut record);
         match store.approve(name, &record) {
-            Ok(()) => Approval::Approved(request),
+            Ok(()) => Ok(Approval::Approved(request)),
             Err(message) => {
                 self.warn(&message);
-                Approval::Declined(request)
+                Ok(Approval::Declined(request))
             }
         }
     }
@@ -319,7 +323,13 @@ impl Context<'_> {
                 Compatibility::Refused(diagnostic) => self.say(&format!("  refused: {diagnostic}")),
                 Compatibility::Overridden(warning) => self.say(&format!("  {warning}")),
             }
-            let record = store.approved(&marketplace.name).unwrap_or_default();
+            let record = match store.approved(&marketplace.name) {
+                Ok(record) => record,
+                Err(message) => {
+                    self.say(&format!("  approvals unreadable: {message}"));
+                    approval::Record::default()
+                }
+            };
             for plugin in &manifest.plugins {
                 let description = plugin
                     .description
@@ -435,11 +445,11 @@ impl Context<'_> {
             }
         };
         if consent == Consent::Ask && !self.terminal {
-            let request = approval::request(
-                name,
-                &manifest.plugins,
-                &store.approved(name).unwrap_or_default(),
-            );
+            let record = match store.approved(name) {
+                Ok(record) => record,
+                Err(message) => return self.fail(&unread(&message)),
+            };
+            let request = approval::request(name, &manifest.plugins, &record);
             if !request.is_empty() {
                 return self.fail(&format!(
                     "{} needs --approve when it is not run on a terminal",
@@ -447,7 +457,11 @@ impl Context<'_> {
                 ));
             }
         }
-        match self.ask(store, name, &manifest, consent) {
+        let approval = match self.ask(store, name, &manifest, consent) {
+            Ok(approval) => approval,
+            Err(message) => return self.fail(&message),
+        };
+        match approval {
             Approval::Nothing => {
                 self.say(&format!(
                     "Marketplace {name} declares nothing beyond what is approved."

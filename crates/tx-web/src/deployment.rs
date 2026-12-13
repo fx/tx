@@ -177,6 +177,14 @@ impl Deployed {
     }
 }
 
+impl Deployed {
+    fn recorded(&self, marketplace: &str) -> Result<Record, String> {
+        self.ledger.read(marketplace).map_err(|problem| {
+            format!("cannot read the approvals of marketplace {marketplace}: {problem}")
+        })
+    }
+}
+
 impl Directory for Deployed {
     fn open(&self, name: &str) -> Opening {
         let read = match &self.read {
@@ -184,7 +192,7 @@ impl Directory for Deployed {
             Err(failure) => return refusal(name, failure.message.clone()),
         };
         let offerings = Self::offerings(read);
-        let records = |marketplace: &str| self.ledger.read(marketplace);
+        let records = |marketplace: &str| self.recorded(marketplace);
         let marketplaces: Vec<_> = read
             .iter()
             .map(|offered| {
@@ -212,7 +220,7 @@ impl Directory for Deployed {
 
     fn approve(&self, approval: &Approval) -> Result<(), String> {
         let request = Request::from_value(&approval.request)?;
-        let mut record = self.ledger.read(&approval.marketplace)?;
+        let mut record = self.recorded(&approval.marketplace)?;
         request.grant(&mut record);
         self.ledger.write(&approval.marketplace, &record)
     }

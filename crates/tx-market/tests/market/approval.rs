@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 use serde_json::json;
 use tx_market::{
@@ -461,9 +461,11 @@ fn an_approval_that_cannot_be_recorded_leaves_the_plugin_withheld() {
     let sandbox = Sandbox::new();
     local(&sandbox, "tools", &tools());
     assert_eq!(sandbox.run(&["add", "tools"]).code, 0);
-    let blocked = sandbox.store().approvals().join("tools.json");
-    fs::create_dir_all(blocked.join("inside")).expect("a directory where the record belongs");
+    let locked = sandbox.store().approvals();
+    fs::create_dir_all(&locked).expect("the approvals directory");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("read-only");
     let approved = sandbox.run(&["approve", "--approve", "tools"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("writable");
     assert_eq!(approved.code, 1, "{approved:?}");
     assert!(
         approved
@@ -475,10 +477,43 @@ fn an_approval_that_cannot_be_recorded_leaves_the_plugin_withheld() {
         approved.err.ends_with("tx: nothing was approved\n"),
         "{approved:?}"
     );
-    fs::remove_dir_all(&blocked).expect("removed");
+    assert!(!locked.join("tools.json").exists());
     let unreadable = Sandbox::new();
     unreadable.write("data/tx/marketplaces", "a file");
     let refused = unreadable.run(&["approve", "tools"]);
     assert_eq!(refused.code, 1, "{refused:?}");
     assert!(refused.err.starts_with("tx: cannot read "), "{refused:?}");
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_reported_and_never_overwritten() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    assert_eq!(sandbox.run(&["add", "tools"]).code, 0);
+    let record = sandbox.store().approvals().join("tools.json");
+    fs::create_dir_all(sandbox.store().approvals()).expect("the approvals directory");
+    fs::write(&record, "{").expect("a broken record");
+    let unreadable = format!("tx: {} is not an approval record: ", record.display());
+    for arguments in [
+        vec!["approve", "--approve", "tools"],
+        vec!["approve", "tools"],
+    ] {
+        let refused = sandbox.answering("yes\n", &arguments);
+        assert_eq!(refused.code, 1, "{arguments:?} {refused:?}");
+        assert!(refused.err.starts_with(&unreadable), "{refused:?}");
+        assert!(!refused.out.contains("Approve?"), "{refused:?}");
+        assert_eq!(fs::read_to_string(&record).expect("the record"), "{");
+    }
+    let scripted = sandbox.run(&["approve", "tools"]);
+    assert_eq!(scripted.code, 1, "{scripted:?}");
+    assert!(scripted.err.starts_with(&unreadable), "{scripted:?}");
+    let listed = sandbox.run(&["list"]);
+    assert!(
+        listed.out.contains(&format!(
+            "  approvals unreadable: {} is not an approval record: ",
+            record.display()
+        )),
+        "{listed:?}"
+    );
+    assert_eq!(fs::read_to_string(&record).expect("the record"), "{");
 }
