@@ -52,6 +52,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Invoke the user's `git` rather than link a Git library.
   - **Why**: Credential helpers, SSH configuration and partial clone then behave exactly as the user's Git does.
   - **Alternatives considered**: A linked Git library, which re-implements credential and SSH handling and adds a large dependency.
+- **Decision**: `marketplace export` writes its index as `_index.json` at the top of the destination, beside one directory per marketplace named after it. The index is a JSON object whose `marketplaces` array lists the exported names, and whose `exporter` member is `"tx marketplace export"`; that marker, together with directories that each hold a `.tx/config.json`, is what identifies a directory as a previous export. The index is created with the permissions of an ordinary new file, as the marketplace files are.
+  - **Why**: A marketplace name begins with an ASCII letter or digit — the rule [Plugin System: Marketplace Manifest](../specs/plugin-system/index.md#marketplace-manifest) gives plugin names, which `tx` applies to every marketplace name it accepts, derives or discovers — so no marketplace directory can collide with an index whose name begins with `_`. A leading `.` would avoid the collision too, but static servers commonly refuse to serve dotfiles.
+  - **Alternatives considered**: `index.json`, which a marketplace may be named; a hidden `.index.json`, which many server configurations do not serve.
 
 ### Non-Goals
 

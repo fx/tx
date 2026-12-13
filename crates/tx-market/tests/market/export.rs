@@ -1,4 +1,8 @@
-use std::{fs, os::unix::fs::symlink, os::unix::net::UnixListener, path::Path};
+use std::{
+    fs,
+    os::unix::{fs::PermissionsExt, fs::symlink, net::UnixListener},
+    path::Path,
+};
 
 use serde_json::json;
 use tx_market::manifest::MANIFEST;
@@ -58,7 +62,7 @@ fn an_export_copies_the_plugin_directories() {
     assert_eq!(read(&site.join("tools/plugins/notes/index.ts")), "notes");
     assert!(!site.join("tools/assets").exists());
     let index: serde_json::Value =
-        serde_json::from_str(&read(&site.join("index.json"))).expect("an index");
+        serde_json::from_str(&read(&site.join("_index.json"))).expect("an index");
     assert_eq!(
         index,
         json!({"exporter": "tx marketplace export", "marketplaces": ["tools"]})
@@ -136,31 +140,34 @@ fn a_foreign_destination_is_refused() {
     for (path, contents) in [
         ("work/foreign/notes.txt", "mine"),
         (
-            "work/indexed/index.json",
+            "work/indexed/_index.json",
             r#"{"exporter": "tx marketplace export"}"#,
         ),
-        ("work/listed/index.json", r#"{"marketplaces": ["tools"]}"#),
+        ("work/listed/_index.json", r#"{"marketplaces": ["tools"]}"#),
     ] {
         sandbox.write(path, contents);
     }
     sandbox.write("work/listed/other.txt", "mine");
     sandbox.write(
-        "work/shapeless/index.json",
+        "work/shapeless/_index.json",
         r#"{"exporter": "tx marketplace export", "marketplaces": 1}"#,
     );
     sandbox.write(
-        "work/escaping/index.json",
+        "work/escaping/_index.json",
         r#"{"exporter": "tx marketplace export", "marketplaces": [".."]}"#,
     );
-    sandbox.write("work/unmarked/index.json", r#"{"marketplaces": ["tools"]}"#);
+    sandbox.write(
+        "work/unmarked/_index.json",
+        r#"{"marketplaces": ["tools"]}"#,
+    );
     sandbox.write("work/unmarked/tools/.tx/config.json", "theirs");
     sandbox.write(
-        "work/hollow/index.json",
+        "work/hollow/_index.json",
         r#"{"exporter": "tx marketplace export", "marketplaces": ["tools"]}"#,
     );
     sandbox.write("work/hollow/tools/data.txt", "theirs");
     sandbox.write(
-        "work/linked/index.json",
+        "work/linked/_index.json",
         r#"{"exporter": "tx marketplace export", "marketplaces": ["tools"]}"#,
     );
     sandbox.write("work/elsewhere/.tx/config.json", "theirs");
@@ -301,7 +308,7 @@ fn a_previous_export_may_list_missing_directories() {
     let sandbox = Sandbox::new();
     local(&sandbox, "tools");
     sandbox.write(
-        "work/site/index.json",
+        "work/site/_index.json",
         r#"{"exporter": "tx marketplace export", "marketplaces": ["tools", "ghost"]}"#,
     );
     let outcome = export(&sandbox, &["site"]);
@@ -386,7 +393,7 @@ fn a_linked_index_is_not_a_previous_export() {
     let marker = r#"{"exporter": "tx marketplace export", "marketplaces": []}"#;
     sandbox.write("work/victim.json", marker);
     fs::create_dir_all(sandbox.path("work/site")).expect("a destination");
-    symlink("../victim.json", sandbox.path("work/site/index.json")).expect("a linked index");
+    symlink("../victim.json", sandbox.path("work/site/_index.json")).expect("a linked index");
     let outcome = export(&sandbox, &["site"]);
     assert_eq!(outcome.code, 1);
     assert!(
@@ -396,4 +403,44 @@ fn a_linked_index_is_not_a_previous_export() {
         "{outcome:?}"
     );
     assert_eq!(read(&sandbox.path("work/victim.json")), marker);
+}
+
+#[test]
+fn the_index_is_as_readable_as_the_exported_files() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    let outcome = export(&sandbox, &["site"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let mode = |path: &Path| {
+        fs::metadata(path)
+            .expect("an exported file")
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    let ordinary = sandbox.write("work/ordinary.txt", "");
+    let index = mode(&sandbox.path("work/site/_index.json"));
+    assert_eq!(index, mode(&ordinary));
+    assert_eq!(
+        index,
+        mode(&sandbox.path("work/site/tools/.tx/config.json"))
+    );
+}
+
+#[test]
+fn a_marketplace_may_share_the_name_of_an_ordinary_file() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "index.json");
+    let outcome = export(&sandbox, &["site"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let site = sandbox.path("work/site");
+    assert!(site.join("index.json/.tx/config.json").is_file());
+    let index: serde_json::Value =
+        serde_json::from_str(&read(&site.join("_index.json"))).expect("an index");
+    assert_eq!(
+        index,
+        json!({"exporter": "tx marketplace export", "marketplaces": ["index.json"]})
+    );
+    let again = export(&sandbox, &["site"]);
+    assert_eq!(again.code, 0, "{again:?}");
 }

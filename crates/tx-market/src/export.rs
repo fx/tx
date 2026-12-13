@@ -1,7 +1,8 @@
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, Permissions},
     io::{self, ErrorKind, Write},
+    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -16,7 +17,7 @@ use crate::{
     store::{Kind, Store},
 };
 
-pub const INDEX: &str = "index.json";
+pub const INDEX: &str = "_index.json";
 
 pub const EXPORTER: &str = "tx marketplace export";
 
@@ -384,7 +385,9 @@ impl Plan {
         let text = format!("{index:#}\n");
         let index = self.destination.join(INDEX);
         let mut file = describe(
-            tempfile::NamedTempFile::new_in(&self.destination),
+            tempfile::Builder::new()
+                .permissions(Permissions::from_mode(0o666))
+                .tempfile_in(&self.destination),
             format_args!("cannot write {}", index.display()),
         )?;
         describe(
