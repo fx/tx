@@ -1,0 +1,202 @@
+name: Release build
+
+# Builds every release asset and runs the pre-publication checks, and publishes
+# nothing. The Release workflow calls it for a release and publishes only what
+# it produced; a manual run, or a pull request that changes the release
+# tooling, exercises the same build and checks as a dry run.
+"on":
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build
+        required: true
+        type: string
+      version:
+        description: The version every asset must report
+        required: true
+        type: string
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-build.yml
+      - crates/tx-release/**
+      - package.json
+      - release-please-config.json
+
+permissions: {}
+
+env:
+  # Empty for a dry run: tx-release then checks against the workspace version.
+  TX_RELEASE_VERSION: ${{ inputs.version }}
+
+jobs:
+  desktop:
+    name: Build tx-linux-${{ matrix.arch }}
+    # Each executable is built and run on GitHub-hosted runners of its own
+    # architecture, so the pre-publication check runs it natively.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Install the UI framework's system libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+      # The desktop build needs only the Rust toolchain.
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and check the executable natively
+        run: mise run release:desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tx-linux-${{ matrix.arch }}
+          path: target/dist/tx-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 3
+
+  web:
+    name: Build tx-web.tar.gz
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Install the UI framework's system libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+      # mise installs `npm:` tools with npm.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.8.11
+          install: true
+          cache: true
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the headless browser and its system libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          mise run web:browser
+          deps="$(paste -sd, target/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64/deb.deps)"
+          sudo apt-get satisfy -y --no-install-recommends "$deps"
+      - name: Build the bundle and draw it in a browser engine
+        run: env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET mise run release:web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tx-web
+          path: target/dist/tx-web.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    name: Pack @fx/tx
+    needs: desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust node
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: tx-linux-x64
+          path: target/dist
+      - name: Stage, pack and check the package
+        run: mise run release:package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: target/dist/fx-tx-*.tgz
+          if-no-files-found: error
+          retention-days: 3
+
+  candidates:
+    name: Collect the release candidates
+    needs:
+      - desktop
+      - web
+      - package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          path: target/dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: mise run release:sums
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidates
+          path: |
+            target/dist/tx-linux-x64
+            target/dist/tx-linux-arm64
+            target/dist/tx-web.tar.gz
+            target/dist/SHA256SUMS
+            target/dist/fx-tx-*.tgz
+          if-no-files-found: error
+          retention-days: 3

@@ -104,3 +104,35 @@ run = [
   "cargo run --quiet --locked --package tx-browser -- target/web/bundle",
   "cargo run --quiet --locked --package tx-bundle -- size target/web/bundle web/size.json",
 ]
+
+[tasks."release:desktop"]
+description = "Build the release executable for this machine's architecture with TX_RELEASE=1, check that it reports the version and prints usage natively, and place it in target/dist"
+env = { TX_RELEASE = "1" }
+run = [
+  "cargo build --release --locked --package tx-cli",
+  "cargo run --quiet --locked --package tx-release -- desktop target/release/tx target/dist",
+]
+
+[tasks."release:web"]
+description = "Archive the web bundle as target/dist/tx-web.tar.gz and run the archived bundle in headless Chromium"
+depends = ["web:build", "web:browser"]
+run = [
+  "mkdir -p target/dist",
+  "tar --create --gzip --file target/dist/tx-web.tar.gz --directory target/web/bundle .",
+  "rm -rf target/web/released",
+  "mkdir -p target/web/released",
+  "tar --extract --gzip --file target/dist/tx-web.tar.gz --directory target/web/released",
+  "cargo run --quiet --locked --package tx-browser -- target/web/released",
+]
+
+[tasks."release:package"]
+description = "Stage @fx/tx with target/dist/tx-linux-x64 and the stamped plugin API declarations, pack it into target/dist, and check what it holds"
+run = [
+  "cargo run --quiet --locked --package tx-release -- package target/dist/tx-linux-x64 target/package",
+  "npm pack ./target/package --ignore-scripts --json --pack-destination target/dist > target/pack.json",
+  "cargo run --quiet --locked --package tx-release -- packed target/pack.json",
+]
+
+[tasks."release:sums"]
+description = "Write target/dist/SHA256SUMS over both executables and the web bundle"
+run = "cargo run --quiet --locked --package tx-release -- sums target/dist"
