@@ -1,3 +1,5 @@
+import type { Asking, Copier, Requests } from "./requests.ts";
+
 type Offer = "screen" | "command";
 
 interface Offered {
@@ -10,7 +12,7 @@ interface Verdict {
   readonly problem: string | undefined;
 }
 
-interface Host {
+interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly offered: () => Offered;
   readonly problem: () => string | undefined;
   readonly seal: () => void;
@@ -21,9 +23,6 @@ interface Host {
   readonly deliver: (text: string | undefined) => void;
   readonly opened: () => readonly string[] | undefined;
   readonly verdict: (value: unknown) => Verdict;
-  readonly taken: () => string;
-  readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
-  readonly show: (showing: boolean) => void;
 }
 
 type Emit = (stream: number, text: string) => void;
@@ -35,18 +34,6 @@ interface Run {
   opened: readonly string[] | undefined;
 }
 
-interface Asked {
-  readonly id: number;
-  readonly member: string;
-  readonly argument: unknown;
-}
-
-interface Waiter {
-  readonly resolve: (value: unknown) => void;
-  readonly reject: (reason: Error) => void;
-  readonly dialog: boolean;
-}
-
 interface Offers {
   screen: Screen | undefined;
   command: Command | undefined;
@@ -54,13 +41,7 @@ interface Offers {
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
-  headless: boolean;
-  showing: boolean;
-  dialog: boolean;
-  next: number;
-  asked: Asked[];
-  readonly waiting: Record<number, Waiter | undefined>;
-  readonly copied: Copier;
+  readonly requests: Requests;
 }
 
 const intrinsic = Object.freeze({
@@ -69,27 +50,14 @@ const intrinsic = Object.freeze({
   freeze: Object.freeze,
   isArray: Array.isArray,
   isInteger: Number.isInteger,
-  stringify: JSON.stringify,
   create: Object.create,
   assign: Object.assign,
-  orphan: Object.setPrototypeOf,
-  promise: Promise,
-  reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
 
 const OUT = 1;
 const ERR = 2;
 const LOWEST = 0;
 const HIGHEST = 255;
-
-const detached = (): Asked[] => intrinsic.orphan([], null);
-
-interface Copied {
-  readonly problem: string | undefined;
-  readonly copy: unknown;
-}
-
-type Copier = (value: unknown, path?: string) => Copied;
 
 const refusal = (capability: string): Error =>
   new Error(
@@ -132,62 +100,6 @@ const capabilities = {
   }),
 };
 
-const ask = (
-  offers: Offers,
-  member: string,
-  argument: unknown,
-  dialog: boolean,
-): Promise<unknown> => {
-  const id = offers.next;
-  offers.next += 1;
-  return new intrinsic.promise((resolve, reject) => {
-    const waiter: Waiter = intrinsic.create(null);
-    const asked: Asked = intrinsic.create(null);
-    intrinsic.assign(waiter, { resolve, reject, dialog });
-    intrinsic.assign(asked, { id, member, argument });
-    offers.waiting[id] = waiter;
-    offers.asked[offers.asked.length] = asked;
-  });
-};
-
-const unshown = (offers: Offers): string | undefined => {
-  if (offers.headless) {
-    return "a command cannot show a dialog";
-  }
-  if (offers.screen === undefined) {
-    return "the plugin offers no screen";
-  }
-  if (!offers.showing) {
-    return "the plugin's screen is not being shown";
-  }
-  if (offers.dialog) {
-    return "a dialog is already open";
-  }
-  return undefined;
-};
-
-const shown =
-  (offers: Offers, member: string) =>
-  (request: unknown): Promise<never> => {
-    const reason = unshown(offers);
-    if (reason !== undefined) {
-      return intrinsic.reject(new Error(`tx.${member} is refused: ${reason}`));
-    }
-    offers.dialog = true;
-    let checked: Copied;
-    try {
-      checked = offers.copied(request, "request");
-    } catch (error) {
-      offers.dialog = false;
-      return intrinsic.reject(error);
-    }
-    if (checked.problem !== undefined) {
-      offers.dialog = false;
-      return intrinsic.reject(new TypeError(`tx.${member} expects plain data: ${checked.problem}`));
-    }
-    return ask(offers, member, checked.copy, true) as Promise<never>;
-  };
-
 const api = (version: string, offers: Offers): Tx =>
   Object.freeze({
     version,
@@ -206,8 +118,8 @@ const api = (version: string, offers: Offers): Tx =>
       }
       offers.command = run;
     },
-    select: shown(offers, "select"),
-    input: shown(offers, "input"),
+    select: offers.requests.select,
+    input: offers.requests.input,
     ...capabilities,
   });
 
@@ -322,7 +234,7 @@ const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
 
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
   if (target === "command") {
-    offers.headless = true;
+    offers.requests.command();
     if (offers.command === undefined) {
       throw new Error("the plugin offers no command");
     }
@@ -348,9 +260,7 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
   return undefined;
 };
 
-const discard: Emit = (): void => undefined;
-
-export function install(version: string, copied: Copier, emit: Emit = discard): Host {
+export function install(version: string, copied: Copier, ask: Asking, emit: Emit): Host {
   const offers: Offers = intrinsic.create(null);
   intrinsic.assign(offers, {
     screen: undefined,
@@ -359,13 +269,7 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
-    headless: false,
-    showing: false,
-    dialog: false,
-    next: 1,
-    asked: detached(),
-    waiting: intrinsic.create(null),
-    copied,
+    requests: ask(copied, () => offers.screen !== undefined),
   });
   Object.defineProperty(globalThis, "tx", { value: api(version, offers) });
   return Object.freeze({
@@ -387,28 +291,8 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     },
     opened: (): readonly string[] | undefined => offers.run.opened,
     verdict,
-    taken: (): string => {
-      const { asked } = offers;
-      offers.asked = detached();
-      return intrinsic.stringify(asked);
-    },
-    settle: (id: number, fulfilled: boolean, outcome: unknown): void => {
-      const waiter = offers.waiting[id];
-      if (waiter === undefined) {
-        return;
-      }
-      offers.waiting[id] = undefined;
-      if (waiter.dialog) {
-        offers.dialog = false;
-      }
-      if (fulfilled) {
-        waiter.resolve(outcome);
-      } else {
-        waiter.reject(new Error(String(outcome)));
-      }
-    },
-    show: (showing: boolean): void => {
-      offers.showing = showing === true;
-    },
+    taken: offers.requests.taken,
+    settle: offers.requests.settle,
+    show: offers.requests.show,
   });
 }

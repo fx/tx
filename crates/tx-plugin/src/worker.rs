@@ -16,8 +16,9 @@ use crate::{
     strip::{Language, Stripped, strip_for_runner},
 };
 
-const HOSTS: [(&str, &str); 8] = [
+const HOSTS: [(&str, &str); 9] = [
     ("./plain.ts", include_str!("plain.ts")),
+    ("./requests.ts", include_str!("requests.ts")),
     ("./prelude.ts", include_str!("prelude.ts")),
     ("./intrinsic.ts", include_str!("intrinsic.ts")),
     ("./describe.ts", include_str!("describe.ts")),

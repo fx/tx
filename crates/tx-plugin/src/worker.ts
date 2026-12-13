@@ -4,6 +4,7 @@ import { intrinsic } from "./intrinsic.ts";
 import { lockdown } from "./lockdown.ts";
 import { copied } from "./plain.ts";
 import { install } from "./prelude.ts";
+import { requests } from "./requests.ts";
 import { type Configuration, Runner, type Unit } from "./runner.ts";
 
 type Host = ReturnType<typeof install>;
@@ -16,6 +17,7 @@ type Settled =
 const UNFINISHED =
   "the entry module did not finish evaluating: it awaits something that never settles";
 const OUTCOME = 3;
+const discard = (): undefined => undefined;
 const NOTHING = "the plugin offers nothing: its entry module must call tx.mount or tx.command";
 
 const watch = (promise: Promise<unknown>): (() => Settled) => {
@@ -211,7 +213,7 @@ export function boot(units: readonly Unit[], settings: string): void {
     channel.problem("load", `the plugin's worker cannot remove ${kept} before the plugin runs`);
     return;
   }
-  const installed = install(configuration.version, copied);
+  const installed = install(configuration.version, copied, requests, discard);
   host = installed;
   let evaluation: () => Settled;
   try {

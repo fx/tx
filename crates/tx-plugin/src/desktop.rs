@@ -33,6 +33,8 @@ const PRELUDE: &str = include_str!("prelude.ts");
 const PRELUDE_NAME: &str = "tx:prelude";
 const PLAIN: &str = include_str!("plain.ts");
 const PLAIN_NAME: &str = "tx:plain";
+const REQUESTS: &str = include_str!("requests.ts");
+const REQUESTS_NAME: &str = "tx:requests";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const UNFINISHED: &str =
@@ -462,6 +464,7 @@ impl Desktop {
         };
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
+        let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let streams: Slot = Rc::default();
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
@@ -472,10 +475,14 @@ impl Desktop {
                 }
                 let (checks, _) = Module::declare(ctx.clone(), PLAIN_NAME, plain.code)?.eval()?;
                 let copied: Function = checks.get("copied")?;
+                let (asking, _) =
+                    Module::declare(ctx.clone(), REQUESTS_NAME, requests.code)?.eval()?;
+                let ask: Function = asking.get("requests")?;
                 let (module, _) =
                     Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
                 let install: Function = module.get("install")?;
-                install.call((self.version.as_str(), copied, emitter(&ctx, &streams)?))
+                let emit = emitter(&ctx, &streams)?;
+                install.call((self.version.as_str(), copied, ask, emit))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
