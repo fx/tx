@@ -3,6 +3,7 @@ mod block;
 mod body;
 #[cfg(target_family = "wasm")]
 mod browser;
+mod command;
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
 mod failure;
@@ -10,6 +11,8 @@ mod failure;
 mod marketplace;
 mod module;
 mod strip;
+#[cfg(not(target_family = "wasm"))]
+mod text;
 mod worker;
 
 use std::{path::PathBuf, time::Duration};
@@ -19,6 +22,7 @@ pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
 #[cfg(target_family = "wasm")]
 pub use browser::{Deployment, Web, WebIsolate};
+pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
