@@ -1,4 +1,5 @@
 use std::{
+    env,
     ffi::OsStr,
     path::{Path, PathBuf},
 };
@@ -26,16 +27,32 @@ fn absolute(environment: &Environment, key: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-fn mise_installs(environment: &Environment) -> Option<PathBuf> {
-    absolute(environment, "MISE_DATA_DIR")
-        .or_else(|| absolute(environment, "XDG_DATA_HOME").map(|data| data.join("mise")))
-        .or_else(|| absolute(environment, "HOME").map(|home| home.join(".local/share/mise")))
-        .map(|data| data.join("installs"))
+const SYSTEM_INSTALLS: &str = "/usr/local/share/mise/installs";
+
+fn mise_installs(environment: &Environment) -> Vec<PathBuf> {
+    let user = absolute(environment, "MISE_INSTALLS_DIR")
+        .or_else(|| absolute(environment, "MISE_DATA_DIR").map(|data| data.join("installs")))
+        .or_else(|| absolute(environment, "XDG_DATA_HOME").map(|data| data.join("mise/installs")))
+        .or_else(|| {
+            absolute(environment, "HOME").map(|home| home.join(".local/share/mise/installs"))
+        });
+    let system = absolute(environment, "MISE_SYSTEM_INSTALLS_DIR")
+        .or_else(|| absolute(environment, "MISE_SYSTEM_DATA_DIR").map(|data| data.join("installs")))
+        .unwrap_or_else(|| PathBuf::from(SYSTEM_INSTALLS));
+    let shared = environment
+        .get("MISE_SHARED_INSTALL_DIRS")
+        .into_iter()
+        .flat_map(env::split_paths)
+        .filter(|path| path.is_absolute());
+    user.into_iter().chain([system]).chain(shared).collect()
 }
 
 #[must_use]
 pub fn recognize(location: &Path, environment: &Environment) -> Option<Manager> {
-    if mise_installs(environment).is_some_and(|installs| location.starts_with(installs)) {
+    if mise_installs(environment)
+        .iter()
+        .any(|installs| location.starts_with(installs))
+    {
         return Some(Manager::Mise);
     }
     location

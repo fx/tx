@@ -315,3 +315,88 @@ fn an_npm_installation_delegates_to_npm() {
         "{outcome:?}"
     );
 }
+
+type Case<'a> = (Vec<(&'a str, String)>, PathBuf, bool);
+
+#[test]
+fn every_mise_install_directory_is_recognized_in_mise_precedence() {
+    let rig = Rig::new();
+    let path = |relative: &str| rig.sandbox.path(relative);
+    let installs = path("relocated");
+    let data = path("data-dir");
+    let system = path("system");
+    let system_data = path("system-data");
+    let shared = format!(
+        "relative:{}:{}",
+        path("shared-a").display(),
+        path("shared-b").display()
+    );
+    let tool = "github-fx-tx/3.2.0/tx";
+    let cases: [Case; 8] = [
+        (
+            vec![("MISE_INSTALLS_DIR", installs.display().to_string())],
+            installs.join(tool),
+            true,
+        ),
+        (
+            vec![
+                ("MISE_INSTALLS_DIR", installs.display().to_string()),
+                ("MISE_DATA_DIR", data.display().to_string()),
+            ],
+            data.join("installs").join(tool),
+            false,
+        ),
+        (
+            vec![
+                ("MISE_INSTALLS_DIR", String::new()),
+                ("MISE_DATA_DIR", data.display().to_string()),
+            ],
+            data.join("installs").join(tool),
+            true,
+        ),
+        (
+            vec![("MISE_SYSTEM_INSTALLS_DIR", system.display().to_string())],
+            system.join(tool),
+            true,
+        ),
+        (
+            vec![
+                ("MISE_SYSTEM_INSTALLS_DIR", system.display().to_string()),
+                ("MISE_SYSTEM_DATA_DIR", system_data.display().to_string()),
+            ],
+            system_data.join("installs").join(tool),
+            false,
+        ),
+        (
+            vec![("MISE_SYSTEM_DATA_DIR", system_data.display().to_string())],
+            system_data.join("installs").join(tool),
+            true,
+        ),
+        (
+            vec![("MISE_SHARED_INSTALL_DIRS", shared.clone())],
+            path("shared-b").join(tool),
+            true,
+        ),
+        (
+            vec![("MISE_SHARED_INSTALL_DIRS", shared)],
+            path("relative").join(tool),
+            false,
+        ),
+    ];
+    for (variables, location, managed) in cases {
+        let fake = Fake::new(Box::new(|_, _, _| Ok(printed(1, "", ""))));
+        let mut setup = Setup::new(&rig.sandbox, &rig.server);
+        setup.build.release = true;
+        setup.programs = &fake;
+        for (key, value) in &variables {
+            setup.environment = setup.environment.clone().with(key, value);
+        }
+        setup.location = Ok(location.clone());
+        let outcome = setup.run(&["tx"]);
+        let asked = fake
+            .commands()
+            .iter()
+            .any(|command| command.starts_with("mise "));
+        assert_eq!(asked, managed, "{variables:?} {location:?} {outcome:?}");
+    }
+}
