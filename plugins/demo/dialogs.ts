@@ -232,7 +232,7 @@ export const dialogsView = (): Node[] => {
   return [
     shown,
     { type: "text", text: outcome, variable: "muted" },
-    { type: "text", text: "Esc back   Tab tasks", variable: "chrome" },
+    { type: "text", text: "Esc back   Tab grid", variable: "chrome" },
   ];
 };
 

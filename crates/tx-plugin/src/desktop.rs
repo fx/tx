@@ -46,6 +46,7 @@ const UNFINISHED: &str =
     "the entry module did not finish evaluating: it awaits something that never settles";
 const UNSETTLED: &str = "the command did not finish: it awaits something that never settles";
 const ERR: i32 = 2;
+const PRINTED: i32 = 3;
 const STACK: usize = 512 * 1024;
 const MIB: usize = 1024 * 1024;
 
@@ -393,13 +394,17 @@ fn emitter<'js>(ctx: &Ctx<'js>, slot: &Slot) -> rquickjs::Result<Function<'js>> 
     let slot = Rc::clone(slot);
     Function::new(ctx.clone(), move |stream: i32, text: JsString<'js>| {
         let text = text.to_string_lossy().unwrap_or_default();
-        if let Some(streams) = slot.borrow_mut().as_mut() {
-            if stream == ERR {
-                streams.err(&text);
-            } else {
-                streams.out(&text);
+        let mut held = slot.borrow_mut();
+        let streams = held.as_mut()?;
+        match stream {
+            ERR => streams.err(&text),
+            PRINTED => {
+                let request = serde_json::from_str(&text).unwrap_or_default();
+                return streams.print(&request).err();
             }
+            _ => streams.out(&text),
         }
+        None
     })
 }
 
@@ -969,7 +974,7 @@ mod tests {
 
     #[test]
     fn a_settled_request_leaves_no_waiter_behind() {
-        let script = "const waiting = Object.create(null);\nconst copied = (value) => ({ problem: undefined, copy: value });\nconst made = requests(copied, () => true, waiting);\nmade.show(true);\nmade.input({ message: \"a\" });\nconst one = Reflect.ownKeys(waiting).length;\nmade.settle(1, true, \"x\");\n`${one} ${Reflect.ownKeys(waiting).length}`";
+        let script = "const waiting = Object.create(null);\nconst copied = (value) => ({ problem: undefined, copy: value });\nconst made = requests(copied, () => true, () => undefined, waiting);\nmade.show(true);\nmade.input({ message: \"a\" });\nconst one = Reflect.ownKeys(waiting).length;\nmade.settle(1, true, \"x\");\n`${one} ${Reflect.ownKeys(waiting).length}`";
         assert_eq!(drained("tx:requests", REQUESTS, "requests", script), "1 0");
     }
 

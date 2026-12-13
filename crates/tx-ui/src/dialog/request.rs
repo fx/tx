@@ -69,12 +69,12 @@ pub struct InputRequest {
     pub initial: String,
 }
 
-struct Reader<'a> {
-    object: &'a Map<String, Value>,
-    path: String,
+pub struct Reader<'a> {
+    pub object: &'a Map<String, Value>,
+    pub path: String,
 }
 
-fn reader<'a>(value: &'a Value, path: &str) -> Result<Reader<'a>, String> {
+pub fn reader<'a>(value: &'a Value, path: &str) -> Result<Reader<'a>, String> {
     value.as_object().map_or_else(
         || Err(format!("{path} is {}, not an object", kind(value))),
         |object| {
@@ -87,15 +87,15 @@ fn reader<'a>(value: &'a Value, path: &str) -> Result<Reader<'a>, String> {
 }
 
 impl<'a> Reader<'a> {
-    fn at(&self, name: &str) -> String {
+    pub fn at(&self, name: &str) -> String {
         format!("{}.{name}", self.path)
     }
 
-    fn wrong(&self, name: &str, value: &Value, expected: &str) -> String {
+    pub fn wrong(&self, name: &str, value: &Value, expected: &str) -> String {
         format!("{} is {}, not {expected}", self.at(name), kind(value))
     }
 
-    fn string(&self, name: &str) -> Result<Option<&'a str>, String> {
+    pub fn string(&self, name: &str) -> Result<Option<&'a str>, String> {
         match self.object.get(name) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text)),
@@ -103,20 +103,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn required(&self, name: &str) -> Result<&'a str, String> {
+    pub fn required(&self, name: &str) -> Result<&'a str, String> {
         self.string(name)?
             .ok_or_else(|| format!("{} has no {name}", self.path))
     }
 
-    fn boolean(&self, name: &str) -> Result<bool, String> {
+    pub fn boolean(&self, name: &str) -> Result<bool, String> {
+        Ok(self.flag(name)?.unwrap_or(false))
+    }
+
+    pub fn flag(&self, name: &str) -> Result<Option<bool>, String> {
         match self.object.get(name) {
-            None => Ok(false),
-            Some(Value::Bool(held)) => Ok(*held),
+            None => Ok(None),
+            Some(Value::Bool(held)) => Ok(Some(*held)),
             Some(other) => Err(self.wrong(name, other, "a boolean")),
         }
     }
 
-    fn list(&self, name: &str) -> Result<Option<&'a [Value]>, String> {
+    pub fn list(&self, name: &str) -> Result<Option<&'a [Value]>, String> {
         match self.object.get(name) {
             None => Ok(None),
             Some(Value::Array(items)) => Ok(Some(items)),
@@ -124,7 +128,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn strings(&self, name: &str) -> Result<Option<Vec<String>>, String> {
+    pub fn strings(&self, name: &str) -> Result<Option<Vec<String>>, String> {
         let Some(items) = self.list(name)? else {
             return Ok(None);
         };
@@ -140,7 +144,12 @@ impl<'a> Reader<'a> {
             .map(Some)
     }
 
-    fn choice<T: Copy>(&self, name: &str, choices: &[(&str, T)], absent: T) -> Result<T, String> {
+    pub fn choice<T: Copy>(
+        &self,
+        name: &str,
+        choices: &[(&str, T)],
+        absent: T,
+    ) -> Result<T, String> {
         let Some(text) = self.string(name)? else {
             return Ok(absent);
         };

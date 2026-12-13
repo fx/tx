@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use tx_plugin::UNDEFINED;
+
 use super::{Act, Dialog, FLASH, Look, Outcome, Space};
 use crate::{Drawing, Key, Modifier, Modifiers, Variable};
 
@@ -1252,12 +1254,44 @@ fn a_settled_select_takes_no_more_keys() {
 }
 
 #[test]
-fn an_option_without_a_value_resolves_without_one() {
+fn an_option_without_a_value_resolves_with_its_value_marked_undefined() {
     let mut dialog = select(&json!({ "message": "Pick", "options": [{ "label": "a" }] }));
     assert_eq!(press(&mut dialog, &[Act::Enter], WIDE), None);
     assert_eq!(
         settled(&mut dialog),
-        Some(Outcome::Submit(json!({ "values": {}, "selected": [null] })))
+        Some(Outcome::Submit(
+            json!({ "values": {}, "selected": [null], UNDEFINED: ["value", ["selected", 0]] })
+        ))
+    );
+    let mut ticks = select(&json!({ "message": "Hosts", "multiple": true, "options": [
+        { "label": "alpha", "value": "a" },
+        { "label": "beta" },
+        { "label": "gamma", "value": null },
+        { "label": "delta" },
+    ] }));
+    assert_eq!(
+        press(
+            &mut ticks,
+            &[
+                Act::Space,
+                Act::Down,
+                Act::Space,
+                Act::Down,
+                Act::Space,
+                Act::Enter
+            ],
+            WIDE
+        ),
+        None
+    );
+    assert_eq!(
+        settled(&mut ticks),
+        Some(Outcome::Submit(json!({
+            "value": null,
+            "values": {},
+            "selected": ["a", null, null],
+            UNDEFINED: [["selected", 1]],
+        })))
     );
 }
 

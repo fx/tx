@@ -17,6 +17,13 @@ interface Copied {
 
 type Copier = (value: unknown, path?: string) => Copied;
 
+type Emit = (stream: number, text: string) => unknown;
+
+interface Grid {
+  readonly print: (request: unknown) => void;
+  readonly select: (request: unknown) => Promise<never>;
+}
+
 interface State {
   headless: boolean;
   showing: boolean;
@@ -26,20 +33,24 @@ interface State {
   readonly waiting: Record<number, Waiter>;
   readonly copied: Copier;
   readonly screened: () => boolean;
+  readonly emit: Emit;
 }
 
 interface Requests {
   readonly select: (request: unknown) => Promise<never>;
   readonly input: (request: unknown) => Promise<never>;
+  readonly grid: Grid;
   readonly command: () => void;
   readonly taken: () => string;
   readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
+  readonly delivered: (member: string, args: readonly unknown[]) => readonly unknown[];
   readonly show: (showing: boolean) => void;
 }
 
 type Asking = (
   copied: Copier,
   screened: () => boolean,
+  emit: Emit,
   waiting?: Record<number, Waiter>,
 ) => Requests;
 
@@ -50,9 +61,20 @@ const intrinsic = Object.freeze({
   assign: Object.assign,
   orphan: Object.setPrototypeOf,
   remove: Reflect.deleteProperty,
+  define: Reflect.defineProperty,
+  own: Object.hasOwn,
+  read: Reflect.get,
+  isArray: Array.isArray,
+  integer: Number.isInteger,
   promise: Promise,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
+
+const PRINTED = 3;
+const UNDEFINED = "tx:undefined";
+const EVENT = "event";
+const UNPRINTABLE =
+  "tx.grid.print is refused: a screen shows a grid as a grid node, and only a command prints one";
 
 const detached = (): Asked[] => intrinsic.orphan([], null);
 
@@ -112,6 +134,80 @@ const shown =
     return ask(state, member, checked.copy, true) as Promise<never>;
   };
 
+const print =
+  (state: State) =>
+  (request: unknown): void => {
+    if (!state.headless) {
+      throw new Error(UNPRINTABLE);
+    }
+    const checked = state.copied(request, "request");
+    if (checked.problem !== undefined) {
+      throw new TypeError(`tx.grid.print expects plain data: ${checked.problem}`);
+    }
+    const problem = state.emit(PRINTED, intrinsic.stringify(checked.copy) ?? "null");
+    if (typeof problem === "string") {
+      throw new TypeError(`tx.grid.print was refused: ${problem}`);
+    }
+  };
+
+const UNSET = Object.freeze({
+  value: undefined,
+  writable: true,
+  enumerable: true,
+  configurable: true,
+});
+
+const position = (held: unknown, at: unknown): boolean =>
+  intrinsic.isArray(held) &&
+  typeof at === "number" &&
+  intrinsic.integer(at) &&
+  at >= 0 &&
+  at < held.length;
+
+const cleared = (result: object, entry: unknown): void => {
+  if (typeof entry === "string") {
+    intrinsic.define(result, entry, UNSET);
+    return;
+  }
+  if (
+    !intrinsic.isArray(entry) ||
+    typeof entry[0] !== "string" ||
+    !intrinsic.own(result, entry[0])
+  ) {
+    return;
+  }
+  const held: unknown = intrinsic.read(result, entry[0]);
+  const at: unknown = entry[1];
+  if (position(held, at)) {
+    intrinsic.define(held as object, at as number, UNSET);
+  }
+};
+
+const revived = (result: unknown): unknown => {
+  if (typeof result !== "object" || result === null || !intrinsic.own(result, UNDEFINED)) {
+    return result;
+  }
+  const marked: unknown = intrinsic.read(result, UNDEFINED);
+  intrinsic.remove(result, UNDEFINED);
+  if (!intrinsic.isArray(marked)) {
+    return result;
+  }
+  let index = 0;
+  while (index < marked.length) {
+    cleared(result, marked[index]);
+    index += 1;
+  }
+  return result;
+};
+
+const delivered = (member: string, args: readonly unknown[]): readonly unknown[] => {
+  const [happened] = args;
+  if (member === EVENT && typeof happened === "object" && happened !== null) {
+    revived(intrinsic.read(happened, "result"));
+  }
+  return args;
+};
+
 const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown): void => {
   const waiter = state.waiting[id];
   if (waiter === undefined) {
@@ -122,13 +218,13 @@ const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown):
     state.dialog = false;
   }
   if (fulfilled) {
-    waiter.resolve(outcome);
+    waiter.resolve(revived(outcome));
   } else {
     waiter.reject(new Error(String(outcome)));
   }
 };
 
-const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) => {
+const requests: Asking = (copied, screened, emit, waiting = intrinsic.create(null)) => {
   const state: State = intrinsic.create(null);
   intrinsic.assign(state, {
     headless: false,
@@ -139,10 +235,12 @@ const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) =>
     waiting,
     copied,
     screened,
+    emit,
   });
   return intrinsic.freeze({
     select: shown(state, "select"),
     input: shown(state, "input"),
+    grid: intrinsic.freeze({ print: print(state), select: shown(state, "grid.select") }),
     command: (): void => {
       state.headless = true;
     },
@@ -154,6 +252,7 @@ const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) =>
     settle: (id: number, fulfilled: boolean, outcome: unknown): void => {
       settle(state, id, fulfilled, outcome);
     },
+    delivered,
     show: (showing: boolean): void => {
       state.showing = showing === true;
       state.headless &&= !state.showing;

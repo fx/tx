@@ -21,6 +21,7 @@ pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
 pub const REJECT_THROW: &str = "rejectthrow/index.ts";
+pub const UNSET: &str = "unset/index.ts";
 
 const REJECTED_VIEW: &str = "tx.mount({ view: () => ({ type: \"text\", get text() { void Promise.reject(new Error(\"rejected while copying a view\")); return \"shown anyway\"; } }) });\n";
 
@@ -61,6 +62,44 @@ tx.mount({
 "#;
 
 const LIB: &str = "export const label = \"board\";\n";
+
+const UNSET_OPTIONS: &str = r#"let shown = "none";
+let node = true;
+const written = (value: unknown): string =>
+  Array.isArray(value) ? `[${value.map(written).join(",")}]` : JSON.stringify(value) ?? "undefined";
+const members = (result: unknown): string => {
+  if (typeof result !== "object" || result === null) {
+    return String(result);
+  }
+  const held = result as Record<string, unknown>;
+  return Object.keys(held).sort().map((name) => `${name}=${written(held[name])}`).join(" ");
+};
+const request = {
+  message: "Pick",
+  multiple: true,
+  options: [{ label: "unset", value: undefined }, { label: "one", value: 1 }],
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      ...(node ? [{ type: "select", id: "node", request, focus: true }] : []),
+      { type: "text", text: shown },
+    ],
+  }),
+  key: (key: { key: string }) => {
+    if (key.key === "p") {
+      tx.select(request).then((result) => {
+        shown = `promise ${members(result)}`;
+      });
+    }
+  },
+  event: (happened: { id: string; type: string; result?: unknown }) => {
+    node = false;
+    shown = `${happened.id} ${members(happened.result)}`;
+  },
+});
+"#;
 
 const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
 
@@ -208,9 +247,10 @@ impl Deployment {
             { "name": "rejectkey", "entry": REJECT_KEY },
             { "name": "rejectview", "entry": REJECT_VIEW },
             { "name": "rejectthrow", "entry": REJECT_THROW },
+            { "name": "unset", "entry": UNSET },
             { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
         ] });
-        let files: [(&str, Vec<u8>); 16] = [
+        let files: [(&str, Vec<u8>); 17] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -226,6 +266,7 @@ impl Deployment {
             (REJECT_KEY, REJECTED_KEY.into()),
             (REJECT_VIEW, REJECTED_VIEW.into()),
             (REJECT_THROW, REJECTED_THROW.into()),
+            (UNSET, UNSET_OPTIONS.into()),
             ("secret/index.ts", ANCIENT.into()),
         ];
         for (name, bytes) in files {
@@ -276,7 +317,7 @@ impl Deployment {
                 .to_string()
                 .as_bytes(),
         )?;
-        for module in ["index.ts", "dialogs.ts"] {
+        for module in ["index.ts", "dialogs.ts", "grid.ts"] {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
         }
@@ -292,6 +333,7 @@ impl Deployment {
             "launcher.ts",
             "index.ts",
             "dialogs.ts",
+            "grid.ts",
             "assets/disc.png",
         ] {
             let bytes = fs::read(source.join(name)).map_err(|error| error.to_string())?;

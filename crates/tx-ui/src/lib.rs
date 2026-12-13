@@ -2,6 +2,7 @@ mod approval;
 mod colour;
 mod description;
 mod dialog;
+mod grid;
 mod keys;
 mod layout;
 mod picture;
@@ -18,6 +19,7 @@ pub use colour::hues_enabled;
 pub use description::{
     Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
 };
+pub use grid::{Grid, printed};
 pub use keys::{Key, Modifier, Modifiers, Pacer, Press, Reserved, pasted, press};
 pub use layout::{Cell, Drawing, Frame, Glyph, Nodes, Placement, Rect, Run, Size, compose, layout};
 #[cfg(not(target_family = "wasm"))]

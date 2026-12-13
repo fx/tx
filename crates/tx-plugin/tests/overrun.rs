@@ -19,7 +19,7 @@ use rustix::{
     process::{Pid, WaitOptions, set_child_subreaper, test_kill_process_group, waitpgid},
 };
 use tx_plugin::{
-    Desktop, Ending, Grant, Invocation, Limits, OUTPUT_BOUND, Plugin, Streams, Terminal,
+    Desktop, Ending, Grant, Invocation, Limits, OUTPUT_BOUND, Plugin, Streams, Terminal, Value,
 };
 
 const ROLE: &str = "TX_OVERRUN_ROLE";
@@ -49,6 +49,11 @@ impl Streams for Recorded {
 
     fn err(&mut self, text: &str) {
         self.0.borrow_mut().push_str(text);
+    }
+
+    fn print(&mut self, request: &Value) -> Result<(), String> {
+        self.0.borrow_mut().push_str(&request.to_string());
+        Ok(())
     }
 
     fn read(&mut self) -> Option<Vec<u8>> {

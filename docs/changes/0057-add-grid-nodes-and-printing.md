@@ -5,7 +5,7 @@
 Implement the grid: table and flow layout as a node in a description, row selection with actions on top of the select dialog, and printing laid-out lines from a headless command. Implements the [Grid](../specs/grid/) spec.
 
 **Spec:** [Grid](../specs/grid/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0052, 0055, 0056
 
 ## Motivation
@@ -58,19 +58,19 @@ The [Grid](../specs/grid/) spec owns the behavior this change implements, in ful
 
 ## Tasks
 
-- [ ] Cells and geometry
-  - [ ] Cell normalisation, sanitising, placeholder, and padding
-  - [ ] Table and flow geometry, empty and summary rules
-- [ ] Grid node
-  - [ ] Draw a grid in a description within the width it is given
-- [ ] Printing in headless commands
-  - [ ] `tx.grid.print` with width from the terminal or the default
-  - [ ] Colour decision, exact lines, and refusal outside a command
-- [ ] Selecting rows
-  - [ ] Rows and row actions over the select machine, node and promise forms
-  - [ ] Results that report row and action
-- [ ] Demonstration scenarios
-  - [ ] Add the grid scenarios to the demonstration plugin
+- [x] Cells and geometry
+  - [x] Cell normalisation, sanitising, placeholder, and padding
+  - [x] Table and flow geometry, empty and summary rules
+- [x] Grid node
+  - [x] Draw a grid in a description within the width it is given
+- [x] Printing in headless commands
+  - [x] `tx.grid.print` with width from the terminal or the default
+  - [x] Colour decision, exact lines, and refusal outside a command
+- [x] Selecting rows
+  - [x] Rows and row actions over the select machine, node and promise forms
+  - [x] Results that report row and action
+- [x] Demonstration scenarios
+  - [x] Add the grid scenarios to the demonstration plugin
 
 ## Open Questions
 

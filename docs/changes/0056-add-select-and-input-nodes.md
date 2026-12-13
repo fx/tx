@@ -57,6 +57,9 @@ The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, 
 - **Decision**: The host marks a plugin's screen as being shown, through `Isolate::show`, and the promise forms are refused whenever it is not marked: during evaluation, in a plugin that offers no screen, and in any command call and its continuations.
   - **Why**: Dialog Forms makes a promise form available "only while that screen is the one being shown", and only the host knows when that is. A single host-set state, kept where plugin code cannot reach it, is also the one switch that the provided-capability calls of [0060](./0060-let-plugins-provide-capabilities.md) and the switching between plugins of [0052](./0052-add-the-launch-surface.md) need to clear.
   - **Alternatives considered**: Inferring it inside the plugin from which call is running, which misses evaluation and continuations and which every later context would have to extend.
+- **Decision**: An option whose `value` is `undefined` comes back as `undefined` in `value` and at its place in `selected`. The host lists those places under the reserved result member `tx:undefined` — a member name, or a member name and an index into `selected` — and the plugin side removes the member and restores `undefined` at each place listed, before the promise resolves or the `submit` event reaches the screen.
+  - **Why**: A result crosses back as JSON, which has no `undefined`: the member would vanish and its place in `selected` would read `null`, while Select Request requires result values equal to the supplied ones and Multi-Select requires `selected` to hold every ticked option's value. Grid selections use the same member for an undefined row or action value.
+  - **Alternatives considered**: Putting `null` in `selected`, which hands back a value the plugin never supplied.
 
 ### Non-Goals
 

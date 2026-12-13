@@ -1,4 +1,5 @@
 import { dialogsEvent, dialogsView } from "./dialogs.ts";
+import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
 
 interface Task {
   readonly label: string;
@@ -27,7 +28,7 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" = "tasks";
+let screen: "tasks" | "dialogs" | "grid" = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -136,16 +137,21 @@ const view = (size: Size): Node => {
   if (screen === "dialogs") {
     return { type: "col", gap: 1, children: dialogsView() };
   }
+  if (screen === "grid") {
+    return { type: "col", gap: 1, children: gridView() };
+  }
   return tasksView(size);
 };
 
+const next = { tasks: "dialogs", dialogs: "grid", grid: "tasks" } as const;
+
 const key = (pressed: Key): void => {
   if (pressed.key === "tab") {
-    if (screen === "tasks") {
-      screen = "dialogs";
-    } else {
-      screen = "tasks";
-    }
+    screen = next[screen];
+    return;
+  }
+  if (screen === "grid") {
+    gridKey(pressed);
     return;
   }
   if (screen === "dialogs") {
@@ -165,6 +171,12 @@ const key = (pressed: Key): void => {
 };
 
 const event = (happened: NodeEvent): void => {
+  if (screen === "grid") {
+    if (!gridEvent(happened)) {
+      screen = "tasks";
+    }
+    return;
+  }
   if (!dialogsEvent(happened)) {
     screen = "tasks";
   }
@@ -174,6 +186,29 @@ const open = (args: readonly string[]): void => {
   if (args.includes("dialogs")) {
     screen = "dialogs";
   }
+  if (args.includes("grid")) {
+    screen = "grid";
+  }
+};
+
+const command = (invocation: Invocation): number | undefined => {
+  if (invocation.args[0] !== "print") {
+    invocation.open(invocation.args);
+    return undefined;
+  }
+  const name = invocation.args[1] ?? "fleet";
+  const content = printable.get(name);
+  if (content === undefined) {
+    invocation.err(`demo: no grid named ${name}; try ${[...printable.keys()].join(", ")}\n`);
+    return 2;
+  }
+  if (invocation.args.includes("--colour")) {
+    tx.grid.print({ ...content, colour: true });
+  } else {
+    tx.grid.print(content);
+  }
+  return undefined;
 };
 
 tx.mount({ view, key, event, open });
+tx.command(command);

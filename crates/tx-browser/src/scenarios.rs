@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 15] = [
+pub const SCENARIOS: [(&str, Scenario); 17] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -33,6 +33,14 @@ pub const SCENARIOS: [(&str, Scenario); 15] = [
     (
         "a promise-form dialog takes keys, settles after its flash and refuses a second",
         dialogs,
+    ),
+    (
+        "a grid draws its table, keeps an undefined action and refuses printing from a screen",
+        grid,
+    ),
+    (
+        "a select result keeps an undefined option value in both forms",
+        unset,
     ),
     ("each reserved key reaches the application", reserved),
     ("F8 reloads the edited plugin", reload),
@@ -463,6 +471,94 @@ fn dialogs(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         format!("answered: {answered}"),
         format!("second dialog: {refused}"),
     ])
+}
+
+const GRID_TABLE: [&str; 8] = [
+    "host       state     load   region",
+    "alpha      up         0.42  eu-west",
+    "beta       down          —  eu-west",
+    "gamma      up         1.07  us-east",
+    "delta      draining  12.50  ap-south",
+    "漢字-edge  up         0.03  ap-east",
+    "",
+    "5 hosts, 1 down",
+];
+
+const UNPRINTABLE: &str = "tx.grid.print is refused: a screen shows a grid as a grid node";
+
+fn grid(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    page.click()?;
+    for _ in 0..2 {
+        page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    }
+    page.shows("a table of hosts")?;
+    chosen(&mut page, 0)?;
+    let table = page.shows("5 hosts, 1 down")?;
+    if table.text.get(..GRID_TABLE.len()) != Some(&GRID_TABLE.map(String::from)[..]) {
+        return Err(format!(
+            "the table differs from the desktop's\n{}",
+            table.text.join("\n")
+        ));
+    }
+    page.key(&named("Escape", "Escape", 27, "escape").down)?;
+    page.shows("print from the screen")?;
+    chosen(&mut page, 5)?;
+    page.shows(UNPRINTABLE)?;
+    let mut notes = vec![
+        format!("{} table lines as on the desktop", GRID_TABLE.len()),
+        format!("print refused: {UNPRINTABLE}"),
+    ];
+    for (position, answered) in [
+        (3, "value=\"beta\" action=undefined"),
+        (4, "tx.grid.select: value=\"beta\" action=undefined"),
+    ] {
+        chosen(&mut page, position)?;
+        page.shows("Fleet")?;
+        for _ in 0..2 {
+            chosen(&mut page, 1)?;
+        }
+        page.shows(answered)?;
+        notes.push(format!("acknowledged: {answered}"));
+    }
+    page.close()?;
+    Ok(notes)
+}
+
+fn unset(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=unset", HEIGHT)?;
+    page.shows("unset")?;
+    page.click()?;
+    let mut notes = Vec::new();
+    for (opening, answered) in [
+        (
+            None,
+            "node selected=[undefined,1] value=undefined values={}",
+        ),
+        (
+            Some(letter("p")),
+            "promise selected=[undefined,1] value=undefined values={}",
+        ),
+    ] {
+        if let Some(opening) = opening {
+            page.key(&opening.down)?;
+            page.shows("Pick")?;
+        }
+        for stroke in [
+            space(),
+            named("ArrowDown", "ArrowDown", 40, "down"),
+            space(),
+            named("ArrowUp", "ArrowUp", 38, "up"),
+            named("Enter", "Enter", 13, "enter"),
+        ] {
+            page.key(&stroke.down)?;
+        }
+        page.shows(answered)?;
+        notes.push(String::from(answered));
+    }
+    page.close()?;
+    Ok(notes)
 }
 
 fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
