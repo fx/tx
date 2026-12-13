@@ -13,7 +13,7 @@ pub const UNKNOWN_SOURCE: &str = "<unknown source>";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Ready {
-        manifest: Manifest,
+        manifest: Box<Manifest>,
         compatibility: Compatibility,
     },
     Broken(String),
@@ -112,7 +112,7 @@ fn marketplace(
                     running,
                     environment.get(OVERRIDE),
                 ),
-                manifest,
+                manifest: Box::new(manifest),
             },
             Err(error) => State::Broken(error.to_string()),
         },

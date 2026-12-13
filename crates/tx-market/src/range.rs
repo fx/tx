@@ -42,7 +42,7 @@ impl Comparator {
         let Some(version) = &self.version else {
             return true;
         };
-        let order = candidate.precedence(version);
+        let order = candidate.reference_precedence(version);
         match self.operator.as_str() {
             ">" => order == Ordering::Greater,
             ">=" => order != Ordering::Less,
@@ -322,17 +322,18 @@ impl Range {
 
     #[must_use]
     pub fn matches(&self, version: &Version) -> bool {
-        self.set.iter().any(|conjunction| {
-            conjunction
-                .iter()
-                .all(|comparator| comparator.test(version))
-                && (!version.has_prerelease()
-                    || conjunction.iter().any(|comparator| {
-                        comparator.version.as_ref().is_some_and(|allowed| {
-                            allowed.has_prerelease() && allowed.same_release(version)
-                        })
-                    }))
-        })
+        version.is_representable()
+            && self.set.iter().any(|conjunction| {
+                conjunction
+                    .iter()
+                    .all(|comparator| comparator.test(version))
+                    && (!version.has_prerelease()
+                        || conjunction.iter().any(|comparator| {
+                            comparator.version.as_ref().is_some_and(|allowed| {
+                                allowed.has_prerelease() && allowed.same_release(version)
+                            })
+                        }))
+            })
     }
 }
 

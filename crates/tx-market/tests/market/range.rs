@@ -49,9 +49,8 @@ fn a_version_must_be_written_without_prefix_or_padding() {
     assert!(Version::parse(" 1.2.3").is_none());
     assert!(Version::parse("1.2").is_none());
     assert!(Version::parse("01.2.3").is_none());
-    assert!(Version::parse(&format!("1.2.3-{}", "a".repeat(260))).is_none());
-    assert!(Version::parse("90071992547409910.0.0").is_none());
-    assert!(Version::parse("9007199254740992.0.0").is_none());
+    assert!(Version::parse("1.2.3-01").is_none());
+    assert!(Version::parse("1.2.3\n").is_none());
     assert_eq!(version("1.2.3-beta.4+sha").to_string(), "1.2.3-beta.4");
 }
 
@@ -92,7 +91,53 @@ fn versions_are_ordered_by_precedence() {
     );
     assert_eq!(
         version("1.0.0-9007199254740993").precedence(&version("1.0.0-9007199254740992")),
-        Ordering::Equal
+        Ordering::Greater
+    );
+    assert_eq!(
+        version("99999999999999999999.0.0").precedence(&version("99999999999999999998.0.0")),
+        Ordering::Greater
+    );
+    assert_eq!(
+        version("2.0.0").precedence(&version("10000000000000000000.0.0")),
+        Ordering::Less
+    );
+}
+
+#[test]
+fn any_semantic_version_is_a_version() {
+    let long = format!("1.2.3-{}", "a".repeat(300));
+    let large = "90071992547409910.0.0";
+    for text in [
+        long.as_str(),
+        large,
+        "9007199254740992.0.0",
+        "1.9007199254740992.0",
+        "1.0.9007199254740992",
+    ] {
+        let parsed = version(text);
+        assert_eq!(parsed.to_string(), text);
+        for range in ["*", ">=0.0.0", "<1.0.0 || >=1.0.0-0", ""] {
+            assert!(
+                !Range::parse(range).expect("a range").matches(&parsed),
+                "{range} {text}"
+            );
+        }
+    }
+    assert!(
+        Range::parse("*")
+            .expect("a range")
+            .matches(&version("9007199254740991.0.0"))
+    );
+}
+
+#[test]
+fn ranges_compare_large_prerelease_numbers_as_npm_does() {
+    let range = Range::parse("1.0.0-9007199254740992").expect("a range");
+    assert!(range.matches(&version("1.0.0-9007199254740993")));
+    assert!(
+        !Range::parse(">1.0.0-9007199254740992")
+            .expect("a range")
+            .matches(&version("1.0.0-9007199254740993"))
     );
 }
 
@@ -100,6 +145,8 @@ fn versions_are_ordered_by_precedence() {
 fn unsafe_bounds_make_a_range_invalid() {
     assert!(Range::parse("^9007199254740991.0.0").is_err());
     assert!(Range::parse(&format!("~1.{}.0", "9".repeat(20))).is_err());
+    let long = format!("1.2.3-{}.{}", "a".repeat(200), "b".repeat(100));
+    assert!(Range::parse(&long).is_err());
 }
 
 #[test]

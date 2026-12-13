@@ -1,5 +1,7 @@
 use std::{cmp::Ordering, fmt};
 
+use regex::Captures;
+
 use crate::grammar::{GRAMMAR, trim};
 
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -8,11 +10,12 @@ const MAX_LENGTH: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
-    major: u64,
-    minor: u64,
-    patch: u64,
+    major: String,
+    minor: String,
+    patch: String,
     prerelease: Vec<String>,
     text: String,
+    representable: bool,
 }
 
 pub(crate) fn safe_integer(digits: &str) -> Option<u64> {
@@ -29,15 +32,22 @@ fn is_numeric(identifier: &str) -> bool {
     !identifier.is_empty() && identifier.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn numeric_value(identifier: &str) -> f64 {
-    identifier.parse::<f64>().unwrap_or(f64::NAN)
+fn compare_numbers(left: &str, right: &str) -> Ordering {
+    (left.len(), left).cmp(&(right.len(), right))
 }
 
-fn compare_identifiers(left: &str, right: &str) -> Ordering {
+fn compare_as_floats(left: &str, right: &str) -> Ordering {
+    left.parse::<f64>()
+        .ok()
+        .partial_cmp(&right.parse::<f64>().ok())
+        .unwrap_or(Ordering::Equal)
+}
+
+type Numbers = fn(&str, &str) -> Ordering;
+
+fn compare_identifiers(left: &str, right: &str, numbers: Numbers) -> Ordering {
     match (is_numeric(left), is_numeric(right)) {
-        (true, true) => numeric_value(left)
-            .partial_cmp(&numeric_value(right))
-            .unwrap_or(Ordering::Equal),
+        (true, true) => numbers(left, right),
         (true, false) => Ordering::Less,
         (false, true) => Ordering::Greater,
         (false, false) => left.cmp(right),
@@ -45,14 +55,8 @@ fn compare_identifiers(left: &str, right: &str) -> Ordering {
 }
 
 impl Version {
-    pub(crate) fn parse_reference(text: &str) -> Option<Self> {
-        if text.len() > MAX_LENGTH {
-            return None;
-        }
-        let captures = GRAMMAR.full.captures(trim(text))?;
-        let major = safe_integer(&captures[1])?;
-        let minor = safe_integer(&captures[2])?;
-        let patch = safe_integer(&captures[3])?;
+    fn build(captures: &Captures<'_>, length: usize) -> Self {
+        let (major, minor, patch) = (&captures[1], &captures[2], &captures[3]);
         let prerelease: Vec<String> = captures.get(4).map_or_else(Vec::new, |identifiers| {
             identifiers.as_str().split('.').map(str::to_owned).collect()
         });
@@ -61,21 +65,36 @@ impl Version {
             text.push('-');
             text.push_str(&prerelease.join("."));
         }
-        Some(Self {
-            major,
-            minor,
-            patch,
+        let representable = length <= MAX_LENGTH
+            && [major, minor, patch]
+                .iter()
+                .all(|digits| safe_integer(digits).is_some());
+        Self {
+            major: major.to_owned(),
+            minor: minor.to_owned(),
+            patch: patch.to_owned(),
             prerelease,
             text,
-        })
+            representable,
+        }
+    }
+
+    pub(crate) fn parse_reference(text: &str) -> Option<Self> {
+        if text.len() > MAX_LENGTH {
+            return None;
+        }
+        let captures = GRAMMAR.full.captures(trim(text))?;
+        Some(Self::build(&captures, text.len())).filter(|version| version.representable)
     }
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        if text.starts_with('v') || trim(text) != text {
-            return None;
-        }
-        Self::parse_reference(text)
+        let captures = GRAMMAR.semver.captures(text)?;
+        Some(Self::build(&captures, text.len()))
+    }
+
+    pub(crate) fn is_representable(&self) -> bool {
+        self.representable
     }
 
     #[must_use]
@@ -87,7 +106,7 @@ impl Version {
         self.major == other.major && self.minor == other.minor && self.patch == other.patch
     }
 
-    fn compare_prerelease(&self, other: &Self) -> Ordering {
+    fn compare_prerelease(&self, other: &Self, numbers: Numbers) -> Ordering {
         match (self.prerelease.is_empty(), other.prerelease.is_empty()) {
             (false, true) => return Ordering::Less,
             (true, false) => return Ordering::Greater,
@@ -101,16 +120,25 @@ impl Version {
                 (Some(_), None) => return Ordering::Greater,
                 (None, Some(_)) => return Ordering::Less,
                 (Some(left), Some(right)) if left == right => index += 1,
-                (Some(left), Some(right)) => return compare_identifiers(left, right),
+                (Some(left), Some(right)) => return compare_identifiers(left, right, numbers),
             }
         }
     }
 
+    fn compare(&self, other: &Self, numbers: Numbers) -> Ordering {
+        compare_numbers(&self.major, &other.major)
+            .then(compare_numbers(&self.minor, &other.minor))
+            .then(compare_numbers(&self.patch, &other.patch))
+            .then_with(|| self.compare_prerelease(other, numbers))
+    }
+
     #[must_use]
     pub fn precedence(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch)
-            .cmp(&(other.major, other.minor, other.patch))
-            .then_with(|| self.compare_prerelease(other))
+        self.compare(other, compare_numbers)
+    }
+
+    pub(crate) fn reference_precedence(&self, other: &Self) -> Ordering {
+        self.compare(other, compare_as_floats)
     }
 }
 

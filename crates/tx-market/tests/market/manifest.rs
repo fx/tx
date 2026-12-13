@@ -294,6 +294,29 @@ fn compatibility_fields_are_validated() {
 }
 
 #[test]
+fn manifest_versions_follow_semantic_versioning_without_npm_limits() {
+    let commit = "c".repeat(40);
+    let long = format!("1.0.0-{}", "a".repeat(300));
+    let text = format!(
+        r#"{{"version": "{long}", "versions": [{{"version": "9007199254740993.0.0", "ref": "{commit}", "tx": "*"}}, {{"version": "9007199254740992.0.0", "ref": "{commit}", "tx": "*"}}, {{"version": "1.0.0-99999999999999999999", "ref": "{commit}", "tx": "*"}}, {{"version": "1.0.0-99999999999999999998", "ref": "{commit}", "tx": "*"}}], "plugins": [{}]}}"#,
+        plugin("a", "a.ts")
+    );
+    let parsed = Manifest::parse(text.as_bytes()).expect("a valid manifest");
+    assert_eq!(
+        parsed.version.map(|version| version.to_string()),
+        Some(long)
+    );
+    let duplicate = format!(
+        r#"{{"versions": [{{"version": "99999999999999999999.0.0", "ref": "{commit}", "tx": "*"}}, {{"version": "99999999999999999999.0.0+b", "ref": "{commit}", "tx": "*"}}], "plugins": [{}]}}"#,
+        plugin("a", "a.ts")
+    );
+    assert_eq!(
+        content_error(&duplicate),
+        "versions[1].version: 99999999999999999999.0.0 repeats the version of versions[0]"
+    );
+}
+
+#[test]
 fn errors_describe_themselves() {
     assert_eq!(
         ManifestError::Missing.to_string(),

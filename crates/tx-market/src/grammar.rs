@@ -69,6 +69,7 @@ fn compile(source: &str) -> Regex {
 }
 
 pub struct Grammar {
+    pub semver: Regex,
     pub full: Regex,
     pub comparator: Regex,
     pub comparator_trim: Regex,
@@ -109,6 +110,7 @@ impl Grammar {
         let lone_caret = r"(?:\^)";
         let grammar = |source: &str| compile(&safe(source));
         Self {
+            semver: compile(&format!("^{main}{prerelease}?{build}?$")),
             full: grammar(&format!("^{full_plain}$")),
             comparator: grammar(&format!(r"^{gtlt}\s*({full_plain})$|^$")),
             comparator_trim: grammar(&format!(r"(\s*){gtlt}\s*({loose_plain}|{xrange_plain})")),
