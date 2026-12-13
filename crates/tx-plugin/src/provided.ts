@@ -20,6 +20,7 @@ const intrinsic = Object.freeze({
   string: String,
   resolve: Promise.resolve.bind(Promise) as (value: unknown) => Promise<unknown>,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
+  settle: Promise.prototype.then,
   proxy: Proxy,
   typeError: TypeError,
 });
@@ -73,30 +74,35 @@ const calling =
     return requests.request("call", argument);
   };
 
+const unplain = "the provider returned a value that is not plain data: ";
+
+const answered = (copied: Copier, value: unknown): readonly [boolean, unknown] => {
+  try {
+    const checked = copied(value, "result");
+    if (checked.problem === undefined) {
+      return [true, checked.copy];
+    }
+    return [false, `${unplain}${checked.problem}`];
+  } catch (error) {
+    return [false, `${unplain}${reasonOf(error)}`];
+  }
+};
+
 const settled = (
   requests: Requests,
   copied: Copier,
   id: number,
   outcome: Promise<unknown>,
 ): void => {
-  outcome.then(
+  intrinsic.apply(intrinsic.settle, outcome, [
     (value: unknown) => {
-      const checked = copied(value, "result");
-      if (checked.problem === undefined) {
-        answer(requests, id, true, checked.copy);
-      } else {
-        answer(
-          requests,
-          id,
-          false,
-          `the provider returned a value that is not plain data: ${checked.problem}`,
-        );
-      }
+      const [ok, copy] = answered(copied, value);
+      answer(requests, id, ok, copy);
     },
     (reason: unknown) => {
       answer(requests, id, false, reasonOf(reason));
     },
-  );
+  ]);
 };
 
 const deliver = (
@@ -117,17 +123,17 @@ const deliver = (
   const call = intrinsic.freeze({
     caller: intrinsic.freeze({ marketplace: caller.marketplace, plugin: caller.plugin }),
   });
-  let result: unknown;
+  let outcome: Promise<unknown>;
   requests.answering(true);
   try {
-    result = intrinsic.apply(offer, provided, [call, ...values]);
+    outcome = intrinsic.resolve(intrinsic.apply(offer, provided, [call, ...values]));
   } catch (error) {
     answer(requests, id, false, reasonOf(error));
     return;
   } finally {
     requests.answering(false);
   }
-  settled(requests, copied, id, intrinsic.resolve(result));
+  settled(requests, copied, id, outcome);
 };
 
 const using =
@@ -143,7 +149,7 @@ const using =
         if (typeof key !== "string") {
           return;
         }
-        return (...args: unknown[]): Promise<unknown> => call(key, args);
+        return (...args: unknown[]): Promise<unknown> => connection.guarded(() => call(key, args));
       },
     }) as T;
   };

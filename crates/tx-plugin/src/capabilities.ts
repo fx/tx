@@ -259,6 +259,7 @@ export type Ask = (
 export interface Connection {
   readonly api: ReturnType<typeof capabilities>;
   readonly permit: (provider: string) => void;
+  readonly guarded: typeof guarded;
   readonly settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
   readonly waiting: () => boolean;
 }
@@ -270,6 +271,7 @@ export const connect = (request: Ask, copier: Copier): Connection => {
     permit: (provider: string): void => {
       tell(link, "use", provider);
     },
+    guarded,
     settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined): void => {
       settle(link, { id, ok, json, bytes });
     },

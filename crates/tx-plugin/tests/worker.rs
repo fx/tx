@@ -2897,22 +2897,21 @@ fn provider_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
     seen
 }
 
-#[test]
-fn a_provider_answers_and_uses_only_what_it_declares_on_the_web_as_on_the_desktop() {
-    let files = [("index.ts", PROVIDING)];
+fn providers(source: &str) -> (DesktopIsolate, Page) {
+    let files = [("index.ts", source)];
     let grant = || Grant {
         uses: vec![String::from("words")],
         ..Grant::default()
     };
     let marketplace = Marketplace::new(&files);
-    let mut desktop = Desktop::new(VERSION, Limits::default())
+    let desktop = Desktop::new(VERSION, Limits::default())
         .start(&Plugin {
             provides: true,
             grant: grant(),
             ..marketplace.plugin("index.ts")
         })
         .expect("the provider starts on the desktop");
-    let mut page = Page::declared(
+    let page = Page::declared(
         &files,
         "index.ts",
         Limits::default(),
@@ -2921,6 +2920,12 @@ fn a_provider_answers_and_uses_only_what_it_declares_on_the_web_as_on_the_deskto
     )
     .expect("the provider starts on the web");
     assert!(page.offered.provider);
+    (desktop, page)
+}
+
+#[test]
+fn a_provider_answers_and_uses_only_what_it_declares_on_the_web_as_on_the_desktop() {
+    let (mut desktop, mut page) = providers(PROVIDING);
     let on_desktop = provider_steps(&mut desktop);
     let on_the_web = provider_steps(&mut page);
     assert_eq!(on_the_web, on_desktop);
@@ -2964,4 +2969,130 @@ fn a_provider_answers_and_uses_only_what_it_declares_on_the_web_as_on_the_deskto
             ])),
         ]
     );
+}
+
+const UNCOPYABLE: &str = r#"
+const revoked = (): object => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+};
+const broken: Record<string, () => unknown> = {
+  getter: () => ({
+    get bad(): never {
+      throw new Error("getter broke");
+    },
+  }),
+  trap: () =>
+    new Proxy(
+      {},
+      {
+        getPrototypeOf(): never {
+          throw new Error("trap broke");
+        },
+      },
+    ),
+  revoked: () => revoked(),
+  nested: () => ({ inner: revoked() }),
+  species: () => {
+    const promise = Promise.resolve("species");
+    Object.defineProperty(promise, "constructor", {
+      get(): never {
+        throw new Error("constructor broke");
+      },
+    });
+    return promise;
+  },
+};
+tx.provide({
+  returns: (_call: Call, kind: string) => broken[kind](),
+  later: (_call: Call, kind: string) => Promise.resolve().then(() => broken[kind]()),
+  fine: () => Promise.resolve().then(() => "fine"),
+  sends: (_call: Call, kind: string) =>
+    tx
+      .use<{ count: (value: unknown) => Promise<unknown> }>("words")
+      .count(broken[kind]())
+      .then(
+        () => "sent",
+        (error: unknown) => `rejected: ${String(error)}`,
+      ),
+});
+"#;
+
+fn uncopyable_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut call = |id: u64, function: &str, kind: &str| {
+        isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), json!([kind])],
+        )
+    };
+    let mut seen = Vec::new();
+    let mut id = 0;
+    for kind in ["getter", "trap", "revoked", "nested", "species"] {
+        for function in ["returns", "later", "sends"] {
+            id += 2;
+            seen.push(Seen::Replied(call(id - 1, function, kind)));
+            seen.push(Seen::Replied(call(id, "fine", kind)));
+        }
+    }
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+#[test]
+fn a_value_that_cannot_be_copied_rejects_only_its_own_call_on_the_web_as_on_the_desktop() {
+    let (mut desktop, mut page) = providers(UNCOPYABLE);
+    let on_desktop = uncopyable_steps(&mut desktop);
+    let on_the_web = uncopyable_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let Some(Seen::Asked(Ok(asked))) = on_the_web.last() else {
+        panic!("the answers are asked for, not {on_the_web:?}");
+    };
+    let answers: Vec<(u64, bool, String)> = asked
+        .iter()
+        .map(|request| {
+            let argument = &request.argument;
+            (
+                argument["call"].as_u64().unwrap_or_default(),
+                argument["ok"].as_bool().unwrap_or_default(),
+                argument["value"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let unplain =
+        |reason: &str| format!("the provider returned a value that is not plain data: {reason}");
+    let mut expected = Vec::new();
+    for (index, (returned, sent)) in [
+        (unplain("getter broke"), "rejected: Error: getter broke"),
+        (unplain("trap broke"), "rejected: Error: trap broke"),
+        (
+            String::from("revoked proxy"),
+            "rejected: TypeError: revoked proxy",
+        ),
+        (
+            unplain("revoked proxy"),
+            "rejected: TypeError: revoked proxy",
+        ),
+        (
+            String::from("constructor broke"),
+            "rejected: TypeError: words.count expects plain data: arguments[0] is an instance of Promise",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base = 6 * u64::try_from(index).unwrap_or_default();
+        expected.push((base + 1, false, returned.clone()));
+        expected.push((base + 3, false, returned));
+        expected.push((base + 5, true, sent.to_owned()));
+        for fine in [2, 4, 6] {
+            expected.push((base + fine, true, String::from("fine")));
+        }
+    }
+    expected.sort();
+    let mut answered = answers;
+    answered.sort();
+    assert_eq!(answered, expected);
 }

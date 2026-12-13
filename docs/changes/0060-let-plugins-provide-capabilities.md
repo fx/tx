@@ -66,6 +66,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Bound the arguments of one call, and its result, to 1 MiB each, measured as the JSON text that crosses the host. A call over the bound rejects in the caller, naming the provider and function; a result over it rejects the call the same way.
   - **Why**: It matches the bound on a clipboard write and on a program's collected output, and is far above what a call that carries data rather than files needs.
   - **Alternatives considered**: No bound, which lets one plugin exhaust another's memory through the host.
+- **Decision**: A value that throws while it crosses the host — through a getter, a proxy trap, a revoked proxy or a promise whose `constructor` throws — rejects only the call it belongs to. An argument rejects the call in the caller with what the caller's value threw; a result rejects the call naming what was thrown, and the provider keeps running for its other callers.
+  - **Why**: Copying runs code the plugin wrote, so it can throw on either side; letting that end the provider would let one caller stop every other caller's calls.
+  - **Alternatives considered**: Failing the provider, which hands any caller a way to stop it.
 - **Decision**: The host keeps one router per process. It starts a provider on the first call that reaches it, hands a plugin that is already running to anything else that opens it, and delivers calls, answers and settlements in rounds. After 1024 rounds without settling it yields and asks the shell to wake it again.
   - **Why**: One instance per plugin, ordered delivery and a host that keeps responding while two plugins call each other without end.
   - **Alternatives considered**: An instance per caller, which the spec forbids.
