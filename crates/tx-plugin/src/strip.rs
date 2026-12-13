@@ -52,8 +52,17 @@ impl<'a> Lines<'a> {
     fn position(&self, file: &str, offset: u32) -> Position {
         let offset = (offset as usize).min(self.source.len());
         let line = self.starts.partition_point(|start| *start <= offset);
-        let start = self.starts[line - 1];
-        let column = self.source[start..offset].encode_utf16().count();
+        let start = self
+            .starts
+            .get(line.saturating_sub(1))
+            .copied()
+            .unwrap_or_default();
+        let column = self
+            .source
+            .get(start..offset)
+            .unwrap_or_default()
+            .encode_utf16()
+            .count();
         Position {
             file: file.to_owned(),
             line: u32::try_from(line).unwrap_or(u32::MAX),
