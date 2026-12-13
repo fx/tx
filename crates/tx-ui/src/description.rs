@@ -1,0 +1,778 @@
+use std::{collections::HashMap, fmt};
+
+use serde_json::{Map, Number, Value};
+
+const QUOTED: usize = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Color {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+impl Color {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix('#')?;
+        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let channel = |at: usize| {
+            digits
+                .get(at..at + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        };
+        Some(Self {
+            red: channel(0)?,
+            green: channel(2)?,
+            blue: channel(4)?,
+        })
+    }
+
+    #[must_use]
+    pub fn rgb(self) -> u32 {
+        u32::from(self.red) << 16 | u32::from(self.green) << 8 | u32::from(self.blue)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub variable: Option<String>,
+    pub fg: Option<Color>,
+    pub bg: Option<Color>,
+    pub bold: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sizing {
+    pub grow: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    Svg(String),
+    Asset(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Interactive {
+    pub kind: String,
+    pub id: String,
+    pub focus: bool,
+    pub path: String,
+    pub members: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    Text(String),
+    Row {
+        gap: u32,
+        children: Vec<Node>,
+    },
+    Col {
+        gap: u32,
+        children: Vec<Node>,
+    },
+    Box {
+        title: Option<String>,
+        children: Vec<Node>,
+    },
+    Image(Source),
+    Interactive(Interactive),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub style: Style,
+    pub sizing: Sizing,
+    pub content: Content,
+}
+
+impl Node {
+    #[must_use]
+    pub fn new(content: Content) -> Self {
+        Self {
+            style: Style::default(),
+            sizing: Sizing::default(),
+            content,
+        }
+    }
+
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::new(Content::Text(text.into()))
+    }
+
+    #[must_use]
+    pub fn col(children: Vec<Node>) -> Self {
+        Self::new(Content::Col { gap: 0, children })
+    }
+
+    #[must_use]
+    pub fn styled(self, style: Style) -> Self {
+        Self { style, ..self }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Description {
+    pub root: Node,
+    pub focused: Option<Interactive>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invalid {
+    pub path: String,
+    pub reason: String,
+}
+
+impl fmt::Display for Invalid {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the plugin described an invalid screen: {} {}",
+            self.path, self.reason
+        )
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+fn quoted(text: &str) -> String {
+    let mut characters = text.chars();
+    let kept: String = characters.by_ref().take(QUOTED).collect();
+    let marker = if characters.next().is_some() {
+        "…"
+    } else {
+        ""
+    };
+    format!("\"{kept}{marker}\"")
+}
+
+fn whole(number: &Number) -> Option<u32> {
+    if let Some(integer) = number.as_u64() {
+        return Some(u32::try_from(integer).unwrap_or(u32::MAX));
+    }
+    let real = number.as_f64()?;
+    (real >= 0.0 && real.fract() == 0.0).then(|| {
+        real.to_string().parse::<u64>().map_or(u32::MAX, |integer| {
+            u32::try_from(integer).unwrap_or(u32::MAX)
+        })
+    })
+}
+
+struct Members<'a> {
+    object: &'a Map<String, Value>,
+    path: &'a str,
+}
+
+impl<'a> Members<'a> {
+    fn invalid(&self, reason: String) -> Invalid {
+        Invalid {
+            path: self.path.to_owned(),
+            reason,
+        }
+    }
+
+    fn wrong(&self, name: &str, expected: &str, found: &Value) -> Invalid {
+        self.invalid(format!("has {name} {}, not {expected}", kind(found)))
+    }
+
+    fn string(&self, name: &str) -> Result<Option<&'a str>, Invalid> {
+        self.object.get(name).map_or(Ok(None), |value| {
+            value
+                .as_str()
+                .map(Some)
+                .ok_or_else(|| self.wrong(name, "a string", value))
+        })
+    }
+
+    fn boolean(&self, name: &str) -> Result<Option<bool>, Invalid> {
+        self.object.get(name).map_or(Ok(None), |value| {
+            value
+                .as_bool()
+                .map(Some)
+                .ok_or_else(|| self.wrong(name, "a boolean", value))
+        })
+    }
+
+    fn cells(&self, name: &str) -> Result<Option<u32>, Invalid> {
+        self.object.get(name).map_or(Ok(None), |value| {
+            value.as_number().and_then(whole).map(Some).ok_or_else(|| {
+                self.invalid(format!(
+                    "has {name} {value}, not a whole number of cells, zero or more"
+                ))
+            })
+        })
+    }
+
+    fn color(&self, name: &str) -> Result<Option<Color>, Invalid> {
+        self.string(name)?.map_or(Ok(None), |text| {
+            Color::parse(text).map(Some).ok_or_else(|| {
+                self.invalid(format!(
+                    "has {name} {}, not a colour written #rrggbb",
+                    quoted(text)
+                ))
+            })
+        })
+    }
+
+    fn required<T>(&self, name: &str, found: Option<T>, what: &str) -> Result<T, Invalid> {
+        found.ok_or_else(|| self.invalid(format!("is {what} without {name}")))
+    }
+
+    fn style(&self) -> Result<Style, Invalid> {
+        Ok(Style {
+            variable: self.string("variable")?.map(str::to_owned),
+            fg: self.color("fg")?,
+            bg: self.color("bg")?,
+            bold: self.boolean("bold")?,
+        })
+    }
+
+    fn sizing(&self) -> Result<Sizing, Invalid> {
+        Ok(Sizing {
+            grow: self.boolean("grow")?.unwrap_or(false),
+            width: self.cells("width")?,
+            height: self.cells("height")?,
+        })
+    }
+
+    fn children(&self, what: &str) -> Result<&'a [Value], Invalid> {
+        let value = self.object.get("children");
+        let value = self.required("children", value, what)?;
+        value
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(|| self.wrong("children", "an array", value))
+    }
+}
+
+struct Validator<'a> {
+    interactive: &'a [&'a str],
+    ids: HashMap<String, String>,
+    focused: Option<Interactive>,
+}
+
+impl Validator<'_> {
+    fn children(&mut self, values: &[Value], path: &str) -> Result<Vec<Node>, Invalid> {
+        values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| self.node(value, &format!("{path}.children[{index}]")))
+            .collect()
+    }
+
+    fn node(&mut self, value: &Value, path: &str) -> Result<Node, Invalid> {
+        let Some(object) = value.as_object() else {
+            return Err(Invalid {
+                path: path.to_owned(),
+                reason: format!("is {}, not a node", kind(value)),
+            });
+        };
+        let members = Members { object, path };
+        let Some(kind) = members.string("type")? else {
+            return Err(members.invalid(String::from("is a node without type")));
+        };
+        let sizing = members.sizing()?;
+        let content = match kind {
+            "text" => {
+                let text = members.string("text")?;
+                Content::Text(members.required("text", text, "a text node")?.to_owned())
+            }
+            "row" | "col" => {
+                let what = if kind == "row" {
+                    "a row node"
+                } else {
+                    "a col node"
+                };
+                let gap = members.cells("gap")?.unwrap_or(0);
+                let children = self.children(members.children(what)?, path)?;
+                if kind == "row" {
+                    Content::Row { gap, children }
+                } else {
+                    Content::Col { gap, children }
+                }
+            }
+            "box" => {
+                let title = members.string("title")?.map(str::to_owned);
+                let children = self.children(members.children("a box node")?, path)?;
+                Content::Box { title, children }
+            }
+            "image" => {
+                return Self::image(&members, sizing);
+            }
+            other if self.interactive.contains(&other) => {
+                return self.interactive(&members, other, sizing);
+            }
+            other => {
+                return Err(members.invalid(format!("has the unknown type {}", quoted(other))));
+            }
+        };
+        Ok(Node {
+            style: members.style()?,
+            sizing,
+            content,
+        })
+    }
+
+    fn image(members: &Members<'_>, sizing: Sizing) -> Result<Node, Invalid> {
+        members.required("width", sizing.width, "an image node")?;
+        members.required("height", sizing.height, "an image node")?;
+        let svg = members
+            .string("svg")?
+            .map(|svg| Source::Svg(svg.to_owned()));
+        let src = members
+            .string("src")?
+            .map(|src| Source::Asset(src.to_owned()));
+        let source = members.required("svg or src", svg.or(src), "an image node")?;
+        Ok(Node {
+            style: Style::default(),
+            sizing,
+            content: Content::Image(source),
+        })
+    }
+
+    fn interactive(
+        &mut self,
+        members: &Members<'_>,
+        kind: &str,
+        sizing: Sizing,
+    ) -> Result<Node, Invalid> {
+        let id = members
+            .string("id")?
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                members.invalid(format!(
+                    "is a {kind} node without an id: an interactive node needs a non-empty string id"
+                ))
+            })?;
+        if let Some(first) = self.ids.get(id) {
+            return Err(members.invalid(format!(
+                "has the id {}, which {first} already has",
+                quoted(id)
+            )));
+        }
+        self.ids.insert(id.to_owned(), members.path.to_owned());
+        let focus = members.boolean("focus")?.unwrap_or(false);
+        let node = Interactive {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            focus,
+            path: members.path.to_owned(),
+            members: members.object.clone(),
+        };
+        if focus {
+            if let Some(first) = &self.focused {
+                return Err(members.invalid(format!(
+                    "is focused, and so is {}: at most one node is focused",
+                    first.path
+                )));
+            }
+            self.focused = Some(node.clone());
+        }
+        Ok(Node {
+            style: members.style()?,
+            sizing,
+            content: Content::Interactive(node),
+        })
+    }
+}
+
+pub fn validate(value: &Value, interactive: &[&str]) -> Result<Description, Invalid> {
+    let mut validator = Validator {
+        interactive,
+        ids: HashMap::new(),
+        focused: None,
+    };
+    let root = validator.node(value, "root")?;
+    Ok(Description {
+        root,
+        focused: validator.focused,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{
+        Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
+    };
+
+    fn valid(value: &Value) -> Node {
+        validate(value, &[]).expect("the description is valid").root
+    }
+
+    fn invalid(value: &Value) -> String {
+        validate(value, &["probe"])
+            .expect_err("the description is invalid")
+            .to_string()
+    }
+
+    fn text(text: &str) -> Node {
+        Node::text(text)
+    }
+
+    #[test]
+    fn colours_are_written_rrggbb() {
+        assert_eq!(
+            Color::parse("#0a1B2c"),
+            Some(Color {
+                red: 0x0a,
+                green: 0x1b,
+                blue: 0x2c
+            })
+        );
+        assert_eq!(Color::parse("#0a1b2c").map(Color::rgb), Some(0x000a_1b2c));
+        for refused in [
+            "0a1b2c", "#0a1b2", "#0a1b2c3", "#+a1b2c", "#0a1b2g", "green", "#é1b2c",
+        ] {
+            assert_eq!(Color::parse(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn every_node_type_is_read() {
+        let root = valid(&json!({
+            "type": "col",
+            "gap": 1,
+            "children": [
+                { "type": "text", "text": "a", "fg": "#ff0000", "bg": "#00ff00", "bold": true, "variable": "danger" },
+                { "type": "row", "children": [], "grow": true, "width": 3, "height": 2 },
+                { "type": "box", "title": "t", "children": [] },
+                { "type": "box", "children": [] },
+                { "type": "image", "svg": "<svg/>", "width": 4, "height": 2 },
+                { "type": "image", "src": "a.png", "width": 4, "height": 2 },
+            ],
+        }));
+        let image = |source| Node {
+            style: Style::default(),
+            sizing: Sizing {
+                grow: false,
+                width: Some(4),
+                height: Some(2),
+            },
+            content: Content::Image(source),
+        };
+        assert_eq!(
+            root,
+            Node::new(Content::Col {
+                gap: 1,
+                children: vec![
+                    text("a").styled(Style {
+                        variable: Some(String::from("danger")),
+                        fg: Color::parse("#ff0000"),
+                        bg: Color::parse("#00ff00"),
+                        bold: Some(true),
+                    }),
+                    Node {
+                        style: Style::default(),
+                        sizing: Sizing {
+                            grow: true,
+                            width: Some(3),
+                            height: Some(2),
+                        },
+                        content: Content::Row {
+                            gap: 0,
+                            children: vec![]
+                        },
+                    },
+                    Node::new(Content::Box {
+                        title: Some(String::from("t")),
+                        children: vec![]
+                    }),
+                    Node::new(Content::Box {
+                        title: None,
+                        children: vec![]
+                    }),
+                    image(Source::Svg(String::from("<svg/>"))),
+                    image(Source::Asset(String::from("a.png"))),
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn members_the_host_does_not_define_are_ignored() {
+        assert_eq!(
+            valid(&json!({ "type": "text", "text": "a", "blink": true, "focus": true, "id": 1 })),
+            text("a")
+        );
+        assert_eq!(
+            valid(&json!({ "type": "image", "svg": "<svg/>", "src": "a.png", "width": 1, "height": 1, "fg": 3 })).content,
+            Content::Image(Source::Svg(String::from("<svg/>")))
+        );
+    }
+
+    #[test]
+    fn sizes_are_whole_cells_zero_or_more() {
+        let sized = |width: Value| {
+            validate(&json!({ "type": "text", "text": "", "width": width }), &[])
+                .map(|description| description.root.sizing.width)
+        };
+        assert_eq!(sized(json!(0)), Ok(Some(0)));
+        assert_eq!(sized(json!(12)), Ok(Some(12)));
+        assert_eq!(sized(json!(12.0)), Ok(Some(12)));
+        assert_eq!(sized(json!(5_000_000_000_u64)), Ok(Some(u32::MAX)));
+        assert_eq!(sized(json!(1.0e21)), Ok(Some(u32::MAX)));
+        assert_eq!(sized(json!(1.0e10)), Ok(Some(u32::MAX)));
+        for refused in [json!(-1), json!(1.5), json!(-0.5), json!("3"), json!(null)] {
+            assert!(sized(refused.clone()).is_err(), "{refused}");
+        }
+        assert_eq!(
+            invalid(&json!({ "type": "row", "gap": 0.5, "children": [] })),
+            "the plugin described an invalid screen: root has gap 0.5, not a whole number of cells, zero or more"
+        );
+    }
+
+    #[test]
+    fn an_invalid_description_is_refused_whole_with_the_path_to_the_node() {
+        let description = json!({
+            "type": "col",
+            "children": [
+                { "type": "text", "text": "fine" },
+                { "type": "box", "children": [{ "type": "tabel" }] },
+            ],
+        });
+        let refused = validate(&description, &[]).expect_err("one node is invalid");
+        assert_eq!(
+            refused,
+            Invalid {
+                path: String::from("root.children[1].children[0]"),
+                reason: String::from("has the unknown type \"tabel\""),
+            }
+        );
+        assert_eq!(
+            refused.to_string(),
+            "the plugin described an invalid screen: root.children[1].children[0] has the unknown type \"tabel\""
+        );
+    }
+
+    #[test]
+    fn every_kind_of_mistake_is_named() {
+        let cases = [
+            (json!(null), "root is null, not a node"),
+            (json!([]), "root is an array, not a node"),
+            (json!("text"), "root is a string, not a node"),
+            (json!(1), "root is a number, not a node"),
+            (json!(true), "root is a boolean, not a node"),
+            (json!({ "text": "a" }), "root is a node without type"),
+            (json!({ "type": 1 }), "root has type a number, not a string"),
+            (
+                json!({ "type": "text" }),
+                "root is a text node without text",
+            ),
+            (
+                json!({ "type": "text", "text": ["a"] }),
+                "root has text an array, not a string",
+            ),
+            (
+                json!({ "type": "row" }),
+                "root is a row node without children",
+            ),
+            (
+                json!({ "type": "col" }),
+                "root is a col node without children",
+            ),
+            (
+                json!({ "type": "box" }),
+                "root is a box node without children",
+            ),
+            (
+                json!({ "type": "box", "children": {} }),
+                "root has children an object, not an array",
+            ),
+            (
+                json!({ "type": "box", "title": 1, "children": [] }),
+                "root has title a number, not a string",
+            ),
+            (
+                json!({ "type": "text", "text": "", "bold": "yes" }),
+                "root has bold a string, not a boolean",
+            ),
+            (
+                json!({ "type": "text", "text": "", "grow": 1 }),
+                "root has grow a number, not a boolean",
+            ),
+            (
+                json!({ "type": "text", "text": "", "variable": 1 }),
+                "root has variable a number, not a string",
+            ),
+            (
+                json!({ "type": "text", "text": "", "fg": "green" }),
+                "root has fg \"green\", not a colour written #rrggbb",
+            ),
+            (
+                json!({ "type": "text", "text": "", "bg": null }),
+                "root has bg null, not a string",
+            ),
+            (
+                json!({ "type": "image", "svg": "<svg/>", "height": 1 }),
+                "root is an image node without width",
+            ),
+            (
+                json!({ "type": "image", "svg": "<svg/>", "width": 1 }),
+                "root is an image node without height",
+            ),
+            (
+                json!({ "type": "image", "width": 1, "height": 1 }),
+                "root is an image node without svg or src",
+            ),
+            (
+                json!({ "type": "image", "src": 1, "width": 1, "height": 1 }),
+                "root has src a number, not a string",
+            ),
+            (
+                json!({ "type": "x".repeat(50) }),
+                "root has the unknown type \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"",
+            ),
+        ];
+        for (description, reason) in cases {
+            assert_eq!(
+                invalid(&description),
+                format!("the plugin described an invalid screen: {reason}"),
+                "{description}"
+            );
+        }
+    }
+
+    #[test]
+    fn interactive_nodes_carry_their_id_focus_and_members() {
+        let description = validate(
+            &json!({
+                "type": "row",
+                "children": [
+                    { "type": "probe", "id": "a", "fg": "#000000" },
+                    { "type": "probe", "id": "b", "focus": true, "width": 2 },
+                ],
+            }),
+            &["probe"],
+        )
+        .expect("the description is valid");
+        let Description { root, focused } = description;
+        let focused = focused.expect("one node is focused");
+        assert_eq!(focused.id, "b");
+        assert_eq!(focused.kind, "probe");
+        assert_eq!(focused.path, "root.children[1]");
+        assert_eq!(focused.members.get("width"), Some(&json!(2)));
+        let first = Node {
+            style: Style {
+                fg: Color::parse("#000000"),
+                ..Style::default()
+            },
+            sizing: Sizing::default(),
+            content: Content::Interactive(Interactive {
+                kind: String::from("probe"),
+                id: String::from("a"),
+                focus: false,
+                path: String::from("root.children[0]"),
+                members: json!({ "type": "probe", "id": "a", "fg": "#000000" })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            }),
+        };
+        assert_eq!(
+            root.content,
+            Content::Row {
+                gap: 0,
+                children: vec![
+                    first,
+                    Node {
+                        style: Style::default(),
+                        sizing: Sizing {
+                            width: Some(2),
+                            ..Sizing::default()
+                        },
+                        content: Content::Interactive(focused.clone()),
+                    }
+                ],
+            }
+        );
+        assert_eq!(
+            validate(&json!({ "type": "probe", "id": "a" }), &["probe"]).map(|d| d.focused),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn an_interactive_node_without_an_id_a_shared_id_or_a_second_focus_is_invalid() {
+        let cases = [
+            (
+                json!({ "type": "probe" }),
+                "root is a probe node without an id: an interactive node needs a non-empty string id",
+            ),
+            (
+                json!({ "type": "probe", "id": "" }),
+                "root is a probe node without an id: an interactive node needs a non-empty string id",
+            ),
+            (
+                json!({ "type": "probe", "id": 1 }),
+                "root has id a number, not a string",
+            ),
+            (
+                json!({ "type": "probe", "id": "a", "focus": 1 }),
+                "root has focus a number, not a boolean",
+            ),
+            (
+                json!({ "type": "probe", "id": "a", "fg": "red" }),
+                "root has fg \"red\", not a colour written #rrggbb",
+            ),
+            (
+                json!({ "type": "col", "children": [
+                    { "type": "probe", "id": "a" },
+                    { "type": "probe", "id": "a" },
+                ] }),
+                "root.children[1] has the id \"a\", which root.children[0] already has",
+            ),
+            (
+                json!({ "type": "col", "children": [
+                    { "type": "probe", "id": "a", "focus": true },
+                    { "type": "probe", "id": "b", "focus": true },
+                ] }),
+                "root.children[1] is focused, and so is root.children[0]: at most one node is focused",
+            ),
+        ];
+        for (description, reason) in cases {
+            assert_eq!(
+                invalid(&description),
+                format!("the plugin described an invalid screen: {reason}"),
+                "{description}"
+            );
+        }
+        assert_eq!(
+            validate(&json!({ "type": "probe", "id": "a" }), &[]).err(),
+            Some(Invalid {
+                path: String::from("root"),
+                reason: String::from("has the unknown type \"probe\""),
+            })
+        );
+    }
+
+    #[test]
+    fn host_built_nodes_start_unstyled() {
+        assert_eq!(
+            Node::col(vec![text("a")]),
+            Node::new(Content::Col {
+                gap: 0,
+                children: vec![text("a")]
+            })
+        );
+    }
+}
