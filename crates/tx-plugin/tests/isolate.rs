@@ -868,6 +868,28 @@ fn a_result_that_is_not_plain_data_is_named_by_its_path_before_it_is_copied() {
 }
 
 #[test]
+fn the_path_to_a_result_that_is_not_plain_data_is_bounded() {
+    let mut isolate =
+        single("const name = \"n\".repeat(1_000_000);\ntx.command(() => ({ [name]: () => 1 }));\n")
+            .start("index.ts")
+            .expect("the plugin starts");
+    let failure = run(&mut isolate).expect_err("a function is not plain data");
+    let prefix = "the plugin returned a value that is not plain data: root.nnn";
+    assert!(
+        failure.message.starts_with(prefix),
+        "{}",
+        &failure.message[..80]
+    );
+    assert_eq!(
+        failure.message,
+        format!(
+            "the plugin returned a value that is not plain data: root.{} [truncated]",
+            "n".repeat(16 * 1024 - "root.".len())
+        )
+    );
+}
+
+#[test]
 fn what_key_event_and_open_return_is_not_read() {
     let mut isolate = single(
         "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => new Map(), event: () => () => 1, open: async () => new Set() });\n",
