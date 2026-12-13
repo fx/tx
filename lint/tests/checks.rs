@@ -4,6 +4,8 @@ use std::{
     process::Command,
 };
 
+use jsonc_parser::{ParseOptions, parse_to_serde_value};
+use serde_json::Value;
 use tempfile::TempDir;
 use tx_lint::{USAGE, Verdict, run};
 
@@ -401,12 +403,24 @@ const PROJECT: &str =
     "{\n  \"extends\": \"../lint/tsconfig.json\",\n  \"include\": [\"*.ts\"]\n}\n";
 const DECLARATIONS: &str = "declare const tx: { readonly version: string };\n";
 
+fn linter_configuration() -> String {
+    let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("biome.jsonc"))
+        .expect("the linter configuration");
+    let mut configuration: Value =
+        parse_to_serde_value(&text, &ParseOptions::default()).expect("the configuration parses");
+    configuration
+        .as_object_mut()
+        .expect("the configuration is an object")
+        .remove("overrides");
+    serde_json::to_string_pretty(&configuration).expect("the configuration serialises")
+}
+
 fn with_scripts() -> Repository {
     let repository = Repository::new();
     let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
-    repository.copy(&lint.join("biome.jsonc"), "lint/biome.jsonc");
     repository.copy(&lint.join("tsconfig.json"), "lint/tsconfig.json");
     repository
+        .write("lint/biome.jsonc", &linter_configuration())
         .write("lint/files.toml", SCRIPT_CLASSES)
         .write("old/legacy.rs", "")
 }
@@ -566,8 +580,7 @@ fn a_rejected_type_fixture_passes_only_when_its_diagnostic_is_reported() {
 const EXCEPTION: &str = "{\n      \"includes\": [\"api/index.ts\"],\n      \"linter\": { \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }\n    }";
 
 fn with_exceptions(entries: &[&str]) -> Repository {
-    let base = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("biome.jsonc"))
-        .expect("the linter configuration");
+    let base = linter_configuration();
     let end = base.rfind('}').expect("a closing brace");
     let configuration = format!(
         "{},\n  \"overrides\": [\n    {}\n  ]\n}}\n",

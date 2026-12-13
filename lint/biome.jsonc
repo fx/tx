@@ -29,5 +29,12 @@
   "assist": {
     "enabled": true,
     "actions": { "source": { "organizeImports": "on" } }
-  }
+  },
+  "overrides": [
+    // The plugin system spec fixes Command's return type as `number | void | Promise<number | void>`, so a command that returns nothing type-checks; `void` inside the union is the spec's contract.
+    {
+      "includes": ["plugins/api/tx.d.ts"],
+      "linter": { "rules": { "suspicious": { "noConfusingVoidType": "off" } } }
+    }
+  ]
 }

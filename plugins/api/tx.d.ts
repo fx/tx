@@ -84,7 +84,7 @@ interface Invocation {
   open: (args?: readonly string[]) => void;
 }
 
-type Command = (invocation: Invocation) => number | undefined | Promise<number | undefined>;
+type Command = (invocation: Invocation) => number | void | Promise<number | void>;
 
 interface Storage {
   readonly read: (key: string) => Promise<unknown>;
