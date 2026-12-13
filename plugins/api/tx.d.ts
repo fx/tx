@@ -266,10 +266,23 @@ interface Clipboard {
   readonly write: (text: string) => void;
 }
 
+interface Caller {
+  readonly marketplace: string;
+  readonly plugin: string;
+}
+
+interface Call {
+  readonly caller: Caller;
+}
+
+type Provided = Readonly<Record<string, (call: Call, ...args: never[]) => unknown>>;
+
 interface Tx {
   readonly version: string;
   readonly mount: (screen: Screen) => void;
   readonly command: (run: Command) => void;
+  readonly provide: (functions: Provided) => void;
+  readonly use: <T>(provider: string) => T;
   readonly select: <T>(request: SelectRequest<T>) => Promise<SelectResult<T> | undefined>;
   readonly input: (request: InputRequest) => Promise<string | undefined>;
   readonly grid: GridApi;

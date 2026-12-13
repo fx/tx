@@ -25,7 +25,6 @@ const intrinsic = Object.freeze({
   freeze: Object.freeze,
   keys: Object.keys,
   descriptor: Object.getOwnPropertyDescriptor,
-  finite: Number.isFinite,
   isArray: Array.isArray,
   stringify: JSON.stringify,
   parse: JSON.parse,
@@ -160,30 +159,6 @@ const running = (link: Link, request: unknown): Promise<unknown> => {
   return ask(link, "exec", intrinsic.stringify({ program, args, cwd, stdin, attach }));
 };
 
-const unrepresented = (value: unknown, path: string): string | undefined => {
-  if (value === undefined) {
-    return `${path} is undefined`;
-  }
-  if (typeof value === "number" && !intrinsic.finite(value)) {
-    return `${path} is not a finite number`;
-  }
-  if (typeof value !== "object" || value === null) {
-    return undefined;
-  }
-  const listed = intrinsic.isArray(value);
-  for (const name of intrinsic.keys(value)) {
-    let inner = `${path}.${name}`;
-    if (listed) {
-      inner = `${path}[${name}]`;
-    }
-    const problem = unrepresented(intrinsic.read(value, name), inner);
-    if (problem !== undefined) {
-      return problem;
-    }
-  }
-  return undefined;
-};
-
 const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise<unknown> => {
   if (typeof key !== "string") {
     return invalid(`tx.storage.${op} expects a string key`);
@@ -192,9 +167,8 @@ const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise
     return ask(link, "storage", intrinsic.stringify({ op, key }));
   }
   const checked = link.copier(value, "value");
-  const problem = checked.problem ?? unrepresented(checked.copy, "value");
-  if (problem !== undefined) {
-    return invalid(`tx.storage.write cannot store the value: ${problem}`);
+  if (checked.problem !== undefined) {
+    return invalid(`tx.storage.write cannot store the value: ${checked.problem}`);
   }
   return ask(link, "storage", intrinsic.stringify({ op, key, value: checked.copy }));
 };
@@ -284,6 +258,8 @@ export type Ask = (
 
 export interface Connection {
   readonly api: ReturnType<typeof capabilities>;
+  readonly permit: (provider: string) => void;
+  readonly guarded: typeof guarded;
   readonly settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
   readonly waiting: () => boolean;
 }
@@ -292,6 +268,10 @@ export const connect = (request: Ask, copier: Copier): Connection => {
   const link: Link = { ask: request, copier, pending: new Map(), next: 0 };
   return Object.freeze({
     api: capabilities(link),
+    permit: (provider: string): void => {
+      tell(link, "use", provider);
+    },
+    guarded,
     settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined): void => {
       settle(link, { id, ok, json, bytes });
     },

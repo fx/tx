@@ -1,10 +1,6 @@
 use std::{fs, os::unix::fs::symlink};
 
-use tx_market::{
-    approval::{Standing, standing},
-    manifest::Manifest,
-    store::Store,
-};
+use tx_market::{launch::Offering, manifest::Manifest, provided::Graph, store::Store};
 
 use crate::support::{Failing, MANIFEST, RUNNING, Sandbox, Server, Setup, notes};
 
@@ -294,8 +290,16 @@ fn an_update_that_widens_access_is_applied_and_reported_but_not_approved() {
     assert_eq!(fs::read(&approvals).expect("the record"), approved);
     let store = Store::new(sandbox.path("data/tx"));
     let manifest = Manifest::load(&sandbox.checkout("tools")).expect("a manifest");
-    let record = store.approved("tools").expect("a record");
-    assert_eq!(standing(&manifest.plugins[0], &record), Standing::Withheld);
+    let offerings = [Offering {
+        name: "tools",
+        manifest: Some(&manifest),
+        refusal: None,
+    }];
+    let records = |marketplace: &str| store.approved(marketplace);
+    assert_eq!(
+        Graph::new(&offerings, &records).request("tools").names(),
+        "notes"
+    );
     fs::write(&approvals, "[]").expect("a corrupt record");
     sandbox.commit(
         "tools",

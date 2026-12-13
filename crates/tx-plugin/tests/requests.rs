@@ -21,6 +21,7 @@ fn start(source: &str) -> Started {
             marketplace: directory.path().to_path_buf(),
             entry: String::from("index.ts"),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         })
         .expect("the plugin starts");
     Started {
@@ -411,4 +412,29 @@ fn a_select_result_keeps_an_undefined_value_and_undefined_ticks() {
         shown(isolate),
         json!("selected=[undefined,1,null] value=undefined values={}")
     );
+}
+
+const UNREADABLE: &str = "let shown = \"none\";\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: () => { tx.select({ message: \"Pick \\ud800\", options: [{ label: \"a\", value: 1 }] }).then(() => { shown = \"settled\"; }); },\n});\n";
+
+#[test]
+fn a_request_list_the_host_cannot_read_fails_the_plugin_instead_of_vanishing() {
+    let mut started = showing(UNREADABLE);
+    let isolate = &mut started.isolate;
+    key(isolate, "d");
+    let failure = isolate
+        .requests()
+        .expect_err("the request list cannot be read");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert!(
+        failure.message.starts_with(
+            "the host cannot read the requests the plugin made: unexpected end of hex escape"
+        ),
+        "{failure:?}"
+    );
+    let size: Value = serde_json::from_str(SIZE).expect("a size");
+    assert_eq!(
+        isolate.call(Offer::Screen, "view", &[size]),
+        Err(failure.clone())
+    );
+    assert_eq!(isolate.requests(), Err(failure));
 }

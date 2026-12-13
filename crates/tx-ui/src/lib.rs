@@ -12,9 +12,7 @@ mod sessions;
 mod theme;
 mod width;
 
-pub use approval::{
-    Approval, Directory, Located, Opening, admitted, fits, grant, refusal, screen, unsupported,
-};
+pub use approval::{Approval, Directory, Located, Opening, admitted, fits, grant, refusal, screen};
 pub use colour::hues_enabled;
 pub use description::{
     Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,

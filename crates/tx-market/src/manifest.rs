@@ -57,14 +57,20 @@ impl Capabilities {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub name: String,
+    pub requirement: Requirement,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
     pub name: String,
     pub entry: String,
     pub description: Option<String>,
     pub home: bool,
     pub capabilities: Capabilities,
-    pub provides: bool,
-    pub uses: Option<Vec<String>>,
+    pub provides: Option<Version>,
+    pub uses: Vec<Use>,
 }
 
 impl Plugin {
@@ -255,6 +261,45 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
     Ok(capabilities)
 }
 
+fn provides(value: &Value, field: &str) -> Check<Version> {
+    let members = value
+        .as_object()
+        .ok_or_else(|| format!("{field}: must be an object carrying a version"))?;
+    if let Some(name) = members.keys().find(|name| *name != "version") {
+        return Err(format!(
+            "{field}.{name}: is not a member of provides this tx knows"
+        ));
+    }
+    version(
+        members.get("version").unwrap_or(&Value::Null),
+        &format!("{field}.version"),
+    )
+}
+
+fn uses(value: &Value, field: &str, own: &str) -> Check<Vec<Use>> {
+    let members = value
+        .as_object()
+        .filter(|members| !members.is_empty())
+        .ok_or_else(|| {
+            format!("{field}: must be a non-empty object of plugin names and version ranges")
+        })?;
+    let mut used = Vec::new();
+    for (name, range) in members {
+        let field = format!("{field}.{name}");
+        if !is_name(name) {
+            return Err(format!("{field}: {name:?} is not a plugin name"));
+        }
+        if name == own {
+            return Err(format!("{field}: a plugin cannot use itself"));
+        }
+        used.push(Use {
+            name: name.clone(),
+            requirement: requirement(range, &field)?,
+        });
+    }
+    Ok(used)
+}
+
 fn is_contained(entry: &str) -> bool {
     if entry.is_empty() || entry.contains('\0') {
         return false;
@@ -330,17 +375,21 @@ fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) ->
         Some(value) => capabilities(value, &format!("{field}.capabilities"))?,
         None => Capabilities::default(),
     };
-    let uses = object.get("uses").map(|uses| {
-        uses.as_object()
-            .map_or_else(Vec::new, |uses| uses.keys().cloned().collect())
-    });
+    let provides = match object.get("provides") {
+        Some(value) => Some(provides(value, &format!("{field}.provides"))?),
+        None => None,
+    };
+    let uses = match object.get("uses") {
+        Some(value) => uses(value, &format!("{field}.uses"), name)?,
+        None => Vec::new(),
+    };
     Ok(Plugin {
         name: name.to_owned(),
         entry: entry.to_owned(),
         description,
         home,
         capabilities,
-        provides: object.contains_key("provides"),
+        provides,
         uses,
     })
 }

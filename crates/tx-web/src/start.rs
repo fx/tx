@@ -3,7 +3,7 @@ use std::{path::Path, rc::Rc};
 use js_sys::Reflect;
 use serde_json::json;
 use tx_market::approval::Record;
-use tx_plugin::{Change, Deployment, Entry, Limits, Shelf, Web, kept, rewritten};
+use tx_plugin::{Change, Deployment, Entry, Limits, Routed, Shelf, Web, kept, rewritten};
 use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
 use web_sys::Storage;
 
@@ -119,9 +119,12 @@ pub fn start() {
         let (start, deployed) = opening(&deployment, &query, Box::new(ledger)).await;
         let (window, server) = tx_render::channels();
         let plugins = deployed.plugins();
-        let engine = Web::new(VERSION, Limits::default())
-            .serving(Some(server.waker()), Rc::new(move || plugins.clone()))
-            .storing(shelf);
+        let engine = Routed::new(
+            Web::new(VERSION, Limits::default())
+                .serving(Some(server.waker()), Rc::new(move || plugins.clone()))
+                .storing(shelf),
+        )
+        .waking(server.waker(), None);
         wasm_bindgen_futures::spawn_local(tx_render::serve(
             engine,
             start,

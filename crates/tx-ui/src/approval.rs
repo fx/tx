@@ -1,11 +1,12 @@
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use serde_json::Value;
 use tx_market::{
     approval::{Admission, Request},
     manifest::Capabilities,
+    provided::Granted,
 };
-use tx_plugin::{Cause, Failure, Grant, Plugin};
+use tx_plugin::{Cause, Failure, Grant, Identity, Plugin};
 
 use crate::{
     Launch, Node, Size, Style, Variable,
@@ -55,6 +56,7 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
         fetch: capabilities.fetch.clone(),
         exec: capabilities.exec.clone(),
         plugins: capabilities.plugins,
+        uses: Vec::new(),
     }
 }
 
@@ -70,51 +72,68 @@ pub fn refusal(name: &str, message: impl Into<String>) -> Opening {
     }
 }
 
-#[must_use]
-pub fn unsupported(plugin: &str, marketplace: &str) -> String {
-    format!(
-        "plugin {plugin} of marketplace {marketplace} is withheld: it declares access this tx cannot approve yet"
-    )
-}
-
 pub struct Located<'a> {
     pub name: &'a str,
     pub marketplaces: &'a [(String, PathBuf)],
     pub unknown: String,
-    pub remedy: fn(&str) -> String,
+}
+
+type Launched = BTreeMap<(usize, String), Arc<Plugin>>;
+
+fn launched(
+    granted: &Granted<'_>,
+    marketplaces: &[(String, PathBuf)],
+    known: &mut Launched,
+) -> Plugin {
+    let (marketplace, path) = &marketplaces[granted.found.marketplace];
+    let mut capabilities = grant(
+        &granted.capabilities,
+        marketplace,
+        &granted.found.plugin.name,
+    );
+    capabilities.uses = granted.uses.iter().map(|(name, _)| name.clone()).collect();
+    Plugin {
+        identity: Identity {
+            marketplace: marketplace.clone(),
+            plugin: granted.found.plugin.name.clone(),
+        },
+        marketplace: path.clone(),
+        entry: granted.found.plugin.entry.clone(),
+        grant: capabilities,
+        provides: granted.found.plugin.provides.is_some(),
+        uses: granted
+            .uses
+            .iter()
+            .map(|(name, used)| (name.clone(), shared(used, marketplaces, known)))
+            .collect(),
+    }
+}
+
+fn shared(
+    granted: &Granted<'_>,
+    marketplaces: &[(String, PathBuf)],
+    known: &mut Launched,
+) -> Arc<Plugin> {
+    let key = (granted.found.marketplace, granted.found.plugin.name.clone());
+    if let Some(plugin) = known.get(&key) {
+        return Arc::clone(plugin);
+    }
+    let plugin = Arc::new(launched(granted, marketplaces, known));
+    known.insert(key, Arc::clone(&plugin));
+    plugin
 }
 
 #[must_use]
 pub fn admitted(admission: Admission<'_>, located: &Located<'_>) -> Opening {
     let name = located.name;
     match admission {
-        Admission::Granted {
-            found,
-            capabilities,
-        } => {
-            let (marketplace, path) = &located.marketplaces[found.marketplace];
-            Opening::Launch(Launch {
-                plugin: Plugin {
-                    marketplace: path.clone(),
-                    entry: found.plugin.entry.clone(),
-                    grant: grant(&capabilities, marketplace, &found.plugin.name),
-                },
-                name: found.plugin.name.clone(),
-                args: Vec::new(),
-            })
-        }
+        Admission::Granted(granted) => Opening::Launch(Launch {
+            plugin: launched(&granted, located.marketplaces, &mut BTreeMap::new()),
+            name: granted.found.plugin.name.clone(),
+            args: Vec::new(),
+        }),
         Admission::Withheld { request, .. } => Opening::Approval(Approval::of(name, &request)),
-        Admission::Unsupported(found) => {
-            let marketplace = &located.marketplaces[found.marketplace].0;
-            refusal(
-                name,
-                format!(
-                    "{}{}",
-                    unsupported(name, marketplace),
-                    (located.remedy)(marketplace)
-                ),
-            )
-        }
+        Admission::Blocked { diagnostic, .. } => refusal(name, diagnostic),
         Admission::Refused(message) => refusal(name, message),
         Admission::Unknown => refusal(name, located.unknown.clone()),
     }

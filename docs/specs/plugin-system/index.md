@@ -264,14 +264,17 @@ tx.provide({
   async issues(call, repository: string) { /* uses this plugin's own approved capabilities */ },
 });
 
-// In a plugin that declares it uses `github`:
+// In a plugin that declares it uses `github`, called from a command, a key or a view:
 const github = tx.use<{ issues(repository: string): Promise<Issue[]> }>("github");
-const open = await github.issues("fx/tx");
+tx.command(async () => {
+  const open = await github.issues("fx/tx");
+});
 ```
 
 - A plugin's manifest entry MAY declare `provides`, an object carrying a `version` that is a semantic version, and MAY declare `uses`, a non-empty object mapping the name of each plugin it uses to the range of that plugin's versions it accepts. Ranges are read by the grammar [Marketplace Compatibility](#marketplace-compatibility) defines. Any other shape, and a plugin naming itself, MUST make the manifest invalid.
 - A plugin provides at most one capability, and it is named by the plugin's own name. A plugin that declares `provides` MUST offer its functions by calling `tx.provide` once while its entry module evaluates; declaring without offering, or offering without declaring, MUST be a plugin failure.
-- `tx.use` MUST be given a name the plugin's `uses` declares, and MUST otherwise be refused with an error naming it. What it returns has a function for every name called on it; each sends a call to the provider and returns a promise of the result.
+- `tx.use` MUST be given a name the plugin's `uses` declares, and MUST otherwise be refused with an error naming it. What it returns has a function for every name called on it except `then`, which MUST read as undefined so that the value can be awaited; each function sends a call to the provider and returns a promise of the result. `then` is reserved: a function a provider offers under that name cannot be called through `tx.use`.
+- A call made through `tx.use` while the calling plugin's entry module evaluates MUST be delivered once evaluation has finished. When evaluation cannot finish because it awaits such a call, every call made through `tx.use` that has not yet been delivered MUST reject with an error saying that `tx.use` is answered only after the entry module has evaluated, MUST NOT be delivered afterwards, and evaluation MUST continue; if it still cannot finish, the plugin fails to load as an entry module that never finishes. The members of [Capabilities](#capabilities) are not affected by this rule.
 - The provider of a name MUST be the plugin that owns that name under [Plugin Names](#plugin-names). Which plugin provides what, and whether every `uses` is satisfied, MUST be decided from manifests alone, without loading any plugin.
 - A plugin MUST NOT run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, the owner's version is outside the accepted range, the owner is itself refused or withheld, or the declarations form a cycle. The diagnostic MUST name the plugin that is needed, the range that was asked for, what was found, and the remedy. The host MUST NOT install, update, or approve anything in order to satisfy a `uses`.
 - Arguments and results MUST be plain data and MUST cross as copies; a function, a class instance, or anything else that is not plain data MUST make the call reject. A call to a function the provider does not offer MUST reject with an error naming it. The size of a call's arguments and of its result is bounded.
@@ -280,7 +283,7 @@ const open = await github.issues("fx/tx");
 - Calls MUST be delivered to a provider in the order they were made. A call lasts until the value the provider's function returned settles.
 - A provider acts with its own approved capabilities and no others. Using a provider MUST NOT give the caller any capability: the caller receives results, and nothing else.
 - A provider answering a call is not answering a key and is not showing a screen. The `clipboard` capability's key-press rule is therefore not met by a call, and the members of `tx` that show something are refused, as [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) states. A provider MAY return [UI](../ui/) description nodes as data for the caller to place in its own screen; it MUST NOT be able to draw on a caller's screen.
-- An exception or rejection in a provider's function MUST reject the caller's promise with the provider's message, and MUST NOT be a plugin failure of the caller. When a provider itself fails, every call waiting on it MUST reject, the callers MUST keep running, and the next call MUST start the provider afresh.
+- An exception or rejection in a provider's function MUST reject the caller's promise with the provider's message, and MUST NOT be a plugin failure of the caller. When a provider itself fails, every call waiting on it MUST reject, the callers MUST keep running, and the next call MUST start the provider afresh, from its definition as it was last loaded or reloaded.
 - Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also start afresh every provider it uses, directly or through other providers, so that an edited provider takes effect. A call another plugin was waiting on from such a provider MUST reject, exactly as when a provider fails.
 - Removing a marketplace SHOULD report the plugins of other marketplaces that use what it provides.
 - Provided capabilities MUST work the same on every target and in headless commands, where the providers a command uses run in the same process for as long as the command does.
@@ -323,6 +326,7 @@ const open = await github.issues("fx/tx");
 - What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; every origin for `fetch`; every program name for `exec`, with a statement that the program runs with the user's permissions; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
 - A `uses` whose provider cannot be shown — because [Provided Capabilities](#provided-capabilities) finds it missing, not providing, outside the accepted range, refused, or part of a cycle — MUST be shown as unsatisfied and MUST NOT be approved, by a confirmation or by `--approve`. The plugin's capabilities MAY still be approved. Once the provider can be shown, the plugin MUST stay withheld until the user approves that `uses`.
 - The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it and what that provider was shown as able to reach. A record MUST hold nothing else.
+- An entry of a record that this `tx` cannot read MUST count as approving nothing for its plugin, which is then treated exactly as a plugin that was never approved: withheld until approved again when it declares a capability or a `uses`, and run without approval when it declares neither. Such an entry MUST NOT keep the other entries of the record from being read. Writing the record MAY drop such an entry; it MUST keep every entry that was read.
 - When a marketplace's manifest later declares, for a plugin, a capability, origin, program or `uses` outside what is recorded, that plugin MUST be withheld until the user approves the new declaration. A declaration that only removes something needs no new approval. What a plugin may reach MUST be settled when it is loaded, from the declaration and the approval as they then stand: a plugin loaded after its declaration narrows has the narrower reach, and a running plugin keeps the reach it was loaded with until it is reloaded or `tx` exits.
 - When the plugin that owns a used name comes to belong to a different marketplace than the one recorded, the using plugin MUST be withheld until the user approves the new provider.
 - When a plugin it uses comes to be able to reach more than the record shows for it — because that provider's own approval widened, or the approval of a plugin that provider uses did — the using plugin MUST be withheld until the user approves the wider reach.
@@ -802,7 +806,8 @@ These are starting values, taken from the prototype. They are design values, not
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
 | Collected output of one program | 1 MiB for each of standard output and standard error |
-| Arguments or result of one call between plugins | to be set by [Change 0060](../../changes/0060-let-plugins-provide-capabilities.md) |
+| Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
+| Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
 
 ### Storage Layout
 
@@ -873,3 +878,9 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-13 | The web's content security policy recorded against the open question on web isolation; the memory bound is not enforced on the web | [0050-add-the-web-target](../../changes/0050-add-the-web-target.md) |
 | 2026-12-13 | The per-plugin storage bound added to the initial limits | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-13 | The start-up watchdog for a plugin's worker on the web added to the initial limits | — |
+| 2026-12-13 | The bound on a call between plugins set to 1 MiB for its arguments and for its result | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-13 | The nesting of a call's arguments and result bounded to 64 levels | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-13 | A call to a provider made while the caller's entry module evaluates is delivered after evaluation, and rejects when evaluation awaits it | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-13 | `then` reserved on what `tx.use` returns, so that it can be awaited | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-13 | An approval entry that cannot be read approves nothing and leaves the rest of the record readable | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-13 | A provider that fails starts afresh from its definition as it was last loaded or reloaded | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |

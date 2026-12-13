@@ -4,18 +4,17 @@ use std::{
 };
 
 use tx_plugin::{
-    DesktopIsolate, Ending, Engine, Failure, Invocation, Isolate, Streams, Terminal, Value,
-    block_on,
+    Ending, Engine, Failure, Handle, Invocation, Isolate, Streams, Terminal, Value, block_on,
 };
 use tx_ui::{First, Launch, printed};
 
-use crate::host::Host;
+use crate::host::{Host, Routing};
 
 const CHUNK: usize = 64 * 1024;
 
 pub enum Outcome {
     Exit(u8),
-    Open(Box<First<DesktopIsolate>>),
+    Open(Box<First<Handle<Host>>>),
 }
 
 struct Standard {
@@ -85,7 +84,7 @@ fn failed(name: &str, failure: &Failure) -> Outcome {
     Outcome::Exit(1)
 }
 
-pub fn run(engine: &Host, launch: Launch) -> Outcome {
+pub fn run(engine: &Routing, launch: Launch) -> Outcome {
     let mut isolate = match block_on(engine.start(&launch.plugin)) {
         Ok(isolate) => isolate,
         Err(failure) => return failed(&launch.name, &failure),

@@ -33,6 +33,7 @@ fn many_large_rejections_in_one_run_stay_within_a_bounded_host_allocation() {
             marketplace: marketplace.path().to_path_buf(),
             entry: "index.ts".to_owned(),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         })
         .expect("the plugin starts");
     let before = peak();

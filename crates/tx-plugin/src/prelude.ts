@@ -1,16 +1,14 @@
 import type { Connection } from "./capabilities.ts";
+import type { Emit, Invocations, Run, Verdict } from "./invocation.ts";
+import type { Provision } from "./provided.ts";
 import type { Asking, Copier, Requests } from "./requests.ts";
 
-type Offer = "screen" | "command";
+type Offer = "screen" | "command" | "provider";
 
 interface Offered {
   readonly screen: boolean;
   readonly command: boolean;
-}
-
-interface Verdict {
-  readonly status: number;
-  readonly problem: string | undefined;
+  readonly provider: boolean;
 }
 
 interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
@@ -19,6 +17,7 @@ interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly offered: () => Offered;
   readonly problem: () => string | undefined;
   readonly seal: () => void;
+  readonly refuse: () => boolean;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
   readonly length: (text: string) => number;
   readonly copied: Copier;
@@ -28,19 +27,12 @@ interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly verdict: (value: unknown) => Verdict;
 }
 
-type Emit = (stream: number, text: string) => void;
-
-type Reader = (text: string | undefined) => void;
-
-interface Run {
-  readonly readers: Reader[];
-  opened: readonly string[] | undefined;
-}
-
 interface Offers {
   screen: Screen | undefined;
   command: Command | undefined;
+  provided: object | undefined;
   sealed: boolean;
+  refusable: boolean;
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
@@ -51,16 +43,9 @@ const intrinsic = Object.freeze({
   read: Reflect.get,
   apply: Reflect.apply,
   freeze: Object.freeze,
-  isArray: Array.isArray,
-  isInteger: Number.isInteger,
   create: Object.create,
   assign: Object.assign,
 });
-
-const OUT = 1;
-const ERR = 2;
-const LOWEST = 0;
-const HIGHEST = 255;
 
 const admit = (offers: Offers, what: string, already: boolean): void => {
   let found: string | undefined;
@@ -75,7 +60,7 @@ const admit = (offers: Offers, what: string, already: boolean): void => {
   }
 };
 
-const api = (version: string, offers: Offers, connection: Connection): Tx =>
+const api = (version: string, offers: Offers, hooks: Hooks): Tx =>
   Object.freeze({
     version,
     mount: (screen: Screen): void => {
@@ -93,129 +78,24 @@ const api = (version: string, offers: Offers, connection: Connection): Tx =>
       }
       offers.command = run;
     },
+    provide: (functions: Provided): void => {
+      admit(offers, "provide", offers.provided !== undefined);
+      const provided = hooks.provision.offered(functions);
+      admit(offers, "provide", offers.provided !== undefined);
+      offers.provided = provided;
+    },
+    use: hooks.provision.use(offers.requests, hooks.connection),
     select: offers.requests.select,
     input: offers.requests.input,
     grid: offers.requests.grid,
-    ...connection.api,
+    ...hooks.connection.api,
   });
-
-const fields = (data: unknown): object => {
-  if (typeof data === "object" && data !== null) {
-    return data;
-  }
-  return {};
-};
-
-const written = (emit: Emit, stream: number, member: string, text: unknown): void => {
-  if (typeof text !== "string") {
-    throw new TypeError(`invocation.${member} expects a string`);
-  }
-  emit(stream, text);
-};
-
-const strings = (args: unknown): readonly string[] => {
-  if (args === undefined) {
-    return intrinsic.freeze([]);
-  }
-  const copy: string[] = [];
-  if (intrinsic.isArray(args)) {
-    const length: unknown = intrinsic.read(args, "length");
-    for (let index = 0; typeof length === "number" && index < length; index += 1) {
-      const arg: unknown = intrinsic.read(args, index);
-      if (typeof arg !== "string") {
-        throw new TypeError("invocation.open expects an array of strings");
-      }
-      copy[index] = arg;
-    }
-    return intrinsic.freeze(copy);
-  }
-  throw new TypeError("invocation.open expects an array of strings");
-};
-
-const opening = (offers: Offers, run: Run, args: unknown): void => {
-  if (offers.screen === undefined) {
-    const found = "invocation.open was called, but the plugin offers no screen to open";
-    offers.problem ??= found;
-    throw new Error(found);
-  }
-  const copy = strings(args);
-  run.opened ??= copy;
-};
-
-const invocation = (data: unknown, offers: Offers): unknown => {
-  const run: Run = { readers: [], opened: undefined };
-  offers.run = run;
-  return intrinsic.freeze({
-    ...fields(data),
-    read: (): Promise<string | undefined> =>
-      new Promise<string | undefined>((resolve) => {
-        run.readers[run.readers.length] = resolve;
-      }),
-    out: (text: string): void => {
-      written(offers.emit, OUT, "out", text);
-    },
-    err: (text: string): void => {
-      written(offers.emit, ERR, "err", text);
-    },
-    open: (args?: readonly string[]): void => {
-      opening(offers, run, args);
-    },
-  });
-};
-
-const deliver = (run: Run, text: string | undefined): void => {
-  const next = run.readers.shift();
-  if (next !== undefined) {
-    next(text);
-  }
-};
-
-const described = (value: unknown): string => {
-  if (value === null) {
-    return "null";
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return `${value}`;
-  }
-  if (intrinsic.isArray(value)) {
-    return "an array";
-  }
-  if (typeof value === "object") {
-    return "an object";
-  }
-  return `a ${typeof value}`;
-};
-
-const verdict = (value: unknown): Verdict => {
-  if (value === undefined) {
-    return intrinsic.freeze({ status: LOWEST, problem: undefined });
-  }
-  if (
-    typeof value === "number" &&
-    intrinsic.isInteger(value) &&
-    value >= LOWEST &&
-    value <= HIGHEST
-  ) {
-    return intrinsic.freeze({ status: value, problem: undefined });
-  }
-  return intrinsic.freeze({
-    status: LOWEST,
-    problem: `the command returned ${described(value)}, which is not an exit status: a command returns nothing or an integer from ${LOWEST} to ${HIGHEST}`,
-  });
-};
 
 const nothing = (): undefined => undefined;
 
 const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
 
-const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
-  if (target === "command") {
-    offers.requests.command();
-    if (offers.command === undefined) {
-      throw new Error("the plugin offers no command");
-    }
-    return intrinsic.apply(offers.command, undefined, [invocation(args[0], offers)]);
-  }
+const screened = (offers: Offers, member: string, args: readonly unknown[]): unknown => {
   if (offers.screen === undefined) {
     throw new Error("the plugin offers no screen");
   }
@@ -236,10 +116,30 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
   return undefined;
 };
 
+const caller =
+  (offers: Offers, hooks: Hooks) =>
+  (target: Offer, member: string, args: readonly unknown[]): unknown => {
+    if (target === "provider") {
+      return hooks.provision.deliver(offers.requests, offers.provided, args);
+    }
+    if (target === "command") {
+      offers.requests.command();
+      if (offers.command === undefined) {
+        throw new Error("the plugin offers no command");
+      }
+      return intrinsic.apply(offers.command, undefined, [
+        hooks.invocations.invocation(args[0], offers),
+      ]);
+    }
+    return screened(offers, member, offers.requests.delivered(member, args));
+  };
+
 interface Hooks {
   readonly ask: Asking;
   readonly connection: Connection;
   readonly emit: Emit;
+  readonly provision: Provision;
+  readonly invocations: Invocations;
 }
 
 export function install(version: string, copied: Copier, hooks: Hooks): Host {
@@ -248,34 +148,44 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
   intrinsic.assign(offers, {
     screen: undefined,
     command: undefined,
+    provided: undefined,
     sealed: false,
+    refusable: true,
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
     requests: ask(copied, () => offers.screen !== undefined, emit),
   });
-  Object.defineProperty(globalThis, "tx", { value: api(version, offers, connection) });
+  Object.defineProperty(globalThis, "tx", { value: api(version, offers, hooks) });
   return Object.freeze({
-    complete: connection.settle,
+    complete: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined): void => {
+      offers.refusable = true;
+      connection.settle(id, ok, json, bytes);
+    },
     waiting: connection.waiting,
     offered: (): Offered => ({
       screen: offers.screen !== undefined,
       command: offers.command !== undefined,
+      provider: offers.provided !== undefined,
     }),
     problem: (): string | undefined => offers.problem,
     seal: (): void => {
       offers.sealed = true;
     },
-    call: (target: Offer, member: string, args: readonly unknown[]): unknown =>
-      call(offers, target, member, offers.requests.delivered(member, args)),
+    refuse: (): boolean => {
+      const refused = offers.refusable && hooks.provision.refuse(offers.requests);
+      offers.refusable = false;
+      return refused;
+    },
+    call: caller(offers, hooks),
     length: (text: string): number => text.length,
     copied,
     reading: (): boolean => offers.run.readers.length > 0,
     deliver: (text: string | undefined): void => {
-      deliver(offers.run, text);
+      hooks.invocations.deliver(offers.run, text);
     },
     opened: (): readonly string[] | undefined => offers.run.opened,
-    verdict,
+    verdict: hooks.invocations.verdict,
     taken: offers.requests.taken,
     settle: offers.requests.settle,
     show: offers.requests.show,

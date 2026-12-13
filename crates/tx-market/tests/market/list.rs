@@ -197,25 +197,28 @@ fn compatibility_is_reported_per_marketplace() {
 }
 
 #[test]
-fn withheld_plugins_are_marked() {
+fn withheld_and_blocked_plugins_are_marked() {
     let sandbox = Sandbox::new();
     local(
         &sandbox,
         "tools",
         &manifest(
-            r#"{"name": "notes", "entry": "plugins/notes/index.ts", "provides": {"version": "1.0.0"}},{"name": "todo", "entry": "plugins/todo/index.ts", "uses": {"notes": "^1.0.0"}}"#,
+            r#"{"name": "notes", "entry": "plugins/notes/index.ts", "provides": {"version": "1.0.0"}},{"name": "todo", "entry": "plugins/todo/index.ts", "uses": {"notes": "^1.0.0"}},{"name": "orphan", "entry": "plugins/todo/index.ts", "uses": {"gone": "^2.0.0"}}"#,
         ),
     );
     let outcome = sandbox.run(&["list"]);
+    assert!(outcome.out.contains("  notes\n"), "{outcome:?}");
     assert!(
         outcome
             .out
-            .contains("  notes (withheld: it declares access this tx cannot approve yet)\n")
+            .contains("  todo (withheld until approved: tx marketplace approve tools)\n"),
+        "{outcome:?}"
     );
     assert!(
-        outcome
-            .out
-            .contains("  todo (withheld: it declares access this tx cannot approve yet)\n")
+        outcome.out.contains(
+            "  orphan (cannot run: it uses gone ^2.0.0, but no installed plugin is named gone; install a marketplace whose gone provides a version in ^2.0.0)\n"
+        ),
+        "{outcome:?}"
     );
 }
 

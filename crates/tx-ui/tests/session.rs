@@ -58,6 +58,7 @@ impl Market {
                 marketplace: self.root().to_path_buf(),
                 entry: String::from("index.ts"),
                 grant: tx_plugin::Grant::default(),
+                ..Plugin::default()
             },
             name: String::from("sample"),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),

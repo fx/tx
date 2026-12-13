@@ -32,16 +32,33 @@ const utf8 = (text: string): number => {
   return bytes;
 };
 
+const listed = (names: readonly string[], value: string): boolean => {
+  let found = false;
+  let index = 0;
+  while (index < names.length) {
+    found ||= names[index] === value;
+    index += 1;
+  }
+  return found;
+};
+
 export interface Verdicts {
   readonly clipboard: string | null;
   readonly open: string | null;
   readonly names: readonly string[];
+  readonly uses: readonly string[];
   readonly bound: number;
   readonly oversized: string;
 }
 
 export const judged = (verdicts: Verdicts, kind: string, json: string): string | undefined => {
   const value = intrinsic.parse(json) as string;
+  if (kind === "use") {
+    if (listed(verdicts.uses, value)) {
+      return;
+    }
+    return `tx.use is refused: the plugin's manifest does not declare that it uses ${intrinsic.stringify(value)}`;
+  }
   if (kind === "clipboard") {
     if (verdicts.clipboard !== null) {
       return verdicts.clipboard;
@@ -54,13 +71,7 @@ export const judged = (verdicts: Verdicts, kind: string, json: string): string |
   if (verdicts.open !== null) {
     return verdicts.open;
   }
-  let owned = false;
-  let index = 0;
-  while (index < verdicts.names.length) {
-    owned ||= verdicts.names[index] === value;
-    index += 1;
-  }
-  if (!owned) {
+  if (!listed(verdicts.names, value)) {
     return `tx.plugins.open is refused: no plugin is named ${intrinsic.stringify(value)}`;
   }
   return undefined;

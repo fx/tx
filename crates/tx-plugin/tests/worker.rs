@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs, future,
     rc::Rc,
     time::{Duration, Instant},
@@ -160,6 +160,16 @@ impl Page {
         limits: Limits,
         gate: Gate,
     ) -> Result<Self, Failure> {
+        Self::declared(files, entry, limits, gate, false)
+    }
+
+    fn declared(
+        files: &[(&str, &str)],
+        entry: &str,
+        limits: Limits,
+        gate: Gate,
+        provides: bool,
+    ) -> Result<Self, Failure> {
         let files = Files(
             files
                 .iter()
@@ -168,7 +178,8 @@ impl Page {
         );
         let names = vec![String::from("notes")];
         let verdicts = gate.verdicts(Moment::default(), &names);
-        let script = block_on(Script::prepare(&files, entry, VERSION, limits, &verdicts))?;
+        let script = block_on(Script::prepare(&files, entry, VERSION, limits, &verdicts))?
+            .providing(provides);
         Self::open(script, limits, "", gate)
     }
 
@@ -492,6 +503,7 @@ impl Marketplace {
             marketplace: self.0.path().to_path_buf(),
             entry: entry.to_owned(),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         }
     }
 }
@@ -650,7 +662,8 @@ fn a_plugin_runs_on_the_web_as_it_runs_on_the_desktop() {
         offered,
         Ok(Offered {
             screen: true,
-            command: true
+            command: true,
+            provider: false,
         })
     );
     assert_eq!(
@@ -1690,7 +1703,8 @@ fn the_page_reads_only_messages_it_understands() {
         "{}",
         r#"{"started":{"screen":true,"command":false},"reply":1}"#,
         r#"{"started":{"screen":true}}"#,
-        r#"{"started":{"screen":1,"command":true}}"#,
+        r#"{"started":{"screen":1,"command":true,"provider":false}}"#,
+        r#"{"started":{"screen":true,"command":false}}"#,
         r#"{"waiting":false}"#,
         r#"{"failure":{"refused":0}}"#,
         r#"{"failure":{"refused":-1}}"#,
@@ -1704,11 +1718,14 @@ fn the_page_reads_only_messages_it_understands() {
         assert_eq!(script.answer(message, SOURCE), not_understood, "{message}");
     }
     assert_eq!(
-        script.answer(r#"{"started":{"screen":false,"command":false}}"#, SOURCE),
+        script.answer(
+            r#"{"started":{"screen":false,"command":false,"provider":false}}"#,
+            SOURCE
+        ),
         Answer::Failed(Failure {
             cause: Cause::Registration,
             message: String::from(
-                "the plugin offers nothing: its entry module must call tx.mount or tx.command"
+                "the plugin offers nothing: its entry module must call tx.mount, tx.command or tx.provide"
             ),
             position: None,
         })
@@ -2839,4 +2856,845 @@ fn on_the_web_a_throwing_getter_a_throwing_proxy_or_a_wrong_argument_rejects_and
     );
     assert_eq!(page.shown(), json!({ "ok": every_failure_rejected() }));
     assert_eq!(page.asked(), []);
+}
+
+const PROVIDING: &str = r#"
+tx.provide({
+  count(call, text) {
+    return { from: `${call.caller.plugin} of ${call.caller.marketplace}`, words: text.split(" ").length };
+  },
+  refused() {
+    try {
+      tx.use("other");
+      return "allowed";
+    } catch (error) {
+      return String(error);
+    }
+  },
+  calls() {
+    tx.use("words").count("a b");
+    return "asked";
+  },
+});
+"#;
+
+fn provider_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut seen = Vec::new();
+    for (id, function, args) in [
+        (1, "count", json!(["a b c"])),
+        (2, "refused", json!([])),
+        (3, "nosuch", json!([])),
+        (4, "calls", json!([])),
+    ] {
+        seen.push(Seen::Replied(isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), args],
+        )));
+        seen.push(Seen::Asked(isolate.requests()));
+    }
+    seen
+}
+
+fn providers(source: &str) -> (DesktopIsolate, Page) {
+    let files = [("index.ts", source)];
+    let grant = || Grant {
+        uses: vec![String::from("words")],
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let desktop = Desktop::new(VERSION, Limits::default())
+        .start(&Plugin {
+            provides: true,
+            grant: grant(),
+            ..marketplace.plugin("index.ts")
+        })
+        .expect("the provider starts on the desktop");
+    let page = Page::declared(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant(), Target::Web),
+        true,
+    )
+    .expect("the provider starts on the web");
+    assert!(page.offered.provider);
+    (desktop, page)
+}
+
+#[test]
+fn a_provider_answers_and_uses_only_what_it_declares_on_the_web_as_on_the_desktop() {
+    let (mut desktop, mut page) = providers(PROVIDING);
+    let on_desktop = provider_steps(&mut desktop);
+    let on_the_web = provider_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let answer = |id: u64, ok: bool, value: Value| HostRequest {
+        id,
+        member: String::from("answer"),
+        argument: json!({ "call": id.min(4), "ok": ok, "value": value }),
+    };
+    let returned = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    assert_eq!(
+        on_the_web,
+        [
+            returned(),
+            Seen::Asked(Ok(vec![answer(
+                1,
+                true,
+                json!({ "from": "issues of notes", "words": 3 })
+            )])),
+            returned(),
+            Seen::Asked(Ok(vec![answer(
+                2,
+                true,
+                json!(
+                    "Error: tx.use is refused: the plugin's manifest does not declare that it uses \"other\""
+                )
+            )])),
+            returned(),
+            Seen::Asked(Ok(vec![answer(
+                3,
+                false,
+                json!("the provider offers no function named nosuch")
+            )])),
+            returned(),
+            Seen::Asked(Ok(vec![
+                HostRequest {
+                    id: 4,
+                    member: String::from("call"),
+                    argument: json!({ "provider": "words", "function": "count", "args": ["a b"] }),
+                },
+                answer(5, true, json!("asked")),
+            ])),
+        ]
+    );
+}
+
+const UNCOPYABLE: &str = r#"
+const revoked = (): object => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+};
+const broken: Record<string, () => unknown> = {
+  getter: () => ({
+    get bad(): never {
+      throw new Error("getter broke");
+    },
+  }),
+  trap: () =>
+    new Proxy(
+      {},
+      {
+        getPrototypeOf(): never {
+          throw new Error("trap broke");
+        },
+      },
+    ),
+  revoked: () => revoked(),
+  nested: () => ({ inner: revoked() }),
+  species: () => {
+    const promise = Promise.resolve("species");
+    Object.defineProperty(promise, "constructor", {
+      get(): never {
+        throw new Error("constructor broke");
+      },
+    });
+    return promise;
+  },
+};
+tx.provide({
+  returns: (_call: Call, kind: string) => broken[kind](),
+  later: (_call: Call, kind: string) => Promise.resolve().then(() => broken[kind]()),
+  fine: () => Promise.resolve().then(() => "fine"),
+  sends: (_call: Call, kind: string) =>
+    tx
+      .use<{ count: (value: unknown) => Promise<unknown> }>("words")
+      .count(broken[kind]())
+      .then(
+        () => "sent",
+        (error: unknown) => `rejected: ${String(error)}`,
+      ),
+});
+"#;
+
+fn uncopyable_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut call = |id: u64, function: &str, kind: &str| {
+        isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), json!([kind])],
+        )
+    };
+    let mut seen = Vec::new();
+    let mut id = 0;
+    for kind in ["getter", "trap", "revoked", "nested", "species"] {
+        for function in ["returns", "later", "sends"] {
+            id += 2;
+            seen.push(Seen::Replied(call(id - 1, function, kind)));
+            seen.push(Seen::Replied(call(id, "fine", kind)));
+        }
+    }
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+#[test]
+fn a_value_that_cannot_be_copied_rejects_only_its_own_call_on_the_web_as_on_the_desktop() {
+    let (mut desktop, mut page) = providers(UNCOPYABLE);
+    let on_desktop = uncopyable_steps(&mut desktop);
+    let on_the_web = uncopyable_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let Some(Seen::Asked(Ok(asked))) = on_the_web.last() else {
+        panic!("the answers are asked for, not {on_the_web:?}");
+    };
+    let answers: Vec<(u64, bool, String)> = asked
+        .iter()
+        .map(|request| {
+            let argument = &request.argument;
+            (
+                argument["call"].as_u64().unwrap_or_default(),
+                argument["ok"].as_bool().unwrap_or_default(),
+                argument["value"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let unplain =
+        |reason: &str| format!("the provider returned a value that is not plain data: {reason}");
+    let mut expected = Vec::new();
+    for (index, (returned, sent)) in [
+        (unplain("getter broke"), "rejected: Error: getter broke"),
+        (unplain("trap broke"), "rejected: Error: trap broke"),
+        (
+            String::from("revoked proxy"),
+            "rejected: TypeError: revoked proxy",
+        ),
+        (
+            unplain("revoked proxy"),
+            "rejected: TypeError: revoked proxy",
+        ),
+        (
+            String::from("constructor broke"),
+            "rejected: TypeError: words.count expects plain data: arguments[0] is an instance of Promise",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base = 6 * u64::try_from(index).unwrap_or_default();
+        expected.push((base + 1, false, returned.clone()));
+        expected.push((base + 3, false, returned));
+        expected.push((base + 5, true, sent.to_owned()));
+        for fine in [2, 4, 6] {
+            expected.push((base + fine, true, String::from("fine")));
+        }
+    }
+    expected.sort();
+    let mut answered = answers;
+    answered.sort();
+    assert_eq!(answered, expected);
+}
+
+const INEXACT: &str = r#"
+const kinds: Record<string, () => unknown> = {
+  nan: () => ({ value: Number.NaN }),
+  infinity: () => [Number.POSITIVE_INFINITY],
+  negative: () => ({ deep: [Number.NEGATIVE_INFINITY] }),
+  property: () => ({ kept: 1, lost: undefined }),
+  element: () => [1, undefined],
+  zero: () => ({ zero: -0 }),
+  surrogate: () => ({ text: "a\ud800" }),
+  key: () => ({ ["k\udc00"]: 1 }),
+  nothing: () => undefined,
+  exact: () => ({ tiny: 1.0715660391465826e-75, marked: { "tx:undefined": ["kept"], kept: 1 }, pair: "😀", zero: 0 }),
+};
+type Words = Record<string, (value?: unknown) => Promise<unknown>>;
+const told = (sent: Promise<unknown>): Promise<string> =>
+  sent.then(
+    () => "sent",
+    (error: unknown) => `rejected: ${String(error)}`,
+  );
+tx.provide({
+  returns: (_call: Call, kind: string) => kinds[kind](),
+  sends: (_call: Call, kind: string) => told(tx.use<Words>("words").count(kinds[kind]())),
+  throws: () => {
+    throw new Error("broke \ud800");
+  },
+  named: () => told(tx.use<Words>("words")["count\udfff"]()),
+});
+"#;
+
+const INEXACT_KINDS: [&str; 10] = [
+    "nan",
+    "infinity",
+    "negative",
+    "property",
+    "element",
+    "zero",
+    "surrogate",
+    "key",
+    "nothing",
+    "exact",
+];
+
+fn inexact_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut call = |id: u64, function: &str, kind: &str| {
+        isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), json!([kind])],
+        )
+    };
+    let mut seen = Vec::new();
+    let mut id = 0;
+    for kind in INEXACT_KINDS {
+        for function in ["returns", "sends"] {
+            id += 1;
+            seen.push(Seen::Replied(call(id, function, kind)));
+        }
+    }
+    seen.push(Seen::Replied(call(101, "throws", "")));
+    seen.push(Seen::Replied(call(102, "named", "")));
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+type Answered = BTreeMap<u64, (bool, Value)>;
+
+fn inexact_answers(asked: &[HostRequest]) -> (Answered, Vec<Value>) {
+    let mut answers = BTreeMap::new();
+    let mut sent = Vec::new();
+    for request in asked {
+        let argument = &request.argument;
+        match request.member.as_str() {
+            "answer" => {
+                let call = argument["call"].as_u64().unwrap_or_default();
+                answers.insert(
+                    call,
+                    (argument["ok"] == json!(true), argument["value"].clone()),
+                );
+            }
+            _ => sent.push(argument.clone()),
+        }
+    }
+    (answers, sent)
+}
+
+fn inexact_expected(exact: &Value) -> Answered {
+    let unplain = |reason: &str| {
+        json!(format!(
+            "the provider returned a value that is not plain data: {reason}"
+        ))
+    };
+    let refused = |reason: &str| {
+        json!(format!(
+            "rejected: TypeError: words.count expects plain data: {reason}"
+        ))
+    };
+    BTreeMap::from([
+        (1, (false, unplain("result.value is not a finite number"))),
+        (
+            2,
+            (true, refused("arguments[0].value is not a finite number")),
+        ),
+        (3, (false, unplain("result[0] is not a finite number"))),
+        (4, (true, refused("arguments[0][0] is not a finite number"))),
+        (5, (false, unplain("result.deep[0] is not a finite number"))),
+        (
+            6,
+            (true, refused("arguments[0].deep[0] is not a finite number")),
+        ),
+        (7, (false, unplain("result.lost is undefined"))),
+        (8, (true, refused("arguments[0].lost is undefined"))),
+        (9, (false, unplain("result[1] is undefined"))),
+        (10, (true, refused("arguments[0][1] is undefined"))),
+        (11, (false, unplain("result.zero is negative zero"))),
+        (12, (true, refused("arguments[0].zero is negative zero"))),
+        (
+            13,
+            (false, unplain("result.text holds an unpaired surrogate")),
+        ),
+        (
+            14,
+            (
+                true,
+                refused("arguments[0].text holds an unpaired surrogate"),
+            ),
+        ),
+        (
+            15,
+            (
+                false,
+                unplain("a key of result holds an unpaired surrogate"),
+            ),
+        ),
+        (
+            16,
+            (
+                true,
+                refused("a key of arguments[0] holds an unpaired surrogate"),
+            ),
+        ),
+        (17, (true, Value::Null)),
+        (18, (true, refused("arguments[0] is undefined"))),
+        (19, (true, exact.clone())),
+        (101, (false, json!("broke \u{fffd}"))),
+        (
+            102,
+            (
+                true,
+                json!(
+                    "rejected: TypeError: tx.use(\"words\") cannot call a function whose name holds an unpaired surrogate"
+                ),
+            ),
+        ),
+    ])
+}
+
+#[test]
+fn a_value_json_cannot_carry_exactly_is_refused_both_ways_on_the_web_as_on_the_desktop() {
+    let (mut desktop, mut page) = providers(INEXACT);
+    let on_desktop = inexact_steps(&mut desktop);
+    let on_the_web = inexact_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let Some(Seen::Asked(Ok(asked))) = on_the_web.last() else {
+        panic!("the answers are asked for, not {on_the_web:?}");
+    };
+    let (answers, sent) = inexact_answers(asked);
+    let exact = json!({
+        "tiny": 1.071_566_039_146_582_6e-75,
+        "marked": { "tx:undefined": ["kept"], "kept": 1 },
+        "pair": "\u{1f600}",
+        "zero": 0,
+    });
+    let expected = inexact_expected(&exact);
+    assert_eq!(answers, expected);
+    assert_eq!(
+        sent,
+        [json!({ "provider": "words", "function": "count", "args": [exact] })]
+    );
+    let tiny = sent[0]["args"][0]["tiny"].as_f64().unwrap_or_default();
+    assert_eq!(tiny.to_bits(), 1.071_566_039_146_582_6e-75_f64.to_bits());
+}
+
+const NESTED: &str = r#"
+const nest = (levels: number): unknown => {
+  let value: unknown = [];
+  for (let level = 1; level < levels; level += 1) {
+    value = [value];
+  }
+  return value;
+};
+tx.provide({
+  returns: (_call: Call, levels: number) => nest(levels),
+  sends: (_call: Call, levels: number) =>
+    tx
+      .use<{ count: (value: unknown) => Promise<unknown> }>("words")
+      .count(nest(levels))
+      .then(
+        () => "sent",
+        (error: unknown) => `rejected: ${String(error)}`,
+      ),
+});
+"#;
+
+const CALL_DEPTH: usize = 64;
+
+fn nested_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut seen = Vec::new();
+    for (id, function, levels) in [
+        (1, "returns", CALL_DEPTH),
+        (2, "returns", CALL_DEPTH + 1),
+        (3, "sends", CALL_DEPTH),
+        (4, "sends", CALL_DEPTH + 1),
+    ] {
+        seen.push(Seen::Replied(isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), json!([levels])],
+        )));
+    }
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+fn nested(levels: usize) -> Value {
+    (1..levels).fold(json!([]), |inner, _| json!([inner]))
+}
+
+#[test]
+fn a_call_value_at_the_nesting_bound_crosses_and_one_level_deeper_is_refused_on_both_targets() {
+    let (mut desktop, mut page) = providers(NESTED);
+    let on_desktop = nested_steps(&mut desktop);
+    let on_the_web = nested_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let Some(Seen::Asked(Ok(asked))) = on_the_web.last() else {
+        panic!("the answers are asked for, not {on_the_web:?}");
+    };
+    let deep = "nests deeper than 64 levels of arrays and objects, the bound on a call";
+    let inner = "[0]".repeat(CALL_DEPTH);
+    let answer = |call: u64, ok: bool, value: Value| {
+        (
+            String::from("answer"),
+            json!({ "call": call, "ok": ok, "value": value }),
+        )
+    };
+    let seen: Vec<(String, Value)> = asked
+        .iter()
+        .map(|request| (request.member.clone(), request.argument.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            answer(1, true, nested(CALL_DEPTH)),
+            answer(
+                2,
+                false,
+                json!(format!(
+                    "the provider returned a value that is not plain data: result{inner} {deep}"
+                )),
+            ),
+            (
+                String::from("call"),
+                json!({ "provider": "words", "function": "count", "args": [nested(CALL_DEPTH)] }),
+            ),
+            answer(
+                4,
+                true,
+                json!(format!(
+                    "rejected: TypeError: words.count expects plain data: arguments[0]{inner} {deep}"
+                )),
+            ),
+        ]
+    );
+}
+
+const EVALUATING: &str = "tx.use is answered only after the plugin's entry module has evaluated; await a provider from a command, a key or a view";
+
+const EAGER_USER: &str = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+let shown = "none";
+try {
+  shown = await words.get();
+} catch (error) {
+  shown = `refused ${message(error)}`;
+}
+const early = words.get().then((value) => `answered ${value}`, (error: unknown) => `refused later ${message(error)}`);
+const show = (value: unknown): void => { shown = String(value); };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "e") {
+      early.then(show);
+    }
+    if (key.key === "l") {
+      words.get().then(show);
+    }
+  },
+});
+"#;
+
+const UNCAUGHT_USER: &str = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+const value = await words.get();
+tx.mount({ view: () => ({ type: "text", text: value }) });
+"#;
+
+fn users(source: &str) -> (Result<DesktopIsolate, Failure>, Result<Page, Failure>) {
+    users_within(source, Limits::default())
+}
+
+fn users_within(
+    source: &str,
+    limits: Limits,
+) -> (Result<DesktopIsolate, Failure>, Result<Page, Failure>) {
+    let files = [("index.ts", source)];
+    let grant = || Grant {
+        uses: vec![String::from("words")],
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let desktop = Desktop::new(VERSION, limits).start(&Plugin {
+        grant: grant(),
+        ..marketplace.plugin("index.ts")
+    });
+    let page = Page::granted(&files, "index.ts", limits, Gate::new(grant(), Target::Web));
+    (desktop, page)
+}
+
+const STUCK_TWICE: &str = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+try {
+  await words.get();
+} catch {}
+const value = await words.get();
+tx.mount({ view: () => ({ type: "text", text: value }) });
+"#;
+
+#[test]
+fn a_provider_awaited_while_the_entry_module_evaluates_is_refused_and_one_not_awaited_is_answered_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(EAGER_USER);
+    let mut desktop = desktop.expect("the plugin catches and mounts on the desktop");
+    let mut page = page.expect("the plugin catches and mounts on the web");
+    let steps = [
+        Step::View,
+        Step::Requests,
+        Step::Settle(2, Settlement::Fulfil(Some(json!("words answers")))),
+        Step::Key("e"),
+        Step::View,
+        Step::Key("l"),
+        Step::Requests,
+        Step::Settle(3, Settlement::Fulfil(Some(json!("words answers again")))),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    let text =
+        |text: String| Seen::Replied(Ok(Reply::Value(json!({ "type": "text", "text": text }))));
+    let nothing = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    let call = |id: u64| {
+        Seen::Asked(Ok(vec![HostRequest {
+            id,
+            member: String::from("call"),
+            argument: json!({ "provider": "words", "function": "get", "args": [] }),
+        }]))
+    };
+    assert_eq!(
+        on_the_web,
+        [
+            text(format!("refused {EVALUATING}")),
+            call(2),
+            Seen::Done(Ok(())),
+            nothing(),
+            text(String::from("answered words answers")),
+            nothing(),
+            call(3),
+            Seen::Done(Ok(())),
+            text(String::from("words answers again")),
+        ]
+    );
+}
+
+#[test]
+fn an_entry_module_still_stuck_after_its_provider_calls_are_refused_is_unfinished_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(STUCK_TWICE);
+    let on_desktop = desktop
+        .err()
+        .expect("the module is unfinished on the desktop");
+    let on_the_web = page.err().expect("the module is unfinished on the web");
+    assert_eq!(on_the_web, on_desktop);
+    assert_eq!(
+        on_the_web,
+        Failure {
+            cause: Cause::Load,
+            message: String::from(
+                "the entry module did not finish evaluating: it awaits something that never settles"
+            ),
+            position: None,
+        }
+    );
+}
+
+#[test]
+fn the_demonstration_wordcount_asks_for_its_greeting_while_it_evaluates_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(include_str!("../../../plugins/demo/wordcount.ts"));
+    let mut desktop = desktop.expect("wordcount starts on the desktop");
+    let mut page = page.expect("wordcount starts on the web");
+    let steps = [
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("words greets wordcount")))),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    assert_eq!(
+        on_the_web[0],
+        Seen::Asked(Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("call"),
+            argument: json!({ "provider": "words", "function": "greet", "args": [] }),
+        }]))
+    );
+    let Seen::Replied(Ok(Reply::Value(view))) = &on_the_web[2] else {
+        panic!("the view is described, not {on_the_web:?}");
+    };
+    assert!(
+        view.to_string().contains("words greets wordcount"),
+        "{view}"
+    );
+}
+
+#[test]
+fn an_entry_module_that_awaits_a_provider_uncaught_fails_with_the_refusal_on_the_web_as_on_the_desktop()
+ {
+    let (desktop, page) = users(UNCAUGHT_USER);
+    let on_desktop = desktop
+        .err()
+        .expect("the refusal is uncaught on the desktop");
+    let on_the_web = page.err().expect("the refusal is uncaught on the web");
+    assert_eq!(on_the_web, on_desktop);
+    assert_eq!(
+        on_the_web,
+        Failure {
+            cause: Cause::Exception,
+            message: format!("Error: {EVALUATING}"),
+            position: None,
+        }
+    );
+}
+
+#[test]
+fn an_entry_module_that_runs_on_after_its_provider_call_is_refused_is_stopped_by_the_time_bound_on_the_web_as_on_the_desktop()
+ {
+    let source = r#"const words = tx.use<{ get: () => Promise<string> }>("words");
+try {
+  await words.get();
+} catch {}
+for (;;) {}
+"#;
+    let limits = Limits {
+        time: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let (desktop, page) = users_within(source, limits);
+    let on_desktop = desktop.err().expect("the run is stopped on the desktop");
+    let on_the_web = page.err().expect("the run is stopped on the web");
+    assert_eq!(on_the_web, unpositioned_in_time(on_desktop));
+    assert_eq!(
+        on_the_web,
+        Failure {
+            cause: Cause::Time,
+            message: String::from("the plugin ran longer than the time bound of 50 ms"),
+            position: None,
+        }
+    );
+}
+
+const AWAITED_USE: &str = r#"type Words = { get: () => Promise<string> };
+const words = await tx.use<Words>("words");
+let shown = `then is ${typeof (words as unknown as Record<string, unknown>).then}`;
+const show = (value: unknown): void => { shown = String(value); };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "g") {
+      words.get().then(show);
+    }
+    if (key.key === "a") {
+      (async () => (await tx.use<Words>("words")).get())().then(show);
+    }
+  },
+});
+"#;
+
+#[test]
+fn what_tx_use_returns_can_be_awaited_and_then_called_on_the_web_as_on_the_desktop() {
+    let (desktop, page) = users(AWAITED_USE);
+    let mut desktop = desktop.expect("the plugin awaits tx.use and mounts on the desktop");
+    let mut page = page.expect("the plugin awaits tx.use and mounts on the web");
+    let steps = [
+        Step::View,
+        Step::Key("g"),
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("words answers")))),
+        Step::View,
+        Step::Key("a"),
+        Step::Requests,
+        Step::Settle(2, Settlement::Fulfil(Some(json!("words answers again")))),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    let text =
+        |text: &str| Seen::Replied(Ok(Reply::Value(json!({ "type": "text", "text": text }))));
+    let nothing = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    let call = |id: u64| {
+        Seen::Asked(Ok(vec![HostRequest {
+            id,
+            member: String::from("call"),
+            argument: json!({ "provider": "words", "function": "get", "args": [] }),
+        }]))
+    };
+    assert_eq!(
+        on_the_web,
+        [
+            text("then is undefined"),
+            nothing(),
+            call(1),
+            Seen::Done(Ok(())),
+            text("words answers"),
+            nothing(),
+            call(2),
+            Seen::Done(Ok(())),
+            text("words answers again"),
+        ]
+    );
+}
+
+const LISTING_PROVIDER: &str = r"tx.provide({
+  listed: async (call: Call) =>
+    `${call.caller.plugin} sees ${(await tx.plugins.list()).map((plugin) => plugin.name).join(' ')}`,
+});
+";
+
+#[test]
+fn on_the_web_a_provider_that_awaits_a_capability_while_it_answers_asks_the_page_and_then_answers()
+{
+    let files = [("index.ts", LISTING_PROVIDER)];
+    let grant = Grant {
+        plugins: true,
+        ..Grant::default()
+    };
+    let mut page = Page::declared(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant, Target::Web),
+        true,
+    )
+    .expect("the provider starts on the web");
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    assert_eq!(
+        page.call(
+            Offer::Provider,
+            "",
+            &[json!(1), caller, json!("listed"), json!([])]
+        ),
+        Ok(Reply::Value(Value::Null))
+    );
+    let asked = page.asked();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|asked| (asked.kind.as_str(), asked.json.as_str()))
+            .collect::<Vec<_>>(),
+        [("list", "null")]
+    );
+    assert_eq!(page.requests(), Ok(Vec::new()));
+    let listed = vec![PluginInfo {
+        name: String::from("notes"),
+        marketplace: String::from("tools"),
+        description: None,
+    }];
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Ok(Delivery::value(listing(&listed))),
+    })
+    .expect("the listing is settled");
+    assert_eq!(
+        page.requests(),
+        Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("answer"),
+            argument: json!({ "call": 1, "ok": true, "value": "issues sees notes" }),
+        }])
+    );
 }

@@ -11,17 +11,18 @@ use crate::{
     Body, HostRequest, Limits, Offer, Offered, Reply, Settlement,
     capability::Completion,
     failure::{
-        Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime,
-        shortened,
+        Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime, shortened,
     },
     module::{self, Budget, refused},
     strip::{Language, Stripped, strip_for_runner},
 };
 
-const HOSTS: [(&str, &str); 12] = [
+const HOSTS: [(&str, &str); 14] = [
     ("./plain.ts", include_str!("plain.ts")),
     ("./requests.ts", include_str!("requests.ts")),
     ("./prelude.ts", include_str!("prelude.ts")),
+    ("./provided.ts", include_str!("provided.ts")),
+    ("./invocation.ts", include_str!("invocation.ts")),
     ("./capabilities.ts", include_str!("capabilities.ts")),
     ("./intrinsic.ts", include_str!("intrinsic.ts")),
     ("./describe.ts", include_str!("describe.ts")),
@@ -95,6 +96,7 @@ pub struct Script {
     units: Vec<Unit>,
     refusals: Vec<Failure>,
     limits: Limits,
+    provides: bool,
 }
 
 struct Gathering<'a, F> {
@@ -335,7 +337,13 @@ impl Script {
             units: placed,
             refusals,
             limits,
+            provides: false,
         }
+    }
+
+    #[must_use]
+    pub fn providing(self, provides: bool) -> Self {
+        Self { provides, ..self }
     }
 
     #[must_use]
@@ -353,6 +361,7 @@ impl Script {
         let target = match offer {
             Offer::Screen => "screen",
             Offer::Command => "command",
+            Offer::Provider => "provider",
         };
         json!([target, member, arguments, verdicts]).to_string()
     }
@@ -454,13 +463,16 @@ impl Script {
     fn interpret(&self, kind: &str, payload: Value, source: &str) -> Option<Answer> {
         match kind {
             "started" => {
-                let screen = payload.get("screen")?.as_bool()?;
-                let command = payload.get("command")?.as_bool()?;
-                Some(if screen || command {
-                    Answer::Started(Offered { screen, command })
-                } else {
-                    Answer::Failed(Failure::new(Cause::Registration, NOTHING))
-                })
+                let offered = Offered {
+                    screen: payload.get("screen")?.as_bool()?,
+                    command: payload.get("command")?.as_bool()?,
+                    provider: payload.get("provider")?.as_bool()?,
+                };
+                Some(
+                    offered
+                        .registered(self.provides)
+                        .map_or_else(Answer::Failed, Answer::Started),
+                )
             }
             "reply" => Some(Answer::Reply(Reply::Value(payload))),
             "waiting" => (payload == Value::Bool(true)).then_some(Answer::Reply(Reply::Waiting)),

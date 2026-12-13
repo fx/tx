@@ -41,6 +41,24 @@ const failure = (cause: string, message: string, stack: string | null): object =
   return fields;
 };
 
+type Settled =
+  | { readonly state: "pending" }
+  | { readonly state: "fulfilled"; readonly value: unknown }
+  | { readonly state: "rejected"; readonly reason: unknown };
+
+const watch = (promise: Promise<unknown>): (() => Settled) => {
+  let settled: Settled = { state: "pending" };
+  promise.then(
+    (value: unknown) => {
+      settled = { state: "fulfilled", value };
+    },
+    (reason: unknown) => {
+      settled = { state: "rejected", reason };
+    },
+  );
+  return () => settled;
+};
+
 export interface Scope {
   readonly postMessage: (message: string) => void;
   readonly addEventListener: Listen;
@@ -141,4 +159,5 @@ export class Channel {
   }
 }
 
-export { record };
+export type { Settled };
+export { record, watch };

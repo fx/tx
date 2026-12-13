@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 17] = [
+pub const SCENARIOS: [(&str, Scenario); 18] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -63,6 +63,10 @@ pub const SCENARIOS: [(&str, Scenario); 17] = [
     (
         "the demonstration launcher claims the home screen and opens a plugin",
         launched,
+    ),
+    (
+        "a plugin calls the capability another provides, directly, through a provider that awaits it, and to a provider that awaits a host capability, which learns who called and is contained when it fails",
+        provided,
     ),
 ];
 
@@ -165,6 +169,7 @@ fn run_natively(
             marketplace: deployment.marketplace(marketplace),
             entry: entry.to_owned(),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         },
         name: entry.split('/').next().unwrap_or(entry).to_owned(),
         args: Vec::new(),
@@ -972,6 +977,57 @@ fn launcher(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 fn launched(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     context.deployment.offer_only(&[fixtures::SHOWCASE])?;
     let outcome = launcher(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn using(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=wordy", TALL)?;
+    let asked = displays(
+        &mut page,
+        "wordy needs your approval",
+        "uses words ^1.0.0 of marketplace provided",
+    )?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("wordy ready")?;
+    page.key(&letter("g").down)?;
+    let greeted = displays(
+        &mut page,
+        "greeted:",
+        "greeted: words answers wordy of marketplace provided",
+    )?;
+    page.key(&letter("p").down)?;
+    let relayed = displays(
+        &mut page,
+        "relayed:",
+        "relayed: phrases for wordy after words answers phrases of marketplace provided",
+    )?;
+    page.key(&letter("l").down)?;
+    let listed = displays(
+        &mut page,
+        "listed:",
+        "listed: wordy sees phrases words wordy",
+    )?;
+    page.key(&letter("s").down)?;
+    let spun = displays(
+        &mut page,
+        "spun:",
+        "spun: Error: the provider words failed: the plugin ran longer than the time bound of 1000 ms",
+    )?;
+    page.key(&letter("g").down)?;
+    let again = displays(
+        &mut page,
+        "greeted:",
+        "greeted: words answers wordy of marketplace provided",
+    )?;
+    page.close()?;
+    Ok(vec![asked, greeted, relayed, listed, spun, again])
+}
+
+fn provided(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer(&[fixtures::PROVIDED])?;
+    let outcome = using(context);
     context.deployment.offer(&[])?;
     outcome
 }

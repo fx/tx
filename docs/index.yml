@@ -520,5 +520,5 @@ changes:
     path: changes/0060-let-plugins-provide-capabilities.md
     description: Let a plugin provide named functions that other plugins declare they use, with calls carried by the host, approval that shows a provider's reach, and withholding when something used is missing
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0052", "0053"]

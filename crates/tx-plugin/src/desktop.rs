@@ -23,8 +23,7 @@ use crate::{
     Settlement, Streams, Value,
     capability::{Completion, Context as Moment, Effect, Gate, Target},
     failure::{
-        Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized,
-        overtime,
+        Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
     },
     marketplace::Marketplace,
     perform::{Host, Listing, Notify, Shelved},
@@ -40,6 +39,10 @@ const CAPABILITIES_NAME: &str = "tx:capabilities";
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
 const REQUESTS_NAME: &str = "tx:requests";
+const PROVIDED: &str = include_str!("provided.ts");
+const PROVIDED_NAME: &str = "tx:provided";
+const INVOCATION: &str = include_str!("invocation.ts");
+const INVOCATION_NAME: &str = "tx:invocation";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const UNFINISHED: &str =
@@ -446,10 +449,18 @@ fn evaluated<'js>(
         let completion = capabilities
             .outstanding()
             .then(|| capabilities.wait())
-            .flatten()
-            .ok_or_else(|| Failure::new(Cause::Load, UNFINISHED))?;
+            .flatten();
         let _again = sandbox.arm();
-        delivered(sandbox, ctx, host, completion)?;
+        match completion {
+            Some(completion) => delivered(sandbox, ctx, host, completion)?,
+            None => {
+                if !sandbox.run(ctx, || {
+                    host.get::<_, Function>("refuse")?.call::<_, bool>(())
+                })? {
+                    return Err(Failure::new(Cause::Load, UNFINISHED));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -462,6 +473,37 @@ fn exported<'js>(
 ) -> rquickjs::Result<Function<'js>> {
     let (module, _) = Module::declare(ctx.clone(), name, code)?.eval()?;
     module.get(export)
+}
+
+fn tracking(runtime: &Runtime) -> Rejections {
+    let rejections: Rejections = Rc::default();
+    let tracked = Rc::clone(&rejections);
+    runtime.set_host_promise_rejection_tracker(Some(Box::new(
+        move |ctx, promise, reason, handled| {
+            if handled {
+                tracked.borrow_mut().retain(|(stored, _)| {
+                    stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
+                });
+            } else {
+                tracked.borrow_mut().push((
+                    Persistent::save(&ctx, promise),
+                    Persistent::save(&ctx, reason),
+                ));
+            }
+        },
+    )));
+    rejections
+}
+
+type Copiers<'js> = (Function<'js>, Function<'js>, Function<'js>);
+
+fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
+    let (module, _) = Module::declare(ctx.clone(), PLAIN_NAME, code)?.eval()?;
+    Ok((
+        module.get("copied")?,
+        module.get("stored")?,
+        module.get("carried")?,
+    ))
 }
 
 fn requester<'js>(ctx: &Ctx<'js>, capabilities: &Rc<Host>) -> rquickjs::Result<Function<'js>> {
@@ -484,6 +526,18 @@ enum Step {
     Ended(Ending),
     Reading,
     Stuck,
+}
+
+pub(crate) trait Router {
+    fn route(&mut self, isolate: &mut DesktopIsolate) -> Result<bool, Failure>;
+}
+
+struct Unrouted;
+
+impl Router for Unrouted {
+    fn route(&mut self, _: &mut DesktopIsolate) -> Result<bool, Failure> {
+        Ok(false)
+    }
 }
 
 pub struct DesktopIsolate {
@@ -523,22 +577,7 @@ impl Desktop {
         let watch = Rc::new(Watch::default());
         let interrupt = Rc::clone(&watch);
         runtime.set_interrupt_handler(Some(Box::new(move || interrupt.interrupt())));
-        let rejections: Rejections = Rc::default();
-        let tracked = Rc::clone(&rejections);
-        runtime.set_host_promise_rejection_tracker(Some(Box::new(
-            move |ctx, promise, reason, handled| {
-                if handled {
-                    tracked.borrow_mut().retain(|(stored, _)| {
-                        stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
-                    });
-                } else {
-                    tracked.borrow_mut().push((
-                        Persistent::save(&ctx, promise),
-                        Persistent::save(&ctx, reason),
-                    ));
-                }
-            },
-        )));
+        let rejections = tracking(&runtime);
         let modules = Rc::new(RefCell::new(Modules {
             marketplace,
             stripped: HashMap::new(),
@@ -556,6 +595,8 @@ impl Desktop {
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
+        let provided = strip(PROVIDED_NAME, PROVIDED, Language::TypeScript)?;
+        let invocation = strip(INVOCATION_NAME, INVOCATION, Language::TypeScript)?;
         let streams: Slot = Rc::default();
         let capabilities = Rc::new(Host::new(
             Gate::new(plugin.grant.clone(), Target::Desktop),
@@ -570,15 +611,18 @@ impl Desktop {
                 for name in AMBIENT {
                     globals.remove(name)?;
                 }
-                let copied = exported(&ctx, PLAIN_NAME, &plain.code, "copied")?;
+                let (copied, stored, carried) = copiers(&ctx, &plain.code)?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
-                let connection: Object =
-                    connect.call((requester(&ctx, &capabilities)?, copied.clone()))?;
+                let connection: Object = connect.call((requester(&ctx, &capabilities)?, stored))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;
                 hooks.set("emit", emitter(&ctx, &streams)?)?;
+                let provision = exported(&ctx, PROVIDED_NAME, &provided.code, "provision")?;
+                hooks.set("provision", provision.call::<_, Object>((carried,))?)?;
+                let invocations = exported(&ctx, INVOCATION_NAME, &invocation.code, "invocations")?;
+                hooks.set("invocations", invocations.call::<_, Object>(())?)?;
                 let install = exported(&ctx, PRELUDE_NAME, &prelude.code, "install")?;
                 install.call((self.version.as_str(), copied, hooks))
             })?;
@@ -592,9 +636,7 @@ impl Desktop {
             let offered = offered_by(&sandbox, &ctx, &host)?;
             Ok((Persistent::save(&ctx, host), offered))
         })?;
-        if offered == Offered::default() {
-            return Err(Failure::new(Cause::Registration, NOTHING));
-        }
+        let offered = offered.registered(plugin.provides)?;
         Ok(DesktopIsolate {
             sandbox,
             host,
@@ -617,10 +659,15 @@ fn offered_by<'js>(
         .run(ctx, || {
             let offered: Object = host.get::<_, Function>("offered")?.call(())?;
             let problem: Option<String> = host.get::<_, Function>("problem")?.call(())?;
-            Ok((offered.get("screen")?, offered.get("command")?, problem))
+            let offered = Offered {
+                screen: offered.get("screen")?,
+                command: offered.get("command")?,
+                provider: offered.get("provider")?,
+            };
+            Ok((offered, problem))
         })
-        .and_then(|(screen, command, problem)| {
-            problem.map_or(Ok(Offered { screen, command }), |problem| {
+        .and_then(|(offered, problem)| {
+            problem.map_or(Ok(offered), |problem| {
                 Err(Failure::new(Cause::Registration, problem))
             })
         })
@@ -678,6 +725,7 @@ impl DesktopIsolate {
         let target = match offer {
             Offer::Screen => "screen",
             Offer::Command => "command",
+            Offer::Provider => "provider",
         };
         let arguments = Value::Array(arguments.to_vec()).to_string();
         let sandbox = &self.sandbox;
@@ -749,15 +797,25 @@ impl DesktopIsolate {
         invocation: &Invocation,
         streams: Box<dyn Streams>,
     ) -> Result<Ending, Failure> {
+        self.routed(invocation, streams, &mut Unrouted)
+    }
+
+    pub(crate) fn routed(
+        &mut self,
+        invocation: &Invocation,
+        streams: Box<dyn Streams>,
+        router: &mut dyn Router,
+    ) -> Result<Ending, Failure> {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }
         self.streams.replace(Some(streams));
-        let during = self.capabilities.during(Moment {
+        let capabilities = Rc::clone(&self.capabilities);
+        let during = capabilities.during(Moment {
             headless: true,
             key: false,
         });
-        let outcome = self.drive(invocation);
+        let outcome = self.drive(invocation, router);
         drop(during);
         self.streams.replace(None);
         if let Err(failure) = &outcome {
@@ -790,7 +848,11 @@ impl DesktopIsolate {
         })
     }
 
-    fn drive(&self, invocation: &Invocation) -> Result<Ending, Failure> {
+    fn drive(
+        &mut self,
+        invocation: &Invocation,
+        router: &mut dyn Router,
+    ) -> Result<Ending, Failure> {
         let arguments = Value::Array(vec![invocation.to_value()]).to_string();
         let sandbox = &self.sandbox;
         let host = &self.host;
@@ -808,13 +870,10 @@ impl DesktopIsolate {
         loop {
             let step = self.step(&result)?;
             if !matches!(step, Step::Ended(_))
-                && let Some(completion) = self
-                    .capabilities
-                    .outstanding()
-                    .then(|| self.capabilities.wait())
-                    .flatten()
+                && (self.completed(self.capabilities.ready())?
+                    || router.route(self)?
+                    || self.completed(self.blocking())?)
             {
-                self.complete(completion)?;
                 continue;
             }
             match step {
@@ -822,6 +881,8 @@ impl DesktopIsolate {
                 Step::Stuck => return Err(Failure::new(Cause::Exception, UNSETTLED)),
                 Step::Reading => {
                     let text = self.input(&mut input);
+                    let sandbox = &self.sandbox;
+                    let host = &self.host;
                     self.context.with(|ctx| {
                         let _armed = sandbox.arm();
                         sandbox.run(&ctx, || {
@@ -832,6 +893,19 @@ impl DesktopIsolate {
                 }
             }
         }
+    }
+
+    fn completed(&self, completion: Option<Completion>) -> Result<bool, Failure> {
+        completion.map_or(Ok(false), |completion| {
+            self.complete(completion).map(|()| true)
+        })
+    }
+
+    fn blocking(&self) -> Option<Completion> {
+        self.capabilities
+            .outstanding()
+            .then(|| self.capabilities.wait())
+            .flatten()
     }
 
     fn step(&self, result: &Persistent<JsValue<'static>>) -> Result<Step, Failure> {
@@ -900,8 +974,16 @@ impl DesktopIsolate {
                 host.get::<_, Function>("taken")?.call::<_, String>(())
             })
         });
-        let list: Value = serde_json::from_str(&text?).unwrap_or_default();
-        Ok(HostRequest::listed(&list))
+        let list = serde_json::from_str::<Value>(&text?).map_err(|error| {
+            Failure::new(
+                Cause::Exception,
+                format!("the host cannot read the requests the plugin made: {error}"),
+            )
+        });
+        if let Err(failure) = &list {
+            self.failed = Some(failure.clone());
+        }
+        Ok(HostRequest::listed(&list?))
     }
 
     pub fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {

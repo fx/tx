@@ -27,6 +27,7 @@ interface Grid {
 interface State {
   headless: boolean;
   showing: boolean;
+  answering: boolean;
   dialog: boolean;
   next: number;
   asked: Asked[];
@@ -41,6 +42,9 @@ interface Requests {
   readonly input: (request: unknown) => Promise<never>;
   readonly grid: Grid;
   readonly command: () => void;
+  readonly request: (member: string, argument: unknown) => Promise<unknown>;
+  readonly post: (member: string, argument: unknown) => void;
+  readonly answering: (answering: boolean) => void;
   readonly taken: () => string;
   readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
   readonly delivered: (member: string, args: readonly unknown[]) => readonly unknown[];
@@ -78,27 +82,27 @@ const UNPRINTABLE =
 
 const detached = (): Asked[] => intrinsic.orphan([], null);
 
-const ask = (
-  state: State,
-  member: string,
-  argument: unknown,
-  dialog: boolean,
-): Promise<unknown> => {
-  const id = state.next;
+const post = (state: State, member: string, argument: unknown): void => {
+  const asked: Asked = intrinsic.create(null);
+  intrinsic.assign(asked, { id: state.next, member, argument });
   state.next += 1;
-  return new intrinsic.promise((resolve, reject) => {
-    const waiter: Waiter = intrinsic.create(null);
-    const asked: Asked = intrinsic.create(null);
-    intrinsic.assign(waiter, { resolve, reject, dialog });
-    intrinsic.assign(asked, { id, member, argument });
-    state.waiting[id] = waiter;
-    state.asked[state.asked.length] = asked;
-  });
+  state.asked[state.asked.length] = asked;
 };
+
+const ask = (state: State, member: string, argument: unknown, dialog: boolean): Promise<unknown> =>
+  new intrinsic.promise((resolve, reject) => {
+    const waiter: Waiter = intrinsic.create(null);
+    intrinsic.assign(waiter, { resolve, reject, dialog });
+    state.waiting[state.next] = waiter;
+    post(state, member, argument);
+  });
 
 const unshown = (state: State): string | undefined => {
   if (state.headless) {
     return "a command cannot show a dialog";
+  }
+  if (state.answering) {
+    return "the plugin is answering a call from another plugin, not showing its screen";
   }
   if (!state.screened()) {
     return "the plugin offers no screen";
@@ -216,9 +220,10 @@ const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown):
   intrinsic.remove(state.waiting, id);
   if (waiter.dialog) {
     state.dialog = false;
+    revived(outcome);
   }
   if (fulfilled) {
-    waiter.resolve(revived(outcome));
+    waiter.resolve(outcome);
   } else {
     waiter.reject(new Error(String(outcome)));
   }
@@ -229,6 +234,7 @@ const requests: Asking = (copied, screened, emit, waiting = intrinsic.create(nul
   intrinsic.assign(state, {
     headless: false,
     showing: false,
+    answering: false,
     dialog: false,
     next: 1,
     asked: detached(),
@@ -243,6 +249,14 @@ const requests: Asking = (copied, screened, emit, waiting = intrinsic.create(nul
     grid: intrinsic.freeze({ print: print(state), select: shown(state, "grid.select") }),
     command: (): void => {
       state.headless = true;
+    },
+    request: (member: string, argument: unknown): Promise<unknown> =>
+      ask(state, member, argument, false),
+    post: (member: string, argument: unknown): void => {
+      post(state, member, argument);
+    },
+    answering: (answering: boolean): void => {
+      state.answering = answering;
     },
     taken: (): string => {
       const { asked } = state;

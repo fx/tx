@@ -11,6 +11,18 @@
       "name": "demo",
       "entry": "index.ts",
       "description": "Draws every kind of node a screen can hold"
+    },
+    {
+      "name": "words",
+      "entry": "words.ts",
+      "description": "Counts words for other plugins and says who asked",
+      "provides": { "version": "1.0.0" }
+    },
+    {
+      "name": "wordcount",
+      "entry": "wordcount.ts",
+      "description": "Counts the words you type by calling words",
+      "uses": { "words": "^1.0.0" }
     }
   ]
 }

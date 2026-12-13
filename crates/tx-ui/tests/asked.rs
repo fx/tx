@@ -42,6 +42,7 @@ impl Isolate for Asking {
         Offered {
             screen: true,
             command: false,
+            provider: false,
         }
     }
 
@@ -102,6 +103,7 @@ fn a_second_dialog_asked_for_while_one_is_open_is_refused_never_dropped() {
                 marketplace: PathBuf::new(),
                 entry: String::from("index.ts"),
                 grant: tx_plugin::Grant::default(),
+                ..Plugin::default()
             },
             name: String::from("twice"),
             args: Vec::new(),

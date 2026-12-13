@@ -172,6 +172,7 @@ impl Rig {
                 marketplace: market.path().to_path_buf(),
                 entry: String::from("index.ts"),
                 grant,
+                ..Plugin::default()
             })
             .expect("the plugin starts");
         Self {

@@ -3,12 +3,13 @@ use std::{
     future,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use tx_market::{document, git::Environment, store::Store};
 use tx_plugin::{
     Change, Desktop, DesktopIsolate, Engine, Entry, Failure, Limits, Listing, Notify, Plugin,
-    Shelf, Shelved,
+    Routed, Shelf, Shelved, Signal,
 };
 
 pub struct Document(Result<PathBuf, String>);
@@ -31,6 +32,24 @@ impl Shelf for Document {
     fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
         document::change_entry(self.path()?, scope, change)
     }
+}
+
+pub type Routing = Routed<Host>;
+
+pub fn routed(
+    warnings: Vec<(PathBuf, String)>,
+    waker: Notify,
+    listing: Listing,
+    shelf: Shelved,
+) -> Routing {
+    let signal = Arc::new(Signal::default());
+    let raised = Arc::clone(&signal);
+    let woken = Arc::clone(&waker);
+    let notify: Notify = Arc::new(move || {
+        raised.raise();
+        woken();
+    });
+    Routed::new(Host::new(warnings, notify, listing, shelf)).notifying(waker, signal)
 }
 
 #[derive(Clone)]
