@@ -14,10 +14,15 @@ fn report(info: &std::panic::PanicHookInfo<'_>) {
 }
 
 fn screen() -> JsValue {
-    tx_render::screen().map_or(JsValue::NULL, |(size, text)| {
-        JsValue::from_str(
-            &json!({ "columns": size.columns, "rows": size.rows, "text": text }).to_string(),
-        )
+    tx_render::screen().map_or(JsValue::NULL, |frame| {
+        let size = frame.size();
+        let shown = json!({
+            "columns": size.columns,
+            "rows": size.rows,
+            "text": frame.text(),
+            "inks": frame.inks(),
+        });
+        JsValue::from_str(&shown.to_string())
     })
 }
 

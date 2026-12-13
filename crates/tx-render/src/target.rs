@@ -66,14 +66,14 @@ mod web {
     use gpui::App;
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, Assets, Frame, Node, Opening, Picture, Request, Size, Source, idle_on_the_web,
+        ASSET_BOUND, Assets, Frame, Node, Opening, Picture, Request, Source, idle_on_the_web,
         inline, oversized, rendered,
     };
 
     use crate::shell::open;
 
     thread_local! {
-        static SHOWN: RefCell<Option<(Size, Vec<String>)>> = const { RefCell::new(None) };
+        static SHOWN: RefCell<Option<Frame>> = const { RefCell::new(None) };
     }
 
     pub fn home() -> Node {
@@ -83,11 +83,11 @@ mod web {
     pub fn quit(_: &mut App) {}
 
     pub fn shown(frame: &Frame) {
-        SHOWN.with(|shown| shown.replace(Some((frame.size(), frame.text()))));
+        SHOWN.with(|shown| shown.replace(Some(frame.clone())));
     }
 
     #[must_use]
-    pub fn screen() -> Option<(Size, Vec<String>)> {
+    pub fn screen() -> Option<Frame> {
         SHOWN.with(|shown| shown.borrow().clone())
     }
 
