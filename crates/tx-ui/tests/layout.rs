@@ -1,11 +1,14 @@
 use serde_json::{Value, json};
 use tx_ui::{
-    CHROME, Cell, Color, Frame, Glyph, Placement, Rect, Size, Source, Style, layout, validate,
+    Cell, Color, Frame, Glyph, Ink, Placement, Rect, Size, Source, Theme, Variable, layout,
+    validate,
 };
+
+const THEME: Theme = Theme::DEFAULT;
 
 fn frame(description: &Value, columns: u16, rows: u16) -> Frame {
     let description = validate(description, &["probe"]).expect("the description is valid");
-    layout(&description.root, Size { columns, rows })
+    layout(&description.root, Size { columns, rows }, &THEME)
 }
 
 fn drawn(description: &Value, columns: u16, rows: u16) -> Vec<String> {
@@ -16,15 +19,19 @@ fn text(text: &str) -> Value {
     json!({ "type": "text", "text": text })
 }
 
-fn style(frame: &Frame, column: u16, row: u16) -> Style {
+fn ink(frame: &Frame, column: u16, row: u16) -> Ink {
     frame
         .cell(column, row)
-        .map(|cell| cell.style.clone())
+        .map(|cell| cell.ink)
         .expect("the cell is on screen")
 }
 
-fn color(text: &str) -> Option<Color> {
-    Color::parse(text)
+fn color(text: &str) -> Color {
+    Color::parse(text).expect("the colour is #rrggbb")
+}
+
+fn paint(variable: Variable, beneath: Option<Color>) -> Ink {
+    THEME.paint(variable, beneath)
 }
 
 #[test]
@@ -137,13 +144,13 @@ fn a_fixed_size_is_cut_off_by_a_parent_with_less_and_pushes_nothing() {
 fn the_root_is_given_the_whole_space_or_its_own_size() {
     let growing = json!({ "type": "row", "children": [{ "type": "text", "text": "", "grow": true, "bg": "#101010" }] });
     let frame = frame(&growing, 4, 2);
-    assert_eq!(style(&frame, 3, 0).bg, color("#101010"));
-    assert_eq!(style(&frame, 3, 1).bg, None);
+    assert_eq!(ink(&frame, 3, 0).bg, Some(color("#101010")));
+    assert_eq!(ink(&frame, 3, 1).bg, None);
     let sized = json!({ "type": "text", "text": "abcdef", "width": 2, "bg": "#202020" });
     let frame = self::frame(&sized, 4, 1);
     assert_eq!(frame.text(), ["ab"]);
-    assert_eq!(style(&frame, 1, 0).bg, color("#202020"));
-    assert_eq!(style(&frame, 2, 0).bg, None);
+    assert_eq!(ink(&frame, 1, 0).bg, Some(color("#202020")));
+    assert_eq!(ink(&frame, 2, 0).bg, None);
 }
 
 #[test]
@@ -206,33 +213,143 @@ fn a_container_style_is_the_default_for_its_children() {
         ],
     });
     let frame = frame(&description, 4, 3);
+    let column = Ink {
+        fg: color("#111111"),
+        bg: None,
+        bold: true,
+    };
+    assert_eq!(ink(&frame, 0, 0), column);
     assert_eq!(
-        style(&frame, 0, 0),
-        Style {
-            variable: Some(String::from("muted")),
-            fg: color("#111111"),
-            bg: None,
-            bold: Some(true),
-        }
-    );
-    assert_eq!(
-        style(&frame, 0, 1),
-        Style {
-            variable: Some(String::from("danger")),
+        ink(&frame, 0, 1),
+        Ink {
             fg: color("#222222"),
             bg: None,
-            bold: Some(false),
+            bold: false,
         }
     );
-    let row = Style {
-        variable: Some(String::from("muted")),
-        fg: color("#111111"),
-        bg: color("#333333"),
-        bold: Some(true),
+    let row = Ink {
+        bg: Some(color("#333333")),
+        ..column
     };
-    assert_eq!(style(&frame, 0, 2), row);
-    assert_eq!(style(&frame, 2, 2), row);
-    assert_eq!(style(&frame, 3, 2), Style::default());
+    assert_eq!(ink(&frame, 0, 2), row);
+    assert_eq!(ink(&frame, 2, 2), row);
+    assert_eq!(ink(&frame, 3, 2), THEME.canvas());
+}
+
+#[test]
+fn a_node_without_a_style_is_drawn_as_content_on_the_canvas() {
+    let frame = frame(&text("a"), 2, 2);
+    assert_eq!(ink(&frame, 0, 0), paint(Variable::Content, None));
+    assert_eq!(ink(&frame, 1, 1), THEME.canvas());
+    assert_eq!(
+        THEME.canvas(),
+        Ink {
+            fg: THEME.foreground,
+            bg: None,
+            bold: false,
+        }
+    );
+}
+
+#[test]
+fn a_variable_is_drawn_as_the_theme_resolves_it() {
+    for variable in Variable::ALL {
+        let description = json!({ "type": "text", "text": "x", "variable": variable.name() });
+        assert_eq!(
+            ink(&frame(&description, 1, 1), 0, 0),
+            paint(variable, None),
+            "{}",
+            variable.name()
+        );
+    }
+}
+
+#[test]
+fn a_variable_this_release_does_not_define_is_drawn_as_content() {
+    let description = json!({
+        "type": "col",
+        "variable": "strong",
+        "children": [{ "type": "text", "text": "x", "variable": "sparkle" }],
+    });
+    assert_eq!(
+        ink(&frame(&description, 1, 1), 0, 0),
+        paint(Variable::Content, None)
+    );
+}
+
+#[test]
+fn explicit_members_on_a_node_take_precedence_over_its_variable() {
+    let description = json!({
+        "type": "text",
+        "text": "x",
+        "variable": "cursor",
+        "fg": "#010101",
+        "bold": true,
+    });
+    assert_eq!(
+        ink(&frame(&description, 1, 1), 0, 0),
+        Ink {
+            fg: color("#010101"),
+            bg: paint(Variable::Cursor, None).bg,
+            bold: true,
+        }
+    );
+    let background = json!({ "type": "text", "text": "x", "variable": "cursor", "bg": "#020202" });
+    assert_eq!(
+        ink(&frame(&background, 1, 1), 0, 0),
+        Ink {
+            bg: Some(color("#020202")),
+            ..paint(Variable::Cursor, None)
+        }
+    );
+}
+
+#[test]
+fn a_node_variable_takes_precedence_over_its_container_style() {
+    let description = json!({
+        "type": "col",
+        "fg": "#010101",
+        "bold": true,
+        "bg": "#020202",
+        "children": [
+            { "type": "text", "text": "x", "variable": "muted" },
+            { "type": "text", "text": "y", "variable": "cursor" },
+        ],
+    });
+    let frame = frame(&description, 1, 2);
+    assert_eq!(
+        ink(&frame, 0, 0),
+        paint(Variable::Muted, Some(color("#020202")))
+    );
+    assert_eq!(
+        ink(&frame, 0, 1),
+        Ink {
+            fg: color("#020202"),
+            bg: Some(THEME.foreground),
+            bold: false,
+        }
+    );
+}
+
+#[test]
+fn an_inverted_container_fills_the_cells_it_has() {
+    let description = json!({
+        "type": "col",
+        "children": [
+            { "type": "row", "width": 4, "variable": "cursor", "children": [text("ab")] },
+            text("c"),
+        ],
+    });
+    let frame = frame(&description, 5, 2);
+    let bar = paint(Variable::Cursor, None);
+    assert_eq!(ink(&frame, 0, 0), bar);
+    assert_eq!(ink(&frame, 3, 0), bar);
+    assert_eq!(
+        frame.cell(3, 0).map(|cell| &cell.glyph),
+        Some(&Glyph::Blank)
+    );
+    assert_eq!(ink(&frame, 4, 0), THEME.canvas());
+    assert_eq!(ink(&frame, 0, 1), paint(Variable::Content, None));
 }
 
 #[test]
@@ -241,38 +358,30 @@ fn a_box_frame_is_chrome_unless_the_box_sets_its_own() {
         "type": "row",
         "bg": "#010101",
         "fg": "#020202",
+        "bold": true,
         "children": [
             { "type": "box", "title": "t", "children": [text("x")] },
-            { "type": "box", "variable": "danger", "fg": "#030303", "bold": true, "children": [text("y")] },
+            { "type": "box", "variable": "danger", "fg": "#030303", "children": [text("y")] },
         ],
     });
     let frame = frame(&plain, 10, 3);
-    let chrome = Style {
-        variable: Some(CHROME.to_owned()),
-        fg: None,
-        bg: color("#010101"),
-        bold: None,
-    };
-    assert_eq!(style(&frame, 0, 0), chrome);
-    assert_eq!(style(&frame, 2, 0), chrome);
+    let chrome = paint(Variable::Chrome, Some(color("#010101")));
+    assert_eq!(ink(&frame, 0, 0), chrome);
+    assert_eq!(ink(&frame, 2, 0), chrome);
     assert_eq!(
-        style(&frame, 1, 1),
-        Style {
-            variable: None,
+        ink(&frame, 1, 1),
+        Ink {
             fg: color("#020202"),
-            bg: color("#010101"),
-            bold: None,
+            bg: Some(color("#010101")),
+            bold: true,
         }
     );
-    assert_eq!(
-        style(&frame, 5, 0),
-        Style {
-            variable: Some(String::from("danger")),
-            fg: color("#030303"),
-            bg: color("#010101"),
-            bold: Some(true),
-        }
-    );
+    let danger = Ink {
+        fg: color("#030303"),
+        ..paint(Variable::Danger, Some(color("#010101")))
+    };
+    assert_eq!(ink(&frame, 5, 0), danger);
+    assert_eq!(ink(&frame, 6, 1), danger);
 }
 
 #[test]
@@ -365,7 +474,7 @@ fn the_frame_reports_its_size_and_cells() {
         frame.cell(1, 1),
         Some(&Cell {
             glyph: Glyph::Narrow(String::from("d")),
-            style: Style::default(),
+            ink: THEME.canvas(),
         })
     );
     assert_eq!(frame.cell(3, 0), None);

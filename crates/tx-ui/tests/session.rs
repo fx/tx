@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position};
 use tx_ui::{
     Answer, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers, NodeEvent, Pacer, Press,
-    Reserved, Session, Size, diagnostic, idle, layout, press,
+    Reserved, Session, Size, Theme, diagnostic, idle, layout, press,
 };
 
 const SIZE: Size = Size {
@@ -341,7 +341,8 @@ fn with_no_plugin_the_host_says_how_to_open_one_and_names_the_reserved_keys() {
             Size {
                 columns: 70,
                 rows: 4
-            }
+            },
+            &Theme::DEFAULT,
         )
         .text(),
         [
@@ -588,6 +589,7 @@ fn screen(position: bool, message: &str, rows: u16) -> Vec<String> {
     layout(
         &diagnostic("sample", &failure, Path::new("/nowhere"), size),
         size,
+        &Theme::DEFAULT,
     )
     .text()
 }

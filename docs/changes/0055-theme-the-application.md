@@ -62,9 +62,9 @@ The [Theming](../specs/theming/) spec owns the behavior this change implements, 
 - [x] Variables and the default theme
   - [x] The variable set and the default theme's concrete colours
   - [x] Record the colours in the Theming spec
-- [ ] Resolution in descriptions
-  - [ ] Resolve `variable` with explicit style taking precedence and container defaults
-  - [ ] Frame of a box drawn in `chrome` unless set
+- [x] Resolution in descriptions
+  - [x] Resolve `variable` with explicit style taking precedence and container defaults
+  - [x] Frame of a box drawn in `chrome` unless set
 - [ ] Colour for headless output
   - [ ] The precedence function and its table-driven tests
 

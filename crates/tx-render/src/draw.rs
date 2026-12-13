@@ -4,12 +4,11 @@ use gpui::{
     AnyElement, FontWeight, ImageSource, ObjectFit, RenderImage, SharedString, div, img,
     prelude::*, px, rgb, size,
 };
-use tx_ui::{Cache, Frame, Glyph, Picture, Placement, Request, State, Style};
+use tx_ui::{Cache, Frame, Glyph, Ink, Picture, Placement, Request, State, Theme, Variable};
 
 use crate::Cell;
 
 const PLACEHOLDER: &str = "░";
-const PLACEHOLDER_COLOR: u32 = 0x006b_7280;
 
 #[derive(Clone, Copy)]
 pub struct Metrics {
@@ -36,7 +35,7 @@ struct Run {
     y: u32,
     cells: u32,
     text: String,
-    style: Style,
+    ink: Ink,
 }
 
 fn count(index: usize) -> u32 {
@@ -59,7 +58,7 @@ fn runs(frame: &Frame) -> Vec<Run> {
             let joins = cells == 1
                 && current
                     .as_ref()
-                    .is_some_and(|run| run.style == cell.style && run.x + run.cells == x);
+                    .is_some_and(|run| run.ink == cell.ink && run.x + run.cells == x);
             if joins && let Some(run) = current.as_mut() {
                 run.text.push_str(text);
                 run.cells += 1;
@@ -71,12 +70,12 @@ fn runs(frame: &Frame) -> Vec<Run> {
                 y,
                 cells,
                 text: text.to_owned(),
-                style: cell.style.clone(),
+                ink: cell.ink,
             });
         }
         runs.extend(current);
     }
-    runs.retain(|run| run.style.bg.is_some() || run.text.chars().any(|part| part != ' '));
+    runs.retain(|run| run.ink.bg.is_some() || run.text.chars().any(|part| part != ' '));
     runs
 }
 
@@ -88,14 +87,12 @@ fn text(run: Run, metrics: Metrics) -> AnyElement {
         .w(metrics.left(run.cells))
         .h(px(metrics.cell.height))
         .overflow_hidden()
-        .whitespace_nowrap();
-    if let Some(color) = run.style.fg {
-        element = element.text_color(rgb(color.rgb()));
-    }
-    if let Some(color) = run.style.bg {
+        .whitespace_nowrap()
+        .text_color(rgb(run.ink.fg.rgb()));
+    if let Some(color) = run.ink.bg {
         element = element.bg(rgb(color.rgb()));
     }
-    if run.style.bold == Some(true) {
+    if run.ink.bold {
         element = element.font_weight(FontWeight::BOLD);
     }
     element
@@ -129,6 +126,7 @@ fn image(
     placement: &Placement,
     state: Option<&State<Arc<RenderImage>>>,
     metrics: Metrics,
+    theme: &Theme,
 ) -> Option<AnyElement> {
     let visible = placement.visible;
     let outer = div()
@@ -163,7 +161,7 @@ fn image(
                 outer
                     .flex()
                     .flex_col()
-                    .text_color(rgb(PLACEHOLDER_COLOR))
+                    .text_color(rgb(theme.paint(Variable::Muted, None).fg.rgb()))
                     .children(rows)
                     .into_any_element(),
             )
@@ -175,13 +173,19 @@ pub fn elements(
     frame: &Frame,
     images: &Cache<Arc<RenderImage>>,
     metrics: Metrics,
+    theme: &Theme,
 ) -> Vec<AnyElement> {
     let mut elements: Vec<AnyElement> = runs(frame)
         .into_iter()
         .map(|run| text(run, metrics))
         .collect();
     elements.extend(frame.images().iter().filter_map(|placement| {
-        image(placement, images.get(&request(placement, metrics)), metrics)
+        image(
+            placement,
+            images.get(&request(placement, metrics)),
+            metrics,
+            theme,
+        )
     }));
     elements
 }
