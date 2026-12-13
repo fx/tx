@@ -4,6 +4,14 @@
 
 Marketplace plugins are explicitly trusted code and execute with tx's permissions. Dependency-install lifecycle scripts are therefore not a sandbox boundary. Do not require arbitrary timeouts for Git or Bun operations unless the specification defines one.
 
+## Linting and Comments
+
+Apply [Architecture: Linting and Comments](docs/specs/architecture/index.md#linting-and-comments) to every tx 3 source file:
+
+- Never ask for a comment, a documentation comment or a `doc` attribute. Ask for a clearer name, a narrower type, a smaller unit, a test, or a change to a spec.
+- When you report something a lint rule could have reported, name the rule: the compiler or Clippy lint to enable, or the project rule to add under `lint/`. The finding is closed only when the pull request adds or tightens that rule and fixes every instance it reports. When no rule fits, say so.
+- Request changes for any comment in source, any suppression directive, any `#[allow]`, and any `#[expect]` that lacks a reason, is written as an inner attribute, or sits on an item that contains another item. Request changes when the pull request adds an exception, removes a rule or lowers its level without naming it and its reason in the description.
+
 ## Task Cross-Reference
 
 Cross-reference every PR against task lists in `docs/changes/` and `docs/tasks.md`. If the PR completes work tracked in those files, the task checkboxes MUST be updated in this same PR. Request changes if missing.
