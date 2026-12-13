@@ -147,8 +147,16 @@ impl<'a> Checkout<'a> {
             return None;
         }
         self.commit(name)
+            .or_else(|| self.fetched(name))
             .filter(|commit| commit.starts_with(&name.to_ascii_lowercase()))
             .map(|commit| found(Kind::Commit, commit))
+    }
+
+    fn fetched(&self, name: &str) -> Option<String> {
+        if !matches!(name.len(), 40 | 64) || self.fetch_commit(name).is_err() {
+            return None;
+        }
+        self.commit(name)
     }
 
     pub fn tags(&self) -> Result<Vec<String>, String> {

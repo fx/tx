@@ -150,3 +150,33 @@ fn a_renamed_default_branch_is_still_tracked() {
     assert_eq!(outcome.code, 0, "{outcome:?}");
     assert_eq!(sandbox.head("cc"), tip);
 }
+
+#[test]
+fn a_pin_to_a_commit_served_only_by_its_id_is_fetched_and_applied() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let url = tagged(&sandbox);
+    assert_eq!(
+        sandbox.market(&["add", "--approve", "--full", &url]).code,
+        0
+    );
+    let author = sandbox.author("cc");
+    sandbox.git(&author, &["checkout", "--quiet", "-b", "hidden"]);
+    std::fs::write(author.join("plugins/notes/index.ts"), "export const h = 1;").expect("an edit");
+    sandbox.git(&author, &["commit", "--quiet", "-am", "hidden"]);
+    let hidden = sandbox
+        .git(&author, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    sandbox.git(&author, &["push", "--quiet", "origin", "HEAD:hidden"]);
+    sandbox.git(
+        &author,
+        &["push", "--quiet", "origin", "--delete", "hidden"],
+    );
+    sandbox.git(&author, &["checkout", "--quiet", "main"]);
+    let checkout = sandbox.checkout("cc");
+    sandbox.git(&checkout, &["config", "tx.pin", &hidden]);
+    let outcome = sandbox.update(&server, &["cc"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert_eq!(sandbox.head("cc"), hidden);
+}

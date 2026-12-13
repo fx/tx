@@ -490,3 +490,59 @@ fn listing_shows_the_declared_version() {
         .collect();
     assert_eq!(remote, Vec::<Vec<String>>::new());
 }
+
+fn unreachable_commit(sandbox: &Sandbox, name: &str, work: &Path) -> String {
+    let bare = sandbox.path(&format!("remotes/{name}.git"));
+    sandbox.git(&bare, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    sandbox.git(work, &["checkout", "--quiet", "-b", "hidden"]);
+    let hidden = publish_on(sandbox, work, &declaring(Some("1.9.0"), ">=3.0.0", &[]));
+    sandbox.git(work, &["push", "--quiet", "origin", "--delete", "hidden"]);
+    sandbox.git(work, &["checkout", "--quiet", "main"]);
+    hidden
+}
+
+fn publish_on(sandbox: &Sandbox, work: &Path, manifest: &str) -> String {
+    fs::write(work.join(MANIFEST), manifest).expect("a manifest");
+    sandbox.git(work, &["commit", "--quiet", "-am", "hidden"]);
+    sandbox.git(work, &["push", "--quiet", "origin", "HEAD:hidden"]);
+    head(sandbox, work)
+}
+
+#[test]
+fn a_commit_served_only_by_its_id_is_fetched_before_it_is_rejected() {
+    let sandbox = Sandbox::new();
+    let (url, work) = remote(&sandbox, "tools", &compatible());
+    let hidden = unreachable_commit(&sandbox, "tools", &work);
+    let added = sandbox.run(&["add", "--approve", "--full", &format!("{url}@{hidden}")]);
+    assert_eq!(added.code, 0, "{added:?}");
+    assert_eq!(head(&sandbox, &sandbox.store().path("tools")), hidden);
+    assert_eq!(pin_of(&sandbox, "tools"), hidden);
+    let (other_url, other_work) = remote(&sandbox, "other", &compatible());
+    let other_hidden = unreachable_commit(&sandbox, "other", &other_work);
+    assert_eq!(
+        sandbox
+            .run(&["add", "--approve", "--full", &other_url])
+            .code,
+        0
+    );
+    let pinned = sandbox.run(&["pin", "other", &other_hidden]);
+    assert_eq!(pinned.code, 0, "{pinned:?}");
+    assert_eq!(pin_of(&sandbox, "other"), other_hidden);
+    for unserved in [
+        "0".repeat(40),
+        "deadbeef".to_owned(),
+        "-deadbeef".to_owned(),
+    ] {
+        let rejected = sandbox.run(&["pin", "other", &unserved]);
+        assert_eq!(
+            (rejected.code, rejected.err),
+            (
+                1,
+                format!(
+                    "tx: the remote of marketplace other publishes no tag, branch or commit named {unserved}; its pin was left as it is\n"
+                )
+            )
+        );
+    }
+    assert_eq!(pin_of(&sandbox, "other"), other_hidden);
+}
