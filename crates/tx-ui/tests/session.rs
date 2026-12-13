@@ -1585,3 +1585,19 @@ fn a_caret_under_a_promise_dialog_leaves_the_timing_to_the_dialog_on_top() {
     assert_eq!(shown(&session)[..2], ["┌─ Over ─┐", "│ █      │"]);
     assert_eq!(session.due(), Some(Duration::from_millis(700)));
 }
+
+#[test]
+fn a_hidden_session_draws_nothing_until_it_is_shown_again() {
+    let mut session = Market::new("let views = 0;\ntx.mount({ view: (size: Size) => { views += 1; return { type: \"text\", text: `views ${views} ${size.columns}` }; } });\n").open();
+    assert_eq!(first(&session), "views 1 60");
+    block_on(session.shown(false));
+    block_on(session.resize(Size {
+        columns: 50,
+        rows: 8,
+    }));
+    block_on(session.delivered());
+    block_on(session.image_arrived());
+    assert_eq!(first(&session), "views 1 60");
+    block_on(session.shown(true));
+    assert_eq!(first(&session), "views 2 50");
+}

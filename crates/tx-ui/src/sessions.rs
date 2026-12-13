@@ -242,10 +242,10 @@ impl<E: Engine + Clone> Sessions<E> {
     pub async fn open(&mut self, launch: Launch) {
         let size = self.size;
         let index = if let Some(index) = self.kept(&launch.name) {
+            self.opened[index].resize(size).await;
             if self.index() != Some(index) {
                 self.opened[index].shown(true).await;
             }
-            self.opened[index].resize(size).await;
             index
         } else {
             let clock = Rc::clone(&self.clock);

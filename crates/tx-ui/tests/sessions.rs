@@ -626,3 +626,51 @@ fn an_approval_is_shown_first_or_for_the_home_claim() {
         ["missing failed", "no plugin is named missing", "", KEYS].join("\n")
     );
 }
+
+const WATCHER: &str = "let views = 0;\nlet state = \"idle\";\ntx.mount({\n  view: (size: Size) => { views += 1; return { type: \"text\", text: `views ${views} ${state} ${size.columns}` }; },\n  key: (key: { key: string }) => {\n    if (key.key === \"l\") return tx.plugins.list().then((listed) => { state = `listed ${listed.length}`; });\n  },\n});\n";
+
+#[test]
+fn a_session_left_for_the_home_screen_takes_its_completions_but_is_not_asked_for_a_view() {
+    let market = Market::new();
+    market.write("watcher", WATCHER);
+    market.write("home", &COUNTER.replace("NAME", "home"));
+    let directory = Listed::of(&market);
+    directory.grants.borrow_mut().push((
+        String::from("watcher"),
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    ));
+    let (wake, woken) = mpsc::channel();
+    let engine = engine().serving(
+        Some(Arc::new(move || {
+            let _ = wake.send(());
+        })),
+        Arc::new(names),
+    );
+    let mut sessions = block_on(Sessions::start(
+        engine,
+        Start {
+            home: Home::Claimed(directory.launch("home")),
+            first: First::Plugin(directory.launch("watcher")),
+        },
+        Rc::new(Steady::started()),
+        Box::new(directory.clone()),
+        SIZE,
+    ));
+    assert_eq!(shown(&sessions), "views 1 idle 60");
+    block_on(sessions.press(&key("l")));
+    assert_eq!(shown(&sessions), "views 2 idle 60");
+    block_on(sessions.press(&Press::Reserved(Reserved::Home)));
+    assert!(shown(&sessions).starts_with("home"), "{}", shown(&sessions));
+    woken.recv().expect("the listing completes");
+    block_on(sessions.wake());
+    block_on(sessions.resize(Size {
+        columns: 50,
+        rows: 6,
+    }));
+    assert!(shown(&sessions).starts_with("home"), "{}", shown(&sessions));
+    block_on(sessions.open(directory.launch("watcher")));
+    assert_eq!(shown(&sessions), "views 3 listed 5 50");
+}

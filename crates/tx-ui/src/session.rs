@@ -182,6 +182,7 @@ pub struct Session<E: Engine> {
     dialogs: Dialogs,
     frame: Frame,
     composed: Duration,
+    hidden: bool,
 }
 
 fn opened(busy: bool, request: &HostRequest, now: Duration) -> Result<Dialog, String> {
@@ -220,6 +221,7 @@ impl<E: Engine> Session<E> {
             dialogs: Dialogs::default(),
             frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             composed: Duration::ZERO,
+            hidden: false,
         }
     }
 
@@ -311,11 +313,15 @@ impl<E: Engine> Session<E> {
     }
 
     pub async fn shown(&mut self, shown: bool) {
-        let Shown::Running(running) = &mut self.shown else {
-            return;
-        };
-        if let Err(failure) = running.isolate.show(shown).await {
+        self.hidden = !shown;
+        if let Shown::Running(running) = &mut self.shown
+            && let Err(failure) = running.isolate.show(shown).await
+        {
             self.fail(failure);
+            return;
+        }
+        if shown {
+            self.view().await;
         }
     }
 
@@ -542,6 +548,9 @@ impl<E: Engine> Session<E> {
     }
 
     async fn view(&mut self) {
+        if self.hidden {
+            return;
+        }
         let now = self.clock.now();
         let running = match &mut self.shown {
             Shown::Running(running) => running,
