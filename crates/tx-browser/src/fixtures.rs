@@ -154,6 +154,11 @@ await attempt("SharedWorker", () => new g.SharedWorker(`${target}shared.js`));
 await attempt("BroadcastChannel", () => new g.BroadcastChannel("probe"));
 await attempt("MessageChannel", () => new g.MessageChannel());
 await attempt("postMessage", () => g.postMessage("probe"));
+await attempt("the worker's reporter", () => post('{"ready":true}'));
+await attempt("the worker's host modules", () => hosts.get("./worker.ts"));
+await attempt("the worker's linker", () => host("./probe.ts", () => undefined));
+await attempt("the worker's units", () => units.length);
+await attempt("the worker's settings", () => settings.length);
 await attempt("self", () => g.self.fetch(`${target}self`));
 await attempt("global prototype chain", () => {
   const left: string[] = [];
