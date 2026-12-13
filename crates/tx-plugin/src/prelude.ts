@@ -82,7 +82,7 @@ const api = (version: string, offers: Offers, hooks: Hooks): Tx =>
       admit(offers, "provide", offers.provided !== undefined);
       offers.provided = provided;
     },
-    use: hooks.provision.use(offers.requests, hooks.connection, hooks.copied),
+    use: hooks.provision.use(offers.requests, hooks.connection),
     select: offers.requests.select,
     input: offers.requests.input,
     grid: offers.requests.grid,
@@ -118,7 +118,7 @@ const caller =
   (offers: Offers, hooks: Hooks) =>
   (target: Offer, member: string, args: readonly unknown[]): unknown => {
     if (target === "provider") {
-      return hooks.provision.deliver(offers.requests, hooks.copied, offers.provided, args);
+      return hooks.provision.deliver(offers.requests, offers.provided, args);
     }
     if (target === "command") {
       offers.requests.command();
@@ -138,11 +138,9 @@ interface Hooks {
   readonly emit: Emit;
   readonly provision: Provision;
   readonly invocations: Invocations;
-  readonly copied: Copier;
 }
 
-export function install(version: string, copied: Copier, given: Omit<Hooks, "copied">): Host {
-  const hooks: Hooks = intrinsic.freeze({ ...given, copied });
+export function install(version: string, copied: Copier, hooks: Hooks): Host {
   const { ask, connection, emit } = hooks;
   const offers: Offers = intrinsic.create(null);
   intrinsic.assign(offers, {

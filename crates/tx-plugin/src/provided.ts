@@ -18,11 +18,14 @@ const intrinsic = Object.freeze({
   hasOwn: Object.hasOwn,
   isArray: Array.isArray,
   string: String,
+  stringify: JSON.stringify,
   resolve: Promise.resolve.bind(Promise) as (value: unknown) => Promise<unknown>,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
   settle: Promise.prototype.then,
   proxy: Proxy,
   typeError: TypeError,
+  wellFormed: String.prototype.isWellFormed,
+  formed: String.prototype.toWellFormed,
 });
 
 const offered = (functions: unknown): object => {
@@ -57,12 +60,22 @@ const reasonOf = (reason: unknown): string => {
 const answer = (requests: Requests, call: number, ok: boolean, value: unknown): void => {
   const argument = intrinsic.create(null);
   intrinsic.assign(argument, { call, ok, value });
+  if (!ok) {
+    intrinsic.assign(argument, { value: intrinsic.apply(intrinsic.formed, value, []) });
+  }
   requests.post("answer", argument);
 };
 
 const calling =
   (requests: Requests, copied: Copier, provider: string) =>
   (name: string, args: readonly unknown[]): Promise<unknown> => {
+    if (!intrinsic.apply(intrinsic.wellFormed, name, [])) {
+      return intrinsic.reject(
+        new intrinsic.typeError(
+          `tx.use(${intrinsic.stringify(provider)}) cannot call a function whose name holds an unpaired surrogate`,
+        ),
+      );
+    }
     const checked = copied(args, "arguments");
     if (checked.problem !== undefined) {
       return intrinsic.reject(
@@ -77,6 +90,9 @@ const calling =
 const unplain = "the provider returned a value that is not plain data: ";
 
 const answered = (copied: Copier, value: unknown): readonly [boolean, unknown] => {
+  if (value === undefined) {
+    return [true, undefined];
+  }
   try {
     const checked = copied(value, "result");
     if (checked.problem === undefined) {
@@ -156,10 +172,24 @@ const using =
 
 export interface Provision {
   readonly offered: typeof offered;
-  readonly deliver: typeof deliver;
-  readonly use: typeof using;
+  readonly deliver: (
+    requests: Requests,
+    provided: object | undefined,
+    delivered: readonly unknown[],
+  ) => void;
+  readonly use: (requests: Requests, connection: Connection) => <T>(provider: string) => T;
 }
 
-export function provision(): Provision {
-  return intrinsic.freeze({ offered, deliver, use: using });
+export function provision(copier: Copier): Provision {
+  return intrinsic.freeze({
+    offered,
+    deliver: (
+      requests: Requests,
+      provided: object | undefined,
+      delivered: readonly unknown[],
+    ): void => {
+      deliver(requests, copier, provided, delivered);
+    },
+    use: (requests: Requests, connection: Connection) => using(requests, connection, copier),
+  });
 }

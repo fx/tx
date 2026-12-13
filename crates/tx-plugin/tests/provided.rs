@@ -238,6 +238,11 @@ fn one_plugin_uses_another_loaded_on_the_first_call_and_receives_a_copy() {
         value.to_string()
     );
     assert_eq!(fixture.engine.started(), ["caller", "provider"]);
+    let tiny = json!([1.071_566_039_146_582_6e-75, -1.819_967_304_027_17e-179]);
+    assert_eq!(
+        asked(&mut caller, "echo", &json!([tiny.clone()])),
+        "[1.0715660391465826e-75,-1.81996730402717e-179]"
+    );
     let marked = json!({ "tx:undefined": ["kept"], "kept": 1 });
     assert_eq!(
         asked(&mut caller, "echo", &json!([marked.clone()])),

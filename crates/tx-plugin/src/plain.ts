@@ -7,6 +7,9 @@ const intrinsic = Object.freeze({
   read: Reflect.get,
   number: Number,
   finite: Number.isFinite,
+  same: Object.is,
+  apply: Reflect.apply,
+  wellFormed: String.prototype.isWellFormed,
   isArray: Array.isArray,
   arrayPrototype: Array.prototype,
   objectPrototype: Object.prototype,
@@ -134,15 +137,32 @@ interface Copied {
   copy: unknown;
 }
 
-const unrepresented = (value: unknown, path: string): string | undefined => {
+type Leaf = (value: unknown, path: string) => string | undefined;
+
+const json: Leaf = (value: unknown, path: string): string | undefined => {
   if (value === undefined) {
     return `${path} is undefined`;
   }
   if (typeof value === "number" && !intrinsic.finite(value)) {
     return `${path} is not a finite number`;
   }
-  if (typeof value !== "object" || value === null) {
-    return undefined;
+  return undefined;
+};
+
+const exact: Leaf = (value, path) => {
+  if (typeof value === "number" && intrinsic.same(value, -0)) {
+    return `${path} is negative zero`;
+  }
+  if (typeof value === "string" && !intrinsic.apply(intrinsic.wellFormed, value, [])) {
+    return `${path} holds an unpaired surrogate`;
+  }
+  return json(value, path);
+};
+
+const unrepresented = (value: unknown, path: string, leaf: Leaf): string | undefined => {
+  const found = leaf(value, path);
+  if (found !== undefined || typeof value !== "object" || value === null) {
+    return found;
   }
   const inArray = intrinsic.isArray(value);
   for (const name of intrinsic.keys(value)) {
@@ -150,7 +170,8 @@ const unrepresented = (value: unknown, path: string): string | undefined => {
     if (inArray) {
       inner = `${path}[${name}]`;
     }
-    const problem = unrepresented(intrinsic.read(value, name), inner);
+    const problem =
+      leaf(name, `a key of ${path}`) ?? unrepresented(intrinsic.read(value, name), inner, leaf);
     if (problem !== undefined) {
       return problem;
     }
@@ -168,6 +189,12 @@ export const copied = (value: unknown, path = "root"): Copied => {
 
 export const stored = (value: unknown, path = "root"): Copied => {
   const result = copied(value, path);
-  result.problem ??= unrepresented(result.copy, path);
+  result.problem ??= unrepresented(result.copy, path, json);
+  return result;
+};
+
+export const carried = (value: unknown, path = "root"): Copied => {
+  const result = copied(value, path);
+  result.problem ??= unrepresented(result.copy, path, exact);
   return result;
 };

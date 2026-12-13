@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs, future,
     rc::Rc,
     time::{Duration, Instant},
@@ -3095,4 +3095,187 @@ fn a_value_that_cannot_be_copied_rejects_only_its_own_call_on_the_web_as_on_the_
     let mut answered = answers;
     answered.sort();
     assert_eq!(answered, expected);
+}
+
+const INEXACT: &str = r#"
+const kinds: Record<string, () => unknown> = {
+  nan: () => ({ value: Number.NaN }),
+  infinity: () => [Number.POSITIVE_INFINITY],
+  negative: () => ({ deep: [Number.NEGATIVE_INFINITY] }),
+  property: () => ({ kept: 1, lost: undefined }),
+  element: () => [1, undefined],
+  zero: () => ({ zero: -0 }),
+  surrogate: () => ({ text: "a\ud800" }),
+  key: () => ({ ["k\udc00"]: 1 }),
+  nothing: () => undefined,
+  exact: () => ({ tiny: 1.0715660391465826e-75, marked: { "tx:undefined": ["kept"], kept: 1 }, pair: "😀", zero: 0 }),
+};
+type Words = Record<string, (value?: unknown) => Promise<unknown>>;
+const told = (sent: Promise<unknown>): Promise<string> =>
+  sent.then(
+    () => "sent",
+    (error: unknown) => `rejected: ${String(error)}`,
+  );
+tx.provide({
+  returns: (_call: Call, kind: string) => kinds[kind](),
+  sends: (_call: Call, kind: string) => told(tx.use<Words>("words").count(kinds[kind]())),
+  throws: () => {
+    throw new Error("broke \ud800");
+  },
+  named: () => told(tx.use<Words>("words")["count\udfff"]()),
+});
+"#;
+
+const INEXACT_KINDS: [&str; 10] = [
+    "nan",
+    "infinity",
+    "negative",
+    "property",
+    "element",
+    "zero",
+    "surrogate",
+    "key",
+    "nothing",
+    "exact",
+];
+
+fn inexact_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut call = |id: u64, function: &str, kind: &str| {
+        isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), json!([kind])],
+        )
+    };
+    let mut seen = Vec::new();
+    let mut id = 0;
+    for kind in INEXACT_KINDS {
+        for function in ["returns", "sends"] {
+            id += 1;
+            seen.push(Seen::Replied(call(id, function, kind)));
+        }
+    }
+    seen.push(Seen::Replied(call(101, "throws", "")));
+    seen.push(Seen::Replied(call(102, "named", "")));
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+type Answered = BTreeMap<u64, (bool, Value)>;
+
+fn inexact_answers(asked: &[HostRequest]) -> (Answered, Vec<Value>) {
+    let mut answers = BTreeMap::new();
+    let mut sent = Vec::new();
+    for request in asked {
+        let argument = &request.argument;
+        match request.member.as_str() {
+            "answer" => {
+                let call = argument["call"].as_u64().unwrap_or_default();
+                answers.insert(
+                    call,
+                    (argument["ok"] == json!(true), argument["value"].clone()),
+                );
+            }
+            _ => sent.push(argument.clone()),
+        }
+    }
+    (answers, sent)
+}
+
+fn inexact_expected(exact: &Value) -> Answered {
+    let unplain = |reason: &str| {
+        json!(format!(
+            "the provider returned a value that is not plain data: {reason}"
+        ))
+    };
+    let refused = |reason: &str| {
+        json!(format!(
+            "rejected: TypeError: words.count expects plain data: {reason}"
+        ))
+    };
+    BTreeMap::from([
+        (1, (false, unplain("result.value is not a finite number"))),
+        (
+            2,
+            (true, refused("arguments[0].value is not a finite number")),
+        ),
+        (3, (false, unplain("result[0] is not a finite number"))),
+        (4, (true, refused("arguments[0][0] is not a finite number"))),
+        (5, (false, unplain("result.deep[0] is not a finite number"))),
+        (
+            6,
+            (true, refused("arguments[0].deep[0] is not a finite number")),
+        ),
+        (7, (false, unplain("result.lost is undefined"))),
+        (8, (true, refused("arguments[0].lost is undefined"))),
+        (9, (false, unplain("result[1] is undefined"))),
+        (10, (true, refused("arguments[0][1] is undefined"))),
+        (11, (false, unplain("result.zero is negative zero"))),
+        (12, (true, refused("arguments[0].zero is negative zero"))),
+        (
+            13,
+            (false, unplain("result.text holds an unpaired surrogate")),
+        ),
+        (
+            14,
+            (
+                true,
+                refused("arguments[0].text holds an unpaired surrogate"),
+            ),
+        ),
+        (
+            15,
+            (
+                false,
+                unplain("a key of result holds an unpaired surrogate"),
+            ),
+        ),
+        (
+            16,
+            (
+                true,
+                refused("a key of arguments[0] holds an unpaired surrogate"),
+            ),
+        ),
+        (17, (true, Value::Null)),
+        (18, (true, refused("arguments[0] is undefined"))),
+        (19, (true, exact.clone())),
+        (101, (false, json!("broke \u{fffd}"))),
+        (
+            102,
+            (
+                true,
+                json!(
+                    "rejected: TypeError: tx.use(\"words\") cannot call a function whose name holds an unpaired surrogate"
+                ),
+            ),
+        ),
+    ])
+}
+
+#[test]
+fn a_value_json_cannot_carry_exactly_is_refused_both_ways_on_the_web_as_on_the_desktop() {
+    let (mut desktop, mut page) = providers(INEXACT);
+    let on_desktop = inexact_steps(&mut desktop);
+    let on_the_web = inexact_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let Some(Seen::Asked(Ok(asked))) = on_the_web.last() else {
+        panic!("the answers are asked for, not {on_the_web:?}");
+    };
+    let (answers, sent) = inexact_answers(asked);
+    let exact = json!({
+        "tiny": 1.071_566_039_146_582_6e-75,
+        "marked": { "tx:undefined": ["kept"], "kept": 1 },
+        "pair": "\u{1f600}",
+        "zero": 0,
+    });
+    let expected = inexact_expected(&exact);
+    assert_eq!(answers, expected);
+    assert_eq!(
+        sent,
+        [json!({ "provider": "words", "function": "count", "args": [exact] })]
+    );
+    let tiny = sent[0]["args"][0]["tiny"].as_f64().unwrap_or_default();
+    assert_eq!(tiny.to_bits(), 1.071_566_039_146_582_6e-75_f64.to_bits());
 }

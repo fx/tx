@@ -487,9 +487,15 @@ fn tracking(runtime: &Runtime) -> Rejections {
     rejections
 }
 
-fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<(Function<'js>, Function<'js>)> {
+type Copiers<'js> = (Function<'js>, Function<'js>, Function<'js>);
+
+fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
     let (module, _) = Module::declare(ctx.clone(), PLAIN_NAME, code)?.eval()?;
-    Ok((module.get("copied")?, module.get("stored")?))
+    Ok((
+        module.get("copied")?,
+        module.get("stored")?,
+        module.get("carried")?,
+    ))
 }
 
 fn requester<'js>(ctx: &Ctx<'js>, capabilities: &Rc<Host>) -> rquickjs::Result<Function<'js>> {
@@ -597,7 +603,7 @@ impl Desktop {
                 for name in AMBIENT {
                     globals.remove(name)?;
                 }
-                let (copied, stored) = copiers(&ctx, &plain.code)?;
+                let (copied, stored, carried) = copiers(&ctx, &plain.code)?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let connection: Object = connect.call((requester(&ctx, &capabilities)?, stored))?;
@@ -606,7 +612,7 @@ impl Desktop {
                 hooks.set("connection", connection)?;
                 hooks.set("emit", emitter(&ctx, &streams)?)?;
                 let provision = exported(&ctx, PROVIDED_NAME, &provided.code, "provision")?;
-                hooks.set("provision", provision.call::<_, Object>(())?)?;
+                hooks.set("provision", provision.call::<_, Object>((carried,))?)?;
                 let invocations = exported(&ctx, INVOCATION_NAME, &invocation.code, "invocations")?;
                 hooks.set("invocations", invocations.call::<_, Object>(())?)?;
                 let install = exported(&ctx, PRELUDE_NAME, &prelude.code, "install")?;

@@ -4,7 +4,7 @@ import { capped } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
 import { invocations } from "./invocation.ts";
 import { lockdown } from "./lockdown.ts";
-import { copied, stored } from "./plain.ts";
+import { carried, copied, stored } from "./plain.ts";
 import { install } from "./prelude.ts";
 import { provision } from "./provided.ts";
 import { requests } from "./requests.ts";
@@ -283,7 +283,7 @@ export function boot(units: readonly Unit[], settings: string): void {
     ask: requests,
     connection: connect(asker(channel, state), stored),
     emit: discard,
-    provision: provision(),
+    provision: provision(carried),
     invocations: invocations(),
   });
   host = installed;
