@@ -5,7 +5,7 @@
 Make capabilities real: record approvals, ask for them on the command line and in the application, withhold plugins that declare more than was approved, and implement `clipboard`, `fetch` and `exec`. Implements [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities) and [Approval](../specs/plugin-system/index.md#approval).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0048, 0050, 0051, 0052
 
 ## Motivation
@@ -76,36 +76,37 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Declarations and approval records
-  - [ ] Canonical capability sets and the declared-versus-approved comparison
-  - [ ] The approval store, atomic writes, and deletion on `marketplace remove`
-  - [ ] Withhold plugins that declare more than was approved, and report them as withheld
-- [ ] Approval on the command line
-  - [ ] The shared approval text
-  - [ ] `marketplace add` and `install` asking on a terminal and honouring `--approve` off one
-  - [ ] `marketplace approve`
-- [ ] Approval in the application
-  - [ ] Approval screen for a withheld plugin on the desktop
-  - [ ] The same on the web, recorded in browser storage per deployment
-- [ ] Clipboard
-  - [ ] Writes honoured only while answering a key or the event it caused
-  - [ ] Refusal in headless commands and the size bound
-- [ ] Fetch
-  - [ ] Origin check before connecting and on each redirect
-  - [ ] No ambient credentials or identifying headers; response size bound
-  - [ ] Web implementation with credentials omitted and redirects failing
-- [ ] Exec
-  - [ ] Direct spawn by name from `PATH` with an argument vector and bounded collected output
-  - [ ] The attached mode for headless commands
-  - [ ] Refusal on the web
-- [ ] Plugins
-  - [ ] `list` from name ownership without loading a plugin
-  - [ ] `open` with no arguments, honoured only for the plugin on screen while it answers a key; refusal elsewhere and in headless commands
-  - [ ] A launcher in the demonstration marketplace that claims the home screen and uses it
+- [x] Declarations and approval records
+  - [x] Canonical capability sets and the declared-versus-approved comparison
+  - [x] The approval store, atomic writes, and deletion on `marketplace remove`
+  - [x] Withhold plugins that declare more than was approved, and report them as withheld
+- [x] Approval on the command line
+  - [x] The shared approval text
+  - [x] `marketplace add` and `install` asking on a terminal and honouring `--approve` off one
+  - [x] `marketplace approve`
+- [x] Approval in the application
+  - [x] Approval screen for a withheld plugin on the desktop
+  - [x] The same on the web, recorded in browser storage per deployment
+- [x] Clipboard
+  - [x] Writes honoured only while answering a key or the event it caused
+  - [x] Refusal in headless commands and the size bound
+- [x] Fetch
+  - [x] Origin check before connecting and on each redirect
+  - [x] No ambient credentials or identifying headers; response size bound
+  - [x] Web implementation with credentials omitted and redirects failing
+- [x] Exec
+  - [x] Direct spawn by name from `PATH` with an argument vector and bounded collected output
+  - [x] The attached mode for headless commands
+  - [x] Refusal on the web
+- [x] Plugins
+  - [x] `list` from name ownership without loading a plugin
+  - [x] `open` with no arguments, honoured only for the plugin on screen while it answers a key; refusal elsewhere and in headless commands
+  - [x] A launcher in the demonstration marketplace that claims the home screen and uses it
 
 ## Open Questions
 
-- [ ] Which HTTP client is used on the desktop? It must be maintained and able to disable automatic redirects.
+- [x] Which HTTP client is used on the desktop? It must be maintained and able to disable automatic redirects.
+  - **Decision (2026-12-13)**: `reqwest` 0.13, blocking, with `rustls` (the `aws-lc-rs` provider and the platform's certificate verifier), built with automatic redirects disabled (`redirect::Policy::none()`) and with no proxy taken from the environment. It is the most widely used maintained Rust HTTP client and it can turn redirects off, which is what lets the host follow them itself: one hop at a time, at most 10, checking each hop's origin against the declared origins before connecting to it, refusing a hop to any other origin with nothing sent there, dropping `authorization`, `cookie` and `proxy-authorization` when a hop changes origin, and turning a `303`, or a `301` or `302` answering a `POST`, into a `GET` without a body. It is a desktop-only dependency; the web target uses the browser's `fetch` and never enters the WebAssembly build.
 
 ## References
 
