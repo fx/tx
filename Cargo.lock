@@ -5742,7 +5742,11 @@ dependencies = [
 name = "tx-ui"
 version = "0.0.0"
 dependencies = [
+ "image",
+ "libc",
+ "resvg",
  "serde_json",
+ "tempfile",
  "unicode-segmentation",
  "unicode-width",
 ]

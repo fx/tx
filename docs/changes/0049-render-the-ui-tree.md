@@ -79,8 +79,8 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
   - [ ] Route keys to a focused node first and deliver its events with its `id`
   - [ ] Reload the plugin on screen without restarting
 - [ ] Images
-  - [ ] Inline vector markup with external references disabled
-  - [ ] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
+  - [x] Inline vector markup with external references disabled
+  - [x] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
   - [ ] Empty while loading, placeholder on failure
 - [ ] Failure screen
   - [ ] Show name, message, file and position, and the reload and home keys
