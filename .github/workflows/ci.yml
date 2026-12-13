@@ -92,6 +92,6 @@ jobs:
           mise run web:browser
           deps="$(paste -sd, target/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64/deb.deps)"
           sudo apt-get satisfy -y --no-install-recommends "$deps"
-      - name: Validate tx 3
+      - name: Validate tx 3 with no display server
         if: steps.scope.outputs.documentation_only != 'true'
-        run: mise run check
+        run: env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET mise run check
