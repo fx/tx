@@ -13,5 +13,8 @@ path = "src/main.rs"
 [dependencies]
 tx-render = { path = "../tx-render" }
 
+[dev-dependencies]
+tempfile = "=3.27.0"
+
 [lints]
 workspace = true
