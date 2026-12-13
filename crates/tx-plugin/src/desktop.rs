@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     convert::identity,
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use rquickjs::{
@@ -70,10 +70,9 @@ fn describe(value: &JsValue<'_>) -> Thrown {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(": ");
-        return Thrown {
-            message,
-            stack: exception.stack(),
-        };
+        let stack = exception.stack();
+        drop(value.ctx().catch());
+        return Thrown { message, stack };
     }
     let message = value
         .as_string()
@@ -100,7 +99,21 @@ struct Watch {
     expired: Cell<bool>,
 }
 
+struct Armed<'a>(&'a Watch);
+
+impl Drop for Armed<'_> {
+    fn drop(&mut self) {
+        self.0.deadline.set(None);
+    }
+}
+
 impl Watch {
+    fn arm(&self, bound: Duration) -> Armed<'_> {
+        self.expired.set(false);
+        self.deadline.set(Some(Instant::now() + bound));
+        Armed(self)
+    }
+
     fn interrupt(&self) -> bool {
         let expired = self
             .deadline
@@ -237,26 +250,22 @@ impl Sandbox {
         self.failure(thrown(ctx, error))
     }
 
+    fn arm(&self) -> Armed<'_> {
+        self.watch.arm(self.limits.time)
+    }
+
     fn run<T>(
         &self,
         ctx: &Ctx<'_>,
         work: impl FnOnce() -> rquickjs::Result<T>,
     ) -> Result<T, Failure> {
-        self.arm();
-        let outcome = work().and_then(|value| Self::drain(ctx).map(|()| value));
-        let unhandled = self.disarm();
-        let value = outcome.map_err(|error| self.caught(ctx, &error))?;
-        self.unhandled(unhandled)?;
-        Ok(value)
-    }
-
-    fn arm(&self) {
-        self.watch.expired.set(false);
-        self.watch
-            .deadline
-            .set(Some(Instant::now() + self.limits.time));
         self.modules.borrow_mut().refusal = None;
         self.rejections.borrow_mut().clear();
+        let outcome = work().and_then(|value| Self::drain(ctx).map(|()| value));
+        let unhandled = self.rejections.borrow_mut().drain(..).next();
+        let value = outcome.map_err(|error| self.caught(ctx, &error))?;
+        self.unhandled(unhandled.map(|(_, reason)| reason))?;
+        Ok(value)
     }
 
     fn drain(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
@@ -264,12 +273,6 @@ impl Sandbox {
             job.into_value(ctx)
                 .map_or_else(identity, |reason| ctx.throw(reason))
         })
-    }
-
-    fn disarm(&self) -> Option<Thrown> {
-        self.watch.deadline.set(None);
-        let first = self.rejections.borrow_mut().drain(..).next();
-        first.map(|(_, reason)| reason)
     }
 
     fn unhandled(&self, reason: Option<Thrown>) -> Result<(), Failure> {
@@ -356,6 +359,7 @@ impl Engine for Desktop {
         };
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
         let (host, offered) = context.with(|ctx| {
+            let _armed = sandbox.arm();
             let host: Object = sandbox.run(&ctx, || {
                 let globals = ctx.globals();
                 for name in AMBIENT {
@@ -432,6 +436,7 @@ impl Isolate for DesktopIsolate {
         let sandbox = &self.sandbox;
         let host = &self.host;
         let outcome: Result<Reply, Failure> = self.context.with(|ctx| {
+            let _armed = sandbox.arm();
             let (host, result) = sandbox.run(&ctx, || {
                 let host = host.clone().restore(&ctx)?;
                 let arguments = ctx.json_parse(arguments)?;

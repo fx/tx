@@ -826,3 +826,75 @@ fn a_memory_bound_too_small_for_the_tx_object_fails_the_start_and_the_host_survi
     let mut isolate = marketplace.start("index.ts").expect("the plugin starts");
     assert_eq!(run(&mut isolate), Ok(Reply::Value(json!(1))));
 }
+
+const LOOPING: &str = "const looping = (property: string): Error => {\n  const error = new Error(\"hidden\");\n  Object.defineProperty(error, property, { get: (): never => { for (;;) {} } });\n  return error;\n};\n";
+
+fn within_bound(entry: String, member: Option<&'static str>) -> Failure {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let limits = Limits {
+            time: Duration::from_millis(50),
+            ..Limits::default()
+        };
+        let outcome = single(&entry)
+            .start_with("index.ts", limits)
+            .and_then(|mut isolate| match member {
+                Some(member) => run_member(&mut isolate, member),
+                None => Ok(Reply::Waiting),
+            });
+        sender.send(outcome).expect("the outcome is sent");
+    });
+    let outcome = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the host stays responsive");
+    outcome.expect_err("the plugin is stopped")
+}
+
+fn run_member(isolate: &mut DesktopIsolate, member: &str) -> Result<Reply, Failure> {
+    if member.is_empty() {
+        isolate.call(Offer::Command, "", &[])
+    } else {
+        isolate.call(Offer::Screen, member, &[])
+    }
+}
+
+#[test]
+fn reading_what_a_plugin_threw_is_bounded_in_time() {
+    let cases = [
+        ("throw looping(\"message\");\n", None),
+        ("throw looping(\"name\");\n", None),
+        ("throw looping(\"stack\");\n", None),
+        (
+            "tx.command(() => { throw looping(\"message\"); });\n",
+            Some(""),
+        ),
+        (
+            "tx.command(() => { throw looping(\"stack\"); });\n",
+            Some(""),
+        ),
+        (
+            "tx.command(() => { const failed = Promise.reject(looping(\"message\")); failed.catch(() => undefined); return failed; });\n",
+            Some(""),
+        ),
+        (
+            "tx.command(() => { void Promise.reject(looping(\"name\")); return 1; });\n",
+            Some(""),
+        ),
+        (
+            "tx.command(() => ({ toJSON: (): never => { for (;;) {} } }));\n",
+            Some(""),
+        ),
+        (
+            "tx.mount({ view: () => { throw looping(\"message\"); } });\n",
+            Some("view"),
+        ),
+    ];
+    for (body, member) in cases {
+        let failure = within_bound(format!("{LOOPING}{body}"), member);
+        assert_eq!(failure.cause, Cause::Time, "{body}: {failure}");
+        assert_eq!(
+            failure.message, "the plugin ran longer than the time bound of 50 ms",
+            "{body}"
+        );
+    }
+}

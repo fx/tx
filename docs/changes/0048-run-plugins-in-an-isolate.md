@@ -65,6 +65,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: One isolate per plugin, never shared.
   - **Why**: It is what makes one plugin unable to read another.
   - **Alternatives considered**: One engine with several contexts, which is cheaper and shares a heap limit and an interrupt.
+- **Decision**: Arm one time bound for each operation the host performs in a plugin — starting it, or one call — and keep it armed until the host has finished reading what the plugin returned or threw.
+  - **Why**: Reading a thrown value or a result can run plugin code, through a getter, a proxy or `toJSON`, and that code must be stopped like any other.
+  - **Alternatives considered**: A bound per evaluation step, which leaves the host unbounded while it describes an exception and lets one operation take several bounds.
 - **Decision**: Format and lint TypeScript with Biome, pinned through `mise`, configured from the strictest rule set it publishes with every finding an error, and compile with the strictness options beyond `strict` switched on.
   - **Why**: It is one binary that needs no Node.js toolchain, formats and lints in one pass, and is licensed MIT or Apache-2.0. Its suppression comments are rejected by the text check from [0047](./0047-bootstrap-the-v3-host.md).
   - **Alternatives considered**: typescript-eslint's strict type-checked set, which has more rules that use type information and needs a Node.js toolchain; it is the fallback if reviews keep finding what Biome cannot express.
