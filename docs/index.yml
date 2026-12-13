@@ -465,7 +465,7 @@ changes:
     path: changes/0054-add-plugin-storage.md
     description: Implement the persisted document and the storage capability, scoped per plugin, on the desktop and in the browser
     spec: config
-    status: draft
+    status: complete
     depends_on: ["0053"]
   - id: "0055"
     name: theme-the-application

@@ -95,7 +95,7 @@ type Storage = {
 - In the document, plugin values MUST live under a top-level `plugins` property: a JSON object keyed by `<marketplace>/<plugin>`, each of whose values is a JSON object keyed by the plugin's own keys.
 - Hand-editing remains supported: a value a user writes into the document under a plugin's entry MUST be what that plugin next reads, and an entry a user seeds before a marketplace is installed MUST be read by its plugin once it is.
 - A `plugins` property, or a plugin's entry under it, that exists and is not a JSON object MUST make that plugin's reads and writes reject, and MUST be left exactly as it is.
-- The amount one plugin may store MUST be bounded. A write that would exceed the bound MUST be rejected without changing the document.
+- The amount one plugin may store MUST be bounded, by the value [The Size Bound](#the-size-bound) sets. A write that would exceed the bound MUST be rejected without changing the document.
 - Removing a marketplace MUST delete every entry under `plugins` keyed by that marketplace's name, whatever the entry holds, and MUST do so before the marketplace itself is removed. Without this, a different marketplace later installed under the same name would read what the earlier one stored.
 - When those entries cannot be deleted — the document cannot be read, parsed, or written — `marketplace remove` MUST fail, MUST leave the marketplace installed, and MUST name the document. A marketplace MUST NOT be left removed while values stored under its name remain.
 - Values belonging to a plugin that its marketplace has stopped declaring MUST be kept until the marketplace is removed, so a plugin that is renamed back, or restored by moving to another version, finds them.
@@ -200,7 +200,7 @@ The host cannot check that a stored value has the shape a plugin expects. A chec
 
 ### The Size Bound
 
-The bound on what one plugin may store is a design value that [Change 0054](../../changes/0054-add-plugin-storage.md) sets. It exists so that one plugin cannot make the document, which every `tx` command that touches state reads whole, slow or unwieldy for the rest.
+One plugin may store at most 1 MiB (1,048,576 bytes), measured as the length in UTF-8 bytes of the plugin's whole entry written as compact JSON. [Change 0054](../../changes/0054-add-plugin-storage.md) set it, and it holds on the web as on the desktop. A write that would take the entry past it is rejected; a removal is never refused, so a plugin over the bound — for instance after a hand edit — can always shrink back under it. The bound exists so that one plugin cannot make the document, which every `tx` command that touches state reads whole, slow or unwieldy for the rest. It is a design value, not contract, and may be tuned.
 
 ## Constraints
 
@@ -219,7 +219,6 @@ The bound on what one plugin may store is a design value that [Change 0054](../.
 - Should a plugin be able to list its own keys?
 - Should there be a capability for secrets, backed by the operating system's own store, so plugins have somewhere safe to keep a credential? [Plugin System: Open Questions](../plugin-system/index.md#open-questions) tracks it with the other capabilities.
 - Should stored values sync between the desktop and the web, or between browsers? Today they are separate by construction.
-- What is the per-plugin size bound? [Change 0054](../../changes/0054-add-plugin-storage.md) chooses it and records it here.
 
 ## References
 
@@ -237,3 +236,4 @@ The bound on what one plugin may store is a design value that [Change 0054](../.
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
+| 2026-12-13 | Set the per-plugin size bound to 1 MiB | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |

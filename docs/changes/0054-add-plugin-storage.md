@@ -5,7 +5,7 @@
 Implement the per-user persisted document and the `storage` capability on top of it: values scoped to one plugin, on the desktop in the document and on the web in browser storage. Implements the [Config](../specs/config/) spec.
 
 **Spec:** [Config](../specs/config/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0053
 
 ## Motivation
@@ -51,6 +51,9 @@ The document logic lives beside the marketplace code in the host and is the only
 - **Decision**: Derive the scope in the host.
   - **Why**: A scope the plugin names is a scope it can lie about.
   - **Alternatives considered**: Letting plugins choose a namespace.
+- **Decision**: Bound what one plugin stores at 1 MiB, measured as its entry written as compact JSON.
+  - **Why**: It matches the clipboard and program-output bounds, leaves room for real settings and caches, and keeps the document every state-touching command reads whole small.
+  - **Alternatives considered**: A bound per value, which a plugin could defeat with many keys; and a smaller bound, which would push plugins with modest caches to work around it.
 
 ### Non-Goals
 
@@ -60,17 +63,17 @@ The document logic lives beside the marketplace code in the host and is the only
 
 ## Tasks
 
-- [ ] Persisted document and host properties
-  - [ ] Location, atomic writes, corrupt-document rejection, ordered writes within one run
-  - [ ] Host properties unreachable from plugins; replace the interim reader and writer
-- [ ] Storage capability on the desktop
-  - [ ] Read, write and remove scoped to one plugin
-  - [ ] Plain-data validation and the per-plugin size bound
-- [ ] Storage on the web
-  - [ ] The same interface over browser storage kept apart per deployment
-  - [ ] Browser test
-- [ ] Cleanup on removal
-  - [ ] Delete a marketplace's stored values when it is removed
+- [x] Persisted document and host properties
+  - [x] Location, atomic writes, corrupt-document rejection, ordered writes within one run
+  - [x] Host properties unreachable from plugins; replace the interim reader and writer
+- [x] Storage capability on the desktop
+  - [x] Read, write and remove scoped to one plugin
+  - [x] Plain-data validation and the per-plugin size bound
+- [x] Storage on the web
+  - [x] The same interface over browser storage kept apart per deployment
+  - [x] Browser test
+- [x] Cleanup on removal
+  - [x] Delete a marketplace's stored values when it is removed
 
 ## Open Questions
 
