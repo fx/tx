@@ -1,17 +1,27 @@
 #[cfg(not(target_family = "wasm"))]
 mod block;
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(not(target_family = "wasm"))]
 mod desktop;
 mod failure;
+#[cfg(not(target_family = "wasm"))]
 mod marketplace;
+mod module;
 mod strip;
+mod worker;
 
 use std::{path::PathBuf, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
+#[cfg(target_family = "wasm")]
+pub use browser::{Deployment, Web, WebIsolate};
+#[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 pub use serde_json::Value;
+pub use worker::{Answer, Fetch, Script};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {

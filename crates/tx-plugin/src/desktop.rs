@@ -19,7 +19,10 @@ use rquickjs::{
 
 use crate::{
     Engine, Isolate, Limits, Offer, Offered, Plugin, Reply, Value,
-    failure::{Cause, Failure, Position, TEXT_LIMIT, TRUNCATED},
+    failure::{
+        Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized,
+        overtime,
+    },
     marketplace::Marketplace,
     strip::{Language, Stripped, strip},
 };
@@ -30,9 +33,10 @@ const PLAIN: &str = include_str!("plain.ts");
 const PLAIN_NAME: &str = "tx:plain";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
+const UNFINISHED: &str =
+    "the entry module did not finish evaluating: it awaits something that never settles";
 const STACK: usize = 512 * 1024;
 const MIB: usize = 1024 * 1024;
-const RESULT_SHARE: usize = 16;
 
 type Intrinsics = (
     intrinsic::Date,
@@ -195,17 +199,8 @@ impl Modules {
     }
 
     fn locate(&self, stack: &str) -> Option<Position> {
-        stack.lines().find_map(|frame| {
-            let location = frame.trim().strip_prefix("at ")?;
-            let location = location
-                .rsplit_once(" (")
-                .map_or(location, |(_, inside)| inside.trim_end_matches(')'));
-            let (rest, column) = location.rsplit_once(':')?;
-            let (file, line) = rest.rsplit_once(':')?;
-            self.stripped
-                .get(file)?
-                .original(line.parse().ok()?, column.parse().ok()?)
-        })
+        frames(stack)
+            .find_map(|(file, line, column)| self.stripped.get(file)?.original(line, column))
     }
 }
 
@@ -293,13 +288,7 @@ impl Sandbox {
             .as_deref()
             .and_then(|stack| self.modules.borrow().locate(stack));
         let failure = if self.watch.expired.get() {
-            Failure::new(
-                Cause::Time,
-                format!(
-                    "the plugin ran longer than the time bound of {} ms",
-                    self.limits.time.as_millis()
-                ),
-            )
+            overtime(self.limits)
         } else if thrown.exhausted {
             exhausted(self.limits)
         } else {
@@ -448,7 +437,8 @@ impl Desktop {
                 }
                 let (checks, _) = Module::declare(ctx.clone(), PLAIN_NAME, plain.code)?.eval()?;
                 let copied: Function = checks.get("copied")?;
-                let (module, _) = Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
+                let (module, _) =
+                    Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
                 let install: Function = module.get("install")?;
                 install.call((self.version.as_str(), copied))
             })?;
@@ -458,20 +448,14 @@ impl Desktop {
                 Ok(promise)
             })?;
             if sandbox.settle(&ctx, &evaluation)?.is_none() {
-                return Err(Failure::new(
-                    Cause::Load,
-                    "the entry module did not finish evaluating: it awaits something that never settles",
-                ));
+                return Err(Failure::new(Cause::Load, UNFINISHED));
             }
             sandbox.run(&ctx, || host.get::<_, Function>("seal")?.call::<_, ()>(()))?;
             let offered = offered_by(&sandbox, &ctx, &host)?;
             Ok((Persistent::save(&ctx, host), offered))
         })?;
         if offered == Offered::default() {
-            return Err(Failure::new(
-                Cause::Registration,
-                "the plugin offers nothing: its entry module must call tx.mount or tx.command",
-            ));
+            return Err(Failure::new(Cause::Registration, NOTHING));
         }
         Ok(DesktopIsolate {
             sandbox,
@@ -568,17 +552,15 @@ impl DesktopIsolate {
                     return Ok(Some(String::from("null")));
                 };
                 let length: usize = host.get::<_, Function>("length")?.call((text.clone(),))?;
-                let text = (length <= limit).then_some(text).map(JsString::to_cstring).transpose()?;
+                let text = (length <= limit)
+                    .then_some(text)
+                    .map(JsString::to_cstring)
+                    .transpose()?;
                 Ok(text
                     .filter(|text| text.len() <= limit)
                     .map(|text| String::from_utf8_lossy(text.as_bytes()).into_owned()))
             })?;
-            let text = text.ok_or_else(|| {
-                Failure::new(
-                    Cause::Exception,
-                    format!("the plugin returned more than {limit} bytes of data, a sixteenth of the memory bound"),
-                )
-            })?;
+            let text = text.ok_or_else(|| oversized(limit))?;
             serde_json::from_str(&text)
                 .map(Reply::Value)
                 .map_err(|error| {

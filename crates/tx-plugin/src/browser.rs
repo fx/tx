@@ -1,0 +1,296 @@
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    future::{Future, poll_fn},
+    path::{Component, Path},
+    pin::pin,
+    rc::Rc,
+    task::{Poll, Waker},
+};
+
+use js_sys::{Array, Function, JsString, Promise, Uint8Array};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{
+    Blob, BlobPropertyBag, ErrorEvent, MessageEvent, RequestCache, RequestInit, Response, Url,
+    Window, Worker,
+};
+
+use crate::{
+    Answer, Engine, Failure, Fetch, Isolate, Limits, Offer, Offered, Plugin, Reply, Script, Value,
+    worker::misunderstood,
+};
+
+const NOT_FOUND: u16 = 404;
+
+pub struct Web {
+    version: String,
+    limits: Limits,
+}
+
+impl Web {
+    #[must_use]
+    pub fn new(version: &str, limits: Limits) -> Self {
+        Self {
+            version: version.to_owned(),
+            limits,
+        }
+    }
+}
+
+fn described(value: &JsValue) -> String {
+    value
+        .dyn_ref::<js_sys::Error>()
+        .map(|error| String::from(error.message()))
+        .or_else(|| value.as_string())
+        .unwrap_or_else(|| String::from("an unknown error"))
+}
+
+fn window() -> Result<Window, String> {
+    web_sys::window().ok_or_else(|| String::from("the page has no window"))
+}
+
+fn encoded(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .map(|part| String::from(js_sys::encode_uri_component(&part)))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+pub struct Deployment {
+    directory: String,
+}
+
+impl Deployment {
+    #[must_use]
+    pub fn at(directory: &Path) -> Self {
+        Self {
+            directory: encoded(directory),
+        }
+    }
+
+    async fn response(&self, name: &str) -> Result<Response, String> {
+        let url = if self.directory.is_empty() {
+            encoded(Path::new(name))
+        } else {
+            format!("{}/{}", self.directory, encoded(Path::new(name)))
+        };
+        let init = RequestInit::new();
+        init.set_cache(RequestCache::NoStore);
+        let response = JsFuture::from(window()?.fetch_with_str_and_init(&url, &init))
+            .await
+            .map_err(|error| {
+                format!(
+                    "the deployment could not be reached ({})",
+                    described(&error)
+                )
+            })?;
+        let response: Response = response.unchecked_into();
+        if !response.ok() {
+            let status = response.status();
+            if status == NOT_FOUND {
+                return Err(format!("no such file in the deployment (HTTP {status})"));
+            }
+            return Err(format!("the deployment answered HTTP {status}"));
+        }
+        Ok(response)
+    }
+
+    pub async fn text(&self, name: &str) -> Result<String, String> {
+        let response = self.response(name).await?;
+        let text = response.text().map_err(|error| described(&error))?;
+        let text = JsFuture::from(text)
+            .await
+            .map_err(|error| described(&error))?;
+        text.as_string()
+            .ok_or_else(|| String::from("the deployment sent something that is not text"))
+    }
+
+    pub async fn bytes(&self, name: &str) -> Result<Vec<u8>, String> {
+        let response = self.response(name).await?;
+        let buffer = response.array_buffer().map_err(|error| described(&error))?;
+        let buffer = JsFuture::from(buffer)
+            .await
+            .map_err(|error| described(&error))?;
+        Ok(Uint8Array::new(&buffer).to_vec())
+    }
+}
+
+impl Fetch for Deployment {
+    fn fetch(&self, name: &str) -> impl Future<Output = Result<String, String>> {
+        self.text(name)
+    }
+}
+
+#[derive(Default)]
+struct Mailbox {
+    messages: VecDeque<Result<String, String>>,
+    waker: Option<Waker>,
+}
+
+type Shared = Rc<RefCell<Mailbox>>;
+
+fn deliver(mailbox: &Shared, message: Result<String, String>) {
+    let mut mailbox = mailbox.borrow_mut();
+    mailbox.messages.push_back(message);
+    if let Some(waker) = mailbox.waker.take() {
+        waker.wake();
+    }
+}
+
+pub struct WebIsolate {
+    script: Script,
+    worker: Worker,
+    url: String,
+    mailbox: Shared,
+    limits: Limits,
+    offered: Offered,
+    failed: Option<Failure>,
+    _message: Closure<dyn FnMut(MessageEvent)>,
+    _error: Closure<dyn FnMut(ErrorEvent)>,
+}
+
+impl Drop for WebIsolate {
+    fn drop(&mut self) {
+        self.worker.terminate();
+        let _ = Url::revoke_object_url(&self.url);
+    }
+}
+
+fn spawn(script: Script, limits: Limits) -> Result<WebIsolate, Failure> {
+    let crashed = |error: JsValue| Script::crashed(&described(&error));
+    let options = BlobPropertyBag::new();
+    options.set_type("text/javascript");
+    let parts = Array::of1(&JsString::from(script.text()));
+    let blob = Blob::new_with_str_sequence_and_options(&parts, &options).map_err(crashed)?;
+    let url = Url::create_object_url_with_blob(&blob).map_err(crashed)?;
+    let worker = Worker::new(&url).map_err(|error| {
+        let _ = Url::revoke_object_url(&url);
+        crashed(error)
+    })?;
+    let mailbox = Shared::default();
+    let inbox = Rc::clone(&mailbox);
+    let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        deliver(&inbox, Ok(event.data().as_string().unwrap_or_default()));
+    });
+    worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
+    let inbox = Rc::clone(&mailbox);
+    let error = Closure::<dyn FnMut(ErrorEvent)>::new(move |event: ErrorEvent| {
+        event.prevent_default();
+        deliver(&inbox, Err(event.message()));
+    });
+    worker.set_onerror(Some(error.as_ref().unchecked_ref()));
+    Ok(WebIsolate {
+        script,
+        worker,
+        url,
+        mailbox,
+        limits,
+        offered: Offered::default(),
+        failed: None,
+        _message: message,
+        _error: error,
+    })
+}
+
+fn sleep(window: &Window, milliseconds: i32) -> (Promise, Option<i32>) {
+    let mut handle = None;
+    let promise = Promise::new(&mut |resolve: Function, _| {
+        handle = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, milliseconds)
+            .ok();
+    });
+    (promise, handle)
+}
+
+impl WebIsolate {
+    async fn receive(&mut self) -> Answer {
+        let Ok(window) = window() else {
+            return Answer::Failed(Script::crashed("the page has no window"));
+        };
+        let milliseconds = i32::try_from(self.limits.time.as_millis()).unwrap_or(i32::MAX);
+        let (promise, handle) = sleep(&window, milliseconds);
+        let mut timer = pin!(JsFuture::from(promise));
+        let mailbox = &self.mailbox;
+        let outcome = poll_fn(|context| {
+            let mut mailbox = mailbox.borrow_mut();
+            if let Some(message) = mailbox.messages.pop_front() {
+                return Poll::Ready(Some(message));
+            }
+            mailbox.waker = Some(context.waker().clone());
+            timer.as_mut().poll(context).map(|_| None)
+        })
+        .await;
+        if let Some(handle) = handle {
+            window.clear_timeout_with_handle(handle);
+        }
+        match outcome {
+            Some(Ok(text)) => self.script.answer(&text, &self.url),
+            Some(Err(message)) => Answer::Failed(Script::crashed(&message)),
+            None => {
+                self.worker.terminate();
+                Answer::Failed(self.script.overdue())
+            }
+        }
+    }
+
+    async fn exchange(&mut self, request: &str) -> Result<Reply, Failure> {
+        self.mailbox.borrow_mut().messages.clear();
+        self.worker
+            .post_message(&JsValue::from_str(request))
+            .map_err(|error| Script::crashed(&described(&error)))?;
+        match self.receive().await {
+            Answer::Reply(reply) => Ok(reply),
+            Answer::Failed(failure) => Err(failure),
+            Answer::Started(_) => Err(misunderstood()),
+        }
+    }
+}
+
+impl Engine for Web {
+    type Isolate = WebIsolate;
+
+    async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
+        let deployment = Deployment::at(&plugin.marketplace);
+        let script =
+            Script::prepare(&deployment, &plugin.entry, &self.version, self.limits).await?;
+        let mut isolate = spawn(script, self.limits)?;
+        match isolate.receive().await {
+            Answer::Started(offered) => {
+                isolate.offered = offered;
+                Ok(isolate)
+            }
+            Answer::Failed(failure) => Err(failure),
+            Answer::Reply(_) => Err(misunderstood()),
+        }
+    }
+}
+
+impl Isolate for WebIsolate {
+    fn offered(&self) -> Offered {
+        self.offered
+    }
+
+    async fn call(
+        &mut self,
+        offer: Offer,
+        member: &str,
+        arguments: &[Value],
+    ) -> Result<Reply, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let outcome = self
+            .exchange(&Script::request(offer, member, arguments))
+            .await;
+        if let Err(failure) = &outcome {
+            self.failed = Some(failure.clone());
+            self.worker.terminate();
+        }
+        outcome
+    }
+}

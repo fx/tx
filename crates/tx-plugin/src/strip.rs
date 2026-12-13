@@ -11,7 +11,9 @@ use oxc::{
     parser::Parser,
     semantic::SemanticBuilder,
     span::{LabeledSpan, SourceType},
+    str::JSStr,
     transformer::{TransformOptions, Transformer},
+    transformer_plugins::ModuleRunnerTransform,
 };
 use oxc_sourcemap::SourceMap;
 
@@ -38,6 +40,15 @@ pub struct Stripped {
     map: SourceMap<'static>,
     requests: HashMap<String, Position>,
     name: String,
+    pub imports: Vec<String>,
+    pub dynamic: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    #[cfg(not(target_family = "wasm"))]
+    Module,
+    Runner,
 }
 
 struct Lines<'a> {
@@ -96,11 +107,31 @@ fn contained<T>(
     })
 }
 
-pub fn strip(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
-    contained(name, || transform(name, source, language))
+fn specifiers<'a>(requested: impl IntoIterator<Item = JSStr<'a>>) -> Vec<String> {
+    let mut named: Vec<String> = requested
+        .into_iter()
+        .filter_map(JSStr::as_str)
+        .map(str::to_owned)
+        .collect();
+    named.sort();
+    named
 }
 
-fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+#[cfg(not(target_family = "wasm"))]
+pub fn strip(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+    contained(name, || transform(name, source, language, Form::Module))
+}
+
+pub fn strip_for_runner(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+    contained(name, || transform(name, source, language, Form::Runner))
+}
+
+fn transform(
+    name: &str,
+    source: &str,
+    language: Language,
+    form: Form,
+) -> Result<Stripped, Failure> {
     let allocator = Allocator::default();
     let source_type = match language {
         Language::TypeScript => SourceType::ts(),
@@ -135,6 +166,13 @@ fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, F
     lines
         .report(name, &transformed.diagnostics)
         .map_or(Ok(()), Err)?;
+    let (imports, dynamic) = if form == Form::Runner {
+        let (imports, dynamic) =
+            ModuleRunnerTransform::new().transform(&allocator, &mut program, transformed.scoping);
+        (specifiers(imports), specifiers(dynamic))
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let generated = Codegen::new()
         .with_options(CodegenOptions {
             source_map_path: Some(name.into()),
@@ -146,6 +184,8 @@ fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, F
         map: generated.map.unwrap_or_default().into_owned(),
         requests,
         name: name.to_owned(),
+        imports,
+        dynamic,
     })
 }
 
