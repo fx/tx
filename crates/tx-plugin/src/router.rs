@@ -177,6 +177,7 @@ impl<E: Engine> Pool<E> {
         entry.isolate = None;
         entry.stashed.clear();
         let waiting = mem::take(&mut entry.waiting);
+        self.calls.retain(|call| call.caller != *caller);
         let reason = failed(&caller.0.plugin, failure);
         for waiter in waiting.into_values() {
             self.outbox.push_back((
@@ -185,6 +186,16 @@ impl<E: Engine> Pool<E> {
                 Settlement::Reject(reason.clone()),
             ));
         }
+    }
+
+    fn pending(&mut self) -> Option<Call> {
+        let entries = &self.entries;
+        self.calls.retain(|call| {
+            entries
+                .get(&call.caller.0)
+                .is_some_and(|entry| entry.generation == call.caller.1 && entry.failure.is_none())
+        });
+        self.calls.pop_front()
     }
 
     fn mark(&mut self, caller: &Caller, dirty: bool, touched: bool) {
@@ -342,7 +353,7 @@ async fn flush<E: Engine>(pool: &Shared<E>) -> bool {
 async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
     let mut progressed = false;
     loop {
-        let Some(call) = pool.borrow_mut().calls.pop_front() else {
+        let Some(call) = pool.borrow_mut().pending() else {
             return progressed;
         };
         progressed = true;
@@ -947,6 +958,35 @@ mod tests {
             ))
         );
         drop(taken);
+    }
+
+    #[test]
+    fn a_call_whose_caller_stopped_is_neither_delivered_nor_answered() {
+        let provider = plugin("p", "p.ts", &[]);
+        let routed = Routed::new(Fake);
+        let user = block_on(routed.start(&plugin("u", "u.ts", std::slice::from_ref(&provider))))
+            .expect("u starts");
+        let call = |id| HostRequest {
+            id,
+            member: String::from("call"),
+            argument: json!({ "provider": "p", "function": "f", "args": [] }),
+        };
+        let mut pool = routed.pool.borrow_mut();
+        pool.called(&user.me(), &call(1));
+        pool.fail(&user.me(), &broken());
+        assert!(pool.calls.is_empty());
+        let again = pool.insert(
+            &plugin("u", "u.ts", std::slice::from_ref(&provider)),
+            scripted("u"),
+        );
+        pool.called(&again, &call(2));
+        pool.entry(&again).expect("u is live").failure = Some(broken());
+        drop(pool);
+        assert!(!block_on(deliver(&routed.pool)));
+        let pool = routed.pool.borrow();
+        assert!(pool.calls.is_empty());
+        assert!(pool.outbox.is_empty());
+        assert!(!pool.entries.contains_key(&provider.identity));
     }
 
     #[test]

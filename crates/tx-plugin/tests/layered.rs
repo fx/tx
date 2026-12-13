@@ -9,8 +9,13 @@ use tx_plugin::{
 
 const SIZE: &str = r#"{ "columns": 80, "rows": 24 }"#;
 
-const LOWEST: &str = r"tx.provide({
-  get: (call: Call) => `c for ${call.caller.plugin}`,
+const LOWEST: &str = r"let calls = 0;
+tx.provide({
+  get: (call: Call) => {
+    calls += 1;
+    return `c for ${call.caller.plugin}`;
+  },
+  calls: () => calls,
 });
 ";
 
@@ -29,6 +34,13 @@ tx.mount({
   key: (key: Key) => {
     if (key.key === "r") {
       tx.use<Remote>("b").relay().then(show, fail);
+    }
+    if (key.key === "c") {
+      tx.use<Remote>("c").calls().then(show, fail);
+    }
+    if (key.key === "x") {
+      void tx.use<Remote>("c").get("y".repeat(1100000));
+      void tx.use<Remote>("c").get();
     }
   },
 });
@@ -137,4 +149,16 @@ fn a_provider_that_awaits_the_provider_it_uses_answers_through_three_layers() {
         Ok(String::from("\"b for a after c for b\""))
     );
     assert_eq!(layers.started(), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_call_its_caller_queued_before_failing_never_reaches_the_provider() {
+    let layers = Layers::new();
+    let mut top = block_on(layers.routed.start(&layers.top())).expect("the top layer starts");
+    let failure = press(&mut top, "x").expect_err("the unhandled refusal fails the caller");
+    assert!(failure.message.contains("exceeds the bound"), "{failure:?}");
+    assert_eq!(layers.started(), ["a"]);
+    let mut again = block_on(layers.routed.reload(&layers.top())).expect("the caller restarts");
+    assert_eq!(press(&mut again, "c"), Ok(()));
+    assert_eq!(shown(&mut again), Ok(String::from("0")));
 }
