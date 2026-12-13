@@ -4,6 +4,8 @@ use std::{
     process::Command,
 };
 
+use jsonc_parser::{ParseOptions, parse_to_serde_value};
+use serde_json::Value;
 use tempfile::TempDir;
 use tx_lint::{USAGE, Verdict, run};
 
@@ -301,7 +303,7 @@ fn a_clean_source_has_no_suppressions() {
     let repository = Repository::with_rules()
         .write(
             "lint/suppressions.toml",
-            "[[directive]]\ntool = \"example\"\ntoken = \"example-ignore\"\n",
+            "[[directive]]\ntool = \"example\"\ntoken = \"example-ignore\"\nfixture = \"example.rs\"\n",
         )
         .write("old/legacy.rs", "")
         .write("src/lib.rs", "pub fn f() {}\n");
@@ -383,4 +385,294 @@ fn crates_are_read_from_cargo() {
     let (verdict, report) = Repository::new().check("boundary");
     assert_eq!(verdict, Verdict::Error);
     assert!(report.starts_with("tx-lint: cargo metadata failed"));
+}
+
+const SCRIPT_CLASSES: &str = r#"
+source = ["**/*.rs", "**/*.ts"]
+rejected-fixture = ["fixtures/**", "**/rejected/*.ts"]
+configuration = ["lint/**", "**/tsconfig.json", "**/biome.json"]
+documentation = []
+asset = []
+
+[[excluded]]
+reason = "awaiting removal"
+files = ["old/legacy.rs"]
+"#;
+
+const PROJECT: &str =
+    "{\n  \"extends\": \"../lint/tsconfig.json\",\n  \"include\": [\"*.ts\"]\n}\n";
+const DECLARATIONS: &str = "declare const tx: { readonly version: string };\n";
+
+fn linter_configuration() -> String {
+    let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("biome.jsonc"))
+        .expect("the linter configuration");
+    let mut configuration: Value =
+        parse_to_serde_value(&text, &ParseOptions::default()).expect("the configuration parses");
+    configuration
+        .as_object_mut()
+        .expect("the configuration is an object")
+        .remove("overrides");
+    serde_json::to_string_pretty(&configuration).expect("the configuration serialises")
+}
+
+fn with_scripts() -> Repository {
+    let repository = Repository::new();
+    let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
+    repository.copy(&lint.join("tsconfig.json"), "lint/tsconfig.json");
+    repository
+        .write("lint/biome.jsonc", &linter_configuration())
+        .write("lint/files.toml", SCRIPT_CLASSES)
+        .write("old/legacy.rs", "")
+}
+
+fn with_project() -> Repository {
+    with_scripts()
+        .write("api/tsconfig.json", PROJECT)
+        .write("api/tx.d.ts", DECLARATIONS)
+        .write(
+            "api/index.ts",
+            "export const version: string = tx.version;\n",
+        )
+}
+
+#[test]
+fn nothing_is_checked_without_scripts() {
+    let repository = with_scripts();
+    assert_eq!(
+        repository.check("typescript"),
+        (Verdict::Pass, String::new())
+    );
+    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn formatted_and_linted_scripts_pass() {
+    assert_eq!(
+        with_project().check("typescript"),
+        (Verdict::Pass, String::new())
+    );
+}
+
+#[test]
+fn an_unformatted_or_failing_script_fails() {
+    let repository = with_project().write("api/index.ts", "export var  version = tx.version\n");
+    let (verdict, report) = repository.check("typescript");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("api/index.ts"), "{report}");
+    assert!(report.contains("format"), "{report}");
+    assert!(report.contains("lint/suspicious/noVar"), "{report}");
+}
+
+#[test]
+fn a_project_that_compiles_passes() {
+    assert_eq!(
+        with_project().check("types"),
+        (Verdict::Pass, String::new())
+    );
+}
+
+#[test]
+fn a_type_error_fails() {
+    let repository = with_project().write(
+        "api/index.ts",
+        "export const version: number = tx.version;\n",
+    );
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(
+        report.starts_with("api/index.ts(1,14): error TS2322"),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_compiler_runs_with_the_strictness_options_beyond_strict() {
+    let repository = with_project().write(
+        "api/index.ts",
+        "const values: readonly string[] = [];\nexport const first: string = values[0];\n",
+    );
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("error TS2322"), "{report}");
+}
+
+#[test]
+fn a_project_must_inherit_the_base_configuration_unchanged() {
+    let repository = with_project()
+        .write(
+            "api/tsconfig.json",
+            "{\"extends\": \"../lint/tsconfig.json\", \"compilerOptions\": {\"strict\": false}}",
+        )
+        .write("other/tsconfig.json", "{\"extends\": \"./base.json\"}");
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains(
+        "api/tsconfig.json: a TypeScript project extends lint/tsconfig.json as `../lint/tsconfig.json`"
+    ));
+    assert!(report.contains("other/tsconfig.json: a TypeScript project extends"));
+}
+
+#[test]
+fn a_project_configuration_must_parse() {
+    let repository = with_project().write("api/tsconfig.json", "{ \"extends\": ");
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.starts_with("tx-lint: "));
+}
+
+#[test]
+fn a_project_configuration_may_carry_comments_and_trailing_commas() {
+    let repository = with_project().write(
+        "api/tsconfig.json",
+        "{\n  // The plugin API.\n  \"extends\": \"../lint/tsconfig.json\",\n  \"include\": [\"*.ts\",],\n}\n",
+    );
+    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_script_outside_every_project_fails() {
+    let repository = with_project().write("loose/stray.ts", "export const stray = 1;\n");
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "loose/stray.ts: not compiled by any TypeScript project extending lint/tsconfig.json"
+    );
+}
+
+#[test]
+fn a_rejected_type_fixture_passes_only_when_its_diagnostic_is_reported() {
+    let repository = with_project()
+        .write(
+            "api/rejected/TS2540-assign-version.ts",
+            "tx.version = \"1\";\n",
+        )
+        .write(
+            "api/rejected/TS2304-unknown-name.ts",
+            "export const known = tx.version;\n",
+        )
+        .write("api/rejected/unnamed.ts", "tx.version = \"1\";\n")
+        .write("api/rejected/TSx-letters.ts", "tx.version = \"1\";\n")
+        .write("api/rejected/XX2540-prefix.ts", "tx.version = \"1\";\n")
+        .write("api/rejected/TS-empty.ts", "tx.version = \"1\";\n");
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines.len(), 5, "{report}");
+    assert!(report.contains(
+        "api/rejected/TS2304-unknown-name.ts: expected the compiler to report TS2304, but it reported: "
+    ));
+    for misnamed in [
+        "TS-empty.ts",
+        "TSx-letters.ts",
+        "XX2540-prefix.ts",
+        "unnamed.ts",
+    ] {
+        assert!(
+            report.contains(&format!(
+                "api/rejected/{misnamed}: a rejected type fixture is named `TS<code>-<name>.ts`"
+            )),
+            "{report}"
+        );
+    }
+}
+
+const EXCEPTION: &str = "{\n      \"includes\": [\"api/index.ts\"],\n      \"linter\": { \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }\n    }";
+
+fn with_exceptions(entries: &[&str]) -> Repository {
+    let base = linter_configuration();
+    let end = base.rfind('}').expect("a closing brace");
+    let configuration = format!(
+        "{},\n  \"overrides\": [\n    {}\n  ]\n}}\n",
+        base[..end].trim_end(),
+        entries.join(",\n    ")
+    );
+    with_project()
+        .write("lint/biome.jsonc", &configuration)
+        .write("api/index.ts", "export default tx.version;\n")
+}
+
+#[test]
+fn an_exception_for_one_rule_in_one_file_with_a_reason_passes() {
+    let repository = with_exceptions(&[&format!(
+        "// The default export is the API.\n    {EXCEPTION}"
+    )]);
+    assert_eq!(
+        repository.check("typescript"),
+        (Verdict::Pass, String::new())
+    );
+}
+
+#[test]
+fn an_exception_without_a_reason_fails() {
+    let (verdict, report) = with_exceptions(&[EXCEPTION]).check("typescript");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "lint/biome.jsonc: the exception for style/noDefaultExport in api/index.ts states no reason in a comment before it"
+    );
+}
+
+#[test]
+fn an_exception_that_covers_more_than_one_rule_in_one_file_fails() {
+    let wider = [
+        EXCEPTION.replace("[\"api/index.ts\"]", "[\"api/*.ts\"]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "[\"api/index.ts\", \"api/tx.d.ts\"]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "[\"api/tsconfig.json\"]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "[7]"),
+        EXCEPTION.replace("[\"api/index.ts\"]", "\"api/index.ts\""),
+        EXCEPTION.replace("{ \"noDefaultExport\": \"off\" }", "\"off\""),
+        EXCEPTION.replace("\"off\" }", "\"off\", \"noVar\": \"off\" }"),
+        EXCEPTION.replace(
+            "\"style\": {",
+            "\"suspicious\": { \"noVar\": \"off\" }, \"style\": {",
+        ),
+        EXCEPTION.replace("{ \"rules\"", "{ \"enabled\": false, \"rules\""),
+        EXCEPTION.replace("{ \"rules\"", "{ \"domains\""),
+        EXCEPTION.replace(
+            "\"linter\"",
+            "\"formatter\": { \"enabled\": false },\n      \"linter\"",
+        ),
+        EXCEPTION.replace("\"linter\"", "\"assist\""),
+        EXCEPTION.replace(
+            "{ \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }",
+            "{ \"rules\": \"off\" }",
+        ),
+        EXCEPTION.replace(
+            "{ \"rules\": { \"style\": { \"noDefaultExport\": \"off\" } } }",
+            "false",
+        ),
+        "\"api/index.ts\"".to_owned(),
+    ];
+    for entry in &wider {
+        let reasoned = format!("// Too wide.\n    {entry}");
+        let (verdict, report) = with_exceptions(&[&reasoned]).check("typescript");
+        assert_eq!(verdict, Verdict::Fail, "{entry}");
+        assert_eq!(
+            report,
+            "lint/biome.jsonc: an exception names one source file under `includes` and one rule under `linter.rules`, and nothing else",
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn the_linter_is_configured_once() {
+    let (verdict, report) = with_project()
+        .write("api/biome.json", "{ \"root\": false }\n")
+        .check("typescript");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "api/biome.json: the linter is configured once, in lint/biome.jsonc"
+    );
+}
+
+#[test]
+fn an_unreadable_linter_configuration_is_an_error() {
+    let (verdict, report) = with_project()
+        .write("lint/biome.jsonc", "{ \"overrides\": [ }")
+        .check("typescript");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.starts_with("tx-lint: "), "{report}");
 }

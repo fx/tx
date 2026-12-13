@@ -3,6 +3,7 @@ mod classification;
 mod manifest;
 mod repository;
 mod suppressions;
+mod typescript;
 
 use std::{error::Error, path::Path};
 
@@ -10,7 +11,8 @@ pub use suppressions::{Directive, directives, find};
 
 pub type Failure = Box<dyn Error>;
 
-pub const USAGE: &str = "usage: tx-lint <files|comments|rules|suppressions|lints|boundary>";
+pub const USAGE: &str =
+    "usage: tx-lint <files|comments|rules|suppressions|lints|boundary|typescript|types>";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -51,6 +53,8 @@ fn check(command: &str, root: &Path) -> Result<Vec<String>, Failure> {
         "suppressions" => suppressions::check(root),
         "lints" => manifest::lints(root),
         "boundary" => manifest::boundary(root),
+        "typescript" => typescript::format_and_lint(root),
+        "types" => typescript::types(root),
         unknown => Err(format!("unknown check `{unknown}`; {USAGE}").into()),
     }
 }

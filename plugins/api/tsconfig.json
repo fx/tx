@@ -1,0 +1,4 @@
+{
+  "extends": "../../lint/tsconfig.json",
+  "include": ["tx.d.ts", "fixture/*.ts"]
+}

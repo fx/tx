@@ -1,7 +1,29 @@
 [[directive]]
 tool = "ast-grep"
 token = "ast-grep-ignore"
+fixture = "ast-grep.rs"
 
 [[directive]]
 tool = "rustfmt"
 token = "@generated"
+fixture = "rustfmt.rs"
+
+[[directive]]
+tool = "biome"
+token = "biome-ignore"
+fixture = "biome.ts"
+
+[[directive]]
+tool = "typescript"
+token = "@ts-ignore"
+fixture = "typescript-ignore.ts"
+
+[[directive]]
+tool = "typescript"
+token = "@ts-expect-error"
+fixture = "typescript-expect-error.ts"
+
+[[directive]]
+tool = "typescript"
+token = "@ts-nocheck"
+fixture = "typescript-nocheck.ts"

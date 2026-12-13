@@ -17,6 +17,7 @@ struct Configuration {
 pub struct Directive {
     pub tool: String,
     pub token: String,
+    pub fixture: String,
 }
 
 pub fn directives(root: &Path) -> Result<Vec<Directive>, Failure> {

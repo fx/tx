@@ -5,7 +5,7 @@
 Load a plugin from TypeScript source and run it in its own bounded isolate on the desktop: type stripping, module loading confined to the marketplace, the `tx` object, registration of a screen or command, time and memory bounds, and structured failures. Implements [Plugin System: Plugin Model](../specs/plugin-system/index.md#plugin-model), [Plugin API](../specs/plugin-system/index.md#plugin-api) and [Isolation](../specs/plugin-system/index.md#isolation).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0047
 
 ## Motivation
@@ -65,6 +65,15 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: One isolate per plugin, never shared.
   - **Why**: It is what makes one plugin unable to read another.
   - **Alternatives considered**: One engine with several contexts, which is cheaper and shares a heap limit and an interrupt.
+- **Decision**: Arm one time bound for each operation the host performs in a plugin — starting it, or one call — and keep it armed until the host has finished reading what the plugin returned or threw.
+  - **Why**: Reading a thrown value or a result can run plugin code, through a getter, a proxy or `toJSON`, and that code must be stopped like any other.
+  - **Alternatives considered**: A bound per evaluation step, which leaves the host unbounded while it describes an exception and lets one operation take several bounds.
+- **Decision**: Load only regular files, opened without blocking, and bound a module's source to a sixteenth of the memory bound (4 MiB at the initial 64 MiB) and a plugin's sources together to the memory bound.
+  - **Why**: The host reads and strips a module before the engine's memory limit applies, so an unbounded read, or a read from a pipe that never ends, would let a plugin exhaust or block the host.
+  - **Alternatives considered**: A fixed size limit, which would not follow a host's choice of memory bound.
+- **Decision**: Accept, for this change, that deeply nested plugin source can overflow the native stack inside the TypeScript transformer while types are stripped, and so abort the host process. A panic in the transformer is contained and reported as a load failure of the module, but a stack overflow cannot be caught. Measured on oxc 0.162: on a 2 MiB thread in a debug build, 1 000 nested parentheses, array brackets or `Array<…>` type arguments, or 10 000 nested blocks, overflow; on a dedicated 256 MiB stack in a release build, 100 000 nested parentheses pass and 1 000 000 (a 2 MB module, inside the module size bound) overflow. The maintainer accepted this risk for this change on 2026-12-12.
+  - **Why**: The transformer has no recursion limit, nesting without brackets (long operator, conditional, arrow and assignment chains) recurses as deeply, and every remedy changes how the host is built.
+  - **Alternatives considered**, left for a later change: stripping on a dedicated thread with a large stack, which only raises the threshold; stripping in a child process, so that an overflow ends only that process; and a depth-limited pre-parser of our own in front of the transformer.
 - **Decision**: Format and lint TypeScript with Biome, pinned through `mise`, configured from the strictest rule set it publishes with every finding an error, and compile with the strictness options beyond `strict` switched on.
   - **Why**: It is one binary that needs no Node.js toolchain, formats and lints in one pass, and is licensed MIT or Apache-2.0. Its suppression comments are rejected by the text check from [0047](./0047-bootstrap-the-v3-host.md).
   - **Alternatives considered**: typescript-eslint's strict type-checked set, which has more rules that use type information and needs a Node.js toolchain; it is the fallback if reviews keep finding what Biome cannot express.
@@ -78,30 +87,32 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Type stripping and module loading
-  - [ ] Strip types per module, keeping constructs with runtime meaning
-  - [ ] Resolve relative imports inside the marketplace root after symbolic links are resolved; refuse everything else by specifier
-  - [ ] Report syntax errors with file and position
-- [ ] Isolate, `tx` object, and registration
-  - [ ] Create one isolate per plugin and install the `tx` object with `version`, `mount`, `command`, and refusing capability members
-  - [ ] Fail a plugin that registers nothing, or registers a screen or a command twice
-- [ ] Bounds and failures
-  - [ ] Interrupt a synchronous run that exceeds the time bound
-  - [ ] Enforce and test the memory bound
-  - [ ] Report failures with message, original file, and position
-- [ ] Declarations
-  - [ ] Add the declarations file and a fixture plugin, type-checked in strict mode by the validation task
-  - [ ] Add the declarations-to-host parity test
-- [ ] TypeScript lint and comment gates, before the first TypeScript file
-  - [ ] Extend the comment rules and fixtures under `lint/` to TypeScript and JavaScript
-  - [ ] Add the formatter and linter with every finding an error, and the compiler strictness options beyond `strict`
-  - [ ] Add the text check's fixtures for the linter's and the compiler's suppression directives
-  - [ ] Add the negative type fixtures, classified as rejected fixtures and compiled apart from the source
+- [x] Type stripping and module loading
+  - [x] Strip types per module, keeping constructs with runtime meaning
+  - [x] Resolve relative imports inside the marketplace root after symbolic links are resolved; refuse everything else by specifier
+  - [x] Report syntax errors with file and position
+- [x] Isolate, `tx` object, and registration
+  - [x] Create one isolate per plugin and install the `tx` object with `version`, `mount`, `command`, and refusing capability members
+  - [x] Fail a plugin that registers nothing, or registers a screen or a command twice
+- [x] Bounds and failures
+  - [x] Interrupt a synchronous run that exceeds the time bound
+  - [x] Enforce and test the memory bound
+  - [x] Report failures with message, original file, and position
+- [x] Declarations
+  - [x] Add the declarations file and a fixture plugin, type-checked in strict mode by the validation task
+  - [x] Add the declarations-to-host parity test
+- [x] TypeScript lint and comment gates, before the first TypeScript file
+  - [x] Extend the comment rules and fixtures under `lint/` to TypeScript and JavaScript
+  - [x] Add the formatter and linter with every finding an error, and the compiler strictness options beyond `strict`
+  - [x] Add the text check's fixtures for the linter's and the compiler's suppression directives
+  - [x] Add the negative type fixtures, classified as rejected fixtures and compiled apart from the source
 
 ## Open Questions
 
-- [ ] How are positions mapped back to the original source: source maps from the transformer, or stripping that preserves positions?
-- [ ] Is a dynamic `import()` resolved by the same rules as a static one, or refused outright? The spec requires only that it cannot leave the marketplace.
+- [x] How are positions mapped back to the original source: source maps from the transformer, or stripping that preserves positions?
+  - Resolved 2026-12-12: source maps from the transformer. The code generator emits a source map for each stripped module, and a failure's position is looked up through it into the plugin's original source.
+- [x] Is a dynamic `import()` resolved by the same rules as a static one, or refused outright? The spec requires only that it cannot leave the marketplace.
+  - Resolved 2026-12-12: by the same rules. A dynamic `import()` goes through the same resolver and loader as a static import, so it reaches only files of the plugin's own marketplace by a relative path, and anything else is refused by its specifier.
 
 ## References
 

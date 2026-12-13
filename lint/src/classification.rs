@@ -118,11 +118,11 @@ impl Classification {
         findings
     }
 
-    fn source_files(&self, files: &[String]) -> Vec<String> {
+    fn files_of(&self, class: Class, files: &[String]) -> Vec<String> {
         files
             .iter()
             .filter(|path| !self.excluded.contains(*path))
-            .filter(|path| self.classes_of(path) == [Class::Source])
+            .filter(|path| self.classes_of(path) == [class])
             .cloned()
             .collect()
     }
@@ -141,5 +141,9 @@ pub fn check(root: &Path) -> Result<Vec<String>, Failure> {
 }
 
 pub fn sources(root: &Path) -> Result<Vec<String>, Failure> {
-    Ok(Classification::load(root)?.source_files(&repository::files(root)?))
+    Ok(Classification::load(root)?.files_of(Class::Source, &repository::files(root)?))
+}
+
+pub fn configuration(root: &Path) -> Result<Vec<String>, Failure> {
+    Ok(Classification::load(root)?.files_of(Class::Configuration, &repository::files(root)?))
 }

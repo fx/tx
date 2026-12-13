@@ -423,7 +423,7 @@ changes:
     path: changes/0048-run-plugins-in-an-isolate.md
     description: Strip types from plugin source, load its modules from inside its marketplace, and run it in a bounded isolate exposing the tx object
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0047"]
   - id: "0049"
     name: render-the-ui-tree

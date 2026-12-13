@@ -1,0 +1,9 @@
+id: comment-syntax-typescript
+language: TypeScript
+severity: error
+message: Source carries no comments. Say it with a name, a type, a test, or in a spec.
+# Permitted directives, each with the tool that requires it: none.
+rule:
+  any:
+    - kind: comment
+    - kind: hash_bang_line
