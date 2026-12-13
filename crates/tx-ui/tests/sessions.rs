@@ -674,3 +674,44 @@ fn a_session_left_for_the_home_screen_takes_its_completions_but_is_not_asked_for
     block_on(sessions.open(directory.launch("watcher")));
     assert_eq!(shown(&sessions), "views 3 listed 5 50");
 }
+
+#[test]
+fn a_kept_plugin_reloaded_from_its_approval_screen_is_shown_and_drawn_once() {
+    let market = Market::new();
+    let viewer = |label: &str| {
+        format!(
+            "let views = 0;\ntx.mount({{ view: (size: Size) => {{ views += 1; return {{ type: \"text\", text: `{label} views ${{views}} ${{size.columns}}` }}; }} }});\n"
+        )
+    };
+    market.write("gated-viewer", &viewer("first"));
+    let directory = Listed::of(&market);
+    directory
+        .approved
+        .borrow_mut()
+        .push(String::from("gated-viewer"));
+    let mut sessions = start_with(
+        &directory,
+        Home::Unclaimed,
+        First::Plugin(directory.launch("gated-viewer")),
+    );
+    assert_eq!(shown(&sessions), "first views 1 60");
+    directory.approved.borrow_mut().clear();
+    block_on(sessions.press(&key("f8")));
+    assert!(
+        shown(&sessions).starts_with("gated-viewer needs your approval"),
+        "{}",
+        shown(&sessions)
+    );
+    directory
+        .approved
+        .borrow_mut()
+        .push(String::from("gated-viewer"));
+    market.write("gated-viewer", &viewer("fresh"));
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "fresh views 1 60");
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "fresh views 1 60");
+    block_on(sessions.press(&Press::Reserved(Reserved::Home)));
+    block_on(sessions.open(directory.launch("gated-viewer")));
+    assert_eq!(shown(&sessions), "fresh views 2 60");
+}

@@ -243,9 +243,6 @@ impl<E: Engine + Clone> Sessions<E> {
         let size = self.size;
         let index = if let Some(index) = self.kept(&launch.name) {
             self.opened[index].resize(size).await;
-            if self.index() != Some(index) {
-                self.opened[index].shown(true).await;
-            }
             index
         } else {
             let clock = Rc::clone(&self.clock);
@@ -298,6 +295,9 @@ impl<E: Engine + Clone> Sessions<E> {
             && let Some(session) = self.opened.get_mut(left)
         {
             session.shown(false).await;
+        }
+        if let Some(session) = entered.and_then(|index| self.opened.get_mut(index)) {
+            session.shown(true).await;
         }
         self.showing = showing;
         self.render();

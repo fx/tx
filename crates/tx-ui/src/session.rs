@@ -313,6 +313,9 @@ impl<E: Engine> Session<E> {
     }
 
     pub async fn shown(&mut self, shown: bool) {
+        if self.hidden != shown {
+            return;
+        }
         self.hidden = !shown;
         if let Shown::Running(running) = &mut self.shown
             && let Err(failure) = running.isolate.show(shown).await
@@ -401,9 +404,10 @@ impl<E: Engine> Session<E> {
     async fn opened(
         launch: &Launch,
         started: Result<E::Isolate, Failure>,
+        shown: bool,
     ) -> Result<E::Isolate, Failure> {
         let mut isolate = started?;
-        isolate.show(true).await?;
+        isolate.show(shown).await?;
         if !launch.args.is_empty() {
             let args = Value::from(launch.args.clone());
             isolate.call(Offer::Screen, "open", &[args]).await?;
@@ -419,7 +423,7 @@ impl<E: Engine> Session<E> {
 
     async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
         self.dialogs = Dialogs::default();
-        match Self::opened(&self.launch, started).await {
+        match Self::opened(&self.launch, started, !self.hidden).await {
             Ok(isolate) => {
                 let mut running = Box::new(Running {
                     isolate,
