@@ -84,6 +84,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: The router reads the requests a plugin made as soon as it has run that plugin — to settle a promise, to answer a call or to resume it — and queues its calls then, so calls reach a provider in the order they were made across every caller, not in the order the router visits the callers.
   - **Why**: The spec orders delivery by when a call was made; visiting the callers in a fixed order let a caller that is visited first overtake an earlier call from another.
   - **Alternatives considered**: Stamping each call with a sequence number, which cannot order calls the router has not yet read.
+- **Decision**: The router keeps, for each plugin, the definition it was last started or reloaded with, including every provider it reaches. A provider that fails starts afresh from that definition, not from the one its caller was launched with.
+  - **Why**: A provider reloaded on its own and then failing would otherwise restart as the edited-away source with the approval it had before the reload.
+  - **Alternatives considered**: Refreshing every caller's launched definition on a reload, which rewrites plugins the reload must not disturb.
 - **Decision**: A provider that is withheld is named in its user's diagnostic with the remedy "open it to approve it"; a provider that cannot run is named with its own diagnostic, nested.
   - **Why**: Each diagnostic then names what is needed, what was found and the remedy, as the spec requires.
   - **Alternatives considered**: One flat message for every unsatisfied `uses`, which hides which link in a chain is broken.

@@ -56,6 +56,9 @@ tx.mount({
     if (key.key === "c") {
       tx.use<Remote>("c").calls().then(show, fail);
     }
+    if (key.key === "k") {
+      tx.use<Remote>("c").crash().then(show, fail);
+    }
     if (key.key === "x") {
       void tx.use<Remote>("c").get("y".repeat(1100000));
       void tx.use<Remote>("c").get();
@@ -101,6 +104,16 @@ const UNCAUGHT: &str = r#"const value = await tx.use<{ get: () => Promise<string
 tx.mount({ view: () => ({ type: "text", text: value }) });
 "#;
 
+const RELOADED: &str = r#"tx.provide({
+  get: (call: Call) => `c2 for ${call.caller.plugin}`,
+  calls: () => "v2",
+  crash: () => {
+    void Promise.reject(new Error("crashed"));
+    return 1;
+  },
+});
+"#;
+
 const HOLDING: &str = r#"const held: ((value: string) => void)[] = [];
 tx.provide({
   wait: () => new Promise<string>((resolve) => { held.push(resolve); }),
@@ -144,16 +157,14 @@ tx.mount({
 #[derive(Clone)]
 struct Counted {
     desktop: Desktop,
-    started: Rc<RefCell<Vec<String>>>,
+    started: Rc<RefCell<Vec<Plugin>>>,
 }
 
 impl Engine for Counted {
     type Isolate = DesktopIsolate;
 
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<DesktopIsolate, Failure>> {
-        self.started
-            .borrow_mut()
-            .push(plugin.identity.plugin.clone());
+        self.started.borrow_mut().push(plugin.clone());
         future::ready(self.desktop.start(plugin))
     }
 }
@@ -173,6 +184,7 @@ impl Layers {
             ("a.ts", TOP),
             ("eager.ts", EAGER),
             ("uncaught.ts", UNCAUGHT),
+            ("c2.ts", RELOADED),
             ("q.ts", HOLDING),
             ("p.ts", ORDERING),
             ("caller.ts", CALLING),
@@ -225,7 +237,12 @@ impl Layers {
     }
 
     fn started(&self) -> Vec<String> {
-        self.engine.started.borrow().clone()
+        self.engine
+            .started
+            .borrow()
+            .iter()
+            .map(|plugin| plugin.identity.plugin.clone())
+            .collect()
     }
 }
 
@@ -370,6 +387,40 @@ fn a_provider_reloaded_on_its_own_answers_its_running_users_as_the_new_instance(
     assert_eq!(press(&mut top, "c"), Ok(()));
     assert_eq!(shown(&mut top), Ok(String::from("1")));
     assert_eq!(layers.started(), ["a", "b", "c", "c"]);
+}
+
+#[test]
+fn a_provider_that_fails_after_it_was_reloaded_restarts_from_its_reloaded_definition() {
+    let layers = Layers::new();
+    let mut top = block_on(layers.routed.start(&layers.top())).expect("the top layer starts");
+    assert_eq!(press(&mut top, "r"), Ok(()));
+    let reloaded = Plugin {
+        entry: String::from("c2.ts"),
+        grant: Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+        ..layers.lowest()
+    };
+    block_on(layers.routed.reload(&reloaded)).expect("the provider reloads");
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("\"v2\"")));
+    assert_eq!(press(&mut top, "k"), Ok(()));
+    assert!(
+        shown(&mut top).is_ok_and(|text| text.starts_with("rejected ")),
+        "the call to the failing provider rejects"
+    );
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("\"v2\"")));
+    let last = layers
+        .engine
+        .started
+        .borrow()
+        .last()
+        .cloned()
+        .expect("the provider was started again");
+    assert_eq!((last.entry.as_str(), last.grant.plugins), ("c2.ts", true));
+    assert_eq!(layers.started(), ["a", "b", "c", "c", "c"]);
 }
 
 #[test]

@@ -78,6 +78,7 @@ struct Pool<E: Engine> {
     generations: u64,
     calls: VecDeque<Call>,
     outbox: VecDeque<(Caller, u64, Settlement)>,
+    latest: BTreeMap<Identity, Arc<Plugin>>,
     wake: Option<Rc<dyn Fn()>>,
     signal: Option<Arc<Signal>>,
 }
@@ -212,6 +213,23 @@ impl<E: Engine> Pool<E> {
         for request in requests {
             self.sort(caller, request);
         }
+    }
+
+    fn remember(&mut self, plugin: &Plugin) {
+        self.latest
+            .insert(plugin.identity.clone(), Arc::new(plugin.clone()));
+        let mut seen = BTreeSet::new();
+        let mut used: Vec<Arc<Plugin>> = plugin.uses.values().cloned().collect();
+        while let Some(provider) = used.pop() {
+            if seen.insert(provider.identity.clone()) {
+                used.extend(provider.uses.values().cloned());
+                self.latest.insert(provider.identity.clone(), provider);
+            }
+        }
+    }
+
+    fn definition(&self, provider: &Arc<Plugin>) -> Arc<Plugin> {
+        Arc::clone(self.latest.get(&provider.identity).unwrap_or(provider))
     }
 
     fn mark(&mut self, caller: &Caller, dirty: bool, touched: bool) {
@@ -384,9 +402,11 @@ async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
         let name = call.provider.identity.plugin.clone();
         let label = format!("{name}.{}", call.function);
         let live = pool.borrow().live(&call.provider.identity);
-        let provider = match live {
-            Some(provider) => Ok(provider),
-            None => started(pool, &call.provider).await,
+        let provider = if let Some(provider) = live {
+            Ok(provider)
+        } else {
+            let definition = pool.borrow().definition(&call.provider);
+            started(pool, &definition).await
         };
         let taken = provider.and_then(|provider| {
             let mut shared = pool.borrow_mut();
@@ -499,6 +519,7 @@ impl<E: Engine + Clone> Routed<E> {
                 generations: 0,
                 calls: VecDeque::new(),
                 outbox: VecDeque::new(),
+                latest: BTreeMap::new(),
                 wake: None,
                 signal: None,
             })),
@@ -552,9 +573,11 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let plugin = plugin.clone();
         async move {
             let live = routed.pool.borrow().live(&plugin.identity);
-            let caller = match live {
-                Some(caller) => caller,
-                None => started(&routed.pool, &plugin).await?,
+            let caller = if let Some(caller) = live {
+                caller
+            } else {
+                routed.pool.borrow_mut().remember(&plugin);
+                started(&routed.pool, &plugin).await?
             };
             Ok(routed.handle(caller))
         }
@@ -564,10 +587,11 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let routed = self.clone();
         let plugin = plugin.clone();
         async move {
-            routed
-                .pool
-                .borrow_mut()
-                .retire(&plugin, &plugin.identity.plugin);
+            {
+                let mut pool = routed.pool.borrow_mut();
+                pool.retire(&plugin, &plugin.identity.plugin);
+                pool.remember(&plugin);
+            }
             let engine = routed.engine();
             match engine.start(&plugin).await {
                 Ok(isolate) => {
