@@ -484,3 +484,82 @@ fn symlinked_ancestors_of_a_store_are_resolved_before_comparing() {
         "{outcome:?}"
     );
 }
+
+fn npm_listing(package: &std::path::Path, version: &str) -> String {
+    format!(
+        r#"{{"dependencies": {{"@fx/tx": {{"version": "{version}", "path": "{}"}}}}}}"#,
+        package.display()
+    )
+}
+
+#[test]
+fn npm_under_a_mise_managed_node_is_delegated_to_npm() {
+    let rig = Rig::new();
+    let node = rig.sandbox.path("data/mise/installs/node/22.0.0");
+    let package = node.join("lib/node_modules/@fx/tx");
+    std::fs::create_dir_all(package.join("bin")).expect("an installed package");
+    let location = package.join("bin/tx");
+    let mise = format!(
+        r#"{{"node": [{{"version": "22.0.0", "install_path": "{}"}}]}}"#,
+        node.display()
+    );
+    let answer = |npm: Option<String>, mise: String| -> Answer {
+        let listed = Rc::new(Cell::new(0));
+        let upgraded = npm_listing(&package, "3.3.0");
+        Box::new(move |program, arguments, _| {
+            Ok(match (program, arguments[0].as_str(), &npm) {
+                ("npm", "ls", Some(_)) if listed.get() > 0 => printed(0, &upgraded, ""),
+                ("npm", "ls", Some(npm)) => {
+                    listed.set(1);
+                    printed(0, npm, "")
+                }
+                ("npm", "ls", None) => printed(1, "", "npm is broken"),
+                ("mise", "ls", _) => printed(0, &mise, ""),
+                _ => printed(0, "done", ""),
+            })
+        })
+    };
+    let owned = Fake::new(answer(Some(npm_listing(&package, "3.2.0")), mise.clone()));
+    let outcome = rig.run(&owned, location.clone());
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert!(
+        outcome
+            .out
+            .contains("tx: updated to 3.3.0 by `npm install --global @fx/tx@latest`\n"),
+        "{outcome:?}"
+    );
+    assert!(
+        owned
+            .commands()
+            .iter()
+            .all(|command| command.starts_with("npm ")),
+        "{:?}",
+        owned.commands()
+    );
+    let unclaimed = Fake::new(answer(
+        Some(r#"{"dependencies": {}}"#.to_owned()),
+        mise.clone(),
+    ));
+    rig.run(&unclaimed, location.clone());
+    assert_eq!(
+        unclaimed.commands()[..3],
+        [
+            "npm ls --global --json --long --depth=0".to_owned(),
+            "mise ls --json".to_owned(),
+            "mise upgrade node".to_owned(),
+        ]
+    );
+    let broken = Fake::new(answer(None, mise));
+    let outcome = rig.run(&broken, location.clone());
+    assert_eq!(
+        outcome.err,
+        format!(
+            "tx: tx: npm could not be asked which tool owns {}: `npm ls --global --json --long --depth=0` failed: npm is broken; tx does not replace a file that npm manages\n",
+            location.display()
+        )
+    );
+    assert_eq!(
+        broken.commands(),
+        vec!["npm ls --global --json --long --depth=0".to_owned()]
+    );
+}

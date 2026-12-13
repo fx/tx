@@ -53,17 +53,17 @@ fn mise_installs(environment: &Environment) -> Vec<PathBuf> {
 }
 
 #[must_use]
-pub fn recognize(location: &Path, environment: &Environment) -> Option<Manager> {
-    if mise_installs(environment)
-        .iter()
-        .any(|installs| location.starts_with(installs))
-    {
-        return Some(Manager::Mise);
-    }
-    location
+pub fn recognize(location: &Path, environment: &Environment) -> Vec<Manager> {
+    let npm = location
         .components()
-        .any(|component| component.as_os_str() == "node_modules")
-        .then_some(Manager::Npm)
+        .any(|component| component.as_os_str() == "node_modules");
+    let mise = mise_installs(environment)
+        .iter()
+        .any(|installs| location.starts_with(installs));
+    [(npm, Manager::Npm), (mise, Manager::Mise)]
+        .into_iter()
+        .filter_map(|(recognized, manager)| recognized.then_some(manager))
+        .collect()
 }
 
 fn entry(version: &Value, path: &Value) -> Option<(String, PathBuf)> {
@@ -176,35 +176,58 @@ fn versions(installed: &Installed, tool: &str) -> Option<Vec<String>> {
         .map(|(_, entries)| entries.iter().map(|(version, _)| version.clone()).collect())
 }
 
+fn owner(installed: &Installed, location: &Path) -> Option<(String, Vec<String>)> {
+    installed
+        .iter()
+        .find(|(_, entries)| {
+            entries.iter().any(|(_, path)| {
+                fs::canonicalize(path).is_ok_and(|path| location.starts_with(path))
+            })
+        })
+        .map(|(tool, entries)| {
+            (
+                tool.clone(),
+                entries.iter().map(|(version, _)| version.clone()).collect(),
+            )
+        })
+}
+
 pub fn delegate(
-    manager: Manager,
+    managers: &[Manager],
     programs: &dyn Programs,
     location: &Path,
     environment: &Environment,
     running: &str,
 ) -> Outcome {
-    let program = manager.program();
-    let refusal = format!("tx does not replace a file that {program} manages");
-    let installed = match manager.interrogate(programs, environment) {
-        Ok(installed) => installed,
-        Err(message) => {
-            return Outcome::Failed(format!(
-                "{program} could not be asked which tool owns {}: {message}; {refusal}",
-                location.display()
-            ));
+    let names: Vec<&str> = managers.iter().map(|manager| manager.program()).collect();
+    let mut claimed = None;
+    for &manager in managers {
+        let program = manager.program();
+        match manager.interrogate(programs, environment) {
+            Ok(installed) => {
+                claimed = owner(&installed, location).map(|found| (manager, found));
+                if claimed.is_some() {
+                    break;
+                }
+            }
+            Err(message) => {
+                return Outcome::Failed(format!(
+                    "{program} could not be asked which tool owns {}: {message}; tx does not replace a file that {program} manages",
+                    location.display()
+                ));
+            }
         }
-    };
-    let Some((tool, entries)) = installed.iter().find(|(_, entries)| {
-        entries
-            .iter()
-            .any(|(_, path)| fs::canonicalize(path).is_ok_and(|path| location.starts_with(path)))
-    }) else {
+    }
+    let Some((manager, (tool, before))) = claimed else {
         return Outcome::Failed(format!(
-            "{program} reports no tool that owns {}; {refusal}",
-            location.display()
+            "{} reports no tool that owns {}; tx does not replace a file that {} manages",
+            names.join(" and "),
+            location.display(),
+            names.join(" or ")
         ));
     };
-    let before: Vec<String> = entries.iter().map(|(version, _)| version.clone()).collect();
+    let program = manager.program();
+    let tool = tool.as_str();
     let arguments = manager.upgrade(tool);
     let command = manager.command(&arguments);
     let (key, value) = manager.unhurried();
