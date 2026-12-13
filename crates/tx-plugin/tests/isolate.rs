@@ -1046,10 +1046,6 @@ fn reading_what_a_plugin_threw_is_bounded_in_time() {
             Some(""),
         ),
         (
-            "tx.command(() => { let reads = 0; return { get late(): number { reads += 1; if (reads > 1) { for (;;) {} } return reads; } }; });\n",
-            Some(""),
-        ),
-        (
             "tx.mount({ view: () => { throw looping(\"message\"); } });\n",
             Some("view"),
         ),
@@ -1272,6 +1268,20 @@ fn a_result_is_measured_inside_the_engine_before_it_is_copied() {
         failure.message,
         "the plugin returned more than 65536 bytes of data, a sixteenth of the memory bound"
     );
+}
+
+#[test]
+fn copying_a_checked_result_is_bounded_by_the_memory_bound() {
+    let limits = Limits {
+        memory: 1024 * 1024,
+        ..Limits::default()
+    };
+    let mut isolate =
+        single("tx.command(() => new Array<string>(4_000).fill(\"é\".repeat(1_000)));\n")
+            .start_with("index.ts", limits)
+            .expect("the plugin starts");
+    let failure = run(&mut isolate).expect_err("the copy does not fit");
+    assert_eq!(failure.cause, Cause::Memory);
 }
 
 #[test]

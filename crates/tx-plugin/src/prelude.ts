@@ -11,7 +11,7 @@ interface Host {
   readonly seal: () => void;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
   readonly length: (text: string) => number;
-  readonly impurity: (value: unknown) => string | undefined;
+  readonly copied: (value: unknown) => Copied;
 }
 
 interface Offers {
@@ -20,6 +20,20 @@ interface Offers {
   sealed: boolean;
   problem: string | undefined;
 }
+
+const intrinsic = Object.freeze({
+  keys: Object.keys,
+  create: Object.create,
+  descriptor: Object.getOwnPropertyDescriptor,
+  prototypeOf: Reflect.getPrototypeOf,
+  detach: Reflect.setPrototypeOf,
+  read: Reflect.get,
+  apply: Reflect.apply,
+  freeze: Object.freeze,
+  isArray: Array.isArray,
+  arrayPrototype: Array.prototype,
+  objectPrototype: Object.prototype,
+});
 
 const refusal = (capability: string): Error =>
   new Error(
@@ -93,7 +107,7 @@ const fields = (data: unknown): object => {
 };
 
 const invocation = (data: unknown): unknown =>
-  Object.freeze({
+  intrinsic.freeze({
     ...fields(data),
     read: (): Promise<never> => Promise.reject(unprovided("read")),
     out: (): never => {
@@ -116,19 +130,19 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
     if (offers.command === undefined) {
       throw new Error("the plugin offers no command");
     }
-    return Reflect.apply(offers.command, undefined, [invocation(args[0])]);
+    return intrinsic.apply(offers.command, undefined, [invocation(args[0])]);
   }
   if (offers.screen === undefined) {
     throw new Error("the plugin offers no screen");
   }
-  const method: unknown = Reflect.get(offers.screen, member);
+  const method: unknown = intrinsic.read(offers.screen, member);
   if (method === undefined && optionalMembers.has(member)) {
     return undefined;
   }
   if (typeof method !== "function") {
     throw new TypeError(`the plugin's screen has no ${member} function`);
   }
-  const result: unknown = Reflect.apply(method, offers.screen, args);
+  const result: unknown = intrinsic.apply(method, offers.screen, args);
   if (member === "view") {
     return result;
   }
@@ -137,6 +151,14 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
   }
   return undefined;
 };
+
+type Checked = readonly [string | undefined, unknown];
+
+interface Copy {
+  [key: string]: unknown;
+}
+
+const refused = (path: string, reason: string): Checked => [`${path} ${reason}`, undefined];
 
 const primitive = (value: unknown): string | undefined => {
   if (typeof value === "function") {
@@ -152,64 +174,99 @@ const primitive = (value: unknown): string | undefined => {
 };
 
 const construction = (prototype: object): string => {
-  const made: unknown = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  const made: unknown = intrinsic.descriptor(prototype, "constructor")?.value;
   if (typeof made === "function" && made.name !== "") {
     return `is an instance of ${made.name}`;
   }
   return "is not a plain object";
 };
 
-const shape = (value: object): string | undefined => {
-  const prototype: object | null = Reflect.getPrototypeOf(value);
-  if (Array.isArray(value)) {
-    if (prototype === Array.prototype) {
-      return undefined;
+const contains = (holding: readonly object[], value: object): boolean => {
+  let index = 0;
+  while (index < holding.length) {
+    if (holding[index] === value) {
+      return true;
     }
-    return "is not a plain array";
+    index += 1;
   }
-  if (prototype === Object.prototype || prototype === null) {
-    return undefined;
-  }
-  return construction(prototype);
+  return false;
 };
 
-const members = (value: object, path: string): [string, unknown][] => {
-  if (Array.isArray(value)) {
-    return value.map((item: unknown, index: number): [string, unknown] => [
-      `${path}[${index}]`,
-      item,
-    ]);
+const listed = (value: object, path: string, holding: object[]): Checked => {
+  const length: unknown = intrinsic.read(value, "length");
+  if (typeof length !== "number") {
+    return refused(path, "is not a plain array");
   }
-  return Object.keys(value).map((key: string): [string, unknown] => [
-    `${path}.${key}`,
-    Reflect.get(value, key),
-  ]);
+  const copy: unknown[] = [];
+  intrinsic.detach(copy, null);
+  for (let index = 0; index < length; index += 1) {
+    const checked = plain(intrinsic.read(value, index), `${path}[${index}]`, holding);
+    if (checked[0] !== undefined) {
+      return checked;
+    }
+    copy[index] = checked[1];
+  }
+  return [undefined, copy];
 };
 
-const impurity = (value: unknown, path: string, holding: Set<object>): string | undefined => {
+const named = (value: object, path: string, holding: object[]): Checked => {
+  const names = intrinsic.keys(value);
+  const copy: Copy = intrinsic.create(null);
+  let index = 0;
+  while (index < names.length) {
+    const name = names[index] ?? "";
+    const checked = plain(intrinsic.read(value, name), `${path}.${name}`, holding);
+    if (checked[0] !== undefined) {
+      return checked;
+    }
+    copy[name] = checked[1];
+    index += 1;
+  }
+  return [undefined, copy];
+};
+
+const structure = (value: object, path: string, holding: object[]): Checked => {
+  const prototype: object | null = intrinsic.prototypeOf(value);
+  if (intrinsic.isArray(value)) {
+    if (prototype !== intrinsic.arrayPrototype) {
+      return refused(path, "is not a plain array");
+    }
+    return listed(value, path, holding);
+  }
+  if (prototype !== intrinsic.objectPrototype && prototype !== null) {
+    return refused(path, construction(prototype));
+  }
+  return named(value, path, holding);
+};
+
+function plain(value: unknown, path: string, holding: object[]): Checked {
   const kind = primitive(value);
   if (kind !== undefined) {
-    return `${path} ${kind}`;
+    return refused(path, kind);
   }
   if (typeof value !== "object" || value === null) {
-    return undefined;
+    return [undefined, value];
   }
-  if (holding.has(value)) {
-    return `${path} refers to a node that contains it`;
+  if (contains(holding, value)) {
+    return refused(path, "refers to a node that contains it");
   }
-  const wrong = shape(value);
-  if (wrong !== undefined) {
-    return `${path} ${wrong}`;
-  }
-  holding.add(value);
-  for (const [inner, item] of members(value, path)) {
-    const found = impurity(item, inner, holding);
-    if (found !== undefined) {
-      return found;
-    }
-  }
-  holding.delete(value);
-  return undefined;
+  holding[holding.length] = value;
+  const checked = structure(value, path, holding);
+  holding.length -= 1;
+  return checked;
+}
+
+interface Copied {
+  problem: string | undefined;
+  copy: unknown;
+}
+
+const copied = (value: unknown): Copied => {
+  const checked = plain(value, "root", []);
+  const result: Copied = intrinsic.create(null);
+  result.problem = checked[0];
+  result.copy = checked[1];
+  return result;
 };
 
 export function install(version: string): Host {
@@ -232,6 +289,6 @@ export function install(version: string): Host {
     call: (target: Offer, member: string, args: readonly unknown[]): unknown =>
       call(offers, target, member, args),
     length: (text: string): number => text.length,
-    impurity: (value: unknown): string | undefined => impurity(value, "root", new Set()),
+    copied,
   });
 }

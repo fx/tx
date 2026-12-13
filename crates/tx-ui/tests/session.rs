@@ -411,6 +411,10 @@ fn a_description_that_is_not_plain_data_fails_with_the_path_to_it() {
             "tx.mount({ view: () => ({ type: \"col\", children: [Object.create(Object.create(null))] }) as unknown as Node });\n",
             "root.children[0] is not a plain object",
         ),
+        (
+            "tx.mount({ view: () => ({ type: \"col\", children: new Proxy([], { get: (target: unknown[], key: string | symbol): unknown => (key === \"length\" ? \"many\" : Reflect.get(target, key)) }) }) as unknown as Node });\n",
+            "root.children is not a plain array",
+        ),
     ];
     for (source, path) in cases {
         let session = Market::new(source).open();
@@ -516,4 +520,45 @@ fn reload_waits_for_the_key_being_answered_and_drops_the_keys_behind_it() {
     assert_eq!(pacer.presented(), None);
     assert_eq!(pacer.presented(), None);
     assert_eq!(pacer.press(key("f8")), Some(key("f8")));
+}
+
+#[test]
+fn a_description_is_read_once_and_drawn_exactly_as_it_was_checked() {
+    let cases = [
+        (
+            "let reads = 0;\ntx.mount({ view: () => { reads = 0; return { type: \"text\", get text(): unknown { reads += 1; if (reads === 1) { return \"first read\"; } return () => 1; } } as unknown as Node; } });\n",
+            "first read",
+        ),
+        (
+            "tx.mount({ view: () => { const node = { type: \"text\", text: \"as checked\" }; Object.defineProperty(node, \"toJSON\", { value: () => ({ type: \"text\", text: \"swapped\" }), enumerable: false }); return node as Node; } });\n",
+            "as checked",
+        ),
+        (
+            "tx.mount({ view: () => { let reads = 0; return new Proxy({ type: \"text\", text: \"\" }, { get: (target: Record<string, unknown>, key: string | symbol): unknown => { if (key !== \"text\") { return Reflect.get(target, key); } reads += 1; if (reads === 1) { return \"proxied once\"; } return () => 1; } }) as unknown as Node; } });\n",
+            "proxied once",
+        ),
+        (
+            "Object.defineProperty(Array.prototype, \"toJSON\", { value: () => [{ type: \"text\", text: \"hooked\" }] });\nObject.defineProperty(Object.prototype, \"toJSON\", { value: () => ({ type: \"text\", text: \"hooked\" }), writable: true });\nObject.keys = (): string[] => [];\nReflect.get = (): unknown => \"hooked\";\nArray.isArray = (_: unknown): _ is unknown[] => false;\nArray.prototype[Symbol.iterator] = function* (): Generator<never> {};\ntx.mount({ view: () => Object.assign(Object.create(null), { type: \"col\", children: [Object.assign(Object.create(null), { type: \"text\", text: \"not hooked\" })] }) as Node });\n",
+            "not hooked",
+        ),
+    ];
+    for (source, text) in cases {
+        let session = Market::new(source).open();
+        assert_eq!(session.failure(), None, "{source}");
+        assert_eq!(first(&session), text, "{source}");
+    }
+}
+
+#[test]
+fn a_getter_that_reads_as_something_not_plain_is_refused_with_its_path() {
+    let session = Market::new(
+        "tx.mount({ view: () => ({ type: \"col\", children: [{ type: \"text\", get text(): unknown { return Symbol(\"s\"); } }] }) as unknown as Node });\n",
+    )
+    .open();
+    assert_eq!(
+        session.failure().map(|failure| failure.message.as_str()),
+        Some(
+            "the plugin returned a value that is not plain data: root.children[0].text is a symbol"
+        )
+    );
 }

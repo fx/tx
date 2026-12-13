@@ -523,11 +523,12 @@ impl Isolate for DesktopIsolate {
             let Some(value) = settled else {
                 return Ok(Reply::Waiting);
             };
-            let impure: Option<JsString> = sandbox.run(&ctx, || {
-                host.get::<_, Function>("impurity")?.call((value.clone(),))
+            let (impure, value): (Option<JsString>, JsValue) = sandbox.run(&ctx, || {
+                let checked: Object = host.get::<_, Function>("copied")?.call((value,))?;
+                Ok((checked.get("problem")?, checked.get("copy")?))
             })?;
-            let impure = impure.map(|text| capped(&sandbox.slice, text).unwrap_or_default());
             if let Some(impurity) = impure {
+                let impurity = capped(&sandbox.slice, impurity).unwrap_or_default();
                 return Err(Failure::new(
                     Cause::Exception,
                     format!("the plugin returned a value that is not plain data: {impurity}"),
