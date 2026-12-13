@@ -15,7 +15,7 @@ use oxc::{
 };
 use oxc_sourcemap::SourceMap;
 
-use crate::failure::{Cause, Failure, Position};
+use crate::failure::{Cause, Failure, Position, shortened};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -78,7 +78,7 @@ impl<'a> Lines<'a> {
         let diagnostic = diagnostics.first()?;
         let offset = diagnostic.labels.first().map_or(0, LabeledSpan::offset);
         Some(
-            Failure::new(Cause::Load, diagnostic.message.to_string())
+            Failure::new(Cause::Load, shortened(&diagnostic.message))
                 .at(Some(self.position(file, offset))),
         )
     }

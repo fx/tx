@@ -10,6 +10,7 @@ interface Host {
   readonly problem: () => string | undefined;
   readonly seal: () => void;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
+  readonly length: (text: string) => number;
 }
 
 interface Offers {
@@ -141,5 +142,6 @@ export function install(version: string): Host {
     },
     call: (target: Offer, member: string, args: readonly unknown[]): unknown =>
       call(offers, target, member, args),
+    length: (text: string): number => text.length,
   });
 }

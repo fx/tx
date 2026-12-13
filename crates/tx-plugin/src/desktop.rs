@@ -10,6 +10,7 @@ use rquickjs::{
     Coerced, Context, Ctx, Error, Exception, Function, Module, Object, Persistent, Promise,
     Runtime, String as JsString, Value as JsValue,
     context::intrinsic,
+    function::This,
     loader::{ImportAttributes, Loader, Resolver},
     module::Declared,
     promise::PromiseState,
@@ -17,7 +18,7 @@ use rquickjs::{
 
 use crate::{
     Engine, Isolate, Limits, Offer, Offered, Plugin, Reply, Value,
-    failure::{Cause, Failure, Position},
+    failure::{Cause, Failure, Position, TEXT_LIMIT, TRUNCATED},
     marketplace::Marketplace,
     strip::{Language, Stripped, strip},
 };
@@ -28,8 +29,6 @@ const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const STACK: usize = 512 * 1024;
 const MIB: usize = 1024 * 1024;
-const TEXT_LIMIT: usize = 16 * 1024;
-const TRUNCATED: &str = " [truncated]";
 const RESULT_SHARE: usize = 16;
 
 type Intrinsics = (
@@ -66,9 +65,25 @@ struct Thrown {
     exhausted: bool,
 }
 
-fn capped(text: JsString<'_>) -> Option<String> {
-    let text = text.to_cstring().ok()?;
-    let bytes = text.as_bytes();
+type Slice = Persistent<Function<'static>>;
+
+fn original_slice(ctx: &Ctx<'_>) -> rquickjs::Result<Slice> {
+    let string: Object = ctx.globals().get("String")?;
+    let prototype: Object = string.get("prototype")?;
+    let slice: Function = prototype.get("slice")?;
+    Ok(Persistent::save(ctx, slice))
+}
+
+fn capped(slice: &Slice, text: JsString<'_>) -> Option<String> {
+    let ctx = text.ctx().clone();
+    let head = slice
+        .clone()
+        .restore(&ctx)
+        .and_then(|slice| slice.call::<_, JsString>((This(text), 0, TEXT_LIMIT + 1)))
+        .and_then(JsString::to_cstring);
+    drop(ctx.catch());
+    let head = head.ok()?;
+    let bytes = head.as_bytes();
     let kept = String::from_utf8_lossy(bytes.get(..TEXT_LIMIT).unwrap_or(bytes));
     let marker = if bytes.len() > TEXT_LIMIT {
         TRUNCATED
@@ -78,21 +93,24 @@ fn capped(text: JsString<'_>) -> Option<String> {
     Some(format!("{kept}{marker}"))
 }
 
-fn property(exception: &Exception<'_>, key: &str) -> Option<String> {
+fn property(slice: &Slice, exception: &Exception<'_>, key: &str) -> Option<String> {
     let text: Option<Coerced<JsString>> = exception.get(key).ok()?;
-    text.and_then(|text| capped(text.0))
+    text.and_then(|text| capped(slice, text.0))
 }
 
-fn describe(value: &JsValue<'_>) -> Thrown {
+fn describe(slice: &Slice, value: &JsValue<'_>) -> Thrown {
     if let Some(exception) = value.as_exception() {
         let name: Option<JsString> = exception.get("name").ok().flatten();
-        let message = [name.and_then(capped), property(exception, "message")]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(": ");
-        let stack = property(exception, "stack");
+        let message = [
+            name.and_then(|name| capped(slice, name)),
+            property(slice, exception, "message"),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(": ");
+        let stack = property(slice, exception, "stack");
         drop(value.ctx().catch());
         let exhausted = value.is_uncatchable_error() && message == OUT_OF_MEMORY;
         return Thrown {
@@ -103,7 +121,7 @@ fn describe(value: &JsValue<'_>) -> Thrown {
     }
     let message = value
         .as_string()
-        .and_then(|text| capped(text.clone()))
+        .and_then(|text| capped(slice, text.clone()))
         .unwrap_or_else(|| format!("a thrown {}", value.type_name()));
     Thrown {
         message,
@@ -245,6 +263,7 @@ struct Sandbox {
     watch: Rc<Watch>,
     modules: Shared,
     rejections: Rejections,
+    slice: Slice,
 }
 
 impl Drop for Sandbox {
@@ -288,7 +307,7 @@ impl Sandbox {
 
     fn caught(&self, ctx: &Ctx<'_>, error: &Error) -> Failure {
         let value = ctx.catch();
-        let described = thrown(describe(&value), error);
+        let described = thrown(describe(&self.slice, &value), error);
         self.failure(ctx, &value, described)
     }
 
@@ -320,7 +339,7 @@ impl Sandbox {
 
     fn unhandled<'js>(&self, ctx: &Ctx<'js>, reason: Option<JsValue<'js>>) -> Result<(), Failure> {
         reason.map_or(Ok(()), |reason| {
-            Err(self.failure(ctx, &reason, describe(&reason)))
+            Err(self.failure(ctx, &reason, describe(&self.slice, &reason)))
         })
     }
 
@@ -366,10 +385,14 @@ impl Engine for Desktop {
     fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
         let marketplace = Marketplace::open(&plugin.marketplace, self.limits.memory)?;
         let entry = marketplace.entry(&plugin.entry)?;
-        let (runtime, context) = Runtime::new()
+        let (runtime, context, slice) = Runtime::new()
             .and_then(|runtime| {
                 runtime.set_memory_limit(self.limits.memory);
                 Context::custom::<Intrinsics>(&runtime).map(|context| (runtime, context))
+            })
+            .and_then(|(runtime, context)| {
+                let slice = context.with(|ctx| original_slice(&ctx));
+                slice.map(|slice| (runtime, context, slice))
             })
             .map_err(|_| exhausted(self.limits))?;
         runtime.set_max_stack_size(STACK);
@@ -403,6 +426,7 @@ impl Engine for Desktop {
             watch,
             modules,
             rejections,
+            slice,
         };
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
         let (host, offered) = context.with(|ctx| {
@@ -504,8 +528,11 @@ impl Isolate for DesktopIsolate {
                 let Some(text) = ctx.json_stringify(value)? else {
                     return Ok(Some(String::from("null")));
                 };
-                let text = text.to_cstring()?;
-                Ok((text.len() <= limit).then(|| String::from_utf8_lossy(text.as_bytes()).into_owned()))
+                let length: usize = host.get::<_, Function>("length")?.call((text.clone(),))?;
+                let text = (length <= limit).then_some(text).map(JsString::to_cstring).transpose()?;
+                Ok(text
+                    .filter(|text| text.len() <= limit)
+                    .map(|text| String::from_utf8_lossy(text.as_bytes()).into_owned()))
             })?;
             let text = text.ok_or_else(|| {
                 Failure::new(

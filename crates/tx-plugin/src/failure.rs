@@ -1,5 +1,14 @@
 use std::fmt;
 
+pub(crate) const TEXT_LIMIT: usize = 16 * 1024;
+pub(crate) const TRUNCATED: &str = " [truncated]";
+
+pub(crate) fn shortened(text: &str) -> String {
+    let end = text.floor_char_boundary(TEXT_LIMIT);
+    let marker = if end < text.len() { TRUNCATED } else { "" };
+    format!("{}{marker}", text.get(..end).unwrap_or(text))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
     Load,

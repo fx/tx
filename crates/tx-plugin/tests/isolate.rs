@@ -888,7 +888,7 @@ fn a_memory_bound_too_small_for_the_tx_object_fails_the_start_and_the_host_survi
         "index.ts",
         Limits {
             time: Duration::from_secs(1),
-            memory: 64 * 1024,
+            memory: 128 * 1024,
         },
     );
     assert!(starved.is_err());
@@ -1147,4 +1147,113 @@ fn results_are_bounded_by_the_memory_bound() {
         .expect_err("the result is too large");
     assert_eq!(failure.cause, Cause::Exception);
     assert_eq!(failure.message, limit);
+    let mut isolate = single(source)
+        .start_with("index.ts", limits)
+        .expect("the plugin starts");
+    let failure = isolate
+        .call(Offer::Command, "", &[json!({"text": "é", "size": 32_768})])
+        .expect_err("the result is too large in bytes");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(failure.message, limit);
+}
+
+#[test]
+fn a_result_is_measured_inside_the_engine_before_it_is_copied() {
+    let limits = Limits {
+        memory: 1024 * 1024,
+        ..Limits::default()
+    };
+    let mut isolate = single(
+        "tx.command((invocation: { size: number }) => new Array<string>(invocation.size).fill(\"é\".repeat(1_000)));\n",
+    )
+    .start_with("index.ts", limits)
+    .expect("the plugin starts");
+    let failure = isolate
+        .call(Offer::Command, "", &[json!({"size": 500})])
+        .expect_err("the result is too large");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(
+        failure.message,
+        "the plugin returned more than 65536 bytes of data, a sixteenth of the memory bound"
+    );
+}
+
+#[test]
+fn plugin_text_is_cut_inside_the_engine_before_it_is_copied() {
+    let limits = Limits {
+        memory: 8 * 1024 * 1024,
+        ..Limits::default()
+    };
+    let failure = single("throw new Error(\"é\".repeat(3_000_000));\n")
+        .start_with("index.ts", limits)
+        .err()
+        .expect("the plugin throws");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(
+        failure.message,
+        format!("Error: {} [truncated]", "é".repeat(8 * 1024))
+    );
+}
+
+#[test]
+fn a_long_specifier_or_entry_is_shortened_in_its_diagnostic_but_resolved_in_full() {
+    let limit = 16 * 1024;
+    let detour = "./".repeat(9_000);
+    let marketplace = single(&format!(
+        "import {{ value }} from \"{detour}lib.ts\";\ntx.command(() => value);\n"
+    ))
+    .with("lib.ts", "export const value = \"resolved\";\n");
+    let mut isolate = marketplace.start("index.ts").expect("the plugin starts");
+    assert_eq!(value(&mut isolate), json!("resolved"));
+    let shortened = format!("{} [truncated]", &detour[..limit]);
+    let missing = single(&format!(
+        "import {{ value }} from \"{detour}missing.ts\";\ntx.command(() => value);\n"
+    ))
+    .failure("index.ts");
+    assert_eq!(missing.cause, Cause::Load);
+    assert!(
+        missing.message.starts_with(&format!(
+            "cannot load the import \"{shortened}\": no such file in the marketplace"
+        )),
+        "{}",
+        &missing.message[..64]
+    );
+    let bare = "b".repeat(limit + 1);
+    let refused = single(&format!(
+        "import {{ value }} from \"{bare}\";\ntx.command(() => value);\n"
+    ))
+    .failure("index.ts");
+    assert_eq!(
+        refused.message,
+        format!(
+            "cannot load the import \"{} [truncated]\": a plugin imports only files of its own marketplace, by a relative path",
+            &bare[..limit]
+        )
+    );
+    let entry = single("tx.command(() => 1);\n").failure(&format!("{detour}missing.ts"));
+    assert!(
+        entry.message.starts_with(&format!(
+            "cannot load the entry \"{shortened}\": no such file in the marketplace"
+        )),
+        "{}",
+        &entry.message[..64]
+    );
+}
+
+#[test]
+fn a_transformer_diagnostic_is_shortened() {
+    let name = "m".repeat(20_000);
+    let failure = single(&format!(
+        "abstract class A {{\n  abstract {name}(): void {{}}\n}}\ntx.command(() => 1);\n"
+    ))
+    .failure("index.ts");
+    assert_eq!(failure.cause, Cause::Load);
+    assert_eq!(
+        failure.message,
+        format!(
+            "Method '{} [truncated]",
+            &name[..16 * 1024 - "Method '".len()]
+        )
+    );
+    assert_eq!(failure.position, Some(position("index.ts", 2, 12)));
 }

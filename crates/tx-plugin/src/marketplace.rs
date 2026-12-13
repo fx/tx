@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    failure::{Cause, Failure},
+    failure::{Cause, Failure, shortened},
     strip::Language,
 };
 
@@ -51,10 +51,15 @@ impl Marketplace {
     }
 
     pub fn entry(&self, entry: &str) -> Result<String, Failure> {
-        self.locate(Path::new(""), entry, &format!("the entry \"{entry}\""))
+        self.locate(
+            Path::new(""),
+            entry,
+            &format!("the entry \"{}\"", shortened(entry)),
+        )
     }
 
     pub fn resolve(&self, base: &str, specifier: &str) -> Result<String, Failure> {
+        let subject = format!("the import \"{}\"", shortened(specifier));
         let Some(relative) = specifier
             .strip_prefix("./")
             .or_else(|| specifier.starts_with("../").then_some(specifier))
@@ -67,10 +72,10 @@ impl Marketplace {
             } else {
                 RELATIVE_ONLY.to_owned()
             };
-            return Err(refused(&format!("the import \"{specifier}\""), &reason));
+            return Err(refused(&subject, &reason));
         };
         let directory = Path::new(base).parent().unwrap_or(Path::new(""));
-        self.locate(directory, relative, &format!("the import \"{specifier}\""))
+        self.locate(directory, relative, &subject)
     }
 
     fn locate(&self, directory: &Path, relative: &str, subject: &str) -> Result<String, Failure> {
