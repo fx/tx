@@ -57,6 +57,15 @@ fn is_real_directory(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
+fn is_real_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
+fn is_version_control(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == ".git")
+}
+
 fn resolve(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in path.components() {
@@ -83,15 +92,16 @@ fn previous_export(destination: &Path) -> Result<Vec<String>, String> {
             );
         }
     };
-    let present: Vec<_> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+    let listing = format!("cannot read {}", destination.display());
+    let present: io::Result<Vec<_>> = entries
+        .map(|entry| entry.map(|entry| entry.path()))
         .collect();
+    let present = describe(present, format_args!("{listing}"))?;
     if present.is_empty() {
         return Ok(Vec::new());
     }
     let index_path = destination.join(INDEX);
-    let index = if fs::symlink_metadata(&index_path).is_ok_and(|metadata| metadata.is_file()) {
+    let index = if is_real_file(&index_path) {
         fs::read(&index_path).unwrap_or_default()
     } else {
         Vec::new()
@@ -113,9 +123,10 @@ fn previous_export(destination: &Path) -> Result<Vec<String>, String> {
             .and_then(|name| name.to_str())
             .is_some_and(|name| {
                 name == INDEX
-                    || (is_real_directory(path)
-                        && listed.iter().any(|listed| listed == name)
-                        && path.join(MANIFEST).is_file())
+                    || (listed.iter().any(|listed| listed == name)
+                        && is_real_directory(path)
+                        && is_real_directory(&path.join(".tx"))
+                        && is_real_file(&path.join(MANIFEST)))
             })
     });
     if produced && listed.iter().all(|name| is_name(name)) {
@@ -129,11 +140,19 @@ fn complete(request: &Request<'_>, name: &str, root: &Path) -> Result<(), String
     let sparse = git::run(
         request.git,
         root,
-        &git::args(&["config", "--get", "core.sparseCheckout"]),
+        &git::args(&[
+            "config",
+            "--type=bool",
+            "--default=false",
+            "--get",
+            "core.sparseCheckout",
+        ]),
         request.environment,
     )
-    .is_ok_and(|value| value.trim() == "true");
-    if !sparse {
+    .map_err(|message| {
+        format!("cannot tell whether marketplace {name} holds its complete tree: {message}")
+    })?;
+    if sparse.trim() != "true" {
         return Ok(());
     }
     let remote = git::remote_environment(request.git, request.directory, request.environment);
@@ -282,7 +301,7 @@ fn make_path(base: &Path, relative: &Path) -> Result<(), String> {
 }
 
 fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
-    if fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_file()) {
+    if is_real_file(target) {
         return Ok(());
     }
     let mut input = describe(
@@ -317,7 +336,9 @@ fn copy_entry(
             path.display()
         ));
     }
-    if resolved.starts_with(root.join(".git")) {
+    if is_version_control(relative)
+        || is_version_control(resolved.strip_prefix(root).unwrap_or(&resolved))
+    {
         return Ok(());
     }
     if resolved.is_dir() {
@@ -333,15 +354,14 @@ fn copy_entry(
             format_args!("cannot read {}", path.display()),
         )?;
         ancestors.push(resolved);
-        for entry in entries.filter_map(Result::ok) {
-            if entry.file_name() != ".git" {
-                copy_entry(
-                    root,
-                    &relative.join(entry.file_name()),
-                    destination,
-                    ancestors,
-                )?;
-            }
+        for entry in entries {
+            let entry = describe(entry, format_args!("cannot read {}", path.display()))?;
+            copy_entry(
+                root,
+                &relative.join(entry.file_name()),
+                destination,
+                ancestors,
+            )?;
         }
         ancestors.pop();
         Ok(())

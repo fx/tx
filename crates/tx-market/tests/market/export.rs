@@ -362,6 +362,93 @@ fn version_control_metadata_is_never_exported() {
 }
 
 #[test]
+fn version_control_metadata_is_skipped_wherever_it_sits() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    let root = sandbox.path("work/tools");
+    sandbox.write("work/tools/sub/.git/config", "secret");
+    sandbox.write("work/tools/sub/kept.txt", "kept");
+    sandbox.write("work/tools/deep/er/.git/HEAD", "secret");
+    symlink("sub/.git", root.join("metadata")).expect("a link into nested metadata");
+    symlink("../sub/.git/config", root.join("assets/config")).expect("a link to a metadata file");
+    let outcome = export(&sandbox, &["site", "--full"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let site = sandbox.path("work/site/tools");
+    assert_eq!(read(&site.join("sub/kept.txt")), "kept");
+    assert!(!site.join("sub/.git").exists());
+    assert!(!site.join("deep/er/.git").exists());
+    assert!(!site.join("metadata").exists());
+    assert!(!site.join("assets/config").exists());
+}
+
+#[test]
+fn a_previous_export_must_be_made_of_real_files() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    let marker = r#"{"exporter": "tx marketplace export", "marketplaces": ["tools"]}"#;
+    sandbox.write("work/outside/.tx/config.json", "theirs");
+    sandbox.write("work/linked-manifest/_index.json", marker);
+    fs::create_dir_all(sandbox.path("work/linked-manifest/tools/.tx")).expect("a directory");
+    symlink(
+        "../../../outside/.tx/config.json",
+        sandbox.path("work/linked-manifest/tools/.tx/config.json"),
+    )
+    .expect("a linked manifest");
+    sandbox.write("work/linked-directory/_index.json", marker);
+    fs::create_dir_all(sandbox.path("work/linked-directory/tools")).expect("a directory");
+    symlink(
+        "../../outside/.tx",
+        sandbox.path("work/linked-directory/tools/.tx"),
+    )
+    .expect("a linked manifest directory");
+    for destination in ["linked-manifest", "linked-directory"] {
+        let outcome = export(&sandbox, &[destination]);
+        assert_eq!(outcome.code, 1, "{destination}");
+        assert!(
+            outcome
+                .err
+                .contains("is not empty and was not written by `tx marketplace export`"),
+            "{outcome:?}"
+        );
+        assert!(
+            sandbox
+                .path(&format!("work/{destination}/tools/.tx"))
+                .exists()
+        );
+    }
+    assert_eq!(
+        read(&sandbox.path("work/outside/.tx/config.json")),
+        "theirs"
+    );
+}
+
+#[test]
+fn an_undeterminable_checkout_state_fails_a_full_export() {
+    let sandbox = Sandbox::new();
+    let contents = notes();
+    let bare = sandbox.repository(
+        "cloned",
+        &[
+            (MANIFEST, contents.as_str()),
+            ("plugins/notes/index.ts", "notes"),
+            ("plugins/todo/index.ts", "todo"),
+        ],
+    );
+    assert_eq!(sandbox.run(&["add", &Sandbox::url(&bare)]).code, 0);
+    let git = Scripted::new(vec![(
+        vec!["config", "--type=bool"],
+        Response::Fail("broken"),
+    )]);
+    let outcome = sandbox.run_with(&git, sandbox.environment(), &["export", "site", "--full"]);
+    assert_eq!(outcome.code, 1);
+    assert_eq!(
+        outcome.err,
+        "tx: cannot tell whether marketplace cloned holds its complete tree: broken\n"
+    );
+    assert!(!sandbox.path("work/site").exists());
+}
+
+#[test]
 fn a_destination_overlapping_any_installed_reference_or_the_store_is_refused() {
     let sandbox = Sandbox::new();
     local(&sandbox, "tools");
