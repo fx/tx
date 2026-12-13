@@ -486,7 +486,7 @@ changes:
     path: changes/0057-add-grid-nodes-and-printing.md
     description: Implement table and flow layout as a grid node, a row-selecting node, and printing from headless commands
     spec: grid
-    status: draft
+    status: complete
     depends_on: ["0052", "0055", "0056"]
   - id: "0058"
     name: add-updates
