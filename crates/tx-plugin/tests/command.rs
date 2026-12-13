@@ -421,3 +421,40 @@ fn writing_outside_a_command_run_by_the_host_goes_nowhere() {
         Ok(Reply::Value(serde_json::json!(2)))
     );
 }
+
+#[test]
+fn a_read_or_an_open_made_after_awaiting_is_seen() {
+    let screen = "tx.mount({ view: () => ({ type: \"text\", text: \"screen\" }) });\n";
+    for awaits in [
+        "await Promise.resolve();",
+        "await Promise.resolve(); await null;",
+        "await (async () => { await Promise.resolve(); await Promise.resolve(); })();",
+    ] {
+        let recorder = Recorder::fed(&[b"typed"]);
+        let reading = format!(
+            "tx.command(async (invocation: Invocation) => {{ {awaits} invocation.out(String(await invocation.read())); {awaits} invocation.out(String(await invocation.read())); return 6; }});\n"
+        );
+        assert_eq!(run(&reading, &recorder), Ok(Ending::Status(6)), "{awaits}");
+        assert_eq!(
+            recorder.events(),
+            [Event::Read, out("typed"), Event::Read, out("undefined")],
+            "{awaits}"
+        );
+        let opening = format!(
+            "{screen}tx.command(async (invocation: Invocation) => {{ {awaits} invocation.open([\"later\"]); {awaits} return 9; }});\n"
+        );
+        assert_eq!(
+            run(&opening, &Recorder::default()),
+            Ok(Ending::Open(vec![String::from("later")])),
+            "{awaits}"
+        );
+        let after_input = format!(
+            "{screen}tx.command(async (invocation: Invocation) => {{ await invocation.read(); {awaits} invocation.open([\"read\"]); return 9; }});\n"
+        );
+        assert_eq!(
+            run(&after_input, &Recorder::fed(&[b"x"])),
+            Ok(Ending::Open(vec![String::from("read")])),
+            "{awaits}"
+        );
+    }
+}
