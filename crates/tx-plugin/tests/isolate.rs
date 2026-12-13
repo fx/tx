@@ -836,7 +836,10 @@ fn results_cross_as_plain_data() {
         Ok(Reply::Value(json!({ "nested": [1, "two", true, null] })))
     );
     let failure = run(&mut isolate).expect_err("a big integer is not plain data");
-    assert!(failure.message.starts_with("TypeError"), "{failure}");
+    assert_eq!(
+        failure.message,
+        "the plugin returned a value that is not plain data: root is a bigint"
+    );
     let mut isolate = single("tx.command(() => \"\\uD800\");\n")
         .start("index.ts")
         .expect("the plugin starts");
@@ -848,6 +851,45 @@ fn results_cross_as_plain_data() {
             .starts_with("the plugin returned a value that is not plain data: "),
         "{failure}"
     );
+}
+
+#[test]
+fn a_result_that_is_not_plain_data_is_named_by_its_path_before_it_is_copied() {
+    let mut isolate =
+        single("class Point { x = 1; }\ntx.command(() => ({ list: [1, { at: new Point() }] }));\n")
+            .start("index.ts")
+            .expect("the plugin starts");
+    let failure = run(&mut isolate).expect_err("a class instance is not plain data");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(
+        failure.message,
+        "the plugin returned a value that is not plain data: root.list[1].at is an instance of Point"
+    );
+}
+
+#[test]
+fn what_key_event_and_open_return_is_not_read() {
+    let mut isolate = single(
+        "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => new Map(), event: () => () => 1, open: async () => new Set() });\n",
+    )
+    .start("index.ts")
+    .expect("the plugin starts");
+    for member in ["key", "event", "open"] {
+        assert_eq!(
+            isolate.call(Offer::Screen, member, &[json!({})]),
+            Ok(Reply::Value(serde_json::Value::Null)),
+            "{member}"
+        );
+    }
+    let mut rejecting = single(
+        "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: async () => { throw new Error(\"key broke\"); } });\n",
+    )
+    .start("index.ts")
+    .expect("the plugin starts");
+    let failure = rejecting
+        .call(Offer::Screen, "key", &[json!({})])
+        .expect_err("a rejected key handler fails");
+    assert_eq!(failure.message, "Error: key broke");
 }
 
 #[test]
@@ -978,7 +1020,7 @@ fn reading_what_a_plugin_threw_is_bounded_in_time() {
             Some(""),
         ),
         (
-            "tx.command(() => ({ toJSON: (): never => { for (;;) {} } }));\n",
+            "tx.command(() => ({ get endless(): never { for (;;) {} } }));\n",
             Some(""),
         ),
         (

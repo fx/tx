@@ -11,6 +11,7 @@ interface Host {
   readonly seal: () => void;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
   readonly length: (text: string) => number;
+  readonly impurity: (value: unknown) => string | undefined;
 }
 
 interface Offers {
@@ -106,6 +107,8 @@ const invocation = (data: unknown): unknown =>
     },
   });
 
+const nothing = (): undefined => undefined;
+
 const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
 
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
@@ -125,7 +128,88 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
   if (typeof method !== "function") {
     throw new TypeError(`the plugin's screen has no ${member} function`);
   }
-  return Reflect.apply(method, offers.screen, args);
+  const result: unknown = Reflect.apply(method, offers.screen, args);
+  if (member === "view") {
+    return result;
+  }
+  if (result instanceof Promise) {
+    return result.then(nothing);
+  }
+  return undefined;
+};
+
+const primitive = (value: unknown): string | undefined => {
+  if (typeof value === "function") {
+    return "is a function";
+  }
+  if (typeof value === "symbol") {
+    return "is a symbol";
+  }
+  if (typeof value === "bigint") {
+    return "is a bigint";
+  }
+  return undefined;
+};
+
+const construction = (prototype: object): string => {
+  const made: unknown = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  if (typeof made === "function" && made.name !== "") {
+    return `is an instance of ${made.name}`;
+  }
+  return "is not a plain object";
+};
+
+const shape = (value: object): string | undefined => {
+  const prototype: object | null = Reflect.getPrototypeOf(value);
+  if (Array.isArray(value)) {
+    if (prototype === Array.prototype) {
+      return undefined;
+    }
+    return "is not a plain array";
+  }
+  if (prototype === Object.prototype || prototype === null) {
+    return undefined;
+  }
+  return construction(prototype);
+};
+
+const members = (value: object, path: string): [string, unknown][] => {
+  if (Array.isArray(value)) {
+    return value.map((item: unknown, index: number): [string, unknown] => [
+      `${path}[${index}]`,
+      item,
+    ]);
+  }
+  return Object.keys(value).map((key: string): [string, unknown] => [
+    `${path}.${key}`,
+    Reflect.get(value, key),
+  ]);
+};
+
+const impurity = (value: unknown, path: string, holding: Set<object>): string | undefined => {
+  const kind = primitive(value);
+  if (kind !== undefined) {
+    return `${path} ${kind}`;
+  }
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  if (holding.has(value)) {
+    return `${path} refers to a node that contains it`;
+  }
+  const wrong = shape(value);
+  if (wrong !== undefined) {
+    return `${path} ${wrong}`;
+  }
+  holding.add(value);
+  for (const [inner, item] of members(value, path)) {
+    const found = impurity(item, inner, holding);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  holding.delete(value);
+  return undefined;
 };
 
 export function install(version: string): Host {
@@ -148,5 +232,6 @@ export function install(version: string): Host {
     call: (target: Offer, member: string, args: readonly unknown[]): unknown =>
       call(offers, target, member, args),
     length: (text: string): number => text.length,
+    impurity: (value: unknown): string | undefined => impurity(value, "root", new Set()),
   });
 }

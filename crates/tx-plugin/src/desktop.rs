@@ -523,6 +523,15 @@ impl Isolate for DesktopIsolate {
             let Some(value) = settled else {
                 return Ok(Reply::Waiting);
             };
+            let impure: Option<String> = sandbox.run(&ctx, || {
+                host.get::<_, Function>("impurity")?.call((value.clone(),))
+            })?;
+            if let Some(impurity) = impure {
+                return Err(Failure::new(
+                    Cause::Exception,
+                    format!("the plugin returned a value that is not plain data: {impurity}"),
+                ));
+            }
             let limit = sandbox.limits.memory / RESULT_SHARE;
             let text = sandbox.run(&ctx, || {
                 let Some(text) = ctx.json_stringify(value)? else {
