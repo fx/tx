@@ -6,8 +6,8 @@
   //   erasableSyntaxOnly: enums and other constructs with runtime meaning are part of the plugin
   //     language the host strips and runs, and the plugin API must type-check them.
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023"],
+    "target": "ES2025",
+    "lib": ["ES2025", "ESNext.Disposable"],
     "types": [],
     "module": "Preserve",
     "moduleResolution": "Bundler",
