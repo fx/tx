@@ -11,6 +11,7 @@ struct Stream {
     endless: bool,
     failing: bool,
     reads: Rc<Cell<usize>>,
+    copied: Rc<Cell<usize>>,
     cancelled: Rc<Cell<bool>>,
 }
 
@@ -22,6 +23,7 @@ impl Stream {
             endless: false,
             failing: false,
             reads: Rc::default(),
+            copied: Rc::default(),
             cancelled: Rc::default(),
         }
     }
@@ -39,17 +41,22 @@ impl Chunks for Stream {
         self.declared
     }
 
-    fn next(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>, String>> {
+    fn next(&mut self, most: usize) -> impl Future<Output = Result<Option<Vec<u8>>, String>> {
         self.reads.set(self.reads.get() + 1);
         let next = if self.failing {
             Err(String::from("the connection was reset"))
         } else if self.endless {
-            Ok(Some(vec![b'a'; CHUNK]))
+            Ok(Some(vec![b'a'; CHUNK.min(most)]))
         } else if self.chunks.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(self.chunks.remove(0)))
+            let mut chunk = self.chunks.remove(0);
+            chunk.truncate(most);
+            Ok(Some(chunk))
         };
+        if let Ok(Some(chunk)) = &next {
+            self.copied.set(self.copied.get() + chunk.len());
+        }
         future::ready(next)
     }
 
@@ -62,6 +69,17 @@ fn read(stream: Stream) -> (Result<Body, String>, usize, bool) {
     let (reads, cancelled) = (Rc::clone(&stream.reads), Rc::clone(&stream.cancelled));
     let body = block_on(bounded(stream, LIMIT));
     (body, reads.get(), cancelled.get())
+}
+
+#[test]
+fn a_chunk_larger_than_the_limit_is_never_copied_whole() {
+    let stream = Stream::of(vec![vec![b'a'; 4_000], vec![b'b'; 50_000], vec![b'c'; 10]]);
+    let copied = Rc::clone(&stream.copied);
+    let (body, reads, cancelled) = read(stream);
+    assert_eq!(body, Ok(Body::Over));
+    assert_eq!(reads, 2);
+    assert!(cancelled);
+    assert_eq!(copied.get(), 10_001);
 }
 
 #[test]

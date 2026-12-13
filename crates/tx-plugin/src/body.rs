@@ -8,7 +8,7 @@ pub enum Body {
 
 pub trait Chunks {
     fn declared(&self) -> Option<u64>;
-    fn next(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>, String>>;
+    fn next(&mut self, most: usize) -> impl Future<Output = Result<Option<Vec<u8>>, String>>;
     fn cancel(&mut self);
 }
 
@@ -18,13 +18,16 @@ pub async fn bounded<C: Chunks>(mut chunks: C, limit: u64) -> Result<Body, Strin
         return Ok(Body::Over);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = chunks.next().await? {
-        let length = u64::try_from(bytes.len() + chunk.len()).unwrap_or(u64::MAX);
-        if length > limit {
+    loop {
+        let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let remaining = usize::try_from(limit.saturating_sub(read)).unwrap_or(usize::MAX);
+        let Some(chunk) = chunks.next(remaining.saturating_add(1)).await? else {
+            return Ok(Body::Within(bytes));
+        };
+        if chunk.len() > remaining {
             chunks.cancel();
             return Ok(Body::Over);
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(Body::Within(bytes))
 }

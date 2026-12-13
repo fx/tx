@@ -133,7 +133,7 @@ impl Chunks for Reader {
         self.declared
     }
 
-    async fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+    async fn next(&mut self, most: usize) -> Result<Option<Vec<u8>>, String> {
         let read = JsFuture::from(self.reader.read())
             .await
             .map_err(|error| described(&error))?;
@@ -141,7 +141,9 @@ impl Chunks for Reader {
         if field("done").as_bool().unwrap_or(true) {
             return Ok(None);
         }
-        Ok(Some(Uint8Array::new(&field("value")).to_vec()))
+        let chunk = Uint8Array::new(&field("value"));
+        let end = u32::try_from(most).unwrap_or(u32::MAX).min(chunk.length());
+        Ok(Some(chunk.subarray(0, end).to_vec()))
     }
 
     fn cancel(&mut self) {
