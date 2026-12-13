@@ -89,7 +89,7 @@ fn out(text: &str) -> Event {
 #[test]
 fn a_command_receives_its_arguments_directory_and_terminal_facts() {
     let recorder = Recorder::default();
-    let source = "tx.command((invocation: Invocation) => {\n  invocation.out(JSON.stringify([invocation.args, invocation.cwd, invocation.terminal, \"columns\" in invocation.terminal, Object.isFrozen(invocation)]));\n});\n";
+    let source = "tx.command((invocation: Invocation) => {\n  invocation.out(JSON.stringify([invocation.args, invocation.cwd, Object.keys(invocation.terminal).sort().map((key) => [key, invocation.terminal[key]]), \"columns\" in invocation.terminal, Object.isFrozen(invocation)]));\n});\n";
     let mut isolate = plugin(source).start();
     let given = Invocation {
         args: vec![
@@ -127,10 +127,10 @@ fn a_command_receives_its_arguments_directory_and_terminal_facts() {
         recorder.events(),
         [
             out(
-                r#"[["--help","list","-V",""],"/home/someone/work",{"stderr":true,"stdin":true,"stdout":false},false,true]"#
+                r#"[["--help","list","-V",""],"/home/someone/work",[["stderr",true],["stdin",true],["stdout",false]],false,true]"#
             ),
             out(
-                r#"[["--help","list","-V",""],"/home/someone/work",{"columns":132,"stderr":false,"stdin":false,"stdout":true},true,true]"#
+                r#"[["--help","list","-V",""],"/home/someone/work",[["columns",132],["stderr",false],["stdin",false],["stdout",true]],true,true]"#
             ),
         ]
     );
