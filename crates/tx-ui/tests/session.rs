@@ -4,7 +4,7 @@ use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{Desktop, Limits, Plugin};
 use tx_ui::{
-    Answer, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers, NodeEvent, Press,
+    Answer, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers, NodeEvent, Pacer, Press,
     Reserved, Session, Size, idle, layout, press,
 };
 
@@ -469,4 +469,51 @@ fn a_message_longer_than_the_window_leaves_the_name_and_the_keys_in_view() {
         rows: 1,
     });
     assert_eq!(shown(&session), [KEYS]);
+}
+
+#[test]
+fn each_key_is_answered_and_drawn_before_the_next_is_delivered() {
+    let market = Market::new(COUNTER);
+    let mut session = market.open();
+    let mut pacer = Pacer::default();
+    let mut drawn = Vec::new();
+    let mut deliver = |session: &mut Session<Desktop>, press: Option<Press>| {
+        if let Some(press) = press {
+            session.press(&press);
+            drawn.push(first(session));
+        }
+    };
+    let delivered = pacer.press(key("a"));
+    assert_eq!(delivered, Some(key("a")));
+    deliver(&mut session, delivered);
+    assert_eq!(pacer.press(key("b")), None);
+    assert_eq!(pacer.press(key("c")), None);
+    assert_eq!(first(&session), "count 1 keys a");
+    let next = pacer.presented();
+    assert_eq!(next, Some(key("b")));
+    deliver(&mut session, next);
+    let next = pacer.presented();
+    assert_eq!(next, Some(key("c")));
+    deliver(&mut session, next);
+    assert_eq!(pacer.presented(), None);
+    assert_eq!(
+        drawn,
+        ["count 1 keys a", "count 2 keys a,b", "count 3 keys a,b,c"]
+    );
+    assert_eq!(pacer.press(key("d")), Some(key("d")));
+}
+
+#[test]
+fn reload_waits_for_the_key_being_answered_and_drops_the_keys_behind_it() {
+    let mut pacer = Pacer::default();
+    let reload = key("f8");
+    assert_eq!(pacer.press(key("a")), Some(key("a")));
+    assert_eq!(pacer.press(key("b")), None);
+    assert_eq!(pacer.press(reload.clone()), None);
+    assert_eq!(pacer.press(key("c")), None);
+    assert_eq!(pacer.presented(), Some(reload));
+    assert_eq!(pacer.presented(), Some(key("c")));
+    assert_eq!(pacer.presented(), None);
+    assert_eq!(pacer.presented(), None);
+    assert_eq!(pacer.press(key("f8")), Some(key("f8")));
 }

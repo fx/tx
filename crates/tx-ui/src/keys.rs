@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use serde_json::{Value, json};
 
 const NAMES: [(&str, &str); 39] = [
@@ -100,6 +102,32 @@ pub enum Reserved {
 pub enum Press {
     Reserved(Reserved),
     Key(Key),
+}
+
+#[derive(Debug, Default)]
+pub struct Pacer {
+    answering: bool,
+    pending: VecDeque<Press>,
+}
+
+impl Pacer {
+    pub fn press(&mut self, press: Press) -> Option<Press> {
+        if press == Press::Reserved(Reserved::Reload) {
+            self.pending.clear();
+        }
+        if self.answering {
+            self.pending.push_back(press);
+            return None;
+        }
+        self.answering = true;
+        Some(press)
+    }
+
+    pub fn presented(&mut self) -> Option<Press> {
+        let next = self.pending.pop_front();
+        self.answering = next.is_some();
+        next
+    }
 }
 
 fn name(framework: &str) -> Option<String> {

@@ -11,14 +11,14 @@ use gpui::{
     WindowBounds, WindowOptions, WindowingModes, div, font, prelude::*, px, rgb, size,
 };
 use tx_ui::{
-    Assets, Cache, FONT_FAMILY, FONTS, Frame, Launch, Modifier, Modifiers, Press, Request,
+    Assets, Cache, FONT_FAMILY, FONTS, Frame, Launch, Modifier, Modifiers, Pacer, Press, Request,
     Reserved, Size, idle, layout, load, press,
 };
 
 use crate::{
     Cell,
     draw::{self, Metrics},
-    runtime::{self, Message},
+    runtime::{self, Message, Update},
 };
 
 const BACKGROUND: u32 = 0x000b_0f14;
@@ -41,6 +41,8 @@ struct Shell {
     frame: Option<Frame>,
     size: Option<Size>,
     images: Cache<Arc<RenderImage>>,
+    pacer: Pacer,
+    answered: bool,
 }
 
 impl Shell {
@@ -53,6 +55,8 @@ impl Shell {
             frame: None,
             size: None,
             images: Cache::default(),
+            pacer: Pacer::default(),
+            answered: false,
         }
     }
 
@@ -60,6 +64,16 @@ impl Shell {
         if let Screen::Running { sender, .. } = &self.screen {
             drop(sender.send(message));
         }
+    }
+
+    fn deliver(&mut self, press: Option<Press>) {
+        let Some(press) = press else {
+            return;
+        };
+        if press == Press::Reserved(Reserved::Reload) {
+            self.images.clear();
+        }
+        self.send(Message::Press(press));
     }
 
     fn start(&mut self, launch: Launch, size: Size, cx: &mut Context<Self>) {
@@ -70,12 +84,18 @@ impl Shell {
         let (sender, updates) = runtime::spawn(launch, size);
         self.screen = Screen::Running { sender, assets };
         cx.spawn(async move |this, cx| {
-            while let Ok(mut frame) = updates.recv().await {
+            while let Ok(Update {
+                mut frame,
+                mut answered,
+            }) = updates.recv().await
+            {
                 while let Ok(newer) = updates.try_recv() {
-                    frame = newer;
+                    frame = newer.frame;
+                    answered |= newer.answered;
                 }
                 let shown = this.update(cx, |this, cx| {
                     this.frame = Some(frame);
+                    this.answered |= answered;
                     cx.notify();
                 });
                 if shown.is_err() {
@@ -120,11 +140,12 @@ impl Shell {
         match press(&keystroke.key, typed, modifiers) {
             None | Some(Press::Reserved(Reserved::Home)) => {}
             Some(Press::Reserved(Reserved::Quit)) => cx.quit(),
-            Some(Press::Reserved(Reserved::Reload)) => {
-                self.images.clear();
-                self.send(Message::Press(Press::Reserved(Reserved::Reload)));
+            Some(other) => {
+                if matches!(self.screen, Screen::Running { .. }) {
+                    let now = self.pacer.press(other);
+                    self.deliver(now);
+                }
             }
-            Some(other) => self.send(Message::Press(other)),
         }
     }
 }
@@ -173,6 +194,10 @@ impl Render for Shell {
         self.load(&requests, cx);
         let elements = draw::elements(&frame, &self.images, metrics);
         self.frame = Some(frame);
+        if mem::take(&mut self.answered) {
+            let next = self.pacer.presented();
+            self.deliver(next);
+        }
 
         div()
             .track_focus(&self.focus)

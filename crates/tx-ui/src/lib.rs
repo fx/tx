@@ -8,7 +8,7 @@ mod width;
 pub use description::{
     Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
 };
-pub use keys::{Key, Modifier, Modifiers, Press, Reserved, press};
+pub use keys::{Key, Modifier, Modifiers, Pacer, Press, Reserved, press};
 pub use layout::{CHROME, Cell, Frame, Glyph, Placement, Rect, Size, layout};
 pub use picture::{
     ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, load,
