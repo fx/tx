@@ -230,10 +230,33 @@ impl Layers {
         self.plugin("c", &[])
     }
 
+    fn reloaded(&self) -> Plugin {
+        Plugin {
+            entry: String::from("c2.ts"),
+            grant: Grant {
+                plugins: true,
+                ..Grant::default()
+            },
+            ..self.lowest()
+        }
+    }
+
     fn top(&self) -> Plugin {
-        let lowest = self.lowest();
-        let middle = self.plugin("b", std::slice::from_ref(&lowest));
-        self.plugin("a", &[middle, lowest])
+        self.user("a", &self.lowest())
+    }
+
+    fn user(&self, name: &str, lowest: &Plugin) -> Plugin {
+        let middle = self.plugin("b", std::slice::from_ref(lowest));
+        Plugin {
+            entry: String::from("a.ts"),
+            ..self.plugin(name, &[middle, lowest.clone()])
+        }
+    }
+
+    fn last(&self) -> (String, bool) {
+        let started = self.engine.started.borrow();
+        let last = started.last().expect("a plugin was started");
+        (last.entry.clone(), last.grant.plugins)
     }
 
     fn started(&self) -> Vec<String> {
@@ -394,15 +417,7 @@ fn a_provider_that_fails_after_it_was_reloaded_restarts_from_its_reloaded_defini
     let layers = Layers::new();
     let mut top = block_on(layers.routed.start(&layers.top())).expect("the top layer starts");
     assert_eq!(press(&mut top, "r"), Ok(()));
-    let reloaded = Plugin {
-        entry: String::from("c2.ts"),
-        grant: Grant {
-            plugins: true,
-            ..Grant::default()
-        },
-        ..layers.lowest()
-    };
-    block_on(layers.routed.reload(&reloaded)).expect("the provider reloads");
+    block_on(layers.routed.reload(&layers.reloaded())).expect("the provider reloads");
     assert_eq!(press(&mut top, "c"), Ok(()));
     assert_eq!(shown(&mut top), Ok(String::from("\"v2\"")));
     assert_eq!(press(&mut top, "k"), Ok(()));
@@ -412,15 +427,50 @@ fn a_provider_that_fails_after_it_was_reloaded_restarts_from_its_reloaded_defini
     );
     assert_eq!(press(&mut top, "c"), Ok(()));
     assert_eq!(shown(&mut top), Ok(String::from("\"v2\"")));
-    let last = layers
-        .engine
-        .started
-        .borrow()
-        .last()
-        .cloned()
-        .expect("the provider was started again");
-    assert_eq!((last.entry.as_str(), last.grant.plugins), ("c2.ts", true));
+    assert_eq!(layers.last(), (String::from("c2.ts"), true));
     assert_eq!(layers.started(), ["a", "b", "c", "c", "c"]);
+}
+
+#[test]
+fn a_running_provider_reached_by_a_user_launched_with_another_definition_restarts_from_its_own() {
+    let layers = Layers::new();
+    let mut first =
+        block_on(layers.routed.start(&layers.user("a", &layers.reloaded()))).expect("a starts");
+    assert_eq!(press(&mut first, "c"), Ok(()));
+    assert_eq!(shown(&mut first), Ok(String::from("\"v2\"")));
+    let mut second =
+        block_on(layers.routed.start(&layers.user("d", &layers.lowest()))).expect("d starts");
+    assert_eq!(press(&mut second, "c"), Ok(()));
+    assert_eq!(shown(&mut second), Ok(String::from("\"v2\"")));
+    assert_eq!(press(&mut first, "k"), Ok(()));
+    assert!(
+        shown(&mut first).is_ok_and(|text| text.starts_with("rejected ")),
+        "the call to the failing provider rejects"
+    );
+    assert_eq!(press(&mut second, "c"), Ok(()));
+    assert_eq!(shown(&mut second), Ok(String::from("\"v2\"")));
+    assert_eq!(layers.last(), (String::from("c2.ts"), true));
+    assert_eq!(layers.started(), ["a", "c", "d", "c"]);
+}
+
+#[test]
+fn reloading_a_user_restarts_its_provider_from_the_reloaded_definition_and_so_does_its_failure() {
+    let layers = Layers::new();
+    let mut top = block_on(layers.routed.start(&layers.top())).expect("the top layer starts");
+    assert_eq!(press(&mut top, "r"), Ok(()));
+    let middle = layers.plugin("b", &[layers.reloaded()]);
+    block_on(layers.routed.reload(&middle)).expect("the middle layer reloads");
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("\"v2\"")));
+    assert_eq!(press(&mut top, "k"), Ok(()));
+    assert!(
+        shown(&mut top).is_ok_and(|text| text.starts_with("rejected ")),
+        "the call to the failing provider rejects"
+    );
+    assert_eq!(press(&mut top, "c"), Ok(()));
+    assert_eq!(shown(&mut top), Ok(String::from("\"v2\"")));
+    assert_eq!(layers.last(), (String::from("c2.ts"), true));
+    assert_eq!(layers.started(), ["a", "b", "c", "b", "c", "c"]);
 }
 
 #[test]

@@ -215,19 +215,6 @@ impl<E: Engine> Pool<E> {
         }
     }
 
-    fn remember(&mut self, plugin: &Plugin) {
-        self.latest
-            .insert(plugin.identity.clone(), Arc::new(plugin.clone()));
-        let mut seen = BTreeSet::new();
-        let mut used: Vec<Arc<Plugin>> = plugin.uses.values().cloned().collect();
-        while let Some(provider) = used.pop() {
-            if seen.insert(provider.identity.clone()) {
-                used.extend(provider.uses.values().cloned());
-                self.latest.insert(provider.identity.clone(), provider);
-            }
-        }
-    }
-
     fn definition(&self, provider: &Arc<Plugin>) -> Arc<Plugin> {
         Arc::clone(self.latest.get(&provider.identity).unwrap_or(provider))
     }
@@ -243,6 +230,8 @@ impl<E: Engine> Pool<E> {
         self.generations += 1;
         let identity = plugin.identity.clone();
         let caller = (identity.clone(), self.generations);
+        self.latest
+            .insert(identity.clone(), Arc::new(plugin.clone()));
         if self.entries.contains_key(&identity) {
             self.fail(
                 &(identity.clone(), self.entries[&identity].generation),
@@ -334,6 +323,8 @@ impl<E: Engine> Pool<E> {
     }
 
     fn retire(&mut self, plugin: &Plugin, reloaded: &str) {
+        self.latest
+            .insert(plugin.identity.clone(), Arc::new(plugin.clone()));
         let mut seen = BTreeSet::new();
         let mut used: Vec<Arc<Plugin>> = plugin.uses.values().rev().cloned().collect();
         while let Some(provider) = used.pop() {
@@ -350,6 +341,7 @@ impl<E: Engine> Pool<E> {
                 );
             }
             used.extend(provider.uses.values().rev().cloned());
+            self.latest.insert(provider.identity.clone(), provider);
         }
     }
 }
@@ -573,11 +565,9 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let plugin = plugin.clone();
         async move {
             let live = routed.pool.borrow().live(&plugin.identity);
-            let caller = if let Some(caller) = live {
-                caller
-            } else {
-                routed.pool.borrow_mut().remember(&plugin);
-                started(&routed.pool, &plugin).await?
+            let caller = match live {
+                Some(caller) => caller,
+                None => started(&routed.pool, &plugin).await?,
             };
             Ok(routed.handle(caller))
         }
@@ -587,11 +577,10 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let routed = self.clone();
         let plugin = plugin.clone();
         async move {
-            {
-                let mut pool = routed.pool.borrow_mut();
-                pool.retire(&plugin, &plugin.identity.plugin);
-                pool.remember(&plugin);
-            }
+            routed
+                .pool
+                .borrow_mut()
+                .retire(&plugin, &plugin.identity.plugin);
             let engine = routed.engine();
             match engine.start(&plugin).await {
                 Ok(isolate) => {
