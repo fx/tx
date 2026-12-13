@@ -1,4 +1,4 @@
-use std::{fs, os::unix::fs::symlink, path::Path};
+use std::{fs, os::unix::fs::symlink, os::unix::net::UnixListener, path::Path};
 
 use serde_json::json;
 use tx_market::manifest::MANIFEST;
@@ -59,7 +59,10 @@ fn an_export_copies_the_plugin_directories() {
     assert!(!site.join("tools/assets").exists());
     let index: serde_json::Value =
         serde_json::from_str(&read(&site.join("index.json"))).expect("an index");
-    assert_eq!(index, json!({"marketplaces": ["tools"]}));
+    assert_eq!(
+        index,
+        json!({"exporter": "tx marketplace export", "marketplaces": ["tools"]})
+    );
     let full = export(&sandbox, &["site", "--full"]);
     assert_eq!(full.code, 0, "{full:?}");
     assert_eq!(read(&site.join("tools/assets/big.bin")), "large");
@@ -132,15 +135,46 @@ fn a_foreign_destination_is_refused() {
     local(&sandbox, "tools");
     for (path, contents) in [
         ("work/foreign/notes.txt", "mine"),
-        ("work/indexed/index.json", "{}"),
+        (
+            "work/indexed/index.json",
+            r#"{"exporter": "tx marketplace export"}"#,
+        ),
         ("work/listed/index.json", r#"{"marketplaces": ["tools"]}"#),
     ] {
         sandbox.write(path, contents);
     }
     sandbox.write("work/listed/other.txt", "mine");
-    sandbox.write("work/shapeless/index.json", r#"{"marketplaces": 1}"#);
-    sandbox.write("work/escaping/index.json", r#"{"marketplaces": [".."]}"#);
-    for destination in ["foreign", "indexed", "listed", "shapeless", "escaping"] {
+    sandbox.write(
+        "work/shapeless/index.json",
+        r#"{"exporter": "tx marketplace export", "marketplaces": 1}"#,
+    );
+    sandbox.write(
+        "work/escaping/index.json",
+        r#"{"exporter": "tx marketplace export", "marketplaces": [".."]}"#,
+    );
+    sandbox.write("work/unmarked/index.json", r#"{"marketplaces": ["tools"]}"#);
+    sandbox.write("work/unmarked/tools/.tx/config.json", "theirs");
+    sandbox.write(
+        "work/hollow/index.json",
+        r#"{"exporter": "tx marketplace export", "marketplaces": ["tools"]}"#,
+    );
+    sandbox.write("work/hollow/tools/data.txt", "theirs");
+    sandbox.write(
+        "work/linked/index.json",
+        r#"{"exporter": "tx marketplace export", "marketplaces": ["tools"]}"#,
+    );
+    sandbox.write("work/elsewhere/.tx/config.json", "theirs");
+    symlink("../elsewhere", sandbox.path("work/linked/tools")).expect("a linked directory");
+    for destination in [
+        "foreign",
+        "indexed",
+        "listed",
+        "shapeless",
+        "escaping",
+        "unmarked",
+        "hollow",
+        "linked",
+    ] {
         let outcome = export(&sandbox, &[destination]);
         assert_eq!(outcome.code, 1, "{destination}");
         assert!(
@@ -151,6 +185,15 @@ fn a_foreign_destination_is_refused() {
         );
     }
     assert_eq!(read(&sandbox.path("work/foreign/notes.txt")), "mine");
+    assert_eq!(
+        read(&sandbox.path("work/unmarked/tools/.tx/config.json")),
+        "theirs"
+    );
+    assert_eq!(read(&sandbox.path("work/hollow/tools/data.txt")), "theirs");
+    assert_eq!(
+        read(&sandbox.path("work/elsewhere/.tx/config.json")),
+        "theirs"
+    );
     fs::create_dir_all(sandbox.path("work/empty")).expect("an empty destination");
     assert_eq!(export(&sandbox, &["empty"]).code, 0);
     let file = export(&sandbox, &["foreign/notes.txt"]);
@@ -187,14 +230,32 @@ fn links_are_followed_only_inside_the_marketplace() {
     );
     symlink("../todo", root.join("plugins/notes/folder")).expect("a directory link");
     let folder = export(&sandbox, &["site"]);
-    assert_eq!(folder.code, 1);
+    assert_eq!(folder.code, 0, "{folder:?}");
+    assert_eq!(
+        read(&sandbox.path("work/site/tools/plugins/notes/folder/index.ts")),
+        "todo"
+    );
+    symlink("../..", root.join("plugins/notes/loop")).expect("a cyclic link");
+    let cyclic = export(&sandbox, &["site", "--full"]);
+    assert_eq!(cyclic.code, 1);
     assert!(
-        folder
+        cyclic
+            .err
+            .contains("it leads back into a directory that contains it"),
+        "{cyclic:?}"
+    );
+    fs::remove_file(root.join("plugins/notes/loop")).expect("the link is removed");
+    let listener = UnixListener::bind(root.join("plugins/notes/socket")).expect("a socket");
+    let special = export(&sandbox, &["site"]);
+    drop(listener);
+    assert_eq!(special.code, 1);
+    assert!(
+        special
             .err
             .contains("is neither a regular file nor a directory inside the marketplace"),
-        "{folder:?}"
+        "{special:?}"
     );
-    fs::remove_file(root.join("plugins/notes/folder")).expect("the link is removed");
+    fs::remove_file(root.join("plugins/notes/socket")).expect("the socket is removed");
     sandbox.write("work/outside.ts", "outside");
     symlink("../../../outside.ts", root.join("plugins/notes/outside.ts")).expect("an outer link");
     let outside = export(&sandbox, &["site"]);
@@ -241,9 +302,54 @@ fn a_previous_export_may_list_missing_directories() {
     local(&sandbox, "tools");
     sandbox.write(
         "work/site/index.json",
-        r#"{"marketplaces": ["tools", "ghost"]}"#,
+        r#"{"exporter": "tx marketplace export", "marketplaces": ["tools", "ghost"]}"#,
     );
     let outcome = export(&sandbox, &["site"]);
     assert_eq!(outcome.code, 0, "{outcome:?}");
     assert!(sandbox.path("work/site/tools/.tx/config.json").is_file());
+}
+
+#[test]
+fn a_destination_overlapping_a_marketplace_is_refused() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    symlink("tools/plugins", sandbox.path("work/into")).expect("a link into the marketplace");
+    for destination in ["tools/site", "into/site", "missing/../tools/site"] {
+        let outcome = export(&sandbox, &[destination, "--full"]);
+        assert_eq!(outcome.code, 1, "{destination}");
+        assert!(
+            outcome.err.contains("it overlaps marketplace tools at"),
+            "{outcome:?}"
+        );
+    }
+    assert!(!sandbox.path("work/tools/site").exists());
+    assert!(!sandbox.path("work/tools/plugins/site").exists());
+    assert!(!sandbox.path("work/missing").exists());
+    assert_eq!(export(&sandbox, &["site"]).code, 0);
+    let added = sandbox.run(&["add", "site/tools", "--name", "copy"]);
+    assert_eq!(added.code, 0, "{added:?}");
+    let containing = export(&sandbox, &["site"]);
+    assert_eq!(containing.code, 1);
+    assert!(
+        containing.err.contains("it overlaps marketplace copy at"),
+        "{containing:?}"
+    );
+    assert!(sandbox.path("work/site/tools/.tx/config.json").is_file());
+}
+
+#[test]
+fn version_control_metadata_is_never_exported() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    let root = sandbox.path("work/tools");
+    sandbox.write("work/tools/.git/config", "secret");
+    sandbox.write("work/tools/nested/.git", "gitdir: elsewhere");
+    symlink(".git", root.join("metadata")).expect("a link to version control metadata");
+    let outcome = export(&sandbox, &["site", "--full"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let site = sandbox.path("work/site/tools");
+    assert!(site.join("assets/big.bin").is_file());
+    assert!(!site.join(".git").exists());
+    assert!(!site.join("nested/.git").exists());
+    assert!(!site.join("metadata").exists());
 }

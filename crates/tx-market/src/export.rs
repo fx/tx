@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::ErrorKind,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ use crate::{
 };
 
 pub const INDEX: &str = "index.json";
+
+pub const EXPORTER: &str = "tx marketplace export";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Item {
@@ -50,6 +52,25 @@ fn refusal(destination: &Path) -> String {
     )
 }
 
+fn is_real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+fn resolve(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            resolved.pop();
+        } else {
+            resolved.push(component);
+        }
+        if let Ok(real) = fs::canonicalize(&resolved) {
+            resolved = real;
+        }
+    }
+    resolved
+}
+
 fn previous_export(destination: &Path) -> Result<Vec<String>, String> {
     let entries = match fs::read_dir(destination) {
         Ok(entries) => entries,
@@ -71,6 +92,7 @@ fn previous_export(destination: &Path) -> Result<Vec<String>, String> {
     let index = fs::read(destination.join(INDEX)).unwrap_or_default();
     let listed: Vec<String> = serde_json::from_slice::<Value>(&index)
         .ok()
+        .filter(|index| index.get("exporter").and_then(Value::as_str) == Some(EXPORTER))
         .and_then(|index| {
             index
                 .get("marketplaces")?
@@ -84,7 +106,10 @@ fn previous_export(destination: &Path) -> Result<Vec<String>, String> {
         path.file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| {
-                name == INDEX || (path.is_dir() && listed.iter().any(|listed| listed == name))
+                name == INDEX
+                    || (is_real_directory(path)
+                        && listed.iter().any(|listed| listed == name)
+                        && path.join(MANIFEST).is_file())
             })
     });
     if produced && listed.iter().all(|name| is_name(name)) {
@@ -132,6 +157,7 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
         selected
     };
     let previous = previous_export(request.destination)?;
+    let destination = resolve(request.destination);
     let mut items = Vec::new();
     for marketplace in &selected {
         let manifest = match &marketplace.state {
@@ -147,6 +173,14 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
             fs::canonicalize(request.store.path(&marketplace.name)),
             format_args!("cannot resolve marketplace {}", marketplace.name),
         )?;
+        if destination.starts_with(&root) || root.starts_with(&destination) {
+            return Err(format!(
+                "refusing to export into {}: it overlaps marketplace {} at {}",
+                request.destination.display(),
+                marketplace.name,
+                root.display()
+            ));
+        }
         if request.full && marketplace.cloned {
             complete(request, &marketplace.name, &root)?;
         }
@@ -195,7 +229,12 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
     })
 }
 
-fn copy_entry(root: &Path, relative: &Path, destination: &Path) -> Result<(), String> {
+fn copy_entry(
+    root: &Path,
+    relative: &Path,
+    destination: &Path,
+    ancestors: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     let path = root.join(relative);
     let target = destination.join(relative);
     let resolved = describe(
@@ -208,8 +247,16 @@ fn copy_entry(root: &Path, relative: &Path, destination: &Path) -> Result<(), St
             path.display()
         ));
     }
-    let linked = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink());
-    if resolved.is_dir() && !linked {
+    if resolved.starts_with(root.join(".git")) {
+        return Ok(());
+    }
+    if resolved.is_dir() {
+        if ancestors.contains(&resolved) {
+            return Err(format!(
+                "cannot export {}: it leads back into a directory that contains it",
+                path.display()
+            ));
+        }
         describe(
             fs::create_dir_all(&target),
             format_args!("cannot create {}", target.display()),
@@ -218,11 +265,18 @@ fn copy_entry(root: &Path, relative: &Path, destination: &Path) -> Result<(), St
             fs::read_dir(&resolved),
             format_args!("cannot read {}", path.display()),
         )?;
+        ancestors.push(resolved);
         for entry in entries.filter_map(Result::ok) {
             if entry.file_name() != ".git" {
-                copy_entry(root, &relative.join(entry.file_name()), destination)?;
+                copy_entry(
+                    root,
+                    &relative.join(entry.file_name()),
+                    destination,
+                    ancestors,
+                )?;
             }
         }
+        ancestors.pop();
         Ok(())
     } else if resolved.is_file() {
         let parent = target.parent().unwrap_or(destination);
@@ -246,7 +300,7 @@ impl Plan {
     pub fn write(&self) -> Result<Vec<String>, String> {
         for name in &self.previous {
             let path = self.destination.join(name);
-            if path.is_dir() {
+            if is_real_directory(&path) {
                 describe(
                     fs::remove_dir_all(&path),
                     format_args!("cannot remove {}", path.display()),
@@ -260,13 +314,13 @@ impl Plan {
         let mut names = Vec::new();
         for item in &self.items {
             let target = self.destination.join(&item.name);
-            copy_entry(&item.root, Path::new(MANIFEST), &target)?;
+            copy_entry(&item.root, Path::new(MANIFEST), &target, &mut Vec::new())?;
             for directory in &item.directories {
-                copy_entry(&item.root, directory, &target)?;
+                copy_entry(&item.root, directory, &target, &mut Vec::new())?;
             }
             names.push(item.name.clone());
         }
-        let index = json!({ "marketplaces": names });
+        let index = json!({ "exporter": EXPORTER, "marketplaces": names });
         let text = format!("{index:#}\n");
         describe(
             fs::write(self.destination.join(INDEX), text),
