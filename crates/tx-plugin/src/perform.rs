@@ -2,8 +2,9 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
     io::{self, Read, Write},
+    os::unix::process::CommandExt,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex, PoisonError, mpsc},
+    sync::{Arc, mpsc},
     thread,
 };
 
@@ -12,6 +13,10 @@ use reqwest::{
     blocking::{Client, Response},
     header::LOCATION,
     redirect::Policy,
+};
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
 use serde_json::json;
 
@@ -179,8 +184,6 @@ fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
     Err(too_many(&first))
 }
 
-type Running = Arc<Mutex<Child>>;
-
 fn empty() -> Box<dyn Read + Send> {
     Box::new(io::empty())
 }
@@ -189,13 +192,17 @@ fn boxed(stream: impl Read + Send + 'static) -> Box<dyn Read + Send> {
     Box::new(stream)
 }
 
-fn collect(stream: Box<dyn Read + Send>, child: Running) -> thread::JoinHandle<Option<Vec<u8>>> {
+fn stop(group: Pid) {
+    let _ = kill_process_group(group, Signal::KILL);
+}
+
+fn collect(stream: Box<dyn Read + Send>, group: Pid) -> thread::JoinHandle<Option<Vec<u8>>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
         let most = u64::try_from(OUTPUT_BOUND).unwrap_or(u64::MAX) + 1;
         drop(stream.take(most).read_to_end(&mut bytes));
         if bytes.len() > OUTPUT_BOUND {
-            drop(child.lock().unwrap_or_else(PoisonError::into_inner).kill());
+            stop(group);
             return None;
         }
         Some(bytes)
@@ -209,17 +216,20 @@ fn feed(stdin: Option<ChildStdin>, text: Option<String>) {
 }
 
 fn finish(mut child: Child, program: &str, stdin: Option<String>) -> Outcome {
+    let group = Pid::from_child(&child);
     let input = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let child: Running = Arc::new(Mutex::new(child));
     let feeding = thread::spawn(move || feed(input, stdin));
-    let stdout = collect(stdout.map_or(empty(), boxed), Arc::clone(&child));
-    let stderr = collect(stderr.map_or(empty(), boxed), Arc::clone(&child));
+    let stdout = collect(stdout.map_or(empty(), boxed), group);
+    let stderr = collect(stderr.map_or(empty(), boxed), group);
+    let exited = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    while waitid(WaitId::Pid(group), exited).err() == Some(Errno::INTR) {}
+    stop(group);
     let stdout = stdout.join().ok().flatten();
     let stderr = stderr.join().ok().flatten();
     drop(feeding.join());
-    let waited = child.lock().unwrap_or_else(PoisonError::into_inner).wait();
+    let waited = child.wait();
     let failed = format!("tx.exec failed while running {program:?}");
     let status = reason(waited, &failed)?;
     match (stdout, stderr) {
@@ -245,6 +255,9 @@ fn exec(request: ExecRequest) -> Outcome {
     };
     let [stdout, stderr] = output;
     command.stdin(stdin).stdout(stdout).stderr(stderr);
+    if !request.attach {
+        command.process_group(0);
+    }
     let program = &request.program;
     let mut child = reason(
         command.spawn(),

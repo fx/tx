@@ -6250,6 +6250,7 @@ dependencies = [
  "oxc_sourcemap",
  "reqwest",
  "rquickjs",
+ "rustix",
  "serde_json",
  "tempfile",
  "wasm-bindgen",
