@@ -11,6 +11,7 @@ name = "tx"
 path = "src/main.rs"
 
 [dependencies]
+tx-market = { path = "../tx-market" }
 tx-render = { path = "../tx-render" }
 
 [dev-dependencies]
