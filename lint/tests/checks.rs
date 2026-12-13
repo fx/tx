@@ -12,7 +12,7 @@ use tx_lint::{USAGE, Verdict, run};
 const CLASSES: &str = r#"
 source = ["**/*.rs"]
 rejected-fixture = ["fixtures/**"]
-configuration = ["Cargo.toml", "*/Cargo.toml", "lint/**"]
+configuration = ["Cargo.toml", "*/Cargo.toml", ".github/workflows/*.yml", "lint/**"]
 documentation = ["**/*.md"]
 asset = ["assets/**"]
 
@@ -132,6 +132,15 @@ fn every_file_is_classified_once() {
         .write("src/main.rs", "fn main() {}\n")
         .write("README.md", "# Readme\n")
         .write("old/legacy.rs", "fn legacy() {}\n");
+    assert_eq!(repository.check("files"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_classification_needs_no_exclusions() {
+    let classes = &CLASSES[..CLASSES.find("[[excluded]]").expect("an exclusion")];
+    let repository = Repository::new()
+        .write("lint/files.toml", classes)
+        .write("src/main.rs", "fn main() {}\n");
     assert_eq!(repository.check("files"), (Verdict::Pass, String::new()));
 }
 
@@ -265,6 +274,27 @@ fn a_misplaced_expect_fails_the_project_rules() {
     let (verdict, report) = repository.check("rules");
     assert_eq!(verdict, Verdict::Fail);
     assert!(report.starts_with("src/lib.rs:1:1: error[project-expect-placement]"));
+}
+
+#[test]
+fn a_workflow_action_named_by_a_tag_fails_the_project_rules() {
+    let pinned = "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n  release:\n    uses: ./.github/workflows/build.yml\n";
+    let repository = Repository::with_rules()
+        .write("old/legacy.rs", "")
+        .write(".github/workflows/pinned.yml", pinned);
+    assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+    assert_eq!(repository.check("comments"), (Verdict::Pass, String::new()));
+    let repository = repository.write(
+        ".github/workflows/tagged.yml",
+        "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n",
+    );
+    let (verdict, report) = repository.check("rules");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(
+        report.starts_with(".github/workflows/tagged.yml:4:"),
+        "{report}"
+    );
+    assert!(report.contains("error[project-pinned-action]"), "{report}");
 }
 
 #[test]

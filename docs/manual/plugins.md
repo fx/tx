@@ -1,142 +1,123 @@
 # Plugins
 
-> **This guide describes `tx` 2.** It is kept until it is rewritten for `tx` 3 by [change 0059](../changes/0059-release-3-0-0.md). No plugin written from it runs under `tx` 3, whose plugin API is described by the [Plugin System](../specs/plugin-system/) and [UI](../specs/ui/) specs. Those two links are the only ones on this page that lead to `tx` 3; every other link from this guide to a spec points at that spec as of `tx` 2.2.1.
+This guide is for people who install plugins into `tx` 3 and for people who write them. Coming from `tx` 2? Read [Migrating from tx 2](#migrating-from-tx-2) first: no plugin written for `tx` 2 runs under `tx` 3.
 
-Plugins extend `tx` with commands and other plugins. Install only code you trust: plugins are not sandboxed and run with the same permissions as `tx`. Git clones, plugin modules, dependencies, and package lifecycle scripts are trusted execution surfaces; there is no signing, provenance, permissions, rollback, catalog, or automatic-update layer.
+A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment, no timers. It reaches the clipboard, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
 
-Install the Linux x64 or arm64 standalone release with `mise use -g github:fx/tx`. Plugin authors who install `@fx/tx` from GitHub Packages for its public types must configure `npm.pkg.github.com` with a classic PAT that has `read:packages`; GitHub requires this authentication even for public npm packages. See the [installation guide](../../README.md#install).
+Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser.
+
+The specs are normative where this guide is not precise enough: [Plugin System](../specs/plugin-system/), [UI](../specs/ui/), [Dialogs](../specs/dialogs/), [Grid](../specs/grid/), [Theming](../specs/theming/), [Config](../specs/config/), [Updates](../specs/updates/) and [Architecture](../specs/architecture/).
 
 ## Install and manage marketplaces
-
-A marketplace is a Git repository containing one or more plugins, or a local directory referenced live.
 
 ```sh
 tx marketplace add owner/repository
 tx marketplace add https://example.com/tools.git --name tools
-tx marketplace add owner/repository --full
+tx marketplace add owner/repository@1.4.0
 tx marketplace add ./my-plugins
-tx marketplace install
 tx marketplace list
-tx marketplace pin tools v1.4.0
+tx marketplace approve tools
+tx marketplace pin tools v1.5.0
 tx marketplace unpin tools
+tx marketplace install
+tx marketplace export ./site/marketplaces
 tx marketplace remove tools
 ```
 
-`list` prints one tab-separated line per marketplace: its name, its version label, its source, and the version its manifest declares — `-` when it declares none or its manifest cannot be read (see [Declare tx compatibility](#declare-tx-compatibility)). `add` accepts any Git clone source, optionally with the `@<ref>` version described in [Marketplace versions](#marketplace-versions). Bare `owner/repository` input expands to an HTTPS GitHub clone URL, and an HTTP(S) clone that fails is retried once over the SSH source derived from it, so a private repository installs from the shorthand. The installed name is derived from the source unless `--name` supplies one. The current repository is not auto-loaded; add it as a marketplace if you want `tx` to load its configuration.
+The full set of commands and options:
 
-Every successful `marketplace add` records the installed marketplace in the
-`marketplace` property of the [bundled config document](#use-the-bundled-config-capability),
-and every successful `marketplace remove` removes its matching entry. The list
-is ordered and can also be hand-seeded before anything is installed:
+| Command | What it does |
+|---|---|
+| `add <source>[@<ref>] [--name <name>] [--full] [--approve]` | Install a marketplace from a Git source or a local directory. |
+| `list` | List installed marketplaces and their plugins. |
+| `remove <name>` | Remove an installed marketplace. |
+| `pin <name> <ref>` | Update a marketplace to a tag, branch or commit from now on. |
+| `unpin <name>` | Update a marketplace to its remote's default branch again. |
+| `install [--approve]` | Install every configured marketplace that is not installed. |
+| `approve <name> [--approve]` | Approve what a marketplace's plugins declare. |
+| `export <directory> [<name>...] [--full]` | Write installed marketplaces for a [web deployment](#web-deployments). |
+
+None of these opens a window or needs a display, and none of them runs plugin code.
+
+### Sources
+
+`add` accepts any Git clone source. A bare `owner/repository` expands to its GitHub HTTPS clone URL. An HTTP(S) source is tried over HTTP(S) first; if that clone fails for any reason, `tx` clones once more from the SSH source derived from it, `git@host:path`, under the same name, so a private repository installs from the shorthand with the SSH key you already have. The derived source never carries the HTTP(S) user, password or port; if you need another SSH login or port, give that SSH source yourself. Clones and fetches do not stop on a prompt: Git's terminal prompt is off, SSH runs in batch mode unless you have configured an SSH command of your own (which is used as it stands), and your credential helpers stay in effect. When both attempts fail, the message names both sources and carries both failures with credentials removed.
+
+A source that names an existing directory is a **local source**. `tx` records a live reference to the directory's real path instead of copying it, so every later run reads what is on disk now: edit a plugin and run it again, or press F8 in the application, without committing or reinstalling. Where `owner/repository` also names a directory, the directory wins; the remote stays reachable by its full URL. A `file://` URL is still a Git source. `tx` never writes into a referenced directory, and `remove` removes only the reference.
+
+The local name is `--name` when you give one, otherwise the last component of the source: with a `.git` suffix removed for a Git source, exactly as on disk for a local one. A name begins with an ASCII letter or digit and continues with ASCII letters, digits, `.`, `_` or `-`. A name that is already installed is refused.
+
+By default a Git source is retrieved partially: only the manifest and the directories its plugin entries live in are checked out. If a plugin imports modules or shows images outside its entry's directory, add the marketplace with `--full` to check out the complete tree.
+
+### What adding does
+
+`add` validates the whole marketplace before publishing it under its name; a marketplace that fails validation publishes nothing. It then asks you to approve what its plugins declare, as [Capabilities and approval](#capabilities-and-approval) describes, reports any plugin whose name another marketplace already owns, and records the marketplace in the configured list below.
+
+### Listing
+
+`tx marketplace list` reads only what is installed and contacts nothing. Each marketplace is one line of its name, its version label, its source and the `version` its manifest declares (`<none>` when it declares none). The version label is the nearest tag or the commit for a clone, and `live` for a local reference. Each plugin follows on an indented line with its description and anything standing in its way: withheld until approved, unable to run because something it uses is missing, hidden by another marketplace's plugin of the same name, or refused because the marketplace does not support this `tx`. The listing also says which plugin has the home screen and which claims lost to it. A marketplace whose manifest has become invalid, or whose local directory has gone, stays listed as broken and can still be removed.
+
+### Plugin names
+
+A plugin's name is what you type after `tx`. When two installed marketplaces declare the same name, the plugin of the marketplace whose name sorts first (by code unit) owns it; the other is unreachable by that name, is left out of `tx --help` and of what a launcher lists, and is reported by `add` and `list`. The names `marketplace` and `update` belong to `tx`.
+
+### Removing
+
+`remove` deletes the values the marketplace's plugins stored and its approval records first, then the marketplace itself. If the stored values cannot be deleted, nothing is removed and the command fails, naming the document. It also reports plugins of other marketplaces that used something this one provided.
+
+### The configured list
+
+Every successful `add` records the marketplace in the `marketplace` property of `config.json` in the data directory, and every successful `remove` deletes its entry. A Git source is recorded without credentials and keeps its `@<ref>`; a local source is recorded as its resolved real path. You may also write the list by hand before installing anything:
 
 ```json
 {
   "marketplace": [
     { "source": "owner/repository" },
-    { "source": "https://example.com/tools.git", "name": "tools" }
+    { "source": "https://example.com/tools.git@v1.4.0", "name": "tools" }
   ]
 }
 ```
 
-Run `tx marketplace install` explicitly to install every configured marketplace
-that is missing. Already-installed names are left unchanged, and one failed
-entry does not stop later entries from being attempted; any such failure makes
-the overall command fail after the rest have run. The command validates and
-resolves the complete list before installing anything, rejecting duplicate
-effective names whether names are explicit or derived. It never writes the
-config list and never runs automatically.
+`tx marketplace install` installs every entry that is not installed yet, exactly as `add` would, and leaves installed ones alone. It refuses the whole list, installing nothing, when two entries resolve to the same name. One entry failing does not stop the rest; the command then exits `1`. It never runs on its own.
 
-Write-back stores a Git source without URL userinfo credentials and retains its
-`@<ref>` suffix. A local source is stored as its fully resolved real path, so a
-later invocation from another working directory cannot redirect it. If config
-read or write-back fails after an add or removal succeeded, the successful
-marketplace mutation stands and the config failure is reported separately.
+### The data directory
 
-By default, a Git-sourced add starts with a partial, sparse clone. It materializes both supported manifest locations, then the directories containing the manifest's validated plugin entries and package selections. Commit history is unchanged; the reduction applies to repository file content and the checked-out tree. If Git or the remote cannot perform the reduced retrieval, tx starts a fresh complete clone of the same source. If a declared repository path exists but the sparse tree cannot resolve it — including a symbolic link whose target was not selected — tx expands that same checkout to the complete tree and validates again before reporting a failure.
+Everything `tx` keeps on the desktop lives in one directory: `$XDG_DATA_HOME/tx` when `XDG_DATA_HOME` is an absolute path, otherwise `~/.local/share/tx`.
 
-Pass `--full` when a plugin imports repository content outside those manifest-derived directories. It skips the reduced attempt and clones the complete Git tree immediately. This option does not change local sources: a local directory remains a live reference and Git is never run for it.
+```text
+~/.local/share/tx/
+  config.json              the configured marketplace list and the values plugins store
+  marketplaces/<name>      a Git checkout, or a link to a local directory
+  approvals/<name>.json    what you approved for that marketplace's plugins
+```
 
-## Private repositories over SSH
+A pin is kept in its checkout's Git configuration, so it goes with the marketplace. `tx --help` and `tx --version` create nothing.
 
-An HTTP(S) source is always tried over HTTP(S) first. If that clone fails, for any reason, `tx` derives the SSH source from it and clones once more under the same name. Nothing about a public marketplace changes; a private one installs from the shorthand, on the strength of the SSH key you already have.
+### Versions and pins
 
-The derived source is always `git@host:path`, in the SCP syntax a forge's own instructions are written in. Only the host and the path come from the HTTP(S) source: `https://alice@git.company.com/team/tools.git` derives `git@git.company.com:team/tools.git`, and `https://git.company.com:8443/team/tools.git` derives `git@git.company.com:team/tools.git` as well. A user in the source is an HTTPS credential rather than an SSH login — every forge answers SSH as `git` — and an HTTPS port is not an SSH port, so carrying either over would produce a source that cannot work. Percent-escapes in the path are decoded, because Git decodes them in a URL but not in SCP syntax. If you need another SSH login or a non-standard SSH port, give that SSH source yourself; `tx` does not guess it. Sources that are already `ssh://`, SCP syntax, `git://`, `file://`, or a plain path are cloned once, as they were typed.
-
-Clone attempts run without Git's terminal prompt. Without that, a private HTTPS clone with no credential stops on the prompt and waits, and the SSH retry never happens. Credential helpers and `GIT_ASKPASS` are untouched, so a credential you have configured is still found and the HTTPS clone still succeeds. Only Git's own prompt is suppressed, and only while reaching a remote — cloning, and the fetch `tx update` performs, which needs it for a stronger reason: an update walks every marketplace you have, and one prompt would stall the run. Reading Git configuration, `marketplace list`, and dependency installation are unaffected.
-
-Every clone attempt, and every fetch, runs `ssh -o BatchMode=yes` by default, so an unknown host key or a missing key fails rather than asking. On a clone, that default covers the first attempt as well as the SSH retry, because the first attempt can be an SSH connection too: an `url.<base>.insteadOf` rule rewrites an HTTP(S) source to SSH before Git dials, and ssh's own host-key and passphrase prompts go to the terminal, where turning off Git's prompt cannot reach them. On a clone that really does speak HTTP(S) the setting does nothing at all.
-
-If you already configure an SSH command — through `GIT_SSH_COMMAND`, through `GIT_SSH`, through Git's own `core.sshCommand` in your global or system configuration, or as command-scope configuration supplied by the environment (`GIT_CONFIG_COUNT` with its `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` entries), any of which is how a CI job usually pins a deploy key — that command is used exactly as it stands, and none of them is overridden. Yours is a deliberate invocation, an identity file, an alternate config, a proxy command, and `tx` has no business rewriting it. That includes its prompting behavior: a key whose passphrase is not already in your agent can still stop and ask. Which configuration files count depends on what is about to run, and the rule is the same one either way: a scope counts when Git will really apply it. A `core.sshCommand` set in a single repository's own configuration does not count for a clone, because `git clone` never applies it — the clone creates its repository rather than joining the one you are standing in — so `tx` would be standing down for a command Git will not run. It does count for the fetch behind `tx update`, which runs inside the installed checkout, where Git applies that checkout's own configuration and it outranks your global and system files: a deploy key you pinned in one marketplace's checkout is used, and is asked for first.
-
-When both attempts fail, the failure names both sources and carries both messages, so you can see which transport failed how. The names are composed from your source with its userinfo cleared, so nothing can corrupt them, and the Git output quoted between them has every `userinfo@` run taken out — the URL you gave, the URL Git echoes with the password stripped, and the host-only form Git prints when a source has a username and no password. That covers the password in every shape Git spells it. A name that appears without its `@`, such as a server message naming the account, is left alone: deleting a bare identifier would rewrite the text around it and report repositories you never typed. A source that leaves the user out and carries its token as the password, `https://:token@host/path`, is covered the same way by its `:token@` run; an empty part of the userinfo is never removed on its own, because that would come to removing a bare `@` and would take one out of every host named. A single attempt that fails is reported exactly as Git reported it.
-
-## Local sources
-
-`add` classifies its argument before doing anything else, without touching the network:
-
-- An empty source is rejected, because resolving it would name whatever directory you are standing in.
-- A source carrying a URL scheme or SCP-style `host:path` syntax — a colon ahead of the first slash, as Git itself reads one — goes to Git. A directory whose own name contains such a colon stays reachable as a local source through a path, such as `./host:path`.
-- Otherwise the source is resolved against the working directory: an existing directory is a local source, an existing non-directory is an error, and a path that is genuinely absent goes to Git — which is what keeps `owner/repository` shorthand working. Only a missing path counts as absent; an unreadable ancestor or a link cycle is reported as itself rather than handed to `git clone`.
-- Where a bare `owner/repository` argument also names an existing directory, the directory wins. The remote stays reachable by its full URL.
-
-A local source is recorded as a live reference to the directory, never as a copy, so every later `tx` invocation reads whatever is on disk right now — edit a plugin and rerun it, with no commit, push, or reinstall. The reference is recorded against the source's fully resolved real path, so moving to another directory or repointing an intermediate symbolic link afterwards cannot redirect it. Without `--name`, the name comes from the final component of that real path exactly as it is on disk, so a directory called `tools.git` installs as `tools.git`.
-
-`tx marketplace add ./repo` used to hand the path to `git clone`, installing a snapshot of the repository's checked-out commit. It now records a reference instead. To keep the old behavior, add the same path as a `file://` URL — classification leaves it with Git:
+`add` takes a version on a Git source, `<source>@<ref>`: a tag, branch or commit the remote publishes. The ref is resolved as a tag, then a branch, then a commit; a ref beginning with a digit is also tried with a `v` prefix, so `@1.4.0` finds `v1.4.0`. A ref that resolves nowhere installs nothing. The separator is the last `@` after the host part, so `git@github.com:owner/repository.git` and `https://user@example.com/owner/repository.git` are unpinned, and a ref may contain `/` (`owner/repository@release/1.4`). The version never becomes part of the name. A local source cannot carry one, since a reference is live.
 
 ```sh
-tx marketplace add "file://$PWD/repo"
+tx marketplace add owner/repository@1.4.0
+tx marketplace pin repository v1.5.0
+tx marketplace unpin repository
 ```
 
-A local source is validated and has its selected dependency manifests installed exactly as a clone does, except that `bun install` runs in your own directory rather than in a copy — that is the point of a live reference. It runs only when the marketplace is added; dependencies you add to the source afterwards are yours to install. If validation or installation fails, no reference is published and `tx` neither deletes nor rolls back your directory. That guarantee covers `tx`'s own cleanup only: install lifecycle scripts are trusted code running with `tx`'s permissions, so what they do to the tree they run in is outside it.
+`pin` records a ref the remote publishes, refusing one it does not and keeping the previous pin when it refuses; the checkout moves on the next `tx update`. A pin names a ref, not a commit: a pin to a branch follows the branch, and a pin to a tag follows the tag if its publisher moves it. `unpin` returns the marketplace to its remote's default branch. Pinning a local reference is refused.
 
-`marketplace list` reports a reference's recorded target path as its source and `live` as its version, and `marketplace remove` removes only the reference, leaving the directory and its contents untouched. A reference whose target has been moved, deleted, or replaced stays listed and removable, and is reported through the recovery diagnostics that name its `marketplace remove` invocation.
+### Compatibility with your tx
 
-Marketplaces and their plugins execute in deterministic order: installed marketplace names are sorted, entries retain their manifest order, and the host initializes roots followed by contributed children in FIFO order.
+A marketplace may declare the range of `tx` versions it supports. When the running `tx` is outside that range, none of its plugins load, and asking for one reports, for example:
 
-## Marketplace versions
-
-`add` takes a version on the source, spelled the way every package manager spells one:
-
-```sh
-tx marketplace add fx/cc@1.4.0
-tx marketplace add fx/cc@release/1.4
-tx marketplace add git@github.com:fx/cc.git@v1.4.0
+```text
+tx: marketplace tools requires tx ^2.0.0, but this is tx 3.0.0; run `tx update` for a tx it supports, pin a compatible version with `tx marketplace pin tools <ref>`, or set TX_IGNORE_COMPATIBILITY=1 to load it anyway
 ```
 
-The ref is a commit-ish the remote publishes, resolved as a tag, then a branch, then a commit. A ref beginning with a digit is tried once more with a `v` prefix, so `@1.4.0` finds the `v1.4.0` tag almost every repository publishes, this project included. A ref that resolves nowhere fails the addition and installs nothing. The version never reaches the name: `fx/cc@1.4.0` installs as `cc`.
+Other marketplaces are unaffected, and the refused one stays listed, updatable and removable. A local reference's diagnostic offers only the override. When you add a Git source without a ref and its default branch requires a `tx` you are not running, `add` installs the newest release from the manifest's `versions` history that supports your `tx`, and says so; when none does, it installs nothing and tells you how to install a specific version with `@<ref>`. A source you name with `@<ref>`, a local source, and a `pin` are never second-guessed: they warn that the plugins will be refused, and succeed.
 
-The separator is the last `@` outside the source's authority — the part Git reads to find the host — so an SSH login and an HTTP(S) credential are never read as one: `git@github.com:fx/cc.git` and `https://token@example.com/fx/cc.git` are unpinned sources. That is also what lets a ref contain `/`. A ref whose own *name* contains `@` cannot be written as a suffix, because nothing can tell which `@` you meant; give it to `tx marketplace pin`, where the ref is an argument of its own. Nothing is unreachable, and the failure is loud either way: the addition fails against the source it actually tried.
-
-Classification runs first, so a version is only ever read from a source that is going to Git. A directory named `tools@2` is added as a live reference under that name, and `./tools@v1.0.0` beside a `./tools` directory is an error rather than a clone — a reference is live, so there is no version to pin it to.
-
-A pin changes afterwards, and takes effect on the next update rather than moving the checkout itself:
-
-```sh
-tx marketplace pin cc v1.5.0
-tx marketplace unpin cc
-```
-
-`pin` fetches first and refuses a ref the remote does not publish, leaving the previous pin exactly as it was, so a mistyped ref never silently unpins anything. It records without checking anything out, because moving a checkout runs validation and a trusted dependency installation — that is `tx update`'s job, and it carries `tx update`'s failure handling. `unpin` clears the pin and the marketplace tracks its remote's default branch again.
-
-### Versions that support your tx
-
-Without a version, `add` installs what the remote's default branch holds — unless that commit's manifest [declares a `tx` range](#declare-tx-compatibility) the running `tx` does not satisfy. Then `add` installs the newest release from that manifest's `versions` history whose range the running `tx` does satisfy, and says so:
-
-```
-$ tx marketplace add example/tools
-Added marketplace "tools".
-Installed 1.5.0 because 2.0.0 requires tx ^2.0.0, which tx 1.8.0 does not satisfy.
-```
-
-A pre-release in the history is never chosen this way; pin one if you want it. The release's own commit has the last word: `tx` fetches that commit by its object name when the clone does not already have it, and reads the manifest it carries. A commit the remote does not serve, or whose manifest does not support the running `tx` after all, is not installed — and `tx` does not quietly fall back to an even older release in its place. When nothing qualifies, the addition fails and installs nothing, naming the running `tx`, the range the default branch declares, why the newest compatible release could not be used, and `tx marketplace add <source>@<ref>` as the way to install a particular version anyway.
-
-No pin is recorded. The marketplace stays unpinned and is selected afresh by every `tx update`, so it returns to the default branch as soon as you run a `tx` that branch supports.
-
-A version you name — `add <source>@<ref>`, a local directory, `marketplace pin` — is never second-guessed. When what it names does not support the running `tx`, the command still succeeds and warns on standard error that the marketplace's plugins will be refused, naming the range and the running version; `TX_IGNORE_COMPATIBILITY=1` is how you run them anyway. A pinned commit whose manifest cannot be read is not warned about: the update that applies the pin validates it.
+To load a refused marketplace anyway, set `TX_IGNORE_COMPATIBILITY` to exactly `1`. Each marketplace it loads this way prints one warning line on standard error. Any other value leaves refusal in effect. The override does not make an invalid manifest valid, does not change what `add` or `tx update` installs, and does not exist on the web.
 
 ## Update what is installed
-
-`tx update` updates everything `tx` has installed. `tx update --dry-run` reports exactly the same thing and applies nothing, and positional names limit a run to the items you name.
 
 ```sh
 tx update
@@ -144,416 +125,637 @@ tx update --dry-run
 tx update tools
 ```
 
-Gathering prints one tab-separated line per item — its name, its current version label, either `-> <version>` or `up to date`, and whatever detail its owner supplied — followed by one line per item that was applied. An item reporting nothing available is reported and left alone; nothing is asked to update it.
+`tx update` gathers every installed marketplace, in name order, and then the `tx` executable, reports what each could move to, and applies what it can. `--dry-run` gathers and reports exactly the same and changes nothing installed. Names limit the run to the items you name; a name that matches nothing is an error. Each item prints a line of its name, its current version label, and `-> <available>` or `(nothing available)`, followed by indented detail; applying then prints `<name>: <summary>` or `<name>: nothing applied`. Results go to standard output and failures to standard error, as `tx: <name>: <failure>`.
 
-Results go to standard output and failures to standard error, so you can pipe one without losing the other. An item that reports itself as unusable is reported on standard error instead, with `failed: <reason>` in place of what it would have moved to, and is never applied. A name matching no gathered item is a failure too, and so is a participant that cannot report and an item whose update fails; each of those exits `1` while the rest of the run continues. Applying nothing is not a failure. A dry run exits `0` whether or not updates are available: the exit code answers "did the command work", not "is anything out of date".
+`tx update` exits `0` when every item applied or had nothing to apply, and `1` when anything failed to gather or apply; one failure never stops the other items. A dry run exits `0` whenever gathering succeeded, whether or not something is out of date.
 
-`tx` never checks for updates on its own. No other invocation contacts a remote to learn what is available, caches a result, or prints a notice, and there is no flag or configuration key that turns such a check on.
+`tx` never checks for updates on its own. No other invocation contacts a remote to learn what is available, prints a notice, or remembers that an update exists, and nothing turns such a check on.
 
-### Updating marketplaces
+### Marketplaces
 
-Every installed marketplace is one item in `tx update`, named as it is installed. A cloned one reports the commit its checkout holds — a tag reachable from that commit where the repository publishes tags, an abbreviated hash where it does not — and what its remote's default branch now offers. A marketplace referenced from a local directory reports `live` and has nothing to apply: its contents are whatever the directory holds when you run `tx`, so nothing is fetched, moved, or modified. `marketplace list` reports the same label as its second column, without contacting anything.
+A cloned marketplace is fetched from its recorded remote and moved to its target commit, then validated as it was when added; a commit that fails validation is undone and reported as failed. A local reference is reported as `live` and never touched.
 
-```
-$ tx update --dry-run
-tools	v1.4.0	-> v1.5.0
-mine	live	up to date
-```
+- **Unpinned** marketplaces track the remote's default branch and only move forward. A checkout whose commit is not an ancestor of the target, as after a force push, is reported as blocked.
+- **Pinned** marketplaces move to what their pin resolves to, in either direction. When the pin is a tag and the remote publishes a higher release tag, the detail says so without moving you.
+- **Local edits** to tracked files block the update and are never discarded. Untracked files block only when the new commit tracks the same path.
+- **Compatibility.** When the default branch requires a `tx` you are not running, the target is the newest release in its `versions` history that supports yours. A marketplace already on a commit that works is *held* there with nothing to apply (`held at 1.5.0: 2.0.0 requires tx ^4.0.0`). One whose installed commit your `tx` refuses moves back to that release, or fails with the remedies when there is none.
+- **Approval.** An update whose new manifest declares more than you approved is still applied, but approves nothing: the detail names each plugin that is now withheld and `tx marketplace approve <name>`. A dry run reports the same, so you learn about wider access before taking it.
 
-Gathering fetches, because there is no way to learn what a remote has without asking it, and a dry run whose answer is "probably" is not worth running. The fetch writes remote-tracking refs, tags, and the objects behind them, and nothing else, so the checkout, the working tree, and the dependencies installed beside them come out of a dry run untouched. Refs follow what the remote publishes now, in both directions: a tag its publisher moved moves, and a branch or tag they withdrew goes, so a pin is always answered against what is really there rather than against a ref only your copy still has. Fetching runs non-interactively, exactly as cloning does — an update walks every marketplace you have, and one credential or host-key prompt would stall the whole run. Reading Git configuration, `marketplace list`, and dependency installation keep your environment as it is.
+`tx update` runs no plugin code, so it works on a marketplace whose plugins cannot load, which is how you move off a broken or refused commit.
 
-Applying moves the checkout onto the target commit, detached, then validates the marketplace and installs its selected dependency manifests exactly as adding it would — the new commit may declare different plugins or different dependencies. For a marketplace installed with reduced retrieval, `tx` reads that target commit's manifest before moving and adds its entry and package directories to the existing sparse checkout. A checkout installed with `--full`, or one already expanded by an earlier fallback, stays complete: update never turns a complete checkout sparse. If target inspection or sparse expansion is unavailable, or a repository path can only be resolved against the complete tree, `tx` expands the same checkout and continues once; a successful fallback remains complete for later updates. Gathering and dry runs fetch and report only — they do not change the sparse-checkout set.
+### tx itself
 
-A marketplace whose checkout did not move is not revalidated. If validation, installation, or final version labeling fails, the checkout is put back on the commit it held and its exact pre-update sparse-checkout state is restored. Putting the commit back discards whatever the failed preparation rewrote — an install that rewrites a committed lockfile before failing would otherwise strand the marketplace on the commit that just failed — and nothing of yours is in that set, because the update refused to start unless the checkout was clean. If an untracked file blocks the move, the commit is never forced over it; the file survives and only a sparse expansion already attempted is rolled back. What a trusted installation already wrote outside the checkout's tracked files is not put back, and `tx` says so rather than claiming otherwise.
+The executable is updated last, only when the project's latest release is strictly newer as a semantic version, and only for a release build on `linux-x64` or `linux-arm64`. A build from source reports the newer release and applies nothing. When mise or npm installed `tx`, its own upgrade command runs for the tool that owns the executable's path, and the update counts as applied only when the manager then reports a newer version. Otherwise `tx` downloads the release's `SHA256SUMS` and executable over HTTPS, checks the digest, runs the download to confirm its version, and moves it into place in one step; any failure leaves the installed executable untouched, and an unwritable location is reported, never escalated. Set `GH_TOKEN` or `GITHUB_TOKEN` to raise the rate limit on the release lookup; no token is needed, and the token is sent with that lookup only.
 
-A fetch that fails is reported as Git reported it, with the credential of the recorded remote taken out of the message, so a marketplace installed from a source carrying a token does not print that token when its remote goes unreachable.
+### Take part as a marketplace publisher
 
-A [pinned](#marketplace-versions) marketplace targets what its pin resolves to now, rather than the remote's default branch. The pin names a ref and is re-resolved on every run, so a pin to a hash never moves, a pin to a branch moves with that branch, and a pin to a tag moves if its publisher moves the tag — tag immutability is the remote's contract, not `tx`'s. Every run reports the pin, and reports the highest release the remote publishes above it as detail, without proposing to apply it: you pinned a version, and being moved off it unasked would defeat the pin. "Higher" means higher as a semantic version, so a tag that is not one is never reported and a pin that is not one is compared against nothing; a pre-release is never reported, though you may pin to one and hear about the first ordinary release above it.
+A marketplace takes part in updates by being a Git repository: every commit on its default branch is a version. Three optional top-level manifest fields let `tx` pick a commit that suits the running `tx`:
 
-```
-$ tx update --dry-run
-tools	v1.4.0	up to date	pinned to v1.4.0; the remote publishes v1.5.0
-```
-
-A pin may move a checkout in either direction, because you named the commit — going back to the last version that worked is most of the reason to set one. Only an unpinned marketplace is held to moving forward. A pin naming a ref the remote has stopped publishing is reported as a failed item pointing at `tx marketplace pin` and `tx marketplace unpin`, not at removing the marketplace.
-
-Two situations stop an update, and both are reported as detail on a dry run before they refuse anything for real:
-
-- **A tracked file you edited.** The edit is yours and is never discarded. Resolve it in the checkout and run the update again. Untracked files are ignored, because `bun install` writes them into every checkout — except one occupying a path the new commit tracks, which cannot be kept and moved onto: that collision is reported with the path, and the file survives.
-- **A commit that is not an ancestor of the target.** Moving anyway would silently discard the history the checkout was validated against, so an unpinned marketplace is refused — and which refusal you get says what happened. If the remote no longer has that commit anywhere, the branch was force-pushed or rebuilt, and `tx marketplace remove` and add it again is the remedy. If the remote still publishes it, on a side branch or at a tag, nothing is broken: that is where a pin left the checkout, so `tx marketplace pin` names it as the remedy first. A pinned marketplace is never refused for this — you named the commit.
-
-An unpinned marketplace whose default branch declares a `tx` range the running `tx` does not satisfy is updated to the newest compatible release instead, chosen exactly as [`add` chooses one](#versions-that-support-your-tx) and chosen again when the update applies, never taken on trust from what the dry run printed:
-
-```
-$ tx update --dry-run
-tools	v1.4.0	-> v1.5.0	2.0.0 requires tx ^2.0.0; 1.5.0 is the newest version supporting tx 1.8.0
-```
-
-That move may even go backwards, but only for an installation the running `tx` refuses — one whose own manifest excludes it, or cannot be read at all. That is the installation that gains from it: it moves back to the last version that loads. A marketplace whose installed commit works is never moved to an older release; it is reported as held, with nothing to apply, and the command still exits `0`, because nothing is wrong:
-
-```
-$ tx update --dry-run
-tools	v1.5.0	up to date	held at 1.5.0: 2.0.0 requires tx ^2.0.0
-```
-
-A refused installation with no usable release to move to is different: it is refused on every invocation, so it is reported as a failed item — naming the running `tx`, the range the default branch declares, and the three ways out: a newer `tx`, `tx marketplace pin <name> <ref>`, and `TX_IGNORE_COMPATIBILITY=1` — and the run exits `1`, dry run included. A pinned marketplace is never re-selected; when the commit its pin resolves to does not support the running `tx`, its detail says so, and nothing else changes. A default branch whose manifest cannot be read is targeted as it always was, and validating it is what reports the problem.
-
-A marketplace whose plugins fail to load updates like any other — the participant reads storage rather than depending on a marketplace having loaded, which is what makes `tx update` the way out of a broken commit. A checkout `tx` cannot read at all is reported as one failed item naming its `marketplace remove` remedy, while the marketplaces around it still report and still update.
-
-### Updating tx itself
-
-One of the items `tx update` gathers is `tx`, contributed by a bundled plugin that owns the running executable and defines no commands of its own. It compares the running version against the project's latest published release as a semantic version and offers only a strictly newer one, so a locally built executable is never dragged backwards. The lookup sends a token when `GH_TOKEN` or `GITHUB_TOKEN` is set — the first of those two that is non-empty, and no other variable is ever sent as one — which raises the rate limit; the release is public, so it works without either.
-
-`tx` is composed last among the bundled plugins, so everything they own finishes updating before the binary is replaced. That ordering covers the bundled plugins only: a participant contributed by a plugin you installed through a marketplace is committed after every one of them, so it may be applied after the executable. Nothing needs it not to be — replacing the executable leaves the running process on the file it started from. How it is replaced depends on who owns the file:
-
-- **A version manager owns it.** mise and npm are recognized from the executable's own resolved location, and from `MISE_DATA_DIR` or `MISE_INSTALLS_DIR` when either moves mise's store off the path that would announce it. The manager is asked which tool owns that path and its own upgrade command is run for that tool — `mise upgrade <tool>` or `npm install --global <package>` — and its output is reported. That one mise command runs with `MISE_MINIMUM_RELEASE_AGE=0`, so mise does not withhold a release `tx` has already offered; your configuration is untouched and every other tool keeps the policy. Afterwards the manager is asked what it has installed, and the item is reported as applied only against a version newer than the one that was running that the manager was not already reporting before the upgrade — mise lists every version it has installed, so a newer one you have pinned away from is not something this upgrade did. An upgrade that exits successfully having installed nothing is reported as nothing applied, with the manager's output and the version still installed. Nothing inside the manager's store is replaced by `tx`, because a manager that kept recording the old version would silently revert the update on its next install. A recognized manager that cannot be interrogated is a failure, not a reason to write into its store anyway.
-- **Nobody owns it.** The published executable and its `SHA256SUMS` are downloaded, the digest is verified, and the file is staged beside the target with its executable bit set, run once to confirm it reports the published version, and moved onto the installed path in a single rename. Any mismatch aborts with the installed executable untouched, and every staged file is removed on every exit path. A location `tx` cannot write to is reported by name; `tx` never tries to acquire privileges.
-
-Two conditions report the release as detail and offer nothing to apply, because applying would only be refused: running from a source checkout — where the running program is the Bun runtime, not `tx` — and a platform with no published executable. Neither is a failure, so `tx update` still exits `0` while your marketplaces update normally.
-
-## Marketplace layout
-
-The canonical manifest is `.tx/config.json` at the repository root:
+- `version` — the version of the marketplace this commit is, a semantic version without a `v` prefix. `tx marketplace list` shows it.
+- `tx` — the range of `tx` versions this commit supports, in npm's `semver` range grammar (`^3.0.0`, `>=3.1.0 <4.0.0`, `3.x`, `1.2.0 - 1.9.0`, `||`). Leave it out, or write `*`, to support every version. An empty value is an error.
+- `versions` — the release history: one element per release, with its `version`, the full lowercase object name of the commit that carried it as `ref` (40 hexadecimal characters, or 64 in a SHA-256 repository), and the `tx` range that release supports, which is required here.
 
 ```json
 {
+  "version": "2.0.0",
+  "tx": "^4.0.0",
+  "versions": [
+    { "version": "1.4.0", "ref": "4f1c0b8e2d9a7c6b5e4d3c2b1a0f9e8d7c6b5a49", "tx": ">=3.0.0 <4.0.0" },
+    { "version": "1.5.0", "ref": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "tx": ">=3.1.0 <4.0.0" }
+  ],
+  "plugins": [{ "name": "notes", "entry": "plugins/notes/index.ts" }]
+}
+```
+
+A pre-release `tx` matches only a range that names a pre-release of the same version: `4.0.0-rc.1` satisfies `^4.0.0-rc.0` and not `^4.0.0`. Two elements of `versions` may not carry the same version, and a release carrying a pre-release is never selected; users who want one pin it.
+
+Only the history on the default branch is read, and each release commit's own manifest has the last word: a release whose own `tx` range contradicts its history entry is reported, not installed, and `tx` does not fall back to an older one. Release like this:
+
+1. Set `version` and `tx` in the release commit, and tag it if you publish tags.
+2. In a later commit, since a commit cannot contain its own object name, add a `versions` element with that commit's full object name (`git rev-parse 'v1.5.0^{commit}'`) and the same range.
+3. Before the default branch raises its `tx` range, make sure the last release supporting the previous range is in the history; that is what users of an older `tx` install instead.
+
+Keep every release commit reachable from a branch or tag you publish, because `tx` fetches it by object name. Declaring a range at all is what lets a `tx` that cannot run your plugins refuse them with a clear diagnostic.
+
+## Marketplace layout
+
+A marketplace carries its manifest at `.tx/config.json`, relative to its root. Nothing else is read: in particular, the root `tx.marketplace.json` that `tx` 2 still accepted is not.
+
+```json
+{
+  "version": "1.4.0",
+  "tx": "^3.0.0",
   "plugins": [
-    { "name": "notes", "entry": "plugins/notes.ts" },
     {
-      "name": "reports",
-      "entry": "plugins/reports/index.ts",
-      "package": "plugins/reports/package.json"
+      "name": "github",
+      "description": "GitHub client other plugins use",
+      "entry": "plugins/github/index.ts",
+      "provides": { "version": "1.2.0" },
+      "capabilities": { "fetch": ["https://api.github.com"] }
+    },
+    {
+      "name": "notes",
+      "description": "Notes kept beside the code",
+      "entry": "plugins/notes/index.ts",
+      "home": true,
+      "uses": { "github": "^1.0.0" },
+      "capabilities": { "storage": true, "exec": ["git"] }
     }
   ]
 }
 ```
 
-The `plugins` array must be non-empty. Give every entry a unique name that is one safe path component, and use a non-empty repository-relative entry path. Entries must resolve to regular files contained by the repository, including after symbolic links are resolved. A root `tx.marketplace.json` remains supported for older marketplaces, but `.tx/config.json` takes precedence when both exist.
+The manifest is a JSON object with a non-empty `plugins` array, and may carry `version`, `tx` and `versions` as [above](#take-part-as-a-marketplace-publisher). Other top-level keys are ignored. Each element of `plugins` is an object with:
 
-A plugin needs no build step or package manifest. Without `package`, `tx` looks only for `package.json` beside the entry's real, fully resolved file path. It does not search parent directories, so a nested entry does not inherit a marketplace-root manifest. Use the optional `package` field to select an exact repository-relative `package.json` elsewhere in the marketplace. If `package` is present, its value must be a string. A valid contained override may point to an absent file to skip installation; non-string, empty, absolute, escaping, non-`package.json`, directory, broken-link, looping-link, and externally resolving values are errors that cause marketplace addition to fail.
+| Member | Required | Meaning |
+|---|---|---|
+| `name` | yes | The plugin's name: an ASCII letter or digit, then letters, digits, `.`, `_` or `-`. Unique in the manifest, and not `marketplace` or `update`. |
+| `entry` | yes | Path of the entry module relative to the marketplace root. It must resolve, after symbolic links, to a regular file inside the marketplace. |
+| `description` | no | One line, shown by `tx --help`, `tx marketplace list` and launchers. |
+| `home` | no | `true` claims the [home screen](#the-home-screen). |
+| `capabilities` | no | What the plugin may reach. See [Capabilities and approval](#capabilities-and-approval). |
+| `provides` | no | `{ "version": "<semantic version>" }`: the plugin offers functions to other plugins. See [Provided capabilities](#provided-capabilities). |
+| `uses` | no | A non-empty object mapping each plugin it calls to the range of that plugin's `provides` version it accepts. |
 
-Before installing anything, `tx` validates all entries and selected package candidates. Existing manifests are resolved to regular contained files, deduplicated by real path, and installed sequentially in first plugin occurrence order with `bun install` running from each manifest's directory. Dependencies and install lifecycle scripts execute unsandboxed with `tx`'s permissions.
+The order of `plugins` is the order plugins are listed in. A manifest that breaks a rule is rejected with a message naming the element and field, when the marketplace is added, when an update validates a new commit, and when one of its plugins is asked for. These are refused in particular:
 
-Imports in your plugin resolve exactly as they do in any other Bun or Node program: `exports` maps with their subpaths and conditions, `imports` maps, `main`, directory indexes, and the `node_modules` walk, with each dependency resolving its own dependencies the same way. Import a package by the name its `exports` map publishes rather than by a file path inside it — reaching past the map into a file the package does not publish fails, as it does everywhere else. Nothing is written to your marketplace directory to make this work, `import.meta` still names your own file, and resolution is the same whether `tx` is the released executable or a source checkout.
+- an element carrying a `package` member, with a diagnostic stating that the plugin targets an earlier major version of `tx` (`tx` 3 installs no dependencies and runs no install scripts);
+- a capability `tx` does not know, so that a plugin written for a later `tx` never runs with less than it declared;
+- a `fetch` origin with anything after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
+- a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself.
 
-That applies to specifiers written literally, which is how a package is normally named. A specifier assembled at runtime — `await import(somePath)` — is left as a runtime import and behaves as it always has: a computed path to a file works, a computed package name does not. Write package names literally and you get the resolution above.
-
-A plugin whose graph cannot be resolved does not load, and says which specifier it could not resolve. That is the whole plugin rather than the one import, so a missing dependency is reported when `tx` starts rather than when the command that needs it runs. Other plugins are unaffected.
-
-### Declare tx compatibility
-
-`tx` hands every plugin its own React, Ink, and command parser, so a `tx` release that upgrades any of them can change the API your plugins are written against. A manifest can say which `tx` releases it supports, which version of the marketplace this commit is, and which commit carried each released version. All three top-level fields are optional:
-
-```json
-{
-  "version": "1.5.0",
-  "tx": "^2.0.0",
-  "versions": [
-    {
-      "version": "1.4.0",
-      "ref": "4f1c0b8e2d9a7c6b5e4d3c2b1a0f9e8d7c6b5a49",
-      "tx": "^1.8.0"
-    },
-    {
-      "version": "1.5.0",
-      "ref": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
-      "tx": "^2.0.0"
-    }
-  ],
-  "plugins": [{ "name": "notes", "entry": "plugins/notes.ts" }]
-}
-```
-
-- `version` is the version of the marketplace this commit is: a [semantic version](https://semver.org/spec/v2.0.0.html) written without a `v` prefix, such as `1.5.0` or `2.0.0-rc.1`. `tx marketplace list` reports it as its last column.
-- `tx` is the range of `tx` versions this commit supports. Leave it out and the marketplace loads under every `tx`, pre-releases included — which is how every marketplace that predates the field keeps working. Write `*` to say so explicitly; an empty or blank value is an error rather than a second spelling of "everything".
-- `versions` is the marketplace's release history. Each element names a released `version`, the full object name of the commit that carried it as `ref` — 40 lowercase hexadecimal characters, or 64 in a SHA-256 repository; never a tag, an abbreviation, or uppercase — and the `tx` range that release supports, which is required here. No two elements may carry the same version, and build metadata does not make them different: `1.4.0+a` and `1.4.0+b` are duplicates.
-
-Ranges use npm's range grammar exactly as its `semver` package reads it by default: comparators (`<`, `<=`, `>`, `>=`, `=`, or a bare version), X-ranges (`*`, `1.x`, `1.2`), tilde (`~1.2.3`), caret (`^1.2.3`, where `^0.2.3` stays below `0.3.0` and `^0.0.3` below `0.0.4`), hyphen ranges (`1.2.0 - 1.9.0`), whitespace for "and", and `||` for "or". Build metadata never affects a match. A pre-release `tx` matches only a range that names a pre-release of the same major, minor, and patch version: `2.0.0-rc.1` satisfies `^2.0.0-rc.0`, but neither `>=1.0.0` nor `^2.0.0` — a major release's pre-releases are where its breaking changes land, so a marketplace opts into them by writing the pre-release down.
-
-A field that breaks any of these rules makes the manifest invalid, wherever it is read: `marketplace add` fails and installs nothing, `tx update` fails to move to that commit and leaves the marketplace where it was, and loading reports an invalid manifest that names the field and, inside `versions`, the element's position. A typo is never read as "compatible". Keys `tx` does not define are ignored, at the top level and inside a `versions` element, so a later field never breaks an older `tx`. A `tx` release that predates these fields ignores them entirely.
-
-When the running `tx` falls outside a marketplace's declared `tx` range, none of its plugins load — none of its entries is even imported — and `tx` reports one diagnostic for the marketplace on every invocation:
-
-```
-Error loading plugin marketplace/installed/tools: Marketplace "tools" supports tx ^2.0.0, not tx 1.8.0. Run "tx update" to update tx and its marketplaces, pin a version that supports tx 1.8.0 with "tx marketplace pin tools <ref>", or set TX_IGNORE_COMPATIBILITY=1 to load it anyway.
-```
-
-A refusal is an isolated plugin failure like any other: every other plugin loads, the command you ran keeps its own exit code, and `tx marketplace` and `tx update` keep working. It applies to pinned marketplaces and to local references alike, since what loads is whatever the checkout or the directory holds; a reference's diagnostic names only the override, because there is nothing to update or pin. Nothing about the installation is broken, so removing it is not the remedy.
-
-To load a refused marketplace anyway, set `TX_IGNORE_COMPATIBILITY` to exactly `1`:
-
-```sh
-TX_IGNORE_COMPATIBILITY=1 tx notes
-```
-
-Each marketplace it forces prints one warning line on standard error, so a variable left in a shell profile never goes unnoticed; a compatible marketplace prints nothing. Any other value — `true`, `0`, or an empty one — leaves refusal in effect. The override changes loading only: it does not make an invalid manifest valid, and it never changes which version `add` or `tx update` installs.
-
-### Keep releases installable for older tx
-
-A user's `tx` reads the release history from your default branch, and only from there: when its newest commit does not support their `tx`, it installs the newest release in that history that does (see [Versions that support your tx](#versions-that-support-your-tx)). The history is an index, and each release's own commit is the authority — a release whose commit declares a range the history contradicts is reported, not installed. To keep it accurate, release like this:
-
-1. **Set `version` and `tx` in the release commit**, to what that commit is and supports, and tag it if you publish tags.
-2. **Record it in a later commit.** A commit cannot contain its own object name, so once the release commit exists, append a `versions` element carrying its full object name and the same range, and commit that to the default branch:
-
-   ```sh
-   git rev-parse 'v1.5.0^{commit}'   # the release commit's full object name
-   # add { "version": "1.5.0", "ref": "<that name>", "tx": "^2.0.0" } to versions
-   git commit -am "Record 1.5.0 in the release history"
-   ```
-
-3. **Before the default branch raises `tx`**, make sure the last release supporting the previous range is in the history. Raising the range is what makes the default branch incompatible with every older `tx`; that release is what those users install instead, and without it they have nothing to install.
-
-Every element stays in the history for as long as some `tx` might need it. To correct or withdraw one, change the default branch — the history any other commit carries is never consulted. Keep each release commit reachable from a branch or tag you publish: `tx` asks for it by object name, and a remote that no longer has the commit cannot serve it.
+`tx` writes nothing into a marketplace when it loads a plugin.
 
 ## Write a plugin
 
-A plugin entry is a TypeScript module with a default export. Import the public contract as types only; `@fx/tx/plugin` does not provide a runtime API.
+The shortest way to start is a directory with a manifest and one file:
 
-```ts
-import type { Plugin } from "@fx/tx/plugin";
-
-const plugin: Plugin = ({ command, context }) => {
-  command((namespace) => {
-    namespace.description("Greet people");
-
-    namespace
-      .command("hello")
-      .description("Say hello")
-      .argument("[name]", "who to greet")
-      .option("--loud", "shout the greeting")
-      .action((name: string | undefined, options: { loud?: boolean }) => {
-        const greeting = `Hello, ${name ?? "world"}!`;
-        context.stdout.write(
-          `${options.loud ? greeting.toUpperCase() : greeting}\n`,
-        );
-      });
-  });
-};
-
-export default plugin;
+```text
+my-plugins/
+  .tx/config.json
+  hello/index.ts
 ```
 
-Every specifier tx publishes — `@fx/tx/plugin` and each capability contract below — is published as TypeScript source under a `types` condition rather than as emitted declarations. That asks one thing of your own `tsconfig.json`: `moduleResolution` must be a mode that reads a package's `exports` map, since that map is the only place these subpaths are described. `bundler` needs nothing beside it:
+```json
+{
+  "tx": "^3.0.0",
+  "plugins": [{ "name": "hello", "entry": "hello/index.ts", "description": "Says hello" }]
+}
+```
+
+```ts
+let presses = 0;
+
+const view = (size: Size): Node => ({
+  type: "box",
+  title: "hello",
+  children: [
+    { type: "text", text: `Hello from tx ${tx.version}`, variable: "strong" },
+    { type: "text", text: `Enter pressed ${presses} times` },
+    { type: "text", text: `${size.columns}x${size.rows} cells`, variable: "muted" },
+  ],
+});
+
+const key = (pressed: Key): void => {
+  if (pressed.key === "enter") {
+    presses += 1;
+  }
+};
+
+tx.mount({ view, key });
+```
+
+Add the directory as a local marketplace and open the plugin:
+
+```sh
+tx marketplace add ./my-plugins
+tx hello
+```
+
+Edit `index.ts`, press F8 in the window, and the edited plugin is on screen.
+
+### Modules
+
+A plugin's code is its entry module and the modules it imports. Write TypeScript or JavaScript in `.ts`, `.mts`, `.js` or `.mjs` files; `tx` removes the types and runs the result, with no build step, compiler or package manager on your machine. Types are not checked when a plugin loads ([type-check it yourself](#type-check-a-plugin)), but enums and other constructs with runtime meaning behave as TypeScript makes them. A syntax error stops the plugin and is reported with its file and position.
+
+Import other modules by relative path, spelling the file's extension:
+
+```ts
+export const greeting = (name: string): string => `Hello, ${name}!`;
+```
+
+```ts
+import { greeting } from "./greeting.ts";
+
+tx.command((invocation: Invocation): number => {
+  invocation.out(`${greeting(invocation.args[0] ?? "world")}\n`);
+  return 0;
+});
+```
+
+A relative import must stay inside the marketplace after symbolic links are resolved. A bare package name, a `node:` module, an absolute path or a URL is refused with a diagnostic naming the specifier; a specifier in the `@fx/tx` scope also says the plugin targets an earlier major version of `tx`. To use a library, vendor its source into your marketplace and import it by relative path; to use another plugin's behaviour, [use it as a provider](#provided-capabilities).
+
+Beyond `tx`, a plugin sees only the ECMAScript standard library. There is no `console`, no `setTimeout` or other timer, no `fetch` global, no `process`, and no `Bun` or Node API. Show what a screen needs to say on the screen, and write a command's diagnostics with `invocation.err`.
+
+### What a plugin offers
+
+By the time its entry module has finished evaluating, a plugin must have called at least one of these, each at most once:
+
+- `tx.mount(screen)` — a [screen](#screens) for the application.
+- `tx.command(run)` — a [headless command](#commands) for `tx <plugin> [arguments]`.
+- `tx.provide(functions)` — functions for [other plugins](#provided-capabilities).
+
+A plugin that offers none of them fails with "the plugin offers nothing". Offering one twice is a failure too. `tx.version` is the running `tx` version, the same string `tx --version` prints.
+
+`tx` loads a plugin only when it is asked for: named on the command line, opened in the application, named by a web address, or called by a plugin that uses it. There is one running instance of each plugin per running `tx`: its screen, its command and its provided functions share the module's state.
+
+### Screens
+
+```ts
+interface Screen {
+  view: (size: Size) => Node;
+  key?: (key: Key) => void;
+  event?: (event: NodeEvent) => void;
+  open?: (args: readonly string[]) => void;
+}
+```
+
+`view` returns a description of the whole screen for the space the plugin has, in cells. `tx` asks for a new description after the screen opens, after each key or event, after an asynchronous result the plugin was waiting on arrives, after another plugin's call is delivered to it, when the space changes, and when an image arrives. You never ask for a redraw; you change your state and `tx` looks again. `tx` may also ask at other times and more than once for the same state, so `view` must not change anything.
+
+`open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, or from its command's `invocation.open` — before the first `view`. `key` receives each key no focused node consumed, and `event` what an interactive node reports. A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
+
+### The description
+
+A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size or gap that is not a whole number of cells, or a colour that is not `#rrggbb` fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define are ignored.
+
+| Node | Members | Draws |
+|---|---|---|
+| `text` | `text` | The string, left to right; a line break starts a new line. Never wrapped; cut off at the edge. |
+| `row` | `children`, `gap?` | Children left to right, `gap` cells apart. |
+| `col` | `children`, `gap?` | Children top to bottom, `gap` cells apart. |
+| `box` | `children`, `title?` | A one-cell frame around its children, placed top to bottom, with `title` in the top edge. |
+| `image` | `width`, `height`, and `svg` or `src` | A picture scaled to fit the cells, proportions kept. |
+| `select`, `input` | `id`, `request`, `focus?`, `keyHints?` | A host-drawn dialog. See [Select and input](#select-and-input). |
+| `grid`, `grid-select` | See [Grids and printing](#grids-and-printing) | Aligned cells, static or driven. |
+
+Every node accepts sizing: `width` and `height` fix its size in cells, cut off if its parent has less, and `grow: true` shares the space left over along its parent's direction equally with the other growing children. A node with neither takes the size of its content. Content that does not fit is cut off; nothing wraps, scrolls or overflows. There is no scrolling container, so a plugin with more than fits shows a window of it, or uses a `select` or `grid-select`, which have viewports of their own.
+
+`text`, `row`, `col` and `box` also accept style: a [theme variable](#theming) in `variable`, explicit `fg` and `bg` colours written `#rrggbb`, and `bold`. Explicit members win over the variable, and a container's style is the default for its children.
+
+Text is measured in cells the way terminals measure it: whole grapheme clusters, two cells for East Asian wide characters and emoji, none for combining marks and control characters. A tab is a control character and draws nothing.
+
+### Images
+
+`svg` is markup drawn without fetching anything it references. `src` is a PNG, JPEG, WebP, GIF or SVG file named relative to the plugin's entry; it must stay inside the marketplace and needs no capability. An image occupies exactly its `width` by `height` cells, leaves them empty while it loads, and shows a placeholder, not a failure, when it cannot be read or decoded or is larger than 8 MiB.
+
+### Keys
+
+```ts
+interface Key {
+  key: string;
+  char?: string;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+}
+```
+
+`key` is the key's name: the character for a printable key, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f24`. `char` is the character the key types, when it types one. Names and modifiers are the same on every target. Keys arrive in the order pressed, each answered and drawn before the next.
+
+Three keys, pressed with no modifier, belong to `tx` and never reach a plugin: **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses.
+
+At most one interactive node in a description may carry `focus: true`. Each key is offered to it first; a key it consumes does not reach `key`.
+
+### Commands
+
+```ts
+interface Invocation {
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly terminal: Terminal;
+  read: () => Promise<string | undefined>;
+  out: (text: string) => void;
+  err: (text: string) => void;
+  open: (args?: readonly string[]) => void;
+}
+```
+
+`tx <plugin> [arguments]` runs the plugin's command with no window. `args` is everything after the plugin's name, exactly as typed, options included: `tx` parses nothing. `cwd` is the directory `tx` was run from. `terminal` says whether standard input, output and error are terminals, and gives `columns` exactly when standard output is a terminal of known width. `read` resolves with the next piece of standard input as it arrives and with `undefined` at its end; `out` and `err` write to standard output and error at once, in order.
+
+A command runs until the value it returned settles. A whole number from 0 to 255 is the exit status, and returning nothing is status 0. Any other value, an uncaught exception, or a rejection is written to standard error and exits `1`. The time bound applies to each synchronous run, not to the command's life, so a command may wait on input, a capability or another plugin for as long as it needs.
+
+A command that needs the user hands over to its screen: `invocation.open(args)` ends the command and opens the application on the plugin's screen, whose `open` receives `args`. Calling it when the plugin offers no screen is a failure. A command never draws in the terminal any other way, and the members that show something — `tx.select`, `tx.input`, `tx.grid.select`, `tx.plugins.open` — and `tx.clipboard.write` are refused in it. Commands do not exist on the web.
+
+```ts
+const words = (text: string): number => text.split(/\s+/u).filter((word) => word.length > 0).length;
+
+const count = async (invocation: Invocation): Promise<number | undefined> => {
+  const [first] = invocation.args;
+  if (first === "--help") {
+    invocation.out("usage: tx count < file\n");
+    return undefined;
+  }
+  if (first !== undefined) {
+    invocation.err(`count: unexpected argument ${first}\n`);
+    return 2;
+  }
+  if (invocation.terminal.stdin) {
+    invocation.open();
+    return undefined;
+  }
+  let text = "";
+  for (let chunk = await invocation.read(); chunk !== undefined; chunk = await invocation.read()) {
+    text += chunk;
+  }
+  invocation.out(`${words(text)}\n`);
+  return undefined;
+};
+
+tx.command(count);
+tx.mount({ view: (): Node => ({ type: "text", text: "Pipe text into tx count to count its words." }) });
+```
+
+When a plugin offers only a screen, `tx <plugin> [arguments]` opens the application on that screen and hands it the arguments. A plugin that offers neither a command nor a screen is reported as an error when you name it.
+
+### Bounds and failures
+
+These are the current limits; they may be tuned.
+
+| Limit | Value |
+|---|---|
+| One synchronous run of plugin code (evaluating modules, `view`, a key, an event, a call, a continuation) | 1 second |
+| Plugin memory | 64 MiB on the desktop; not enforced on the web |
+| One module; all modules of a plugin together | 4 MiB; 64 MiB |
+| A web worker's start-up, before plugin code runs | 30 seconds, not charged to the plugin |
+| One clipboard write | 1 MiB |
+| Values one plugin stores | 1 MiB |
+| One image file | 8 MiB |
+| One `fetch` response | 4 MiB |
+| Output collected from one program | 1 MiB each for standard output and standard error |
+| Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
+| Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
+
+A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid description — replaces that plugin's screen with a diagnostic showing the plugin's name, the message, and the file and position when known, and how to reload (F8) or go home (F9). A headless command writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Other plugins and `tx` itself are unaffected, and F8 starts the plugin afresh. A diagnostic never shows host paths outside the plugin's marketplace or environment values.
+
+### Type-check a plugin
+
+The declarations of the whole API are one file, `plugins/api/tx.d.ts` in the repository, published with every release as `tx.d.ts` at the root of the `@fx/tx` package and named as its `types` (the package root export carries a `types` condition, and the package has a top-level `types` field). The packaged copy ends with `type TxApiVersion = "<version>";`, naming the release whose API it declares. It is a global script: it declares `tx` and the types this guide names (`Node`, `Key`, `Invocation`, `SelectRequest`, `GridRow`, `Call` and the rest) without imports, so plugin source names them directly.
+
+Add the package's types to your project:
 
 ```json
 {
   "compilerOptions": {
+    "target": "ES2025",
+    "lib": ["ES2025"],
+    "types": ["@fx/tx"],
     "module": "Preserve",
-    "moduleResolution": "Bundler"
+    "moduleResolution": "Bundler",
+    "moduleDetection": "force",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["**/*.ts"]
+}
+```
+
+Leave `DOM` out of `lib`, and add no Node or Bun types: a plugin has no timers, no `console` and no browser or runtime APIs, and with those libraries in place the compiler would accept calls that fail when the plugin runs. `moduleDetection: "force"` treats each of your files as the module `tx` runs it as, and `allowImportingTsExtensions` accepts the `./file.ts` imports `tx` requires.
+
+The package is published to GitHub Packages for Linux x64 only (its `os` and `cpu` fields say so) and needs an authenticated registry, as the [installation guide](../../README.md#github-packages) describes. On any other platform, or without that setup, copy `plugins/api/tx.d.ts` from the release tag of the `tx` you target into your marketplace, and list it in `include` instead of `types`. Either way, the declarations are all you need: `tx` itself does not check types.
+
+## Capabilities and approval
+
+A plugin can compute and describe a screen with nothing approved. Everything else is a capability, declared in its manifest entry and approved by you:
+
+```json
+{
+  "name": "deploy",
+  "entry": "deploy/index.ts",
+  "capabilities": {
+    "clipboard": true,
+    "storage": true,
+    "fetch": ["https://api.example.com", "http://localhost:8080"],
+    "exec": ["git", "kubectl"],
+    "plugins": true
   }
 }
 ```
 
-`node16` and `nodenext` work as well, under two conditions TypeScript imposes on those modes rather than on this package. `module` must be set to the matching `Node16` or `NodeNext` — a mismatch is rejected before anything is type-checked — and the importing file must itself be an ES module, because a type-only import of an ES module from a CommonJS file otherwise wants a `resolution-mode` attribute; `"type": "module"` in your own `package.json`, or an `.mts` file, settles that. The legacy `node` resolution ignores `exports` entirely, so no subpath resolves under it.
+| Capability | Declared as | Gives |
+|---|---|---|
+| `clipboard` | `true` | `tx.clipboard.write(text)` |
+| `storage` | `true` | `tx.storage` |
+| `fetch` | non-empty array of `http` or `https` origins | `tx.fetch(request)` to those origins |
+| `exec` | non-empty array of program names | `tx.exec(request)` for those programs |
+| `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
 
-Nothing else is required. The contracts name one another by `.ts` path internally, and TypeScript follows those without `allowImportingTsExtensions` — you import `@fx/tx/grid`, not a path into it. Set that option only if your *own* sources import each other by `.ts` path, and know what it costs: TypeScript accepts it only alongside `noEmit` or `emitDeclarationOnly`, so a plugin emitting its own JavaScript or declarations cannot have it, and nothing about these contracts asks it to.
+`uses`, under [Provided capabilities](#provided-capabilities), is approved the same way. Nothing a plugin does at run time can widen what it may reach.
 
-The initialization API provides an immutable `identity`, read-only `env`, the generic command `context`, shared `dependencies`, `command(build)`, `plugin(childDefinition)`, `register(key, value)`, `registrations(key)`, `update(participant)`, and `updaters()`. The `context` carries process streams, environment, working directory, and the owning plugin identity, so your actions keep whatever signature you give them. Loading, initialization, and command actions may be asynchronous.
+### Approval
 
-Use the initialization API's `dependencies.react` and `dependencies.ink` instead of importing separate runtime copies; the injected values share the host's React and Ink instances and include tx and dependency version metadata.
+A plugin that declares a capability or a `uses` does not run until you approve it. Approval is always your explicit act:
 
-Because your plugin renders with the host's instances, the React and Ink APIs it can use are the ones the running tx ships, and `dependencies.versions` names them. tx treats a change to either library's public API as a breaking change and releases it as a new major version. tx 2.0 moved from Ink 7 and React 19.2 to Ink 8 and React 19.3; a plugin written against the earlier versions should check:
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability, every origin and program (with the reminder that a program runs with your permissions and environment), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
+- **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
+- **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
+- **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
 
-- Ink 8 requires React 19.3 or newer. tx injects a compatible React, so this only matters if your plugin also installs its own `react` for types or tests.
-- `<Box>` `minWidth` and `maxWidth` accept numbers only.
-- `render()` options and `useStdin`, `useStdout`, and `useStderr` type their streams as generic Node streams, so terminal-only members such as `stdout.columns` are no longer in their types. Read the terminal size with `useWindowSize`.
-- `useInput` no longer receives control sequences that map to no key — mouse reports, focus in and out, cursor-position replies, and similar terminal replies are discarded before any handler runs. A plugin that read those from `useInput` must read them some other way.
+What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin, another program, a new capability, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
 
-## Share generic capabilities
+A withheld plugin stays listed and says how to approve it wherever it is asked for: `tx <plugin>` exits `1` naming `tx marketplace approve`, and the application shows the approval request.
 
-Plugins can share plugin-owned runtime capabilities through an opaque keyed registry. The public contract is generic and types-only:
+### Refusals
+
+Calling a capability the plugin has not declared fails with an error naming it — `tx.fetch is refused: the plugin has not declared the fetch capability, or it was not approved` — and has no effect. A capability the target cannot provide is refused the same way, saying the target does not provide it: `exec` on the web, for instance. Every member of `tx` exists on every target, so a plugin never tests for one; it handles the rejection.
+
+### Clipboard
+
+`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command — is refused. Reading the clipboard is not offered. Pasting into a `select` or `input` is the host's and needs no capability.
 
 ```ts
-register<T>(key: string, value: T): void
-registrations<T>(key: string): readonly T[]
+let copied = "";
+
+tx.mount({
+  view: (): Node => ({ type: "text", text: copied === "" ? "c copies the time" : `copied ${copied}` }),
+  key: (pressed: Key): void => {
+    if (pressed.key === "c") {
+      copied = new Date().toISOString();
+      tx.clipboard.write(copied);
+    }
+  },
+});
 ```
 
-A provider declares its own structural type and registers a value during initialization. Registering a value alone claims no command namespace:
+### Storage
+
+`tx.storage` keeps values between runs:
 
 ```ts
-import type { Plugin } from "@fx/tx/plugin";
-
-interface Formatter {
-  format(value: string): string;
+interface Storage {
+  readonly read: (key: string) => Promise<unknown>;
+  readonly write: (key: string, value: unknown) => Promise<void>;
+  readonly remove: (key: string) => Promise<void>;
 }
-
-const formatter: Formatter = {
-  format: (value) => value.toUpperCase(),
-};
-
-const plugin: Plugin = ({ register }) => {
-  register<Formatter>("formatter", formatter);
-};
-
-export default plugin;
 ```
 
-A consumer declares a compatible local type. Read inside a command action when the consumer needs every provider, because initialization is still in progress while plugins are loading:
+`read` resolves with the stored value or `undefined`. `write` replaces the value under the key. `remove` deletes it and resolves whether or not it existed. A key is any string, compared exactly. A value must be plain data JSON represents exactly — `null`, booleans, finite numbers, strings, and arrays and plain objects of these — and anything else (`undefined`, a function, a class instance, `NaN`, a structure that contains itself) makes `write` reject without changing anything. One plugin may store 1 MiB in all, measured as its values written as compact JSON; a write past that rejects, and a removal always succeeds.
+
+Each plugin has its own storage, keyed by its marketplace's name and its own name. It cannot see another plugin's values, in its own marketplace or another, nor anything of `tx`'s. The values are the same for its screen and its command. On the desktop they live in `config.json` in the [data directory](#the-data-directory), under `plugins`, keyed `<marketplace>/<plugin>`, where you may read and edit them:
+
+```json
+{
+  "plugins": {
+    "tools/notes": {
+      "settings": { "pageSize": 40 },
+      "lastOpened": "inbox"
+    }
+  }
+}
+```
+
+Because the file can be edited by hand and an older version of your plugin may have written it, check what you read:
 
 ```ts
-import type { Plugin } from "@fx/tx/plugin";
-
-interface Formatter {
-  format(value: string): string;
+interface Settings {
+  readonly pageSize: number;
 }
 
-const plugin: Plugin = ({ command, context, registrations }) => {
-  command((namespace) => {
-    namespace.action(() => {
-      const formatters: readonly Formatter[] =
-        registrations<Formatter>("formatter");
-      for (const formatter of formatters) {
-        context.stdout.write(`${formatter.format("hello")}\n`);
-      }
-    });
+const fallback: Settings = { pageSize: 20 };
+
+const isSettings = (value: unknown): value is Settings =>
+  typeof value === "object" && value !== null && "pageSize" in value && typeof value.pageSize === "number";
+
+const settings = async (): Promise<Settings> => {
+  const stored = await tx.storage.read("settings");
+  return isSettings(stored) ? stored : fallback;
+};
+
+tx.command(async (invocation: Invocation): Promise<number> => {
+  const current = await settings();
+  const [option, value] = invocation.args;
+  if (option === "page-size" && value !== undefined) {
+    const pageSize = Number(value);
+    if (!Number.isInteger(pageSize) || pageSize < 1) {
+      invocation.err(`notes: ${value} is not a page size\n`);
+      return 2;
+    }
+    await tx.storage.write("settings", { ...current, pageSize });
+    return 0;
+  }
+  invocation.out(`page size ${current.pageSize}\n`);
+  return 0;
+});
+```
+
+A failure to read or write the document rejects the call with a message you can show; it is not a plugin failure. Writes within one `tx` are applied in order; two `tx` processes writing at once may race, and the last write wins. Storage is not a secret store: never keep a credential in it. On the web, values live in the browser, apart for each deployment. Removing a marketplace deletes its plugins' values; a withheld plugin keeps them.
+
+### fetch
+
+```ts
+interface FetchRequest {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+}
+```
+
+`tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over 4 MiB, rejects.
+
+### exec
+
+```ts
+interface ExecRequest {
+  program: string;
+  args?: readonly string[];
+  cwd?: string;
+  stdin?: string;
+  attach?: boolean;
+}
+```
+
+`tx.exec` runs a declared program, found by name on your `PATH`, directly and never through a shell, with the arguments exactly as given, in `cwd` or the directory `tx` was run from, with `stdin` as its standard input or an empty one. It runs with your permissions and environment, and approval says so. It resolves with `status` (`null` when a signal ended it), `stdout` and `stderr`, each collected up to 1 MiB and decoded as UTF-8, whatever the status; a program that cannot be found or started rejects. In a headless command, `attach: true` runs the program on the command's own standard streams instead, for programs that need the terminal; its `stdout` and `stderr` are then empty. `attach` outside a command, or together with `stdin`, is refused. `exec` is refused on the web.
+
+```ts
+interface Status {
+  readonly state: string;
+}
+
+const isStatus = (value: unknown): value is Status =>
+  typeof value === "object" && value !== null && "state" in value && typeof value.state === "string";
+
+tx.command(async (invocation: Invocation): Promise<number> => {
+  const response = await tx.fetch({
+    url: "https://api.example.com/status",
+    headers: { accept: "application/json" },
   });
+  const parsed: unknown = JSON.parse(response.text);
+  if (response.status !== 200 || !isStatus(parsed)) {
+    invocation.err(`deploy: the service answered ${response.status}\n`);
+    return 1;
+  }
+  const head = await tx.exec({ program: "git", args: ["rev-parse", "--short", "HEAD"], cwd: invocation.cwd });
+  if (head.status !== 0) {
+    invocation.err(head.stderr);
+    return 1;
+  }
+  invocation.out(`${head.stdout.trim()} ${parsed.state}\n`);
+  return 0;
+});
+```
+
+Approving `exec` of a general-purpose program approves whatever that program can do as you; `tx` cannot narrow it and only says so.
+
+### The plugins capability
+
+`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, and `description` when it has one — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
+
+### The home screen
+
+`tx` has no home screen of its own. A plugin claims it with `"home": true`; the first claim wins, taking marketplaces in name order and plugins in manifest order, and `tx marketplace list` says which plugin has it. The plugin with the home screen is an ordinary plugin: approved, withheld and isolated like any other, and when it is withheld or failing the home screen shows that rather than falling through to the next claim. With no claim, `tx` opens on a notice saying so and how to open a plugin by name. `tx` with no arguments opens the home screen, and F9 returns to it.
+
+### Desktop and web
+
+The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values and approvals live in the browser, apart for each deployment. Everything else, the clipboard included, behaves as on the desktop.
+
+## Theming
+
+A plugin names what a piece of text is, and the theme decides how it looks. Write one of these into a `text`, `row`, `col` or `box` node's `variable`, or a grid cell's:
+
+| Variable | Names | Default theme |
+|---|---|---|
+| `chrome` | Frames, titles, dividers, key hints, prompts | dimmed |
+| `content` | A surface's own text | foreground |
+| `cursor` | The bar marking the active row | inverted |
+| `marker` | A glyph that annotates a row | dimmed |
+| `muted` | De-emphasized content | dimmed |
+| `strong` | Emphasized content | bold |
+| `positive` | A good state | foreground |
+| `caution` | A state that needs attention | foreground |
+| `danger` | A bad state | foreground |
+
+The default theme is greyscale: a dark canvas, light text, dimmed and bold forms and their inversion, and no hue. There is one theme in `tx` 3.0.0; a plugin cannot change it, read what a variable resolves to, or restyle anything but its own nodes. A variable `tx` does not know is drawn as `content`. For colours that mean nothing as a role, such as a chart or a mark, set `fg`, `bg` and `bold` on your own nodes; those do not follow the theme.
+
+Text a command prints through [`tx.grid.print`](#grids-and-printing) carries the terminal's own attributes. Whether it carries hues is decided by `tx`, in this order: the request's `colour` member when it is exactly `true` or `false`; `NO_COLOR` set to anything; `FORCE_COLOR` (`0` or `false` off, anything else on); `TERM=dumb`; standard output not being a terminal. A plugin never learns the outcome.
+
+## Select and input
+
+`tx` draws two dialogs for plugins: a `select`, single-choice unless a column is `multiple`, and a one-field text `input`. Each comes in two forms that behave identically: a promise a screen awaits, and a node a screen places in its own description.
+
+```ts
+interface SelectRequest<T> {
+  readonly message: string;
+  readonly options: readonly SelectOption<T>[];
+  readonly headers?: readonly string[];
+  readonly filter?: "typed" | "always";
+  readonly expand?: "enter" | "tab";
+  readonly multiple?: boolean;
+}
+```
+
+An option carries a `value` of your own and exactly one of a `label` or a list of `cells`; every option of one column uses the same one. Cells align into fields shared by the column, under optional `headers` of the same number. An option with `fields` (text fields with a `name`, a `message` and an optional `initialValue`) collects those values when chosen, one at a time. An option with a `dialog` — a nested request or a single text field — opens it as a column to the right. In a column with `multiple: true`, Space ticks the active option, and `selected: true` opens one ticked.
+
+The result carries the completing option's `value`, the collected `values` keyed by field name, and `selected`: every ticked value across the columns opened, or the completing value alone when nothing is ticked. `tx.select` resolves `undefined` when cancelled; `tx.input` resolves with the text exactly as entered, the empty string included, or `undefined` when cancelled.
+
+The keys: Up, Down, Home, End, Page Up and Page Down move; Enter takes an option, or opens its sub-dialog; Right opens a sub-dialog and Left closes one (with `expand: "tab"`, Tab and Shift+Tab open and Enter always takes); typing always filters, by case-insensitive terms matched against labels or individual cells, and `filter: "always"` shows the filter before anything is typed; Backspace edits; the platform's paste shortcut pastes; Escape closes a sub-dialog or cancels, and is the only cancel key. A request with no options, an option with both or neither of `label` and `cells`, mixed shapes in a column, mismatched cell or header counts, an empty or repeating field list, `selected` outside a `multiple` column, or anything that is not plain data is rejected before anything is drawn. Option values cross as copies, so a result's values are equal to yours, not the same objects.
+
+### Asking and waiting
+
+`tx.select`, `tx.input` and `tx.grid.select` show the dialog over the plugin's screen and take its keys until it settles; the screen is described again afterwards. They are available to the screen being shown only: refused in a command, while answering another plugin's call, and while another such dialog is open.
+
+```ts
+let branch = "main";
+let message = "";
+let problem = "";
+
+const choose = async (): Promise<void> => {
+  const picked = await tx.select({
+    message: "Which branch?",
+    options: [
+      { label: "main", value: "main" },
+      { label: "release/1.4", value: "release/1.4" },
+      { label: "Other…", value: "other", fields: [{ type: "text", name: "branch", message: "Branch" }] },
+    ],
+  });
+  if (picked === undefined) {
+    return;
+  }
+  branch = picked.values["branch"] ?? picked.value;
+  const typed = await tx.input({ message: "Commit message", initialValue: message });
+  if (typed !== undefined) {
+    message = typed;
+  }
 };
 
-export default plugin;
+tx.mount({
+  view: (): Node => ({
+    type: "col",
+    children: [
+      { type: "text", text: `${branch}: ${message}` },
+      { type: "text", text: problem, variable: "danger" },
+      { type: "text", text: "b choose a branch", variable: "chrome" },
+    ],
+  }),
+  key: (pressed: Key): void => {
+    if (pressed.key === "b") {
+      choose().catch((error: unknown) => {
+        problem = String(error);
+      });
+    }
+  },
+});
 ```
 
-The registry contract is deliberately small:
+### Dialog nodes
 
-- Keys are opaque strings compared by exact equality. tx does not reserve, trim, normalize, parse, namespace, or version them.
-- Values are stored and returned unchanged. tx does not inspect, validate, invoke, clone, or freeze them; the generic type supplied to `registrations<T>` is only the caller's TypeScript assertion.
-- Every registration remains present, including repeated keys and repeated values. Reads return matching values in FIFO commit order, preserving each plugin's call order and root/child initialization order; there is no selected winner.
-- Each read returns a fresh frozen array containing entries committed at that moment. An absent key returns a fresh frozen empty array. The array is immutable, but the opaque values inside it are untouched.
-- A plugin's registrations are staged with its commands, children, and update participants. They commit only after successful initialization and namespace validation; any loading, initialization, export, namespace, or collision failure discards the complete stage.
-- A read during initialization sees earlier committed plugins only, not the reader's own stage or later plugins. A command-time read sees every provider that initialized successfully.
-- Registration closes when initialization finishes. Calling `register` later is rejected; committed entries are append-only.
-
-This is not a dependency-injection or lifecycle container. There are no schemas, runtime type checks, key factories, symbol tokens, ownership metadata, collision or duplicate policy, provider selection, priorities, versions, scopes, unregistering, replacement, subscriptions, events, factories, dependency ordering, disposal, health checks, retries, or caching. Failures while a consumer uses an opaque value belong to that consumer.
-
-## Use the bundled config capability
-
-The namespace-free bundled config provider registers one capability under the exact opaque key `@fx/tx/config`. It persists small JSON values across invocations in one per-user document. Import the contract from that same key rather than restating it — the string you read the capability from and the string you import its shape from are one string, so a contract that moves fails your build rather than your command:
+A screen that is more than one question places the dialog in its description instead, as a `select` or `input` node with an `id` and the same `request`. Mark it `focus: true` to give it the keys; an unfocused node draws the same rows and answers nothing. It reports once, through `event`, as `{ id, type: "submit", result }` with exactly what the promise would resolve with, or `{ id, type: "cancel" }`. `tx` keeps a node's state (filter, cursor, ticks, open columns, entered text) for as long as descriptions carry a node of the same type and `id` with an equal request; a new `id` or a different request starts a fresh dialog, which is how you ask again. `keyHints: false` drops the hint line, and `width` and `height` bound the node. A focused select consumes Up, Down, Home, End, Page Up, Page Down, Left, Right, Enter, Escape, Backspace, printable input and paste (and Tab and Shift+Tab under the Tab binding); a focused input consumes Enter, Escape, Backspace, printable input and paste. Everything else, function keys and Ctrl combinations included, reaches `key`.
 
 ```ts
-import type { Config, ConfigValidator } from "@fx/tx/config";
-```
-
-`Config` is what the key carries: `define(key, isValid)`, `read(key)` resolving the persisted value or `undefined`, and `write(key, value)`. A `ConfigValidator<T>` is your own `(value: unknown) => value is T`, which is the whole of what makes a read safe — the capability never infers one, because only the consumer knows what its key means. Every member is documented where it is declared, and the contract is types only: it publishes no way to obtain a store, which stays the registry's job, and nothing behind the import is a file, a path, or a document format.
-
-A consumer reads `registrations<Config>("@fx/tx/config")` inside its command action, after initialization has committed every provider. What a read answering none, or more than one, means is the consumer's own decision: the contract types the values under the key and neither supplies one, selects among them, nor rejects one. The marketplace plugin decides it strictly — `requireConfigCapability` treats both counts as errors naming the count, with no fallback — because the config plugin is composed by default, so a `tx` without it is misconfigured rather than degraded. A consumer with a reason to tolerate an absent provider is free to make the opposite choice.
-
-Call `define` once for each key before reading or writing it in the current process. Keys are opaque and compared exactly: tx does not trim, normalize, parse, namespace, or reserve them. A second definition of the same key is rejected and leaves the first guard in force. An absent property reads as `undefined`; a present value and every value being written must pass that key's guard. A rejected read affects no other key, and a rejected write changes nothing on disk. Values use JSON encoding, so a guard should accept only values that survive a JSON round trip in the form the consumer expects.
-
-The document is named `config.json` in the platform's `tx` user-data directory:
-
-- `$XDG_DATA_HOME/tx/config.json` when `XDG_DATA_HOME` is an absolute path, otherwise `~/.local/share/tx/config.json`, on Linux and other non-Windows, non-macOS platforms.
-- `~/Library/Application Support/tx/config.json` on macOS.
-- `%LOCALAPPDATA%\tx\config.json` on Windows, falling back to `%APPDATA%\tx\config.json`, then `~/AppData/Local/tx/config.json`.
-
-The file may be absent and is safe to hand-edit or pre-seed. Its top level must be a JSON object whose properties are config keys. Invalid JSON and every non-object root are reported rather than replaced. A write preserves every unrelated property, creates missing parent directories, and atomically replaces the document through a uniquely named temporary file beside it. Concurrent processes therefore leave a complete valid document, but they are not locked: both may read the same old object, and the later whole-document replacement may silently lose the earlier writer's change. Consumers needing merged concurrent writes need a different store.
-
-There is no `tx config` command, key listing or deletion API, schema language, migration mechanism, encryption, or cross-process transaction.
-
-## Use the bundled theme capability
-
-The namespace-free bundled theme provider registers one capability under the exact opaque key `@fx/tx/theme`. It is the one place `tx` decides what its terminal output looks like: a surface names what a piece of text *is* and the theme answers with an appearance. Import the contract from that same key rather than restating it — the string you read the capability from and the string you import its shape from are one string, so a contract that moves fails your build rather than your command:
-
-```ts
-import type {
-  Appearance,
-  Hue,
-  Theme,
-  ThemeVariable,
-  Theming,
-} from "@fx/tx/theme";
-// A partial override any plugin may contribute, published at the separate key
-// it is registered under.
-import type { ThemeOverride } from "@fx/tx/theme-override";
-```
-
-`Theming` is what the key carries: `theme(stream, options?)` resolving a `Theme`, which answers `appearance(variable)` with an `Appearance` of optional `dim`, `bold`, `inverse`, and `hue`. A `ThemeVariable` is one of nine semantic roles — `chrome`, `content`, `cursor`, `marker`, `muted`, `strong`, `positive`, `caution`, and `danger` — and a `Hue` is one of nine colours: the eight ANSI ones plus `gray`. Background hues, 256-colour, and truecolour are deliberately absent. Every member is documented where it is declared, and the contract is types only: it publishes no way to obtain a theme, which stays the registry's job.
-
-A consumer reads `registrations<Theming>("@fx/tx/theme")` inside its command action, after initialization has committed every provider. It must find **exactly one** — as the marketplace plugin's `requireConfigCapability` lookup already chooses to, and unlike the dialogs capability, where the consumer owns what an absent capability means: none and several are both errors naming the count, and there is deliberately no fallback, because a consumer that fell back would have to carry its own copy of the default theme. The theme plugin is composed by default, so a `tx` without it is misconfigured rather than degraded.
-
-A theme is resolved for the stream a surface draws to rather than handed out ready-made, because whether hues are emitted depends on that stream. Only the stream's TTY-ness is read; the capability never writes to it, retains it, or exposes a terminal or renderer. A resolved theme answers with an appearance alone and never says whether hues were enabled — that decision is already inside every appearance it returns.
-
-An appearance asserts only what it carries: an absent `dim`, `bold`, or `inverse` means the attribute is not applied, and an absent `hue` means no hue is emitted. The default theme is the greyscale Norton Commander look the dialogs already had — `chrome`, `muted`, and `marker` dimmed, `content`, `positive`, `caution`, and `danger` in the terminal's default foreground, `strong` bold, and `cursor` inverted — and it names no hue anywhere, so a `tx` that overrides nothing emits only the terminal's own foreground and background, their dimmed and bold forms, and their inversion.
-
-Any plugin may contribute a partial override by registering a `ThemeOverride` under the separate opaque key `@fx/tx/theme-override`. Overrides are composed over the defaults when a surface resolves a theme, which is while a command runs, so an override contributed by a plugin composed after the theme plugin still applies; a plugin that fails initialization contributes none. A variable is the unit: an unspecified one keeps its default, a contributed appearance replaces the default rather than merging into it, and a later override of the same variable wins in the registry's commit order. Overriding is supported because a surface will occasionally need it, not because varying the look is encouraged.
-
-Whether hues are emitted is decided by five inputs in one fixed order, the first that decides settling it with the rest unread:
-
-1. The `colour` option, where the invoking command supplied one. Only exactly `true` or exactly `false` counts as a request; an omitted option and an `undefined` field are passed over.
-2. `NO_COLOR` present in the environment with any value, an empty one included, disables hues.
-3. `FORCE_COLOR` decides in both directions: `0` and `false` disable hues even on a terminal, and any other value enables them even off one. Absent, empty, or only whitespace decides nothing.
-4. `TERM` being `dumb` disables hues.
-5. The stream not being a terminal disables hues. A stream counts as a terminal only where its `isTTY` is exactly `true`; an absent `isTTY` is not a terminal.
-
-Where nothing decides, hues are enabled. Two consequences follow from the order: `NO_COLOR` beats `FORCE_COLOR`, and `FORCE_COLOR=1` beats both `TERM=dumb` and a redirected stream, which is what makes it a way of forcing colour rather than a hint. With hues disabled a theme still resolves dim, bold, and inverse, so a surface keeps its structure when it loses its colour.
-
-A user-selectable theme, a theme name, a config key, persistence, background hues, 256-colour and truecolour, underline, italic, and blink are all out of scope, and glyph choice is not a theme variable.
-
-## Use the bundled dialogs capability
-
-The namespace-free bundled dialogs provider registers one capability under the exact opaque key `@fx/tx/dialogs`. It asks the person in front of the terminal a question and answers with what they chose. Import the contract from that same key rather than restating it — the string you read the capability from and the string you import its shape from are one string, so a contract that moves fails your build rather than your command:
-
-```ts
-import type {
-  Dialogs,
-  EmbeddedProps,
-  FilterMode,
-  InputProps,
-  InputRequest,
-  SelectOption,
-  SelectProps,
-  SelectRequest,
-  SelectResult,
-  TextField,
-} from "@fx/tx/dialogs";
-```
-
-`Dialogs` is what the key carries: `input(request)` collecting one line of text and `select(request)` driving a column browser, each resolving `undefined` where the reader cancelled, and `Input` and `Select`, the same two dialogs as components for a plugin that draws its own interface — see [Embed a dialog in your own interface](#embed-a-dialog-in-your-own-interface). A `SelectRequest` carries the `message`, the `options`, optional `headers` for a column of cells, an optional `filter` of `"typed"` or `"always"`, an optional `expand` of `"enter"` or `"tab"`, and an optional `multiple` that lets the column tick several options. A `SelectOption` declares exactly one of a `label` or a row of `cells`, the opaque `value` it stands for, the `TextField`s it collects, the `dialog` it opens — a nested request or a single field — and whether it opens `selected`, a pre-tick meaningful only in a column declaring `multiple`: `selected: true` on an option of a column that does not declare `multiple` is rejected before anything renders, while `selected: false` is accepted in any column and means the same as omitting it. A `SelectResult` carries the completing option's `value`, the `values` collected on the way to it, and the values `selected` — see [Tick several options](#tick-several-options). Every member is documented where it is declared, and the contract is types only: it publishes no way to draw a dialog, which stays the registry's job, and nothing behind the import is a renderer, a matcher, or React's element type. The provider's own rendering vocabulary is deliberately not published — a consumer that calls `select` never sees a rendered element, and publishing one would make an internal rendering decision a breaking change.
-
-A consumer reads `registrations<Dialogs>("@fx/tx/dialogs")` inside its command action, after initialization has committed every provider. What a read answering none, or more than one, means is the consumer's own decision: the contract types the values under the key and neither supplies one, selects among them, nor rejects one, and tx defines no winner semantics. The grid plugin decides it strictly — `requireDialogsCapability` treats both counts as errors naming the count — because a consumer that fell back would have to own movement, filtering, a viewport, and a terminal session of its own. A consumer with a reason to tolerate an absent provider is free to make the opposite choice.
-
-Every dialog requires both the provider's injected standard input and standard error to be TTYs and rejects a non-interactive stream before rendering or changing terminal state; there is no fallback. It then resolves a theme for its standard error stream through the theme capability above, so a `tx` composed without exactly one theme provider fails the dialog with an error naming the count rather than drawing an appearance of its own. Dialogs use the injected React and Ink instances, read only injected standard input, and render only on injected standard error, so standard output stays untouched for the consuming command.
-
-`select` additionally rejects an empty options list before rendering, and renders the message plus the label of every option the filter leaves visible that its viewport has room for, in supplied order. Labels are display text; values are opaque and returned by exact identity, with duplicates retained and the first option initially active.
-
-Up and Down move one position among the visible options and clamp at the first and last of them. Home and End make the first and the last visible option active, and Page Up and Page Down move by the number of option rows on screen, clamped the same way. Enter on a plain option resolves `{ value, values, selected }`, where `value` is that option's exact value, `values` is empty, and `selected` is `[value]` unless a column ticks. Escape and Ctrl-C return `undefined` at every stage; the provider does not terminate the process, assign an exit code, or print the selected value. Input the dialog has no meaning for is ignored; a printable character is never one of them, because typing always reaches the filter — apart from the Space keystroke a column declaring `multiple` takes for ticking. Keys typed faster than the terminal is read arrive in one chunk, and a carriage return inside one is the Enter it was: `gam` and Enter arriving together filter and then take, exactly as they do typed apart, and in an `input` the text before the return is appended and submitted.
-
-An option may declare a sub-dialog under `dialog`: either a nested select request (its own message, options, and optional filter) or a single text field. An option that declares one is marked with `▸` on the right edge of its column, and opening it adds a column to the right of the one it was opened from rather than a panel over it. Enter opens the marked option by default — the key that takes a plain option opens one that leads somewhere, which is what the marker promises — and the right arrow opens under any binding. The root request's `expand` field rebinds opening to `"tab"`, which keeps Enter meaning "take this" at every level; it is read from the root request only, so one dialog answers one set of keys however deep the reader goes. Without a declaration every one of those keys is a no-op on that row and the filter text is left untouched, and typed or pasted text never opens anything. The left arrow backs out into the column that opened this one and does nothing at the leftmost column, where Escape rather than an arrow is what closes the dialog. Escape pops one column while anything is open and cancels only at the root; Ctrl-C does the same. Every column keeps its own filter text and active position, so opening one starts it blank on its first option while the ones behind it keep what they were showing, and backing out restores exactly what they showed. Completing any column resolves the whole path: the finally-Entered option's value plus every input value collected along the way, merged by field name with deeper submissions winning collisions. A text leaf resolves with its opening option's value and its submitted text under its field's name. Every reachable sub-request is validated before rendering alongside the existing rejections — an empty nested list, an empty field list, or a repeated field name within one nested option renders nothing. The hint line names exactly the keys the dialog answers where the reader is: at the leftmost column, `↑↓ move · →/Enter open · type to filter · Esc cancel` on a row that leads somewhere and `↑↓ move · Enter select · type to filter · Esc cancel` on one that does not; once a column has been opened, `←/Esc back` joins the line and `Esc cancel` leaves it, because Escape backs out of a column rather than cancelling the dialog; and while the column taking keys ticks, `Space tick` follows `↑↓ move`. Every column is still one render session with the same cleanup contract.
-
-The columns render inside one frame — the first level's — in greyscale only. A sub-dialog has no border, offset, or shadow of its own, so a path three levels deep is still one bordered panel with three lists side by side, separated by a dimmed `│`. The columns share one band of rows — nothing but option rows is in it, since the filter and the counts live in the frame's edges — so a list of three and a list of thirty start on the same row, and a column whose filter matched nothing spends its one row saying `no match`. Every column draws the list it was showing with its cursor bar still on the choice it was left on, and every bar is drawn the same way — the inversion alone, with no shading to set the driven column's apart. Which column is being driven is said by where it sits: it is the rightmost. A column behind the driven one is dressed at rest: nothing on it animates, and its own filter text and hidden counts are not drawn, because the edges that carry those belong to the column taking keys. The panel's title is the trail of the columns on screen, joined with `›`. When the columns run out of room the leftmost is dropped first, and the title says so with a leading `…`; collapsing stops at one column, which is truncated to what is left rather than dropped. A text leaf's entry renders as its own panel beneath the frame, exactly as a collected field does.
-
-Typing always filters. A printable character narrows the column the reader is in, at every level and whatever the list's length; there is no setting that makes typing do nothing. `filter` decides only whether the filter is on screen before anything has been typed into it: `"typed"`, the default, keeps it off screen until it is used, and `"always"` shows it from the moment the dialog opens. Because it is set into the frame's bottom edge rather than drawn as a row, it appearing costs the panel no row and moves nothing in the list.
-
-The filter is the element typed text reaches from the moment the dialog opens; no key moves focus to or from it, and the arrows, Enter, Escape, and Ctrl-C keep the meanings they have without it. Printable characters and Backspace edit the filter text exactly as they edit an `input` value, and the current text is rendered after a `›` prompt. The text's whitespace-separated pieces are its terms: an option is visible when every term occurs in its label under a case-insensitive comparison, so `rel 1.4` finds `release/1.4` in any term order. Matching is substring only — there is no fuzzy matching, ranking, match highlighting, matching against values, caller-supplied matcher, or initial filter text — so visible options keep the order and the duplicates the caller supplied. An option that declares `fields` is the caller's "let me type it" answer and stays visible whatever the text, since typing something nothing matches is exactly when it is needed. Changing the text makes the first visible option active. When nothing is visible the dialog renders `no match`, Enter and navigation do nothing, and Escape still cancels — Escape never clears the filter instead. Field collection stops filter edits along with navigation, and the filter text never appears in the result.
-
-Every `select` renders its options through a viewport, filtered or not, so a long list neither overflows the terminal nor makes rendering cost grow with the option count. At most ten option rows appear at once, and fewer when the terminal is short: the window shrinks so that the whole dialog — its two frame edges and its key hints — stays shorter than the terminal, which is what keeps it from clearing or scrolling away what was on screen before it opened. Choosing a user-provided option puts that field's own frame on screen underneath, so the window gives rows back on the frame that first draws it rather than reserving them the whole time; a terminal too short for one option row once the field arrives simply shows none while the field is collected. In a terminal too short for even one option row plus those other rows, the window gives up its last row rather than fill the screen: the dialog keeps its edges and the counts set into them, still navigates, and still settles on a choice it can no longer draw, because a window the reader cannot see beats a terminal wiped out from under them. The window moves only as far as keeping the active option on screen needs, so the list stays still under the cursor bar rather than recentering on every keystroke, and it follows the terminal: a resize re-derives it. When visible options sit outside the window the dialog says so on that side and counts them, as `▲ N` set into the frame's top edge and `▼ N` into its bottom. They live on the edges rather than in rows of their own, so one appearing as the reader scrolls past the first hidden row moves nothing; the room for them is held from the first frame, so the title does not resize either. The window is over the visible options, so it composes with the filter: its rows and its hidden counts describe what the filter left, not the list the caller supplied.
-
-An option that declares `fields` is user-provided: choosing it collects those values instead of resolving immediately, so one dialog can offer known choices alongside "let me type it". An option declaring no fields is plain and resolves with an empty `values` record, which is how a caller tells the two apart. `select` rejects an option whose field list is empty, or that repeats a field name within itself, before rendering — alongside the empty-options and non-interactive rejections. Field names need only be unique within their own option, and only the chosen option is ever collected.
-
-Fields are collected one at a time in declared order, each using the `input` behavior below, including its own `initialValue`. The next field appears only after the previous one is submitted, and the option list stops accepting navigation and selection the moment collection begins. After the last field, `select` resolves with the chosen option's exact value and one collected value per declared field, keyed by the field's name rather than by its displayed message. A name is an opaque key and may be any string, including one that shadows an inherited object property such as `__proto__`; the collected record carries it as an own property either way. Escape or Ctrl-C at any stage cancels the whole dialog, resolves `undefined`, and discards everything already collected: there is no return to the option list, no back-navigation key, and no partial result. A field's `type` is the extension point for a later field kind; `text` is the only one that exists, and there is no form presenting several fields at once, no focus movement, and no validation — a caller validates what it receives.
-
-`input` collects a single line of text. It renders the message and the current value, starting from `initialValue` when one is supplied and from an empty value otherwise. Printable characters append in typed order; input arriving as one multi-character chunk, as a paste does, appends whole, minus any control characters it carries. Backspace drops the last character, counted by code point so a non-BMP character leaves whole, and does nothing when the value is empty. Any other input leaves the value unchanged: arrow keys, Tab, and Ctrl and Alt combinations append nothing. A complete control sequence appends nothing whether or not it names a key, because Ink discards the ones no key represents — focus reports, cursor-position replies, unmapped function keys — before a handler runs. Text that only looks like one, `[25~` typed or pasted on its own say, appends like any other text. A modifier does not change what Enter, Escape, and Backspace themselves do, matching `select` — Alt-Enter still submits, and a double Escape still cancels. Enter returns the value exactly as entered, including the empty string, so an intentionally empty value stays distinguishable from the `undefined` that Escape and Ctrl-C return. The provider never trims, validates, or transforms the value and never writes it to standard output; whether an empty value is acceptable is the consuming command's decision. There is no caret movement, entry history, completion, or masking.
-
-Both dialogs are drawn the way Norton Commander drew its panels, in greyscale. Each is a framed panel carrying its message as a title set into the top edge — the request message for a `select` or a standalone `input`, the field's own message for a field under collection — with a `select` in a double-line frame and an `input` or a field in a single-line frame. The active option is an inverted bar spanning its column's width rather than a marker character — and the rightmost column takes whatever the title and the edges left the panel spare, so a select showing one column has its bar spanning the whole frame — and the frame edges, the title, the `›` filter prompt, the `▲ N` and `▼ N` overflow counts, and the key hint line are dimmed relative to option labels and entered text. That is the whole palette: the terminal's default foreground and background, their dimmed form, and their inversion. No hue is ever emitted, so a dialog looks the same on a light theme, a dark one, a sixteen-color terminal, and a true-color one, and there is nothing to configure.
-
-A dimmed key hint line follows the lowest frame on screen — exactly one of them, however many columns are on screen: `↑↓ move · Enter select · type to filter · Esc cancel` under a `select`, with the phrases the current column and the row under the bar answer as described above, and `Enter submit · Esc cancel` under a standalone `input` or a field collected at the leftmost column, which is the line shown while such a field is collected because navigation and filtering have stopped by then. An entry opened over a column — a text-field sub-dialog, or a field of an option chosen in a column that was opened — reads `Enter submit · Esc back` instead, because its Escape closes that entry and returns to the column that opened it rather than cancelling the dialog. It is the same rule the select's own line follows, minus the left arrow an entry does not answer. A frame is as wide as the wider of its title and its widest row, and never wider than the terminal; twenty columns is the narrowest terminal it lays out for, and how a narrower one wraps the result is unspecified. Nothing wraps: a title or a label too wide for the frame is truncated at its end with an ellipsis, while filter text and a value under entry are truncated at their start so their tail and the `█` caret drawn after them stay in view. Wrapping is what the truncation avoids — a label spilling onto a second row would change the number of rows the viewport counted on.
-
-Three things move, and nothing else does. The `█` caret after entered text and after the filter alternates between visible and hidden about twice a second while the dialog waits for input, keeping its cell either way so the panel never resizes on its own timer; typing puts it straight back on its visible phase, so a keystroke is never answered by a row that looks like it lost its caret. Only a line that still answers keystrokes carries one: the filter keeps its text and its `›` prompt once a field is being collected, but gives up its caret, because it has stopped accepting edits by then and the field below it is the row being typed into. An overflow indicator pulses between its dimmed and normal rendering on the same phase, and only while it is on screen at all — that is, only while the window is hiding rows. Confirming a plain option flashes the cursor bar before the dialog settles: the choice is recorded the moment Enter is pressed, every key from then on is ignored — Escape and Ctrl-C included, because the choice is already made — and the dialog settles well inside the 250 milliseconds the spec allows, on elapsed time rather than on any particular frame. Field collection is not confirmation and does not flash; it moves straight to the field. Neither does a confirmation in a terminal too short to draw an option row, since there is no cursor bar on screen to flash — it settles at once rather than spending the flash ignoring input over a frame that would not change.
-
-A dialog animates on one subscription for all three, which is active exactly while a caret, an indicator, or a flash is on screen. So a select with no filter on screen, nothing hidden, and nothing confirmed runs no timer and writes nothing at all while it waits: it is on screen and quiet, not idling in a redraw loop. Animation never delays input either — a keystroke is reflected in the very next render whatever phase the caret is in — and the subscription belongs to the render session, so the unmount in the cleanup contract below is what stops it and no timer outlives a settled dialog.
-
-Both dialogs are built on the same render session and obey the same cleanup contract, and a `select` that collects fields is one such session for the whole interaction: it does not unmount, restore terminal state, or settle between its selection and field stages. Completion, cancellation, rendering failure, and interaction failure all finish renderer unmounting, restoration of the prior terminal/input state, listener teardown, and pending output before the promise fulfills or rejects. If an injected raw-mode disable, unref, or renderer unmount method persistently throws, the provider retries finitely and rejects with the first applicable cleanup failure; restoration or renderer teardown is necessarily best-effort only on that exceptional path. There is no non-interactive fallback, concurrency policy, nested-dialog support, or multi-provider selection policy.
-
-### Tick several options
-
-A column ticks when its request declares `multiple: true`. The setting belongs to that column, as `headers` and `filter` do: a nested request decides its own, and an omitted one leaves the column single-choice, so a column browser can take several things at one level and one thing at another. Every row of a ticking column starts with a tick cell — `□` unticked, `■` ticked, followed by a space — drawn as the theme's `marker` variable and as part of the cursor bar on the active row. A header row is offset by the same two columns so each name stays over its field, and a column too narrow for its rows gives up the end of its labels or fields before its tick cell.
-
-Space — exactly one space character with no modifier — toggles the tick on the option under the bar and never reaches the filter in such a column. A chunk carrying a space among other characters, as a paste does, still filters whole, while a space followed by a carriage return in one chunk — Space and Enter typed faster than the terminal was read, as happens over a slow link — ticks and then takes; and in a column that does not tick Space is an ordinary filter character. With nothing visible Space does nothing. Ticking moves nothing, opens nothing, and collects nothing, so an option that leads somewhere or declares fields can be ticked and still opened or chosen with its usual keys. A tick belongs to the column it was made in: it survives the filter hiding its option, and a column closed and re-opened from the same option shows the ticks it was left with. Cancelling discards every tick.
-
-An option opens ticked by declaring `selected: true`, which is accepted only in a column declaring `multiple`: `select` and the embedded `Select` reject one anywhere else, at any depth, before drawing anything. `selected: false` means exactly what leaving it out means and is accepted everywhere.
-
-Ticking adds no way to finish. Enter on a plain option, a finished field collection, and a submitted text leaf complete the dialog exactly as before, and Enter still flashes the bar. Every `SelectResult` then carries `selected`: the values of every ticked option in every column opened during the dialog, backed out of or not — by column in the order the columns stand in the request, a column before the columns under its options, and in supplied order within each, ticked options the filter hides included — or, only where no opened column holds a tick, the completing option's value alone. A column the reader never opened contributes nothing, its pre-ticks included. So one dialog can list kinds of thing at its root and the things of each kind beneath them, and take every kind's ticks on one Enter; your values are opaque, so tell which column a value came from by the value itself. `value` stays the completing option's value whether or not it is ticked, and `values` holds only the fields collected on the path to it, so a ticked option's own fields are never collected; ask for input per ticked option after the dialog if you need it. A dialog with no ticking column always resolves `selected` as `[value]`, so a caller that ignores it reads the result it always read.
-
-```ts
-const hosts = await dialogs.select({
+const request: SelectRequest<string> = {
   message: "Which hosts?",
   multiple: true,
   options: [
@@ -561,350 +763,410 @@ const hosts = await dialogs.select({
     { label: "beta", value: "beta", selected: true },
     { label: "gamma", value: "gamma" },
   ],
+};
+
+let round = 0;
+let chosen: readonly string[] = [];
+
+tx.mount({
+  view: (): Node => ({
+    type: "row",
+    gap: 2,
+    children: [
+      { type: "select", id: `hosts-${round}`, request, focus: true, width: 30 },
+      { type: "text", text: chosen.length === 0 ? "nothing chosen" : chosen.join(", "), grow: true },
+    ],
+  }),
+  event: (happened: NodeEvent): void => {
+    if (happened.type === "submit") {
+      chosen = (happened.result as SelectResult<string>).selected;
+    }
+    round += 1;
+  },
 });
-// Enter at once: { value: "alpha", values: {}, selected: ["beta"] }
 ```
 
-`selected` is a required member of `SelectResult`, so a test double of your own that constructs one has to fill it; `[value]` is what the provider resolves for a dialog in which nothing is ticked.
+`plugins/demo/dialogs.ts` exercises every form, including nested columns, cells with headers, collected fields and ticks.
 
-### Embed a dialog in your own interface
+## Grids and printing
 
-A plugin that draws a full-screen interface of its own — a chat client, a dashboard — already holds the terminal in a render session it started with the injected Ink, and cannot hand it to `select` or `input`: each starts a second session on the same terminal, and the two fight over raw mode, the input stream, and the screen. Render the components instead. `dialogs.Select` and `dialogs.Input` are the dialogs `select` and `input` mount — the same filter, viewport, columns, presentation, and keys — rendered inside your session, placed by your layout, and focused by you.
-
-Every embeddable component that takes keys takes the same props, `EmbeddedProps<R>` plus its `request`, so you learn them once:
-
-- `request`: exactly what the function form takes. A component presents the request it was mounted with; to ask a different question, mount a new component (give it a new `key`).
-- `width`: the terminal columns it may draw in. It never reads the terminal's width, and below twenty it lays itself out as if given twenty.
-- `height` (`Select` only): the terminal rows it may draw in, its edges, hint line where one is drawn, and any field panel beneath it included. The window gives up option rows to fit, and none at all where `height` cannot afford one. `select` passes the terminal's rows less one, the row that keeps a dialog strictly shorter than the terminal, so a `height` one short of your terminal reproduces it exactly. `Input` takes no height: it is always three rows of frame and, unless `keyHints` is false, its hint line.
-- `isActive`: whether it answers keys. An inactive component draws exactly what it would draw active — same rows, same hint line, so moving focus moves nothing — but no caret, and runs no animation, so it never redraws on a timer. A confirmation flash already under way still runs out and calls `onSubmit`.
-- `keyHints` (optional, default `true`): whether it draws its key hint line. Turn it off when your interface shows its own key help: the line under the frame goes, and so does the one under any field or text leaf a `Select` collects; a `Select` gives that row to its option rows; and the component is laid out in its frame's width alone, so whatever you place beside it starts right after the closing border. You then own telling the reader the keys. `select` and `input` always draw theirs.
-- `onSubmit(result)`: called with exactly what the function form resolves with — a `SelectResult<T>` or the entered string.
-- `onCancel()`: called where the function form resolves `undefined`.
-
-A component calls one of the two at most once. After that it ignores every key and keeps drawing its last frame until you unmount it, so unmount it, or mount another, when you have your answer. Callbacks are read on every call rather than captured at mount, so passing fresh closures on each render is fine and costs the component nothing. Every read of the capability yields the same two functions, so rendering one again with new props keeps its state — its filter text, open columns, and active option.
-
-A component paints only the cells it draws: each frame row up to its closing border, the hint line from its first column to its last character, and an entry panel under a select to its own frame and hint line rather than to the select's. Draw it over content of your own and that content is hidden exactly there, so there is nothing to clear behind the component, and shows through everywhere else — beside a frame narrower than its hint line, after the hint line's last character, and beside the narrower of a select's frame and the entry under it.
-
-A component reads and writes no stream and changes no terminal state: every key arrives through your session and everything is drawn by it, and restoring the terminal is yours. It does not require interactive streams either, since it never touches them, but it does reject on its first render every request `select` rejects, by throwing before it draws anything — which your session's error handling sees like any other render failure. It resolves its theme through the theme capability once per mount, so a `tx` without exactly one theme provider fails that render with the same error. Ctrl-C reaching it cancels it exactly as it cancels `select`, but whether Ctrl-C reaches it is your session's choice: Ink's default `exitOnCtrlC` ends the session before any input handler runs, so render with `exitOnCtrlC: false` if you want the dialog to see it. Only an active component answers keys, so you may mount several and move focus between them; make two active at once and both answer the same keystroke.
-
-The contract types the components as functions of their props returning `unknown`, because it is types only and names no React type. Your plugin holds the injected React that renders them and has React's types — `@types/react` is a dependency of `@fx/tx` — so cast once where you call `createElement`, as you would `Grid`:
+A grid lays text out in aligned cells, as a static `grid` node, a driven `grid-select` node or `tx.grid.select`, or lines a command prints with `tx.grid.print`. All three measure the same cells the same way and need no capability.
 
 ```ts
-import type { Dialogs, SelectProps, SelectResult } from "@fx/tx/dialogs";
-import type { Plugin } from "@fx/tx/plugin";
-import type { ReactNode } from "react";
-
-const plugin: Plugin = ({ command, dependencies, registrations, context }) => {
-  const { react, ink } = dependencies;
-  command((namespace) =>
-    namespace.action(async () => {
-      const [dialogs] = registrations<Dialogs>("@fx/tx/dialogs");
-      if (!dialogs) throw new Error("dialogs capability missing");
-      // The one cast: the contract says `unknown`, the injected React says
-      // what a component returns.
-      const Select = dialogs.Select as (
-        props: SelectProps<string>,
-      ) => ReactNode;
-
-      const App = () => {
-        const { exit } = ink.useApp();
-        const { columns, rows } = ink.useWindowSize();
-        const [picking, setPicking] = react.useState(true);
-        const [picked, setPicked] = react.useState<string>();
-        // The host's own keys: Tab moves focus between its panel and the
-        // dialog, and q quits once the dialog does not have it.
-        ink.useInput((input, key) => {
-          if (key.tab) setPicking((current) => !current);
-          else if (!picking && input === "q") exit();
-        });
-        return react.createElement(
-          ink.Box,
-          { flexDirection: "column" },
-          react.createElement(ink.Text, null, `Picked: ${picked ?? "nothing"}`),
-          // Unmounted once answered: a component is one-shot, and a host
-          // wanting another answer mounts another.
-          picked === undefined &&
-            react.createElement(Select, {
-              request: {
-                message: "Which branch?",
-                options: [
-                  { label: "main", value: "main" },
-                  { label: "release/2.0", value: "release/2.0" },
-                ],
-              },
-              width: columns,
-              // One row for the line above, one to stay under the terminal.
-              height: rows - 2,
-              isActive: picking,
-              onSubmit: ({ value }: SelectResult<string>) => {
-                setPicked(value);
-                setPicking(false);
-              },
-              onCancel: () => setPicking(false),
-            }),
-        );
-      };
-
-      const session = ink.render(react.createElement(App), {
-        stdin: context.stdin,
-        stdout: context.stderr,
-        exitOnCtrlC: false,
-      });
-      await session.waitUntilExit();
-    }),
-  );
-};
-
-export default plugin;
-```
-
-`Input` is rendered the same way with `InputProps` — `request`, `width`, `isActive`, the optional `keyHints`, `onSubmit(value)`, and `onCancel()` — and cast to `(props: InputProps) => ReactNode`. Render both with the React and Ink `tx` injected into your plugin; rendering one with any other copy of either is unsupported.
-
-## Use the bundled grid capability
-
-The namespace-free bundled grid provider registers one capability under the exact opaque key `@fx/tx/grid`. It exists so that a plugin with rows to show does not have to own column measurement, display-width arithmetic, colour resolution, canvas sizing, or a renderer lifecycle. Its contract is published at that same key, so you import it rather than restating it:
-
-```ts
-import type {
-  Cell,
-  Grid,
-  GridAction,
-  GridProps,
-  GridRequest,
-  GridSelection,
-  GridSelectRequest,
-  GridSelectRow,
-  OutputStream,
-  Row,
-  SelectGridProps,
-} from "@fx/tx/grid";
-```
-
-`Grid` is what the key carries: `print(request)` writing a `GridRequest` — a `stream`, an optional `layout` of `"table"` or `"flow"`, optional `headers`, the `rows`, an optional `empty` message, and an optional `summary` — and `select(request)` driving a `GridSelectRequest` of a `message`, optional `headers`, and `GridSelectRow`s, each carrying its `cells`, the `value` identifying it, and the `GridAction`s it offers, resolving to a `GridSelection` of the chosen `value` and `action` or to `undefined`. It also carries `Grid`, the printed grid as a component taking `GridProps`, and `SelectGrid`, the driven grid as a component taking `SelectGridProps`, both described below. A `Row` is a list of `Cell`s or bare strings, and an `OutputStream` is anything that can be written to and may report its `columns` and `isTTY`.
-
-A consumer reads `registrations<Grid>("@fx/tx/grid")` inside its command action, after initialization has committed every provider. The contract is types only, and it declares a cell's `variable` as [Theming](#use-the-bundled-theme-capability)'s own `ThemeVariable` by importing `@fx/tx/theme` rather than restating that vocabulary, so a variable renamed there is renamed in every cell that can name one. The grid resolves a theme for the stream it is printing to through the theme capability above, so a `tx` composed without exactly one theme provider fails the call with an error naming the count rather than choosing an appearance of its own. It uses the injected React and Ink instances and never reaches for the process's own streams.
-
-A cell supplied as a bare string is exactly the cell that string would make with no variable and no alignment, so a row may mix the two notations freely. An absent `variable` names `content`; an absent `align` names `start`. Every string the grid renders — a cell's text, a header, the empty message, the summary, a selecting request's message, and an action's label — has its control characters removed before it is measured or drawn, and that removal is applied to every string it hands the dialogs capability too, so text carrying a newline or an escape sequence can neither break the layout apart nor reach the terminal as a command, and nothing else about the string is changed. Text is measured in terminal display columns rather than code units. A cell left empty after that removal renders as `—`; a header, an empty message, and a summary are the consumer's to leave blank and never get the placeholder. A grid's column count is the most cells any one row supplies, or the number of headers where there are more of those, and a short row's missing trailing cells render as the placeholder rather than shortening the row.
-
-A table aligns every cell of a column to the widest cell in it, the header included, separates columns by two spaces, and pads the final column not at all, so the grid adds no trailing whitespace to a line. That is what not padding achieves rather than a licence to trim: a cell whose own text ends in spaces still prints with them, exactly as every other character it was handed does. A cell declaring `end` is padded at its start instead, which is what lines a column of counts up on its digits. A supplied header row is drawn once above the rows and emphasized; a supplied summary is drawn once beneath them, de-emphasized and separated by one blank line. A grid with no rows prints its empty message where the rows would have been and no header row over nothing, and a summary is separated from that message by the same blank line; a grid with no rows and no empty message prints a supplied summary alone. A grid with nothing to say writes nothing at all.
-
-A flow is the same cells with no column meaning: the cells of every row flattened in row then cell order, placed into as many equal columns as the width affords and read down each column before across, one column when it affords no more. A flow ignores a supplied header row and a cell's declared alignment — neither has anything to mean without columns of fixed meaning — while a cell's declared variable is still honoured. The empty message and the summary behave exactly as they do in a table, so the two layouts differ only in how the cells are placed. A request declaring no layout is a table, which is the only layout that needs no width at all.
-
-Printing writes to the stream on the request and never to the process's own standard output or error, and it does not require that stream to be interactive. It renders once and returns: no input handler, no alternate screen, no patched console, and no cursor-positioning, screen-clearing, or repaint sequence in what it wrote. The width a width-dependent layout decides against is the one the stream reports, and a stream whose `columns` is absent is read as eighty, so a flow through a pipe still produces one determinate answer. The canvas is sized from the measured grid rather than from the terminal, so the bytes printed are the same on a terminal and through a pipe apart from the hues the colour decision above drops.
-
-`select` is the same cells driven rather than printed. It presents the rows as the options of a select supplied by the dialogs capability above, so movement, filtering, the viewport, the cursor bar, and cancellation are exactly that capability's and nothing about them is re-implemented or re-specified here — including its rejections, which it raises before any terminal state changes: a grid with no rows, rows carrying no cells at all, and the non-interactive standard input or standard error a dialog cannot run on. It reads the dialogs capability while your command runs, exactly as it reads the theme, and fails with an error naming the count where a `tx` is composed without exactly one dialogs provider. A selecting request carries no stream: the dialog draws through the streams it was injected with, which is what the handover guarantee below depends on.
-
-Every row carries the value that identifies it, so a row you cannot identify is unrepresentable rather than rejected, and there is no list running parallel to the rows to fall out of step with them. Rows are padded to the grid's column count with the same `—` a printed one uses, so a set of rows differing in cell count is laid out rather than rejected. A cell's declared `variable` and `align` do not survive: a select takes an option's cells as display text and draws its cursor bar as the inversion alone, so every cell of a selectable row is drawn as `content` whatever role it declared. Put a row's state in a cell's text where it has to be visible while selecting.
-
-A row's `actions` are the sub-dialog that row opens, so acting on a row is the drilling sub-dialog columns already own rather than a second mechanism beside it — Enter or → opens the actions of the row under the bar, ← or Esc backs out to the rows, and no key is introduced. Actions are declared per row, so two rows may offer different ones; an empty list means the row declares none, exactly as omitting it does, and such a row is taken by Enter and resolves on the row alone. A selection reports both halves — the chosen row's `value` and the chosen `action` — so you never reconstruct one from the other. An absent `action` means the chosen row offered none: backing out of an actions column returns to the rows rather than selecting the row without one. **Absent means the key is not there, so test it with `"action" in chosen` rather than `chosen.action === undefined`.** An action's value is yours and is never inspected, so `undefined` is a value you may legitimately give one; a selection carrying it is a row that offered actions and had one taken, which the equality test would misread as a row that offered none. The grid never writes the key it does not mean.
-
-Once the promise settles, the terminal is yours. `select` does not settle until the dialog has restored the terminal and unmounted its renderer, on completion, cancellation, and failure alike, so the process you start next finds no raw mode, no input handler the grid installed, and nothing further written by it. Standard output is untouched throughout, so your own output and a launched process's are the only things on it. That is the one thing about the capability you cannot read off a type signature, and it is why the whole shape is worth writing out:
-
-```ts
-const plugin: Plugin = ({ command, context, registrations }) => {
-  command((namespace) => {
-    namespace.action(async () => {
-      const [grid] = registrations<Grid>("@fx/tx/grid");
-      if (!grid) throw new Error("grid capability missing");
-
-      const chosen = await grid.select({
-        message: "Pick a service",
-        headers: ["SERVICE", "STATE"],
-        rows: services.map((service) => ({
-          cells: [service.name, service.state],
-          value: service,
-          // Computed per row, so a retired service offers none while its
-          // neighbours offer two. An empty list is not a rejected request.
-          actions:
-            service.state === "retired"
-              ? []
-              : [
-                  { label: "connect", value: "connect" as const },
-                  { label: "open logs", value: "logs" as const },
-                ],
-        })),
-      });
-      // Nothing chosen at all: the reader cancelled.
-      if (chosen === undefined) return;
-      // Which of the two answers this is, is said by whether the key is
-      // there — not by what it holds. An action's value is your own, so
-      // `undefined` is a value you may legitimately give an action, and
-      // `chosen.action === undefined` would then read a row that offered
-      // actions and had one taken as a row that offered none.
-      if (!("action" in chosen)) {
-        context.stdout.write(`${chosen.value.name}\n`);
-        return;
-      }
-
-      // The dialog is gone and the terminal is back to what it was, so this
-      // process gets the user's keystrokes and leaves the terminal unbroken.
-      const executable = chosen.action === "logs" ? "journalctl" : "ssh";
-      Bun.spawnSync([executable, chosen.value.host], {
-        stdio: ["inherit", "inherit", "inherit"],
-      });
-    });
-  });
-};
-```
-
-Running, spawning, and supervising a process are the consumer's, not the grid's: it reports a chosen row and a chosen action and never runs, spawns, names, or interprets one. Returning to the rows after you have acted — the file-manager loop — is not offered; call `select` again if you want it.
-
-`Grid` is the printed grid as a component, for a plugin that draws its own interface. A plugin running a render session of its own cannot `print` — the write lands beneath its session and the next frame overwrites it — so it renders `Grid` inside that session instead, with the React and Ink `tx` injected into it as `dependencies.react` and `dependencies.ink` and no other copy of either. It takes `GridProps`: a `request`, which is the printing request without its `stream`, and a `width`, the terminal columns it may lay out in. Those are the `request` and `width` every embeddable `tx` component takes, with the meanings [Dialogs: Embeddable Components](https://github.com/fx/tx/blob/v2.2.1/docs/specs/dialogs/index.md#embeddable-components) gives them; `Grid` answers no key, so it takes no `height`, `isActive`, `onSubmit`, or `onCancel`. A `GridRequest` you would otherwise print can be passed unchanged, stream and all, because the component neither reads nor writes that stream.
-
-It hands your session exactly the lines `print` would write for the same request to a stream reporting `width` columns, every character of them included — a cell's own trailing spaces too — and every rule above about cells, tables, and flows holds for it. `width` is the only width a flow lays out against, and the terminal's is never read; a table keeps its natural width whatever `width` is, and how your layout treats one wider than that is yours. Whether your session then writes the trailing spaces of a line to the terminal is its renderer's business, not the grid's. Appearance is resolved through the theme capability for the standard error `tx` injected — the stream a dialog draws on — so colour is on for an embedded grid exactly when it is on for a dialog beside it. `Grid` writes to no stream, keeps no state between renders, and animates nothing: render it again with a different `request` or `width` and the next frame shows the change. A grid with nothing to draw — no rows, no empty message, and no summary — draws nothing and takes no rows. Every read of the capability yields the same `Grid`, so rendering it again with fresh props re-renders it rather than remounting it.
-
-The contract types `Grid` as a function of its props returning `unknown`, so the published contract names no React type. Your plugin has React's types — `@types/react` is a dependency of `@fx/tx` — so cast the component where you hand it to `createElement`:
-
-```ts
-import type { Grid, GridProps } from "@fx/tx/grid";
-import type { Plugin } from "@fx/tx/plugin";
-import type { ReactNode } from "react";
-
-const plugin: Plugin = ({ command, context, dependencies, registrations }) => {
-  const { react, ink } = dependencies;
-  command((namespace) => {
-    namespace.action(async () => {
-      const [grid] = registrations<Grid>("@fx/tx/grid");
-      if (!grid) throw new Error("grid capability missing");
-      // The contract's `unknown` narrowed where React's types are in scope.
-      const ServiceGrid = grid.Grid as (props: GridProps) => ReactNode;
-
-      function Dashboard({ width }: { readonly width: number }) {
-        return react.createElement(
-          ink.Box,
-          { flexDirection: "column", width },
-          react.createElement(ink.Text, { bold: true }, "Services"),
-          react.createElement(ServiceGrid, {
-            request: {
-              layout: "flow",
-              rows: services.map((service) => [service.name]),
-              empty: "no services",
-            },
-            width,
-          }),
-        );
-      }
-
-      // Your session, on your streams: the grid draws inside it and owns
-      // none of them.
-      const session = ink.render(
-        react.createElement(Dashboard, { width: context.stdout.columns }),
-        { stdout: context.stdout, stdin: context.stdin },
-      );
-      await session.waitUntilExit();
-    });
-  });
-};
-```
-
-`SelectGrid` is `select` as a component, for the same plugin. It takes `SelectGridProps<T, A>`: the `GridSelectRequest` you would pass to `select` as its `request`, and the `width`, `height`, `isActive`, optional `keyHints`, `onSubmit`, and `onCancel` every embeddable component that takes keys shares — the `EmbeddedProps` of [Embed a dialog in your own interface](#embed-a-dialog-in-your-own-interface), which the grid contract imports from `@fx/tx/dialogs` rather than restating, so they mean exactly what they mean for `dialogs.Select`. It draws its request as that embedded `Select`, given your `width`, `height`, `isActive`, and `keyHints`, so every rule above about selecting — the padded rows, the dropped `variable` and `align`, a row's actions as the column it opens, a row with no actions taken on its own — holds for it, and so does every rule that section states for an embedded `Select`: it is one-shot, it reads your callbacks on every call, it presents the request it was mounted with, and it answers keys only while it is active. `onSubmit` receives exactly the `GridSelection` `select` would resolve with, its `action` key absent where the row offered none, and `onCancel` is called where `select` would resolve `undefined`.
-
-It reads the dialogs capability when it mounts, while your command runs, and fails that render — which your session's error handling sees like any other render failure — with an error naming the count where a `tx` is composed without exactly one dialogs provider, rather than falling back to anything. It writes to no stream and needs no interactive one, so the handover guarantee above is `select`'s alone: a process you start after `onSubmit` inherits a terminal your session holds, and handing it over is yours. Every read of the capability yields the same `SelectGrid`. Cast it where you hand it to `createElement`, exactly as `Grid`:
-
-```ts
-import type { Grid, GridSelection, SelectGridProps } from "@fx/tx/grid";
-import type { ReactNode } from "react";
-
-// Inside your command action, with `grid`, `react`, and `ink` in hand.
-const ServicePicker = grid.SelectGrid as (
-  props: SelectGridProps<Service, "connect" | "logs">,
-) => ReactNode;
-
-function Picker({ onPicked }: {
-  readonly onPicked: (chosen?: GridSelection<Service, "connect" | "logs">) => void;
-}) {
-  const { columns, rows } = ink.useWindowSize();
-  return react.createElement(ServicePicker, {
-    request: {
-      message: "Pick a service",
-      headers: ["SERVICE", "STATE"],
-      rows: services.map((service) => ({
-        cells: [service.name, service.state],
-        value: service,
-        actions: [
-          { label: "connect", value: "connect" as const },
-          { label: "open logs", value: "logs" as const },
-        ],
-      })),
-    },
-    width: columns,
-    height: rows - 1,
-    isActive: true,
-    onSubmit: (chosen) => onPicked(chosen),
-    onCancel: () => onPicked(undefined),
-  });
+interface GridContent {
+  readonly layout?: "table" | "flow";
+  readonly headers?: readonly string[];
+  readonly rows: readonly GridRow[];
+  readonly empty?: string;
+  readonly summary?: string;
 }
 ```
 
-Sorting, grouping, filtering, and paginating the supplied rows are out of scope, as are machine-readable output, borders and box drawing, spanning and wrapped cells, caller-specified widths, multi-row selection, in-place cell editing, column reordering, and value formatting of every kind — a duration, a timestamp, and a byte count are the consumer's to render into a string before it hands one over.
+A row is a list of cells, each a string or `{ text, variable?, align? }`. A **table**, the default, aligns each column to its widest cell, separates columns by two cells, draws `headers` once above as `strong`, `empty` in place of no rows, and `summary` below after a blank line as `muted`; `align: "end"` pads a cell at its start, for numbers. A **flow** places the cells of every row, in order, into as many equal columns as the width affords, reading down before across, and ignores headers and alignment. Control characters are removed from every string, an empty cell shows `—`, a short row is padded, and the grid never adds trailing whitespace. A static grid answers no keys and does not scroll; a table is cut off at the edge of its space, and a flow lays out against the width it has.
 
-## One namespace per plugin
-
-`command(build)` hands you your plugin's namespace: a command object named after your plugin's identity and already attached to the tree tx dispatches. Declaring commands, subcommands of any depth, arguments, options, and descriptions beneath it requires no parser dependency of your own. If you also want the parser itself — to build a detached command, share option definitions, or reuse its helpers — take it from `dependencies.commander` so you share the host's instance.
-
-A few rules follow from the host owning the naming decision:
-
-- A plugin that never calls `command` claims no namespace. A plugin that calls it claims exactly one, named after its own identity — never after a parent marketplace or plugin.
-- An identity name that claims a namespace must be non-empty, must not contain whitespace, and must not begin with `-`. Names that break those rules are rejected rather than reshaped.
-- Renaming the namespace or giving it an alias fails the plugin. Aliases on the commands you define beneath it are fine.
-- Repeated `command(build)` calls accumulate onto the same namespace instead of replacing it.
-- The builder must finish before it returns. An `async` builder is rejected, because the rest of its work would land after tx has already committed what you staged.
-- A second plugin claiming a name that is already committed is rejected, and the diagnostic names both plugins.
-
-## Participate in updates
-
-Anything your plugin installs on a user's behalf can appear in `tx update`. Contribute an update participant during initialization; the driver knows nothing about what you own, and you never learn about anyone else's.
+`tx.grid.print(request)` writes the same lines to a command's standard output, against the terminal's width or 80 columns when that is unknown, identically to a terminal or a pipe apart from hues, and with no cursor movement or screen clearing. It is refused outside a command. A `colour` member of exactly `true` or `false` is your request for or against hues, weighed as [Theming](#theming) describes.
 
 ```ts
-import type { Plugin, UpdateItem } from "@fx/tx/plugin";
+type State = "up" | "down";
 
-const plugin: Plugin = ({ update }) => {
-  update({
-    gather: async () => [
-      { name: "tools", current: "1.0.0", available: "1.1.0", detail: "two commits behind" },
-      { name: "notes", current: "3.2.0" },
-    ],
-    apply: async (item: UpdateItem) =>
-      item.available === undefined
-        ? { applied: false }
-        : { applied: true, version: item.available },
-  });
+interface Host {
+  readonly name: string;
+  readonly state: State;
+  readonly load: string;
+}
+
+const hosts: readonly Host[] = [
+  { name: "alpha", state: "up", load: "0.42" },
+  { name: "beta", state: "down", load: "" },
+  { name: "gamma", state: "up", load: "12.07" },
+];
+
+const roles: Readonly<Record<State, ThemeVariable>> = { up: "positive", down: "danger" };
+
+const fleet: GridContent = {
+  headers: ["host", "state", "load"],
+  rows: hosts.map((host): GridRow => [
+    host.name,
+    { text: host.state, variable: roles[host.state] },
+    { text: host.load, align: "end" },
+  ]),
+  empty: "No hosts.",
+  summary: `${hosts.length} hosts`,
 };
 
-export default plugin;
+tx.mount({ view: (): Node => ({ type: "grid", ...fleet }) });
+
+tx.command((invocation: Invocation): number | undefined => {
+  if (invocation.args[0] !== "list") {
+    invocation.open(invocation.args);
+    return undefined;
+  }
+  if (invocation.args.includes("--no-colour")) {
+    tx.grid.print({ ...fleet, colour: false });
+  } else {
+    tx.grid.print(fleet);
+  }
+  return 0;
+});
 ```
 
-- `gather` reports what you have. Leave `available` out when there is nothing to apply, and set `failure` on an item to report that one thing as unusable while your other items are still reported and applied. Gathering may contact a remote — that is what gathering is — but must change nothing installed, in a dry run or a real one.
-- `apply` returns a result or throws. Returning `applied: false` means you deliberately changed nothing and is not a failure; throwing is, and neither one stops the items beside it. It is called only for an in-scope item that reported an `available` version and no `failure`, and never at all on a dry run.
-- Version labels are opaque strings the driver never parses, compares, or orders. Deciding whether something is out of date is yours.
-- Participants are staged with your commands and child definitions: a plugin that fails initialization contributes none. Contributing one claims no namespace, so a plugin may participate without defining a single command.
-- `updaters()` returns what is committed at the moment you call it, so read it inside a command action rather than during initialization. Participants come back in the host's FIFO commit order, which for the bundled plugins is the order `cli.ts` composes them in.
+### Driven grids
 
-## What tx interprets and what you own
+A driven grid is a select over rows: movement, filtering, the viewport and cancellation are the select's. Each row carries its `cells`, the `value` that identifies it, and optionally its own `actions`, which open as a column when the row is taken. The selection carries the row's `value` and, when the row offered actions, the chosen `action`. A row that offers none — no `actions`, or an empty list — resolves on its own and its selection has no `action` key, so test with `"action" in selection`, since an action's value may itself be `undefined`. A cell's `variable` and `align` do not survive into a driven grid; put a row's state in its text.
 
-tx resolves the first argument only. The host owns exactly two root options — help, spelled `--help` or `-h`, and version, spelled `--version` or `-V` — and recognizes either one only in that position; `tx --version extra` behaves exactly like `tx --version`. Any other first argument selects a plugin namespace, and every argument after it — including options tx itself defines, and including help requests — is yours to interpret. `tx notes --version` gives `--version` to the `notes` plugin. tx reserves no top-level `help` word, so a plugin may be named `help`.
+```ts
+type Action = "connect" | "logs";
 
-Root help lists every claimed namespace with the description its owner supplied, and per-command help is generated from your declarations, so no plugin hand-writes a usage string.
+let outcome = "g picks a host";
 
-Every byte the host writes — root help, generated usage, version, and parser diagnostics — goes through the injected context streams, and dispatch itself never terminates the process: help, version, and usage rejections all resolve to an exit code returned to the composition root. Write your own output through the `context` streams rather than `process.stdout` or `process.stderr`, and let your actions return or throw instead of calling `process.exit`; plugins are trusted code, so nothing stops you from bypassing either, and both guarantees are yours to keep inside your own actions.
+const pick = async (): Promise<void> => {
+  const chosen = await tx.grid.select<string, Action>({
+    message: "Hosts",
+    headers: ["host", "state"],
+    rows: [
+      {
+        cells: ["alpha", "up"],
+        value: "alpha",
+        actions: [
+          { label: "connect", value: "connect" },
+          { label: "open logs", value: "logs" },
+        ],
+      },
+      { cells: ["beta", "down"], value: "beta", actions: [{ label: "open logs", value: "logs" }] },
+      { cells: ["gamma", "retired"], value: "gamma" },
+    ],
+  });
+  if (chosen === undefined) {
+    outcome = "cancelled";
+  } else if ("action" in chosen) {
+    outcome = `${String(chosen.action)} ${chosen.value}`;
+  } else {
+    outcome = `picked ${chosen.value}`;
+  }
+};
+
+tx.mount({
+  view: (): Node => ({ type: "text", text: outcome }),
+  key: (pressed: Key): void => {
+    if (pressed.key === "g") {
+      pick().catch((error: unknown) => {
+        outcome = String(error);
+      });
+    }
+  },
+});
+```
+
+The `grid-select` node takes `id`, `request`, `focus`, `keyHints` and sizing, and reports through `event` exactly as a select node does, with the selection as `result`. The grid runs nothing itself; act on a selection with [`exec`](#exec) if that is what it means. `plugins/demo/grid.ts` shows all three forms, and `tx demo print fleet` prints one.
+
+## Provided capabilities
+
+Plugins build on each other without sharing code or state: one plugin provides named functions, and others declare that they use it and call them through `tx`. A client for a service, a shared data source or a sign-in helper is written once and used by many.
+
+The provider declares `provides` with the version of what it offers, and calls `tx.provide` once while its entry module evaluates. A plugin that declares `provides` without calling `tx.provide`, or calls it without declaring, fails. A provider is named by its plugin name and provides one set of functions; to offer two things, offer two plugins. Each function receives a `Call` first, carrying the identity of the plugin calling — `call.caller.marketplace` and `call.caller.plugin`, supplied by `tx` and impossible for a caller to set — then the caller's arguments:
+
+```ts
+const notes = async (): Promise<string[]> => {
+  const stored = await tx.storage.read("notes");
+  if (!Array.isArray(stored)) {
+    return [];
+  }
+  return stored.filter((note): note is string => typeof note === "string");
+};
+
+tx.provide({
+  list: async (_call: Call): Promise<string[]> => notes(),
+  add: async (call: Call, text: string): Promise<number> => {
+    const kept = [...(await notes()), `${text} (from ${call.caller.plugin})`];
+    await tx.storage.write("notes", kept);
+    return kept.length;
+  },
+});
+```
+
+The user declares `uses`, mapping the provider's name to the range of `provides` versions it accepts, and calls `tx.use<T>(name)`, describing the provider's functions without the `Call` and returning promises:
+
+```ts
+interface Store {
+  readonly list: () => Promise<string[]>;
+  readonly add: (text: string) => Promise<number>;
+}
+
+const store = tx.use<Store>("store");
+
+tx.command(async (invocation: Invocation): Promise<number> => {
+  const text = invocation.args.join(" ");
+  if (text === "") {
+    for (const note of await store.list()) {
+      invocation.out(`${note}\n`);
+    }
+    return 0;
+  }
+  invocation.out(`${await store.add(text)} notes\n`);
+  return 0;
+});
+```
+
+```json
+{
+  "tx": "^3.0.0",
+  "plugins": [
+    {
+      "name": "store",
+      "entry": "store/index.ts",
+      "description": "Keeps notes for other plugins",
+      "provides": { "version": "1.0.0" },
+      "capabilities": { "storage": true }
+    },
+    {
+      "name": "jot",
+      "entry": "jot/index.ts",
+      "description": "Writes notes through store",
+      "uses": { "store": "^1.0.0" }
+    }
+  ]
+}
+```
+
+`jot` declares no capability of its own: `store` stores under its own approval, and `jot` receives results and nothing else. Calling `tx.storage` from `jot` would be refused. Approving `jot` shows `store`, the marketplace it comes from, and that it can keep values.
+
+The rules of a call:
+
+- **Declared names only.** `tx.use` with a name the manifest's `uses` does not declare is refused with an error naming it. What it returns has a function for every name except `then`, which reads as `undefined` so the value can be awaited; a provider function named `then` cannot be called through `tx.use`. A call to a function the provider does not offer rejects, naming it.
+- **Plain data, copied.** Arguments and results must be plain data — `null`, booleans, finite numbers, strings, and arrays and plain objects of these — and cross as copies. A function, a class instance, `undefined` as or inside an argument, negative zero, a structure that contains itself, or a string with an unpaired surrogate makes the call reject. A provider whose function returns nothing resolves the caller's promise with `undefined`. The arguments of one call, taken together, and its result are each at most 1 MiB as JSON text, and each argument and the result nest at most 64 levels of arrays and objects.
+- **After the entry module.** A call made while the calling plugin's entry module is still evaluating is delivered once evaluation finishes, so start calls at the top level but await them in a command, a key, an event or a continuation. If the entry module awaits such a call and so cannot finish, every undelivered call rejects with `tx.use is answered only after the plugin's entry module has evaluated` and evaluation continues; an entry module that still cannot finish fails to load.
+- **One instance, in order.** A provider that is not running is loaded when a call first reaches it, in its own isolate, and every caller reaches the same instance as the provider's own screen and command do. Calls are delivered in the order made, and a call lasts until the provider's returned value settles. A provider answering a call is not answering a key or showing a screen: the clipboard is refused to it, and so are `tx.select`, `tx.input` and `tx.grid.select`. It may return description nodes as data for the caller to place in its own screen.
+- **Failures are contained.** A provider function that throws or rejects rejects the caller's promise with the provider's message; the caller keeps running. When the provider itself fails, every waiting call rejects, and the next call starts it afresh. Reloading a plugin with F8 also starts afresh the providers it uses, directly or through others, so an edited provider takes effect.
+- **Satisfied from manifests.** Who provides what is decided from manifests alone, without loading anything. A plugin does not run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, its version is outside the range, it is withheld or refused, or the declarations form a cycle. The diagnostic names the plugin needed, the range asked for, what was found and the remedy. `tx` never installs, updates or approves anything to satisfy a `uses`, and `remove` reports the plugins left without their provider.
+
+A provider's `version` is its promise to callers: release a change that breaks them as a new major version. The provider's type declarations are its author's to publish and its users' to copy; `tx` does not check that they match. A provider cannot push to callers: there are only calls and their results. `plugins/demo/words.ts` and `plugins/demo/wordcount.ts` are a working pair.
+
+## Web deployments
+
+The web target runs the same plugins in a browser that provides WebGPU or WebGL 2. A deployment is the static files of the web bundle with the marketplaces you placed beside them; a browser cannot clone a repository, so it offers exactly those and nothing else, and cannot add, remove, update or pin one.
+
+1. Download `tx-web.tar.gz` from a `tx` release and extract it into a directory you will serve.
+2. Install the marketplaces you want to offer on the desktop, then export them into a `marketplaces` directory beside the bundle's `index.html`:
+
+   ```sh
+   tx marketplace export ./site/marketplaces
+   tx marketplace export ./site/marketplaces tools notes --full
+   ```
+
+3. Serve the directory with any static file server. No cross-origin isolation headers are needed, and the deployment works from a path below the origin root.
+
+`export` writes an index and one directory per marketplace with its `.tx/config.json` and the directories its plugin entries live in, for all installed marketplaces or the ones you name. `--full` writes every file of each marketplace except version control metadata, for plugins that import modules or show images outside their entry's directory; a marketplace installed with a partial checkout is completed first. Before writing, `export` warns that everything it writes is readable by anyone who can reach the deployment, so keep out anything that is not meant to be public. It refuses a directory that is not empty unless an earlier export produced it, and warns when an exported plugin uses a plugin you did not export.
+
+The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address cannot give a plugin arguments, because a link is written by whoever sends it. A name that no exported plugin owns is reported as unknown.
+
+The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals and stored values are kept in browser storage, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
+
+## The demonstration marketplace
+
+`plugins/demo` in a checkout of `tx` is a marketplace that exercises every node and capability:
+
+```sh
+tx marketplace add ./plugins/demo
+tx demo
+tx launcher
+```
+
+`demo` draws text, rows, columns, boxes, images, dialogs and grids (Tab moves between its screens) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 
-- `0` — a command action that returns, a version request (`--version`, `-V`), or any help a user asked for: `--help` and `-h` at any depth, and a `help` subcommand inside your namespace if you keep the parser's default one. Requested help prints on standard output.
-- `1` — everything else: an unrecognized first argument, arguments your parser rejects, a namespace invoked without one of its subcommands, or an action that throws. tx does not distinguish usage failures from runtime failures by exit code.
+| Status | When |
+|---|---|
+| `0` | A host command succeeded; `tx --help` or `tx --version`; an application session you ended normally; a plugin command that returned nothing. |
+| `0`–`255` | A plugin command returned that number: it becomes the exit status. |
+| `1` | A host failure: an unknown command or plugin, a usage error, a failed `marketplace` command, a plugin that is withheld, refused or fails to load, a failing `tx update`, or a window that could not open. Also a plugin command that throws, rejects, or returns anything but a whole number from 0 to 255. |
 
-Usage that a user did not ask for — the help printed because your namespace needed a subcommand and got none — prints on standard error and counts as a failure, exactly as `tx` with no arguments prints root help on standard error and exits non-zero.
+`tx update` exits `1` when anything failed to gather or apply, and a dry run exits `0` whenever gathering succeeded. `tx marketplace install` exits `1` when any entry failed, after trying the rest. `tx marketplace add` exits `0` when the marketplace was installed, even if you declined to approve it.
 
-Commands, child definitions, generic registry entries, and update participants contributed during initialization form one atomic contribution; registration ends when initialization does. If loading, initialization, export validation, namespace validation, or collision detection fails, the plugin contributes nothing while healthy plugins can still dispatch. Failures are diagnosed on standard error and do not change the exit code of the command you ran, so a dispatched command keeps its own exit code — an action that succeeds still exits `0` — while a broken plugin is reported alongside it. Because a failed plugin claims nothing, invoking the namespace it would have owned is reported as an unknown command.
+## Migrating from tx 2
 
-## Bundled plugins
+`tx` 3 replaces the Bun runtime, the React and Ink rendering and the trusted, unsandboxed plugin model of `tx` 2. Every `tx` 2 plugin has to be rewritten. This section maps each `tx` 2 facility to its `tx` 3 replacement, or says plainly that there is none.
 
-Bundled feature plugins live under `plugins/<name>/`, conventionally at `plugins/<name>/index.ts`. Only the root `cli.ts` composition root selects and orders defaults. Modules under `src/` must remain feature-neutral and must not import or name bundled plugins; a bundled plugin's complete module graph must not import private core implementation under `src/`.
+### Before you cross
 
-Use type-only imports from `@fx/tx/plugin` and from every capability contract the package publishes — `@fx/tx/config`, `@fx/tx/dialogs`, `@fx/tx/theme`, `@fx/tx/theme-override`, and `@fx/tx/grid` today — standard Node.js or Bun APIs, and plugin-owned modules. A published specifier is the one way a bundled plugin may name another bundled plugin's vocabulary: it carries types alone and is erased, so it shares no runtime module graph, while a relative path into another plugin's directory is rejected. None of them may be loaded at run time or imported from under `src/`. Plugin-owned nonliteral dynamic imports of configured entry paths are allowed.
+The executable asset names did not change, so **`tx update` on a 2.x installation installs 3.0.0**, and from then on no `tx` 2 plugin runs. Check that the marketplaces you depend on have a `tx` 3 version before you update.
 
-## Validate changes
+`tx` 3 keeps what `tx` 2 left in the data directory. It lists the marketplaces in `marketplaces/`, checkouts and local references alike; it reads the configured list in `config.json`'s `marketplace` property; and it honours the pins `tx` 2 recorded as `tx.pin` in each checkout. Values `tx` 2 plugins wrote through the config capability, which `tx` 2 kept as top-level properties of `config.json`, are preserved untouched but are not visible to any `tx` 3 plugin; to carry one over, move it by hand under `plugins` → `"<marketplace>/<plugin>"`. Dependencies `tx` 2 installed into a checkout are left where they are and never read. Nothing a `tx` 2 marketplace declares needs approval, since `tx` 2 had no capabilities; a rewritten one that declares some is withheld until you approve it.
 
-Run `bun run check` to lint, type-check, test, and build. Add Bun tests for observable behavior and preserve 100% statement, function, and line coverage of production code.
+No `tx` 2 plugin runs under `tx` 3 with any access, and none fails silently. Each ends in a diagnostic by one of these routes:
 
-For normative detail, see the [plugin system specification](https://github.com/fx/tx/tree/v2.2.1/docs/specs/plugin-system/) and [architecture specification](https://github.com/fx/tx/tree/v2.2.1/docs/specs/architecture/). The completed [external marketplace boundary change](../changes/archive/0003-externalize-marketplace-plugin.md) records the implementation history.
+- its marketplace declares a `tx` range that excludes 3, and is refused before any of its code is read, naming the range;
+- its manifest element carries `package`, and the marketplace is refused, saying the plugin targets an earlier major version;
+- it imports a value from `@fx/tx` or a subpath of it, and fails to load, saying it targets an earlier major version;
+- otherwise it fails with whatever stops it first: an import of a package name or a `node:` module refused as not relative, or "the plugin offers nothing", because a default export offers nothing.
+
+Only the first three name the earlier major version, which is why a marketplace should declare its range.
+
+### Keep tx 2 users working
+
+If you maintain a marketplace, do this on its `tx` 2 line **before `tx` 3 ships**:
+
+1. Declare `"tx": "^2.0.0"` (or any range that excludes 3) on the default branch, in a release commit with a `version`.
+2. Record that release in the `versions` history of a later commit on the default branch, as [Take part as a marketplace publisher](#take-part-as-a-marketplace-publisher) describes.
+
+`tx` 3 then refuses the marketplace with a diagnostic naming `^2.0.0` instead of failing obscurely, and adding it under `tx` 3 fails with the same reason, installing nothing. When the rewrite lands, raise the range on the default branch to `^3.0.0` and keep the `tx` 2 releases in the history:
+
+```json
+{
+  "version": "2.0.0",
+  "tx": "^3.0.0",
+  "versions": [
+    { "version": "1.5.0", "ref": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "tx": "^2.0.0" }
+  ],
+  "plugins": [{ "name": "notes", "entry": "plugins/notes/index.ts" }]
+}
+```
+
+`tx` 2 installations, which read the same fields, keep a `tx` 2 release: adding the marketplace installs `1.5.0`, and an existing installation is held on the `tx` 2 line. `tx` 3 installs and updates to the rewrite, and a `tx` 3 user whose checkout is still on an earlier commit of the same branch moves forward to it on the next `tx update`.
+
+### The plugin entry and the initialization API
+
+A `tx` 2 entry default-exported a `Plugin` function that received an initialization API. A `tx` 3 entry is a module that calls `tx.mount`, `tx.command` or `tx.provide` at its top level. A default export is ignored.
+
+| tx 2 | tx 3 |
+|---|---|
+| `export default` a `Plugin` | Top-level calls to `tx.mount`, `tx.command`, `tx.provide`. |
+| `import type { Plugin } from "@fx/tx/plugin"` | No import: the declarations are global. See [Type-check a plugin](#type-check-a-plugin). |
+| `identity` (`name`, `parent`) | None. A plugin's name is its manifest `name`; it cannot read it. A provider learns who calls it from `call.caller`. |
+| `env` | None. A plugin has no environment variables. A program run through `exec` gets yours. |
+| `context.cwd` | `invocation.cwd`, in a command. `exec` defaults to the same directory. |
+| `context.stdin`, `stdout`, `stderr` | `invocation.read()`, `invocation.out()`, `invocation.err()`, and `invocation.terminal` for whether each is a terminal and the width. |
+| `context.env` | None. |
+| `context.plugin` | None. |
+| `dependencies.tx.version` | `tx.version`. |
+| `dependencies.react`, `dependencies.ink` | None. A screen is a [described tree of nodes](#the-description). |
+| `dependencies.commander` | None. A command receives its arguments unparsed. |
+| `dependencies.versions` | None. There are no shared libraries to version. |
+| `command(build)` with a commander namespace, subcommands, arguments, options and generated help | `tx.command(run)`, once: `run` receives `invocation.args` exactly as typed and parses them itself, subcommands included. There is no generated help; root usage lists the plugin's manifest `description`. |
+| `plugin(definition)` for child plugins | None. Each plugin is an element of the manifest; a marketplace declares as many as it needs. |
+| `register(key, value)`, `registrations(key)` | [Provided capabilities](#provided-capabilities): `provides` and `uses` in the manifest, `tx.provide(functions)` and `tx.use(name)`. A provider is a plugin name, not a key; there is one per name; calls are asynchronous and carry plain data, never live objects; and using one is approved. |
+| `update(participant)`, `updaters()` | None. `tx update` updates installed marketplaces and the executable only; a plugin cannot add an item. |
+
+A `tx` 2 greeting command, `tx greet hello [name] --loud`, becomes:
+
+```ts
+const hello = (invocation: Invocation, rest: readonly string[]): number => {
+  const name = rest.find((argument) => !argument.startsWith("--")) ?? "world";
+  const greeting = `Hello, ${name}!`;
+  invocation.out(`${rest.includes("--loud") ? greeting.toUpperCase() : greeting}\n`);
+  return 0;
+};
+
+tx.command((invocation: Invocation): number => {
+  const [subcommand, ...rest] = invocation.args;
+  if (subcommand === "hello") {
+    return hello(invocation, rest);
+  }
+  invocation.err("usage: tx greet hello [name] [--loud]\n");
+  return 1;
+});
+```
+
+### Published specifiers
+
+`@fx/tx/plugin` and the five capability contracts `@fx/tx/config`, `@fx/tx/dialogs`, `@fx/tx/theme`, `@fx/tx/theme-override` and `@fx/tx/grid` are gone. The `@fx/tx` package now carries only the global declarations of the `tx` 3 API. An import from `@fx/tx` or any subpath of it that survives type removal is refused when the plugin loads, with a diagnostic saying the plugin targets an earlier major version of `tx`; a type-only import is removed with the other types, so delete it.
+
+### Rendering
+
+`tx` 2 plugins rendered with the host's React and Ink, in your terminal. `tx` 3 draws its own window of monospace cells, and a plugin returns a plain description from `view(size)` each time `tx` asks. There are no components, hooks, effects or render sessions: keep state in module variables, change it in `key`, `event` and continuations, and describe it in `view`. Ink's `useInput` becomes `key`; `useWindowSize` becomes the `size` given to `view`; `<Box>` and `<Text>` become `row`, `col`, `box` and `text`. A command that needs the user calls `invocation.open` to hand over to the screen instead of drawing in the terminal.
+
+### Config
+
+| tx 2 | tx 3 |
+|---|---|
+| `registrations<Config>("@fx/tx/config")` | `tx.storage`, after declaring `"storage": true` and its approval. |
+| `define(key, isValid)` | None. Validate what you read in your own code. |
+| `read(key)`, `write(key, value)` | `tx.storage.read(key)`, `tx.storage.write(key, value)`, plus `tx.storage.remove(key)`. Values are JSON plain data. |
+| One document shared by every plugin's keys, at the top level | The same `config.json`, but each plugin's values live under `plugins` → `"<marketplace>/<plugin>"`, and a plugin can reach only its own. At most 1 MiB per plugin. |
+
+### Theme and theme overrides
+
+| tx 2 | tx 3 |
+|---|---|
+| `registrations<Theming>("@fx/tx/theme")`, `theme(stream)`, `appearance(variable)` | Name the variable in a node's `variable` or a grid cell's. There is no theme API; a plugin cannot read an appearance. The same nine variables exist. See [Theming](#theming). |
+| The colour decision for a stream | Made by `tx` for text printed by `tx.grid.print`, from the request's `colour`, `NO_COLOR`, `FORCE_COLOR`, `TERM` and whether standard output is a terminal. In the window colour is always on. |
+| `ThemeOverride` registered under `@fx/tx/theme-override` | None. Theme overrides are removed in `tx` 3.0.0, and a plugin cannot change the theme. Set `fg`, `bg` and `bold` on your own nodes where you need a specific look. |
+
+### Dialogs
+
+| tx 2 | tx 3 |
+|---|---|
+| `dialogs.select(request)`, `dialogs.input(request)` in a command | `tx.select(request)`, `tx.input(request)`, from a screen only. A command calls `invocation.open` and asks from the screen. |
+| `dialogs.Select`, `dialogs.Input` embedded with `EmbeddedProps` | `select` and `input` nodes: `request` as before; `id` names the dialog; `focus` replaces `isActive`; sizing `width` and `height` replace the props; `keyHints` as before; `onSubmit` and `onCancel` become `submit` and `cancel` events delivered to `event`. Mount a new component becomes describe a new `id`. |
+| Request: `message`, `options`, `label`, `cells`, `headers`, `filter`, `expand`, `multiple`, `selected`, `fields`, `dialog` | The same members and meanings. |
+| Result: `value`, `values`, `selected` | The same, except that values cross as copies: plain data only, equal rather than identical. |
+| Escape or Ctrl-C cancels | Escape only. Ctrl-C is an ordinary key. |
+| Required interactive standard input and error | Drawn in the `tx` window; there are no streams involved. |
+
+### Grid
+
+| tx 2 | tx 3 |
+|---|---|
+| `grid.print(request)` with a `stream` | `tx.grid.print(request)` in a command, always to standard output, against the terminal's width or 80 columns. A `colour` member replaces the `colour` option. |
+| `grid.select(request)` | `tx.grid.select(request)` from a screen, or a `grid-select` node. Rows, values, actions and the `"action" in selection` test are unchanged. |
+| `grid.Grid` component with `GridProps` | A `grid` node; `width` is its sizing. |
+| `grid.SelectGrid` component with `SelectGridProps` | A `grid-select` node with `id`, `focus`, `keyHints` and sizing, reporting through `event`. |
+| Starting a process after a selection with Bun | `tx.exec`, for a declared program; `attach: true` in a command hands it the terminal. |
+
+### Commands and namespaces
+
+A `tx` 2 plugin claimed one commander namespace, and `tx` dispatched its subcommands, options and help. A `tx` 3 plugin offers at most one command, named by its manifest `name`, and receives every argument after that name unchanged, `--help` and `--version` included. Two marketplaces declaring one name no longer collide at load: the marketplace whose name sorts first owns it, and the other's plugin is reported as hidden. `tx` with no arguments now opens the application instead of printing usage.
+
+### Dependencies, manifests and access
+
+| tx 2 | tx 3 |
+|---|---|
+| npm dependencies, `bun install`, lifecycle scripts, the manifest `package` member | None. A `package` member makes the manifest invalid with the earlier-major diagnostic. Vendor library source and import it by relative path. |
+| Bare imports resolved through `node_modules` and `exports` maps | Relative imports inside the marketplace only, with the file extension spelled. |
+| `tx.marketplace.json` at the root as a legacy manifest | Not read. Only `.tx/config.json` counts; a marketplace without it fails to add, and an installed one is listed as broken. |
+| Unrestricted files, network, processes, environment and timers through Node and Bun APIs | Nothing ambient. Declare `fetch` origins, `exec` programs, `storage`, `clipboard` or `plugins`, and the user approves them. There is no file access, environment or timer at all. |
+| `process.exit` and exit codes from dispatch | A command returns its exit status. See [Exit codes](#exit-codes). |
+
+### Updates
+
+`tx` 2 updated through participants contributed by its bundled marketplace and executable plugins, and let any plugin add more. `tx` 3 updates the same two kinds of item as host code, with the same `--dry-run`, names and exit codes; plugins contribute nothing. Pins, the `@<ref>` suffix, the `tx` and `versions` manifest fields, and the selection of a compatible release behave as they did, and `tx update` additionally reports plugins an update leaves withheld.

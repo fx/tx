@@ -1461,6 +1461,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4596,6 +4606,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "pulldown-cmark-escape",
+ "unicase",
+]
+
+[[package]]
+name = "pulldown-cmark-escape"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
+
+[[package]]
 name = "pxfm"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4679,7 +4707,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5804,6 +5832,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+dependencies = [
+ "filetime",
+ "libc",
+]
+
+[[package]]
 name = "target-features"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6187,7 +6225,7 @@ dependencies = [
 
 [[package]]
 name = "tx-browser"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "base64",
  "image",
@@ -6199,7 +6237,7 @@ dependencies = [
 
 [[package]]
 name = "tx-bundle"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -6208,9 +6246,10 @@ dependencies = [
 
 [[package]]
 name = "tx-cli"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "rustix",
+ "serde_json",
  "tempfile",
  "tx-market",
  "tx-plugin",
@@ -6221,14 +6260,14 @@ dependencies = [
 
 [[package]]
 name = "tx-json"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "tx-lint"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "globset",
  "jsonc-parser",
@@ -6240,7 +6279,7 @@ dependencies = [
 
 [[package]]
 name = "tx-market"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "regex",
  "rustix",
@@ -6251,7 +6290,7 @@ dependencies = [
 
 [[package]]
 name = "tx-plugin"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "js-sys",
  "libc",
@@ -6269,8 +6308,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tx-release"
+version = "3.0.0"
+dependencies = [
+ "flate2",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+]
+
+[[package]]
 name = "tx-render"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "async-channel",
  "gpui",
@@ -6284,8 +6334,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tx-site"
+version = "3.0.0"
+dependencies = [
+ "pulldown-cmark",
+ "tempfile",
+]
+
+[[package]]
 name = "tx-ui"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "image",
  "libc",
@@ -6300,7 +6358,7 @@ dependencies = [
 
 [[package]]
 name = "tx-update"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -6312,7 +6370,7 @@ dependencies = [
 
 [[package]]
 name = "tx-web"
-version = "0.0.0"
+version = "3.0.0"
 dependencies = [
  "js-sys",
  "serde_json",
@@ -6341,6 +6399,12 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-bidi"

@@ -1,0 +1,224 @@
+name: Release build
+
+# Builds every release asset and runs the pre-publication checks, and publishes
+# nothing. The Release workflow calls it for a release and publishes only what
+# it produced; a manual run, or a pull request that changes the release
+# tooling, exercises the same build and checks as a dry run.
+"on":
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build
+        required: true
+        type: string
+      version:
+        description: The version every asset must report
+        required: true
+        type: string
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .cargo/**
+      - .github/workflows/release.yml
+      - .github/workflows/release-build.yml
+      - .release-please-manifest.json
+      - Cargo.lock
+      - Cargo.toml
+      - LICENSE
+      - README.md
+      - assets/**
+      - crates/**
+      - lint/Cargo.toml
+      - mise.lock
+      - mise.toml
+      - package.json
+      - plugins/api/**
+      - plugins/demo/**
+      - release-please-config.json
+      - web/**
+
+permissions: {}
+
+env:
+  # Empty for a dry run: tx-release then checks against the workspace version.
+  TX_RELEASE_VERSION: ${{ inputs.version }}
+
+jobs:
+  desktop:
+    name: Build tx-linux-${{ matrix.arch }}
+    # Each executable is built and run on GitHub-hosted runners of its own
+    # architecture, so the pre-publication check runs it natively.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Install the UI framework's system libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+      # The desktop build needs only the Rust toolchain.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build and check the executable natively
+        run: mise run release:desktop
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tx-linux-${{ matrix.arch }}
+          path: target/dist/tx-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 3
+
+  web:
+    name: Build tx-web.tar.gz
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Install the UI framework's system libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+      # mise installs `npm:` tools with npm.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          version: 2026.8.11
+          install: true
+          cache: true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Install the headless browser and its system libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          mise run web:browser
+          deps="$(paste -sd, target/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64/deb.deps)"
+          sudo apt-get satisfy -y --no-install-recommends "$deps"
+      # Ubuntu 24.04 confines unprivileged user namespaces through AppArmor, and
+      # chrome-headless-shell, which ships no setuid sandbox helper, needs one
+      # to start its own sandbox. Lifting the restriction on this throwaway
+      # GitHub-hosted machine keeps the browser's sandbox on.
+      - name: Let the headless browser create its sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the bundle and draw it in a browser engine
+        run: env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET mise run release:web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tx-web
+          path: target/dist/tx-web.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    name: Pack @fx/tx
+    needs: desktop
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust node
+          cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tx-linux-x64
+          path: target/dist
+      - name: Stage, pack and check the package
+        run: mise run release:package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package
+          path: |
+            target/dist/fx-tx-*.tgz
+            target/dist/fx-tx-*.tgz.sha256
+          if-no-files-found: error
+          retention-days: 3
+
+  candidates:
+    name: Collect the release candidates
+    needs:
+      - desktop
+      - web
+      - package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust
+          cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: target/dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: mise run release:sums
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-candidates
+          path: |
+            target/dist/tx-linux-x64
+            target/dist/tx-linux-arm64
+            target/dist/tx-web.tar.gz
+            target/dist/SHA256SUMS
+            target/dist/fx-tx-*.tgz
+            target/dist/fx-tx-*.tgz.sha256
+          if-no-files-found: error
+          retention-days: 3

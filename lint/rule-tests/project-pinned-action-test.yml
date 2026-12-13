@@ -1,0 +1,29 @@
+id: project-pinned-action
+valid:
+  - |
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+  - |
+    jobs:
+      build:
+        uses: ./.github/workflows/release-build.yml
+  - |
+    steps:
+      - run: echo uses
+        name: uses
+invalid:
+  - |
+    steps:
+      - uses: actions/checkout@v4
+  - |
+    steps:
+      - uses: actions/checkout@main
+  - |
+    steps:
+      - uses: actions/checkout@11d5960
+  - |
+    steps:
+      - uses: docker://alpine:3
+  - |
+    steps:
+      - uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"

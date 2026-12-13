@@ -9,6 +9,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::ExitCode,
+    thread,
 };
 
 use browser::{Browser, Graphics};
@@ -24,10 +25,31 @@ fn prune(root: &Path) -> Result<usize, String> {
     Ok(0)
 }
 
+fn serve(bundle: &Path) -> Result<usize, String> {
+    if !bundle.join("index.html").is_file() {
+        return Err(format!("no bundle at {}", bundle.display()));
+    }
+    let server = server::Server::start(bundle.to_path_buf(), bundle.join("marketplaces"))?;
+    println!("serving {} at {}", bundle.display(), server.address(""));
+    println!(
+        "open {} for the demonstration plugin; stop with Ctrl-C",
+        server.address("?plugin=demo")
+    );
+    loop {
+        thread::park();
+    }
+}
+
 fn run() -> Result<usize, String> {
     let root = env::current_dir().map_err(|error| error.to_string())?;
     if env::args_os().nth(1).is_some_and(|first| first == "prune") {
         return prune(&root);
+    }
+    if env::args_os().nth(1).is_some_and(|first| first == "serve") {
+        let bundle = env::args_os()
+            .nth(2)
+            .map_or_else(|| root.join(BUNDLE), PathBuf::from);
+        return serve(&root.join(bundle));
     }
     let bundle = env::args_os()
         .nth(1)

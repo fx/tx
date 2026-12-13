@@ -22,7 +22,7 @@ jobs:
     # setting), given only after reviewing any workflow change in the PR.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
       - id: scope
@@ -71,17 +71,17 @@ jobs:
             libxkbcommon-x11-dev \
             pkg-config
       # mise installs `npm:` tools with npm, which not every runner ships.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: steps.scope.outputs.documentation_only != 'true'
         with:
           node-version: 22
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         if: steps.scope.outputs.documentation_only != 'true'
         with:
           version: 2026.8.11
           install: true
           cache: true
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: steps.scope.outputs.documentation_only != 'true'
       - name: Install the headless browser and its system libraries
         if: steps.scope.outputs.documentation_only != 'true'

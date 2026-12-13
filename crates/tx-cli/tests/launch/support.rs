@@ -112,3 +112,23 @@ pub fn window_failed(ran: &Ran) {
     assert_eq!(ran.code, Some(1), "{ran:?}");
     assert!(ran.err.lines().any(|line| line == WINDOW_FAILED), "{ran:?}");
 }
+
+pub fn git(directory: &Path, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "tx test")
+        .env("GIT_AUTHOR_EMAIL", "tx-test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "tx test")
+        .env("GIT_COMMITTER_EMAIL", "tx-test@example.invalid")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
