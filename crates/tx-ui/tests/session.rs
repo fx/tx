@@ -4,8 +4,9 @@ use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position};
 use tx_ui::{
-    Answer, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers, NodeEvent, Pacer, Press,
-    Reserved, Session, Size, Theme, diagnostic, idle, layout, press,
+    Answer, Appearance, Hue, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers,
+    NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, idle, layout,
+    press,
 };
 
 const SIZE: Size = Size {
@@ -573,6 +574,36 @@ fn a_getter_that_reads_as_something_not_plain_is_refused_with_its_path() {
             "the plugin returned a value that is not plain data: root.children[0].text is a symbol"
         )
     );
+}
+
+#[test]
+fn the_host_screens_take_every_appearance_from_the_theme() {
+    let mut theme = Theme::DEFAULT;
+    theme.variables.strong = Appearance {
+        hue: Some(Hue::Yellow),
+        ..Appearance::default()
+    };
+    theme.variables.content.hue = Some(Hue::Green);
+    theme.variables.chrome.hue = Some(Hue::Blue);
+    let size = Size {
+        columns: 70,
+        rows: 4,
+    };
+    let failure = Failure {
+        cause: Cause::Exception,
+        message: String::from("it broke"),
+        position: None,
+    };
+    for shown in [
+        idle(),
+        diagnostic("sample", &failure, Path::new("/nowhere"), size),
+    ] {
+        let frame = layout(&shown, size, &theme);
+        let ink = |row: u16| frame.cell(0, row).map(|cell| cell.ink);
+        assert_eq!(ink(0), Some(theme.paint(Variable::Strong, None)));
+        assert_eq!(ink(1), Some(theme.paint(Variable::Content, None)));
+        assert_eq!(ink(3), Some(theme.paint(Variable::Chrome, None)));
+    }
 }
 
 fn screen(position: bool, message: &str, rows: u16) -> Vec<String> {

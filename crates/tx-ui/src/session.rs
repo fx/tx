@@ -61,10 +61,7 @@ pub struct Launch {
 }
 
 fn emphasis(text: String) -> Node {
-    Node::text(text).styled(Style {
-        bold: Some(true),
-        ..Style::default()
-    })
+    Node::text(text).styled(Style::from(Variable::Strong))
 }
 
 fn hint() -> Node {
