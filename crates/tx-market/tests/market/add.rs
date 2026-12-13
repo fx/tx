@@ -314,7 +314,15 @@ fn a_source_that_is_not_http_is_attempted_once() {
     let source = Sandbox::url(&sandbox.path("remotes/missing.git"));
     let outcome = sandbox.run_with(&git, sandbox.environment(), &["add", &source]);
     assert_eq!(outcome.code, 1);
-    assert_eq!(git.calls_to(&["clone"]).len(), 1);
+    let clones = git.calls_to(&["clone"]);
+    assert_eq!(clones.len(), 2);
+    assert!(clones[0].0.iter().any(|argument| argument == "--sparse"));
+    assert!(!clones[1].0.iter().any(|argument| argument == "--sparse"));
+    assert!(
+        clones
+            .iter()
+            .all(|(arguments, _)| arguments.contains(&source))
+    );
     assert!(outcome.err.starts_with("tx: fatal: "), "{outcome:?}");
     assert!(!outcome.err.contains("SSH retry"));
 }
@@ -359,7 +367,14 @@ fn a_failed_https_clone_is_retried_over_ssh() {
     );
     assert_eq!(outcome.code, 0, "{outcome:?}");
     let clones = git.calls_to(&["clone"]);
-    assert_eq!(clones.len(), 2);
+    assert_eq!(clones.len(), 3);
+    assert!(
+        clones[1]
+            .0
+            .iter()
+            .any(|argument| argument.starts_with("https://"))
+    );
+    assert!(!clones[1].0.iter().any(|argument| argument == "--sparse"));
     for (_, environment) in &clones {
         assert_eq!(
             environment
@@ -644,4 +659,19 @@ fn a_linked_manifest_directory_found_in_the_tree_is_retrieved_completely() {
     );
     assert_eq!(fallback.code, 0, "{fallback:?}");
     assert_eq!(unlisted.calls_to(&["clone"]).len(), 2);
+}
+
+#[test]
+fn a_rejected_reduced_clone_falls_back_to_a_complete_clone() {
+    let sandbox = Sandbox::new();
+    let source = remote(&sandbox, "tools");
+    let git = Scripted::new(vec![(
+        vec!["clone", "--quiet", "--filter=blob:none"],
+        Response::Fail("fatal: filtering not recognized by server"),
+    )]);
+    let outcome = sandbox.run_with(&git, sandbox.environment(), &["add", &source]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert_eq!(git.calls_to(&["clone"]).len(), 2);
+    assert!(sandbox.store().path("tools/assets/big.bin").is_file());
+    assert_eq!(staging_left(&sandbox), Vec::<String>::new());
 }

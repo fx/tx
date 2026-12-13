@@ -138,6 +138,10 @@ impl Retrieval<'_> {
             staging.path().as_os_str(),
         ]);
         if let Err(message) = self.git(self.directory, &arguments, remote) {
+            if reduced {
+                drop(staging);
+                return self.clone(candidate, false, remote);
+            }
             return Attempt::Failed(message);
         }
         if reduced {
