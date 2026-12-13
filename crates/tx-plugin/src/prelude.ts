@@ -106,6 +106,8 @@ const invocation = (data: unknown): unknown =>
     },
   });
 
+const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
+
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
   if (target === "command") {
     if (offers.command === undefined) {
@@ -117,6 +119,9 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
     throw new Error("the plugin offers no screen");
   }
   const method: unknown = Reflect.get(offers.screen, member);
+  if (method === undefined && optionalMembers.has(member)) {
+    return undefined;
+  }
   if (typeof method !== "function") {
     throw new TypeError(`the plugin's screen has no ${member} function`);
   }

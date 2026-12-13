@@ -451,12 +451,40 @@ fn what_is_offered_must_have_the_right_shape() {
     let mut isolate = single("tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\n")
         .start("index.ts")
         .expect("the plugin starts");
-    let missing = isolate
+    let unknown = isolate
+        .call(Offer::Screen, "draw", &[])
+        .expect_err("no such member");
+    assert_eq!(
+        unknown.message,
+        "TypeError: the plugin's screen has no draw function"
+    );
+    let mut wrong = single("tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: 1 } as unknown as Screen);\n")
+        .start("index.ts")
+        .expect("the plugin starts");
+    let missing = wrong
         .call(Offer::Screen, "key", &[])
-        .expect_err("no key handler");
+        .expect_err("a key member that is not a function");
     assert_eq!(
         missing.message,
         "TypeError: the plugin's screen has no key function"
+    );
+}
+
+#[test]
+fn a_screen_may_leave_out_its_optional_members() {
+    let mut isolate = single("tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\n")
+        .start("index.ts")
+        .expect("the plugin starts");
+    for member in ["key", "event", "open"] {
+        assert_eq!(
+            isolate.call(Offer::Screen, member, &[json!({})]),
+            Ok(Reply::Value(serde_json::Value::Null)),
+            "{member}"
+        );
+    }
+    assert_eq!(
+        isolate.call(Offer::Screen, "view", &[json!({})]),
+        Ok(Reply::Value(json!({ "type": "text", "text": "" })))
     );
 }
 
