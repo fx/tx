@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 14] = [
+pub const SCENARIOS: [(&str, Scenario); 15] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -51,6 +51,10 @@ pub const SCENARIOS: [(&str, Scenario); 14] = [
     (
         "an approved plugin fetches without credentials and is refused a redirect and exec",
         approved,
+    ),
+    (
+        "the demonstration launcher claims the home screen and opens a plugin",
+        launched,
     ),
 ];
 
@@ -808,6 +812,35 @@ fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     context.deployment.grant(&origin)?;
     context.deployment.offer(&[fixtures::GRANTED])?;
     let outcome = granted(context, &origin);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn launcher(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "", TALL)?;
+    page.shows("launcher needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    let listed = page.shows("> launcher")?;
+    if !listed.shows("demo") {
+        return Err(format!(
+            "the launcher does not list demo\n{}",
+            listed.text.join("\n")
+        ));
+    }
+    page.key(&letter("j").down)?;
+    page.shows("> demo")?;
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    page.key(&function(9).down)?;
+    page.shows("> demo")?;
+    page.close()?;
+    Ok(vec![listed.flat()])
+}
+
+fn launched(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer_only(&[fixtures::SHOWCASE])?;
+    let outcome = launcher(context);
     context.deployment.offer(&[])?;
     outcome
 }

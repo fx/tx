@@ -16,6 +16,7 @@ pub const OLD: &str = "aaa-old";
 pub const BROKEN: &str = "aab-broken";
 pub const LAUNCH: &str = "launch";
 pub const GRANTED: &str = "granted";
+pub const SHOWCASE: &str = "showcase";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
@@ -285,6 +286,16 @@ impl Deployment {
             let name = asset.file_name().unwrap_or_default();
             write(&demo.join("assets").join(name), &bytes)?;
         }
+        let showcase = self.marketplace(SHOWCASE);
+        for name in [
+            ".tx/config.json",
+            "launcher.ts",
+            "index.ts",
+            "assets/disc.png",
+        ] {
+            let bytes = fs::read(source.join(name)).map_err(|error| error.to_string())?;
+            write(&showcase.join(name), &bytes)?;
+        }
         Ok(())
     }
 
@@ -304,6 +315,15 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO)
             .replace("BOUNCE", crate::server::BOUNCE);
         write(&granted.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn offer_only(&self, offered: &[&str]) -> Result<(), String> {
+        write(
+            &self.root().join("_index.json"),
+            json!({ "marketplaces": offered, "exporter": "tx marketplace export" })
+                .to_string()
+                .as_bytes(),
+        )
     }
 
     pub fn offer(&self, added: &[&str]) -> Result<(), String> {

@@ -1,0 +1,16 @@
+{
+  "plugins": [
+    {
+      "name": "launcher",
+      "entry": "launcher.ts",
+      "description": "Lists the installed plugins and opens the one you choose",
+      "home": true,
+      "capabilities": { "plugins": true }
+    },
+    {
+      "name": "demo",
+      "entry": "index.ts",
+      "description": "Draws every kind of node a screen can hold"
+    }
+  ]
+}
