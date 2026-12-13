@@ -25,7 +25,7 @@ use crate::{
 const PRELUDE: &str = include_str!("prelude.ts");
 const PRELUDE_NAME: &str = "tx:prelude";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
-const OUT_OF_MEMORY: &str = "out of memory";
+const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const STACK: usize = 512 * 1024;
 const MIB: usize = 1024 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
@@ -63,6 +63,7 @@ impl Desktop {
 struct Thrown {
     message: String,
     stack: Option<String>,
+    exhausted: bool,
 }
 
 fn capped(text: JsString<'_>) -> Option<String> {
@@ -93,7 +94,12 @@ fn describe(value: &JsValue<'_>) -> Thrown {
             .join(": ");
         let stack = property(exception, "stack");
         drop(value.ctx().catch());
-        return Thrown { message, stack };
+        let exhausted = value.is_uncatchable_error() && message == OUT_OF_MEMORY;
+        return Thrown {
+            message,
+            stack,
+            exhausted,
+        };
     }
     let message = value
         .as_string()
@@ -102,15 +108,16 @@ fn describe(value: &JsValue<'_>) -> Thrown {
     Thrown {
         message,
         stack: None,
+        exhausted: false,
     }
 }
 
-fn thrown(ctx: &Ctx<'_>, error: &Error) -> Thrown {
-    let caught = describe(&ctx.catch());
+fn thrown(described: Thrown, error: &Error) -> Thrown {
     let engine = (!error.is_exception()).then_some(error.to_string());
     Thrown {
-        message: engine.unwrap_or(caught.message),
-        stack: caught.stack,
+        message: engine.unwrap_or(described.message),
+        stack: described.stack,
+        exhausted: described.exhausted,
     }
 }
 
@@ -150,7 +157,7 @@ impl Watch {
 struct Modules {
     marketplace: Marketplace,
     stripped: HashMap<String, Stripped>,
-    refusal: Option<Failure>,
+    refusal: Option<(Failure, Persistent<JsValue<'static>>)>,
 }
 
 impl Modules {
@@ -209,9 +216,11 @@ impl Resolver for Resolve {
 
 fn refuse(ctx: &Ctx<'_>, modules: &Shared, failure: Failure) -> Error {
     let message = failure.message.clone();
-    modules.borrow_mut().refusal = Some(failure);
-    Exception::from_message(ctx.clone(), &message)
-        .map_or_else(identity, |exception| ctx.throw(exception.into_value()))
+    Exception::from_message(ctx.clone(), &message).map_or_else(identity, |exception| {
+        let value = exception.into_value();
+        modules.borrow_mut().refusal = Some((failure, Persistent::save(ctx, value.clone())));
+        ctx.throw(value)
+    })
 }
 
 struct Load(Shared);
@@ -238,19 +247,29 @@ struct Sandbox {
     rejections: Rejections,
 }
 
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let refusal = self
+            .modules
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut modules| modules.refusal.take());
+        drop(refusal);
+    }
+}
+
 impl Sandbox {
-    fn failure(&self, thrown: Thrown) -> Failure {
-        let mut modules = self.modules.borrow_mut();
-        let position = thrown
-            .stack
-            .as_deref()
-            .and_then(|stack| modules.locate(stack));
-        if let Some(refusal) = modules
-            .refusal
-            .take_if(|refusal| thrown.message.contains(&refusal.message))
+    fn failure<'js>(&self, ctx: &Ctx<'js>, value: &JsValue<'js>, thrown: Thrown) -> Failure {
+        let refusal = self.modules.borrow_mut().refusal.take();
+        if let Some((refusal, _)) = refusal
+            .filter(|(_, exception)| exception.clone().restore(ctx).ok().as_ref() == Some(value))
         {
             return refusal;
         }
+        let position = thrown
+            .stack
+            .as_deref()
+            .and_then(|stack| self.modules.borrow().locate(stack));
         let failure = if self.watch.expired.get() {
             Failure::new(
                 Cause::Time,
@@ -259,7 +278,7 @@ impl Sandbox {
                     self.limits.time.as_millis()
                 ),
             )
-        } else if thrown.message.ends_with(OUT_OF_MEMORY) {
+        } else if thrown.exhausted {
             exhausted(self.limits)
         } else {
             Failure::new(Cause::Exception, thrown.message)
@@ -268,7 +287,9 @@ impl Sandbox {
     }
 
     fn caught(&self, ctx: &Ctx<'_>, error: &Error) -> Failure {
-        self.failure(thrown(ctx, error))
+        let value = ctx.catch();
+        let described = thrown(describe(&value), error);
+        self.failure(ctx, &value, described)
     }
 
     fn arm(&self) -> Armed<'_> {
@@ -286,7 +307,7 @@ impl Sandbox {
         let unhandled = self.rejections.borrow_mut().drain(..).next();
         let value = outcome.map_err(|error| self.caught(ctx, &error))?;
         let reason = unhandled.and_then(|(_, reason)| reason.restore(ctx).ok());
-        self.unhandled(reason.map(|reason| describe(&reason)))?;
+        self.unhandled(ctx, reason)?;
         Ok(value)
     }
 
@@ -297,8 +318,10 @@ impl Sandbox {
         })
     }
 
-    fn unhandled(&self, reason: Option<Thrown>) -> Result<(), Failure> {
-        reason.map_or(Ok(()), |reason| Err(self.failure(reason)))
+    fn unhandled<'js>(&self, ctx: &Ctx<'js>, reason: Option<JsValue<'js>>) -> Result<(), Failure> {
+        reason.map_or(Ok(()), |reason| {
+            Err(self.failure(ctx, &reason, describe(&reason)))
+        })
     }
 
     fn settle<'js>(
@@ -464,9 +487,8 @@ impl Isolate for DesktopIsolate {
             let (host, result) = sandbox.run(&ctx, || {
                 let host = host.clone().restore(&ctx)?;
                 let arguments = ctx.json_parse(arguments)?;
-                let result: JsValue = host
-                    .get::<_, Function>("call")?
-                    .call((target, member, arguments))?;
+                let call: Function = host.get("call")?;
+                let result: JsValue = call.call((target, member, arguments))?;
                 Ok((host, result))
             })?;
             let settled = match result.as_promise() {
@@ -509,18 +531,20 @@ impl Isolate for DesktopIsolate {
 
 #[cfg(test)]
 mod tests {
-    use rquickjs::{Context, Error, Runtime};
+    use rquickjs::Error;
 
-    use super::thrown;
+    use super::{Thrown, thrown};
 
     #[test]
     fn an_engine_error_that_threw_nothing_is_described_by_its_text() {
-        let runtime = Runtime::new().expect("a runtime");
-        let context = Context::full(&runtime).expect("a context");
-        context.with(|ctx| {
-            let thrown = thrown(&ctx, &Error::Unknown);
-            assert_eq!(thrown.message, Error::Unknown.to_string());
-            assert_eq!(thrown.stack, None);
-        });
+        let described = Thrown {
+            message: String::from("InternalError: out of memory"),
+            stack: None,
+            exhausted: true,
+        };
+        let thrown = thrown(described, &Error::Unknown);
+        assert_eq!(thrown.message, Error::Unknown.to_string());
+        assert_eq!(thrown.stack, None);
+        assert!(thrown.exhausted);
     }
 }

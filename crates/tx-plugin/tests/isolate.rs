@@ -513,6 +513,47 @@ fn every_invocation_member_exists_and_refuses() {
 }
 
 #[test]
+fn a_thrown_error_that_only_says_out_of_memory_is_an_exception() {
+    for (source, message) in [
+        (
+            "throw new Error(\"out of memory\");\n",
+            "Error: out of memory",
+        ),
+        ("throw \"out of memory\";\n", "out of memory"),
+        (
+            "const error = new Error(\"out of memory\");\nerror.name = \"InternalError\";\nthrow error;\n",
+            "InternalError: out of memory",
+        ),
+    ] {
+        let failure = single(source).failure("index.ts");
+        assert_eq!(failure.cause, Cause::Exception, "{source}");
+        assert_eq!(failure.message, message, "{source}");
+    }
+}
+
+#[test]
+fn a_refusal_is_recognised_by_its_error_not_by_its_text() {
+    let copied = single(
+        "const message = await import(\"lodash\").then(() => \"loaded\", (error: unknown) => (error as Error).message);\nthrow new Error(message);\n",
+    )
+    .failure("index.ts");
+    assert_eq!(copied.cause, Cause::Exception);
+    assert_eq!(
+        copied.message,
+        "Error: cannot load the import \"lodash\": a plugin imports only files of its own marketplace, by a relative path"
+    );
+    let rethrown = single(
+        "try {\n  await import(\"lodash\");\n} catch (error: unknown) {\n  throw error;\n}\n",
+    )
+    .failure("index.ts");
+    assert_eq!(rethrown.cause, Cause::Load);
+    assert_eq!(
+        rethrown.message,
+        "cannot load the import \"lodash\": a plugin imports only files of its own marketplace, by a relative path"
+    );
+}
+
+#[test]
 fn there_is_no_ambient_authority() {
     let names = command_value(
         "const names = Object.getOwnPropertyNames(globalThis).sort();\ntx.command(() => names);\n",
