@@ -6,6 +6,7 @@ use crate::{
     configured,
     export::{self, Request},
     git::{Environment, Git},
+    launch::{Claims, Found},
     manifest::Manifest,
     name::{derive_git_name, derive_local_name, is_name},
     retrieve::Retrieval,
@@ -212,7 +213,8 @@ impl Context<'_> {
             self.say("No marketplaces are installed.");
             return 0;
         }
-        for marketplace in &catalog.marketplaces {
+        let claims = catalog.claims();
+        for (index, marketplace) in catalog.marketplaces.iter().enumerate() {
             self.say(&format!(
                 "{} {}",
                 marketplace.name,
@@ -250,7 +252,8 @@ impl Context<'_> {
                     }
                     _ => String::new(),
                 };
-                self.say(&format!("  {}{description}{status}", plugin.name));
+                let home = home_status(&catalog, &claims, index, &plugin.name);
+                self.say(&format!("  {}{description}{status}{home}", plugin.name));
             }
         }
         0
@@ -369,6 +372,26 @@ impl Context<'_> {
     fn usage(&mut self) -> u8 {
         let _ = writeln!(self.err, "{USAGE}");
         1
+    }
+}
+
+fn home_status(catalog: &Catalog, claims: &Claims<'_>, index: usize, plugin: &str) -> String {
+    let is = |found: &Found<'_>| found.marketplace == index && found.plugin.name == plugin;
+    if claims.home.as_ref().is_some_and(is) {
+        return String::from(" (has the home screen)");
+    }
+    if !claims.lost.iter().any(is) {
+        return String::new();
+    }
+    match claims.home.and_then(|home| {
+        let winner = catalog.marketplaces.get(home.marketplace)?;
+        Some((winner, home.plugin))
+    }) {
+        Some((winner, home)) => format!(
+            " (its home screen claim lost to marketplace {}'s {})",
+            winner.name, home.name
+        ),
+        None => String::from(" (its home screen claim has no effect: it does not own its name)"),
     }
 }
 

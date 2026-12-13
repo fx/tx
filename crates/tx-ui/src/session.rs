@@ -136,31 +136,26 @@ pub fn diagnostic(name: &str, failure: &Failure, marketplace: &Path, size: Size)
     Node::col(lines)
 }
 
+const UNCLAIMED: &str = "tx: no plugin claims the home screen";
+
 #[must_use]
-pub fn idle() -> Node {
+pub fn unclaimed() -> Node {
     Node::col(vec![
-        emphasis(String::from("tx: no plugin to open")),
-        Node::text("Run tx <path to a plugin's entry file> [arguments] to open one."),
+        emphasis(String::from(UNCLAIMED)),
+        Node::text("Run tx <plugin> [arguments] to open a plugin by name."),
         Node::text(""),
         hint(),
     ])
 }
 
 #[must_use]
-pub fn idle_on_the_web() -> Node {
+pub fn unclaimed_on_the_web() -> Node {
     Node::col(vec![
-        emphasis(String::from("tx: no plugin to open")),
+        emphasis(String::from(UNCLAIMED)),
         Node::text("Add ?plugin=<name> to the address to open a plugin by name."),
         Node::text(""),
         hint(),
     ])
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Opening {
-    Home,
-    Plugin(Launch),
-    Refused { name: String, failure: Failure },
 }
 
 fn failure(message: impl Into<String>) -> Failure {
@@ -189,24 +184,43 @@ pub struct Session<E: Engine> {
 }
 
 impl<E: Engine> Session<E> {
+    fn unstarted(engine: E, launch: Launch, interaction: Box<dyn Interaction>, size: Size) -> Self {
+        Self {
+            engine,
+            launch,
+            interaction,
+            size,
+            shown: Shown::Failed(failure(NOT_STARTED)),
+            frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+        }
+    }
+
     pub async fn open(
         engine: E,
         launch: Launch,
         interaction: Box<dyn Interaction>,
         size: Size,
     ) -> Self {
-        let shown = Shown::Failed(failure(NOT_STARTED));
-        let frame = layout(&Node::col(Vec::new()), size, &Theme::DEFAULT);
-        let mut session = Self {
-            engine,
-            launch,
-            interaction,
-            size,
-            shown,
-            frame,
-        };
+        let mut session = Self::unstarted(engine, launch, interaction, size);
         session.start().await;
         session
+    }
+
+    pub async fn adopt(
+        engine: E,
+        launch: Launch,
+        isolate: E::Isolate,
+        interaction: Box<dyn Interaction>,
+        size: Size,
+    ) -> Self {
+        let mut session = Self::unstarted(engine, launch, interaction, size);
+        session.begin(Ok(isolate)).await;
+        session
+    }
+
+    #[must_use]
+    pub fn launch(&self) -> &Launch {
+        &self.launch
     }
 
     #[must_use]
@@ -247,7 +261,11 @@ impl<E: Engine> Session<E> {
 
     async fn start(&mut self) {
         self.shown = Shown::Failed(failure(NOT_STARTED));
-        let mut started = self.engine.start(&self.launch.plugin).await;
+        let started = self.engine.start(&self.launch.plugin).await;
+        self.begin(started).await;
+    }
+
+    async fn begin(&mut self, mut started: Result<E::Isolate, Failure>) {
         if let Ok(isolate) = &mut started
             && !self.launch.args.is_empty()
         {

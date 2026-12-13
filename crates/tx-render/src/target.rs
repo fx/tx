@@ -8,13 +8,9 @@ mod desktop {
     };
 
     use gpui::{App, AppContext, WindowingModes};
-    use tx_ui::{Assets, Frame, Node, Opening, Picture, Request, idle, load};
+    use tx_ui::{Assets, Frame, Picture, Request, load};
 
-    use crate::shell::open;
-
-    pub fn home() -> Node {
-        idle()
-    }
+    use crate::{runtime::Window, shell::open};
 
     pub fn quit(cx: &mut App) {
         cx.quit();
@@ -43,11 +39,11 @@ mod desktop {
         );
     }
 
-    pub fn run(opening: Opening) -> ExitCode {
+    pub fn run(connection: Window) -> ExitCode {
         panic::set_hook(Box::new(report));
         let application = gpui_platform::linux(WindowingModes::WAYLAND | WindowingModes::X11);
         if panic::catch_unwind(AssertUnwindSafe(|| {
-            application.run(move |cx| open(opening, cx));
+            application.run(move |cx| open(connection, cx));
         }))
         .is_ok()
         {
@@ -66,18 +62,13 @@ mod web {
     use gpui::App;
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, Assets, Frame, Node, Opening, Picture, Request, Source, idle_on_the_web,
-        inline, oversized, rendered,
+        ASSET_BOUND, Assets, Frame, Picture, Request, Source, inline, oversized, rendered,
     };
 
-    use crate::shell::open;
+    use crate::{runtime::Window, shell::open};
 
     thread_local! {
         static SHOWN: RefCell<Option<Frame>> = const { RefCell::new(None) };
-    }
-
-    pub fn home() -> Node {
-        idle_on_the_web()
     }
 
     pub fn quit(_: &mut App) {}
@@ -124,14 +115,14 @@ mod web {
         panic!("tx: {message}");
     }
 
-    pub fn run(opening: Opening) -> ExitCode {
+    pub fn run(connection: Window) -> ExitCode {
         gpui_platform::web_init();
-        gpui_platform::single_threaded_web().run(move |cx| open(opening, cx));
+        gpui_platform::single_threaded_web().run(move |cx| open(connection, cx));
         ExitCode::SUCCESS
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use desktop::{fail, home, picture, quit, run, shown};
+pub use desktop::{fail, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
-pub use web::{fail, home, picture, quit, run, screen, shown};
+pub use web::{fail, picture, quit, run, screen, shown};

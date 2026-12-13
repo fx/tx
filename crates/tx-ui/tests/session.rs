@@ -5,8 +5,8 @@ use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
     Answer, Appearance, Hue, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers,
-    NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, idle,
-    idle_on_the_web, layout, press,
+    NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, layout, press,
+    unclaimed, unclaimed_on_the_web,
 };
 
 const SIZE: Size = Size {
@@ -335,10 +335,10 @@ fn the_failure_screen_shows_no_host_path() {
 }
 
 #[test]
-fn with_no_plugin_the_host_says_how_to_open_one_and_names_the_reserved_keys() {
+fn with_no_home_claim_the_host_says_so_how_to_open_a_plugin_and_names_the_reserved_keys() {
     assert_eq!(
         layout(
-            &idle(),
+            &unclaimed(),
             Size {
                 columns: 70,
                 rows: 4
@@ -347,8 +347,8 @@ fn with_no_plugin_the_host_says_how_to_open_one_and_names_the_reserved_keys() {
         )
         .text(),
         [
-            "tx: no plugin to open",
-            "Run tx <path to a plugin's entry file> [arguments] to open one.",
+            "tx: no plugin claims the home screen",
+            "Run tx <plugin> [arguments] to open a plugin by name.",
             "",
             KEYS
         ]
@@ -359,7 +359,7 @@ fn with_no_plugin_the_host_says_how_to_open_one_and_names_the_reserved_keys() {
 fn on_the_web_with_no_plugin_the_host_names_the_address_parameter() {
     assert_eq!(
         layout(
-            &idle_on_the_web(),
+            &unclaimed_on_the_web(),
             Size {
                 columns: 70,
                 rows: 4
@@ -368,7 +368,7 @@ fn on_the_web_with_no_plugin_the_host_names_the_address_parameter() {
         )
         .text(),
         [
-            "tx: no plugin to open",
+            "tx: no plugin claims the home screen",
             "Add ?plugin=<name> to the address to open a plugin by name.",
             "",
             KEYS
@@ -616,7 +616,7 @@ fn the_host_screens_take_every_appearance_from_the_theme() {
         position: None,
     };
     for shown in [
-        idle(),
+        unclaimed(),
         diagnostic("sample", &failure, Path::new("/nowhere"), size),
     ] {
         let frame = layout(&shown, size, &theme);

@@ -23,6 +23,7 @@ use crate::{
 
 const NOT_FOUND: u16 = 404;
 
+#[derive(Clone)]
 pub struct Web {
     version: String,
     limits: Limits,

@@ -1,0 +1,182 @@
+use std::path::Path;
+
+use tx_plugin::{Engine, Failure, Plugin};
+
+use crate::{
+    Frame, Inert, Launch, Node, Press, Reserved, Session, Size, Theme, diagnostic, layout,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Home {
+    Claimed(Launch),
+    Refused { name: String, failure: Failure },
+    Unclaimed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum First<I> {
+    Home,
+    Plugin(Launch),
+    Refused { name: String, failure: Failure },
+    Running { launch: Launch, isolate: I },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start<I> {
+    pub home: Home,
+    pub first: First<I>,
+}
+
+enum Showing {
+    Session(usize),
+    Refused { name: String, failure: Failure },
+    Unclaimed,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn unclaimed() -> Node {
+    crate::unclaimed()
+}
+
+#[cfg(target_family = "wasm")]
+fn unclaimed() -> Node {
+    crate::unclaimed_on_the_web()
+}
+
+pub struct Sessions<E: Engine> {
+    engine: E,
+    home: Home,
+    opened: Vec<Session<E>>,
+    showing: Showing,
+    size: Size,
+    notice: Frame,
+}
+
+impl<E: Engine + Clone> Sessions<E> {
+    pub async fn start(engine: E, start: Start<E::Isolate>, size: Size) -> Self {
+        let mut sessions = Self {
+            engine,
+            home: start.home,
+            opened: Vec::new(),
+            showing: Showing::Unclaimed,
+            size,
+            notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+        };
+        match start.first {
+            First::Home => sessions.home().await,
+            First::Plugin(launch) => sessions.open(launch).await,
+            First::Refused { name, failure } => sessions.show(Showing::Refused { name, failure }),
+            First::Running { launch, isolate } => {
+                let session = Session::adopt(
+                    sessions.engine.clone(),
+                    launch,
+                    isolate,
+                    Box::new(Inert),
+                    size,
+                )
+                .await;
+                sessions.opened.push(session);
+                sessions.show(Showing::Session(0));
+            }
+        }
+        sessions
+    }
+
+    #[must_use]
+    pub fn frame(&self) -> &Frame {
+        self.current()
+            .map_or(&self.notice, |session| session.frame())
+    }
+
+    #[must_use]
+    pub fn plugin(&self) -> Option<&Plugin> {
+        self.current().map(|session| &session.launch().plugin)
+    }
+
+    pub async fn press(&mut self, press: &Press) {
+        match press {
+            Press::Reserved(Reserved::Home) => self.home().await,
+            Press::Reserved(Reserved::Quit) => {}
+            other => {
+                if let Some(session) = self.current_mut() {
+                    session.press(other).await;
+                }
+            }
+        }
+    }
+
+    pub async fn resize(&mut self, size: Size) {
+        self.size = size;
+        if let Some(session) = self.current_mut() {
+            session.resize(size).await;
+        }
+        self.render();
+    }
+
+    pub async fn image_arrived(&mut self) {
+        if let Some(session) = self.current_mut() {
+            session.image_arrived().await;
+        }
+    }
+
+    pub async fn open(&mut self, launch: Launch) {
+        let size = self.size;
+        let kept = self
+            .opened
+            .iter()
+            .position(|session| session.launch().name == launch.name);
+        let index = if let Some(index) = kept {
+            self.opened[index].resize(size).await;
+            index
+        } else {
+            let session = Session::open(self.engine.clone(), launch, Box::new(Inert), size).await;
+            self.opened.push(session);
+            self.opened.len() - 1
+        };
+        self.show(Showing::Session(index));
+    }
+
+    pub async fn home(&mut self) {
+        match &self.home {
+            Home::Claimed(launch) => self.open(launch.clone()).await,
+            Home::Refused { name, failure } => {
+                let showing = Showing::Refused {
+                    name: name.clone(),
+                    failure: failure.clone(),
+                };
+                self.show(showing);
+            }
+            Home::Unclaimed => self.show(Showing::Unclaimed),
+        }
+    }
+
+    fn current(&self) -> Option<&Session<E>> {
+        match self.showing {
+            Showing::Session(index) => self.opened.get(index),
+            _ => None,
+        }
+    }
+
+    fn current_mut(&mut self) -> Option<&mut Session<E>> {
+        match self.showing {
+            Showing::Session(index) => self.opened.get_mut(index),
+            _ => None,
+        }
+    }
+
+    fn show(&mut self, showing: Showing) {
+        self.showing = showing;
+        self.render();
+    }
+
+    fn render(&mut self) {
+        let shown = match &self.showing {
+            Showing::Session(_) => return,
+            Showing::Refused { name, failure } => {
+                diagnostic(name, failure, Path::new(""), self.size)
+            }
+            Showing::Unclaimed => unclaimed(),
+        };
+        self.notice = layout(&shown, self.size, &Theme::DEFAULT);
+    }
+}

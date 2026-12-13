@@ -12,6 +12,9 @@ pub const MARKETPLACE: &str = "fixtures";
 pub const DEMO: &str = "demo";
 pub const RELOAD: &str = "reload/index.ts";
 pub const ELSEWHERE: &str = "elsewhere";
+pub const OLD: &str = "aaa-old";
+pub const BROKEN: &str = "aab-broken";
+pub const LAUNCH: &str = "launch";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
@@ -149,6 +152,10 @@ const AWAY: &str = "import { word } from \"./lib.ts\";\ntx.mount({ view: () => (
 
 const ASTRAY: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"astray assets\" }, { type: \"image\", src: \"near.png\", width: 8, height: 4 }, { type: \"image\", src: \"far.png\", width: 8, height: 4 }] }),\n});\n";
 
+const COUNTER: &str = "let presses = 0;\ntx.mount({\n  view: () => ({ type: \"text\", text: `counter ${presses}` }),\n  key: () => {\n    presses += 1;\n  },\n});\n";
+
+const ANCIENT: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"ancient loaded\" }) });\n";
+
 const ARRIVED: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"elsewhere\" }) });\n";
 
 pub fn reload(generation: u32) -> String {
@@ -197,8 +204,9 @@ impl Deployment {
             { "name": "rejectkey", "entry": REJECT_KEY },
             { "name": "rejectview", "entry": REJECT_VIEW },
             { "name": "rejectthrow", "entry": REJECT_THROW },
+            { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
         ] });
-        let files: [(&str, Vec<u8>); 15] = [
+        let files: [(&str, Vec<u8>); 16] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -214,6 +222,7 @@ impl Deployment {
             (REJECT_KEY, REJECTED_KEY.into()),
             (REJECT_VIEW, REJECTED_VIEW.into()),
             (REJECT_THROW, REJECTED_THROW.into()),
+            ("secret/index.ts", ANCIENT.into()),
         ];
         for (name, bytes) in files {
             write(&fixtures.join(name), &bytes)?;
@@ -228,6 +237,28 @@ impl Deployment {
         for (name, bytes) in arrived {
             write(&elsewhere.join(name), &bytes)?;
         }
+        let old = deployment.marketplace(OLD);
+        let declared = json!({ "tx": ">=99.0.0", "plugins": [
+            { "name": "ancient", "entry": "index.ts", "home": true },
+        ] });
+        write(
+            &old.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&old.join("index.ts"), ANCIENT.as_bytes())?;
+        write(
+            &deployment.marketplace(BROKEN).join(".tx/config.json"),
+            b"[]",
+        )?;
+        let launch = deployment.marketplace(LAUNCH);
+        let claims = json!({ "plugins": [
+            { "name": "counter", "entry": "counter/index.ts", "home": true },
+        ] });
+        write(
+            &launch.join(".tx/config.json"),
+            claims.to_string().as_bytes(),
+        )?;
+        write(&launch.join("counter/index.ts"), COUNTER.as_bytes())?;
         let demo = deployment.marketplace(DEMO);
         let source = repository.join("plugins/demo");
         write(
@@ -244,13 +275,19 @@ impl Deployment {
             let name = asset.file_name().unwrap_or_default();
             write(&demo.join("assets").join(name), &bytes)?;
         }
+        deployment.offer(&[])?;
+        Ok(deployment)
+    }
+
+    pub fn offer(&self, added: &[&str]) -> Result<(), String> {
+        let mut offered = vec![OLD, BROKEN, MARKETPLACE, DEMO];
+        offered.extend_from_slice(added);
         write(
-            &deployment.root().join("_index.json"),
-            json!({ "marketplaces": [MARKETPLACE, DEMO], "exporter": "tx marketplace export" })
+            &self.root().join("_index.json"),
+            json!({ "marketplaces": offered, "exporter": "tx marketplace export" })
                 .to_string()
                 .as_bytes(),
-        )?;
-        Ok(deployment)
+        )
     }
 
     pub fn root(&self) -> PathBuf {

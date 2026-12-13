@@ -514,33 +514,6 @@ fn every_capability_member_exists_and_refuses() {
 }
 
 #[test]
-fn every_invocation_member_exists_and_refuses() {
-    let mut isolate = single(
-        "tx.command(async (invocation: { args: string[]; read: () => Promise<unknown>; out: () => void; err: () => void; open: () => void }) => {\n  const refusals: string[] = [];\n  for (const member of [\"out\", \"err\", \"open\"] as const) {\n    try {\n      invocation[member]();\n      refusals.push(\"returned\");\n    } catch (error: unknown) {\n      refusals.push(String(error));\n    }\n  }\n  refusals.push(await invocation.read().then(() => \"resolved\", (error: unknown) => String(error)));\n  refusals.push(invocation.args.join(\" \"));\n  return refusals;\n});\n",
-    )
-    .start("index.ts")
-    .expect("the plugin starts");
-    let refusal = |member: &str| {
-        format!("Error: invocation.{member} is refused: this host does not provide it yet")
-    };
-    let invocation = json!({
-        "args": ["a", "b"],
-        "cwd": "/",
-        "terminal": { "stdin": false, "stdout": false, "stderr": false },
-    });
-    assert_eq!(
-        isolate.call(Offer::Command, "", &[invocation]),
-        Ok(Reply::Value(json!([
-            refusal("out"),
-            refusal("err"),
-            refusal("open"),
-            refusal("read"),
-            "a b",
-        ])))
-    );
-}
-
-#[test]
 fn a_thrown_error_that_only_says_out_of_memory_is_an_exception() {
     for (source, message) in [
         (

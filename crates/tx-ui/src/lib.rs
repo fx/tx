@@ -4,6 +4,7 @@ mod keys;
 mod layout;
 mod picture;
 mod session;
+mod sessions;
 mod theme;
 mod width;
 
@@ -20,8 +21,9 @@ pub use picture::{
     oversized, rendered,
 };
 pub use session::{
-    Answer, Inert, Interaction, KEYS, Launch, NodeEvent, Opening, Session, diagnostic, idle,
-    idle_on_the_web,
+    Answer, Inert, Interaction, KEYS, Launch, NodeEvent, Session, diagnostic, unclaimed,
+    unclaimed_on_the_web,
 };
+pub use sessions::{First, Home, Sessions, Start};
 pub use theme::{Appearance, Hue, Hues, Ink, Theme, Variable, Variables};
 pub use width::{clusters, width};

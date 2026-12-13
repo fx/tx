@@ -18,13 +18,14 @@ use rquickjs::{
 };
 
 use crate::{
-    Engine, Isolate, Limits, Offer, Offered, Plugin, Reply, Value,
+    Ending, Engine, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply, Streams, Value,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized,
         overtime,
     },
     marketplace::Marketplace,
     strip::{Language, Stripped, strip},
+    text::Utf8,
 };
 
 const PRELUDE: &str = include_str!("prelude.ts");
@@ -35,6 +36,8 @@ const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const UNFINISHED: &str =
     "the entry module did not finish evaluating: it awaits something that never settles";
+const UNSETTLED: &str = "the command did not finish: it awaits something that never settles";
+const ERR: i32 = 2;
 const STACK: usize = 512 * 1024;
 const MIB: usize = 1024 * 1024;
 
@@ -51,6 +54,7 @@ type Intrinsics = (
     intrinsic::WeakRef,
 );
 
+#[derive(Clone)]
 pub struct Desktop {
     version: String,
     limits: Limits,
@@ -362,11 +366,40 @@ fn exhausted(limits: Limits) -> Failure {
     )
 }
 
+type Slot = Rc<RefCell<Option<Box<dyn Streams>>>>;
+
+fn emitter<'js>(ctx: &Ctx<'js>, slot: &Slot) -> rquickjs::Result<Function<'js>> {
+    let slot = Rc::clone(slot);
+    Function::new(ctx.clone(), move |stream: i32, text: JsString<'js>| {
+        let text = text.to_string_lossy().unwrap_or_default();
+        if let Some(streams) = slot.borrow_mut().as_mut() {
+            if stream == ERR {
+                streams.err(&text);
+            } else {
+                streams.out(&text);
+            }
+        }
+    })
+}
+
+#[derive(Default)]
+struct Input {
+    text: Utf8,
+    ended: bool,
+}
+
+enum Step {
+    Ended(Ending),
+    Reading,
+    Stuck,
+}
+
 pub struct DesktopIsolate {
     sandbox: Sandbox,
     host: Persistent<Object<'static>>,
     offered: Offered,
     failed: Option<Failure>,
+    streams: Slot,
     context: Context,
     _runtime: Runtime,
 }
@@ -428,6 +461,7 @@ impl Desktop {
         };
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
+        let streams: Slot = Rc::default();
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
             let host: Object = sandbox.run(&ctx, || {
@@ -440,7 +474,7 @@ impl Desktop {
                 let (module, _) =
                     Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
                 let install: Function = module.get("install")?;
-                install.call((self.version.as_str(), copied))
+                install.call((self.version.as_str(), copied, emitter(&ctx, &streams)?))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
@@ -462,6 +496,7 @@ impl Desktop {
             host,
             offered,
             failed: None,
+            streams,
             context,
             _runtime: runtime,
         })
@@ -574,6 +609,109 @@ impl DesktopIsolate {
             self.failed = Some(failure.clone());
         }
         outcome
+    }
+
+    pub fn command(
+        &mut self,
+        invocation: &Invocation,
+        streams: Box<dyn Streams>,
+    ) -> Result<Ending, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        self.streams.replace(Some(streams));
+        let outcome = self.drive(invocation);
+        self.streams.replace(None);
+        if let Err(failure) = &outcome {
+            self.failed = Some(failure.clone());
+        }
+        outcome
+    }
+
+    fn drive(&self, invocation: &Invocation) -> Result<Ending, Failure> {
+        let arguments = Value::Array(vec![invocation.to_value()]).to_string();
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        let result = self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            let result = sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                let arguments = ctx.json_parse(arguments)?;
+                let call: Function = host.get("call")?;
+                call.call::<_, JsValue>(("command", "", arguments))
+            })?;
+            Ok::<_, Failure>(Persistent::save(&ctx, result))
+        })?;
+        let mut input = Input::default();
+        loop {
+            match self.step(&result)? {
+                Step::Ended(ending) => return Ok(ending),
+                Step::Stuck => return Err(Failure::new(Cause::Exception, UNSETTLED)),
+                Step::Reading => {
+                    let text = self.input(&mut input);
+                    self.context.with(|ctx| {
+                        let _armed = sandbox.arm();
+                        sandbox.run(&ctx, || {
+                            let host = host.clone().restore(&ctx)?;
+                            host.get::<_, Function>("deliver")?.call::<_, ()>((text,))
+                        })
+                    })?;
+                }
+            }
+        }
+    }
+
+    fn step(&self, result: &Persistent<JsValue<'static>>) -> Result<Step, Failure> {
+        let sandbox = &self.sandbox;
+        self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            let host = sandbox.run(&ctx, || self.host.clone().restore(&ctx))?;
+            offered_by(sandbox, &ctx, &host)?;
+            let asked = sandbox.run(&ctx, || {
+                let opened = host.get::<_, Function>("opened")?.call(())?;
+                let reading = host.get::<_, Function>("reading")?.call(())?;
+                Ok((opened, reading))
+            });
+            let (opened, reading): (Option<Vec<String>>, bool) = asked?;
+            if let Some(args) = opened {
+                return Ok(Step::Ended(Ending::Open(args)));
+            }
+            let value = sandbox.run(&ctx, || result.clone().restore(&ctx))?;
+            let settled = match value.as_promise() {
+                Some(promise) => sandbox.settle(&ctx, promise)?,
+                None => Some(value),
+            };
+            let Some(value) = settled else {
+                return Ok(if reading { Step::Reading } else { Step::Stuck });
+            };
+            let judged = sandbox.run(&ctx, || {
+                let verdict: Object = host.get::<_, Function>("verdict")?.call((value,))?;
+                Ok((verdict.get("status")?, verdict.get("problem")?))
+            });
+            let (status, problem): (u8, Option<String>) = judged?;
+            problem.map_or(Ok(Step::Ended(Ending::Status(status))), |problem| {
+                Err(Failure::new(Cause::Exception, problem))
+            })
+        })
+    }
+
+    fn input(&self, input: &mut Input) -> Option<String> {
+        while !input.ended {
+            let chunk = self
+                .streams
+                .borrow_mut()
+                .as_mut()
+                .and_then(|streams| streams.read());
+            let Some(bytes) = chunk else {
+                input.ended = true;
+                return input.text.finish();
+            };
+            let text = input.text.push(&bytes);
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+        None
     }
 }
 

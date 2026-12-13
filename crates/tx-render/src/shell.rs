@@ -1,13 +1,13 @@
-use std::{borrow::Cow, mem, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{borrow::Cow, mem, process::ExitCode, sync::Arc};
 
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, RenderImage, TitlebarOptions, Window,
     WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
 };
-use tx_plugin::Failure;
+use tx_plugin::Plugin;
 use tx_ui::{
-    Assets, Cache, FONT_FAMILY, FONTS, Frame, Launch, Modifier, Modifiers, Opening, Pacer, Press,
-    Request, Reserved, Size, Theme, diagnostic, layout, press,
+    Assets, Cache, FONT_FAMILY, FONTS, Frame, Modifier, Modifiers, Node, Pacer, Press, Request,
+    Reserved, Size, Theme, layout, press,
 };
 
 use crate::{
@@ -21,23 +21,15 @@ const THEME: Theme = Theme::DEFAULT;
 const FONT_SIZE: Pixels = px(14.);
 const LINE_HEIGHT: Pixels = px(20.);
 
-enum Screen {
-    Idle,
-    Refused {
-        name: String,
-        failure: Failure,
-    },
-    Waiting(Launch),
-    Running {
-        sender: Link,
-        assets: Arc<Assets>,
-        marketplace: PathBuf,
-    },
+struct Shown {
+    plugin: Plugin,
+    assets: Arc<Assets>,
 }
 
 struct Shell {
     focus: FocusHandle,
-    screen: Screen,
+    link: Link,
+    shown: Option<Shown>,
     frame: Option<Frame>,
     size: Option<Size>,
     images: Cache<Arc<RenderImage>>,
@@ -45,18 +37,35 @@ struct Shell {
     answered: bool,
 }
 
+fn blank(size: Size) -> Frame {
+    layout(&Node::col(Vec::new()), size, &THEME)
+}
+
 impl Shell {
-    fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(connection: runtime::Window, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let screen = match opening {
-            Opening::Home => Screen::Idle,
-            Opening::Plugin(launch) => Screen::Waiting(launch),
-            Opening::Refused { name, failure } => Screen::Refused { name, failure },
-        };
+        let runtime::Window { link, updates } = connection;
+        cx.spawn(async move |this, cx| {
+            while let Ok(mut update) = updates.recv().await {
+                while let Ok(newer) = updates.try_recv() {
+                    let answered = update.answered || newer.answered;
+                    update = Update { answered, ..newer };
+                }
+                let shown = this.update(cx, |this, cx| {
+                    this.receive(update);
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             focus,
-            screen,
+            link,
+            shown: None,
             frame: None,
             size: None,
             images: Cache::default(),
@@ -65,10 +74,21 @@ impl Shell {
         }
     }
 
-    fn send(&self, message: Message) {
-        if let Screen::Running { sender, .. } = &self.screen {
-            sender.send(message);
+    fn receive(&mut self, update: Update) {
+        let same = match (&self.shown, &update.plugin) {
+            (Some(shown), Some(plugin)) => shown.plugin == *plugin,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.images.clear();
+            self.shown = update.plugin.map(|plugin| Shown {
+                assets: Arc::new(Assets::new(&plugin.marketplace, &plugin.entry)),
+                plugin,
+            });
         }
+        self.frame = Some(update.frame);
+        self.answered |= update.answered;
     }
 
     fn deliver(&mut self, press: Option<Press>) {
@@ -78,63 +98,27 @@ impl Shell {
         if press == Press::Reserved(Reserved::Reload) {
             self.images.clear();
         }
-        self.send(Message::Press(press));
-    }
-
-    fn start(&mut self, launch: Launch, size: Size, cx: &mut Context<Self>) {
-        let assets = Arc::new(Assets::new(
-            &launch.plugin.marketplace,
-            &launch.plugin.entry,
-        ));
-        let marketplace = launch.plugin.marketplace.clone();
-        let (sender, updates) = runtime::spawn(launch, size, cx);
-        self.screen = Screen::Running {
-            sender,
-            assets,
-            marketplace,
-        };
-        cx.spawn(async move |this, cx| {
-            while let Ok(Update {
-                mut frame,
-                mut answered,
-            }) = updates.recv().await
-            {
-                while let Ok(newer) = updates.try_recv() {
-                    frame = newer.frame;
-                    answered |= newer.answered;
-                }
-                let shown = this.update(cx, |this, cx| {
-                    this.frame = Some(frame);
-                    this.answered |= answered;
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        self.link.send(Message::Press(press));
     }
 
     fn load(&mut self, requests: &[Request], cx: &mut Context<Self>) {
         let fresh = self.images.want(requests);
         let generation = self.images.generation();
-        let Screen::Running {
-            assets,
-            marketplace,
-            ..
-        } = &self.screen
-        else {
+        let Some(shown) = &self.shown else {
             return;
         };
         for request in fresh {
-            let task =
-                target::picture(Arc::clone(assets), marketplace.clone(), request.clone(), cx);
+            let task = target::picture(
+                Arc::clone(&shown.assets),
+                shown.plugin.marketplace.clone(),
+                request.clone(),
+                cx,
+            );
             cx.spawn(async move |this, cx| {
                 let picture = task.await.ok().and_then(draw::picture);
                 drop(this.update(cx, |this, cx| {
                     if this.images.arrive(&request, generation, picture) {
-                        this.send(Message::ImageArrived);
+                        this.link.send(Message::ImageArrived);
                         cx.notify();
                     }
                 }));
@@ -155,16 +139,12 @@ impl Shell {
             return;
         };
         cx.stop_propagation();
-        match pressed {
-            Press::Reserved(Reserved::Home) => {}
-            Press::Reserved(Reserved::Quit) => target::quit(cx),
-            other => {
-                if matches!(self.screen, Screen::Running { .. }) {
-                    let now = self.pacer.press(other);
-                    self.deliver(now);
-                }
-            }
+        if pressed == Press::Reserved(Reserved::Quit) {
+            target::quit(cx);
+            return;
         }
+        let now = self.pacer.press(pressed);
+        self.deliver(now);
     }
 }
 
@@ -188,27 +168,12 @@ impl Render for Shell {
             scale: window.scale_factor(),
         };
 
-        match mem::replace(&mut self.screen, Screen::Idle) {
-            Screen::Idle => self.frame = Some(layout(&target::home(), size, &THEME)),
-            Screen::Refused { name, failure } => {
-                let shown = diagnostic(&name, &failure, &PathBuf::new(), size);
-                self.frame = Some(layout(&shown, size, &THEME));
-                self.screen = Screen::Refused { name, failure };
-            }
-            Screen::Waiting(launch) => self.start(launch, size, cx),
-            running @ Screen::Running { .. } => {
-                self.screen = running;
-                if self.size != Some(size) {
-                    self.send(Message::Resize(size));
-                }
-            }
+        if self.size != Some(size) {
+            self.link.send(Message::Resize(size));
         }
         self.size = Some(size);
 
-        let frame = self
-            .frame
-            .take()
-            .unwrap_or_else(|| layout(&target::home(), Size::default(), &THEME));
+        let frame = self.frame.take().unwrap_or_else(|| blank(size));
         target::shown(&frame);
         let requests: Vec<Request> = frame
             .images()
@@ -238,7 +203,7 @@ impl Render for Shell {
     }
 }
 
-pub(crate) fn open(opening: Opening, cx: &mut App) {
+pub(crate) fn open(connection: runtime::Window, cx: &mut App) {
     let fonts = FONTS.into_iter().map(Cow::Borrowed).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         target::fail(&format!("failed to load fonts: {error:#}"));
@@ -261,7 +226,7 @@ pub(crate) fn open(opening: Opening, cx: &mut App) {
         ..Default::default()
     };
     let window = cx.open_window(options, |window, cx| {
-        cx.new(|cx| Shell::new(opening, window, cx))
+        cx.new(|cx| Shell::new(connection, window, cx))
     });
     cx.spawn(async move |_| {
         if let Err(error) = window.await {
@@ -272,6 +237,6 @@ pub(crate) fn open(opening: Opening, cx: &mut App) {
     cx.activate(true);
 }
 
-pub fn run(opening: Opening) -> ExitCode {
-    target::run(opening)
+pub fn run(connection: runtime::Window) -> ExitCode {
+    target::run(connection)
 }

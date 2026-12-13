@@ -2,17 +2,20 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use tx_market::{
-    manifest::{MANIFEST, Manifest},
+    compatibility::{self, Compatibility},
+    launch::{self, Offering, Resolution},
+    manifest::{MANIFEST, Manifest, Plugin as Declared},
     name::{RESERVED, is_name},
 };
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin};
-use tx_ui::{Launch, Opening};
+use tx_ui::{First, Home, Launch, Start};
 
 use crate::requested;
 
 pub const DEPLOYMENT: &str = "marketplaces";
 const INDEX: &str = "_index.json";
 const HOST: &str = "tx";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const FILE_BOUND: u64 = 1024 * 1024;
 
 fn refused(message: impl Into<String>) -> Failure {
@@ -66,60 +69,163 @@ async fn marketplaces<F: Fetch>(fetch: &F) -> Result<Vec<String>, Failure> {
     Ok(names)
 }
 
-async fn entry<F: Fetch>(
-    fetch: &F,
-    marketplace: &str,
-    name: &str,
-) -> Result<Option<String>, Failure> {
-    let what = format!("the manifest of the marketplace \"{marketplace}\"");
-    let bytes = fetched(fetch, &format!("{marketplace}/{MANIFEST}"), &what).await?;
-    let manifest = Manifest::parse(&bytes)
-        .map_err(|error| refused(format!("marketplace \"{marketplace}\": {error}")))?;
-    Ok(manifest
-        .plugins
-        .into_iter()
-        .find(|plugin| plugin.name == name)
-        .map(|plugin| plugin.entry))
+struct Offered {
+    name: String,
+    manifest: Option<Manifest>,
+    refusal: Option<String>,
 }
 
-pub async fn find<F: Fetch>(fetch: &F, name: &str) -> Result<Launch, Failure> {
-    for marketplace in marketplaces(fetch).await? {
-        if let Some(entry) = entry(fetch, &marketplace, name).await? {
-            return Ok(Launch {
-                plugin: Plugin {
-                    marketplace: PathBuf::from(DEPLOYMENT).join(&marketplace),
-                    entry,
-                },
-                name: name.to_owned(),
-                args: Vec::new(),
-            });
+struct Reader<'f, F> {
+    fetch: &'f F,
+    names: Result<Vec<String>, Failure>,
+    read: Vec<Offered>,
+}
+
+impl<'f, F: Fetch> Reader<'f, F> {
+    async fn open(fetch: &'f F) -> Self {
+        Self {
+            fetch,
+            names: marketplaces(fetch).await,
+            read: Vec::new(),
         }
     }
-    Err(refused(format!(
-        "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
+
+    async fn next(&mut self) -> Result<bool, Failure> {
+        let names = self.names.as_ref().map_err(Clone::clone)?;
+        let Some(name) = names.get(self.read.len()).cloned() else {
+            return Ok(false);
+        };
+        let offered = offered(self.fetch, name).await;
+        self.read.push(offered);
+        Ok(true)
+    }
+
+    fn offerings(&self) -> Vec<Offering<'_>> {
+        self.read
+            .iter()
+            .map(|offered| Offering {
+                name: &offered.name,
+                manifest: offered.manifest.as_ref(),
+                refusal: offered.refusal.as_deref(),
+            })
+            .collect()
+    }
+}
+
+async fn manifest<F: Fetch>(fetch: &F, name: &str) -> Result<Manifest, String> {
+    let bytes = fetched(fetch, &format!("{name}/{MANIFEST}"), MANIFEST)
+        .await
+        .map_err(|failure| failure.message)?;
+    Manifest::parse(&bytes).map_err(|error| error.to_string())
+}
+
+async fn offered<F: Fetch>(fetch: &F, name: String) -> Offered {
+    let (manifest, refusal) = match manifest(fetch, &name).await {
+        Ok(manifest) => {
+            let refusal = match compatibility::deployed(&name, &manifest, VERSION) {
+                Compatibility::Refused(reason) => Some(reason),
+                Compatibility::Compatible | Compatibility::Overridden(_) => None,
+            };
+            (Some(manifest), refusal)
+        }
+        Err(reason) => (None, Some(reason)),
+    };
+    Offered {
+        name,
+        manifest,
+        refusal,
+    }
+}
+
+fn launch(offered: &Offered, plugin: &Declared) -> Result<Launch, Failure> {
+    if plugin.is_withheld() {
+        return Err(refused(format!(
+            "plugin {} of marketplace {} is withheld: it declares access this tx cannot approve yet",
+            plugin.name, offered.name
+        )));
+    }
+    Ok(Launch {
+        plugin: Plugin {
+            marketplace: PathBuf::from(DEPLOYMENT).join(&offered.name),
+            entry: plugin.entry.clone(),
+        },
+        name: plugin.name.clone(),
+        args: Vec::new(),
+    })
+}
+
+async fn find<F: Fetch>(reader: &mut Reader<'_, F>, name: &str) -> Result<Launch, Failure> {
+    loop {
+        if let Some(found) = launch::owner(&reader.offerings(), name) {
+            return launch(&reader.read[found.marketplace], found.plugin);
+        }
+        if !reader.next().await? {
+            break;
+        }
+    }
+    let offerings = reader.offerings();
+    if let Resolution::Incompatible { reason, .. } = launch::resolve(&offerings, name) {
+        return Err(refused(reason));
+    }
+    Err(refused(launch::unknown(
+        &offerings,
+        &format!(
+            "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
+        ),
     )))
 }
 
-pub async fn opening<F: Fetch>(fetch: &F, query: &str) -> Opening {
+async fn home<F: Fetch>(reader: &mut Reader<'_, F>) -> Home {
+    loop {
+        if let Some(found) = launch::claims(&reader.offerings()).home {
+            return match launch(&reader.read[found.marketplace], found.plugin) {
+                Ok(launch) => Home::Claimed(launch),
+                Err(failure) => Home::Refused {
+                    name: found.plugin.name.clone(),
+                    failure,
+                },
+            };
+        }
+        match reader.next().await {
+            Ok(true) => {}
+            Ok(false) => return Home::Unclaimed,
+            Err(failure) => {
+                return Home::Refused {
+                    name: HOST.to_owned(),
+                    failure,
+                };
+            }
+        }
+    }
+}
+
+async fn first<F: Fetch, I>(reader: &mut Reader<'_, F>, query: &str) -> First<I> {
     let Some(name) = requested(query) else {
-        return Opening::Home;
+        return First::Home;
     };
     if !is_name(&name) {
-        return Opening::Refused {
+        return First::Refused {
             name: HOST.to_owned(),
             failure: refused("unknown plugin: the address names no plugin by a valid plugin name"),
         };
     }
     if RESERVED.contains(&name.as_str()) {
-        return Opening::Refused {
+        return First::Refused {
             name: HOST.to_owned(),
             failure: refused(format!(
                 "unknown plugin: {name:?} is reserved for a command of tx"
             )),
         };
     }
-    match find(fetch, &name).await {
-        Ok(launch) => Opening::Plugin(launch),
-        Err(failure) => Opening::Refused { name, failure },
+    match find(reader, &name).await {
+        Ok(launch) => First::Plugin(launch),
+        Err(failure) => First::Refused { name, failure },
     }
+}
+
+pub async fn opening<F: Fetch, I>(fetch: &F, query: &str) -> Start<I> {
+    let mut reader = Reader::open(fetch).await;
+    let first = first(&mut reader, query).await;
+    let home = home(&mut reader).await;
+    Start { home, first }
 }
