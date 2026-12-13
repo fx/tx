@@ -4,3 +4,4 @@ dist/
 coverage/
 .claude/worktrees/
 .playwright-mcp/
+target/

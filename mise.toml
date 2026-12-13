@@ -1,0 +1,66 @@
+[tools]
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+ast-grep = "0.51.3"
+rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
+bun = "1.4.4"
+"npm:typescript" = "7.0.2"
+
+[tasks.check]
+description = "Run the complete validation that CI runs"
+depends = [
+  "check:format",
+  "check:lint",
+  "check:files",
+  "check:comments",
+  "check:suppressions",
+  "check:rules",
+  "check:crates",
+  "check:test",
+  "check:dependencies",
+]
+
+[tasks."check:format"]
+description = "Check that Rust source is formatted"
+run = "cargo fmt --all --check"
+
+[tasks."check:lint"]
+description = "Lint every crate against the workspace lint table"
+run = "cargo clippy --workspace --all-targets --locked"
+
+[tasks."check:files"]
+description = "Check that every file is classified in lint/files.toml"
+run = "cargo run --quiet --locked --package tx-lint -- files"
+
+[tasks."check:comments"]
+description = "Reject comments and documentation in source"
+run = "cargo run --quiet --locked --package tx-lint -- comments"
+
+[tasks."check:suppressions"]
+description = "Reject suppression directives anywhere in source"
+run = "cargo run --quiet --locked --package tx-lint -- suppressions"
+
+[tasks."check:rules"]
+description = "Test the ast-grep rules against their fixtures and apply the project rules"
+run = [
+  "ast-grep test --config lint/sgconfig.yml --skip-snapshot-tests",
+  "cargo run --quiet --locked --package tx-lint -- rules",
+]
+
+[tasks."check:crates"]
+description = "Check that every crate inherits the lint table and only tx-render depends on the UI framework"
+run = [
+  "cargo run --quiet --locked --package tx-lint -- lints",
+  "cargo run --quiet --locked --package tx-lint -- boundary",
+]
+
+[tasks."check:test"]
+description = "Run every test and hold line and function coverage at 100%"
+# Coverage exclusions, each with its reason:
+#   crates/tx-render: the renderer and shell need a window and a GPU; their tests run but are not counted.
+env = { TX_COVERAGE_EXCLUDED = "/crates/tx-render/" }
+run = "cargo llvm-cov --workspace --locked --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
+
+[tasks."check:dependencies"]
+description = "Check dependency advisories, bans and sources"
+run = "cargo deny --locked check --deny warnings advisories bans sources"

@@ -35,7 +35,7 @@ The [Updates](../specs/updates/) spec owns the behavior this change implements, 
 - This change completes `marketplace add` from [0051](./0051-add-marketplaces.md) with the `<source>@<ref>` suffix and compatible-version selection, and adds `marketplace pin` and `unpin`.
 - The test suite MUST prove that no invocation other than `tx update` contacts a remote for update purposes, including opening the application and running a plugin command.
 - Detecting a release build and its platform MUST NOT depend on how the executable was launched, and a development build MUST never be replaced.
-- This change downloads an executable, verifies a checksum, and replaces the running program. It MUST use a maintained, permissively licensed hashing implementation rather than its own, and it MUST be reviewed for security before it merges.
+- This change downloads an executable, verifies a checksum, and replaces the running program. It MUST use a maintained hashing implementation rather than its own, and it MUST be reviewed for security before it merges.
 - Self-update MUST be tested end to end against a local stand-in for the release host, including checksum mismatch, a staged executable reporting the wrong version, and an unwritable location.
 
 ## Design

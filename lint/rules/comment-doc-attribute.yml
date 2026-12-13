@@ -1,0 +1,12 @@
+id: comment-doc-attribute
+language: Rust
+severity: error
+message: Source carries no documentation, including documentation written as a `doc` attribute.
+rule:
+  any:
+    - kind: attribute_item
+    - kind: inner_attribute_item
+  has:
+    stopBy: end
+    kind: identifier
+    regex: ^doc$

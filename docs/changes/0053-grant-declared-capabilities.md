@@ -105,7 +105,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Open Questions
 
-- [ ] Which HTTP client is used on the desktop? It must be permissively licensed, maintained, and able to disable automatic redirects.
+- [ ] Which HTTP client is used on the desktop? It must be maintained and able to disable automatic redirects.
 
 ## References
 

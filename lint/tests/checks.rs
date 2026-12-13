@@ -1,0 +1,386 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use tempfile::TempDir;
+use tx_lint::{USAGE, Verdict, run};
+
+const CLASSES: &str = r#"
+source = ["**/*.rs"]
+rejected-fixture = ["fixtures/**"]
+configuration = ["Cargo.toml", "*/Cargo.toml", "lint/**"]
+documentation = ["**/*.md"]
+asset = ["assets/**"]
+
+[[excluded]]
+reason = "awaiting removal"
+files = ["old/legacy.rs"]
+"#;
+
+struct Repository {
+    directory: TempDir,
+}
+
+impl Repository {
+    fn bare() -> Self {
+        Self {
+            directory: tempfile::tempdir().expect("a temporary directory"),
+        }
+    }
+
+    fn new() -> Self {
+        let repository = Self::bare();
+        let status = Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(repository.root())
+            .status()
+            .expect("git runs");
+        assert!(status.success());
+        repository
+    }
+
+    fn with_rules() -> Self {
+        let repository = Self::new();
+        let lint = Path::new(env!("CARGO_MANIFEST_DIR"));
+        repository.copy(&lint.join("sgconfig.yml"), "lint/sgconfig.yml");
+        for rule in fs::read_dir(lint.join("rules")).expect("the rules directory") {
+            let rule = rule.expect("a rule").path();
+            let name = rule.file_name().expect("a file name").to_string_lossy();
+            repository.copy(&rule, &format!("lint/rules/{name}"));
+        }
+        repository.write("lint/files.toml", CLASSES)
+    }
+
+    fn root(&self) -> &Path {
+        self.directory.path()
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        let path = self.root().join(relative);
+        let parent = path.parent().expect("a parent directory");
+        fs::create_dir_all(parent).expect("the parent directory is created");
+        path
+    }
+
+    fn write(self, relative: &str, text: &str) -> Self {
+        fs::write(self.path(relative), text).expect("the file is written");
+        self
+    }
+
+    fn copy(&self, from: &Path, relative: &str) {
+        fs::copy(from, self.path(relative)).expect("the file is copied");
+    }
+
+    fn check(&self, name: &str) -> (Verdict, String) {
+        let (verdict, lines) = run(&[name.to_owned()], self.root());
+        (verdict, lines.join("\n"))
+    }
+}
+
+fn workspace(members: &str) -> Repository {
+    Repository::new().write(
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nresolver = \"3\"\nmembers = [{members}]\n\n[workspace.lints.rust]\nunsafe_code = \"deny\"\n"
+        ),
+    )
+}
+
+fn package(repository: Repository, name: &str, extra: &str) -> Repository {
+    repository
+        .write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n{extra}"
+            ),
+        )
+        .write(&format!("{name}/src/lib.rs"), "")
+}
+
+#[test]
+fn verdicts_map_to_exit_codes() {
+    assert_eq!(Verdict::Pass.code(), 0);
+    assert_eq!(Verdict::Fail.code(), 1);
+    assert_eq!(Verdict::Error.code(), 2);
+}
+
+#[test]
+fn exactly_one_check_must_be_named() {
+    let repository = Repository::new();
+    let (verdict, lines) = run(&[], repository.root());
+    assert_eq!(verdict, Verdict::Error);
+    assert_eq!(lines, [format!("tx-lint: {USAGE}")]);
+    let both = ["files".to_owned(), "comments".to_owned()];
+    assert_eq!(run(&both, repository.root()).0, Verdict::Error);
+}
+
+#[test]
+fn an_unknown_check_is_an_error() {
+    let (verdict, report) = Repository::new().check("spelling");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.contains("unknown check `spelling`"));
+}
+
+#[test]
+fn every_file_is_classified_once() {
+    let repository = Repository::new()
+        .write("lint/files.toml", CLASSES)
+        .write("src/main.rs", "fn main() {}\n")
+        .write("README.md", "# Readme\n")
+        .write("old/legacy.rs", "fn legacy() {}\n");
+    assert_eq!(repository.check("files"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_file_in_an_unclassified_language_fails() {
+    let repository = Repository::new()
+        .write("lint/files.toml", CLASSES)
+        .write("old/legacy.rs", "")
+        .write("tools/release.sh", "echo release\n");
+    let (verdict, report) = repository.check("files");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "tools/release.sh: not classified in lint/files.toml"
+    );
+}
+
+#[test]
+fn a_file_in_several_classes_fails() {
+    let classes = CLASSES.replace(
+        "[[excluded]]",
+        "[[excluded]]\nreason = \"unused\"\nfiles = []\n\n[[excluded]]",
+    );
+    let everywhere = classes
+        .replace("[\"**/*.rs\"]", "[\"**/*.rs\", \"both/*\"]")
+        .replace("[\"fixtures/**\"]", "[\"both/*\"]")
+        .replace("\"lint/**\"]", "\"lint/**\", \"both/*\"]")
+        .replace("[\"**/*.md\"]", "[\"both/*\"]")
+        .replace("[\"assets/**\"]", "[\"both/*\"]");
+    let repository = Repository::new()
+        .write("lint/files.toml", &everywhere)
+        .write("old/legacy.rs", "")
+        .write("both/file", "");
+    let (verdict, report) = repository.check("files");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "both/file: classified as source and rejected fixture and configuration and documentation and asset"
+    );
+}
+
+#[test]
+fn an_exclusion_names_an_existing_file_and_a_reason() {
+    let classes = CLASSES
+        .replace("\"awaiting removal\"", "\" \"")
+        .replace("[\"old/legacy.rs\"]", "[\"old/legacy.rs\", \"old\"]");
+    let repository = Repository::new()
+        .write("lint/files.toml", &classes)
+        .write("old/legacy.rs", "");
+    let (verdict, report) = repository.check("files");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        [
+            "old/legacy.rs: excluded without a reason",
+            "old: excluded without a reason",
+            "old: excluded, but no such file exists",
+        ]
+        .join("\n")
+    );
+}
+
+#[test]
+fn the_classification_must_exist_and_parse() {
+    let (verdict, report) = Repository::new().check("files");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.starts_with("tx-lint: "));
+
+    let unknown = Repository::new().write("lint/files.toml", "scripts = []\n");
+    assert_eq!(unknown.check("files").0, Verdict::Error);
+
+    let invalid = CLASSES.replace("[\"assets/**\"]", "[\"assets/[\"]");
+    let broken = Repository::new().write("lint/files.toml", &invalid);
+    assert_eq!(broken.check("files").0, Verdict::Error);
+}
+
+#[test]
+fn files_are_listed_from_git() {
+    let repository = Repository::bare().write("lint/files.toml", CLASSES);
+    let (verdict, report) = repository.check("files");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.contains("git ls-files failed"));
+}
+
+#[test]
+fn a_comment_fails_and_names_the_file_and_line() {
+    let repository = Repository::with_rules().write("old/legacy.rs", "").write(
+        "src/lib.rs",
+        "pub fn f() {}\n\n/// Documented.\npub fn g() {}\n",
+    );
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.starts_with("src/lib.rs:3:1: error[comment-syntax]"));
+}
+
+#[test]
+fn a_comment_marker_inside_a_string_is_not_a_comment() {
+    let repository = Repository::with_rules().write("old/legacy.rs", "").write(
+        "src/lib.rs",
+        "pub const ADDRESS: &str = \"https://example.com\";\n",
+    );
+    assert_eq!(repository.check("comments"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_new_file_under_an_old_directory_is_checked() {
+    let repository = Repository::with_rules()
+        .write("old/legacy.rs", "fn legacy() {} // awaiting removal\n")
+        .write("old/new.rs", "fn new() {} // added beside it\n");
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.starts_with("old/new.rs:1:13: error[comment-syntax]"));
+    assert!(!report.contains("legacy"));
+}
+
+#[test]
+fn fixtures_and_excluded_files_are_not_scanned() {
+    let repository = Repository::with_rules()
+        .write("old/legacy.rs", "// excluded\n")
+        .write("fixtures/comment.rs", "// rejected fixture\n");
+    assert_eq!(repository.check("comments"), (Verdict::Pass, String::new()));
+    assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_misplaced_expect_fails_the_project_rules() {
+    let repository = Repository::with_rules().write("old/legacy.rs", "").write(
+        "src/lib.rs",
+        "#[expect(dead_code, reason = \"example\")]\nmod inner {\n    fn f() {}\n}\n",
+    );
+    let (verdict, report) = repository.check("rules");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.starts_with("src/lib.rs:1:1: error[project-expect-placement]"));
+}
+
+#[test]
+fn a_rule_engine_failure_is_an_error() {
+    let repository = Repository::new()
+        .write("lint/files.toml", CLASSES)
+        .write("old/legacy.rs", "")
+        .write("src/lib.rs", "");
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.starts_with("tx-lint: ast-grep failed"));
+}
+
+#[test]
+fn the_rule_engines_own_suppression_does_not_hide_a_comment() {
+    let directives =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("suppressions.toml"))
+            .expect("the suppression directives");
+    let fixture = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/suppressions/ast-grep.rs"),
+    )
+    .expect("the rule engine's fixture");
+    let repository = Repository::with_rules()
+        .write("lint/suppressions.toml", &directives)
+        .write("old/legacy.rs", "")
+        .write("src/lib.rs", &fixture);
+    assert_eq!(repository.check("comments"), (Verdict::Pass, String::new()));
+    let (verdict, report) = repository.check("suppressions");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.starts_with("src/lib.rs:1: suppression directive"));
+    assert!(report.ends_with("of ast-grep"));
+}
+
+#[test]
+fn a_clean_source_has_no_suppressions() {
+    let repository = Repository::with_rules()
+        .write(
+            "lint/suppressions.toml",
+            "[[directive]]\ntool = \"example\"\ntoken = \"example-ignore\"\n",
+        )
+        .write("old/legacy.rs", "")
+        .write("src/lib.rs", "pub fn f() {}\n");
+    assert_eq!(
+        repository.check("suppressions"),
+        (Verdict::Pass, String::new())
+    );
+}
+
+#[test]
+fn every_crate_inherits_the_workspace_lint_table() {
+    let repository = package(
+        workspace("\"inherits\""),
+        "inherits",
+        "\n[lints]\nworkspace = true\n",
+    );
+    assert_eq!(repository.check("lints"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_crate_that_does_not_inherit_the_lint_table_fails() {
+    let repository = package(
+        package(workspace("\"silent\", \"weakened\""), "silent", ""),
+        "weakened",
+        "\n[lints.clippy]\nall = \"allow\"\n",
+    );
+    let (verdict, report) = repository.check("lints");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("crate `silent` must inherit"));
+    assert!(report.contains("crate `weakened` must inherit"));
+}
+
+#[test]
+fn only_the_renderer_depends_on_the_ui_framework() {
+    let framework = "\n[dependencies]\ngpui = { path = \"../gpui\" }\n";
+    let platform = "\n[dependencies]\ngpui_platform = { path = \"../gpui_platform\" }\n";
+    let repository = package(
+        package(
+            package(
+                package(
+                    workspace("\"tx-render\", \"tx-ui\", \"gpui\", \"gpui_platform\""),
+                    "gpui",
+                    "",
+                ),
+                "gpui_platform",
+                "",
+            ),
+            "tx-render",
+            framework,
+        ),
+        "tx-ui",
+        platform,
+    );
+    let (verdict, report) = repository.check("boundary");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        "crate `tx-ui` depends on the UI framework crate `gpui_platform`; only tx-render may"
+    );
+}
+
+#[test]
+fn the_boundary_holds_without_the_ui_framework() {
+    let repository = package(
+        workspace("\"tx-plugin\""),
+        "tx-plugin",
+        "\n[dependencies]\ngpuiish = { path = \"../gpuiish\" }\n",
+    );
+    let repository = package(repository, "gpuiish", "");
+    let repository = repository.write(
+        "Cargo.toml",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"tx-plugin\", \"gpuiish\"]\n",
+    );
+    assert_eq!(repository.check("boundary"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn crates_are_read_from_cargo() {
+    let (verdict, report) = Repository::new().check("boundary");
+    assert_eq!(verdict, Verdict::Error);
+    assert!(report.starts_with("tx-lint: cargo metadata failed"));
+}
