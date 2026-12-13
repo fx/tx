@@ -1,0 +1,131 @@
+use serde_json::{Value, json};
+use tx_ui::{Frame, Size, Theme, Variable, layout, validate};
+
+fn frame(description: &Value, columns: u16, rows: u16) -> Frame {
+    let description = validate(description, &[]).expect("the description is valid");
+    layout(&description.root, Size { columns, rows }, &Theme::DEFAULT)
+}
+
+fn drawn(description: &Value, columns: u16, rows: u16) -> Vec<String> {
+    frame(description, columns, rows).text()
+}
+
+fn six() -> Value {
+    json!({ "type": "grid", "layout": "flow", "rows": [["one"], ["two"], ["three"], ["four"], ["five"], ["six"]] })
+}
+
+#[test]
+fn a_grid_node_draws_the_lines_its_content_lays_out_to() {
+    let table = json!({
+        "type": "col",
+        "children": [
+            { "type": "grid", "headers": ["host", "state"], "rows": [["alpha", "up"], ["b", { "text": "down", "variable": "danger" }]], "summary": "2 hosts" },
+            { "type": "text", "text": "after" },
+        ],
+    });
+    assert_eq!(
+        drawn(&table, 30, 6),
+        [
+            "host   state",
+            "alpha  up",
+            "b      down",
+            "",
+            "2 hosts",
+            "after"
+        ]
+    );
+    let frame = frame(&table, 30, 6);
+    let cell = |column, row| frame.cell(column, row).map(|cell| cell.ink);
+    assert_eq!(
+        cell(0, 0),
+        Some(Theme::DEFAULT.paint(Variable::Strong, None))
+    );
+    assert_eq!(
+        cell(7, 2),
+        Some(Theme::DEFAULT.paint(Variable::Danger, None))
+    );
+    assert_eq!(
+        cell(0, 4),
+        Some(Theme::DEFAULT.paint(Variable::Muted, None))
+    );
+    assert_eq!(
+        cell(0, 1),
+        Some(Theme::DEFAULT.paint(Variable::Content, None))
+    );
+}
+
+#[test]
+fn a_flow_follows_the_width_it_is_given() {
+    assert_eq!(
+        drawn(&six(), 12, 4),
+        ["one    four", "two    five", "three  six", ""]
+    );
+    assert_eq!(
+        drawn(&six(), 19, 3),
+        ["one    three  five", "two    four   six", ""]
+    );
+    let boxed = json!({ "type": "col", "children": [{ "type": "box", "title": "t", "children": [six()] }, { "type": "text", "text": "below" }] });
+    assert_eq!(
+        drawn(&boxed, 14, 6),
+        [
+            "┌─t──────────┐",
+            "│one    four │",
+            "│two    five │",
+            "│three  six  │",
+            "└────────────┘",
+            "below"
+        ]
+    );
+    let mut sized = six_members();
+    sized.insert(String::from("width"), json!(12));
+    let declared = json!({ "type": "col", "children": [sized] });
+    assert_eq!(
+        drawn(&declared, 40, 3),
+        ["one    four", "two    five", "three  six"]
+    );
+}
+
+fn six_members() -> serde_json::Map<String, Value> {
+    six().as_object().cloned().unwrap_or_default()
+}
+
+#[test]
+fn a_flow_in_a_row_takes_the_width_its_siblings_leave() {
+    let row = json!({ "type": "row", "gap": 1, "children": [{ "type": "text", "text": "list:" }, six(), { "type": "text", "text": "|" }] });
+    assert_eq!(
+        drawn(&row, 27, 3),
+        ["list: one    three  five  |", "      two    four   six", ""]
+    );
+    let shared = json!({ "type": "row", "children": [six(), six()] });
+    assert_eq!(drawn(&shared, 24, 3)[0], "one    four one    four");
+}
+
+#[test]
+fn a_table_wider_than_its_space_is_cut_off_and_never_reflowed() {
+    let wide = json!({ "type": "grid", "rows": [["alpha", "a cell far too wide"], ["b", "c"]] });
+    assert_eq!(drawn(&wide, 12, 3), ["alpha  a cel", "b      c", ""]);
+    assert_eq!(drawn(&wide, 30, 1), ["alpha  a cell far too wide"]);
+}
+
+#[test]
+fn a_grid_with_nothing_to_draw_occupies_no_lines() {
+    let empty = json!({ "type": "col", "children": [
+        { "type": "grid", "rows": [] },
+        { "type": "text", "text": "next" },
+        { "type": "grid", "rows": [], "empty": "Nothing to show." },
+    ] });
+    assert_eq!(drawn(&empty, 20, 3), ["next", "Nothing to show.", ""]);
+}
+
+#[test]
+fn an_invalid_grid_is_refused_whole_with_its_path() {
+    let refused = validate(
+        &json!({ "type": "col", "children": [{ "type": "grid", "rows": [["a", 2]] }] }),
+        &[],
+    )
+    .expect_err("the grid is invalid");
+    assert_eq!(
+        refused.to_string(),
+        "the plugin described an invalid screen: root.children[0] has an invalid grid: grid.rows[0][1] is a number, not a string or a cell"
+    );
+}

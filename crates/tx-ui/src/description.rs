@@ -2,6 +2,8 @@ use std::{collections::HashMap, fmt};
 
 use serde_json::{Map, Number, Value};
 
+use crate::grid::{self, Grid};
+
 const QUOTED: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +94,7 @@ pub enum Content {
         children: Vec<Node>,
     },
     Image(Source),
+    Grid(Grid),
     Interactive(Interactive),
 }
 
@@ -326,6 +329,15 @@ impl Validator<'_> {
             }
             "image" => {
                 return Self::image(&members, sizing);
+            }
+            "grid" => {
+                let grid = grid::grid(value, "grid")
+                    .map_err(|reason| members.invalid(format!("has an invalid grid: {reason}")))?;
+                return Ok(Node {
+                    style: Style::default(),
+                    sizing,
+                    content: Content::Grid(grid),
+                });
             }
             other if self.interactive.contains(&other) => {
                 return self.interactive(&members, other, sizing);

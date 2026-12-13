@@ -1,5 +1,5 @@
 use crate::{
-    Content, Ink, Interactive, Node, Sizing, Source, Style, Theme, Variable, clusters, width,
+    Content, Ink, Interactive, Node, Sizing, Source, Style, Theme, Variable, clusters, grid, width,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -259,24 +259,62 @@ fn stacked(children: &[Measured<'_>], gap: u32, axis: Axis) -> (u32, u32) {
     }
 }
 
-fn measure<'a>(node: &'a Node, nodes: &dyn Nodes) -> Measured<'a> {
+fn adapts(node: &Node) -> bool {
+    node.sizing.width.is_none() && matches!(&node.content, Content::Grid(grid) if grid.flows())
+}
+
+fn across<'a>(
+    children: &'a [Node],
+    gap: u32,
+    available: u32,
+    nodes: &dyn Nodes,
+) -> Vec<Measured<'a>> {
+    let fixed: Vec<Option<Measured<'a>>> = children
+        .iter()
+        .map(|child| (!adapts(child)).then(|| measure(child, nodes, available)))
+        .collect();
+    let adapting = count(fixed.iter().filter(|child| child.is_none()).count());
+    let used = fixed.iter().flatten().map(|child| child.width).fold(
+        gap.saturating_mul(count(children.len().saturating_sub(1))),
+        u32::saturating_add,
+    );
+    let share = available
+        .saturating_sub(used)
+        .checked_div(adapting)
+        .unwrap_or(0);
+    children
+        .iter()
+        .zip(fixed)
+        .map(|(child, measured)| measured.unwrap_or_else(|| measure(child, nodes, share)))
+        .collect()
+}
+
+fn measure<'a>(node: &'a Node, nodes: &dyn Nodes, available: u32) -> Measured<'a> {
+    let available = node.sizing.width.unwrap_or(available);
     let (children, natural) = match &node.content {
         Content::Text(text) => {
             let widest = text.split('\n').map(width).max().unwrap_or(0);
             (Vec::new(), (widest, count(text.split('\n').count())))
         }
         Content::Row { gap, children } => {
-            let children: Vec<_> = children.iter().map(|child| measure(child, nodes)).collect();
+            let children = across(children, *gap, available, nodes);
             let natural = stacked(&children, *gap, Axis::Horizontal);
             (children, natural)
         }
         Content::Col { gap, children } => {
-            let children: Vec<_> = children.iter().map(|child| measure(child, nodes)).collect();
+            let children: Vec<_> = children
+                .iter()
+                .map(|child| measure(child, nodes, available))
+                .collect();
             let natural = stacked(&children, *gap, Axis::Vertical);
             (children, natural)
         }
         Content::Box { title, children } => {
-            let children: Vec<_> = children.iter().map(|child| measure(child, nodes)).collect();
+            let inner = available.saturating_sub(2);
+            let children: Vec<_> = children
+                .iter()
+                .map(|child| measure(child, nodes, inner))
+                .collect();
             let (inner_width, inner_height) = stacked(&children, 0, Axis::Vertical);
             let titled = title
                 .as_deref()
@@ -288,6 +326,7 @@ fn measure<'a>(node: &'a Node, nodes: &dyn Nodes) -> Measured<'a> {
             (children, natural)
         }
         Content::Image(_) => (Vec::new(), (0, 0)),
+        Content::Grid(grid) => (Vec::new(), grid::size(grid, available)),
         Content::Interactive(interactive) => (Vec::new(), nodes.measure(interactive)),
     };
     Measured {
@@ -497,6 +536,9 @@ impl Painter<'_> {
                     });
                 }
             }
+            Content::Grid(grid) => {
+                self.drawing(&grid::drawn(grid, rect.width), rect, clip, ink);
+            }
             Content::Interactive(interactive) => {
                 let drawing = self.nodes.draw(interactive, rect.width, rect.height);
                 self.drawing(&drawing, rect, clip, ink);
@@ -532,7 +574,7 @@ pub fn compose(
         cells: vec![blank; usize::from(size.columns) * usize::from(size.rows)],
         images: Vec::new(),
     };
-    let measured = measure(node, nodes);
+    let measured = measure(node, nodes, columns);
     let rect = Rect {
         x: 0,
         y: 0,

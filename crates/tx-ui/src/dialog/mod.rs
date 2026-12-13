@@ -1,23 +1,23 @@
 mod entry;
 mod nodes;
-mod request;
+pub(crate) mod request;
 mod select;
 mod text;
 
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use serde_json::Value;
 
 pub use nodes::{Answer, Dialogs, NodeEvent};
 
-use crate::{Drawing, Key, Modifier};
+use crate::{Drawing, Key, Modifier, grid};
 use entry::Input;
 use select::Select;
 
-pub const KINDS: [&str; 2] = ["select", "input"];
+pub const KINDS: [&str; 3] = ["select", "input", "grid-select"];
 pub const UNBOUNDED: u32 = 1 << 16;
 const BLINK: Duration = Duration::from_millis(500);
 const FLASH: Duration = Duration::from_millis(120);
@@ -120,6 +120,7 @@ fn next_blink(now: Duration, epoch: Duration) -> Duration {
 pub enum Dialog {
     Select(Box<Select>),
     Input(Input),
+    Grid(Box<Select>, Rc<[Value]>),
 }
 
 impl Dialog {
@@ -130,13 +131,18 @@ impl Dialog {
                 Ok(Self::Select(Box::new(Select::new(request, expand, now))))
             }
             "input" => Ok(Self::Input(Input::new(&request::input(request)?, now))),
+            "grid-select" | "grid.select" => {
+                let (request, table) = grid::request(request)?;
+                let select = Select::new(request, request::Expand::Enter, now);
+                Ok(Self::Grid(Box::new(select), table.into()))
+            }
             other => Err(format!("{other} is not a dialog")),
         }
     }
 
     pub fn consumes(&self, act: &Act) -> bool {
         match self {
-            Self::Select(select) => select.consumes(act),
+            Self::Select(select) | Self::Grid(select, _) => select.consumes(act),
             Self::Input(_) => Input::consumes(act),
         }
     }
@@ -145,6 +151,9 @@ impl Dialog {
         match self {
             Self::Select(select) => select.act(act, now),
             Self::Input(input) => input.act(act, now),
+            Self::Grid(select, table) => select
+                .act(act, now)
+                .map(|outcome| grid::picked(outcome, table)),
         }
     }
 
@@ -152,33 +161,38 @@ impl Dialog {
         match self {
             Self::Select(select) => select.tick(now),
             Self::Input(_) => None,
+            Self::Grid(select, table) => {
+                select.tick(now).map(|outcome| grid::picked(outcome, table))
+            }
         }
     }
 
     pub fn settles(&self) -> Option<Duration> {
         match self {
-            Self::Select(select) => select.settles(),
+            Self::Select(select) | Self::Grid(select, _) => select.settles(),
             Self::Input(_) => None,
         }
     }
 
     pub fn due(&self, look: Look) -> Option<Duration> {
         match self {
-            Self::Select(select) => select.due(look),
+            Self::Select(select) | Self::Grid(select, _) => select.due(look),
             Self::Input(input) => input.due(look),
         }
     }
 
     pub fn draw(&self, space: Space, look: Look) -> Drawing {
         match self {
-            Self::Select(select) => select.draw(space, look, true),
+            Self::Select(select) | Self::Grid(select, _) => select.draw(space, look, true),
             Self::Input(input) => input.draw(space, look),
         }
     }
 
     pub fn measure(&self, look: Look) -> (u32, u32) {
         let drawing = match self {
-            Self::Select(select) => select.draw(Space::NATURAL, look, false),
+            Self::Select(select) | Self::Grid(select, _) => {
+                select.draw(Space::NATURAL, look, false)
+            }
             Self::Input(input) => input.draw(Space::NATURAL, look),
         };
         (drawing.width(), drawing.height())

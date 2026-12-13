@@ -206,7 +206,7 @@ fn interactive(node: &Node) -> Vec<&Interactive> {
         | Content::Col { children, .. }
         | Content::Box { children, .. } => children.iter().flat_map(interactive).collect(),
         Content::Interactive(found) => vec![found],
-        Content::Text(_) | Content::Image(_) => Vec::new(),
+        Content::Text(_) | Content::Image(_) | Content::Grid(_) => Vec::new(),
     }
 }
 
