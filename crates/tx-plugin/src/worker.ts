@@ -1,4 +1,4 @@
-import { Channel, type Scope } from "./channel.ts";
+import { Channel, record, type Scope } from "./channel.ts";
 import { capped } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
 import { lockdown } from "./lockdown.ts";
@@ -138,7 +138,10 @@ const started = (channel: Channel, host: Host, evaluation: () => Settled): void 
     channel.problem("registration", NOTHING);
     return;
   }
-  channel.send("started", intrinsic.stringify(offered));
+  const fields = record<{ screen: unknown; command: unknown }>();
+  fields.screen = offered.screen;
+  fields.command = offered.command;
+  channel.send("started", intrinsic.stringify(fields));
 };
 
 export function boot(units: readonly Unit[], settings: string): void {

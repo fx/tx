@@ -21,6 +21,9 @@ const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
 const MISSING: &str = "no such file in the deployment (HTTP 404)";
 const HARNESS: &str = r#"(() => {
   const queue = [];
+  const apply = Reflect.apply;
+  const shift = Array.prototype.shift;
+  const add = (task) => { queue[queue.length] = task; };
   const slots = { message: null, rejection: null };
   const send = globalThis.send;
   const kinds = { message: "message", unhandledrejection: "rejection" };
@@ -35,12 +38,12 @@ const HARNESS: &str = r#"(() => {
     constructor() {
       const port1 = { onmessage: null };
       this.port1 = port1;
-      this.port2 = { postMessage: () => { queue.push(() => port1.onmessage()); } };
+      this.port2 = { postMessage: () => { add(() => port1.onmessage()); } };
     }
   };
   return {
     step: () => {
-      const next = queue.shift();
+      const next = apply(shift, queue, []);
       if (next === undefined) {
         return false;
       }
@@ -49,7 +52,7 @@ const HARNESS: &str = r#"(() => {
     },
     deliver: (data) => slots.message({ data }),
     reject: (reason) => {
-      queue.push(() => slots.rejection({ reason, preventDefault: () => undefined }));
+      add(() => slots.rejection({ reason, preventDefault: () => undefined }));
     },
   };
 })()"#;

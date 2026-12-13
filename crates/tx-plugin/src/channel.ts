@@ -28,6 +28,46 @@ type Listen = <Kind extends keyof Events>(
   listener: (event: Events[Kind]) => void,
 ) => void;
 
+interface Queue<T> {
+  readonly add: (value: T) => void;
+  readonly take: () => T | undefined;
+  readonly clear: () => void;
+}
+
+const queue = <T>(): Queue<T> => {
+  const held: Record<number, T | undefined> = intrinsic.create(null);
+  let first = 0;
+  let next = 0;
+  return {
+    add: (value: T): void => {
+      held[next] = value;
+      next += 1;
+    },
+    take: (): T | undefined => {
+      if (first === next) {
+        return undefined;
+      }
+      const value = held[first];
+      held[first] = undefined;
+      first += 1;
+      return value;
+    },
+    clear: (): void => {
+      first = next;
+    },
+  };
+};
+
+const record = <Fields extends object>(): Partial<Fields> => intrinsic.create(null);
+
+const failure = (cause: string, message: string, stack: string | null): object => {
+  const fields = record<{ cause: string; message: string; stack: string | null }>();
+  fields.cause = cause;
+  fields.message = message;
+  fields.stack = stack;
+  return fields;
+};
+
 export interface Scope {
   readonly postMessage: (message: string) => void;
   readonly addEventListener: Listen;
@@ -35,9 +75,9 @@ export interface Scope {
 
 export class Channel {
   readonly #post: (message: string) => void;
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting = queue<() => void>();
   readonly #tick: () => void;
-  readonly #rejections: unknown[] = [];
+  readonly #rejections = queue<{ readonly reason: unknown }>();
   readonly #runner: Runner;
   readonly #listen: Listen;
 
@@ -47,11 +87,11 @@ export class Channel {
     const pair = intrinsic.read(scope, "MessageChannel") as Pair;
     const { port1, port2 } = new pair();
     port1.onmessage = (): void => {
-      this.#waiting.shift()?.();
+      this.#waiting.take()?.();
     };
     this.#tick = (): void => port2.postMessage(null);
     this.#listen("unhandledrejection", (event: Rejection): void => {
-      this.#rejections.push(event.reason);
+      this.#rejections.add({ reason: event.reason });
       event.preventDefault();
     });
     this.#runner = runner;
@@ -62,8 +102,8 @@ export class Channel {
   }
 
   after(then: () => void): void {
-    this.#waiting.push(() => {
-      this.#waiting.push(then);
+    this.#waiting.add(() => {
+      this.#waiting.add(then);
       this.#tick();
     });
     this.#tick();
@@ -81,16 +121,16 @@ export class Channel {
   }
 
   forget(): void {
-    this.#rejections.length = 0;
+    this.#rejections.clear();
   }
 
   unhandled(): { readonly reason: unknown } | undefined {
-    if (this.#rejections.length === 0) {
+    const rejected = this.#rejections.take();
+    if (rejected === undefined) {
       return undefined;
     }
-    const [reason] = this.#rejections;
-    this.#rejections.length = 0;
-    return { reason };
+    this.#rejections.clear();
+    return { reason: rejected.reason };
   }
 
   send(kind: string, payload: string): void {
@@ -100,14 +140,18 @@ export class Channel {
   fail(cause: string, value: unknown): void {
     const refused = this.#runner.refusal(value);
     if (refused !== undefined) {
-      this.send("failure", intrinsic.stringify({ refused }));
+      const fields = record<{ refused: unknown }>();
+      fields.refused = refused;
+      this.send("failure", intrinsic.stringify(fields));
       return;
     }
     const { message, stack } = described(value);
-    this.send("failure", intrinsic.stringify({ cause, message, stack: stack ?? null }));
+    this.send("failure", intrinsic.stringify(failure(cause, message, stack ?? null)));
   }
 
   problem(cause: string, message: string): void {
-    this.send("failure", intrinsic.stringify({ cause, message, stack: null }));
+    this.send("failure", intrinsic.stringify(failure(cause, message, null)));
   }
 }
+
+export { record };
