@@ -3,12 +3,13 @@ use std::{path::Path, rc::Rc};
 use js_sys::Reflect;
 use serde_json::json;
 use tx_market::approval::Record;
-use tx_plugin::{Deployment, Limits, Web};
+use tx_plugin::{Change, Deployment, Entry, Limits, Shelf, Web, kept, rewritten};
 use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
 use web_sys::Storage;
 
-use crate::{DEPLOYMENT, Ledger, approvals_key, opening};
+use crate::{DEPLOYMENT, Ledger, approvals_key, opening, stored_key};
 
+#[derive(Clone)]
 struct Browser {
     deployment: String,
 }
@@ -17,7 +18,16 @@ impl Browser {
     fn storage() -> Result<Storage, String> {
         web_sys::window()
             .and_then(|window| window.local_storage().ok().flatten())
-            .ok_or_else(|| String::from("this browser offers no storage to keep approvals in"))
+            .ok_or_else(|| String::from("this browser offers no storage to keep values in"))
+    }
+
+    fn kept(&self, scope: &str) -> Result<(Storage, String, Option<String>), String> {
+        let storage = Self::storage()?;
+        let key = stored_key(&self.deployment, scope);
+        let text = storage
+            .get_item(&key)
+            .map_err(|_| String::from("the values kept by this browser cannot be read"))?;
+        Ok((storage, key, text))
     }
 
     fn key(&self, marketplace: &str) -> String {
@@ -40,6 +50,23 @@ impl Ledger for Browser {
         Self::storage()?
             .set_item(&self.key(marketplace), &record.to_text())
             .map_err(|_| String::from("this browser refused to keep the approval"))
+    }
+}
+
+impl Shelf for Browser {
+    fn entry(&self, scope: &str) -> Result<Entry, String> {
+        let (_, _, text) = self.kept(scope)?;
+        kept(text.as_deref())
+    }
+
+    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
+        let (storage, key, text) = self.kept(scope)?;
+        match rewritten(text.as_deref(), change)? {
+            Some(text) => storage
+                .set_item(&key, &text)
+                .map_err(|_| String::from("this browser refused to keep the value")),
+            None => Ok(()),
+        }
     }
 }
 
@@ -88,11 +115,13 @@ pub fn start() {
         let ledger = Browser {
             deployment: self::deployment(),
         };
+        let shelf = Rc::new(ledger.clone());
         let (start, deployed) = opening(&deployment, &query, Box::new(ledger)).await;
         let (window, server) = tx_render::channels();
         let plugins = deployed.plugins();
         let engine = Web::new(VERSION, Limits::default())
-            .serving(Some(server.waker()), Rc::new(move || plugins.clone()));
+            .serving(Some(server.waker()), Rc::new(move || plugins.clone()))
+            .storing(shelf);
         wasm_bindgen_futures::spawn_local(tx_render::serve(
             engine,
             start,

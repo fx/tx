@@ -57,7 +57,7 @@ pub const SCENARIOS: [(&str, Scenario); 17] = [
         redirected,
     ),
     (
-        "an approved plugin fetches without credentials, is refused a redirect, exec and storage, and is approved only at its own address",
+        "an approved plugin fetches without credentials, is refused a redirect and exec, keeps values in browser storage per deployment, and is approved only at its own address",
         approved,
     ),
     (
@@ -867,6 +867,7 @@ fn displays(page: &mut Page<'_>, marker: &str, wanted: &str) -> Result<String, S
 }
 
 fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, String> {
+    let server = context.server;
     let mut page = open(context, "?plugin=granted", TALL)?;
     displays(&mut page, "granted needs your approval", origin)?;
     page.evaluate("document.cookie = \"tx-session=1; path=/\"")?;
@@ -897,19 +898,44 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     page.key(&letter("x").down)?;
     let ran = displays(&mut page, "ran:", "a browser cannot run a local program")?;
     page.key(&letter("s").down)?;
-    let stored = displays(
-        &mut page,
-        "stored:",
-        "tx.storage is refused: this target does not provide the storage capability",
-    )?;
+    displays(&mut page, "stored:", "stored: absent")?;
+    let before = server.requests().len();
+    page.key(&letter("w").down)?;
+    let wrote = displays(&mut page, "wrote:", "wrote: written")?;
+    let sent = server.requests().split_off(before);
+    if !sent.is_empty() {
+        return Err(format!("storing a value sent requests: {sent:?}"));
+    }
     page.close()?;
     let mut page = open(context, "?plugin=granted", HEIGHT)?;
     page.shows("granted ready")?;
+    page.key(&letter("s").down)?;
+    let reloaded = displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
+    let keys = page.evaluate("JSON.stringify(Object.keys(localStorage).sort())")?;
+    let kept = r#"[\"tx.storage\",\"/tools/tx/\",\"granted/granted\"]"#;
+    if !keys.as_str().is_some_and(|keys| keys.contains(kept)) {
+        return Err(format!(
+            "the value is not kept under its deployment: {keys}"
+        ));
+    }
     page.close()?;
     let mut page = open(context, "index.html?plugin=granted", TALL)?;
     let apart = displays(&mut page, "granted needs your approval", origin)?;
+    page.key(&letter("y").down)?;
+    page.shows("granted ready")?;
+    page.key(&letter("s").down)?;
+    let separate = displays(&mut page, "stored:", "stored: absent")?;
     page.close()?;
-    Ok(vec![fetched, bounced, ran, stored, apart])
+    Ok(vec![
+        fetched,
+        bounced,
+        ran,
+        wrote,
+        reloaded,
+        format!("browser storage keys {keys}"),
+        apart,
+        separate,
+    ])
 }
 
 fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {

@@ -5,7 +5,9 @@ use tx_market::approval::Record;
 use tx_market::manifest::Manifest;
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, PluginInfo, block_on};
 use tx_ui::{Directory, First, Home, Launch, Opening, Start};
-use tx_web::{DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested};
+use tx_web::{
+    DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested, stored_key,
+};
 
 struct Site(HashMap<String, Vec<u8>>);
 
@@ -692,4 +694,49 @@ fn each_deployment_address_keeps_its_own_approvals() {
         approvals_key("/tenant-a", "alpha"),
         r#"["tx.approvals","/tenant-a","alpha"]"#
     );
+}
+
+#[test]
+fn each_deployment_address_keeps_its_own_stored_values_apart_from_its_approvals() {
+    assert_eq!(
+        stored_key("/tools/tx/", "alpha/notes"),
+        r#"["tx.storage","/tools/tx/","alpha/notes"]"#
+    );
+    assert_ne!(
+        stored_key("/tools/tx/", "alpha/notes"),
+        stored_key("/tools/tx/index.html", "alpha/notes")
+    );
+    assert_ne!(
+        stored_key("/tools/tx/", "alpha/notes"),
+        stored_key("/tools/tx/", "beta/notes")
+    );
+    assert_ne!(
+        stored_key("/tools/tx/", "alpha"),
+        approvals_key("/tools/tx/", "alpha")
+    );
+}
+
+#[test]
+fn a_plugin_approved_for_storage_is_scoped_to_its_marketplace_and_name() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [{ "name": "notes", "entry": "n.ts", "capabilities": { "storage": true } }] }),
+    )]);
+    let ledger = Kept::default();
+    let (start, deployed) = read(&site, "?plugin=notes", &ledger);
+    let First::Approval(approval) = start.first else {
+        panic!("the plugin is withheld");
+    };
+    assert_eq!(
+        approval.text,
+        [
+            "Marketplace alpha declares access that needs your approval:",
+            "  notes",
+            "    storage: keep values between runs",
+        ]
+    );
+    assert_eq!(deployed.approve(&approval), Ok(()));
+    let mut granted = launched("alpha", "n.ts", "notes");
+    granted.plugin.grant.storage = Some(String::from("alpha/notes"));
+    assert_eq!(deployed.open("notes"), Opening::Launch(granted));
 }
