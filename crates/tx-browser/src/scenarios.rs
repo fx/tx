@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 8] = [
+pub const SCENARIOS: [(&str, Scenario); 9] = [
     ("home screen", home),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
@@ -31,6 +31,7 @@ pub const SCENARIOS: [(&str, Scenario); 8] = [
     ("failure screens", failures),
     ("the time bound ends a runaway plugin and F8 recovers", time),
     ("the worker reaches no browser facility", isolation),
+    ("a module or an asset is read only up to its bound", bounded),
 ];
 
 struct Stroke {
@@ -404,4 +405,56 @@ fn isolation(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     }
     page.close()?;
     Ok(lines)
+}
+
+const MODULE_BOUND: u64 = 64 * 1024 * 1024 / 16;
+const ASSET_BOUND: u64 = 8 * 1024 * 1024;
+const SOCKET_SLACK: u64 = 64 * 1024 * 1024;
+
+fn stopped(server: &Server, path: &str, bound: u64) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    loop {
+        let stream = server.stream(path);
+        if stream.ended {
+            if stream.sent > bound + SOCKET_SLACK {
+                return Err(format!(
+                    "{} bytes of {path} were sent before the browser stopped, more than its bound of {bound} and what sockets buffer",
+                    stream.sent
+                ));
+            }
+            return Ok(format!(
+                "{path}: the browser stopped an endless body after {} bytes were sent (bound {bound})",
+                stream.sent
+            ));
+        }
+        if started.elapsed() > std::time::Duration::from_secs(20) {
+            return Err(format!(
+                "the browser kept reading {path}: {} bytes sent and still open",
+                stream.sent
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+fn bounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let server = context.server;
+    server.reset();
+    let mut page = open(context, "?plugin=endless", HEIGHT)?;
+    page.shows(&format!("a module is at most {MODULE_BOUND} bytes"))?;
+    page.close()?;
+    let module = stopped(
+        server,
+        "/tools/tx/marketplaces/fixtures/endless/index.ts",
+        MODULE_BOUND,
+    )?;
+    let mut page = open(context, "?plugin=huge", HEIGHT)?;
+    page.shows("huge asset")?;
+    let asset = stopped(
+        server,
+        "/tools/tx/marketplaces/fixtures/huge/big.png",
+        ASSET_BOUND,
+    )?;
+    page.close()?;
+    Ok(vec![module, asset])
 }

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
@@ -9,11 +10,25 @@ use std::{
 
 pub const PREFIX: &str = "/tools/tx/";
 const DEPLOYMENT: &str = "marketplaces/";
+const ENDLESS: [&str; 2] = [
+    "/tools/tx/marketplaces/fixtures/endless/index.ts",
+    "/tools/tx/marketplaces/fixtures/huge/big.png",
+];
+const CHUNK: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stream {
+    pub sent: u64,
+    pub ended: bool,
+}
+
+type Streams = Mutex<HashMap<String, Stream>>;
 
 #[derive(Clone)]
 pub struct Server {
     pub port: u16,
     requests: Arc<Mutex<Vec<String>>>,
+    streams: Arc<Streams>,
 }
 
 fn content_type(path: &Path) -> &'static str {
@@ -69,7 +84,30 @@ fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8], extra:
     );
 }
 
-fn serve(mut stream: TcpStream, bundle: &Path, deployment: &Path, requests: &Mutex<Vec<String>>) {
+fn endless(stream: &mut TcpStream, path: &str, streams: &Streams) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    let chunk = format!("{CHUNK:x}\r\n{}\r\n", "/".repeat(CHUNK));
+    let mut written = stream.write_all(head.as_bytes());
+    while written.is_ok() {
+        written = stream.write_all(chunk.as_bytes());
+        if written.is_ok()
+            && let Ok(mut streams) = streams.lock()
+        {
+            streams.entry(path.to_owned()).or_default().sent += CHUNK as u64;
+        }
+    }
+    if let Ok(mut streams) = streams.lock() {
+        streams.entry(path.to_owned()).or_default().ended = true;
+    }
+}
+
+fn serve(
+    mut stream: TcpStream,
+    bundle: &Path,
+    deployment: &Path,
+    requests: &Mutex<Vec<String>>,
+    streams: &Streams,
+) {
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() {
@@ -83,6 +121,10 @@ fn serve(mut stream: TcpStream, bundle: &Path, deployment: &Path, requests: &Mut
     let path = decoded(target.split(['?', '#']).next().unwrap_or("/"));
     if let Ok(mut log) = requests.lock() {
         log.push(path.clone());
+    }
+    if ENDLESS.contains(&path.as_str()) {
+        endless(&mut stream, &path, streams);
+        return;
     }
     if path == PREFIX.trim_end_matches('/') {
         respond(
@@ -117,24 +159,44 @@ impl Server {
             .map_err(|error| error.to_string())?
             .port();
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let log = Arc::clone(&requests);
+        let streams: Arc<Streams> = Arc::default();
+        let (log, endless) = (Arc::clone(&requests), Arc::clone(&streams));
         thread::spawn(move || {
             let bundle = Arc::new(bundle);
             let deployment = Arc::new(deployment);
             for stream in listener.incoming().flatten() {
-                let (bundle, deployment, log) = (
+                let (bundle, deployment, log, endless) = (
                     Arc::clone(&bundle),
                     Arc::clone(&deployment),
                     Arc::clone(&log),
+                    Arc::clone(&endless),
                 );
-                thread::spawn(move || serve(stream, &bundle, &deployment, &log));
+                thread::spawn(move || serve(stream, &bundle, &deployment, &log, &endless));
             }
         });
-        Ok(Self { port, requests })
+        Ok(Self {
+            port,
+            requests,
+            streams,
+        })
     }
 
     pub fn address(&self, query: &str) -> String {
         format!("http://127.0.0.1:{}{PREFIX}{query}", self.port)
+    }
+
+    pub fn stream(&self, path: &str) -> Stream {
+        self.streams
+            .lock()
+            .ok()
+            .and_then(|streams| streams.get(path).copied())
+            .unwrap_or_default()
+    }
+
+    pub fn reset(&self) {
+        if let Ok(mut streams) = self.streams.lock() {
+            streams.clear();
+        }
     }
 
     pub fn requests(&self) -> Vec<String> {

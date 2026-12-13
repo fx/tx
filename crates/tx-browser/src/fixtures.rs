@@ -130,6 +130,8 @@ tx.mount({
 });
 "#;
 
+const HUGE: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"huge asset\" }, { type: \"image\", src: \"big.png\", width: 8, height: 4 }] }),\n});\n";
+
 pub fn reload(generation: u32) -> String {
     format!(
         "tx.mount({{ view: () => ({{ type: \"text\", text: \"generation {generation}\" }}) }});\n"
@@ -167,8 +169,10 @@ impl Deployment {
             { "name": "spin", "entry": "spin/index.ts" },
             { "name": "probe", "entry": "probe/index.ts" },
             { "name": "reload", "entry": RELOAD },
+            { "name": "endless", "entry": "endless/index.ts" },
+            { "name": "huge", "entry": "huge/index.ts" },
         ] });
-        let files: [(&str, Vec<u8>); 8] = [
+        let files: [(&str, Vec<u8>); 9] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -177,6 +181,7 @@ impl Deployment {
             ("spin/index.ts", SPIN.into()),
             ("probe/index.ts", PROBE.into()),
             (RELOAD, reload(1).into_bytes()),
+            ("huge/index.ts", HUGE.into()),
         ];
         for (name, bytes) in files {
             write(&fixtures.join(name), &bytes)?;
