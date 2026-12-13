@@ -5,7 +5,7 @@
 Turn a plugin's description into a drawn screen on the desktop: validation, cell layout, drawing, the cycle that asks for a new description, keys and focus routing, images, reload, and the failure screen. Implements the [UI](../specs/ui/) spec.
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0047, 0048
 
 ## Motivation
