@@ -65,6 +65,7 @@ const intrinsic = Object.freeze({
   own: Object.hasOwn,
   read: Reflect.get,
   isArray: Array.isArray,
+  integer: Number.isInteger,
   promise: Promise,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
@@ -149,6 +150,39 @@ const print =
     }
   };
 
+const UNSET = Object.freeze({
+  value: undefined,
+  writable: true,
+  enumerable: true,
+  configurable: true,
+});
+
+const position = (held: unknown, at: unknown): boolean =>
+  intrinsic.isArray(held) &&
+  typeof at === "number" &&
+  intrinsic.integer(at) &&
+  at >= 0 &&
+  at < held.length;
+
+const cleared = (result: object, entry: unknown): void => {
+  if (typeof entry === "string") {
+    intrinsic.define(result, entry, UNSET);
+    return;
+  }
+  if (
+    !intrinsic.isArray(entry) ||
+    typeof entry[0] !== "string" ||
+    !intrinsic.own(result, entry[0])
+  ) {
+    return;
+  }
+  const held: unknown = intrinsic.read(result, entry[0]);
+  const at: unknown = entry[1];
+  if (position(held, at)) {
+    intrinsic.define(held as object, at as number, UNSET);
+  }
+};
+
 const revived = (result: unknown): unknown => {
   if (typeof result !== "object" || result === null || !intrinsic.own(result, UNDEFINED)) {
     return result;
@@ -160,15 +194,7 @@ const revived = (result: unknown): unknown => {
   }
   let index = 0;
   while (index < marked.length) {
-    const name: unknown = marked[index];
-    if (typeof name === "string") {
-      intrinsic.define(result, name, {
-        value: undefined,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    }
+    cleared(result, marked[index]);
     index += 1;
   }
   return result;

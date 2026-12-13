@@ -356,7 +356,7 @@ fn a_request_whose_copy_throws_is_rejected_and_frees_the_dialog() {
     );
 }
 
-const SELECTING: &str = "let shown = \"none\";\nconst members = (result: unknown): string => {\n  if (typeof result !== \"object\" || result === null) { return String(result); }\n  const held = result as Record<string, unknown>;\n  return Object.keys(held).sort().map((name) => `${name}=${JSON.stringify(held[name]) ?? \"undefined\"}`).join(\" \");\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"g\") { tx.grid.select({ message: \"Hosts\", rows: [{ cells: [\"a\"], value: undefined, actions: [{ label: \"go\", value: undefined }] }] }).then((result) => { shown = members(result); }); }\n  },\n  event: (happened: NodeEvent) => { shown = `${happened.id} ${members(happened.type === \"submit\" ? happened.result : undefined)}`; },\n});\n";
+const SELECTING: &str = "let shown = \"none\";\nconst written = (value: unknown): string => Array.isArray(value) ? `[${value.map((item: unknown) => `${written(item)}`).join(\",\")}]` : JSON.stringify(value) ?? \"undefined\";\nconst members = (result: unknown): string => {\n  if (typeof result !== \"object\" || result === null) { return String(result); }\n  const held = result as Record<string, unknown>;\n  return Object.keys(held).sort().map((name) => `${name}=${written(held[name])}`).join(\" \");\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"s\") { tx.select({ message: \"Pick\", multiple: true, options: [{ label: \"a\", value: undefined }, { label: \"b\", value: 1 }] }).then((result) => { shown = members(result); }); }\n    if (key.key === \"g\") { tx.grid.select({ message: \"Hosts\", rows: [{ cells: [\"a\"], value: undefined, actions: [{ label: \"go\", value: undefined }] }] }).then((result) => { shown = members(result); }); }\n  },\n  event: (happened: NodeEvent) => { shown = `${happened.id} ${members(happened.type === \"submit\" ? happened.result : undefined)}`; },\n});\n";
 
 #[test]
 fn a_selection_member_the_host_marks_undefined_reaches_the_plugin_present_and_undefined() {
@@ -392,5 +392,23 @@ fn a_selection_member_the_host_marks_undefined_reaches_the_plugin_present_and_un
             "fleet action=undefined value={{\"{}\":[\"n\"]}}",
             tx_plugin::UNDEFINED
         ))
+    );
+}
+
+#[test]
+fn a_select_result_keeps_an_undefined_value_and_undefined_ticks() {
+    let mut started = showing(SELECTING);
+    let isolate = &mut started.isolate;
+    key(isolate, "s");
+    assert_eq!(isolate.requests().map(|asked| asked.len()), Ok(1));
+    let result = json!({
+        "values": {},
+        "selected": [null, 1, null],
+        tx_plugin::UNDEFINED: ["value", ["selected", 0], ["selected", 7], ["values", 0], ["absent", 0], 3],
+    });
+    assert_eq!(isolate.settle(1, Settlement::Fulfil(Some(result))), Ok(()));
+    assert_eq!(
+        shown(isolate),
+        json!("selected=[undefined,1,null] value=undefined values={}")
     );
 }

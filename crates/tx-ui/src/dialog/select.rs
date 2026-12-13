@@ -6,7 +6,8 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use tx_plugin::UNDEFINED;
 
 use super::{
     Act, FLASH, Look, Outcome, Space,
@@ -638,7 +639,7 @@ impl Select {
     }
 
     fn result(&self, value: Option<&Value>, values: Vec<(String, String)>) -> Value {
-        let mut selected: Vec<Value> = self
+        let mut selected: Vec<Option<&Value>> = self
             .ticks
             .values()
             .flat_map(|ticks| {
@@ -646,12 +647,26 @@ impl Select {
                     .ticked
                     .iter()
                     .filter_map(|index| ticks.request.options.get(*index))
-                    .map(|choice| choice.value.clone().unwrap_or_default())
+                    .map(|choice| choice.value.as_ref())
             })
             .collect();
         if selected.is_empty() {
-            selected.push(value.cloned().unwrap_or_default());
+            selected.push(value);
         }
+        let mut undefined: Vec<Value> = Vec::new();
+        if value.is_none() {
+            undefined.push(Value::from("value"));
+        }
+        let selected = selected
+            .into_iter()
+            .enumerate()
+            .map(|(at, value)| {
+                value.cloned().unwrap_or_else(|| {
+                    undefined.push(json!(["selected", at]));
+                    Value::Null
+                })
+            })
+            .collect();
         let mut result = Map::new();
         result.insert(String::from("selected"), Value::Array(selected));
         if let Some(value) = value {
@@ -662,6 +677,9 @@ impl Select {
             .map(|(name, text)| (name, Value::String(text)))
             .collect();
         result.insert(String::from("values"), Value::Object(values));
+        if !undefined.is_empty() {
+            result.insert(String::from(UNDEFINED), Value::Array(undefined));
+        }
         Value::Object(result)
     }
 

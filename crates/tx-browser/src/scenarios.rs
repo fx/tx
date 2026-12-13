@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 16] = [
+pub const SCENARIOS: [(&str, Scenario); 17] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -37,6 +37,10 @@ pub const SCENARIOS: [(&str, Scenario); 16] = [
     (
         "a grid draws its table, keeps an undefined action and refuses printing from a screen",
         grid,
+    ),
+    (
+        "a select result keeps an undefined option value in both forms",
+        unset,
     ),
     ("each reserved key reaches the application", reserved),
     ("F8 reloads the edited plugin", reload),
@@ -517,6 +521,41 @@ fn grid(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         }
         page.shows(answered)?;
         notes.push(format!("acknowledged: {answered}"));
+    }
+    page.close()?;
+    Ok(notes)
+}
+
+fn unset(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=unset", HEIGHT)?;
+    page.shows("unset")?;
+    page.click()?;
+    let mut notes = Vec::new();
+    for (opening, answered) in [
+        (
+            None,
+            "node selected=[undefined,1] value=undefined values={}",
+        ),
+        (
+            Some(letter("p")),
+            "promise selected=[undefined,1] value=undefined values={}",
+        ),
+    ] {
+        if let Some(opening) = opening {
+            page.key(&opening.down)?;
+            page.shows("Pick")?;
+        }
+        for stroke in [
+            space(),
+            named("ArrowDown", "ArrowDown", 40, "down"),
+            space(),
+            named("ArrowUp", "ArrowUp", 38, "up"),
+            named("Enter", "Enter", 13, "enter"),
+        ] {
+            page.key(&stroke.down)?;
+        }
+        page.shows(answered)?;
+        notes.push(String::from(answered));
     }
     page.close()?;
     Ok(notes)

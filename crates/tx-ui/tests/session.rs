@@ -1601,3 +1601,69 @@ fn a_hidden_session_draws_nothing_until_it_is_shown_again() {
     block_on(session.shown(true));
     assert_eq!(first(&session), "views 2 50");
 }
+
+const UNSET: &str = r#"let shown = "none";
+let node = true;
+const written = (value: unknown): string =>
+  Array.isArray(value) ? `[${value.map(written).join(",")}]` : JSON.stringify(value) ?? "undefined";
+const members = (result: unknown): string => {
+  if (typeof result !== "object" || result === null) {
+    return String(result);
+  }
+  const held = result as Record<string, unknown>;
+  return Object.keys(held).sort().map((name) => `${name}=${written(held[name])}`).join(" ");
+};
+const request = {
+  message: "Pick",
+  multiple: true,
+  options: [{ label: "unset", value: undefined }, { label: "one", value: 1 }],
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      ...(node ? [{ type: "select", id: "node", request, focus: true }] : []),
+      { type: "text", text: shown },
+    ],
+  }),
+  key: (key: { key: string }) => {
+    if (key.key === "p") {
+      tx.select(request).then((result) => {
+        shown = `promise ${members(result)}`;
+      });
+    }
+  },
+  event: (happened: { id: string; type: string; result?: unknown }) => {
+    node = false;
+    shown = `${happened.id} ${members(happened.result)}`;
+  },
+});
+"#;
+
+fn settled(session: &mut Session<Desktop>, clock: &Manual) {
+    for _ in 0..2 {
+        clock.advance(Duration::from_millis(200));
+        block_on(session.tick());
+    }
+}
+
+#[test]
+fn an_undefined_option_value_reaches_the_screen_undefined_in_both_forms() {
+    let clock = Manual::default();
+    let mut session = Market::new(UNSET).open_tall(&clock);
+    assert_eq!(session.failure(), None);
+    let ticks = ["space", "down", "space", "up", "enter"];
+    keys(&mut session, &ticks);
+    settled(&mut session, &clock);
+    assert_eq!(
+        first(&session),
+        "node selected=[undefined,1] value=undefined values={}"
+    );
+    keys(&mut session, &["p"]);
+    keys(&mut session, &ticks);
+    settled(&mut session, &clock);
+    assert_eq!(
+        first(&session),
+        "promise selected=[undefined,1] value=undefined values={}"
+    );
+}
