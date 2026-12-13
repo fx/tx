@@ -126,12 +126,16 @@ run = [
 ]
 
 [tasks."release:package"]
-description = "Stage @fx/tx with target/dist/tx-linux-x64 and the stamped plugin API declarations, pack it into target/dist, and check what it holds"
+description = "Stage @fx/tx with target/dist/tx-linux-x64 and the stamped plugin API declarations, pack it into target/dist, check what it holds, and record its SHA-256 digest beside it"
 run = [
   "cargo run --quiet --locked --package tx-release -- package target/dist/tx-linux-x64 target/package",
   "npm pack ./target/package --ignore-scripts --json --pack-destination target/dist > target/pack.json",
-  "cargo run --quiet --locked --package tx-release -- packed target/pack.json",
+  "cargo run --quiet --locked --package tx-release -- packed target/pack.json target/dist",
 ]
+
+[tasks."release:agree"]
+description = "Compare the published @fx/tx in target/published with the package and tx-linux-x64 in target/dist, so no release assets are uploaded beside a package from another build"
+run = "cargo run --quiet --locked --package tx-release -- agree target/published target/dist"
 
 [tasks."release:sums"]
 description = "Write target/dist/SHA256SUMS over both executables and the web bundle"

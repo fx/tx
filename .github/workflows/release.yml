@@ -213,52 +213,72 @@ jobs:
     permissions:
       contents: write
       packages: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      RELEASE_SHA: ${{ needs.release.outputs.sha }}
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.release.outputs.version }}
+      TX_RELEASE_VERSION: ${{ needs.release.outputs.version }}
     steps:
-      - name: Download release candidates
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          name: release-candidates
-          path: release
-
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+          ref: ${{ needs.release.outputs.sha }}
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          version: 2026.8.11
+          install: true
+          install_args: rust
+          cache: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           registry-url: https://npm.pkg.github.com
           scope: "@fx"
+      - name: Download release candidates
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-candidates
+          path: target/dist
 
-      - name: Publish package and release assets
-        env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_SHA: ${{ needs.release.outputs.sha }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag }}
-          RELEASE_VERSION: ${{ needs.release.outputs.version }}
-        working-directory: release
+      - name: Check the release candidates
+        working-directory: target/dist
         run: |
           set -euo pipefail
-          archive="fx-tx-${RELEASE_VERSION}.tgz"
-          assets=(tx-linux-x64 tx-linux-arm64 tx-web.tar.gz SHA256SUMS)
           [[ "$RELEASE_TAG" == "v${RELEASE_VERSION}" ]]
           [[ "$(gh api "/repos/${GH_REPO}/commits/${RELEASE_TAG}" --jq .sha)" == "$RELEASE_SHA" ]]
           sha256sum --check --strict SHA256SUMS
           [[ "$(wc -l < SHA256SUMS)" == 3 ]]
-          [[ -f "$archive" ]]
+          sha256sum --check --strict "fx-tx-${RELEASE_VERSION}.tgz.sha256"
+          [[ "$(wc -l < "fx-tx-${RELEASE_VERSION}.tgz.sha256")" == 1 ]]
           chmod 755 tx-linux-x64 tx-linux-arm64
 
+      - name: Publish the package unless this version is already published
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: target/dist
+        run: |
+          set -euo pipefail
           published=$(npm view "@fx/tx@${RELEASE_VERSION}" version --registry https://npm.pkg.github.com 2>/dev/null || true)
           if [[ -z "$published" ]]; then
-            npm publish "./${archive}" --registry https://npm.pkg.github.com
-            [[ "$(npm view "@fx/tx@${RELEASE_VERSION}" version --registry https://npm.pkg.github.com)" == "$RELEASE_VERSION" ]]
-            mkdir ../published
-            npm pack "@fx/tx@${RELEASE_VERSION}" --ignore-scripts --pack-destination ../published --registry https://npm.pkg.github.com
-            cmp "$archive" "../published/${archive}"
+            npm publish "./fx-tx-${RELEASE_VERSION}.tgz" --registry https://npm.pkg.github.com
           else
             [[ "$published" == "$RELEASE_VERSION" ]]
-            echo "@fx/tx@${RELEASE_VERSION} is already published; refusing to overwrite it."
+            echo "@fx/tx@${RELEASE_VERSION} is already published; it is never overwritten."
           fi
+          [[ "$(npm view "@fx/tx@${RELEASE_VERSION}" version --registry https://npm.pkg.github.com)" == "$RELEASE_VERSION" ]]
+          mkdir -p ../published
+          npm pack "@fx/tx@${RELEASE_VERSION}" --ignore-scripts --pack-destination ../published --registry https://npm.pkg.github.com
 
+      - name: Check that the published package is this build
+        run: mise run release:agree
+
+      - name: Upload the release assets
+        working-directory: target/dist
+        run: |
+          set -euo pipefail
+          assets=(tx-linux-x64 tx-linux-arm64 tx-web.tar.gz SHA256SUMS)
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           for asset in "${assets[@]}"; do
             size=$(gh api "/repos/${GH_REPO}/releases/tags/${RELEASE_TAG}" \

@@ -1,16 +1,18 @@
 use std::{
     env, fs,
+    io::Write as _,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
 };
 
+use flate2::{Compression, write::GzEncoder};
 use serde_json::json;
 use tempfile::TempDir;
 use tx_release::{
-    ASSETS, Arch, DECLARATIONS, PACKAGE_FILES, SUMS, USAGE, VERSION, checked_desktop, desktop,
-    digest, invoke, manifest_version, native, package, packed, release_version, run, stamped, sums,
-    verify,
+    ASSETS, Arch, DECLARATIONS, DIGEST_SUFFIX, PACKAGE_FILES, SUMS, USAGE, VERSION, agree, agreed,
+    archive_name, checked_desktop, desktop, digest, entries, invoke, manifest_version, native,
+    package, packed, release_version, run, seal, stamped, sums, verify,
 };
 
 const USAGE_TEXT: &str = "usage: tx [<plugin> [arguments...]]\n\nhost commands:\n  marketplace  add, list\n  update       update tx\n";
@@ -57,6 +59,43 @@ impl Place {
             .collect();
         run(&arguments, self.0.path(), requested)
     }
+}
+
+fn tgz(files: &[(&str, &[u8])], mtime: u64) -> Vec<u8> {
+    let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    for (name, contents) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(mtime);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, format!("package/{name}"), *contents)
+            .expect("an entry");
+    }
+    builder
+        .into_inner()
+        .expect("the archive")
+        .finish()
+        .expect("the compressed archive")
+}
+
+fn published_files(executable: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("LICENSE", b"MIT\n".to_vec()),
+        ("README.md", b"# tx\n".to_vec()),
+        ("bin/tx", executable.to_vec()),
+        ("package.json", b"{}".to_vec()),
+        ("tx.d.ts", b"declare const tx: Tx;\n".to_vec()),
+    ]
+}
+
+fn archived(files: &[(&'static str, Vec<u8>)], mtime: u64) -> Vec<u8> {
+    let borrowed: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, contents)| (*name, contents.as_slice()))
+        .collect();
+    tgz(&borrowed, mtime)
 }
 
 fn header(arch: Arch) -> Vec<u8> {
@@ -533,6 +572,124 @@ fn the_checksums_refuse_an_executable_named_for_another_architecture() {
 }
 
 #[test]
+fn the_checked_archive_carries_its_digest() {
+    let place = Place::new();
+    let filename = archive_name(VERSION);
+    assert_eq!(filename, format!("fx-tx-{VERSION}.tgz"));
+    assert!(
+        seal(&place.path("dist"), VERSION)
+            .expect_err("no archive")
+            .starts_with("cannot read ")
+    );
+    place.write(&format!("dist/{filename}"), b"archive");
+    let line = format!("{}  {filename}", digest(b"archive"));
+    assert_eq!(seal(&place.path("dist"), VERSION), Ok(vec![line.clone()]));
+    assert_eq!(
+        fs::read_to_string(place.path(&format!("dist/{filename}{DIGEST_SUFFIX}")))
+            .expect("the digest file"),
+        format!("{line}\n")
+    );
+}
+
+#[test]
+fn a_published_package_agrees_with_an_identical_build_whatever_its_archive_bytes() {
+    let executable = header(Arch::X64);
+    let files = published_files(&executable);
+    let published = archived(&files, 0);
+    let mut reordered = files.clone();
+    reordered.reverse();
+    let staged = archived(&reordered, 499_162_500);
+    assert_ne!(published, staged);
+    let read = entries(&published, "the published package").expect("the entries");
+    assert_eq!(
+        read.keys().map(String::as_str).collect::<Vec<_>>(),
+        PACKAGE_FILES
+    );
+    assert_eq!(
+        agree(&published, &staged, &executable, VERSION),
+        Ok(vec![format!(
+            "the published @fx/tx {VERSION} holds this build's files, and its bin/tx is tx-linux-x64"
+        )])
+    );
+}
+
+#[test]
+fn a_published_package_that_differs_from_this_build_stops_the_upload() {
+    let executable = header(Arch::X64);
+    let files = published_files(&executable);
+    let published = archived(&files, 0);
+    let mut rebuilt = files.clone();
+    rebuilt[2].1.push(0);
+    rebuilt[4].1 = b"declare const tx: Other;\n".to_vec();
+    rebuilt.push(("extra.txt", b"extra".to_vec()));
+    let problem = agree(&published, &archived(&rebuilt, 0), &rebuilt[2].1, VERSION)
+        .expect_err("a different build");
+    assert!(
+        problem.starts_with(&format!(
+            "the published @fx/tx {VERSION} differs from this build in bin/tx, extra.txt, tx.d.ts, bin/tx against tx-linux-x64; "
+        )),
+        "{problem}"
+    );
+    assert!(problem.contains("nothing is uploaded"), "{problem}");
+    let problem = agree(&published, &published, b"another executable", VERSION)
+        .expect_err("an asset that is not the packaged executable");
+    assert!(
+        problem.contains("differs from this build in bin/tx against tx-linux-x64;"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn an_archive_that_cannot_be_read_is_refused() {
+    let mut truncated = tgz(&[("bin/tx", b"executable")], 0);
+    truncated.truncate(truncated.len() / 2);
+    for broken in [b"not an archive".to_vec(), truncated] {
+        let problem = agree(&broken, &broken, b"", VERSION).expect_err("a broken archive");
+        assert!(
+            problem
+                .starts_with("the published package is not a readable gzip-compressed tar archive"),
+            "{problem}"
+        );
+    }
+    let good = tgz(&[("bin/tx", b"executable")], 0);
+    let problem = agree(&good, b"garbage", b"executable", VERSION).expect_err("a broken staging");
+    assert!(
+        problem.starts_with("the staged package is not a readable"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn agreement_reads_the_published_and_staged_archives_and_the_executable() {
+    let place = Place::new();
+    let filename = archive_name(VERSION);
+    let executable = header(Arch::X64);
+    let files = published_files(&executable);
+    assert!(
+        agreed(&place.path("published"), &place.path("dist"), VERSION)
+            .expect_err("nothing to read")
+            .starts_with("cannot read ")
+    );
+    place.write(&format!("published/{filename}"), &archived(&files, 0));
+    place.write(&format!("dist/{filename}"), &archived(&files, 7));
+    place.write("dist/tx-linux-x64", &executable);
+    assert!(agreed(&place.path("published"), &place.path("dist"), VERSION).is_ok());
+    let (code, _) = place.run(&["agree", "published", "dist"], None);
+    assert_eq!(code, 0);
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(place.path("dist/tx-linux-x64"))
+        .expect("the executable");
+    file.write_all(b"rebuilt").expect("the executable changes");
+    let (code, lines) = place.run(&["agree", "published", "dist"], None);
+    assert_eq!(code, 1);
+    assert!(
+        lines[0].contains("bin/tx against tx-linux-x64"),
+        "{lines:?}"
+    );
+}
+
+#[test]
 fn each_command_reports_through_its_exit_code() {
     let place = Place::new();
     assert_eq!(place.run(&[], None), (2, vec![USAGE.to_owned()]));
@@ -555,7 +712,7 @@ fn each_command_reports_through_its_exit_code() {
         (1, true),
         "{lines:?}"
     );
-    let (code, lines) = place.run(&["packed", "pack.json"], None);
+    let (code, lines) = place.run(&["packed", "pack.json", "dist"], None);
     assert_eq!(
         (code, lines[0].starts_with("tx-release: cannot read ")),
         (1, true),
@@ -566,7 +723,16 @@ fn each_command_reports_through_its_exit_code() {
         "pack.json",
         report("@fx/tx", VERSION, &filename, &PACKAGE_FILES).as_bytes(),
     );
-    assert_eq!(place.run(&["packed", "pack.json"], None).0, 0);
+    assert_eq!(place.run(&["packed", "pack.json", "dist"], None).0, 1);
+    place.write(&format!("dist/{filename}"), b"archive");
+    let (code, lines) = place.run(&["packed", "pack.json", "dist"], None);
+    assert_eq!((code, lines.len()), (0, 2), "{lines:?}");
+    let (code, lines) = place.run(&["agree", "published", "dist"], None);
+    assert_eq!(
+        (code, lines[0].starts_with("tx-release: cannot read ")),
+        (1, true),
+        "{lines:?}"
+    );
     let (code, _) = place.run(&["sums", "dist"], None);
     assert_eq!(code, 1);
     place.executable("dist/tx-linux-x64", Arch::X64);

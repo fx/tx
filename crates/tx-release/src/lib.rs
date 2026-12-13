@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fmt::{self, Write as _},
     fs::{self, File},
     io::{self, Read},
@@ -7,16 +8,19 @@ use std::{
     process::{Command, Stdio},
 };
 
+use flate2::read::GzDecoder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tar::Archive;
 
-pub const USAGE: &str = "usage: tx-release desktop <executable> <dist> | tx-release package <executable> <staging> | tx-release packed <report> | tx-release sums <dist>";
+pub const USAGE: &str = "usage: tx-release desktop <executable> <dist> | tx-release package <executable> <staging> | tx-release packed <report> <dist> | tx-release agree <published> <dist> | tx-release sums <dist>";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const ASSETS: [&str; 3] = ["tx-linux-x64", "tx-linux-arm64", "tx-web.tar.gz"];
 pub const SUMS: &str = "SHA256SUMS";
 pub const PACKAGE: &str = "@fx/tx";
 pub const PACKAGE_FILES: [&str; 5] = ["LICENSE", "README.md", "bin/tx", "package.json", "tx.d.ts"];
 pub const DECLARATIONS: &str = "plugins/api/tx.d.ts";
+pub const DIGEST_SUFFIX: &str = ".sha256";
 const EXECUTABLE_MODE: u32 = 0o755;
 const ELF_HEADER: u64 = 20;
 const MACHINE_X64: u16 = 62;
@@ -216,6 +220,13 @@ fn read(path: &Path) -> Result<String, String> {
     )
 }
 
+fn bytes(path: &Path) -> Result<Vec<u8>, String> {
+    describe(
+        fs::read(path),
+        format_args!("cannot read {}", path.display()),
+    )
+}
+
 fn write(path: &Path, text: &str) -> Result<(), String> {
     describe(
         fs::write(path, text),
@@ -286,6 +297,11 @@ fn field<'a>(entry: &'a Value, name: &str) -> &'a str {
     entry.get(name).and_then(Value::as_str).unwrap_or_default()
 }
 
+#[must_use]
+pub fn archive_name(version: &str) -> String {
+    format!("fx-tx-{version}.tgz")
+}
+
 pub fn packed(report: &str, version: &str) -> Result<Vec<String>, String> {
     let Ok(report) = serde_json::from_str::<Value>(report) else {
         return Err("the npm pack report is not JSON".to_owned());
@@ -293,7 +309,7 @@ pub fn packed(report: &str, version: &str) -> Result<Vec<String>, String> {
     let Some(entry) = report.get(0) else {
         return Err("the npm pack report lists no package".to_owned());
     };
-    let filename = format!("fx-tx-{version}.tgz");
+    let filename = archive_name(version);
     let listed = entry.get("files").and_then(Value::as_array);
     let mut files: Vec<&str> = listed
         .into_iter()
@@ -360,13 +376,84 @@ pub fn sums(dist: &Path) -> Result<Vec<String>, String> {
     Ok(listing.lines().map(str::to_owned).collect())
 }
 
+pub fn seal(dist: &Path, version: &str) -> Result<Vec<String>, String> {
+    let filename = archive_name(version);
+    let line = format!("{}  {filename}", digest(&bytes(&dist.join(&filename))?));
+    write(
+        &dist.join(format!("{filename}{DIGEST_SUFFIX}")),
+        &format!("{line}\n"),
+    )?;
+    Ok(vec![line])
+}
+
+pub fn entries(archive: &[u8], label: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let context = format!("{label} is not a readable gzip-compressed tar archive");
+    let mut archive = Archive::new(GzDecoder::new(archive));
+    let mut files = BTreeMap::new();
+    for entry in describe(archive.entries(), format_args!("{context}"))? {
+        let mut entry = describe(entry, format_args!("{context}"))?;
+        let path = describe(entry.path(), format_args!("{context}"))?
+            .to_string_lossy()
+            .into_owned();
+        let mut contents = Vec::new();
+        describe(entry.read_to_end(&mut contents), format_args!("{context}"))?;
+        let name = path.strip_prefix("package/").unwrap_or(&path).to_owned();
+        files.insert(name, contents);
+    }
+    Ok(files)
+}
+
+pub fn agree(
+    published: &[u8],
+    staged: &[u8],
+    executable: &[u8],
+    version: &str,
+) -> Result<Vec<String>, String> {
+    let published = entries(published, "the published package")?;
+    let staged = entries(staged, "the staged package")?;
+    let names: BTreeSet<&String> = published.keys().chain(staged.keys()).collect();
+    let mut differing: Vec<String> = names
+        .into_iter()
+        .filter(|name| published.get(*name) != staged.get(*name))
+        .cloned()
+        .collect();
+    if published.get("bin/tx").map(Vec::as_slice) != Some(executable) {
+        differing.push(format!("bin/tx against {}", Arch::X64.asset()));
+    }
+    if differing.is_empty() {
+        return Ok(vec![format!(
+            "the published {PACKAGE} {version} holds this build's files, and its bin/tx is {}",
+            Arch::X64.asset()
+        )]);
+    }
+    Err(format!(
+        "the published {PACKAGE} {version} differs from this build in {}; a published version is never overwritten and builds are not reproducible, so nothing is uploaded and the package and the release assets cannot disagree",
+        differing.join(", ")
+    ))
+}
+
+pub fn agreed(published: &Path, dist: &Path, version: &str) -> Result<Vec<String>, String> {
+    let filename = archive_name(version);
+    agree(
+        &bytes(&published.join(&filename))?,
+        &bytes(&dist.join(&filename))?,
+        &bytes(&dist.join(Arch::X64.asset()))?,
+        version,
+    )
+}
+
 fn dispatch(arguments: &[&str], root: &Path, version: &str) -> Result<Vec<String>, String> {
     match arguments {
         ["desktop", executable, dist] => desktop(&root.join(executable), &root.join(dist), version),
         ["package", executable, staging] => {
             package(root, &root.join(executable), &root.join(staging), version)
         }
-        ["packed", report] => packed(&read(&root.join(report))?, version),
+        ["packed", report, dist] => {
+            let mut lines = packed(&read(&root.join(report))?, version)?;
+            lines.extend(seal(&root.join(dist), version)?);
+            Ok(lines)
+        }
+        ["agree", published, dist] => agreed(&root.join(published), &root.join(dist), version),
         ["sums", dist] => sums(&root.join(dist)),
         _ => Err(USAGE.to_owned()),
     }
