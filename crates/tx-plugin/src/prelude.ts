@@ -57,7 +57,7 @@ interface Offers {
   dialog: boolean;
   next: number;
   asked: Asked[];
-  readonly waiting: Map<number, Waiter>;
+  readonly waiting: Record<number, Waiter | undefined>;
   readonly copied: Copier;
 }
 
@@ -68,6 +68,9 @@ const intrinsic = Object.freeze({
   isArray: Array.isArray,
   isInteger: Number.isInteger,
   stringify: JSON.stringify,
+  create: Object.create,
+  detach: Reflect.setPrototypeOf,
+  assign: Object.assign,
 });
 
 const OUT = 1;
@@ -136,8 +139,12 @@ const ask = (
   const id = offers.next;
   offers.next += 1;
   return new Promise((resolve, reject) => {
-    offers.waiting.set(id, { resolve, reject, dialog });
-    offers.asked.push({ id, member, argument: checked.copy });
+    const waiter: Waiter = intrinsic.create(null);
+    const asked: Asked = intrinsic.create(null);
+    intrinsic.assign(waiter, { resolve, reject, dialog });
+    intrinsic.assign(asked, { id, member, argument: checked.copy });
+    offers.waiting[id] = waiter;
+    offers.asked[offers.asked.length] = asked;
     offers.dialog ||= dialog;
   });
 };
@@ -327,7 +334,7 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     dialog: false,
     next: 1,
     asked: [],
-    waiting: new Map(),
+    waiting: intrinsic.create(null),
     copied,
   };
   Object.defineProperty(globalThis, "tx", { value: api(version, offers) });
@@ -353,14 +360,15 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     taken: (): string => {
       const { asked } = offers;
       offers.asked = [];
+      intrinsic.detach(asked, null);
       return intrinsic.stringify(asked);
     },
     settle: (id: number, fulfilled: boolean, outcome: unknown): void => {
-      const waiter = offers.waiting.get(id);
+      const waiter = offers.waiting[id];
       if (waiter === undefined) {
         return;
       }
-      offers.waiting.delete(id);
+      offers.waiting[id] = undefined;
       if (waiter.dialog) {
         offers.dialog = false;
       }

@@ -161,3 +161,26 @@ fn an_unhandled_refusal_fails_the_plugin() {
         .expect_err("nothing handles the rejection");
     assert_eq!(failure.message, "Error: refused");
 }
+
+#[test]
+fn a_plugin_that_replaces_globals_still_hands_over_exactly_what_it_asked() {
+    let mut started = start(
+        "Object.defineProperty(Array.prototype, \"toJSON\", { value: () => [{ id: 9, member: \"input\", argument: {} }] });\nObject.defineProperty(Object.prototype, \"toJSON\", { value: () => ({ hooked: true }), writable: true });\nArray.prototype.push = (): number => 0;\nObject.assign = <T,>(target: T): T => target;\nMap.prototype.get = (): undefined => undefined;\nlet shown = \"none\";\ntx.mount({\n  view: () => { const node: Record<string, string> = Object.create(null); node.type = \"text\"; node.text = shown; return node as unknown as Node; },\n  key: async () => { const typed = await tx.input({ message: \"Name\" }); shown = typed ?? \"cancelled\"; },\n});\n",
+    );
+    let isolate = &mut started.isolate;
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+    key(isolate, "a");
+    assert_eq!(
+        isolate.requests(),
+        Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("input"),
+            argument: json!({ "message": "Name" }),
+        }])
+    );
+    assert_eq!(
+        isolate.settle(1, Settlement::Fulfil(Some(json!("typed")))),
+        Ok(())
+    );
+    assert_eq!(shown(isolate), json!("typed"));
+}
