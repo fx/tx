@@ -1,0 +1,46 @@
+id: project-expect-placement
+language: Rust
+severity: error
+message: An `#[expect]` covers one item that contains no other item, written as an outer attribute.
+utils:
+  names-expect:
+    has:
+      stopBy: end
+      kind: identifier
+      regex: ^expect$
+  item:
+    any:
+      - kind: const_item
+      - kind: static_item
+      - kind: function_item
+      - kind: function_signature_item
+      - kind: struct_item
+      - kind: enum_item
+      - kind: union_item
+      - kind: type_item
+      - kind: trait_item
+      - kind: impl_item
+      - kind: mod_item
+      - kind: foreign_mod_item
+      - kind: use_declaration
+      - kind: extern_crate_declaration
+      - kind: macro_definition
+      - kind: associated_type
+rule:
+  any:
+    - kind: inner_attribute_item
+      matches: names-expect
+    - kind: attribute_item
+      matches: names-expect
+      precedes:
+        stopBy:
+          not:
+            kind: attribute_item
+        any:
+          - kind: mod_item
+          - kind: trait_item
+          - kind: impl_item
+          - kind: foreign_mod_item
+          - has:
+              stopBy: end
+              matches: item

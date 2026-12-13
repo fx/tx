@@ -1,0 +1,57 @@
+id: project-expect-placement
+valid:
+  - |
+    #[expect(clippy::cast_possible_truncation, reason = "fixture")]
+    fn leaf() -> u8 { 300_u16 as u8 }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    struct Leaf { field: u8 }
+  - |
+    impl Leaf {
+        #[expect(clippy::unused_self, reason = "fixture")]
+        #[must_use]
+        fn method(&self) -> u8 { 0 }
+    }
+  - |
+    fn statement() {
+        #[expect(unused_variables, reason = "fixture")]
+        let unused = 0;
+    }
+  - |
+    #[must_use]
+    mod plain {}
+invalid:
+  - |
+    #![expect(dead_code, reason = "fixture")]
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    mod module {
+        fn inner() {}
+    }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    mod declared;
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    trait Shape {
+        fn area(&self) -> f32;
+    }
+  - |
+    #[expect(clippy::unused_self, reason = "fixture")]
+    impl Leaf {
+        fn method(&self) {}
+    }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    fn outer() {
+        fn nested() {}
+    }
+  - |
+    #[expect(dead_code, reason = "fixture")]
+    #[inline]
+    fn outer_with_attributes() {
+        struct Nested;
+    }
+  - |
+    #[cfg_attr(test, expect(dead_code, reason = "fixture"))]
+    mod conditional {}

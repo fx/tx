@@ -1,0 +1,20 @@
+id: project-ignore-reason
+valid:
+  - |
+    #[test]
+    #[ignore = "needs a display"]
+    fn draws() {}
+  - |
+    #[cfg_attr(not(feature = "display"), ignore = "needs a display")]
+    fn draws_conditionally() {}
+  - |
+    #[test]
+    fn runs() {}
+invalid:
+  - |
+    #[test]
+    #[ignore]
+    fn silent() {}
+  - |
+    #[cfg_attr(ci, ignore)]
+    fn conditionally_silent() {}

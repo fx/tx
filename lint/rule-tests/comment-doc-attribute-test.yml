@@ -1,0 +1,25 @@
+id: comment-doc-attribute
+valid:
+  - |
+    #[must_use]
+    fn documented_by_name() -> bool { true }
+  - |
+    #[expect(clippy::doc_markdown, reason = "fixture")]
+    fn doc_in_a_longer_name() {}
+  - |
+    const DOC: &str = "#[doc = \"text\"]";
+invalid:
+  - |
+    #[doc = "outer documentation"]
+    fn outer() {}
+  - |
+    #![doc = "inner documentation"]
+  - |
+    #[doc = include_str!("README.md")]
+    fn included() {}
+  - |
+    #[cfg_attr(test, doc = "conditional documentation")]
+    fn conditional() {}
+  - |
+    #[doc(hidden)]
+    fn hidden() {}

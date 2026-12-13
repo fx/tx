@@ -1,0 +1,27 @@
+id: comment-syntax
+valid:
+  - |
+    const ADDRESS: &str = "https://example.com/path";
+  - |
+    const MARKERS: &str = "// /* */ /// //! /** */ /*! */";
+  - |
+    const RAW: &str = r#"/* not a comment */ // nor this"#;
+  - |
+    const BYTE: &[u8] = b"//";
+  - |
+    const SLASH: char = '/';
+invalid:
+  - |
+    fn line() {} // line
+  - |
+    fn block() {} /* block */
+  - |
+    /// outer documentation
+    fn outer_line() {}
+  - |
+    //! inner documentation
+  - |
+    /** outer block documentation */
+    fn outer_block() {}
+  - |
+    /*! inner block documentation */

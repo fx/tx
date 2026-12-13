@@ -1,0 +1,7 @@
+[[directive]]
+tool = "ast-grep"
+token = "ast-grep-ignore"
+
+[[directive]]
+tool = "rustfmt"
+token = "@generated"
