@@ -5,7 +5,7 @@
 Give `tx` its two ways in: the command line that resolves a name to a host command or a plugin and runs plugin commands headless, and the application shell, which opens on the plugin that claims the home screen and switches between plugins. Implements [Architecture: Command Line](../specs/architecture/index.md#command-line), [Application Shell](../specs/architecture/index.md#application-shell) and [Plugin System: Plugin Commands](../specs/plugin-system/index.md#plugin-commands).
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049, 0050, 0051
 
 ## Motivation
@@ -67,27 +67,28 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Command-line resolution
-  - [ ] Root options, host command names, plugin names, and unknown commands
-  - [ ] Root usage listing host commands and installed plugins with descriptions
-  - [ ] Exit status mapping
-- [ ] Headless plugin commands
-  - [ ] Run a command with arguments, working directory, terminal facts, incremental input, and ordered output
-  - [ ] Exit status from the returned value; failures on standard error
-  - [ ] Tests that run with no display server
-- [ ] Home screen and switching
-  - [ ] Resolve the home screen claim; show the no-claim diagnostic with the reserved keys
-  - [ ] Open, return, keep state for the session, and reload
-- [ ] Opening a screen from the command line
-  - [ ] `tx <plugin> [arguments]` for a screen-only plugin
-  - [ ] A command handing over to its screen
-- [ ] Marketplaces on the web
-  - [ ] Read the deployment's marketplace index and manifests and validate them with `tx-market`
-  - [ ] Resolve names and the home screen claim from them and open a plugin by address, with a browser test
+- [x] Command-line resolution
+  - [x] Root options, host command names, plugin names, and unknown commands
+  - [x] Root usage listing host commands and installed plugins with descriptions
+  - [x] Exit status mapping
+- [x] Headless plugin commands
+  - [x] Run a command with arguments, working directory, terminal facts, incremental input, and ordered output
+  - [x] Exit status from the returned value; failures on standard error
+  - [x] Tests that run with no display server
+- [x] Home screen and switching
+  - [x] Resolve the home screen claim; show the no-claim diagnostic with the reserved keys
+  - [x] Open, return, keep state for the session, and reload
+- [x] Opening a screen from the command line
+  - [x] `tx <plugin> [arguments]` for a screen-only plugin
+  - [x] A command handing over to its screen
+- [x] Marketplaces on the web
+  - [x] Read the deployment's marketplace index and manifests and validate them with `tx-market`
+  - [x] Resolve names and the home screen claim from them and open a plugin by address, with a browser test
 
 ## Open Questions
 
-- [ ] Does a plugin left for the home screen keep running for the whole session? The spec says its state is kept; whether it may be suspended is open in the Architecture spec.
+- [x] Does a plugin left for the home screen keep running for the whole session? The spec says its state is kept; whether it may be suspended is open in the Architecture spec.
+  - **Decision (2026-12-13)**: A plugin left for the home screen keeps its isolate running for the whole session. It is not suspended; it is only no longer asked for views. Keeping it running is what keeps its state exactly as it was left, with nothing to save or restore, and a plugin that is not shown costs only its memory, since it is asked for nothing until it is shown again.
 
 ## References
 

@@ -451,7 +451,7 @@ changes:
     path: changes/0052-add-the-launch-surface.md
     description: Resolve the command line, run plugin commands headless, and open the application on the plugin that claims the home screen
     spec: architecture
-    status: draft
+    status: complete
     depends_on: ["0049", "0050", "0051"]
   - id: "0053"
     name: grant-declared-capabilities
