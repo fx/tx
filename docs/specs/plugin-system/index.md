@@ -797,6 +797,7 @@ These are starting values, taken from the prototype. They are design values, not
 | One synchronous run of plugin code | 1 second |
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
+| Values one plugin stores | 1 MiB, per [Config: The Size Bound](../config/index.md#the-size-bound) |
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
 | Collected output of one program | 1 MiB for each of standard output and standard error |
@@ -869,3 +870,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-12 | Initial spec for `tx` 3 | [0048-run-plugins-in-an-isolate](../../changes/0048-run-plugins-in-an-isolate.md) |
 | 2026-12-12 | Open question on deeply nested plugin source overflowing the stack while types are stripped | [0048-run-plugins-in-an-isolate](../../changes/0048-run-plugins-in-an-isolate.md) |
 | 2026-12-13 | The web's content security policy recorded against the open question on web isolation; the memory bound is not enforced on the web | [0050-add-the-web-target](../../changes/0050-add-the-web-target.md) |
+| 2026-12-13 | The per-plugin storage bound added to the initial limits | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |

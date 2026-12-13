@@ -1,13 +1,9 @@
-use std::{
-    fs,
-    io::{ErrorKind, Write},
-    path::Path,
-};
+use std::path::Path;
 
 use serde_json::{Map, Value};
 
 use crate::{
-    describe,
+    document,
     name::{derive_git_name, derive_local_name, is_name},
     source::{Source, classify_requested},
 };
@@ -37,21 +33,8 @@ impl Entry {
     }
 }
 
-fn read_document(path: &Path) -> Result<Map<String, Value>, String> {
-    let text = match fs::read(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Map::new()),
-        Err(error) => return describe(Err(error), format_args!("cannot read {}", path.display())),
-    };
-    match serde_json::from_slice(&text) {
-        Ok(Value::Object(document)) => Ok(document),
-        Ok(_) => Err(format!("{} must hold a JSON object", path.display())),
-        Err(error) => Err(format!("{} is not valid JSON: {error}", path.display())),
-    }
-}
-
-fn entries(document: &Map<String, Value>, path: &Path) -> Result<Vec<Entry>, String> {
-    let Some(value) = document.get(PROPERTY) else {
+fn entries(value: Option<&Value>, path: &Path) -> Result<Vec<Entry>, String> {
+    let Some(value) = value else {
         return Ok(Vec::new());
     };
     let invalid = || {
@@ -81,50 +64,24 @@ fn entries(document: &Map<String, Value>, path: &Path) -> Result<Vec<Entry>, Str
 }
 
 pub fn read(path: &Path) -> Result<Vec<Entry>, String> {
-    entries(&read_document(path)?, path)
+    entries(document::read(path)?.property(PROPERTY)?.as_ref(), path)
 }
 
-fn write(path: &Path, document: &Map<String, Value>) -> Result<(), String> {
-    let directory = path.parent().unwrap_or(path);
-    describe(
-        fs::create_dir_all(directory),
-        format_args!("cannot create {}", directory.display()),
-    )?;
-    let mut text = serde_json::to_string_pretty(document).unwrap_or_default();
-    text.push('\n');
-    let mut file = describe(
-        tempfile::NamedTempFile::new_in(directory),
-        format_args!("cannot write {}", path.display()),
-    )?;
-    describe(
-        file.write_all(text.as_bytes()),
-        format_args!("cannot write {}", path.display()),
-    )?;
-    let temporary = file.into_temp_path();
-    describe(
-        fs::rename(&temporary, path),
-        format_args!("cannot write {}", path.display()),
-    )
-}
-
-fn update(
-    path: &Path,
-    change: impl FnOnce(Vec<(Entry, Value)>) -> Vec<Value>,
-) -> Result<(), String> {
-    let mut document = read_document(path)?;
-    let parsed = entries(&document, path)?;
-    let values = document
-        .get(PROPERTY)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let changed = change(parsed.into_iter().zip(values).collect());
-    document.insert(PROPERTY.to_owned(), Value::Array(changed));
-    write(path, &document)
+fn update(path: &Path, change: &dyn Fn(Vec<(Entry, Value)>) -> Vec<Value>) -> Result<(), String> {
+    document::update(path, &mut |document| {
+        let values = document.property(PROPERTY)?;
+        let parsed = entries(values.as_ref(), path)?;
+        let values = values
+            .and_then(|values| values.as_array().cloned())
+            .unwrap_or_default();
+        let changed = change(parsed.into_iter().zip(values).collect());
+        document.set(PROPERTY, &Value::Array(changed));
+        Ok(true)
+    })
 }
 
 pub fn record(path: &Path, directory: &Path, source: &str, name: &str) -> Result<(), String> {
-    update(path, |entries| {
+    update(path, &|entries| {
         let mut recorded = Map::new();
         recorded.insert("source".to_owned(), Value::String(source.to_owned()));
         recorded.insert("name".to_owned(), Value::String(name.to_owned()));
@@ -143,7 +100,7 @@ pub fn record(path: &Path, directory: &Path, source: &str, name: &str) -> Result
 }
 
 pub fn forget(path: &Path, directory: &Path, name: &str) -> Result<(), String> {
-    update(path, |entries| {
+    update(path, &|entries| {
         entries
             .into_iter()
             .filter(|(entry, _)| entry.resolve_name(directory).as_deref() != Ok(name))

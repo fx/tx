@@ -9,7 +9,7 @@ pub const UNKNOWN: &str = "the plugin asked for a capability in a form tx does n
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grant {
     pub clipboard: bool,
-    pub storage: bool,
+    pub storage: Option<String>,
     pub fetch: Vec<String>,
     pub exec: Vec<String>,
     pub plugins: bool,
@@ -219,6 +219,13 @@ impl Gate {
             return Err(unanswered("plugins.open"));
         }
         Ok(())
+    }
+
+    pub fn storage(&self) -> Result<&str, String> {
+        self.grant
+            .storage
+            .as_deref()
+            .ok_or_else(|| refused("storage"))
     }
 
     pub fn list(&self) -> Result<(), String> {

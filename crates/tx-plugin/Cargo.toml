@@ -10,6 +10,7 @@ publish.workspace = true
 oxc = { version = "=0.162.0", features = ["ast_visit", "codegen", "semantic", "transformer"] }
 oxc_sourcemap = "=11.0.0"
 serde_json = "=1.0.157"
+tx-json = { path = "../tx-json" }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = { version = "=0.2.191", default-features = false }

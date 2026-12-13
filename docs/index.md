@@ -24,7 +24,7 @@
 | 0051 | [Add Marketplaces](changes/0051-add-marketplaces.md) | [Plugin System](specs/plugin-system/) | complete | 0047 |
 | 0052 | [Add the Launch Surface](changes/0052-add-the-launch-surface.md) | [Architecture](specs/architecture/) | complete | 0049, 0050, 0051 |
 | 0053 | [Grant Declared Capabilities](changes/0053-grant-declared-capabilities.md) | [Plugin System](specs/plugin-system/) | complete | 0048, 0050, 0051, 0052 |
-| 0054 | [Add Plugin Storage](changes/0054-add-plugin-storage.md) | [Config](specs/config/) | draft | 0053 |
+| 0054 | [Add Plugin Storage](changes/0054-add-plugin-storage.md) | [Config](specs/config/) | complete | 0053 |
 | 0055 | [Theme the Application](changes/0055-theme-the-application.md) | [Theming](specs/theming/) | complete | 0049 |
 | 0056 | [Add Select and Input Nodes](changes/0056-add-select-and-input-nodes.md) | [Dialogs](specs/dialogs/) | complete | 0049, 0055 |
 | 0057 | [Add Grid Nodes and Printing](changes/0057-add-grid-nodes-and-printing.md) | [Grid](specs/grid/) | complete | 0052, 0055, 0056 |

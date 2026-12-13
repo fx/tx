@@ -23,11 +23,13 @@ use serde_json::json;
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
     OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, UNKNOWN, is_redirect, joined, listing,
-    origin, too_large, unowned, unprovided,
+    origin, too_large, unowned,
 };
+use crate::storage::{Shelf, stored};
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub type Listing = Arc<dyn Fn() -> Vec<PluginInfo> + Send + Sync>;
+pub type Shelved = Arc<dyn Shelf + Send + Sync>;
 
 fn reason<T, E: fmt::Display>(result: Result<T, E>, context: &str) -> Result<T, String> {
     match result {
@@ -281,6 +283,7 @@ pub(crate) struct Host {
     effects: RefCell<Vec<Effect>>,
     notify: Option<Notify>,
     listing: Listing,
+    shelf: Option<Shelved>,
     client: OnceCell<Result<Client, String>>,
 }
 
@@ -293,7 +296,12 @@ impl Drop for During<'_> {
 }
 
 impl Host {
-    pub(crate) fn new(gate: Gate, notify: Option<Notify>, listing: Listing) -> Self {
+    pub(crate) fn new(
+        gate: Gate,
+        notify: Option<Notify>,
+        listing: Listing,
+        shelf: Option<Shelved>,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
             gate,
@@ -304,6 +312,7 @@ impl Host {
             effects: RefCell::default(),
             notify,
             listing,
+            shelf,
             client: OnceCell::new(),
         }
     }
@@ -368,7 +377,12 @@ impl Host {
             }),
             "fetch" => self.fetch(id, json, bytes),
             "exec" => self.exec(id, context, json),
-            "storage" => Err(unprovided("storage", "")),
+            "storage" => stored(
+                &self.gate,
+                self.shelf.as_deref().map(|shelf| shelf as &dyn Shelf),
+                json,
+            )
+            .map(|delivery| self.complete(id, move || Ok(delivery))),
             _ => Err(UNKNOWN.to_owned()),
         };
         outcome.err()
@@ -420,7 +434,12 @@ mod tests {
     };
 
     fn host(grant: Grant) -> Host {
-        Host::new(Gate::new(grant, Target::Desktop), None, Arc::new(Vec::new))
+        Host::new(
+            Gate::new(grant, Target::Desktop),
+            None,
+            Arc::new(Vec::new),
+            None,
+        )
     }
 
     #[test]
@@ -450,9 +469,9 @@ mod tests {
     }
 
     #[test]
-    fn an_approved_storage_declaration_is_refused_as_not_provided() {
+    fn an_approved_storage_declaration_without_a_shelf_is_refused_as_not_provided() {
         let host = host(Grant {
-            storage: true,
+            storage: Some(String::from("tools/notes")),
             ..Grant::default()
         });
         assert_eq!(
@@ -488,6 +507,7 @@ mod tests {
                 let _ = wake.send(());
             })),
             Arc::new(board),
+            None,
         );
         let _key = host.during(Context {
             headless: false,

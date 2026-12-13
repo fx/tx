@@ -46,10 +46,12 @@ pub trait Directory {
 }
 
 #[must_use]
-pub fn grant(capabilities: &Capabilities) -> Grant {
+pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Grant {
     Grant {
         clipboard: capabilities.clipboard,
-        storage: capabilities.storage,
+        storage: capabilities
+            .storage
+            .then(|| format!("{marketplace}/{plugin}")),
         fetch: capabilities.fetch.clone(),
         exec: capabilities.exec.clone(),
         plugins: capabilities.plugins,
@@ -89,15 +91,18 @@ pub fn admitted(admission: Admission<'_>, located: &Located<'_>) -> Opening {
         Admission::Granted {
             found,
             capabilities,
-        } => Opening::Launch(Launch {
-            plugin: Plugin {
-                marketplace: located.marketplaces[found.marketplace].1.clone(),
-                entry: found.plugin.entry.clone(),
-                grant: grant(&capabilities),
-            },
-            name: found.plugin.name.clone(),
-            args: Vec::new(),
-        }),
+        } => {
+            let (marketplace, path) = &located.marketplaces[found.marketplace];
+            Opening::Launch(Launch {
+                plugin: Plugin {
+                    marketplace: path.clone(),
+                    entry: found.plugin.entry.clone(),
+                    grant: grant(&capabilities, marketplace, &found.plugin.name),
+                },
+                name: found.plugin.name.clone(),
+                args: Vec::new(),
+            })
+        }
         Admission::Withheld { request, .. } => Opening::Approval(Approval::of(name, &request)),
         Admission::Unsupported(found) => {
             let marketplace = &located.marketplaces[found.marketplace].0;

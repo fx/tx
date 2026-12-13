@@ -19,10 +19,20 @@ const HOST: &str = "tx";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const FILE_BOUND: u64 = 1024 * 1024;
 const APPROVALS: &str = "tx.approvals";
+const STORED: &str = "tx.storage";
+
+fn kept_key(kind: &str, pathname: &str, name: &str) -> String {
+    json!([kind, pathname, name]).to_string()
+}
 
 #[must_use]
 pub fn approvals_key(pathname: &str, marketplace: &str) -> String {
-    json!([APPROVALS, pathname, marketplace]).to_string()
+    kept_key(APPROVALS, pathname, marketplace)
+}
+
+#[must_use]
+pub fn stored_key(pathname: &str, scope: &str) -> String {
+    kept_key(STORED, pathname, scope)
 }
 
 fn refused(message: impl Into<String>) -> Failure {

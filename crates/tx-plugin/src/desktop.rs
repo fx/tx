@@ -27,7 +27,7 @@ use crate::{
         overtime,
     },
     marketplace::Marketplace,
-    perform::{Host, Listing, Notify},
+    perform::{Host, Listing, Notify, Shelved},
     strip::{Language, Stripped, strip},
     text::Utf8,
 };
@@ -69,6 +69,7 @@ pub struct Desktop {
     limits: Limits,
     notify: Option<Notify>,
     listing: Listing,
+    shelf: Option<Shelved>,
 }
 
 impl Desktop {
@@ -79,6 +80,7 @@ impl Desktop {
             limits,
             notify: None,
             listing: Arc::new(Vec::new),
+            shelf: None,
         }
     }
 
@@ -87,6 +89,14 @@ impl Desktop {
         Self {
             notify,
             listing,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn storing(self, store: Shelved) -> Self {
+        Self {
+            shelf: Some(store),
             ..self
         }
     }
@@ -551,6 +561,7 @@ impl Desktop {
             Gate::new(plugin.grant.clone(), Target::Desktop),
             self.notify.clone(),
             Arc::clone(&self.listing),
+            self.shelf.clone(),
         ));
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
@@ -562,7 +573,8 @@ impl Desktop {
                 let copied = exported(&ctx, PLAIN_NAME, &plain.code, "copied")?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
-                let connection: Object = connect.call((requester(&ctx, &capabilities)?,))?;
+                let connection: Object =
+                    connect.call((requester(&ctx, &capabilities)?, copied.clone()))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;

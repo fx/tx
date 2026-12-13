@@ -13,14 +13,19 @@ interface Pending {
 
 interface Link {
   readonly ask: Ask;
+  readonly copier: Copier;
   readonly pending: Map<number, Pending>;
   next: number;
 }
+
+type Copier = (value: unknown, path?: string) => { problem: string | undefined; copy: unknown };
 
 const intrinsic = Object.freeze({
   read: Reflect.get,
   freeze: Object.freeze,
   keys: Object.keys,
+  descriptor: Object.getOwnPropertyDescriptor,
+  finite: Number.isFinite,
   isArray: Array.isArray,
   stringify: JSON.stringify,
   parse: JSON.parse,
@@ -33,6 +38,14 @@ const intrinsic = Object.freeze({
 
 const invalid = (message: string): Promise<never> =>
   intrinsic.promise.reject(new intrinsic.typeError(message));
+
+const guarded = (work: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    return work();
+  } catch (thrown) {
+    return intrinsic.promise.reject(thrown);
+  }
+};
 
 const plain = (bytes: Uint8Array | undefined): readonly number[] | undefined => {
   if (bytes === undefined) {
@@ -147,6 +160,45 @@ const running = (link: Link, request: unknown): Promise<unknown> => {
   return ask(link, "exec", intrinsic.stringify({ program, args, cwd, stdin, attach }));
 };
 
+const unrepresented = (value: unknown, path: string): string | undefined => {
+  if (value === undefined) {
+    return `${path} is undefined`;
+  }
+  if (typeof value === "number" && !intrinsic.finite(value)) {
+    return `${path} is not a finite number`;
+  }
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const listed = intrinsic.isArray(value);
+  for (const name of intrinsic.keys(value)) {
+    let inner = `${path}.${name}`;
+    if (listed) {
+      inner = `${path}[${name}]`;
+    }
+    const problem = unrepresented(intrinsic.read(value, name), inner);
+    if (problem !== undefined) {
+      return problem;
+    }
+  }
+  return undefined;
+};
+
+const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise<unknown> => {
+  if (typeof key !== "string") {
+    return invalid(`tx.storage.${op} expects a string key`);
+  }
+  if (op !== "write") {
+    return ask(link, "storage", intrinsic.stringify({ op, key }));
+  }
+  const checked = link.copier(value, "value");
+  const problem = checked.problem ?? unrepresented(checked.copy, "value");
+  if (problem !== undefined) {
+    return invalid(`tx.storage.write cannot store the value: ${problem}`);
+  }
+  return ask(link, "storage", intrinsic.stringify({ op, key, value: checked.copy }));
+};
+
 const capabilities = (link: Link) => ({
   clipboard: Object.freeze({
     write: (text: string): void => {
@@ -157,17 +209,19 @@ const capabilities = (link: Link) => ({
     },
   }),
   storage: Object.freeze({
-    read: (): Promise<never> => ask(link, "storage", "null") as Promise<never>,
-    write: (): Promise<never> => ask(link, "storage", "null") as Promise<never>,
-    remove: (): Promise<never> => ask(link, "storage", "null") as Promise<never>,
+    read: (key: string): Promise<unknown> => guarded(() => storing(link, "read", key)),
+    write: (key: string, value: unknown): Promise<void> =>
+      guarded(() => storing(link, "write", key, value)) as Promise<void>,
+    remove: (key: string): Promise<void> =>
+      guarded(() => storing(link, "remove", key)) as Promise<void>,
   }),
   fetch: (request: FetchRequest): Promise<FetchResponse> =>
-    fetching(link, request) as Promise<FetchResponse>,
+    guarded(() => fetching(link, request)) as Promise<FetchResponse>,
   exec: (request: ExecRequest): Promise<ExecResult> =>
-    running(link, request) as Promise<ExecResult>,
+    guarded(() => running(link, request)) as Promise<ExecResult>,
   plugins: Object.freeze({
     list: (): Promise<readonly PluginInfo[]> =>
-      ask(link, "list", "null") as Promise<readonly PluginInfo[]>,
+      guarded(() => ask(link, "list", "null")) as Promise<readonly PluginInfo[]>,
     open: (name: string): void => {
       if (typeof name !== "string") {
         throw new intrinsic.typeError("tx.plugins.open expects a plugin name");
@@ -188,6 +242,13 @@ const frozenEach = (values: unknown): unknown => {
 
 const delivered = (kind: string, json: string, bytes: Uint8Array | undefined): unknown => {
   const value: unknown = intrinsic.parse(json);
+  if (kind === "storage") {
+    const text: unknown = intrinsic.descriptor(value as object, "text")?.value;
+    if (typeof text !== "string") {
+      return undefined;
+    }
+    return intrinsic.parse(text);
+  }
   if (kind === "fetch" && typeof value === "object" && value !== null) {
     return intrinsic.freeze({
       status: intrinsic.read(value, "status"),
@@ -206,7 +267,9 @@ const settle = (link: Link, answer: Answer): void => {
   }
   link.pending.delete(answer.id);
   if (answer.ok) {
-    waiting.resolve(delivered(waiting.kind, answer.json, answer.bytes));
+    waiting.resolve(
+      guarded(() => intrinsic.promise.resolve(delivered(waiting.kind, answer.json, answer.bytes))),
+    );
   } else {
     waiting.reject(new intrinsic.error(answer.json));
   }
@@ -225,8 +288,8 @@ export interface Connection {
   readonly waiting: () => boolean;
 }
 
-export const connect = (request: Ask): Connection => {
-  const link: Link = { ask: request, pending: new Map(), next: 0 };
+export const connect = (request: Ask, copier: Copier): Connection => {
+  const link: Link = { ask: request, copier, pending: new Map(), next: 0 };
   return Object.freeze({
     api: capabilities(link),
     settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined): void => {

@@ -13,6 +13,7 @@ mod marketplace;
 mod module;
 #[cfg(not(target_family = "wasm"))]
 mod perform;
+mod storage;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
 mod text;
@@ -24,7 +25,7 @@ use std::{path::PathBuf, time::Duration};
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
 #[cfg(target_family = "wasm")]
-pub use browser::{Deployment, Listing, Notify, Web, WebIsolate};
+pub use browser::{Deployment, Listing, Notify, Shelved, Web, WebIsolate};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, Target, is_redirect,
@@ -35,8 +36,12 @@ pub use command::{Ending, Invocation, Streams, Terminal};
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 #[cfg(not(target_family = "wasm"))]
-pub use perform::{Listing, Notify};
+pub use perform::{Listing, Notify, Shelved};
 pub use serde_json::Value;
+pub use storage::{
+    Change, Entry, STORAGE_BOUND, Shelf, kept, oversized_storage, rewritten, stored, stored_size,
+};
+pub use tx_json::Name;
 pub use worker::{Answer, Asked, Fetch, Script};
 
 pub const UNDEFINED: &str = "tx:undefined";

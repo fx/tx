@@ -18,6 +18,7 @@ use tx_plugin::{
     Limits, Offer, Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target,
     block_on, listing, oversized_clipboard,
 };
+use tx_plugin::{Change, Entry, Name, Shelf, stored};
 
 const VERSION: &str = "3.0.0-test";
 const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
@@ -102,8 +103,26 @@ impl Fetch for Sent {
 
 type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
+#[derive(Default)]
+struct Kept(RefCell<HashMap<String, Entry>>);
+
+impl Shelf for Kept {
+    fn entry(&self, scope: &str) -> Result<Entry, String> {
+        Ok(self.0.borrow().get(scope).cloned().unwrap_or_default())
+    }
+
+    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
+        let mut entry = self.entry(scope)?;
+        if change(&mut entry) {
+            self.0.borrow_mut().insert(scope.to_owned(), entry);
+        }
+        Ok(())
+    }
+}
+
 struct Page {
     gate: Gate,
+    kept: Rc<Kept>,
     moment: Moment,
     names: Vec<String>,
     asked: Vec<Asked>,
@@ -208,6 +227,7 @@ impl Page {
         });
         let mut page = Self {
             gate,
+            kept: Rc::default(),
             moment: Moment::default(),
             names: vec![String::from("notes")],
             asked: Vec::new(),
@@ -308,6 +328,7 @@ impl Page {
             "exec" => ExecRequest::parse(&asked.json)
                 .and_then(|request| self.gate.exec(self.moment, &request))
                 .map(|()| Delivery::value(Value::Null)),
+            "storage" => stored(&self.gate, Some(&*self.kept), &asked.json),
             _ => FetchRequest::parse(&asked.json, asked.bytes).and_then(|request| {
                 let origin = request
                     .url
@@ -1559,6 +1580,41 @@ fn the_script_names_its_modules_and_its_requests() {
 }
 
 const ASKING: &str = r#"
+const inputs: Record<string, () => unknown> = {
+  getter: () => ({ get url(): string { throw new Error("getter"); }, get program(): string { throw new Error("getter"); } }),
+  trap: () => new Proxy({}, { get: () => { throw new Error("trap"); }, ownKeys: () => { throw new Error("trap"); }, getPrototypeOf: () => { throw new Error("trap"); } }),
+  revoked: () => { const made = Proxy.revocable({}, {}); made.revoke(); return made.proxy; },
+  number: () => 5,
+};
+const probes: Record<string, (input: any) => Promise<unknown>> = {
+  read: (input) => tx.storage.read(input),
+  remove: (input) => tx.storage.remove(input),
+  key: (input) => tx.storage.write(input, 1),
+  write: (input) => tx.storage.write("kept", [input, () => 1]),
+  fetch: (input) => tx.fetch(input),
+  headers: (input) => tx.fetch({ url: "https://api.example.com/", headers: input }),
+  body: (input) => tx.fetch({ url: "https://api.example.com/", body: input }),
+  exec: (input) => tx.exec(input),
+  args: (input) => tx.exec({ program: "printf", args: input }),
+};
+const hostile = (): Promise<unknown> => {
+  const outcomes: Record<string, string> = {};
+  const settling: Promise<void>[] = [];
+  for (const probe of Object.keys(probes)) {
+    for (const input of Object.keys(inputs)) {
+      const name = `${probe} ${input}`;
+      try {
+        settling.push(probes[probe](inputs[input]()).then(
+          () => { outcomes[name] = "resolved"; },
+          (error) => { outcomes[name] = error.name === "Error" ? `rejected ${error.message}` : `rejected ${error.name}`; },
+        ));
+      } catch (error) {
+        outcomes[name] = `thrown ${(error as Error).message}`;
+      }
+    }
+  }
+  return Promise.all(settling).then(() => outcomes);
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
@@ -1573,6 +1629,28 @@ const act = (order: any): Promise<unknown> => {
   if (order.exec) return tx.exec(order.exec);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
+  if (order.hostile) return hostile();
+  if (order.store) {
+    const [member, ...given] = order.store;
+    return (tx.storage as any)[member](...given).then((value: unknown) => value === undefined ? { absent: true } : { value });
+  }
+  if (order.cyclic) {
+    const value: Record<string, unknown> = {};
+    value.self = value;
+    return tx.storage.write("key", value);
+  }
+  if (order.lost) return tx.storage.write("key", { lost: undefined });
+  if (order.unpaired) {
+    const value = { list: ["\udc00x", { "\ud83d": "z\ud800" }], pair: "\ud83d\ude00" };
+    return tx.storage.write("k\ud800", value)
+      .then(() => Promise.all([tx.storage.read("k\ud800"), tx.storage.read("k\ud801"), tx.storage.read("k")]))
+      .then(([back, other, plain]: any[]) => ({
+        same: JSON.stringify(back) === JSON.stringify(value),
+        unit: back.list[0].charCodeAt(0),
+        named: Object.keys(back.list[1])[0].charCodeAt(0),
+        others: [other, plain].every((read) => read === undefined),
+      }));
+  }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -2389,25 +2467,192 @@ fn a_dialog_result_after_a_key_is_no_gesture_on_the_web_or_the_desktop() {
     assert_eq!(text(&seen[4]), ungestured("dialog"));
 }
 
-#[test]
-fn on_the_web_an_approved_storage_declaration_is_refused_as_not_provided() {
-    let mut page = asking(Grant {
-        storage: true,
+impl Page {
+    fn store(&mut self, given: &Value) -> Value {
+        if self.order(&json!({ "store": given })) == Reply::Waiting {
+            for asked in self.asked() {
+                let completion = self.respond(asked);
+                self.complete(completion).expect("the storage call settles");
+            }
+        }
+        self.shown()
+    }
+}
+
+fn storing(scope: &str) -> Page {
+    asking(Grant {
+        storage: Some(scope.to_owned()),
         ..Grant::default()
-    });
-    assert_eq!(page.order(&json!({ "storage": true })), Reply::Waiting);
+    })
+}
+
+#[test]
+fn on_the_web_storage_is_asked_of_the_page_in_the_desktop_s_form() {
+    let mut page = storing("tools/notes");
+    assert_eq!(
+        page.order(&json!({ "store": ["write", "key", { "a": [1, null] }] })),
+        Reply::Waiting
+    );
     let asked = page.asked();
     assert_eq!(
         (asked[0].kind.as_str(), asked[0].json.as_str()),
-        ("storage", "null")
+        (
+            "storage",
+            r#"{"op":"write","key":"key","value":{"a":[1,null]}}"#
+        )
     );
-    page.complete(Completion {
-        id: asked[0].id,
-        outcome: Err(tx_plugin::unprovided("storage", "")),
-    })
-    .expect("the refusal is settled");
+    let completion = page.respond(asked[0].clone());
+    page.complete(completion).expect("the write settles");
+    assert_eq!(page.shown(), json!({ "ok": { "absent": true } }));
+    assert_eq!(
+        page.store(&json!(["read", "key"])),
+        json!({ "ok": { "value": { "a": [1, null] } } })
+    );
+    assert_eq!(
+        page.store(&json!(["read", "other"])),
+        json!({ "ok": { "absent": true } })
+    );
+    assert_eq!(
+        page.store(&json!(["remove", "key"])),
+        json!({ "ok": { "absent": true } })
+    );
+    assert_eq!(
+        page.store(&json!(["remove", "key"])),
+        json!({ "ok": { "absent": true } })
+    );
+    assert_eq!(
+        page.store(&json!(["read", "key"])),
+        json!({ "ok": { "absent": true } })
+    );
+}
+
+#[test]
+fn on_the_web_a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() {
+    let mut page = storing("tools/notes");
+    assert_eq!(page.order(&json!({ "unpaired": true })), Reply::Waiting);
+    let mut asked = page.asked();
+    assert_eq!(
+        asked[0].json,
+        r#"{"op":"write","key":"k\ud800","value":{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}}"#
+    );
+    while !asked.is_empty() {
+        for request in asked {
+            let completion = page.respond(request);
+            page.complete(completion).expect("the storage call settles");
+        }
+        asked = page.asked();
+    }
     assert_eq!(
         page.shown(),
-        json!({ "error": "tx.storage is refused: this target does not provide the storage capability" })
+        json!({ "ok": { "same": true, "unit": 0xdc00, "named": 0xd83d, "others": true } })
     );
+}
+
+#[test]
+fn on_the_web_a_value_too_deep_for_the_isolate_to_parse_rejects_the_read() {
+    let mut page = storing("tools/notes");
+    let mut entry = Entry::default();
+    entry.set(
+        Name::of("deep"),
+        format!("{}{}", "[".repeat(100_000), "]".repeat(100_000)),
+    );
+    entry.set(Name::of("shallow"), String::from("1"));
+    page.kept
+        .0
+        .borrow_mut()
+        .insert(String::from("tools/notes"), entry);
+    assert_eq!(
+        page.store(&json!(["read", "deep"])),
+        json!({ "error": "Maximum call stack size exceeded" })
+    );
+    assert_eq!(
+        page.store(&json!(["read", "shallow"])),
+        json!({ "ok": { "value": 1 } })
+    );
+}
+
+#[test]
+fn on_the_web_two_plugins_writing_one_key_each_read_their_own_value() {
+    let mut notes = storing("tools/notes");
+    let mut board = storing("other/notes");
+    board.kept = Rc::clone(&notes.kept);
+    notes.store(&json!(["write", "settings", "notes"]));
+    board.store(&json!(["write", "settings", "board"]));
+    assert_eq!(
+        notes.store(&json!(["read", "settings"])),
+        json!({ "ok": { "value": "notes" } })
+    );
+    assert_eq!(
+        board.store(&json!(["read", "settings"])),
+        json!({ "ok": { "value": "board" } })
+    );
+}
+
+#[test]
+fn on_the_web_a_value_json_cannot_represent_never_reaches_the_page() {
+    let mut page = storing("tools/notes");
+    page.order(&json!({ "cyclic": true }));
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.storage.write cannot store the value: value.self refers to a node that contains it" })
+    );
+    page.order(&json!({ "lost": true }));
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.storage.write cannot store the value: value.lost is undefined" })
+    );
+    assert_eq!(page.asked(), []);
+    assert!(page.kept.0.borrow().is_empty());
+}
+
+#[test]
+fn on_the_web_an_unapproved_plugin_stores_nothing() {
+    let mut page = asking(Grant::default());
+    for given in [
+        json!(["read", "key"]),
+        json!(["write", "key", 1]),
+        json!(["remove", "key"]),
+    ] {
+        assert_eq!(page.store(&given), web_refused("storage"));
+    }
+    assert!(page.kept.0.borrow().is_empty());
+}
+
+fn every_failure_rejected() -> Value {
+    let thrown = [
+        "write getter",
+        "write trap",
+        "fetch getter",
+        "fetch trap",
+        "headers getter",
+        "headers trap",
+        "body trap",
+        "exec getter",
+        "exec trap",
+    ];
+    let mut outcomes = serde_json::Map::new();
+    for probe in [
+        "read", "remove", "key", "write", "fetch", "headers", "body", "exec", "args",
+    ] {
+        for input in ["getter", "trap", "revoked", "number"] {
+            let name = format!("{probe} {input}");
+            let mut outcome = String::from("rejected TypeError");
+            if thrown.contains(&name.as_str()) {
+                outcome = format!("rejected {input}");
+            }
+            outcomes.insert(name, Value::String(outcome));
+        }
+    }
+    Value::Object(outcomes)
+}
+
+#[test]
+fn on_the_web_a_throwing_getter_a_throwing_proxy_or_a_wrong_argument_rejects_and_never_throws() {
+    let mut page = asking(Grant::default());
+    assert_eq!(
+        page.order(&json!({ "hostile": true })),
+        Reply::Value(Value::Null)
+    );
+    assert_eq!(page.shown(), json!({ "ok": every_failure_rejected() }));
+    assert_eq!(page.asked(), []);
 }
