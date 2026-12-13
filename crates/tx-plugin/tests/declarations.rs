@@ -2,7 +2,9 @@ use std::{collections::HashMap, fs, path::PathBuf};
 
 use oxc::{
     allocator::Allocator,
-    ast::ast::{Statement, TSInterfaceDeclaration, TSSignature, TSType, TSTypeName},
+    ast::ast::{
+        Statement, TSInterfaceDeclaration, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
+    },
     parser::Parser,
     span::SourceType,
 };
@@ -27,10 +29,24 @@ fn start(marketplace: PathBuf, entry: &str) -> DesktopIsolate {
         .expect("the plugin starts")
 }
 
-fn kind(annotated: &TSType<'_>, interfaces: &Interfaces<'_>) -> Value {
+#[derive(Clone, Copy)]
+enum Optional {
+    Refused,
+    Present,
+}
+
+fn kind(annotated: &TSType<'_>, interfaces: &Interfaces<'_>, optional: Optional) -> Value {
     match annotated {
         TSType::TSFunctionType(_) => json!("function"),
         TSType::TSStringKeyword(_) => json!("string"),
+        TSType::TSNumberKeyword(_) => json!("number"),
+        TSType::TSBooleanKeyword(_) => json!("boolean"),
+        TSType::TSArrayType(_) => json!("array"),
+        TSType::TSTypeOperatorType(operator)
+            if operator.operator == TSTypeOperatorOperator::Readonly =>
+        {
+            kind(&operator.type_annotation, interfaces, optional)
+        }
         TSType::TSTypeReference(reference) => {
             let TSTypeName::IdentifierReference(name) = &reference.type_name else {
                 panic!("a member type must name an interface of the declarations");
@@ -43,13 +59,17 @@ fn kind(annotated: &TSType<'_>, interfaces: &Interfaces<'_>) -> Value {
                 "{} must list its members itself",
                 interface.id.name
             );
-            members(interface, interfaces)
+            members(interface, interfaces, optional)
         }
         other => panic!("the parity test does not know the member type {other:?}"),
     }
 }
 
-fn members(interface: &TSInterfaceDeclaration<'_>, interfaces: &Interfaces<'_>) -> Value {
+fn members(
+    interface: &TSInterfaceDeclaration<'_>,
+    interfaces: &Interfaces<'_>,
+    optional: Optional,
+) -> Value {
     let members: Map<String, Value> = interface
         .body
         .body
@@ -67,9 +87,15 @@ fn members(interface: &TSInterfaceDeclaration<'_>, interfaces: &Interfaces<'_>) 
                 .expect("a named member")
                 .display()
                 .to_string();
-            assert!(!property.optional, "{name} is declared optional");
+            assert!(
+                !property.optional || matches!(optional, Optional::Present),
+                "{name} is declared optional"
+            );
             let annotation = property.type_annotation.as_ref().expect("a typed member");
-            (name, kind(&annotation.type_annotation, interfaces))
+            (
+                name,
+                kind(&annotation.type_annotation, interfaces, optional),
+            )
         })
         .collect();
     Value::Object(members)
@@ -108,18 +134,29 @@ fn declared() -> Value {
         })
         .expect("the declarations declare tx");
     let annotation = tx.type_annotation.as_ref().expect("tx has a type");
-    kind(&annotation.type_annotation, &interfaces)
+    let invocation = interfaces
+        .get("Invocation")
+        .expect("the declarations declare Invocation");
+    json!({
+        "tx": kind(&annotation.type_annotation, &interfaces, Optional::Refused),
+        "invocation": members(invocation, &interfaces, Optional::Present),
+    })
 }
 
 fn built() -> Value {
     let marketplace = TempDir::new().expect("a temporary directory");
     fs::write(
         marketplace.path().join("index.js"),
-        "const shape = (value) => Object.fromEntries(Reflect.ownKeys(value).map((key) => {\n  const member = value[key];\n  return [String(key), typeof member === \"object\" && member !== null ? shape(member) : typeof member];\n}));\ntx.command(() => shape(tx));\n",
+        "const shape = (value) => Object.fromEntries(Reflect.ownKeys(value).map((key) => {\n  const member = value[key];\n  if (Array.isArray(member)) {\n    return [String(key), \"array\"];\n  }\n  return [String(key), typeof member === \"object\" && member !== null ? shape(member) : typeof member];\n}));\ntx.command((invocation) => ({ tx: shape(tx), invocation: shape(invocation) }));\n",
     )
     .expect("the plugin is written");
     let mut isolate = start(marketplace.path().to_path_buf(), "index.js");
-    match isolate.call(Offer::Command, "", &[]) {
+    let invocation = json!({
+        "args": ["a"],
+        "cwd": "/",
+        "terminal": { "stdin": false, "stdout": true, "stderr": true, "columns": 80 },
+    });
+    match isolate.call(Offer::Command, "", &[invocation]) {
         Ok(Reply::Value(shape)) => shape,
         other => panic!("the shape of tx was not returned: {other:?}"),
     }

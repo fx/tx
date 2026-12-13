@@ -486,6 +486,33 @@ fn every_capability_member_exists_and_refuses() {
 }
 
 #[test]
+fn every_invocation_member_exists_and_refuses() {
+    let mut isolate = single(
+        "tx.command(async (invocation: { args: string[]; read: () => Promise<unknown>; out: () => void; err: () => void; open: () => void }) => {\n  const refusals: string[] = [];\n  for (const member of [\"out\", \"err\", \"open\"] as const) {\n    try {\n      invocation[member]();\n      refusals.push(\"returned\");\n    } catch (error: unknown) {\n      refusals.push(String(error));\n    }\n  }\n  refusals.push(await invocation.read().then(() => \"resolved\", (error: unknown) => String(error)));\n  refusals.push(invocation.args.join(\" \"));\n  return refusals;\n});\n",
+    )
+    .start("index.ts")
+    .expect("the plugin starts");
+    let refusal = |member: &str| {
+        format!("Error: invocation.{member} is refused: this host does not provide it yet")
+    };
+    let invocation = json!({
+        "args": ["a", "b"],
+        "cwd": "/",
+        "terminal": { "stdin": false, "stdout": false, "stderr": false },
+    });
+    assert_eq!(
+        isolate.call(Offer::Command, "", &[invocation]),
+        Ok(Reply::Value(json!([
+            refusal("out"),
+            refusal("err"),
+            refusal("open"),
+            refusal("read"),
+            "a b",
+        ])))
+    );
+}
+
+#[test]
 fn there_is_no_ambient_authority() {
     let names = command_value(
         "const names = Object.getOwnPropertyNames(globalThis).sort();\ntx.command(() => names);\n",
@@ -1064,20 +1091,19 @@ fn results_are_bounded_by_the_memory_bound() {
         memory: 1024 * 1024,
         ..Limits::default()
     };
-    let source = "tx.command((size: number) => \"r\".repeat(size));\n";
+    let source = "tx.command((invocation: { text: string; size: number }) => invocation.text.repeat(invocation.size));\n";
     let mut isolate = single(source)
         .start_with("index.ts", limits)
         .expect("the plugin starts");
+    let limit =
+        "the plugin returned more than 65536 bytes of data, a sixteenth of the memory bound";
     assert_eq!(
-        isolate.call(Offer::Command, "", &[json!(65_534)]),
+        isolate.call(Offer::Command, "", &[json!({"text": "r", "size": 65_534})]),
         Ok(Reply::Value(json!("r".repeat(65_534))))
     );
     let failure = isolate
-        .call(Offer::Command, "", &[json!(65_535)])
+        .call(Offer::Command, "", &[json!({"text": "r", "size": 65_535})])
         .expect_err("the result is too large");
     assert_eq!(failure.cause, Cause::Exception);
-    assert_eq!(
-        failure.message,
-        "the plugin returned more than 65536 bytes of data, a sixteenth of the memory bound"
-    );
+    assert_eq!(failure.message, limit);
 }

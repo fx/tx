@@ -80,12 +80,37 @@ const api = (version: string, offers: Offers): Tx =>
     ...capabilities,
   });
 
+const unprovided = (member: string): Error =>
+  new Error(`invocation.${member} is refused: this host does not provide it yet`);
+
+const fields = (data: unknown): object => {
+  if (typeof data === "object" && data !== null) {
+    return data;
+  }
+  return {};
+};
+
+const invocation = (data: unknown): unknown =>
+  Object.freeze({
+    ...fields(data),
+    read: (): Promise<never> => Promise.reject(unprovided("read")),
+    out: (): never => {
+      throw unprovided("out");
+    },
+    err: (): never => {
+      throw unprovided("err");
+    },
+    open: (): never => {
+      throw unprovided("open");
+    },
+  });
+
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
   if (target === "command") {
     if (offers.command === undefined) {
       throw new Error("the plugin offers no command");
     }
-    return Reflect.apply(offers.command, undefined, args);
+    return Reflect.apply(offers.command, undefined, [invocation(args[0])]);
   }
   if (offers.screen === undefined) {
     throw new Error("the plugin offers no screen");
