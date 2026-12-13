@@ -3,7 +3,7 @@ use std::{collections::HashMap, future, path::PathBuf};
 use serde_json::{Value, json};
 use tx_market::manifest::Manifest;
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, block_on};
-use tx_ui::{Launch, Opening};
+use tx_ui::{First, Home, Launch, Start};
 use tx_web::{DEPLOYMENT, FILE_BOUND, opening, requested};
 
 struct Site(HashMap<String, Vec<u8>>);
@@ -57,8 +57,16 @@ fn deployment() -> Site {
     ])
 }
 
-fn refused(name: &str, message: &str) -> Opening {
-    Opening::Refused {
+fn started(fetch: &Site, query: &str) -> Start<()> {
+    block_on(opening(fetch, query))
+}
+
+fn first(fetch: &Site, query: &str) -> First<()> {
+    started(fetch, query).first
+}
+
+fn refused(name: &str, message: &str) -> First<()> {
+    First::Refused {
         name: name.to_owned(),
         failure: Failure {
             cause: Cause::Load,
@@ -88,14 +96,14 @@ fn the_plugin_parameter_is_read_from_the_query() {
 
 #[test]
 fn an_address_without_a_plugin_opens_the_home_screen() {
-    assert_eq!(block_on(opening(&deployment(), "")), Opening::Home);
-    assert_eq!(block_on(opening(&site(&[]), "?other=1")), Opening::Home);
+    assert_eq!(first(&deployment(), ""), First::Home);
+    assert_eq!(first(&site(&[]), "?other=1"), First::Home);
 }
 
 #[test]
 fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_first() {
     let launch = |marketplace: &str, entry: &str, name: &str| {
-        Opening::Plugin(Launch {
+        First::Plugin(Launch {
             plugin: Plugin {
                 marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
                 entry: entry.to_owned(),
@@ -105,11 +113,11 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
         })
     };
     assert_eq!(
-        block_on(opening(&deployment(), "?plugin=board")),
+        first(&deployment(), "?plugin=board"),
         launch("games", "board/index.ts", "board")
     );
     assert_eq!(
-        block_on(opening(&deployment(), "?plugin=notes&args=--force")),
+        first(&deployment(), "?plugin=notes&args=--force"),
         launch("games", "elsewhere.ts", "notes")
     );
     let notes =
@@ -124,7 +132,7 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
         ("alpha/.tx/config.json", notes("alpha.ts")),
     ]);
     assert_eq!(
-        block_on(opening(&unordered, "?plugin=notes")),
+        first(&unordered, "?plugin=notes"),
         launch("Zeta", "upper.ts", "notes")
     );
     let lower = site(&[
@@ -136,7 +144,7 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
         ("alpha/.tx/config.json", notes("alpha.ts")),
     ]);
     assert_eq!(
-        block_on(opening(&lower, "?plugin=notes")),
+        first(&lower, "?plugin=notes"),
         launch("alpha", "alpha.ts", "notes")
     );
 }
@@ -144,7 +152,7 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
 #[test]
 fn a_name_no_marketplace_offers_is_an_unknown_plugin_and_locates_no_file() {
     assert_eq!(
-        block_on(opening(&deployment(), "?plugin=chess")),
+        first(&deployment(), "?plugin=chess"),
         refused(
             "chess",
             "unknown plugin \"chess\": no marketplace of this deployment offers a plugin by that name"
@@ -158,7 +166,7 @@ fn a_name_no_marketplace_offers_is_an_unknown_plugin_and_locates_no_file() {
         "?plugin=a%2Fb",
     ] {
         assert_eq!(
-            block_on(opening(&deployment(), query)),
+            first(&deployment(), query),
             refused(
                 "tx",
                 "unknown plugin: the address names no plugin by a valid plugin name"
@@ -205,7 +213,7 @@ fn a_deployment_that_cannot_be_read_is_reported() {
         ),
     ] {
         assert_eq!(
-            block_on(opening(&site(&files), "?plugin=board")),
+            first(&site(&files), "?plugin=board"),
             refused("board", &message)
         );
     }
@@ -225,17 +233,14 @@ fn a_file_of_the_deployment_is_read_only_up_to_its_bound() {
         ("tools/.tx/config.json", manifest.clone()),
     ]);
     assert_eq!(exact.0["_index.json"].len(), bound);
-    assert!(matches!(
-        block_on(opening(&exact, "?plugin=board")),
-        Opening::Plugin(_)
-    ));
+    assert!(matches!(first(&exact, "?plugin=board"), First::Plugin(_)));
     let index = "the marketplace index marketplaces/_index.json of this deployment";
     let over = site(&[
         ("_index.json", padded(bound + 1)),
         ("tools/.tx/config.json", manifest),
     ]);
     assert_eq!(
-        block_on(opening(&over, "?plugin=board")),
+        first(&over, "?plugin=board"),
         refused(
             "board",
             &format!("cannot read {index}: it is larger than 1048576 bytes")
@@ -249,7 +254,7 @@ fn a_file_of_the_deployment_is_read_only_up_to_its_bound() {
         .0
         .insert(String::from("tools/.tx/config.json"), vec![b'{', 0xff]);
     assert_eq!(
-        block_on(opening(&garbled, "?plugin=board")),
+        first(&garbled, "?plugin=board"),
         refused("board", &desktop(&[b'{', 0xff]))
     );
 }
@@ -263,7 +268,7 @@ fn desktop(manifest: &[u8]) -> String {
 fn a_reserved_name_in_the_address_is_refused() {
     for name in ["update", "marketplace"] {
         assert_eq!(
-            block_on(opening(&deployment(), &format!("?plugin={name}"))),
+            first(&deployment(), &format!("?plugin={name}")),
             refused(
                 "tx",
                 &format!("unknown plugin: {name:?} is reserved for a command of tx")
@@ -308,7 +313,7 @@ fn a_manifest_the_desktop_refuses_is_refused_with_the_desktop_s_message() {
             ("tools/.tx/config.json", text.clone()),
         ];
         assert_eq!(
-            block_on(opening(&site(&files), "?plugin=board")),
+            first(&site(&files), "?plugin=board"),
             refused("board", &desktop(text.as_bytes())),
             "{text}"
         );
@@ -322,7 +327,210 @@ fn a_manifest_the_desktop_refuses_is_refused_with_the_desktop_s_message() {
         ("tools/.tx/config.json", String::from(invalid)),
     ];
     assert_eq!(
-        block_on(opening(&site(&files), "?plugin=board")),
+        first(&site(&files), "?plugin=board"),
         refused("board", &desktop(invalid.as_bytes()))
+    );
+}
+
+fn launched(marketplace: &str, entry: &str, name: &str) -> Launch {
+    Launch {
+        plugin: Plugin {
+            marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
+            entry: entry.to_owned(),
+        },
+        name: name.to_owned(),
+        args: Vec::new(),
+    }
+}
+
+fn failure(message: &str) -> Failure {
+    Failure {
+        cause: Cause::Load,
+        message: message.to_owned(),
+        position: None,
+    }
+}
+
+fn offering(marketplaces: &[(&str, Value)]) -> Site {
+    let names: Vec<&str> = marketplaces.iter().map(|(name, _)| *name).collect();
+    let mut files = vec![(
+        String::from("_index.json"),
+        json!({ "marketplaces": names }).to_string(),
+    )];
+    for (name, manifest) in marketplaces {
+        files.push((format!("{name}/.tx/config.json"), manifest.to_string()));
+    }
+    Site(
+        files
+            .into_iter()
+            .map(|(name, text)| (name, text.into_bytes()))
+            .collect(),
+    )
+}
+
+#[test]
+fn the_home_screen_belongs_to_the_first_claim_that_owns_its_name() {
+    let claimed = offering(&[
+        (
+            "beta",
+            json!({ "plugins": [{ "name": "second", "entry": "s.ts", "home": true }] }),
+        ),
+        (
+            "alpha",
+            json!({ "plugins": [
+                { "name": "board", "entry": "b.ts" },
+                { "name": "launcher", "entry": "l.ts", "home": true },
+                { "name": "other", "entry": "o.ts", "home": true }
+            ] }),
+        ),
+    ]);
+    let start = started(&claimed, "?plugin=second");
+    assert_eq!(
+        start.home,
+        Home::Claimed(launched("alpha", "l.ts", "launcher"))
+    );
+    assert_eq!(
+        start.first,
+        First::Plugin(launched("beta", "s.ts", "second"))
+    );
+    let shadowed = offering(&[
+        (
+            "alpha",
+            json!({ "plugins": [{ "name": "launcher", "entry": "a.ts" }] }),
+        ),
+        (
+            "beta",
+            json!({ "plugins": [
+                { "name": "launcher", "entry": "l.ts", "home": true },
+                { "name": "picker", "entry": "p.ts", "home": true }
+            ] }),
+        ),
+    ]);
+    assert_eq!(
+        started(&shadowed, "").home,
+        Home::Claimed(launched("beta", "p.ts", "picker"))
+    );
+    assert_eq!(started(&deployment(), "").home, Home::Unclaimed);
+}
+
+#[test]
+fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known() {
+    let mut claimed = offering(&[(
+        "alpha",
+        json!({ "plugins": [{ "name": "launcher", "entry": "l.ts", "home": true }] }),
+    )]);
+    claimed.0.insert(
+        String::from("_index.json"),
+        json!({ "marketplaces": ["alpha", "zeta"] })
+            .to_string()
+            .into_bytes(),
+    );
+    let start = started(&claimed, "?plugin=launcher");
+    assert_eq!(
+        start.home,
+        Home::Claimed(launched("alpha", "l.ts", "launcher"))
+    );
+    assert_eq!(
+        start.first,
+        First::Plugin(launched("alpha", "l.ts", "launcher"))
+    );
+    let unreadable = "cannot read the manifest of the marketplace \"zeta\": no such file in the deployment (HTTP 404)";
+    let start = started(&claimed, "?plugin=board");
+    assert_eq!(start.first, refused("board", unreadable));
+    assert_eq!(
+        start.home,
+        Home::Claimed(launched("alpha", "l.ts", "launcher"))
+    );
+    let mut unclaimed = deployment();
+    unclaimed.0.insert(
+        String::from("_index.json"),
+        json!({ "marketplaces": ["games", "tools", "zeta"] })
+            .to_string()
+            .into_bytes(),
+    );
+    let start = started(&unclaimed, "?plugin=board");
+    assert_eq!(
+        start.first,
+        First::Plugin(launched("games", "board/index.ts", "board"))
+    );
+    assert_eq!(
+        start.home,
+        Home::Refused {
+            name: String::from("tx"),
+            failure: failure(unreadable)
+        }
+    );
+    let start = started(&site(&[]), "");
+    assert_eq!(start.first, First::Home);
+    assert_eq!(
+        start.home,
+        Home::Refused {
+            name: String::from("tx"),
+            failure: failure(
+                "cannot read the marketplace index marketplaces/_index.json of this deployment: no such file in the deployment (HTTP 404)"
+            )
+        }
+    );
+}
+
+#[test]
+fn a_withheld_plugin_is_refused_by_address_and_as_the_home_screen() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [
+            { "name": "launcher", "entry": "l.ts", "home": true, "capabilities": { "plugins": true } },
+            { "name": "provider", "entry": "p.ts", "provides": true }
+        ] }),
+    )]);
+    let withheld = |name: &str| {
+        format!(
+            "plugin {name} of marketplace alpha is withheld: it declares access this tx cannot approve yet"
+        )
+    };
+    let start = started(&site, "?plugin=provider");
+    assert_eq!(start.first, refused("provider", &withheld("provider")));
+    assert_eq!(
+        start.home,
+        Home::Refused {
+            name: String::from("launcher"),
+            failure: failure(&withheld("launcher"))
+        }
+    );
+}
+
+#[test]
+fn a_marketplace_for_another_tx_is_refused_and_owns_no_name() {
+    let version = env!("CARGO_PKG_VERSION");
+    let site = offering(&[
+        (
+            "aaa",
+            json!({ "tx": ">=99.0.0", "plugins": [
+                { "name": "launcher", "entry": "l.ts", "home": true },
+                { "name": "board", "entry": "old.ts" },
+                { "name": "ancient", "entry": "a.ts" }
+            ] }),
+        ),
+        (
+            "bbb",
+            json!({ "tx": format!("^{version}"), "plugins": [
+                { "name": "board", "entry": "b.ts" },
+                { "name": "picker", "entry": "p.ts", "home": true }
+            ] }),
+        ),
+    ]);
+    let start = started(&site, "?plugin=ancient");
+    assert_eq!(
+        start.first,
+        refused(
+            "ancient",
+            &format!(
+                "marketplace aaa requires tx >=99.0.0, but this is tx {version}; the deployment must offer a version of it that supports this tx"
+            )
+        )
+    );
+    assert_eq!(start.home, Home::Claimed(launched("bbb", "p.ts", "picker")));
+    assert_eq!(
+        first(&site, "?plugin=board"),
+        First::Plugin(launched("bbb", "b.ts", "board"))
     );
 }

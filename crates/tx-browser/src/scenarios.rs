@@ -22,8 +22,12 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 11] = [
+pub const SCENARIOS: [(&str, Scenario); 12] = [
     ("home screen", home),
+    (
+        "the home screen claim opens first and keeps its state",
+        claimed,
+    ),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
     ("each reserved key reaches the application", reserved),
@@ -211,7 +215,11 @@ fn open<'a>(context: &'a mut Context<'_>, query: &str, height: u32) -> Result<Pa
 fn home(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let mut page = open(context, "", HEIGHT)?;
     let screen = page.shows("F8 reload")?;
-    for wanted in ["F9 home", "?plugin=<name>"] {
+    for wanted in [
+        "no plugin claims the home screen",
+        "F9 home",
+        "?plugin=<name>",
+    ] {
         if !screen.shows(wanted) {
             return Err(format!("the home screen does not show \"{wanted}\""));
         }
@@ -226,6 +234,42 @@ fn home(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "{}x{} cells",
         screen.size.columns, screen.size.rows
     )])
+}
+
+fn counted(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "", HEIGHT)?;
+    page.shows("counter 0")?;
+    page.close()?;
+    let mut page = open(context, "?plugin=counter", HEIGHT)?;
+    page.shows("counter 0")?;
+    page.click()?;
+    page.key(&letter("a").down)?;
+    page.key(&letter("b").down)?;
+    page.shows("counter 2")?;
+    page.key(&function(9).down)?;
+    page.key(&letter("c").down)?;
+    page.shows("counter 3")?;
+    page.close()?;
+    let mut page = open(context, "?plugin=board", HEIGHT)?;
+    page.shows("none")?;
+    page.click()?;
+    page.key(&letter("a").down)?;
+    page.shows("a(a)")?;
+    page.key(&function(9).down)?;
+    page.shows("counter 0")?;
+    page.key(&letter("b").down)?;
+    page.shows("counter 1")?;
+    page.close()?;
+    Ok(vec![String::from(
+        "the first claim that owns its name wins over the claim of a marketplace for another tx",
+    )])
+}
+
+fn claimed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer(&[fixtures::LAUNCH])?;
+    let outcome = counted(context);
+    context.deployment.offer(&[])?;
+    outcome
 }
 
 fn red(browser: &mut Browser, session: &str) -> Result<usize, String> {
@@ -383,15 +427,17 @@ fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.click()?;
     page.key(&letter("a").down)?;
     page.shows("a(a)")?;
-    for stroke in [function(9), function(10), letter("z")] {
+    for stroke in [function(10), letter("z")] {
         page.key(&stroke.down)?;
     }
     let after = page.shows("a(a) z(z)")?;
-    if after.shows("f9") || after.shows("f10") {
-        return Err(String::from("F9 or F10 reached the plugin"));
+    if after.shows("f10") {
+        return Err(String::from("F10 reached the plugin"));
     }
     page.key(&function(8).down)?;
     page.shows("none")?;
+    page.key(&function(9).down)?;
+    page.shows("no plugin claims the home screen")?;
     let seen = page.evaluate("JSON.stringify(seen)")?;
     let seen: Vec<(String, bool)> =
         serde_json::from_str(seen.as_str().unwrap_or("[]")).map_err(|error| error.to_string())?;
@@ -435,6 +481,8 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             "?plugin=update",
             "\"update\" is reserved for a command of tx",
         ),
+        ("?plugin=secret", "is withheld"),
+        ("?plugin=ancient", "requires tx >=99.0.0"),
     ];
     for (query, wanted) in cases {
         let mut page = open(context, query, HEIGHT)?;
