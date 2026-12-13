@@ -11,6 +11,8 @@ pub mod compatibility;
 #[cfg(not(target_family = "wasm"))]
 pub mod configured;
 #[cfg(not(target_family = "wasm"))]
+pub mod document;
+#[cfg(not(target_family = "wasm"))]
 pub mod export;
 #[cfg(not(target_family = "wasm"))]
 pub mod git;
