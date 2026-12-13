@@ -6,7 +6,11 @@ pub(crate) const TEXT_LIMIT: usize = 16 * 1024;
 pub(crate) const TRUNCATED: &str = " [truncated]";
 pub(crate) const RESULT_SHARE: usize = 16;
 pub(crate) const NOTHING: &str =
-    "the plugin offers nothing: its entry module must call tx.mount or tx.command";
+    "the plugin offers nothing: its entry module must call tx.mount, tx.command or tx.provide";
+pub(crate) const UNOFFERED: &str =
+    "the plugin's manifest declares provides, but its entry module did not call tx.provide";
+pub(crate) const UNDECLARED: &str =
+    "the plugin called tx.provide, but its manifest does not declare provides";
 
 pub(crate) fn overtime(limits: Limits) -> Failure {
     Failure::new(

@@ -1,9 +1,11 @@
 use tx_market::{
     Version, approval,
+    catalog::Catalog,
     checkout::{Checkout, Kind as Resolution, is_repository},
     compatibility::{OVERRIDE, unsatisfied},
     git::{Environment, Git},
     manifest::Manifest,
+    provided::Graph,
     retrieve::materialize,
     select::{Selection, compatible, describe, select},
     store::{Installed, Kind, Store},
@@ -123,11 +125,20 @@ impl Marketplace<'_> {
 
     fn withheld(&self, manifest: &Manifest) -> Option<String> {
         let name = self.name();
-        let record = match self.store.approved(name) {
-            Ok(record) => record,
-            Err(message) => return Some(format!("its approvals cannot be read: {message}")),
-        };
-        let request = approval::request(name, &manifest.plugins, &record);
+        if let Err(message) = self.store.approved(name) {
+            return Some(format!("its approvals cannot be read: {message}"));
+        }
+        let catalog = Catalog::read(&self.store, self.environment, self.running).ok();
+        let mut offerings = catalog.as_ref().map_or_else(Vec::new, Catalog::offerings);
+        for offering in offerings
+            .iter_mut()
+            .filter(|offering| offering.name == name)
+        {
+            offering.manifest = Some(manifest);
+            offering.refusal = None;
+        }
+        let records = |marketplace: &str| self.store.approved(marketplace);
+        let request = Graph::new(&offerings, &records).request(name);
         (!request.is_empty()).then(|| {
             format!(
                 "withheld until approved: {}; approve with `{}`",

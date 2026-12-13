@@ -3,11 +3,12 @@ use std::{fs, os::unix::fs::PermissionsExt};
 use serde_json::json;
 use tx_market::{
     approval::{
-        self, Admission, Record, Request, Standing, admit, approve_with, beyond, canonical, covers,
-        origin, standing,
+        Admission, Record, Request, Standing, admit, approve_with, beyond, canonical, covers,
+        origin,
     },
     launch::{Found, Offering},
     manifest::{Capabilities, MANIFEST, Manifest},
+    provided::Graph,
 };
 
 use crate::support::{Sandbox, manifest};
@@ -48,6 +49,29 @@ fn shown(name: &str) -> Vec<String> {
         STATEMENT.to_owned(),
         String::from("      git"),
     ]
+}
+
+fn request(name: &str, manifest: &Manifest, record: &Record) -> Request {
+    let offerings = [Offering {
+        name,
+        manifest: Some(manifest),
+        refusal: None,
+    }];
+    let records = |_: &str| Ok(record.clone());
+    Graph::new(&offerings, &records).request(name)
+}
+
+fn standing(manifest: &Manifest, index: usize, record: &Record) -> Standing {
+    let offerings = [Offering {
+        name: "tools",
+        manifest: Some(manifest),
+        refusal: None,
+    }];
+    let records = |_: &str| Ok(record.clone());
+    Graph::new(&offerings, &records).standing(Found {
+        marketplace: 0,
+        plugin: &manifest.plugins[index],
+    })
 }
 
 fn approved_record(sandbox: &Sandbox, name: &str) -> Record {
@@ -101,7 +125,7 @@ fn declared_origins_are_compared_in_canonical_form() {
 fn a_record_holds_the_approved_capabilities_per_plugin() {
     let mut record = Record::default();
     let manifest = parsed(&tools());
-    let request = approval::request("tools", &manifest.plugins, &record);
+    let request = request("tools", &manifest, &record);
     request.grant(&mut record);
     let text = record.to_text();
     assert_eq!(Record::parse(text.as_bytes()), Ok(record.clone()));
@@ -112,10 +136,7 @@ fn a_record_holds_the_approved_capabilities_per_plugin() {
             "exec": ["git"]
         } } } })
     );
-    assert_eq!(
-        standing(&manifest.plugins[0], &record),
-        Standing::Granted(canonical(&manifest.plugins[0].capabilities))
-    );
+    assert_eq!(standing(&manifest, 0, &record), Standing::Granted);
     assert_eq!(record.approved("plain"), Capabilities::default());
     for broken in [
         "not json",
@@ -134,7 +155,7 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
         r#"{"clipboard": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "plugins": true}"#,
     );
     let manifest = parsed(&everything);
-    let fresh = approval::request("tools", &manifest.plugins, &Record::default());
+    let fresh = request("tools", &manifest, &Record::default());
     let lines = fresh.text();
     assert!(
         lines.iter().all(|line| !line.ends_with("(new)")),
@@ -144,8 +165,8 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
     let narrow = parsed(&declaring(
         r#"{"fetch": ["https://a.example"], "exec": ["git"]}"#,
     ));
-    approval::request("tools", &narrow.plugins, &record).grant(&mut record);
-    let widened = approval::request("tools", &manifest.plugins, &record);
+    request("tools", &narrow, &record).grant(&mut record);
+    let widened = request("tools", &manifest, &record);
     assert_eq!(widened.names(), "fetcher");
     assert_eq!(
         widened.text(),
@@ -167,7 +188,7 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
     assert_eq!(shown.marketplace, "tools");
     assert_eq!(shown.names(), "fetcher");
     shown.grant(&mut record);
-    assert!(approval::request("tools", &manifest.plugins, &record).is_empty());
+    assert!(request("tools", &manifest, &record).is_empty());
     for broken in [
         json!({}),
         json!({ "marketplace": "tools" }),
@@ -178,9 +199,9 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
 }
 
 #[test]
-fn a_name_is_admitted_granted_withheld_unsupported_refused_or_unknown() {
+fn a_name_is_admitted_granted_withheld_blocked_refused_or_unknown() {
     let tools = parsed(&manifest(
-        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"clipboard": true}},{"name": "notes", "entry": "n.ts"},{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}}"#,
+        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"clipboard": true}},{"name": "notes", "entry": "n.ts"},{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}},{"name": "user", "entry": "u.ts", "uses": {"missing": "^1.0.0"}}"#,
     ));
     let ancient = parsed(&manifest(r#"{"name": "old", "entry": "o.ts"}"#));
     let offerings = [
@@ -200,12 +221,12 @@ fn a_name_is_admitted_granted_withheld_unsupported_refused_or_unknown() {
         marketplace: 1,
         plugin: &tools.plugins[index],
     };
+    let Admission::Granted(notes) = admit(&offerings, "notes", &none) else {
+        panic!("notes is granted");
+    };
     assert_eq!(
-        admit(&offerings, "notes", &none),
-        Admission::Granted {
-            found: found(1),
-            capabilities: Capabilities::default()
-        }
+        (notes.found, notes.capabilities, notes.uses),
+        (found(1), Capabilities::default(), Vec::new())
     );
     let Admission::Withheld {
         found: clip,
@@ -216,9 +237,18 @@ fn a_name_is_admitted_granted_withheld_unsupported_refused_or_unknown() {
     };
     assert_eq!(clip, found(0));
     assert_eq!(request.names(), "clip");
-    assert_eq!(
+    assert!(matches!(
         admit(&offerings, "provider", &none),
-        Admission::Unsupported(found(2))
+        Admission::Granted(_)
+    ));
+    assert_eq!(
+        admit(&offerings, "user", &none),
+        Admission::Blocked {
+            found: found(3),
+            diagnostic: String::from(
+                "plugin user of marketplace tools cannot run: it uses missing ^1.0.0, but no installed plugin is named missing; install a marketplace whose missing provides a version in ^1.0.0"
+            ),
+        }
     );
     assert_eq!(
         admit(&offerings, "old", &none),
@@ -235,7 +265,7 @@ fn a_name_is_admitted_granted_withheld_unsupported_refused_or_unknown() {
     let kept = move |_: &str| Ok(record.clone());
     assert!(matches!(
         admit(&offerings, "clip", &kept),
-        Admission::Granted { .. }
+        Admission::Granted(_)
     ));
 }
 
@@ -322,7 +352,7 @@ fn adding_discards_a_record_left_under_the_same_name() {
     let sandbox = Sandbox::new();
     let store = sandbox.store();
     let mut stale = Record::default();
-    approval::request("tools", &parsed(&tools()).plugins, &stale).grant(&mut stale);
+    request("tools", &parsed(&tools()), &stale).grant(&mut stale);
     fs::create_dir_all(store.root()).expect("the store");
     store.approve("tools", &stale).expect("a stale record");
     local(&sandbox, "tools", &tools());

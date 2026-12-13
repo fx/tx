@@ -52,6 +52,7 @@ fn open_on(clock: &Manual, size: Size, args: &[&str]) -> Session<Desktop> {
                 marketplace: demo(),
                 entry: String::from("index.ts"),
                 grant: tx_plugin::Grant::default(),
+                ..Plugin::default()
             },
             name: String::from("demo"),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -425,6 +426,7 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
                     plugins: true,
                     ..Grant::default()
                 },
+                ..Plugin::default()
             },
             name: String::from("launcher"),
             args: Vec::new(),

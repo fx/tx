@@ -40,6 +40,7 @@ impl Marketplace {
             marketplace: self.root().to_path_buf(),
             entry: entry.to_owned(),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         }
     }
 
@@ -103,7 +104,8 @@ fn typescript_runs_without_a_build_and_enums_keep_their_values() {
         isolate.offered(),
         Offered {
             screen: true,
-            command: true
+            command: true,
+            provider: false,
         }
     );
     let view = isolate
@@ -224,6 +226,7 @@ fn an_import_that_leaves_the_marketplace_is_refused_without_reading_it() {
         marketplace: marketplace.root().join("market"),
         entry: "nested/index.ts".to_owned(),
         grant: tx_plugin::Grant::default(),
+        ..Plugin::default()
     };
     let failure = Desktop::new(VERSION, Limits::default())
         .start(&nested)
@@ -314,6 +317,7 @@ fn the_entry_and_the_marketplace_are_contained_too() {
         marketplace: marketplace.root().join("gone"),
         entry: "index.ts".to_owned(),
         grant: tx_plugin::Grant::default(),
+        ..Plugin::default()
     };
     let failure = Desktop::new(VERSION, Limits::default())
         .start(&gone)
@@ -355,7 +359,8 @@ fn the_tx_object_carries_the_version_and_the_offered_entries() {
         isolate.offered(),
         Offered {
             screen: true,
-            command: true
+            command: true,
+            provider: false,
         }
     );
     assert_eq!(value(&mut isolate), json!(VERSION));
@@ -382,7 +387,8 @@ fn a_screen_alone_or_a_command_alone_is_enough() {
         screen.offered(),
         Offered {
             screen: true,
-            command: false
+            command: false,
+            provider: false,
         }
     );
     let mut screen = screen;
@@ -404,7 +410,7 @@ fn a_plugin_that_offers_nothing_or_twice_fails() {
     assert_eq!(nothing.cause, Cause::Registration);
     assert_eq!(
         nothing.to_string(),
-        "the plugin offers nothing: its entry module must call tx.mount or tx.command"
+        "the plugin offers nothing: its entry module must call tx.mount, tx.command or tx.provide"
     );
     let screen = "{ view: () => ({ type: \"text\" as const, text: \"\" }) }";
     let twice = single(&format!(

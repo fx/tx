@@ -6,6 +6,7 @@ const intrinsic = Object.freeze({
   detach: Reflect.setPrototypeOf,
   read: Reflect.get,
   number: Number,
+  finite: Number.isFinite,
   isArray: Array.isArray,
   arrayPrototype: Array.prototype,
   objectPrototype: Object.prototype,
@@ -133,10 +134,40 @@ interface Copied {
   copy: unknown;
 }
 
+const unrepresented = (value: unknown, path: string): string | undefined => {
+  if (value === undefined) {
+    return `${path} is undefined`;
+  }
+  if (typeof value === "number" && !intrinsic.finite(value)) {
+    return `${path} is not a finite number`;
+  }
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const inArray = intrinsic.isArray(value);
+  for (const name of intrinsic.keys(value)) {
+    let inner = `${path}.${name}`;
+    if (inArray) {
+      inner = `${path}[${name}]`;
+    }
+    const problem = unrepresented(intrinsic.read(value, name), inner);
+    if (problem !== undefined) {
+      return problem;
+    }
+  }
+  return undefined;
+};
+
 export const copied = (value: unknown, path = "root"): Copied => {
   const checked = plain(value, path, []);
   const result: Copied = intrinsic.create(null);
   result.problem = checked[0];
   result.copy = checked[1];
+  return result;
+};
+
+export const stored = (value: unknown, path = "root"): Copied => {
+  const result = copied(value, path);
+  result.problem ??= unrepresented(result.copy, path);
   return result;
 };

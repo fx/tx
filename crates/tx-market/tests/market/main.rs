@@ -9,6 +9,7 @@ mod home;
 mod install;
 mod list;
 mod manifest;
+mod provided;
 mod range;
 mod range_reference;
 mod remove;

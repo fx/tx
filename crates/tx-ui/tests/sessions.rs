@@ -50,6 +50,7 @@ impl Market {
                 marketplace: self.root().to_path_buf(),
                 entry: format!("{name}.ts"),
                 grant: tx_plugin::Grant::default(),
+                ..Plugin::default()
             },
             name: name.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -85,6 +86,7 @@ impl Listed {
                 marketplace: self.root.clone(),
                 entry: format!("{name}.ts"),
                 grant,
+                ..Plugin::default()
             },
             name: name.to_owned(),
             args: Vec::new(),

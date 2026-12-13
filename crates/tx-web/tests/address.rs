@@ -131,9 +131,14 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
     let launch = |marketplace: &str, entry: &str, name: &str| {
         First::Plugin(Launch {
             plugin: Plugin {
+                identity: tx_plugin::Identity {
+                    marketplace: marketplace.to_owned(),
+                    plugin: name.to_owned(),
+                },
                 marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
                 entry: entry.to_owned(),
                 grant: tx_plugin::Grant::default(),
+                ..Plugin::default()
             },
             name: name.to_owned(),
             args: Vec::new(),
@@ -364,9 +369,14 @@ fn a_manifest_the_desktop_refuses_is_refused_with_the_desktop_s_message() {
 fn launched(marketplace: &str, entry: &str, name: &str) -> Launch {
     Launch {
         plugin: Plugin {
+            identity: tx_plugin::Identity {
+                marketplace: marketplace.to_owned(),
+                plugin: name.to_owned(),
+            },
             marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
             entry: entry.to_owned(),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         },
         name: name.to_owned(),
         args: Vec::new(),
@@ -504,7 +514,7 @@ fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
         "alpha",
         json!({ "plugins": [
             { "name": "launcher", "entry": "l.ts", "home": true, "description": "Starts things", "capabilities": { "plugins": true } },
-            { "name": "provider", "entry": "p.ts", "provides": true }
+            { "name": "provider", "entry": "p.ts", "uses": { "missing": "^1.0.0" } }
         ] }),
     )]);
     let ledger = Kept::default();
@@ -513,7 +523,7 @@ fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
         start.first,
         refused(
             "provider",
-            "plugin provider of marketplace alpha is withheld: it declares access this tx cannot approve yet"
+            "plugin provider of marketplace alpha cannot run: it uses missing ^1.0.0, but no installed plugin is named missing; install a marketplace whose missing provides a version in ^1.0.0"
         )
     );
     let Home::Approval(approval) = start.home else {
@@ -578,14 +588,14 @@ fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
     ));
     let providing = offering(&[(
         "alpha",
-        json!({ "plugins": [{ "name": "launcher", "entry": "l.ts", "home": true, "provides": true }] }),
+        json!({ "plugins": [{ "name": "launcher", "entry": "l.ts", "home": true, "uses": { "gone": "^1.0.0" } }] }),
     )]);
     assert_eq!(
         started_with(&providing, &ledger).home,
         Home::Refused {
             name: String::from("launcher"),
             failure: failure(
-                "plugin launcher of marketplace alpha is withheld: it declares access this tx cannot approve yet"
+                "plugin launcher of marketplace alpha cannot run: it uses gone ^1.0.0, but no installed plugin is named gone; install a marketplace whose gone provides a version in ^1.0.0"
             )
         }
     );

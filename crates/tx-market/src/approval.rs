@@ -4,7 +4,9 @@ use serde_json::{Map, Value};
 
 use crate::{
     launch::{Found, Offering, Resolution, resolve},
-    manifest::{Capabilities, Plugin, capabilities},
+    manifest::{Capabilities, capabilities},
+    name::is_name,
+    provided::{Granted, Graph},
 };
 
 const NEW: &str = " (new)";
@@ -82,9 +84,57 @@ pub fn covers(approved: &Capabilities, declared: &Capabilities) -> bool {
     beyond(declared, approved).is_empty()
 }
 
+#[must_use]
+pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
+    let mut fetch = one.fetch.clone();
+    fetch.extend(other.fetch.iter().cloned());
+    let mut exec = one.exec.clone();
+    exec.extend(other.exec.iter().cloned());
+    canonical(&Capabilities {
+        clipboard: one.clipboard || other.clipboard,
+        storage: one.storage || other.storage,
+        fetch,
+        exec,
+        plugins: one.plugins || other.plugins,
+    })
+}
+
+#[must_use]
+pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities {
+    let declared = canonical(declared);
+    let approved = canonical(approved);
+    Capabilities {
+        clipboard: declared.clipboard && approved.clipboard,
+        storage: declared.storage && approved.storage,
+        fetch: declared
+            .fetch
+            .into_iter()
+            .filter(|origin| approved.fetch.contains(origin))
+            .collect(),
+        exec: declared
+            .exec
+            .into_iter()
+            .filter(|program| approved.exec.contains(program))
+            .collect(),
+        plugins: declared.plugins && approved.plugins,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Used {
+    pub marketplace: String,
+    pub reach: Capabilities,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Approved {
+    pub capabilities: Capabilities,
+    pub uses: BTreeMap<String, Used>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
-    pub plugins: BTreeMap<String, Capabilities>,
+    pub plugins: BTreeMap<String, Approved>,
 }
 
 fn shape(capabilities: &Capabilities) -> Value {
@@ -106,36 +156,101 @@ fn shape(capabilities: &Capabilities) -> Value {
     Value::Object(members)
 }
 
+fn entry(approved: &Approved) -> Value {
+    let mut entry = Map::new();
+    entry.insert("capabilities".to_owned(), shape(&approved.capabilities));
+    if !approved.uses.is_empty() {
+        let uses: Map<String, Value> = approved
+            .uses
+            .iter()
+            .map(|(name, used)| {
+                let mut use_entry = Map::new();
+                use_entry.insert(
+                    "marketplace".to_owned(),
+                    Value::from(used.marketplace.clone()),
+                );
+                use_entry.insert("reach".to_owned(), shape(&used.reach));
+                (name.clone(), Value::Object(use_entry))
+            })
+            .collect();
+        entry.insert("uses".to_owned(), Value::Object(uses));
+    }
+    Value::Object(entry)
+}
+
+fn used(value: &Value, field: &str) -> Result<Used, String> {
+    let marketplace = value
+        .get("marketplace")
+        .and_then(Value::as_str)
+        .filter(|name| is_name(name))
+        .ok_or_else(|| format!("{field}.marketplace: must be a marketplace name"))?;
+    let reach = capabilities(
+        value.get("reach").unwrap_or(&Value::Null),
+        &format!("{field}.reach"),
+    )?;
+    Ok(Used {
+        marketplace: marketplace.to_owned(),
+        reach: canonical(&reach),
+    })
+}
+
+fn approved_entry(value: &Value, field: &str) -> Result<Approved, String> {
+    let declared = capabilities(
+        value.get("capabilities").unwrap_or(&Value::Null),
+        &format!("{field}.capabilities"),
+    )?;
+    let mut uses = BTreeMap::new();
+    if let Some(listed) = value.get("uses") {
+        let listed = listed
+            .as_object()
+            .ok_or_else(|| format!("{field}.uses: must be an object"))?;
+        for (name, value) in listed {
+            uses.insert(name.clone(), used(value, &format!("{field}.uses.{name}"))?);
+        }
+    }
+    Ok(Approved {
+        capabilities: canonical(&declared),
+        uses,
+    })
+}
+
+fn entries(value: &Value, what: &str) -> Result<BTreeMap<String, Approved>, String> {
+    let plugins = value
+        .get("plugins")
+        .and_then(Value::as_object)
+        .ok_or_else(|| format!("{what} carries no plugins object"))?;
+    let mut entries = BTreeMap::new();
+    for (name, entry) in plugins {
+        entries.insert(
+            name.clone(),
+            approved_entry(entry, &format!("plugins.{name}"))?,
+        );
+    }
+    Ok(entries)
+}
+
+fn listed(entries: &BTreeMap<String, Approved>) -> Value {
+    Value::Object(
+        entries
+            .iter()
+            .map(|(name, approved)| (name.clone(), entry(approved)))
+            .collect(),
+    )
+}
+
 impl Record {
     pub fn parse(text: &[u8]) -> Result<Self, String> {
         let value: Value = serde_json::from_slice(text)
             .map_err(|error| format!("it is not valid JSON: {error}"))?;
-        let plugins = value
-            .get("plugins")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "it carries no plugins object".to_owned())?;
-        let mut record = Self::default();
-        for (name, entry) in plugins {
-            let field = format!("plugins.{name}.capabilities");
-            let approved = capabilities(entry.get("capabilities").unwrap_or(&Value::Null), &field)?;
-            record.plugins.insert(name.clone(), canonical(&approved));
-        }
-        Ok(record)
+        Ok(Self {
+            plugins: entries(&value, "it")?,
+        })
     }
 
     #[must_use]
     pub fn to_text(&self) -> String {
-        let plugins: Map<String, Value> = self
-            .plugins
-            .iter()
-            .map(|(name, approved)| {
-                let mut entry = Map::new();
-                entry.insert("capabilities".to_owned(), shape(approved));
-                (name.clone(), Value::Object(entry))
-            })
-            .collect();
         let mut document = Map::new();
-        document.insert("plugins".to_owned(), Value::Object(plugins));
+        document.insert("plugins".to_owned(), listed(&self.plugins));
         let mut text = serde_json::to_string_pretty(&Value::Object(document)).unwrap_or_default();
         text.push('\n');
         text
@@ -143,28 +258,33 @@ impl Record {
 
     #[must_use]
     pub fn approved(&self, plugin: &str) -> Capabilities {
-        self.plugins.get(plugin).cloned().unwrap_or_default()
+        self.plugins
+            .get(plugin)
+            .map_or_else(Capabilities::default, |approved| {
+                approved.capabilities.clone()
+            })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {
-    Granted(Capabilities),
+    Granted,
     Withheld,
-    Unsupported,
+    Blocked(String),
 }
 
-#[must_use]
-pub fn standing(plugin: &Plugin, record: &Record) -> Standing {
-    if plugin.provides || plugin.uses.is_some() {
-        return Standing::Unsupported;
-    }
-    let declared = canonical(&plugin.capabilities);
-    if covers(&record.approved(&plugin.name), &declared) {
-        Standing::Granted(declared)
-    } else {
-        Standing::Withheld
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub marketplace: String,
+    pub reach: Capabilities,
+    pub new: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub name: String,
+    pub range: String,
+    pub provider: Result<Reached, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,84 +292,156 @@ pub struct Asked {
     pub plugin: String,
     pub declared: Capabilities,
     pub new: Option<Capabilities>,
+    pub uses: Vec<Shown>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct User {
+    pub marketplace: String,
+    pub plugin: String,
+    pub uses: String,
+    pub provider: String,
+    pub reach: Capabilities,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub marketplace: String,
     pub plugins: Vec<Asked>,
-}
-
-#[must_use]
-pub fn request(marketplace: &str, plugins: &[Plugin], record: &Record) -> Request {
-    let plugins = plugins
-        .iter()
-        .filter(|plugin| standing(plugin, record) == Standing::Withheld)
-        .map(|plugin| {
-            let declared = canonical(&plugin.capabilities);
-            let new = record
-                .plugins
-                .get(&plugin.name)
-                .map(|approved| beyond(&declared, approved));
-            Asked {
-                plugin: plugin.name.clone(),
-                declared,
-                new,
-            }
-        })
-        .collect();
-    Request {
-        marketplace: marketplace.to_owned(),
-        plugins,
-    }
+    pub users: Vec<User>,
 }
 
 fn marker(new: Option<&Capabilities>, is_new: impl Fn(&Capabilities) -> bool) -> &'static str {
     if new.is_some_and(is_new) { NEW } else { "" }
 }
 
-fn describe(asked: &Asked, lines: &mut Vec<String>) {
-    let declared = &asked.declared;
-    let new = asked.new.as_ref();
-    lines.push(format!("  {}", asked.plugin));
+fn capability_lines(
+    declared: &Capabilities,
+    new: Option<&Capabilities>,
+    indent: &str,
+    lines: &mut Vec<String>,
+) {
     if declared.clipboard {
         lines.push(format!(
-            "    clipboard: write text to the clipboard while you press a key in it{}",
+            "{indent}clipboard: write text to the clipboard while you press a key in it{}",
             marker(new, |new| new.clipboard)
         ));
     }
     if declared.storage {
         lines.push(format!(
-            "    storage: keep values between runs{}",
+            "{indent}storage: keep values between runs{}",
             marker(new, |new| new.storage)
         ));
     }
     if !declared.fetch.is_empty() {
-        lines.push("    fetch: send HTTP requests to these origins".to_owned());
+        lines.push(format!(
+            "{indent}fetch: send HTTP requests to these origins"
+        ));
         for origin in &declared.fetch {
             lines.push(format!(
-                "      {origin}{}",
+                "{indent}  {origin}{}",
                 marker(new, |new| new.fetch.contains(origin))
             ));
         }
     }
     if !declared.exec.is_empty() {
-        lines.push(
-            "    exec: run these programs from PATH; each runs with your permissions and environment"
-                .to_owned(),
-        );
+        lines.push(format!(
+            "{indent}exec: run these programs from PATH; each runs with your permissions and environment"
+        ));
         for program in &declared.exec {
             lines.push(format!(
-                "      {program}{}",
+                "{indent}  {program}{}",
                 marker(new, |new| new.exec.contains(program))
             ));
         }
     }
     if declared.plugins {
         lines.push(format!(
-            "    plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access{}",
+            "{indent}plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access{}",
             marker(new, |new| new.plugins)
         ));
+    }
+}
+
+fn describe(asked: &Asked, lines: &mut Vec<String>) {
+    lines.push(format!("  {}", asked.plugin));
+    capability_lines(&asked.declared, asked.new.as_ref(), "    ", lines);
+    for shown in &asked.uses {
+        match &shown.provider {
+            Ok(reached) => {
+                let new = if reached.new { NEW } else { "" };
+                if reached.reach.is_empty() {
+                    lines.push(format!(
+                        "    uses {} {} of marketplace {}, which reaches nothing outside itself{new}",
+                        shown.name, shown.range, reached.marketplace
+                    ));
+                } else {
+                    lines.push(format!(
+                        "    uses {} {} of marketplace {}, which can reach:{new}",
+                        shown.name, shown.range, reached.marketplace
+                    ));
+                    capability_lines(&reached.reach, None, "      ", lines);
+                }
+            }
+            Err(reason) => lines.push(format!(
+                "    uses {} {}: unsatisfied, so it cannot be approved: {reason}",
+                shown.name, shown.range
+            )),
+        }
+    }
+}
+
+fn user_value(user: &User) -> Value {
+    let mut value = Map::new();
+    value.insert(
+        "marketplace".to_owned(),
+        Value::from(user.marketplace.clone()),
+    );
+    value.insert("plugin".to_owned(), Value::from(user.plugin.clone()));
+    value.insert("uses".to_owned(), Value::from(user.uses.clone()));
+    value.insert("provider".to_owned(), Value::from(user.provider.clone()));
+    value.insert("reach".to_owned(), shape(&user.reach));
+    Value::Object(value)
+}
+
+fn user_from(value: &Value) -> Result<User, String> {
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|name| is_name(name))
+            .map(str::to_owned)
+            .ok_or_else(|| format!("the approval names no {key} for a plugin that uses it"))
+    };
+    let reach = capabilities(value.get("reach").unwrap_or(&Value::Null), "users.reach")?;
+    Ok(User {
+        marketplace: text("marketplace")?,
+        plugin: text("plugin")?,
+        uses: text("uses")?,
+        provider: text("provider")?,
+        reach: canonical(&reach),
+    })
+}
+
+impl Asked {
+    fn approved(&self) -> Approved {
+        Approved {
+            capabilities: self.declared.clone(),
+            uses: self
+                .uses
+                .iter()
+                .filter_map(|shown| {
+                    let reached = shown.provider.as_ref().ok()?;
+                    Some((
+                        shown.name.clone(),
+                        Used {
+                            marketplace: reached.marketplace.clone(),
+                            reach: reached.reach.clone(),
+                        },
+                    ))
+                })
+                .collect(),
+        }
     }
 }
 
@@ -268,6 +460,18 @@ impl Request {
         for asked in &self.plugins {
             describe(asked, &mut lines);
         }
+        if !self.users.is_empty() {
+            lines.push(
+                "These installed plugins use it, and can cause more once this is approved:"
+                    .to_owned(),
+            );
+            for user in &self.users {
+                lines.push(format!(
+                    "  {} of marketplace {}, through {}",
+                    user.plugin, user.marketplace, user.uses
+                ));
+            }
+        }
         lines
     }
 
@@ -275,8 +479,44 @@ impl Request {
         for asked in &self.plugins {
             record
                 .plugins
-                .insert(asked.plugin.clone(), asked.declared.clone());
+                .insert(asked.plugin.clone(), asked.approved());
         }
+    }
+
+    pub fn apply(
+        &self,
+        read: &dyn Fn(&str) -> Result<Record, String>,
+        write: &mut dyn FnMut(&str, &Record) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut record = read(&self.marketplace)?;
+        self.grant(&mut record);
+        let mut touched: BTreeMap<String, Record> = BTreeMap::new();
+        touched.insert(self.marketplace.clone(), record);
+        let mut changed = vec![self.marketplace.clone()];
+        for user in &self.users {
+            if !touched.contains_key(&user.marketplace) {
+                touched.insert(user.marketplace.clone(), read(&user.marketplace)?);
+            }
+            if let Some(approved) = touched
+                .get_mut(&user.marketplace)
+                .and_then(|record| record.plugins.get_mut(&user.plugin))
+            {
+                approved.uses.insert(
+                    user.uses.clone(),
+                    Used {
+                        marketplace: user.provider.clone(),
+                        reach: user.reach.clone(),
+                    },
+                );
+                if !changed.contains(&user.marketplace) {
+                    changed.push(user.marketplace.clone());
+                }
+            }
+        }
+        for marketplace in &changed {
+            write(marketplace, &touched[marketplace])?;
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -290,17 +530,21 @@ impl Request {
 
     #[must_use]
     pub fn to_value(&self) -> Value {
-        let plugins: Map<String, Value> = self
+        let plugins: BTreeMap<String, Approved> = self
             .plugins
             .iter()
-            .map(|asked| (asked.plugin.clone(), shape(&asked.declared)))
+            .map(|asked| (asked.plugin.clone(), asked.approved()))
             .collect();
         let mut value = Map::new();
         value.insert(
             "marketplace".to_owned(),
             Value::from(self.marketplace.clone()),
         );
-        value.insert("plugins".to_owned(), Value::Object(plugins));
+        value.insert("plugins".to_owned(), listed(&plugins));
+        value.insert(
+            "users".to_owned(),
+            Value::Array(self.users.iter().map(user_value).collect()),
+        );
         Value::Object(value)
     }
 
@@ -309,21 +553,40 @@ impl Request {
             .get("marketplace")
             .and_then(Value::as_str)
             .ok_or_else(|| "the approval names no marketplace".to_owned())?;
-        let plugins = value
-            .get("plugins")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "the approval names no plugins".to_owned())?;
-        let mut asked = Vec::new();
-        for (plugin, declared) in plugins {
-            asked.push(Asked {
-                plugin: plugin.clone(),
-                declared: canonical(&capabilities(declared, plugin)?),
+        let plugins = entries(value, "the approval")?
+            .into_iter()
+            .map(|(plugin, approved)| Asked {
+                plugin,
+                declared: approved.capabilities,
                 new: None,
-            });
-        }
+                uses: approved
+                    .uses
+                    .into_iter()
+                    .map(|(name, used)| Shown {
+                        name,
+                        range: String::new(),
+                        provider: Ok(Reached {
+                            marketplace: used.marketplace,
+                            reach: used.reach,
+                            new: false,
+                        }),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let users = match value.get("users") {
+            None => Vec::new(),
+            Some(listed) => listed
+                .as_array()
+                .ok_or_else(|| "the approval's users must be a list".to_owned())?
+                .iter()
+                .map(user_from)
+                .collect::<Result<_, _>>()?,
+        };
         Ok(Self {
             marketplace: marketplace.to_owned(),
-            plugins: asked,
+            plugins,
+            users,
         })
     }
 }
@@ -335,15 +598,15 @@ pub fn approve_with(marketplace: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Admission<'a> {
-    Granted {
-        found: Found<'a>,
-        capabilities: Capabilities,
-    },
+    Granted(Granted<'a>),
     Withheld {
         found: Found<'a>,
         request: Request,
     },
-    Unsupported(Found<'a>),
+    Blocked {
+        found: Found<'a>,
+        diagnostic: String,
+    },
     Refused(String),
     Unknown,
 }
@@ -357,25 +620,22 @@ pub fn admit<'a>(offerings: &[Offering<'a>], name: &str, records: Records<'_>) -
         Resolution::Incompatible { reason, .. } => return Admission::Refused(reason.to_owned()),
         Resolution::Unknown => return Admission::Unknown,
     };
-    let offering = offerings[found.marketplace];
-    let record = match records(offering.name) {
-        Ok(record) => record,
-        Err(message) => return Admission::Refused(message),
-    };
-    match standing(found.plugin, &record) {
-        Standing::Granted(capabilities) => Admission::Granted {
+    let graph = Graph::new(offerings, records);
+    let assessment = graph.assess(found);
+    if let Err(message) = &assessment.approved {
+        return Admission::Refused(message.clone());
+    }
+    if assessment.pending() {
+        return Admission::Withheld {
             found,
-            capabilities,
+            request: graph.request(offerings[found.marketplace].name),
+        };
+    }
+    match assessment.problem() {
+        Some(diagnostic) => Admission::Blocked {
+            found,
+            diagnostic: graph.cannot_run(found, &diagnostic),
         },
-        Standing::Withheld => {
-            let plugins = offering
-                .manifest
-                .map_or(&[][..], |manifest| manifest.plugins.as_slice());
-            Admission::Withheld {
-                found,
-                request: request(offering.name, plugins, &record),
-            }
-        }
-        Standing::Unsupported => Admission::Unsupported(found),
+        None => Admission::Granted(assessment.granted()),
     }
 }

@@ -128,10 +128,6 @@ pub struct Deployed {
     ledger: Box<dyn Ledger>,
 }
 
-fn nothing(_: &str) -> String {
-    String::new()
-}
-
 impl Deployed {
     pub async fn read<F: Fetch>(fetch: &F, ledger: Box<dyn Ledger>) -> Self {
         let read = match marketplaces(fetch).await {
@@ -229,16 +225,16 @@ impl Directory for Deployed {
                         "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
                     ),
                 ),
-                remedy: nothing,
             },
         )
     }
 
     fn approve(&self, approval: &Approval) -> Result<(), String> {
         let request = Request::from_value(&approval.request)?;
-        let mut record = self.recorded(&approval.marketplace)?;
-        request.grant(&mut record);
-        self.ledger.write(&approval.marketplace, &record)
+        request.apply(
+            &|marketplace| self.recorded(marketplace),
+            &mut |marketplace, record| self.ledger.write(marketplace, record),
+        )
     }
 }
 

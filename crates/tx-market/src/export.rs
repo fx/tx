@@ -266,11 +266,11 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
             .iter()
             .flat_map(|manifest| manifest.plugins.iter())
         {
-            for used in plugin.uses.iter().flatten() {
-                if !exported.iter().any(|candidate| &candidate.name == used) {
+            for used in &plugin.uses {
+                if !exported.iter().any(|candidate| candidate.name == used.name) {
                     warnings.push(format!(
-                        "plugin {} of marketplace {} uses {used}, which is not being exported",
-                        plugin.name, marketplace.name
+                        "plugin {} of marketplace {} uses {}, which is not being exported",
+                        plugin.name, marketplace.name, used.name
                     ));
                 }
             }

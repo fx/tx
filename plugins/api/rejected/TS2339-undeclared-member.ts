@@ -1,1 +1,1 @@
-tx.provide("grid");
+tx.subscribe("grid");

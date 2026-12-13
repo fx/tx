@@ -17,6 +17,7 @@ pub const BROKEN: &str = "aab-broken";
 pub const LAUNCH: &str = "launch";
 pub const GRANTED: &str = "granted";
 pub const SHOWCASE: &str = "showcase";
+pub const PROVIDED: &str = "provided";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
@@ -32,6 +33,39 @@ const REJECTED_START: &str = "void Promise.reject(new Error(\"rejected while sta
 const REJECTED_KEY: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"reject ready\" }),\n  key: () => {\n    void Promise.reject(new Error(\"rejected on a key\"));\n  },\n});\n";
 
 const GRANTED_PLUGIN: &str = "const base = \"ORIGIN\";\nlet shown = \"granted ready\";\nconst report = (label: string, work: Promise<string>): Promise<void> =>\n  work.then(\n    (text) => {\n      shown = `${label}: ${text}`;\n    },\n    (error: unknown) => {\n      shown = `${label}: ${String(error)}`;\n    },\n  );\ntx.mount({\n  view: () => ({ type: \"col\", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: \"text\", text })) }),\n  key: (key: { key: string }) => {\n    if (key.key === \"f\") return report(\"fetched\", tx.fetch({ url: `${base}ECHO` }).then((response) => `${response.status} ${response.text}`));\n    if (key.key === \"r\") return report(\"bounced\", tx.fetch({ url: `${base}BOUNCE` }).then((response) => `${response.status}`));\n    if (key.key === \"x\") return report(\"ran\", tx.exec({ program: \"printf\", args: [\"ran\"] }).then((ran) => ran.stdout));\n    if (key.key === \"s\") return report(\"stored\", tx.storage.read(\"key\").then((value) => value === undefined ? \"absent\" : JSON.stringify(value)));\n    if (key.key === \"w\") return report(\"wrote\", tx.storage.write(\"key\", { kept: \"value\" }).then(() => \"written\"));\n  },\n});\n";
+
+const WORDS: &str = r"tx.provide({
+  greet: (call: Call): string => `words answers ${call.caller.plugin} of marketplace ${call.caller.marketplace}`,
+  spin: (): string => {
+    for (;;) {}
+  },
+});
+";
+
+const WORDY: &str = r#"interface Words {
+  readonly greet: () => Promise<string>;
+  readonly spin: () => Promise<string>;
+}
+
+const words = tx.use<Words>("words");
+let shown = "wordy ready";
+const report = (label: string, work: Promise<string>): Promise<void> =>
+  work.then(
+    (text) => {
+      shown = `${label}: ${text}`;
+    },
+    (error: unknown) => {
+      shown = `${label}: ${String(error)}`;
+    },
+  );
+tx.mount({
+  view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
+  key: (key: { key: string }) => {
+    if (key.key === "g") return report("greeted", words.greet());
+    if (key.key === "s") return report("spun", words.spin());
+  },
+});
+"#;
 
 const BOARD: &str = r#"import { label } from "./lib.ts";
 
@@ -309,6 +343,17 @@ impl Deployment {
             claims.to_string().as_bytes(),
         )?;
         write(&launch.join("counter/index.ts"), COUNTER.as_bytes())?;
+        let provided = deployment.marketplace(PROVIDED);
+        let declared = json!({ "plugins": [
+            { "name": "words", "entry": "words.ts", "provides": { "version": "1.2.0" } },
+            { "name": "wordy", "entry": "wordy.ts", "uses": { "words": "^1.0.0" } },
+        ] });
+        write(
+            &provided.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&provided.join("words.ts"), WORDS.as_bytes())?;
+        write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
         deployment.demonstrate(&repository.join("plugins/demo"))?;
         deployment.offer(&[])?;
         Ok(deployment)

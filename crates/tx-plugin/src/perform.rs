@@ -383,6 +383,9 @@ impl Host {
                 json,
             )
             .map(|delivery| self.complete(id, move || Ok(delivery))),
+            "use" => serde_json::from_str::<String>(json)
+                .map_err(|_| UNKNOWN.to_owned())
+                .and_then(|provider| self.gate.uses(&provider)),
             _ => Err(UNKNOWN.to_owned()),
         };
         outcome.err()
@@ -453,7 +456,7 @@ mod tests {
             headless: false,
             key: true,
         });
-        for kind in ["clipboard", "open"] {
+        for kind in ["clipboard", "open", "use"] {
             assert_eq!(
                 host.request(1, kind, "not json", None),
                 Some(UNKNOWN.to_owned())

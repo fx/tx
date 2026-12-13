@@ -13,13 +13,14 @@ mod marketplace;
 mod module;
 #[cfg(not(target_family = "wasm"))]
 mod perform;
+mod router;
 mod storage;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
 mod text;
 mod worker;
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
@@ -29,7 +30,7 @@ pub use browser::{Deployment, Listing, Notify, Shelved, Web, WebIsolate};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, Target, is_redirect,
-    joined, listing, origin, oversized_clipboard, unowned, unprovided,
+    joined, listing, origin, oversized_clipboard, undeclared, unowned, unprovided,
 };
 pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]
@@ -37,6 +38,7 @@ pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 #[cfg(not(target_family = "wasm"))]
 pub use perform::{Listing, Notify, Shelved};
+pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
 pub use storage::{
     Change, Entry, STORAGE_BOUND, Shelf, kept, oversized_storage, rewritten, stored, stored_size,
@@ -46,11 +48,20 @@ pub use worker::{Answer, Asked, Fetch, Script};
 
 pub const UNDEFINED: &str = "tx:undefined";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Identity {
+    pub marketplace: String,
+    pub plugin: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plugin {
+    pub identity: Identity,
     pub marketplace: PathBuf,
     pub entry: String,
     pub grant: Grant,
+    pub provides: bool,
+    pub uses: BTreeMap<String, Plugin>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,12 +83,29 @@ impl Default for Limits {
 pub enum Offer {
     Screen,
     Command,
+    Provider,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Offered {
     pub screen: bool,
     pub command: bool,
+    pub provider: bool,
+}
+
+impl Offered {
+    pub(crate) fn registered(self, provides: bool) -> Result<Self, Failure> {
+        if !(self.screen || self.command || self.provider) {
+            return Err(Failure::new(Cause::Registration, failure::NOTHING));
+        }
+        if provides && !self.provider {
+            return Err(Failure::new(Cause::Registration, failure::UNOFFERED));
+        }
+        if self.provider && !provides {
+            return Err(Failure::new(Cause::Registration, failure::UNDECLARED));
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +145,10 @@ pub trait Engine {
     type Isolate: Isolate;
 
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>>;
+
+    fn reload(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>> {
+        self.start(plugin)
+    }
 }
 
 pub trait Isolate {

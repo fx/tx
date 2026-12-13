@@ -13,6 +13,7 @@ pub struct Grant {
     pub fetch: Vec<String>,
     pub exec: Vec<String>,
     pub plugins: bool,
+    pub uses: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,6 +90,14 @@ fn refused(capability: &str) -> String {
 pub fn unprovided(capability: &str, reason: &str) -> String {
     format!(
         "tx.{capability} is refused: this target does not provide the {capability} capability{reason}"
+    )
+}
+
+#[must_use]
+pub fn undeclared(provider: &str) -> String {
+    format!(
+        "tx.use is refused: the plugin's manifest does not declare that it uses {}",
+        Value::from(provider)
     )
 }
 
@@ -228,6 +237,14 @@ impl Gate {
             .ok_or_else(|| refused("storage"))
     }
 
+    pub fn uses(&self, provider: &str) -> Result<(), String> {
+        if self.grant.uses.iter().any(|used| used == provider) {
+            Ok(())
+        } else {
+            Err(undeclared(provider))
+        }
+    }
+
     pub fn list(&self) -> Result<(), String> {
         if self.grant.plugins {
             Ok(())
@@ -288,6 +305,7 @@ impl Gate {
             "clipboard": verdict(self.clipboard(context, "")),
             "open": verdict(self.open(context)),
             "names": if self.grant.plugins { names } else { &[] },
+            "uses": self.grant.uses,
             "bound": CLIPBOARD_BOUND,
             "oversized": oversized_clipboard(),
         })

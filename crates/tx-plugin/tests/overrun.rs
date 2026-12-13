@@ -111,6 +111,7 @@ fn host() {
                 exec: vec![FLOOD.to_owned()],
                 ..Grant::default()
             },
+            ..Plugin::default()
         })
         .expect("the plugin starts");
     let recorded = Recorded::default();

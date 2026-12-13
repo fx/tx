@@ -227,7 +227,7 @@ impl<E: Engine> Session<E> {
 
     pub async fn open(engine: E, launch: Launch, clock: Rc<dyn Clock>, size: Size) -> Self {
         let mut session = Self::unstarted(engine, launch, clock, size);
-        session.start().await;
+        session.start(false).await;
         session
     }
 
@@ -265,7 +265,7 @@ impl<E: Engine> Session<E> {
         match press {
             Press::Key(key) => self.key(key, None).await,
             Press::Paste { key, text } => self.key(key, Some(text)).await,
-            Press::Reserved(Reserved::Reload) => self.start().await,
+            Press::Reserved(Reserved::Reload) => self.start(true).await,
             Press::Reserved(Reserved::Home | Reserved::Quit) => {}
         }
     }
@@ -305,7 +305,7 @@ impl<E: Engine> Session<E> {
 
     pub async fn reload(&mut self, plugin: Plugin) {
         self.launch.plugin = plugin;
-        self.start().await;
+        self.start(true).await;
     }
 
     pub async fn image_arrived(&mut self) {
@@ -415,9 +415,13 @@ impl<E: Engine> Session<E> {
         Ok(isolate)
     }
 
-    async fn start(&mut self) {
+    async fn start(&mut self, fresh: bool) {
         self.shown = Shown::Failed(failure(NOT_STARTED));
-        let started = self.engine.start(&self.launch.plugin).await;
+        let started = if fresh {
+            self.engine.reload(&self.launch.plugin).await
+        } else {
+            self.engine.start(&self.launch.plugin).await
+        };
         self.begin(started).await;
     }
 

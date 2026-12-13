@@ -1,9 +1,6 @@
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-use tx_market::{
-    approval::{Record, Standing, standing},
-    manifest::{Capabilities, MANIFEST, Manifest, ManifestError},
-};
+use tx_market::manifest::{Capabilities, MANIFEST, Manifest, ManifestError};
 
 use crate::support::{Sandbox, manifest, plugin};
 
@@ -39,10 +36,7 @@ fn a_manifest_names_its_plugins_in_order() {
     assert_eq!(parsed.plugins[1].description.as_deref(), Some("Bee"));
     assert!(parsed.plugins[1].home);
     assert_eq!(parsed.plugins[1].directory(), PathBuf::from("c"));
-    assert_eq!(
-        standing(&parsed.plugins[0], &Record::default()),
-        Standing::Granted(Capabilities::default())
-    );
+    assert!(parsed.plugins[0].provides.is_none() && parsed.plugins[0].uses.is_empty());
     assert!(parsed.version.is_none() && parsed.tx.is_none());
 }
 
@@ -149,10 +143,6 @@ fn capabilities_are_validated_for_shape() {
             plugins: true,
         }
     );
-    assert_eq!(
-        standing(&parsed.plugins[0], &Record::default()),
-        Standing::Withheld
-    );
     let cases = [
         (r#""yes""#, "plugins[0].capabilities: must be an object"),
         (
@@ -223,23 +213,70 @@ fn capabilities_are_validated_for_shape() {
 }
 
 #[test]
-fn provides_and_uses_withhold_a_plugin_until_they_can_be_resolved() {
-    let provides = Manifest::parse(with_plugin(r#", "provides": {"version": "1.0.0"}"#).as_bytes())
-        .expect("a manifest");
-    assert!(provides.plugins[0].provides);
+fn provides_carries_a_version_and_uses_maps_names_to_ranges() {
+    let parsed = Manifest::parse(
+        with_plugin(
+            r#", "provides": {"version": "1.2.0"}, "uses": {"github": "^1.0.0", "auth": ">=2 <3"}"#,
+        )
+        .as_bytes(),
+    )
+    .expect("a manifest");
+    let plugin = &parsed.plugins[0];
     assert_eq!(
-        standing(&provides.plugins[0], &Record::default()),
-        Standing::Unsupported
+        plugin.provides.as_ref().map(ToString::to_string).as_deref(),
+        Some("1.2.0")
     );
-    let uses = Manifest::parse(with_plugin(r#", "uses": {"github": "^1.0.0"}"#).as_bytes())
-        .expect("a manifest");
-    assert_eq!(uses.plugins[0].uses, Some(vec!["github".to_owned()]));
-    let malformed = Manifest::parse(with_plugin(r#", "uses": []"#).as_bytes()).expect("a manifest");
-    assert_eq!(malformed.plugins[0].uses, Some(Vec::new()));
-    assert_eq!(
-        standing(&malformed.plugins[0], &Record::default()),
-        Standing::Unsupported
-    );
+    let used: Vec<(&str, &str)> = plugin
+        .uses
+        .iter()
+        .map(|used| (used.name.as_str(), used.requirement.text.as_str()))
+        .collect();
+    assert_eq!(used, [("github", "^1.0.0"), ("auth", ">=2 <3")]);
+    let cases = [
+        (
+            r#", "provides": "1.0.0""#,
+            "plugins[0].provides: must be an object carrying a version",
+        ),
+        (
+            r#", "provides": {}"#,
+            "plugins[0].provides.version: must be a semantic version without a `v` prefix",
+        ),
+        (
+            r#", "provides": {"version": "1"}"#,
+            "plugins[0].provides.version: must be a semantic version without a `v` prefix",
+        ),
+        (
+            r#", "provides": {"version": "1.0.0", "name": "x"}"#,
+            "plugins[0].provides.name: is not a member of provides this tx knows",
+        ),
+        (
+            r#", "uses": []"#,
+            "plugins[0].uses: must be a non-empty object of plugin names and version ranges",
+        ),
+        (
+            r#", "uses": {}"#,
+            "plugins[0].uses: must be a non-empty object of plugin names and version ranges",
+        ),
+        (
+            r#", "uses": {"notes": "^1.0.0"}"#,
+            "plugins[0].uses.notes: a plugin cannot use itself",
+        ),
+        (
+            r#", "uses": {"-bad": "^1.0.0"}"#,
+            "plugins[0].uses.-bad: \"-bad\" is not a plugin name",
+        ),
+        (
+            r#", "uses": {"github": "not a range"}"#,
+            "plugins[0].uses.github: must be a version range",
+        ),
+        (
+            r#", "uses": {"github": 1}"#,
+            "plugins[0].uses.github: must be a version range",
+        ),
+    ];
+    for (fields, expected) in cases {
+        assert_eq!(content_error(&with_plugin(fields)), expected, "{fields}");
+    }
 }
 
 #[test]

@@ -160,6 +160,16 @@ impl Page {
         limits: Limits,
         gate: Gate,
     ) -> Result<Self, Failure> {
+        Self::declared(files, entry, limits, gate, false)
+    }
+
+    fn declared(
+        files: &[(&str, &str)],
+        entry: &str,
+        limits: Limits,
+        gate: Gate,
+        provides: bool,
+    ) -> Result<Self, Failure> {
         let files = Files(
             files
                 .iter()
@@ -168,7 +178,8 @@ impl Page {
         );
         let names = vec![String::from("notes")];
         let verdicts = gate.verdicts(Moment::default(), &names);
-        let script = block_on(Script::prepare(&files, entry, VERSION, limits, &verdicts))?;
+        let script = block_on(Script::prepare(&files, entry, VERSION, limits, &verdicts))?
+            .providing(provides);
         Self::open(script, limits, "", gate)
     }
 
@@ -492,6 +503,7 @@ impl Marketplace {
             marketplace: self.0.path().to_path_buf(),
             entry: entry.to_owned(),
             grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
         }
     }
 }
@@ -650,7 +662,8 @@ fn a_plugin_runs_on_the_web_as_it_runs_on_the_desktop() {
         offered,
         Ok(Offered {
             screen: true,
-            command: true
+            command: true,
+            provider: false,
         })
     );
     assert_eq!(
@@ -1690,7 +1703,8 @@ fn the_page_reads_only_messages_it_understands() {
         "{}",
         r#"{"started":{"screen":true,"command":false},"reply":1}"#,
         r#"{"started":{"screen":true}}"#,
-        r#"{"started":{"screen":1,"command":true}}"#,
+        r#"{"started":{"screen":1,"command":true,"provider":false}}"#,
+        r#"{"started":{"screen":true,"command":false}}"#,
         r#"{"waiting":false}"#,
         r#"{"failure":{"refused":0}}"#,
         r#"{"failure":{"refused":-1}}"#,
@@ -1704,11 +1718,14 @@ fn the_page_reads_only_messages_it_understands() {
         assert_eq!(script.answer(message, SOURCE), not_understood, "{message}");
     }
     assert_eq!(
-        script.answer(r#"{"started":{"screen":false,"command":false}}"#, SOURCE),
+        script.answer(
+            r#"{"started":{"screen":false,"command":false,"provider":false}}"#,
+            SOURCE
+        ),
         Answer::Failed(Failure {
             cause: Cause::Registration,
             message: String::from(
-                "the plugin offers nothing: its entry module must call tx.mount or tx.command"
+                "the plugin offers nothing: its entry module must call tx.mount, tx.command or tx.provide"
             ),
             position: None,
         })
@@ -2839,4 +2856,112 @@ fn on_the_web_a_throwing_getter_a_throwing_proxy_or_a_wrong_argument_rejects_and
     );
     assert_eq!(page.shown(), json!({ "ok": every_failure_rejected() }));
     assert_eq!(page.asked(), []);
+}
+
+const PROVIDING: &str = r#"
+tx.provide({
+  count(call, text) {
+    return { from: `${call.caller.plugin} of ${call.caller.marketplace}`, words: text.split(" ").length };
+  },
+  refused() {
+    try {
+      tx.use("other");
+      return "allowed";
+    } catch (error) {
+      return String(error);
+    }
+  },
+  calls() {
+    tx.use("words").count("a b");
+    return "asked";
+  },
+});
+"#;
+
+fn provider_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut seen = Vec::new();
+    for (id, function, args) in [
+        (1, "count", json!(["a b c"])),
+        (2, "refused", json!([])),
+        (3, "nosuch", json!([])),
+        (4, "calls", json!([])),
+    ] {
+        seen.push(Seen::Replied(isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), args],
+        )));
+        seen.push(Seen::Asked(isolate.requests()));
+    }
+    seen
+}
+
+#[test]
+fn a_provider_answers_and_uses_only_what_it_declares_on_the_web_as_on_the_desktop() {
+    let files = [("index.ts", PROVIDING)];
+    let grant = || Grant {
+        uses: vec![String::from("words")],
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let mut desktop = Desktop::new(VERSION, Limits::default())
+        .start(&Plugin {
+            provides: true,
+            grant: grant(),
+            ..marketplace.plugin("index.ts")
+        })
+        .expect("the provider starts on the desktop");
+    let mut page = Page::declared(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant(), Target::Web),
+        true,
+    )
+    .expect("the provider starts on the web");
+    assert!(page.offered.provider);
+    let on_desktop = provider_steps(&mut desktop);
+    let on_the_web = provider_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let answer = |id: u64, ok: bool, value: Value| HostRequest {
+        id,
+        member: String::from("answer"),
+        argument: json!({ "call": id.min(4), "ok": ok, "value": value }),
+    };
+    let returned = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    assert_eq!(
+        on_the_web,
+        [
+            returned(),
+            Seen::Asked(Ok(vec![answer(
+                1,
+                true,
+                json!({ "from": "issues of notes", "words": 3 })
+            )])),
+            returned(),
+            Seen::Asked(Ok(vec![answer(
+                2,
+                true,
+                json!(
+                    "Error: tx.use is refused: the plugin's manifest does not declare that it uses \"other\""
+                )
+            )])),
+            returned(),
+            Seen::Asked(Ok(vec![answer(
+                3,
+                false,
+                json!("the provider offers no function named nosuch")
+            )])),
+            returned(),
+            Seen::Asked(Ok(vec![
+                HostRequest {
+                    id: 4,
+                    member: String::from("call"),
+                    argument: json!({ "provider": "words", "function": "count", "args": ["a b"] }),
+                },
+                answer(5, true, json!("asked")),
+            ])),
+        ]
+    );
 }

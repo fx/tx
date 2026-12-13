@@ -299,7 +299,7 @@ fn a_withheld_plugin_is_reported_with_its_remedy_and_runs_once_approved() {
     let sandbox = Sandbox::new();
     sandbox.marketplace(
         "tools",
-        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"exec": ["printf"]}},{"name": "provider", "entry": "c.ts", "provides": {"version": "1.0.0"}},{"name": "lister", "entry": "l.ts", "capabilities": {"plugins": true}}"#,
+        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"exec": ["printf"]}},{"name": "orphan", "entry": "c.ts", "uses": {"missing": "^1.0.0"}},{"name": "lister", "entry": "l.ts", "capabilities": {"plugins": true}}"#,
         &[
             (
                 "c.ts",
@@ -317,10 +317,10 @@ fn a_withheld_plugin_is_reported_with_its_remedy_and_runs_once_approved() {
         ran.err,
         "tx: plugin clip of marketplace tools is withheld until approved: approve it with `tx marketplace approve tools`, or remove the marketplace with `tx marketplace remove tools`\n"
     );
-    let unsupported = sandbox.run(&["provider"]);
+    let blocked = sandbox.run(&["orphan"]);
     assert_eq!(
-        unsupported.err,
-        "tx: plugin provider of marketplace tools is withheld: it declares access this tx cannot approve yet; remove the marketplace with `tx marketplace remove tools`\n"
+        blocked.err,
+        "tx: plugin orphan of marketplace tools cannot run: it uses missing ^1.0.0, but no installed plugin is named missing; install a marketplace whose missing provides a version in ^1.0.0\n"
     );
     let scripted = sandbox.run(&["marketplace", "approve", "tools"]);
     assert_eq!(scripted.code, Some(1), "{scripted:?}");
@@ -335,7 +335,7 @@ fn a_withheld_plugin_is_reported_with_its_remedy_and_runs_once_approved() {
     let listed = sandbox.run(&["lister"]);
     assert_eq!(
         (listed.code, listed.out.as_str()),
-        (Some(0), "clip,provider,lister"),
+        (Some(0), "clip,orphan,lister"),
         "{listed:?}"
     );
 }

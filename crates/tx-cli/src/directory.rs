@@ -31,10 +31,6 @@ pub fn withheld(name: &str, marketplace: &str) -> String {
     )
 }
 
-fn removal(marketplace: &str) -> String {
-    format!("; remove the marketplace with `tx marketplace remove {marketplace}`")
-}
-
 pub fn admission(environment: &Environment, catalog: &Catalog, name: &str) -> Opening {
     let records = |marketplace: &str| {
         Store::locate(environment)?
@@ -56,7 +52,6 @@ pub fn admission(environment: &Environment, catalog: &Catalog, name: &str) -> Op
             name,
             marketplaces: &marketplaces,
             unknown: unknown(catalog, name),
-            remedy: removal,
         },
     )
 }
@@ -94,9 +89,10 @@ impl Directory for Catalogued {
                 approval.marketplace
             ));
         }
-        let mut record = store.approved(&approval.marketplace)?;
-        request.grant(&mut record);
-        store.approve(&approval.marketplace, &record)
+        request.apply(
+            &|marketplace| store.approved(marketplace),
+            &mut |marketplace, record| store.approve(marketplace, record),
+        )
     }
 }
 
@@ -130,7 +126,9 @@ mod tests {
 
     const MANIFEST: &str = r#"{"plugins": [
         {"name": "fetcher", "entry": "index.ts", "description": "Fetches", "capabilities": {"fetch": ["https://api.example.com"]}},
-        {"name": "provider", "entry": "index.ts", "provides": {"version": "1.0.0"}}
+        {"name": "provider", "entry": "index.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"]}},
+        {"name": "user", "entry": "index.ts", "uses": {"provider": "^1.0.0"}},
+        {"name": "orphan", "entry": "index.ts", "uses": {"missing": "^1.0.0"}}
     ]}"#;
 
     fn refused(opening: &Opening) -> String {
@@ -176,9 +174,21 @@ mod tests {
                 ..Grant::default()
             }
         );
+        let user = launch_of(directory.open("user")).expect("user runs");
+        assert_eq!(user.plugin.grant.uses, [String::from("provider")]);
+        let provider = &user.plugin.uses["provider"];
         assert_eq!(
-            refused(&directory.open("provider")),
-            "plugin provider of marketplace tools is withheld: it declares access this tx cannot approve yet; remove the marketplace with `tx marketplace remove tools`"
+            (
+                provider.identity.marketplace.as_str(),
+                provider.identity.plugin.as_str(),
+                provider.provides,
+                provider.grant.exec.as_slice(),
+            ),
+            ("tools", "provider", true, &[String::from("git")][..])
+        );
+        assert_eq!(
+            refused(&directory.open("orphan")),
+            "plugin orphan of marketplace tools cannot run: it uses missing ^1.0.0, but no installed plugin is named missing; install a marketplace whose missing provides a version in ^1.0.0"
         );
         assert!(refused(&directory.open("nosuch")).starts_with("unknown command \"nosuch\""));
         assert_eq!(
@@ -191,6 +201,16 @@ mod tests {
                 },
                 PluginInfo {
                     name: String::from("provider"),
+                    marketplace: String::from("tools"),
+                    description: None,
+                },
+                PluginInfo {
+                    name: String::from("user"),
+                    marketplace: String::from("tools"),
+                    description: None,
+                },
+                PluginInfo {
+                    name: String::from("orphan"),
                     marketplace: String::from("tools"),
                     description: None,
                 },

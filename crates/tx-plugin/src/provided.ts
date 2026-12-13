@@ -1,0 +1,159 @@
+import type { Connection } from "./capabilities.ts";
+import type { Copier, Requests } from "./requests.ts";
+
+interface Caller {
+  readonly marketplace: string;
+  readonly plugin: string;
+}
+
+type Delivered = readonly [number, Caller, string, readonly unknown[]];
+
+const intrinsic = Object.freeze({
+  keys: Object.keys,
+  read: Reflect.get,
+  apply: Reflect.apply,
+  create: Object.create,
+  assign: Object.assign,
+  freeze: Object.freeze,
+  hasOwn: Object.hasOwn,
+  isArray: Array.isArray,
+  string: String,
+  resolve: Promise.resolve.bind(Promise) as (value: unknown) => Promise<unknown>,
+  reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
+  proxy: Proxy,
+  typeError: TypeError,
+});
+
+const offered = (functions: unknown): object => {
+  if (typeof functions !== "object" || functions === null || intrinsic.isArray(functions)) {
+    throw new intrinsic.typeError("tx.provide expects an object of functions");
+  }
+  const copy: Record<string, unknown> = intrinsic.create(null);
+  for (const name of intrinsic.keys(functions)) {
+    const offer: unknown = intrinsic.read(functions, name);
+    if (typeof offer !== "function") {
+      throw new intrinsic.typeError(`tx.provide expects functions, but ${name} is not a function`);
+    }
+    copy[name] = offer;
+  }
+  return intrinsic.freeze(copy);
+};
+
+const reasonOf = (reason: unknown): string => {
+  try {
+    if (typeof reason === "object" && reason !== null) {
+      const message: unknown = intrinsic.read(reason, "message");
+      if (typeof message === "string") {
+        return message;
+      }
+    }
+    return intrinsic.string(reason);
+  } catch {
+    return "the provider failed with a reason that cannot be described";
+  }
+};
+
+const answer = (requests: Requests, call: number, ok: boolean, value: unknown): void => {
+  const argument = intrinsic.create(null);
+  intrinsic.assign(argument, { call, ok, value });
+  requests.post("answer", argument);
+};
+
+const calling =
+  (requests: Requests, copied: Copier, provider: string) =>
+  (name: string, args: readonly unknown[]): Promise<unknown> => {
+    const checked = copied(args, "arguments");
+    if (checked.problem !== undefined) {
+      return intrinsic.reject(
+        new intrinsic.typeError(`${provider}.${name} expects plain data: ${checked.problem}`),
+      );
+    }
+    const argument = intrinsic.create(null);
+    intrinsic.assign(argument, { provider, function: name, args: checked.copy });
+    return requests.request("call", argument);
+  };
+
+const settled = (
+  requests: Requests,
+  copied: Copier,
+  id: number,
+  outcome: Promise<unknown>,
+): void => {
+  outcome.then(
+    (value: unknown) => {
+      const checked = copied(value, "result");
+      if (checked.problem === undefined) {
+        answer(requests, id, true, checked.copy);
+      } else {
+        answer(
+          requests,
+          id,
+          false,
+          `the provider returned a value that is not plain data: ${checked.problem}`,
+        );
+      }
+    },
+    (reason: unknown) => {
+      answer(requests, id, false, reasonOf(reason));
+    },
+  );
+};
+
+const deliver = (
+  requests: Requests,
+  copied: Copier,
+  provided: object | undefined,
+  delivered: readonly unknown[],
+): void => {
+  const [id, caller, name, values] = delivered as Delivered;
+  let offer: unknown;
+  if (provided !== undefined && intrinsic.hasOwn(provided, name)) {
+    offer = intrinsic.read(provided, name);
+  }
+  if (typeof offer !== "function") {
+    answer(requests, id, false, `the provider offers no function named ${name}`);
+    return;
+  }
+  const call = intrinsic.freeze({
+    caller: intrinsic.freeze({ marketplace: caller.marketplace, plugin: caller.plugin }),
+  });
+  let result: unknown;
+  requests.answering(true);
+  try {
+    result = intrinsic.apply(offer, provided, [call, ...values]);
+  } catch (error) {
+    answer(requests, id, false, reasonOf(error));
+    return;
+  } finally {
+    requests.answering(false);
+  }
+  settled(requests, copied, id, intrinsic.resolve(result));
+};
+
+const using =
+  (requests: Requests, connection: Connection, copied: Copier) =>
+  <T>(provider: string): T => {
+    if (typeof provider !== "string") {
+      throw new intrinsic.typeError("tx.use expects a plugin name");
+    }
+    connection.permit(provider);
+    const call = calling(requests, copied, provider);
+    return new intrinsic.proxy(intrinsic.freeze(intrinsic.create(null)), {
+      get: (_target: object, key: string | symbol): unknown => {
+        if (typeof key !== "string") {
+          return;
+        }
+        return (...args: unknown[]): Promise<unknown> => call(key, args);
+      },
+    }) as T;
+  };
+
+export interface Provision {
+  readonly offered: typeof offered;
+  readonly deliver: typeof deliver;
+  readonly use: typeof using;
+}
+
+export function provision(): Provision {
+  return intrinsic.freeze({ offered, deliver, use: using });
+}

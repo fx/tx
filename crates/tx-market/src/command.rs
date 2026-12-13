@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    approval::{self, Request as Asking, Standing},
+    approval::{self, Record, Request as Asking, Standing},
     catalog::{Catalog, Marketplace, State},
     compatibility::{self, Compatibility, OVERRIDE},
     configured, document,
@@ -17,6 +17,7 @@ use crate::{
     launch::{Claims, Found},
     manifest::Manifest,
     name::{derive_git_name, derive_local_name, is_name},
+    provided::{Graph, dependents},
     retrieve::Retrieval,
     source::{Source, classify_requested, credential_free},
     store::{Store, discard},
@@ -165,13 +166,14 @@ impl Context<'_> {
             }
         };
         published.map_err(String::from)?;
-        let approval = self.ask(store, &name, &manifest, consent)?;
+        let catalog = Catalog::read(store, &self.environment, &self.version)?;
+        let approval = self.ask(store, &catalog, &name, consent)?;
         self.say(&format!("Installed marketplace {name} from {recorded}."));
         if let Some(selected) = selected {
             self.say(&selected);
         }
         self.report_approval(&name, &approval);
-        self.report_added(store, &name, &manifest, cloned);
+        self.report_added(store, &catalog, &name, &manifest, cloned);
         Ok(Added { name, recorded })
     }
 
@@ -183,15 +185,21 @@ impl Context<'_> {
         matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
     }
 
+    fn request(store: &Store, catalog: &Catalog, name: &str) -> Result<Asking, String> {
+        store.approved(name).map_err(|message| unread(&message))?;
+        let offerings = catalog.offerings();
+        let records = |marketplace: &str| store.approved(marketplace);
+        Ok(Graph::new(&offerings, &records).request(name))
+    }
+
     fn ask(
         &mut self,
         store: &Store,
+        catalog: &Catalog,
         name: &str,
-        manifest: &Manifest,
         consent: Consent,
     ) -> Result<Approval, String> {
-        let mut record = store.approved(name).map_err(|message| unread(&message))?;
-        let request = approval::request(name, &manifest.plugins, &record);
+        let request = Self::request(store, catalog, name)?;
         if request.is_empty() {
             return Ok(Approval::Nothing);
         }
@@ -205,8 +213,9 @@ impl Context<'_> {
         if !approved {
             return Ok(Approval::Declined(request));
         }
-        request.grant(&mut record);
-        match store.approve(name, &record) {
+        let read = |marketplace: &str| store.approved(marketplace);
+        let mut write = |marketplace: &str, record: &Record| store.approve(marketplace, record);
+        match request.apply(&read, &mut write) {
             Ok(()) => Ok(Approval::Approved(request)),
             Err(message) => {
                 self.warn(&message);
@@ -237,14 +246,18 @@ impl Context<'_> {
         }
     }
 
-    fn report_added(&mut self, store: &Store, name: &str, manifest: &Manifest, cloned: bool) {
-        for plugin in manifest.plugins.iter().filter(|plugin| {
-            approval::standing(plugin, &approval::Record::default()) == Standing::Unsupported
-        }) {
-            self.say(&format!(
-                "Plugin {} is withheld: it declares access this tx cannot approve yet. Remove the marketplace with `tx marketplace remove {name}`.",
-                plugin.name
-            ));
+    fn report_added(
+        &mut self,
+        store: &Store,
+        catalog: &Catalog,
+        name: &str,
+        manifest: &Manifest,
+        cloned: bool,
+    ) {
+        let offerings = catalog.offerings();
+        let records = |marketplace: &str| store.approved(marketplace);
+        for (plugin, problem) in Graph::new(&offerings, &records).blocked(name) {
+            self.say(&format!("Plugin {plugin} cannot run yet: {problem}."));
         }
         if let Compatibility::Refused(diagnostic) = compatibility::check(
             name,
@@ -322,6 +335,9 @@ impl Context<'_> {
             return 0;
         }
         let claims = catalog.claims();
+        let offerings = catalog.offerings();
+        let records = |marketplace: &str| Ok(store.approved(marketplace).unwrap_or_default());
+        let graph = Graph::new(&offerings, &records);
         for (index, marketplace) in catalog.marketplaces.iter().enumerate() {
             let declared = marketplace
                 .manifest()
@@ -348,13 +364,9 @@ impl Context<'_> {
                 Compatibility::Refused(diagnostic) => self.say(&format!("  refused: {diagnostic}")),
                 Compatibility::Overridden(warning) => self.say(&format!("  {warning}")),
             }
-            let record = match store.approved(&marketplace.name) {
-                Ok(record) => record,
-                Err(message) => {
-                    self.say(&format!("  approvals unreadable: {message}"));
-                    approval::Record::default()
-                }
-            };
+            if let Err(message) = store.approved(&marketplace.name) {
+                self.say(&format!("  approvals unreadable: {message}"));
+            }
             for plugin in &manifest.plugins {
                 let description = plugin
                     .description
@@ -367,15 +379,16 @@ impl Context<'_> {
                     Some((owner, _)) if owner.name != marketplace.name => {
                         format!(" (hidden by marketplace {}'s)", owner.name)
                     }
-                    _ => match approval::standing(plugin, &record) {
-                        Standing::Granted(_) => String::new(),
+                    _ => match graph.standing(Found {
+                        marketplace: index,
+                        plugin,
+                    }) {
+                        Standing::Granted => String::new(),
                         Standing::Withheld => format!(
                             " (withheld until approved: {})",
                             approval::approve_with(&marketplace.name)
                         ),
-                        Standing::Unsupported => {
-                            " (withheld: it declares access this tx cannot approve yet)".to_owned()
-                        }
+                        Standing::Blocked(problem) => format!(" (cannot run: {problem})"),
                     },
                 };
                 let home = home_status(&catalog, &claims, index, &plugin.name);
@@ -413,10 +426,26 @@ impl Context<'_> {
                 return self.fail(&format!("{message}; marketplace {name} was not removed"));
             }
         }
+        let dependents = Catalog::read(store, &self.environment, &self.version)
+            .ok()
+            .and_then(|catalog| {
+                let index = catalog
+                    .marketplaces
+                    .iter()
+                    .position(|marketplace| marketplace.name == *name)?;
+                Some(dependents(&catalog.offerings(), index))
+            })
+            .unwrap_or_default();
         if let Err(message) = store.remove(name) {
             return self.fail(&message);
         }
         self.say(&format!("Removed marketplace {name}."));
+        for dependent in dependents {
+            self.say(&format!(
+                "Plugin {} of marketplace {} uses {}, which marketplace {name} provided; it cannot run until another marketplace provides it.",
+                dependent.plugin, dependent.marketplace, dependent.uses
+            ));
+        }
         if let Err(message) = configured::forget(&store.document(), &self.directory, name) {
             self.warn(&format!(
                 "warning: marketplace {name} is removed, but the configured list was not updated: {message}"
@@ -481,18 +510,14 @@ impl Context<'_> {
         let Some(marketplace) = catalog.get(name) else {
             return self.fail(&format!("marketplace {name} is not installed"));
         };
-        let manifest = match &marketplace.state {
-            State::Ready { manifest, .. } => manifest.as_ref().clone(),
-            State::Broken(problem) => {
-                return self.fail(&format!("marketplace {name} is broken: {problem}"));
-            }
-        };
+        if let State::Broken(problem) = &marketplace.state {
+            return self.fail(&format!("marketplace {name} is broken: {problem}"));
+        }
         if consent == Consent::Ask && !self.terminal {
-            let record = match store.approved(name) {
-                Ok(record) => record,
-                Err(message) => return self.fail(&unread(&message)),
+            let request = match Self::request(store, &catalog, name) {
+                Ok(request) => request,
+                Err(message) => return self.fail(&message),
             };
-            let request = approval::request(name, &manifest.plugins, &record);
             if !request.is_empty() {
                 return self.fail(&format!(
                     "{} needs --approve when it is not run on a terminal",
@@ -500,7 +525,7 @@ impl Context<'_> {
                 ));
             }
         }
-        let approval = match self.ask(store, name, &manifest, consent) {
+        let approval = match self.ask(store, &catalog, name, consent) {
             Ok(approval) => approval,
             Err(message) => return self.fail(&message),
         };

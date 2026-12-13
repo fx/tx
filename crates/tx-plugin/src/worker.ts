@@ -2,9 +2,11 @@ import { type Ask, connect } from "./capabilities.ts";
 import { Channel, record, type Scope } from "./channel.ts";
 import { capped } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
+import { invocations } from "./invocation.ts";
 import { lockdown } from "./lockdown.ts";
-import { copied } from "./plain.ts";
+import { copied, stored } from "./plain.ts";
 import { install } from "./prelude.ts";
+import { provision } from "./provided.ts";
 import { requests } from "./requests.ts";
 import { type Configuration, Runner, type Unit } from "./runner.ts";
 import { judged, type Verdicts } from "./verdicts.ts";
@@ -32,16 +34,15 @@ const UNFINISHED =
   "the entry module did not finish evaluating: it awaits something that never settles";
 const OUTCOME = 3;
 const discard = (): undefined => undefined;
-const NOTHING = "the plugin offers nothing: its entry module must call tx.mount or tx.command";
 
 const asker =
   (channel: Channel, state: State): Ask =>
   (id, kind, json, bytes) => {
     let refused: string | undefined;
-    if (kind === "clipboard" || kind === "open") {
+    if (kind === "clipboard" || kind === "open" || kind === "use") {
       refused = judged(state.verdicts, kind, json);
     }
-    if (refused === undefined) {
+    if (refused === undefined && kind !== "use") {
       channel.send("request", intrinsic.stringify([id, kind, json, bytes ?? null]));
     }
     return refused;
@@ -118,7 +119,7 @@ const answer = (channel: Channel, host: Host, outcomeOf: () => Settled, limit: n
   }
 };
 
-type Called = readonly ["screen" | "command", string, readonly unknown[], Verdicts];
+type Called = readonly ["screen" | "command" | "provider", string, readonly unknown[], Verdicts];
 
 type Request =
   | Called
@@ -249,13 +250,10 @@ function started(channel: Channel, host: Host, state: State): void {
     return;
   }
   const offered = host.offered();
-  if (!(offered.screen || offered.command)) {
-    channel.problem("registration", NOTHING);
-    return;
-  }
-  const fields = record<{ screen: unknown; command: unknown }>();
+  const fields = record<{ screen: unknown; command: unknown; provider: unknown }>();
   fields.screen = offered.screen;
   fields.command = offered.command;
+  fields.provider = offered.provider;
   channel.send("started", intrinsic.stringify(fields));
 }
 
@@ -283,8 +281,10 @@ export function boot(units: readonly Unit[], settings: string): void {
   }
   const installed = install(configuration.version, copied, {
     ask: requests,
-    connection: connect(asker(channel, state), copied),
+    connection: connect(asker(channel, state), stored),
     emit: discard,
+    provision: provision(),
+    invocations: invocations(),
   });
   host = installed;
   channel.ready((): void => {

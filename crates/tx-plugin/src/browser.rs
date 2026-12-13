@@ -618,7 +618,8 @@ impl Engine for Web {
             self.limits,
             &page.verdicts(),
         )
-        .await?;
+        .await?
+        .providing(plugin.provides);
         let mut isolate = spawn(script, self.limits, page)?;
         let watchdog = js_sys::Date::now() + Script::START_UP.as_secs_f64() * 1000.0;
         match isolate.receive(watchdog, Script::stalled()).await {

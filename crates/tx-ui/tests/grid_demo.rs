@@ -29,6 +29,7 @@ fn demo() -> Plugin {
         marketplace: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo"),
         entry: String::from("index.ts"),
         grant: tx_plugin::Grant::default(),
+        ..Plugin::default()
     }
 }
 
