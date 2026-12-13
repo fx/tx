@@ -493,7 +493,7 @@ changes:
     path: changes/0058-add-updates.md
     description: Implement tx update, marketplace versions, pins and compatible-version selection, and executable self-update
     spec: updates
-    status: draft
+    status: complete
     depends_on: ["0051", "0053"]
   - id: "0059"
     name: release-3-0-0
