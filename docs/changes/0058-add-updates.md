@@ -58,12 +58,18 @@ The [Updates](../specs/updates/) spec owns the behavior this change implements, 
 - **Decision**: A pin is kept in the checkout's own Git configuration, as `tx.pin`, and the remote's default branch is fetched to `refs/tx/tip`.
   - **Why**: Both live with the checkout they describe, so removing a marketplace removes them, and neither touches the persisted marketplace list.
   - **Alternatives considered**: A pin field in the persisted list, which `marketplace install` would then also have to honour separately from the `@ref` suffix it already carries.
-- **Decision**: `marketplace add ./tools@2` classifies the directory as a live local reference and parses no ref, but derives no name from it: `@` is outside the marketplace name grammar [Plugin System: Marketplace Management](../specs/plugin-system/index.md#marketplace-management) and 0051 enforce, so the addition asks for `--name`, as for any name that cannot be derived safely.
-  - **Why**: The Updates scenario says the reference is named `tools@2`, which contradicts the name grammar; this change keeps the grammar and satisfies the part of the scenario Updates owns, that no ref is parsed.
+- **Decision**: `marketplace add ./tools@2` classifies the directory as a live local reference and parses no ref, but derives no name from it: `@` is outside the marketplace name grammar [Plugin System: Marketplace Management](../specs/plugin-system/index.md#marketplace-management) and 0051 enforce, so the addition asks for `--name`, as for any name that cannot be derived safely. The scenario [Updates: A directory beats a version suffix](../specs/updates/index.md#scenario-a-directory-beats-a-version-suffix) is amended to say so.
+  - **Why**: The scenario as first written named the reference `tools@2`, which contradicted the name grammar; this change keeps the grammar and owns the Updates spec, so the scenario now states the behaviour built.
   - **Alternatives considered**: Admitting `@` in marketplace names, which changes a rule this change does not own.
-- **Decision**: A development build reads the release lookup address from `TX_UPDATE_RELEASES`; a release build ignores it.
-  - **Why**: Tests reach a local stand-in for the release host without a release build ever being redirected.
+- **Decision**: A development build reads the release lookup address from `TX_UPDATE_RELEASES`; a release build ignores it. Only that override may use plain HTTP, and only to a loopback address; the token is sent only to the built-in GitHub API endpoint, never to an override.
+  - **Why**: Tests reach a local stand-in for the release host without a release build ever being redirected, downgraded to plain HTTP, or sending its token elsewhere.
   - **Alternatives considered**: A command-line flag, which would be visible to users of release builds.
+- **Decision**: The authenticated release lookup follows no redirect; a redirect answer fails the lookup. Unauthenticated requests follow at most ten redirects, each to an address the transport permits.
+  - **Why**: Following a redirect without the token would silently change the rate limit the user asked for, and following it with the token could send it elsewhere; failing is the one reading that never leaks it.
+  - **Alternatives considered**: Following the redirect without the header.
+- **Decision**: A full commit id that resolves to nothing locally is fetched from the remote by that id, then resolved again, for `add <source>@<id>`, `marketplace pin` and pinned updates alike. An abbreviated id is never fetched, since a remote cannot serve one.
+  - **Why**: A pin is resolved against what the remote publishes, and a remote may serve a commit by id that no ref reaches.
+  - **Alternatives considered**: Rejecting any commit no fetched ref reaches.
 
 ### Non-Goals
 
