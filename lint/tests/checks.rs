@@ -388,7 +388,7 @@ fn crates_are_read_from_cargo() {
 }
 
 const SCRIPT_CLASSES: &str = r#"
-source = ["**/*.rs", "**/*.ts"]
+source = ["**/*.rs", "**/*.ts", "**/*.css"]
 rejected-fixture = ["fixtures/**", "**/rejected/*.ts"]
 configuration = ["lint/**", "**/tsconfig.json", "**/biome.json"]
 documentation = []
@@ -461,6 +461,21 @@ fn an_unformatted_or_failing_script_fails() {
     assert!(report.contains("api/index.ts"), "{report}");
     assert!(report.contains("format"), "{report}");
     assert!(report.contains("lint/suspicious/noVar"), "{report}");
+}
+
+#[test]
+fn stylesheets_are_formatted_and_linted_with_the_scripts() {
+    let repository = with_scripts().write("web/page.css", "html,\nbody {\n  margin: 0;\n}\n");
+    assert_eq!(
+        repository.check("typescript"),
+        (Verdict::Pass, String::new())
+    );
+    let repository = repository.write("web/page.css", "body{margin:0;colr:red}\n");
+    let (verdict, report) = repository.check("typescript");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("web/page.css"), "{report}");
+    assert!(report.contains("format"), "{report}");
+    assert!(report.contains("noUnknownProperty"), "{report}");
 }
 
 #[test]

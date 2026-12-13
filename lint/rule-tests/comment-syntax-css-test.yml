@@ -1,0 +1,31 @@
+id: comment-syntax-css
+valid:
+  - |
+    a::after {
+      content: "/* not a comment */";
+    }
+  - |
+    a {
+      background: url("https://example.com/a.png");
+    }
+  - |
+    a {
+      width: calc(100% / 3);
+    }
+invalid:
+  - |
+    /* block */
+    a {
+      color: red;
+    }
+  - |
+    a {
+      color: red; /* trailing */
+    }
+  - |
+    /**
+     * documentation
+     */
+    a {
+      color: red;
+    }

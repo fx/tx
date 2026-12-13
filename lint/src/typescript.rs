@@ -18,22 +18,27 @@ const FORMATTER: &str = "lint/biome.jsonc";
 const PROJECT: &str = "tsconfig.json";
 const REJECTED: &str = "rejected";
 const EXTENSIONS: [&str; 8] = ["ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx"];
+const STYLESHEETS: [&str; 1] = ["css"];
 const PROJECT_KEYS: [&str; 3] = ["extends", "include", "files"];
 const LINTER_CONFIGURATIONS: [&str; 2] = ["biome.json", "biome.jsonc"];
 const EXCEPTION_KEYS: [&str; 2] = ["includes", "linter"];
 
-fn is_script(path: &str) -> bool {
+fn has_extension(path: &str, extensions: &[&str]) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| EXTENSIONS.contains(&extension))
+        .is_some_and(|extension| extensions.contains(&extension))
+}
+
+fn sources_with(root: &Path, extensions: &[&str]) -> Result<Vec<String>, Failure> {
+    Ok(classification::sources(root)?
+        .into_iter()
+        .filter(|path| has_extension(path, extensions))
+        .collect())
 }
 
 fn scripts(root: &Path) -> Result<Vec<String>, Failure> {
-    Ok(classification::sources(root)?
-        .into_iter()
-        .filter(|path| is_script(path))
-        .collect())
+    sources_with(root, &EXTENSIONS)
 }
 
 fn lines(output: &Output) -> Vec<String> {
@@ -141,7 +146,8 @@ fn configurations(root: &Path) -> Result<Vec<String>, Failure> {
 }
 
 pub fn format_and_lint(root: &Path) -> Result<Vec<String>, Failure> {
-    let files = scripts(root)?;
+    let mut files = scripts(root)?;
+    files.extend(sources_with(root, &STYLESHEETS)?);
     let mut findings = configurations(root)?;
     findings.extend(exceptions(root, &files)?);
     if files.is_empty() || !findings.is_empty() {
