@@ -68,6 +68,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Arm one time bound for each operation the host performs in a plugin — starting it, or one call — and keep it armed until the host has finished reading what the plugin returned or threw.
   - **Why**: Reading a thrown value or a result can run plugin code, through a getter, a proxy or `toJSON`, and that code must be stopped like any other.
   - **Alternatives considered**: A bound per evaluation step, which leaves the host unbounded while it describes an exception and lets one operation take several bounds.
+- **Decision**: Load only regular files, opened without blocking, and bound a module's source to a sixteenth of the memory bound (4 MiB at the initial 64 MiB) and a plugin's sources together to the memory bound.
+  - **Why**: The host reads and strips a module before the engine's memory limit applies, so an unbounded read, or a read from a pipe that never ends, would let a plugin exhaust or block the host.
+  - **Alternatives considered**: A fixed size limit, which would not follow a host's choice of memory bound.
 - **Decision**: Format and lint TypeScript with Biome, pinned through `mise`, configured from the strictest rule set it publishes with every finding an error, and compile with the strictness options beyond `strict` switched on.
   - **Why**: It is one binary that needs no Node.js toolchain, formats and lints in one pass, and is licensed MIT or Apache-2.0. Its suppression comments are rejected by the text check from [0047](./0047-bootstrap-the-v3-host.md).
   - **Alternatives considered**: typescript-eslint's strict type-checked set, which has more rules that use type information and needs a Node.js toolchain; it is the fallback if reviews keep finding what Biome cannot express.

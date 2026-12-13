@@ -285,10 +285,11 @@ fn a_missing_file_another_language_or_a_directory_is_refused() {
     let marketplace = single("import \"./folder.ts\";\ntx.command(() => 1);\n");
     fs::create_dir(marketplace.root().join("folder.ts")).expect("the directory is created");
     let directory = marketplace.failure("index.ts");
-    assert!(
-        directory.message.starts_with("cannot read folder.ts: "),
-        "{directory}"
+    assert_eq!(
+        directory.message,
+        "cannot load the import \"./folder.ts\": it is not a regular file"
     );
+    assert_eq!(directory.position, Some(position("index.ts", 1, 8)));
 }
 
 #[test]
@@ -897,4 +898,105 @@ fn reading_what_a_plugin_threw_is_bounded_in_time() {
             "{body}"
         );
     }
+}
+
+fn fifo(marketplace: &Marketplace, name: &str) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(marketplace.root().join(name))
+        .status()
+        .expect("mkfifo runs");
+    assert!(status.success());
+}
+
+fn start_in_time(marketplace: Marketplace, limits: Limits) -> Failure {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let outcome = marketplace.start_with("index.ts", limits).err();
+        sender.send(outcome).expect("the outcome is sent");
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the host stays responsive")
+        .expect("the plugin fails to load")
+}
+
+#[test]
+fn a_module_that_is_not_a_regular_file_is_refused_without_opening_it() {
+    let imported = single("import \"./pipe.ts\";\ntx.command(() => 1);\n");
+    fifo(&imported, "pipe.ts");
+    let failure = start_in_time(imported, Limits::default());
+    assert_eq!(failure.cause, Cause::Load);
+    assert_eq!(
+        failure.message,
+        "cannot load the import \"./pipe.ts\": it is not a regular file"
+    );
+    let entry = Marketplace::new();
+    fifo(&entry, "index.ts");
+    let failure = start_in_time(entry, Limits::default());
+    assert_eq!(
+        failure.message,
+        "cannot load the entry \"index.ts\": it is not a regular file"
+    );
+}
+
+#[test]
+fn module_sources_are_bounded_by_the_memory_bound() {
+    let limits = Limits {
+        memory: 1024 * 1024,
+        ..Limits::default()
+    };
+    let oversized = format!("export type Text = \"{}\";\n", "a".repeat(64 * 1024));
+    let failure = start_in_time(
+        single("import { text } from \"./lib.ts\";\ntx.command(() => text);\n")
+            .with("lib.ts", &oversized.replace("type Text", "const text")),
+        limits,
+    );
+    assert_eq!(failure.cause, Cause::Load);
+    assert_eq!(
+        failure.message,
+        "cannot read lib.ts: a module is at most 65536 bytes, a sixteenth of the memory bound"
+    );
+    let entry = start_in_time(single(&oversized), limits);
+    assert_eq!(
+        entry.message,
+        "cannot read index.ts: a module is at most 65536 bytes, a sixteenth of the memory bound"
+    );
+    let part = format!("export type Text = \"{}\";\n", "a".repeat(60 * 1024));
+    let imports = (0..20)
+        .map(|index| format!("import \"./part{index}.ts\";\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let mut marketplace = single(&format!("{imports}tx.command(() => 1);\n"));
+    for index in 0..20 {
+        marketplace = marketplace.with(&format!("part{index}.ts"), &part);
+    }
+    let failure = start_in_time(marketplace, limits);
+    assert_eq!(failure.cause, Cause::Load);
+    assert!(
+        failure.message.ends_with(
+            ": the modules of one plugin are at most 1048576 bytes together, the memory bound"
+        ),
+        "{failure}"
+    );
+    let within = (0..16)
+        .map(|index| format!("import \"./part{index}.ts\";\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let mut marketplace = single(&format!("{within}tx.command(() => 1);\n"));
+    for index in 0..16 {
+        marketplace = marketplace.with(&format!("part{index}.ts"), &part);
+    }
+    assert!(marketplace.start_with("index.ts", limits).is_ok());
+}
+
+#[test]
+fn a_module_that_is_not_text_is_refused() {
+    let marketplace = single("import \"./lib.ts\";\ntx.command(() => 1);\n");
+    fs::write(marketplace.root().join("lib.ts"), [0xff, 0xfe]).expect("the file is written");
+    let failure = marketplace.failure("index.ts");
+    assert_eq!(failure.cause, Cause::Load);
+    assert_eq!(
+        failure.message,
+        "cannot read lib.ts: stream did not contain valid UTF-8"
+    );
 }

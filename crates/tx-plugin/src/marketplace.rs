@@ -1,5 +1,7 @@
 use std::{
-    fs,
+    fs::{self, File, Metadata, OpenOptions},
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -11,9 +13,21 @@ use crate::{
 const EARLIER_SCOPE: &str = "@fx/tx";
 const RELATIVE_ONLY: &str =
     "a plugin imports only files of its own marketplace, by a relative path";
+const NOT_REGULAR: &str = "it is not a regular file";
+const MODULE_SHARE: u64 = 16;
 
 pub struct Marketplace {
     root: PathBuf,
+    memory: u64,
+    remaining: u64,
+}
+
+fn regular(metadata: io::Result<Metadata>) -> io::Result<()> {
+    if metadata?.is_file() {
+        Ok(())
+    } else {
+        Err(io::Error::other(NOT_REGULAR))
+    }
 }
 
 fn refused(subject: &str, reason: &str) -> Failure {
@@ -21,14 +35,19 @@ fn refused(subject: &str, reason: &str) -> Failure {
 }
 
 impl Marketplace {
-    pub fn open(root: &Path) -> Result<Self, Failure> {
+    pub fn open(root: &Path, memory: usize) -> Result<Self, Failure> {
         let root = root.canonicalize().map_err(|error| {
             Failure::new(
                 Cause::Load,
                 format!("cannot open the marketplace {}: {error}", root.display()),
             )
         })?;
-        Ok(Self { root })
+        let memory = u64::try_from(memory).unwrap_or(u64::MAX);
+        Ok(Self {
+            root,
+            memory,
+            remaining: memory,
+        })
     }
 
     pub fn entry(&self, entry: &str) -> Result<String, Failure> {
@@ -89,11 +108,44 @@ impl Marketplace {
                 "only TypeScript and JavaScript modules (.ts, .mts, .js, .mjs) are loaded",
             ));
         }
+        regular(fs::metadata(&canonical)).map_err(|error| refused(subject, &error.to_string()))?;
         Ok(name)
     }
 
-    pub fn read(&self, name: &str) -> Result<String, Failure> {
-        fs::read_to_string(self.root.join(name))
-            .map_err(|error| Failure::new(Cause::Load, format!("cannot read {name}: {error}")))
+    fn open_regular(&self, name: &str) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(self.root.join(name))?;
+        regular(file.metadata())?;
+        Ok(file)
+    }
+
+    pub fn read(&mut self, name: &str) -> Result<String, Failure> {
+        let unreadable =
+            |reason: String| Failure::new(Cause::Load, format!("cannot read {name}: {reason}"));
+        let module = self.memory / MODULE_SHARE;
+        let limit = module.min(self.remaining);
+        let mut source = String::new();
+        self.open_regular(name)
+            .and_then(|file| {
+                file.take(limit.saturating_add(1))
+                    .read_to_string(&mut source)
+            })
+            .map_err(|error| unreadable(error.to_string()))?;
+        let length = u64::try_from(source.len()).unwrap_or(u64::MAX);
+        if length > module {
+            return Err(unreadable(format!(
+                "a module is at most {module} bytes, a sixteenth of the memory bound"
+            )));
+        }
+        if length > self.remaining {
+            return Err(unreadable(format!(
+                "the modules of one plugin are at most {} bytes together, the memory bound",
+                self.memory
+            )));
+        }
+        self.remaining -= length;
+        Ok(source)
     }
 }

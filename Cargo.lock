@@ -5718,6 +5718,7 @@ dependencies = [
 name = "tx-plugin"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "oxc",
  "oxc_sourcemap",
  "rquickjs",

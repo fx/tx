@@ -319,7 +319,7 @@ impl Engine for Desktop {
     type Isolate = DesktopIsolate;
 
     fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
-        let marketplace = Marketplace::open(&plugin.marketplace)?;
+        let marketplace = Marketplace::open(&plugin.marketplace, self.limits.memory)?;
         let entry = marketplace.entry(&plugin.entry)?;
         let (runtime, context) = Runtime::new()
             .and_then(|runtime| {
