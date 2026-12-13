@@ -353,3 +353,47 @@ fn version_control_metadata_is_never_exported() {
     assert!(!site.join("nested/.git").exists());
     assert!(!site.join("metadata").exists());
 }
+
+#[test]
+fn a_destination_overlapping_any_installed_reference_or_the_store_is_refused() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    local(&sandbox, "other");
+    local(&sandbox, "gone");
+    fs::remove_dir_all(sandbox.path("work/gone")).expect("the tree is removed");
+    for (destination, owner) in [
+        ("other/site", "marketplace other at"),
+        ("gone/site", "marketplace gone at"),
+        ("../data/tx/site", "the marketplace store at"),
+    ] {
+        let outcome = export(&sandbox, &[destination, "tools"]);
+        assert_eq!(outcome.code, 1, "{destination}");
+        assert!(
+            outcome.err.contains(&format!("it overlaps {owner}")),
+            "{outcome:?}"
+        );
+    }
+    assert!(!sandbox.path("work/other/site").exists());
+    assert!(!sandbox.path("work/gone").exists());
+    assert!(!sandbox.path("data/tx/site").exists());
+    assert_eq!(export(&sandbox, &["site", "tools"]).code, 0);
+}
+
+#[test]
+fn a_linked_index_is_not_a_previous_export() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools");
+    let marker = r#"{"exporter": "tx marketplace export", "marketplaces": []}"#;
+    sandbox.write("work/victim.json", marker);
+    fs::create_dir_all(sandbox.path("work/site")).expect("a destination");
+    symlink("../victim.json", sandbox.path("work/site/index.json")).expect("a linked index");
+    let outcome = export(&sandbox, &["site"]);
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome
+            .err
+            .contains("is not empty and was not written by `tx marketplace export`"),
+        "{outcome:?}"
+    );
+    assert_eq!(read(&sandbox.path("work/victim.json")), marker);
+}

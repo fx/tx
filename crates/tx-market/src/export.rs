@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
-    fs,
-    io::ErrorKind,
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -13,7 +13,7 @@ use crate::{
     git::{self, Environment, Git},
     manifest::MANIFEST,
     name::is_name,
-    store::Store,
+    store::{Kind, Store},
 };
 
 pub const INDEX: &str = "index.json";
@@ -89,7 +89,12 @@ fn previous_export(destination: &Path) -> Result<Vec<String>, String> {
     if present.is_empty() {
         return Ok(Vec::new());
     }
-    let index = fs::read(destination.join(INDEX)).unwrap_or_default();
+    let index_path = destination.join(INDEX);
+    let index = if fs::symlink_metadata(&index_path).is_ok_and(|metadata| metadata.is_file()) {
+        fs::read(&index_path).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let listed: Vec<String> = serde_json::from_slice::<Value>(&index)
         .ok()
         .filter(|index| index.get("exporter").and_then(Value::as_str) == Some(EXPORTER))
@@ -143,6 +148,44 @@ fn complete(request: &Request<'_>, name: &str, root: &Path) -> Result<(), String
     })
 }
 
+fn overlaps(destination: &Path, protected: &Path) -> bool {
+    destination.starts_with(protected) || protected.starts_with(destination)
+}
+
+fn guard(request: &Request<'_>) -> Result<(), String> {
+    let destination = resolve(request.destination);
+    let refusal = |what: String| {
+        format!(
+            "refusing to export into {}: it overlaps {what}",
+            request.destination.display()
+        )
+    };
+    let store = resolve(request.store.root());
+    if overlaps(&destination, &store) {
+        return Err(refusal(format!(
+            "the marketplace store at {}",
+            store.display()
+        )));
+    }
+    let installed = describe(
+        request.store.installed(),
+        format_args!("cannot read {}", request.store.marketplaces().display()),
+    )?;
+    for marketplace in installed {
+        if let Kind::Reference(target) = &marketplace.kind {
+            let target = resolve(&request.store.marketplaces().join(target));
+            if overlaps(&destination, &target) {
+                return Err(refusal(format!(
+                    "marketplace {} at {}",
+                    marketplace.name,
+                    target.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
     let selected: Vec<_> = if request.names.is_empty() {
         catalog.marketplaces.iter().collect()
@@ -157,7 +200,7 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
         selected
     };
     let previous = previous_export(request.destination)?;
-    let destination = resolve(request.destination);
+    guard(request)?;
     let mut items = Vec::new();
     for marketplace in &selected {
         let manifest = match &marketplace.state {
@@ -173,14 +216,6 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
             fs::canonicalize(request.store.path(&marketplace.name)),
             format_args!("cannot resolve marketplace {}", marketplace.name),
         )?;
-        if destination.starts_with(&root) || root.starts_with(&destination) {
-            return Err(format!(
-                "refusing to export into {}: it overlaps marketplace {} at {}",
-                request.destination.display(),
-                marketplace.name,
-                root.display()
-            ));
-        }
         if request.full && marketplace.cloned {
             complete(request, &marketplace.name, &root)?;
         }
@@ -229,6 +264,40 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
     })
 }
 
+fn make_directory(path: &Path) -> Result<(), String> {
+    match fs::create_dir(path) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && is_real_directory(path) => Ok(()),
+        result => describe(result, format_args!("cannot create {}", path.display())),
+    }
+}
+
+fn make_path(base: &Path, relative: &Path) -> Result<(), String> {
+    let mut current = base.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        make_directory(&current)?;
+    }
+    Ok(())
+}
+
+fn copy_file(source: &Path, target: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_file()) {
+        return Ok(());
+    }
+    let mut input = describe(
+        File::open(source),
+        format_args!("cannot read {}", source.display()),
+    )?;
+    let mut output = describe(
+        OpenOptions::new().write(true).create_new(true).open(target),
+        format_args!("cannot write {}", target.display()),
+    )?;
+    describe(
+        io::copy(&mut input, &mut output).map(|_| ()),
+        format_args!("cannot write {}", target.display()),
+    )
+}
+
 fn copy_entry(
     root: &Path,
     relative: &Path,
@@ -257,10 +326,7 @@ fn copy_entry(
                 path.display()
             ));
         }
-        describe(
-            fs::create_dir_all(&target),
-            format_args!("cannot create {}", target.display()),
-        )?;
+        make_path(destination, relative)?;
         let entries = describe(
             fs::read_dir(&resolved),
             format_args!("cannot read {}", path.display()),
@@ -279,15 +345,8 @@ fn copy_entry(
         ancestors.pop();
         Ok(())
     } else if resolved.is_file() {
-        let parent = target.parent().unwrap_or(destination);
-        describe(
-            fs::create_dir_all(parent),
-            format_args!("cannot create {}", parent.display()),
-        )?;
-        describe(
-            fs::copy(&resolved, &target).map(|_| ()),
-            format_args!("cannot write {}", target.display()),
-        )
+        make_path(destination, relative.parent().unwrap_or(relative))?;
+        copy_file(&resolved, &target)
     } else {
         Err(format!(
             "cannot export {}: it is neither a regular file nor a directory inside the marketplace",
@@ -314,6 +373,7 @@ impl Plan {
         let mut names = Vec::new();
         for item in &self.items {
             let target = self.destination.join(&item.name);
+            make_directory(&target)?;
             copy_entry(&item.root, Path::new(MANIFEST), &target, &mut Vec::new())?;
             for directory in &item.directories {
                 copy_entry(&item.root, directory, &target, &mut Vec::new())?;
@@ -322,9 +382,18 @@ impl Plan {
         }
         let index = json!({ "exporter": EXPORTER, "marketplaces": names });
         let text = format!("{index:#}\n");
+        let index = self.destination.join(INDEX);
+        let mut file = describe(
+            tempfile::NamedTempFile::new_in(&self.destination),
+            format_args!("cannot write {}", index.display()),
+        )?;
         describe(
-            fs::write(self.destination.join(INDEX), text),
-            format_args!("cannot write {}", self.destination.join(INDEX).display()),
+            file.write_all(text.as_bytes()),
+            format_args!("cannot write {}", index.display()),
+        )?;
+        describe(
+            fs::rename(file.into_temp_path(), &index),
+            format_args!("cannot write {}", index.display()),
         )?;
         Ok(names)
     }
