@@ -5,7 +5,7 @@
 Let plugins build on each other: a plugin provides named functions, other plugins declare in the manifest that they use it, and the host carries calls between their isolates. Covers `provides` and `uses`, resolution from manifests, calls as plain data, caller identity, approval that shows what a provider can reach, and withholding a plugin when something it uses is missing. Implements [Plugin System: Provided Capabilities](../specs/plugin-system/index.md#provided-capabilities).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0052, 0053
 
 ## Motivation
@@ -60,6 +60,33 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Withhold a plugin whose `uses` cannot be satisfied.
   - **Why**: The problem is reported before anything runs, with the name and range that are needed.
   - **Alternatives considered**: Failing at the first call, which surfaces the problem late and in the plugin's own error handling.
+- **Decision**: A provider's synchronous run keeps the same 1 second time bound as a screen's.
+  - **Why**: It is the simplest compliant choice; the spec sets no other bound.
+  - **Alternatives considered**: A shorter bound because several callers may be waiting, which the spec does not ask for.
+- **Decision**: Bound the arguments of one call, and its result, to 1 MiB each, measured as the JSON text that crosses the host. A call over the bound rejects in the caller, naming the provider and function; a result over it rejects the call the same way.
+  - **Why**: It matches the bound on a clipboard write and on a program's collected output, and is far above what a call that carries data rather than files needs.
+  - **Alternatives considered**: No bound, which lets one plugin exhaust another's memory through the host.
+- **Decision**: The host keeps one router per process. It starts a provider on the first call that reaches it, hands a plugin that is already running to anything else that opens it, and delivers calls, answers and settlements in rounds. After 1024 rounds without settling it yields and asks the shell to wake it again.
+  - **Why**: One instance per plugin, ordered delivery and a host that keeps responding while two plugins call each other without end.
+  - **Alternatives considered**: An instance per caller, which the spec forbids.
+- **Decision**: Reloading a plugin fails the running instances of every provider it uses, directly or in turn, and they start afresh on their next call rather than at once.
+  - **Why**: It satisfies the spec with the same lazy start every provider already has.
+  - **Alternatives considered**: Restarting them eagerly, which loads plugins nothing has called.
+- **Decision**: A provider that is withheld is named in its user's diagnostic with the remedy "open it to approve it"; a provider that cannot run is named with its own diagnostic, nested.
+  - **Why**: Each diagnostic then names what is needed, what was found and the remedy, as the spec requires.
+  - **Alternatives considered**: One flat message for every unsatisfied `uses`, which hides which link in a chain is broken.
+- **Decision**: Approval records, for each used name, the providing marketplace and the union of what the provider reaches through every provider below it. A `uses` that is unsatisfied when approval is given is not recorded. A user of a widened provider is listed, and updated when the widening is approved, only when its record already names that provider's marketplace for the name; "(new)" marks a used plugin only for a plugin that was approved before.
+  - **Why**: A user whose record names another marketplace, or nothing, is withheld by its own comparison and must be approved on its own.
+  - **Alternatives considered**: Updating every user of the name, which would approve a marketplace takeover silently.
+- **Decision**: `provides` accepts only `version`, and every key of `uses` must be a plugin name.
+  - **Why**: The spec makes any other shape invalid; refusing unknown members keeps a later member from being silently ignored.
+  - **Alternatives considered**: Ignoring unknown members.
+- **Decision**: What `tx.use` returns answers every string key with a function and every symbol key with nothing, so it is never mistaken for a promise or an iterator by a caller that does not call it.
+  - **Why**: The spec gives it a function for every name called on it.
+  - **Alternatives considered**: A fixed list of functions read from the provider, which would need the provider loaded.
+- **Decision**: The members of `tx` that show something are refused only while a provider's function runs synchronously for a call; the provider's screen, when it has one, is unaffected.
+  - **Why**: A provider that also has a screen is the same instance, and its screen must keep working.
+  - **Alternatives considered**: Refusing them for a plugin that provides anything, which breaks a provider with a screen.
 
 ### Non-Goals
 
@@ -71,29 +98,29 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Manifest and resolution
-  - [ ] Parse and validate `provides` and `uses`
-  - [ ] Resolve providers from manifests with version ranges and cycle detection
-  - [ ] Withhold a plugin whose `uses` cannot be satisfied, with the diagnostic the spec requires
-  - [ ] `marketplace remove` reports plugins that use what is being removed; `marketplace export` warns about a used plugin left out
-- [ ] Calls between isolates
-  - [ ] `tx.provide` and `tx.use`, with declaring-without-offering and offering-without-declaring as failures
-  - [ ] The host call router: lazy single instance, ordering, plain-data copies, the size bound
-  - [ ] Caller identity attached by the host
-  - [ ] Provider failure rejects waiting calls and the next call starts it afresh; reload restarts used providers
-- [ ] Approval
-  - [ ] Show each used plugin, its marketplace, and its reach in the approval text
-  - [ ] Record the providing marketplace and the reach shown; withhold when the marketplace changes or the reach widens
-  - [ ] List the plugins that use a provider when its declaration widens
-- [ ] Web and headless
-  - [ ] Call delivery in the web worker runtime, with browser tests
-  - [ ] Providers a headless command uses run in the same process
-- [ ] Demonstration
-  - [ ] Add a provider and a plugin that uses it to the demonstration marketplace
+- [x] Manifest and resolution
+  - [x] Parse and validate `provides` and `uses`
+  - [x] Resolve providers from manifests with version ranges and cycle detection
+  - [x] Withhold a plugin whose `uses` cannot be satisfied, with the diagnostic the spec requires
+  - [x] `marketplace remove` reports plugins that use what is being removed; `marketplace export` warns about a used plugin left out
+- [x] Calls between isolates
+  - [x] `tx.provide` and `tx.use`, with declaring-without-offering and offering-without-declaring as failures
+  - [x] The host call router: lazy single instance, ordering, plain-data copies, the size bound
+  - [x] Caller identity attached by the host
+  - [x] Provider failure rejects waiting calls and the next call starts it afresh; reload restarts used providers
+- [x] Approval
+  - [x] Show each used plugin, its marketplace, and its reach in the approval text
+  - [x] Record the providing marketplace and the reach shown; withhold when the marketplace changes or the reach widens
+  - [x] List the plugins that use a provider when its declaration widens
+- [x] Web and headless
+  - [x] Call delivery in the web worker runtime, with browser tests
+  - [x] Providers a headless command uses run in the same process
+- [x] Demonstration
+  - [x] Add a provider and a plugin that uses it to the demonstration marketplace
 
 ## Open Questions
 
-- [ ] Does the time bound on a provider's synchronous run need to differ from a screen's, given that several callers may be waiting on it?
+- [x] Does the time bound on a provider's synchronous run need to differ from a screen's, given that several callers may be waiting on it? Resolved: no; it keeps the same 1 second bound (see Decisions).
 
 ## References
 

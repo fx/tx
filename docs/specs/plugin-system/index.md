@@ -802,7 +802,7 @@ These are starting values, taken from the prototype. They are design values, not
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
 | Collected output of one program | 1 MiB for each of standard output and standard error |
-| Arguments or result of one call between plugins | to be set by [Change 0060](../../changes/0060-let-plugins-provide-capabilities.md) |
+| Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
 
 ### Storage Layout
 
@@ -873,3 +873,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-13 | The web's content security policy recorded against the open question on web isolation; the memory bound is not enforced on the web | [0050-add-the-web-target](../../changes/0050-add-the-web-target.md) |
 | 2026-12-13 | The per-plugin storage bound added to the initial limits | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-13 | The start-up watchdog for a plugin's worker on the web added to the initial limits | — |
+| 2026-12-13 | The bound on a call between plugins set to 1 MiB for its arguments and for its result | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
