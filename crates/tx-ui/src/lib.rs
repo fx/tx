@@ -1,3 +1,4 @@
+mod colour;
 mod description;
 mod keys;
 mod layout;
@@ -6,6 +7,7 @@ mod session;
 mod theme;
 mod width;
 
+pub use colour::hues_enabled;
 pub use description::{
     Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
 };
