@@ -304,18 +304,42 @@ fn the_cache_keeps_what_the_description_names_and_nothing_else() {
     let one = Request::new(Source::Svg(String::from("1")), 1, 1);
     let two = Request::new(Source::Svg(String::from("2")), 1, 1);
     let mut cache = Cache::<u8>::default();
+    let now = cache.generation();
     assert_eq!(
         cache.want(&[one.clone(), two.clone()]),
         [one.clone(), two.clone()]
     );
     assert_eq!(cache.get(&one), Some(&State::Loading));
-    assert!(cache.arrive(&one, Some(1)));
-    assert!(cache.arrive(&two, None));
+    assert!(cache.arrive(&one, now, Some(1)));
+    assert!(cache.arrive(&two, now, None));
     assert_eq!(cache.get(&one), Some(&State::Ready(1)));
     assert_eq!(cache.get(&two), Some(&State::Failed));
     assert_eq!(cache.want(std::slice::from_ref(&one)), []);
     assert_eq!(cache.get(&two), None);
-    assert!(!cache.arrive(&two, Some(2)));
+    assert!(!cache.arrive(&two, now, Some(2)));
     cache.clear();
     assert_eq!(cache.get(&one), None);
+}
+
+#[test]
+fn a_load_started_before_the_cache_was_cleared_is_discarded() {
+    let one = Request::new(Source::Svg(String::from("1")), 1, 1);
+    let mut cache = Cache::<u8>::default();
+    let before = cache.generation();
+    assert_eq!(
+        cache.want(std::slice::from_ref(&one)),
+        std::slice::from_ref(&one)
+    );
+    cache.clear();
+    let after = cache.generation();
+    assert_ne!(before, after);
+    assert_eq!(
+        cache.want(std::slice::from_ref(&one)),
+        std::slice::from_ref(&one)
+    );
+    assert!(!cache.arrive(&one, before, Some(1)));
+    assert_eq!(cache.get(&one), Some(&State::Loading));
+    assert!(cache.arrive(&one, after, Some(2)));
+    assert!(!cache.arrive(&one, before, None));
+    assert_eq!(cache.get(&one), Some(&State::Ready(2)));
 }

@@ -253,15 +253,20 @@ pub enum State<T> {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Generation(u64);
+
 #[derive(Debug)]
 pub struct Cache<T> {
     entries: HashMap<Request, State<T>>,
+    generation: Generation,
 }
 
 impl<T> Default for Cache<T> {
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
+            generation: Generation(0),
         }
     }
 }
@@ -279,9 +284,20 @@ impl<T> Cache<T> {
         fresh
     }
 
-    pub fn arrive(&mut self, request: &Request, picture: Option<T>) -> bool {
+    #[must_use]
+    pub fn generation(&self) -> Generation {
+        self.generation
+    }
+
+    pub fn arrive(
+        &mut self,
+        request: &Request,
+        generation: Generation,
+        picture: Option<T>,
+    ) -> bool {
         self.entries
             .get_mut(request)
+            .filter(|_| generation == self.generation)
             .map(|state| *state = picture.map_or(State::Failed, State::Ready))
             .is_some()
     }
@@ -293,5 +309,6 @@ impl<T> Cache<T> {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.generation = Generation(self.generation.0.wrapping_add(1));
     }
 }

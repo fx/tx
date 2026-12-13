@@ -88,6 +88,7 @@ impl Shell {
 
     fn load(&mut self, requests: &[Request], cx: &mut Context<Self>) {
         let fresh = self.images.want(requests);
+        let generation = self.images.generation();
         let Screen::Running { assets, .. } = &self.screen else {
             return;
         };
@@ -98,7 +99,7 @@ impl Shell {
             cx.spawn(async move |this, cx| {
                 let picture = task.await.ok().and_then(draw::picture);
                 drop(this.update(cx, |this, cx| {
-                    if this.images.arrive(&request, picture) {
+                    if this.images.arrive(&request, generation, picture) {
                         this.send(Message::ImageArrived);
                         cx.notify();
                     }
