@@ -84,7 +84,10 @@ run = "cargo deny --locked check --deny warnings advisories bans sources"
 
 [tasks."web:browser"]
 description = "Install the headless Chromium that check:web drives into target/browsers"
-run = "browsers install chrome-headless-shell@152.0.7977.64 --path target/browsers"
+run = [
+  "cargo run --quiet --locked --package tx-browser -- prune",
+  "browsers install chrome-headless-shell@152.0.7977.64 --path target/browsers",
+]
 
 [tasks."web:build"]
 description = "Build the size-optimised web bundle into target/web/bundle"

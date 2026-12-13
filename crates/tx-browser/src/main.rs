@@ -5,7 +5,11 @@ mod scenarios;
 mod server;
 mod socket;
 
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use browser::{Browser, Graphics};
 use scenarios::{Context, SCENARIOS};
@@ -13,8 +17,18 @@ use scenarios::{Context, SCENARIOS};
 const BUNDLE: &str = "target/web/bundle";
 const BROWSERS: &str = "target/browsers";
 
+fn prune(root: &Path) -> Result<usize, String> {
+    for build in browser::prune(&root.join(BROWSERS))? {
+        println!("removed {}, an incomplete browser install", build.display());
+    }
+    Ok(0)
+}
+
 fn run() -> Result<usize, String> {
     let root = env::current_dir().map_err(|error| error.to_string())?;
+    if env::args_os().nth(1).is_some_and(|first| first == "prune") {
+        return prune(&root);
+    }
     let bundle = env::args_os()
         .nth(1)
         .map_or_else(|| root.join(BUNDLE), PathBuf::from);

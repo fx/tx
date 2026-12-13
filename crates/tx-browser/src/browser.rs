@@ -291,17 +291,35 @@ impl Browser {
     }
 }
 
-pub fn executable(root: &Path) -> Result<PathBuf, String> {
-    let found = fs::read_dir(root.join("chrome-headless-shell"))
+const SHELL: &str = "chrome-headless-shell";
+const INSIDE: &str = "chrome-headless-shell-linux64/chrome-headless-shell";
+
+fn builds(root: &Path) -> Vec<PathBuf> {
+    fs::read_dir(root.join(SHELL))
         .ok()
         .into_iter()
         .flatten()
         .flatten()
-        .map(|entry| {
-            entry
-                .path()
-                .join("chrome-headless-shell-linux64/chrome-headless-shell")
-        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+pub fn prune(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut removed = Vec::new();
+    for build in builds(root) {
+        if !build.join(INSIDE).is_file() {
+            fs::remove_dir_all(&build)
+                .map_err(|error| format!("cannot remove {}: {error}", build.display()))?;
+            removed.push(build);
+        }
+    }
+    Ok(removed)
+}
+
+pub fn executable(root: &Path) -> Result<PathBuf, String> {
+    let found = builds(root)
+        .into_iter()
+        .map(|build| build.join(INSIDE))
         .find(|path| path.is_file());
     found.ok_or_else(|| {
         format!(
