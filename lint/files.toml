@@ -4,10 +4,12 @@ source = [
   "lint/src/**/*.rs",
   "lint/tests/**/*.rs",
   "plugins/api/*.ts",
+  "plugins/api/fixture/*.ts",
 ]
 rejected-fixture = [
   "lint/fixtures/**",
   "lint/rule-tests/*.yml",
+  "plugins/api/rejected/*.ts",
 ]
 configuration = [
   ".github/workflows/*.yml",
@@ -28,6 +30,7 @@ configuration = [
   "lint/tsconfig.json",
   "mise.lock",
   "mise.toml",
+  "plugins/api/tsconfig.json",
   "release-please-config.json",
 ]
 documentation = [
