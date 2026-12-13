@@ -291,6 +291,7 @@ impl Deployment {
             ".tx/config.json",
             "launcher.ts",
             "index.ts",
+            "dialogs.ts",
             "assets/disc.png",
         ] {
             let bytes = fs::read(source.join(name)).map_err(|error| error.to_string())?;
