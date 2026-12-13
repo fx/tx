@@ -260,13 +260,13 @@ impl Script {
         for (name, stripped) in units {
             let _ = writeln!(
                 text,
-                "[{}, async function ({PARAMETERS}) {{",
+                "[{}, function () {{ return async ({PARAMETERS}) => {{",
                 literal(&name)
             );
             let start = line_count(&text) + 1;
             let lines = line_count(&stripped.code) + 1;
             text.push_str(&stripped.code);
-            text.push_str("\n}],\n");
+            text.push_str("\n}; }.call(undefined)],\n");
             placed.push(Unit {
                 name,
                 stripped,

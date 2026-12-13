@@ -596,6 +596,139 @@ fn an_import_named_at_run_time_is_refused_on_the_web() {
     );
 }
 
+fn web_command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
+    let (offered, mut replies) = on_the_web(
+        files,
+        "index.ts",
+        Limits::default(),
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert!(offered.expect("the plugin starts on the web").command);
+    replies.remove(0)
+}
+
+fn desktop_command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
+    let (offered, mut replies) = on_desktop(
+        files,
+        "index.ts",
+        Limits::default(),
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert!(offered.expect("the plugin starts on the desktop").command);
+    replies.remove(0)
+}
+
+const COMPUTED: &str = "on the web, a plugin imports only modules it names by a string literal";
+
+#[test]
+fn an_import_computed_at_run_time_is_refused_even_when_its_value_was_prefetched() {
+    let index = "import \"./lib.ts\";\nawait import(\"./other.ts\");\nconst outcomes: string[] = [];\nfor (const name of [\"./lib.ts\", \"./other.ts\"]) {\n  outcomes.push(await import(name).then((module: { value: number }) => `loaded ${module.value}`, (error: Error) => error.message));\n}\ntx.command(() => outcomes);\n";
+    let files = [
+        ("index.ts", index),
+        ("lib.ts", "export const value = 1;\n"),
+        ("other.ts", "export const value = 2;\n"),
+    ];
+    assert_eq!(
+        web_command(&files),
+        Ok(Reply::Value(json!([
+            format!("cannot load the import \"./lib.ts\": {COMPUTED}"),
+            format!("cannot load the import \"./other.ts\": {COMPUTED}"),
+        ])))
+    );
+    assert_eq!(
+        desktop_command(&files),
+        Ok(Reply::Value(json!(["loaded 1", "loaded 2"])))
+    );
+}
+
+#[test]
+fn an_import_named_by_a_template_without_substitutions_is_a_literal_on_both_targets() {
+    let (_, replies) = parity(
+        &[
+            (
+                "index.ts",
+                "const module: { value: number } = await import(`./lib.ts`);\ntx.command(() => module.value);\n",
+            ),
+            ("lib.ts", "export const value = 4;\n"),
+        ],
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert_eq!(replies[0], Ok(Reply::Value(json!(4))));
+}
+
+#[test]
+fn a_computed_import_names_what_it_was_given_however_it_converts() {
+    let reply = web_command(&[(
+        "index.ts",
+        "const outcomes: string[] = [];\nfor (const name of [7, Symbol(\"s\"), { toString: (): string => { throw new Error(\"no\"); } }]) {\n  outcomes.push(await import(name as never).then(() => \"loaded\", (error: Error) => error.message));\n}\ntx.command(() => outcomes);\n",
+    )]);
+    assert_eq!(
+        reply,
+        Ok(Reply::Value(json!([
+            format!("cannot load the import \"7\": {COMPUTED}"),
+            format!("cannot load the import \"Symbol(s)\": {COMPUTED}"),
+            format!("cannot load the import \"a value computed at run time\": {COMPUTED}"),
+        ])))
+    );
+}
+
+#[test]
+fn the_host_s_module_hooks_are_out_of_a_plugin_s_reach_on_the_web() {
+    for hook in [
+        "__vite_ssr_import__",
+        "__vite_ssr_dynamic_import__",
+        "__vite_ssr_exports__",
+        "__vite_ssr_exportAll__",
+        "__vite_ssr_import_meta__",
+        "__vite_ssr_import_0__",
+    ] {
+        let failure = web_failure(&[
+            (
+                "index.ts",
+                &format!("const found = typeof {hook};\ntx.command(() => found);\n"),
+            ),
+            ("lib.ts", "export {};\n"),
+        ]);
+        assert_eq!(failure.cause, Cause::Load, "{hook}");
+        assert_eq!(
+            failure.message,
+            format!("cannot load index.ts: the name {hook} is reserved by the host on the web"),
+            "{hook}"
+        );
+        assert_eq!(
+            failure.position,
+            Some(position("index.ts", 1, 22)),
+            "{hook}"
+        );
+    }
+    let declared = web_failure(&[(
+        "index.ts",
+        "const __vite_ssr_import__ = 1;\ntx.command(() => __vite_ssr_import__);\n",
+    )]);
+    assert_eq!(declared.position, Some(position("index.ts", 1, 7)));
+    assert_eq!(
+        web_command(&[(
+            "index.ts",
+            "const holder = { __vite_ssr_import__: 1 };\ntx.command(() => holder.__vite_ssr_import__);\n",
+        )]),
+        Ok(Reply::Value(json!(1)))
+    );
+}
+
+#[test]
+fn a_module_s_arguments_do_not_reach_the_host_s_importers_on_the_web() {
+    assert_eq!(
+        web_command(&[
+            (
+                "index.ts",
+                "import \"./lib.ts\";\nconst found = typeof arguments === \"undefined\" ? [] : Array.from(arguments as ArrayLike<unknown>, (part) => typeof part);\ntx.command(() => found);\n",
+            ),
+            ("lib.ts", "export {};\n"),
+        ]),
+        Ok(Reply::Value(json!([])))
+    );
+}
+
 #[test]
 fn registration_failures_match_the_desktop() {
     let nothing = start_failure(&[("index.ts", "export {};\n")]);

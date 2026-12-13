@@ -1,11 +1,13 @@
-import { missing } from "./describe.ts";
+import { computed, missing } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
 
 type Importer = (specifier: string) => Promise<object>;
 
+type Later = (specifier: unknown) => Promise<object>;
+
 type Parts = readonly [
   load: Importer,
-  later: Importer,
+  later: Later,
   exports: object,
   exportAll: (from: object) => void,
   meta: object,
@@ -88,7 +90,13 @@ export class Runner {
     const record: Loaded = { exports, evaluating: true, done: intrinsic.resolve(exports) };
     this.#records.set(name, record);
     const importer = (specifier: string): Promise<object> => this.#import(name, specifier);
-    record.done = body(importer, importer, exports, exporter(exports), intrinsic.freeze({})).then(
+    const later = (specifier: unknown): Promise<object> => {
+      if (typeof specifier === "string") {
+        return this.#import(name, specifier);
+      }
+      return intrinsic.reject(computed(specifier));
+    };
+    record.done = body(importer, later, exports, exporter(exports), intrinsic.freeze({})).then(
       () => {
         record.evaluating = false;
         return exports;

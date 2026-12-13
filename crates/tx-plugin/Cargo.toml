@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-oxc = { version = "=0.162.0", features = ["codegen", "semantic", "transformer"] }
+oxc = { version = "=0.162.0", features = ["ast_visit", "codegen", "semantic", "transformer"] }
 oxc_sourcemap = "=11.0.0"
 serde_json = "=1.0.157"
 

@@ -147,3 +147,11 @@ export const missing = (specifier: string): Error =>
   new intrinsic.error(
     `cannot load the import "${capped(specifier)}": on the web, a plugin imports only modules it names by a string literal`,
   );
+
+export const computed = (wrapped: unknown): Error => {
+  const value: unknown = intrinsic.read(wrapped as object, 0);
+  if ((typeof value === "object" && value !== null) || typeof value === "function") {
+    return missing("a value computed at run time");
+  }
+  return missing(intrinsic.string(value));
+};

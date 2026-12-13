@@ -5,12 +5,20 @@ use std::{
 };
 
 use oxc::{
-    allocator::Allocator,
+    allocator::{Allocator, ArenaVec, ReplaceWith},
+    ast::{
+        ast::{
+            ArrayExpressionElement, BindingIdentifier, Expression, IdentifierReference,
+            ImportExpression, Program,
+        },
+        builder::AstBuilder,
+    },
+    ast_visit::{Visit, VisitMut, walk_mut},
     codegen::{Codegen, CodegenOptions},
     diagnostics::Diagnostics,
     parser::Parser,
     semantic::SemanticBuilder,
-    span::{LabeledSpan, SourceType},
+    span::{GetSpan, LabeledSpan, SourceType, Span},
     str::JSStr,
     transformer::{TransformOptions, Transformer},
     transformer_plugins::ModuleRunnerTransform,
@@ -18,6 +26,8 @@ use oxc::{
 use oxc_sourcemap::SourceMap;
 
 use crate::failure::{Cause, Failure, Position, shortened};
+
+const HOOKS: &str = "__vite_ssr_";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -107,6 +117,72 @@ fn contained<T>(
     })
 }
 
+#[derive(Default)]
+struct Reserved {
+    first: Option<(u32, String)>,
+}
+
+impl Reserved {
+    fn note(&mut self, span: Span, name: &str) {
+        let earlier = self.first.as_ref().is_none_or(|(at, _)| span.start < *at);
+        if name.starts_with(HOOKS) && earlier {
+            self.first = Some((span.start, name.to_owned()));
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Reserved {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.note(it.span, &it.name);
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.note(it.span, &it.name);
+    }
+}
+
+fn reserved(name: &str, lines: &Lines<'_>, program: &Program<'_>) -> Result<(), Failure> {
+    let mut found = Reserved::default();
+    found.visit_program(program);
+    found.first.map_or(Ok(()), |(offset, hook)| {
+        Err(Failure::new(
+            Cause::Load,
+            format!("cannot load {name}: the name {hook} is reserved by the host on the web"),
+        )
+        .at(Some(lines.position(name, offset))))
+    })
+}
+
+struct Computed<'a> {
+    builder: AstBuilder<'a>,
+}
+
+impl<'a> VisitMut<'a> for Computed<'a> {
+    fn visit_import_expression(&mut self, it: &mut ImportExpression<'a>) {
+        walk_mut::walk_import_expression(self, it);
+        let span = it.source.span();
+        let builder = &self.builder;
+        let cooked = match &it.source {
+            Expression::StringLiteral(_) => return,
+            Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
+                template.quasis.first().and_then(|quasi| quasi.value.cooked)
+            }
+            _ => None,
+        };
+        it.source.replace_with(|source| {
+            if let Some(value) = cooked {
+                return Expression::new_string_literal(span, value, None, builder);
+            }
+            let element = ArrayExpressionElement::from(source);
+            Expression::new_array_expression(
+                span,
+                ArenaVec::from_value_in(element, builder),
+                builder,
+            )
+        });
+    }
+}
+
 fn specifiers<'a>(requested: impl IntoIterator<Item = JSStr<'a>>) -> Vec<String> {
     let mut named: Vec<String> = requested
         .into_iter()
@@ -155,6 +231,9 @@ fn transform(
         })
         .collect();
     let mut program = parsed.program;
+    if form == Form::Runner {
+        reserved(name, &lines, &program)?;
+    }
     let scoping = SemanticBuilder::new()
         .with_enum_eval(true)
         .build(&program)
@@ -167,6 +246,10 @@ fn transform(
         .report(name, &transformed.diagnostics)
         .map_or(Ok(()), Err)?;
     let (imports, dynamic) = if form == Form::Runner {
+        Computed {
+            builder: AstBuilder::new(&allocator),
+        }
+        .visit_program(&mut program);
         let (imports, dynamic) =
             ModuleRunnerTransform::new().transform(&allocator, &mut program, transformed.scoping);
         (specifiers(imports), specifiers(dynamic))
