@@ -140,3 +140,24 @@ run = "cargo run --quiet --locked --package tx-release -- sums target/dist"
 [tasks."site:build"]
 description = "Build the project description site from site/ into target/site"
 run = "cargo run --quiet --locked --package tx-site -- site target/site"
+
+[tasks."demo:desktop"]
+description = "Open the demonstration marketplace in the desktop window, with a data directory of its own under target/demo"
+env = { XDG_DATA_HOME = "{{config_root}}/target/demo/data" }
+run = [
+  "rm -rf target/demo/data",
+  "cargo run --quiet --locked --package tx-cli -- marketplace add --approve ./plugins/demo",
+  "cargo run --quiet --locked --package tx-cli",
+]
+
+[tasks."demo:web"]
+description = "Serve the web bundle with the demonstration marketplace exported into it, on a local address it prints"
+depends = ["web:build"]
+env = { XDG_DATA_HOME = "{{config_root}}/target/demo/data" }
+run = [
+  "rm -rf target/demo/data target/demo/web",
+  "cargo run --quiet --locked --package tx-cli -- marketplace add --approve ./plugins/demo",
+  "cp -R target/web/bundle target/demo/web",
+  "cargo run --quiet --locked --package tx-cli -- marketplace export target/demo/web/marketplaces demo",
+  "cargo run --quiet --locked --package tx-browser -- serve target/demo/web",
+]
