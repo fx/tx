@@ -5,7 +5,19 @@ interface Size {
 
 type Color = string;
 
+type ThemeVariable =
+  | "chrome"
+  | "content"
+  | "cursor"
+  | "marker"
+  | "muted"
+  | "strong"
+  | "positive"
+  | "caution"
+  | "danger";
+
 interface Style {
+  variable?: ThemeVariable;
   fg?: Color;
   bg?: Color;
   bold?: boolean;
