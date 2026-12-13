@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Body, HostRequest, Limits, Offer, Offered, Reply, Settlement,
+    capability::Completion,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime,
         shortened,
@@ -16,16 +17,18 @@ use crate::{
     strip::{Language, Stripped, strip_for_runner},
 };
 
-const HOSTS: [(&str, &str); 10] = [
+const HOSTS: [(&str, &str); 12] = [
     ("./plain.ts", include_str!("plain.ts")),
     ("./requests.ts", include_str!("requests.ts")),
     ("./prelude.ts", include_str!("prelude.ts")),
+    ("./capabilities.ts", include_str!("capabilities.ts")),
     ("./intrinsic.ts", include_str!("intrinsic.ts")),
     ("./describe.ts", include_str!("describe.ts")),
     ("./lockdown.ts", include_str!("lockdown.ts")),
     ("./runner.ts", include_str!("runner.ts")),
     ("./queue.ts", include_str!("queue.ts")),
     ("./channel.ts", include_str!("channel.ts")),
+    ("./verdicts.ts", include_str!("verdicts.ts")),
     ("./worker.ts", include_str!("worker.ts")),
 ];
 const LINKER: &str = "const hosts = new Map();\nconst host = (name, body) => () => {\n  const exports = Object.create(null);\n  hosts.set(name, exports);\n  return body((specifier) => Promise.resolve(hosts.get(specifier)), undefined, exports, undefined, undefined);\n};\n[\n";
@@ -38,11 +41,44 @@ pub trait Fetch {
     fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>>;
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub id: u32,
+    pub kind: String,
+    pub json: String,
+    pub bytes: Option<Vec<u8>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Started(Offered),
     Reply(Reply),
+    Asked(Asked),
+    Settled,
+    Loading,
     Failed(Failure),
+}
+
+fn asked(payload: &Value) -> Option<Asked> {
+    let [id, kind, json, bytes] = payload.as_array()?.as_slice() else {
+        return None;
+    };
+    let bytes = match bytes {
+        Value::Null => None,
+        Value::Array(values) => Some(
+            values
+                .iter()
+                .map(|value| u8::try_from(value.as_u64()?).ok())
+                .collect::<Option<Vec<u8>>>()?,
+        ),
+        _ => return None,
+    };
+    Some(Asked {
+        id: u32::try_from(id.as_u64()?).ok()?,
+        kind: kind.as_str()?.to_owned(),
+        json: json.as_str()?.to_owned(),
+        bytes,
+    })
 }
 
 struct Unit {
@@ -219,6 +255,7 @@ impl Script {
         entry: &str,
         version: &str,
         limits: Limits,
+        verdicts: &Value,
     ) -> Result<Self, Failure> {
         let subject = module::entry_subject(entry);
         let name = module::lexical(Path::new(""), entry, &subject)
@@ -241,6 +278,7 @@ impl Script {
             "entry": name,
             "version": version,
             "limit": limits.memory / RESULT_SHARE,
+            "verdicts": verdicts,
             "resolutions": gathering.resolutions,
         });
         let hosts = hosts(&HOSTS)?;
@@ -309,12 +347,21 @@ impl Script {
     }
 
     #[must_use]
-    pub fn request(offer: Offer, member: &str, arguments: &[Value]) -> String {
+    pub fn request(offer: Offer, member: &str, arguments: &[Value], verdicts: &Value) -> String {
         let target = match offer {
             Offer::Screen => "screen",
             Offer::Command => "command",
         };
-        json!([target, member, arguments]).to_string()
+        json!([target, member, arguments, verdicts]).to_string()
+    }
+
+    #[must_use]
+    pub fn settlement(completion: Completion) -> (String, Option<Vec<u8>>) {
+        let (ok, text, bytes) = match completion.outcome {
+            Ok(delivery) => (true, delivery.value.to_string(), delivery.bytes),
+            Err(message) => (false, message, None),
+        };
+        (json!([completion.id, ok, text]).to_string(), bytes)
     }
 
     #[must_use]
@@ -397,6 +444,9 @@ impl Script {
             }
             "reply" => Some(Answer::Reply(Reply::Value(payload))),
             "waiting" => (payload == Value::Bool(true)).then_some(Answer::Reply(Reply::Waiting)),
+            "settled" => (payload == Value::Bool(true)).then_some(Answer::Settled),
+            "loading" => (payload == Value::Bool(true)).then_some(Answer::Loading),
+            "request" => asked(&payload).map(Answer::Asked),
             "failure" => self.failure(&payload, source).map(Answer::Failed),
             _ => None,
         }

@@ -20,6 +20,7 @@ fn start(source: &str) -> Started {
         .start(&Plugin {
             marketplace: directory.path().to_path_buf(),
             entry: String::from("index.ts"),
+            grant: tx_plugin::Grant::default(),
         })
         .expect("the plugin starts");
     Started {

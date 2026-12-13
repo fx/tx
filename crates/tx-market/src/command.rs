@@ -1,6 +1,11 @@
-use std::{ffi::OsString, io::Write, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io::{BufRead, Write},
+    path::PathBuf,
+};
 
 use crate::{
+    approval::{self, Request as Asking, Standing},
     catalog::{Catalog, State},
     compatibility::{self, Compatibility, OVERRIDE},
     configured,
@@ -17,24 +22,47 @@ use crate::{
 pub const USAGE: &str = "usage: tx marketplace <command>
 
 commands:
-  add <source> [--name <name>] [--full]   install a marketplace from a Git source or a local directory
+  add <source> [--name <name>] [--full] [--approve]
+                                          install a marketplace from a Git source or a local directory
   list                                    list installed marketplaces and their plugins
   remove <name>                           remove an installed marketplace
-  install                                 install every configured marketplace that is not installed
-  export <directory> [<name>...] [--full] write installed marketplaces for a web deployment";
+  install [--approve]                     install every configured marketplace that is not installed
+  approve <name> [--approve]              approve what a marketplace's plugins declare
+  export <directory> [<name>...] [--full] write installed marketplaces for a web deployment
+
+--approve approves what the marketplace's plugins declare without asking; off a terminal nothing
+is approved without it.";
 
 pub struct Context<'a> {
     pub directory: PathBuf,
     pub environment: Environment,
     pub version: String,
     pub git: &'a dyn Git,
+    pub terminal: bool,
+    pub input: &'a mut dyn BufRead,
     pub out: &'a mut dyn Write,
     pub err: &'a mut dyn Write,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Consent {
+    Given,
+    Ask,
 }
 
 struct Added {
     name: String,
     recorded: String,
+}
+
+fn unread(message: &str) -> String {
+    format!("{message}; nothing was approved, and the record was left as it is")
+}
+
+enum Approval {
+    Nothing,
+    Approved(Asking),
+    Declined(Asking),
 }
 
 impl Context<'_> {
@@ -61,6 +89,7 @@ impl Context<'_> {
         source: &str,
         name: Option<&str>,
         full: bool,
+        consent: Consent,
     ) -> Result<Added, String> {
         let classified = classify(source, &self.directory)?;
         let derived = match &classified {
@@ -84,6 +113,7 @@ impl Context<'_> {
         if store.contains(&name) {
             return Err(format!("marketplace {name} is already installed"));
         }
+        store.forget_approvals(&name)?;
         let cloned = matches!(classified, Source::Git(_));
         let (manifest, recorded, published) = match classified {
             Source::Local(path) => {
@@ -118,9 +148,67 @@ impl Context<'_> {
             }
         };
         published.map_err(String::from)?;
+        let approval = self.ask(store, &name, &manifest, consent)?;
         self.say(&format!("Installed marketplace {name} from {recorded}."));
+        self.report_approval(&name, &approval);
         self.report_added(store, &name, &manifest, cloned);
         Ok(Added { name, recorded })
+    }
+
+    fn confirm(&mut self) -> bool {
+        let _ = write!(self.out, "Approve? [y/N] ");
+        let _ = self.out.flush();
+        let mut answer = String::new();
+        drop(self.input.read_line(&mut answer));
+        matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    }
+
+    fn ask(
+        &mut self,
+        store: &Store,
+        name: &str,
+        manifest: &Manifest,
+        consent: Consent,
+    ) -> Result<Approval, String> {
+        let mut record = store.approved(name).map_err(|message| unread(&message))?;
+        let request = approval::request(name, &manifest.plugins, &record);
+        if request.is_empty() {
+            return Ok(Approval::Nothing);
+        }
+        for line in request.text() {
+            self.say(&line);
+        }
+        let approved = match consent {
+            Consent::Given => true,
+            Consent::Ask => self.terminal && self.confirm(),
+        };
+        if !approved {
+            return Ok(Approval::Declined(request));
+        }
+        request.grant(&mut record);
+        match store.approve(name, &record) {
+            Ok(()) => Ok(Approval::Approved(request)),
+            Err(message) => {
+                self.warn(&message);
+                Ok(Approval::Declined(request))
+            }
+        }
+    }
+
+    fn report_approval(&mut self, name: &str, approval: &Approval) {
+        match approval {
+            Approval::Nothing => {}
+            Approval::Approved(request) => self.say(&format!("Approved {}.", request.names())),
+            Approval::Declined(request) => self.withheld(name, request),
+        }
+    }
+
+    fn withheld(&mut self, name: &str, request: &Asking) {
+        self.say(&format!(
+            "Withheld until approved: {}. Approve with `{}`, or remove the marketplace with `tx marketplace remove {name}`.",
+            request.names(),
+            approval::approve_with(name)
+        ));
     }
 
     fn report_leftovers(&mut self, leftovers: &[String]) {
@@ -130,11 +218,9 @@ impl Context<'_> {
     }
 
     fn report_added(&mut self, store: &Store, name: &str, manifest: &Manifest, cloned: bool) {
-        for plugin in manifest
-            .plugins
-            .iter()
-            .filter(|plugin| plugin.is_withheld())
-        {
+        for plugin in manifest.plugins.iter().filter(|plugin| {
+            approval::standing(plugin, &approval::Record::default()) == Standing::Unsupported
+        }) {
             self.say(&format!(
                 "Plugin {} is withheld: it declares access this tx cannot approve yet. Remove the marketplace with `tx marketplace remove {name}`.",
                 plugin.name
@@ -169,10 +255,12 @@ impl Context<'_> {
         let mut source = None;
         let mut name = None;
         let mut full = false;
+        let mut consent = Consent::Ask;
         let mut remaining = arguments.iter();
         while let Some(argument) = remaining.next() {
             match argument.as_str() {
                 "--full" => full = true,
+                "--approve" => consent = Consent::Given,
                 "--name" => match remaining.next() {
                     Some(value) => name = Some(value.as_str()),
                     None => return self.usage(),
@@ -185,7 +273,7 @@ impl Context<'_> {
         let Some(source) = source else {
             return self.usage();
         };
-        match self.add(store, source, name, full) {
+        match self.add(store, source, name, full, consent) {
             Ok(added) => {
                 if let Err(message) = configured::record(
                     &store.document(),
@@ -235,6 +323,13 @@ impl Context<'_> {
                 Compatibility::Refused(diagnostic) => self.say(&format!("  refused: {diagnostic}")),
                 Compatibility::Overridden(warning) => self.say(&format!("  {warning}")),
             }
+            let record = match store.approved(&marketplace.name) {
+                Ok(record) => record,
+                Err(message) => {
+                    self.say(&format!("  approvals unreadable: {message}"));
+                    approval::Record::default()
+                }
+            };
             for plugin in &manifest.plugins {
                 let description = plugin
                     .description
@@ -247,10 +342,16 @@ impl Context<'_> {
                     Some((owner, _)) if owner.name != marketplace.name => {
                         format!(" (hidden by marketplace {}'s)", owner.name)
                     }
-                    _ if plugin.is_withheld() => {
-                        " (withheld: it declares access this tx cannot approve yet)".to_owned()
-                    }
-                    _ => String::new(),
+                    _ => match approval::standing(plugin, &record) {
+                        Standing::Granted(_) => String::new(),
+                        Standing::Withheld => format!(
+                            " (withheld until approved: {})",
+                            approval::approve_with(&marketplace.name)
+                        ),
+                        Standing::Unsupported => {
+                            " (withheld: it declares access this tx cannot approve yet)".to_owned()
+                        }
+                    },
                 };
                 let home = home_status(&catalog, &claims, index, &plugin.name);
                 self.say(&format!("  {}{description}{status}{home}", plugin.name));
@@ -263,6 +364,12 @@ impl Context<'_> {
         let [name] = arguments else {
             return self.usage();
         };
+        if is_name(name)
+            && store.contains(name)
+            && let Err(message) = store.forget_approvals(name)
+        {
+            return self.fail(&format!("{message}; marketplace {name} was not removed"));
+        }
         if let Err(message) = store.remove(name) {
             return self.fail(&message);
         }
@@ -276,9 +383,11 @@ impl Context<'_> {
     }
 
     fn command_install(&mut self, store: &Store, arguments: &[String]) -> u8 {
-        if !arguments.is_empty() {
-            return self.usage();
-        }
+        let consent = match arguments {
+            [] => Consent::Ask,
+            [flag] if flag == "--approve" => Consent::Given,
+            _ => return self.usage(),
+        };
         let entries = match configured::read(&store.document()) {
             Ok(entries) => entries,
             Err(message) => return self.fail(&message),
@@ -306,12 +415,65 @@ impl Context<'_> {
                 self.say(&format!("Marketplace {name} is already installed."));
                 continue;
             }
-            if let Err(message) = self.add(store, &entry.source, Some(&name), false) {
+            if let Err(message) = self.add(store, &entry.source, Some(&name), false, consent) {
                 failed = true;
                 self.warn(&format!("cannot install marketplace {name}: {message}"));
             }
         }
         u8::from(failed)
+    }
+
+    fn command_approve(&mut self, store: &Store, arguments: &[String]) -> u8 {
+        let (name, consent) = match arguments {
+            [name] if !name.starts_with("--") => (name, Consent::Ask),
+            [name, flag] | [flag, name] if flag == "--approve" && !name.starts_with("--") => {
+                (name, Consent::Given)
+            }
+            _ => return self.usage(),
+        };
+        let catalog = match self.catalog(store) {
+            Ok(catalog) => catalog,
+            Err(message) => return self.fail(&message),
+        };
+        let Some(marketplace) = catalog.get(name) else {
+            return self.fail(&format!("marketplace {name} is not installed"));
+        };
+        let manifest = match &marketplace.state {
+            State::Ready { manifest, .. } => manifest.as_ref().clone(),
+            State::Broken(problem) => {
+                return self.fail(&format!("marketplace {name} is broken: {problem}"));
+            }
+        };
+        if consent == Consent::Ask && !self.terminal {
+            let record = match store.approved(name) {
+                Ok(record) => record,
+                Err(message) => return self.fail(&unread(&message)),
+            };
+            let request = approval::request(name, &manifest.plugins, &record);
+            if !request.is_empty() {
+                return self.fail(&format!(
+                    "{} needs --approve when it is not run on a terminal",
+                    approval::approve_with(name)
+                ));
+            }
+        }
+        let approval = match self.ask(store, name, &manifest, consent) {
+            Ok(approval) => approval,
+            Err(message) => return self.fail(&message),
+        };
+        match approval {
+            Approval::Nothing => {
+                self.say(&format!(
+                    "Marketplace {name} declares nothing beyond what is approved."
+                ));
+                0
+            }
+            Approval::Approved(request) => {
+                self.say(&format!("Approved {}.", request.names()));
+                0
+            }
+            Approval::Declined(_) => self.fail("nothing was approved"),
+        }
     }
 
     fn command_export(&mut self, store: &Store, arguments: &[String]) -> u8 {
@@ -422,6 +584,7 @@ pub fn run(arguments: &[OsString], context: &mut Context<'_>) -> u8 {
         "list" if rest.is_empty() => context.command_list(&store),
         "remove" => context.command_remove(&store, rest),
         "install" => context.command_install(&store, rest),
+        "approve" => context.command_approve(&store, rest),
         "export" => context.command_export(&store, rest),
         _ => context.usage(),
     }

@@ -3,6 +3,7 @@ mod block;
 mod body;
 #[cfg(target_family = "wasm")]
 mod browser;
+mod capability;
 mod command;
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
@@ -10,6 +11,8 @@ mod failure;
 #[cfg(not(target_family = "wasm"))]
 mod marketplace;
 mod module;
+#[cfg(not(target_family = "wasm"))]
+mod perform;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
 mod text;
@@ -21,18 +24,26 @@ use std::{path::PathBuf, time::Duration};
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
 #[cfg(target_family = "wasm")]
-pub use browser::{Deployment, Web, WebIsolate};
+pub use browser::{Deployment, Listing, Notify, Web, WebIsolate};
+pub use capability::{
+    CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
+    Gate, Grant, HOPS, OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, Target, is_redirect,
+    joined, listing, origin, oversized_clipboard, unowned, unprovided,
+};
 pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
+#[cfg(not(target_family = "wasm"))]
+pub use perform::{Listing, Notify};
 pub use serde_json::Value;
-pub use worker::{Answer, Fetch, Script};
+pub use worker::{Answer, Asked, Fetch, Script};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
     pub marketplace: PathBuf,
     pub entry: String,
+    pub grant: Grant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,4 +131,8 @@ pub trait Isolate {
     ) -> impl Future<Output = Result<(), Failure>>;
 
     fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>>;
+
+    fn resume(&mut self) -> impl Future<Output = Result<bool, Failure>>;
+
+    fn effects(&mut self) -> Vec<Effect>;
 }

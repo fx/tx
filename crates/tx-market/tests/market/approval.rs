@@ -1,0 +1,519 @@
+use std::{fs, os::unix::fs::PermissionsExt};
+
+use serde_json::json;
+use tx_market::{
+    approval::{
+        self, Admission, Record, Request, Standing, admit, approve_with, beyond, canonical, covers,
+        origin, standing,
+    },
+    launch::{Found, Offering},
+    manifest::{Capabilities, MANIFEST, Manifest},
+};
+
+use crate::support::{Sandbox, manifest};
+
+const STATEMENT: &str =
+    "    exec: run these programs from PATH; each runs with your permissions and environment";
+
+fn declaring(capabilities: &str) -> String {
+    manifest(&format!(
+        r#"{{"name": "fetcher", "entry": "index.ts", "capabilities": {capabilities}}},{{"name": "plain", "entry": "index.ts"}}"#
+    ))
+}
+
+fn tools() -> String {
+    declaring(
+        r#"{"fetch": ["https://API.example.com:443", "http://[0:0::1]:8080"], "exec": ["git"]}"#,
+    )
+}
+
+fn local(sandbox: &Sandbox, name: &str, manifest: &str) {
+    sandbox.directory(
+        &format!("work/{name}"),
+        &[(MANIFEST, manifest), ("index.ts", "export {};")],
+    );
+}
+
+fn parsed(text: &str) -> Manifest {
+    Manifest::parse(text.as_bytes()).expect("a valid manifest")
+}
+
+fn shown(name: &str) -> Vec<String> {
+    vec![
+        format!("Marketplace {name} declares access that needs your approval:"),
+        String::from("  fetcher"),
+        String::from("    fetch: send HTTP requests to these origins"),
+        String::from("      http://[::1]:8080"),
+        String::from("      https://api.example.com"),
+        STATEMENT.to_owned(),
+        String::from("      git"),
+    ]
+}
+
+fn approved_record(sandbox: &Sandbox, name: &str) -> Record {
+    sandbox.store().approved(name).expect("a readable record")
+}
+
+#[test]
+fn declared_origins_are_compared_in_canonical_form() {
+    assert_eq!(origin("HTTPS://Example.COM:443"), "https://example.com");
+    assert_eq!(origin("http://example.com:80"), "http://example.com");
+    assert_eq!(origin("http://example.com:8080"), "http://example.com:8080");
+    assert_eq!(origin("https://[0:0::1]"), "https://[::1]");
+    assert_eq!(origin("ftp://Example.com:21"), "ftp://example.com:21");
+    assert_eq!(
+        origin("https://[FE80::Zone]:444"),
+        "https://[fe80::zone]:444"
+    );
+    let declared = Capabilities {
+        fetch: vec![
+            "https://B.example".to_owned(),
+            "https://a.example:443".to_owned(),
+            "https://b.example".to_owned(),
+        ],
+        exec: vec!["git".to_owned(), "Git".to_owned(), "git".to_owned()],
+        ..Capabilities::default()
+    };
+    let canonical = canonical(&declared);
+    assert_eq!(canonical.fetch, ["https://a.example", "https://b.example"]);
+    assert_eq!(canonical.exec, ["Git", "git"]);
+    let approved = Capabilities {
+        fetch: vec!["https://a.example".to_owned()],
+        exec: vec!["git".to_owned()],
+        ..Capabilities::default()
+    };
+    assert!(!covers(&approved, &canonical));
+    let wider = beyond(&canonical, &approved);
+    assert_eq!(wider.fetch, ["https://b.example"]);
+    assert_eq!(wider.exec, ["Git"]);
+    assert!(covers(&canonical, &approved));
+    let flags = Capabilities {
+        clipboard: true,
+        storage: true,
+        plugins: true,
+        ..Capabilities::default()
+    };
+    assert_eq!(beyond(&flags, &Capabilities::default()), flags);
+    assert!(beyond(&flags, &flags).is_empty());
+}
+
+#[test]
+fn a_record_holds_the_approved_capabilities_per_plugin() {
+    let mut record = Record::default();
+    let manifest = parsed(&tools());
+    let request = approval::request("tools", &manifest.plugins, &record);
+    request.grant(&mut record);
+    let text = record.to_text();
+    assert_eq!(Record::parse(text.as_bytes()), Ok(record.clone()));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).expect("JSON"),
+        json!({ "plugins": { "fetcher": { "capabilities": {
+            "fetch": ["http://[::1]:8080", "https://api.example.com"],
+            "exec": ["git"]
+        } } } })
+    );
+    assert_eq!(
+        standing(&manifest.plugins[0], &record),
+        Standing::Granted(canonical(&manifest.plugins[0].capabilities))
+    );
+    assert_eq!(record.approved("plain"), Capabilities::default());
+    for broken in [
+        "not json",
+        "[]",
+        r#"{"plugins": []}"#,
+        r#"{"plugins": {"a": []}}"#,
+        r#"{"plugins": {"a": {"capabilities": {"fetch": "x"}}}}"#,
+    ] {
+        assert!(Record::parse(broken.as_bytes()).is_err(), "{broken}");
+    }
+}
+
+#[test]
+fn the_request_marks_only_what_is_new_since_the_last_approval() {
+    let everything = declaring(
+        r#"{"clipboard": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "plugins": true}"#,
+    );
+    let manifest = parsed(&everything);
+    let fresh = approval::request("tools", &manifest.plugins, &Record::default());
+    let lines = fresh.text();
+    assert!(
+        lines.iter().all(|line| !line.ends_with("(new)")),
+        "{lines:?}"
+    );
+    let mut record = Record::default();
+    let narrow = parsed(&declaring(
+        r#"{"fetch": ["https://a.example"], "exec": ["git"]}"#,
+    ));
+    approval::request("tools", &narrow.plugins, &record).grant(&mut record);
+    let widened = approval::request("tools", &manifest.plugins, &record);
+    assert_eq!(widened.names(), "fetcher");
+    assert_eq!(
+        widened.text(),
+        [
+            "Marketplace tools declares access that needs your approval:",
+            "  fetcher",
+            "    clipboard: write text to the clipboard while you press a key in it (new)",
+            "    storage: keep values between runs (new)",
+            "    fetch: send HTTP requests to these origins",
+            "      https://a.example",
+            "      https://b.example (new)",
+            STATEMENT,
+            "      git",
+            "      jq (new)",
+            "    plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access (new)",
+        ]
+    );
+    let shown = Request::from_value(&widened.to_value()).expect("the request reads back");
+    assert_eq!(shown.marketplace, "tools");
+    assert_eq!(shown.names(), "fetcher");
+    shown.grant(&mut record);
+    assert!(approval::request("tools", &manifest.plugins, &record).is_empty());
+    for broken in [
+        json!({}),
+        json!({ "marketplace": "tools" }),
+        json!({ "marketplace": "tools", "plugins": { "a": { "fetch": 1 } } }),
+    ] {
+        assert!(Request::from_value(&broken).is_err(), "{broken}");
+    }
+}
+
+#[test]
+fn a_name_is_admitted_granted_withheld_unsupported_refused_or_unknown() {
+    let tools = parsed(&manifest(
+        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"clipboard": true}},{"name": "notes", "entry": "n.ts"},{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}}"#,
+    ));
+    let ancient = parsed(&manifest(r#"{"name": "old", "entry": "o.ts"}"#));
+    let offerings = [
+        Offering {
+            name: "ancient",
+            manifest: Some(&ancient),
+            refusal: Some("too new"),
+        },
+        Offering {
+            name: "tools",
+            manifest: Some(&tools),
+            refusal: None,
+        },
+    ];
+    let none = |_: &str| Ok(Record::default());
+    let found = |index: usize| Found {
+        marketplace: 1,
+        plugin: &tools.plugins[index],
+    };
+    assert_eq!(
+        admit(&offerings, "notes", &none),
+        Admission::Granted {
+            found: found(1),
+            capabilities: Capabilities::default()
+        }
+    );
+    let Admission::Withheld {
+        found: clip,
+        request,
+    } = admit(&offerings, "clip", &none)
+    else {
+        panic!("clip is withheld");
+    };
+    assert_eq!(clip, found(0));
+    assert_eq!(request.names(), "clip");
+    assert_eq!(
+        admit(&offerings, "provider", &none),
+        Admission::Unsupported(found(2))
+    );
+    assert_eq!(
+        admit(&offerings, "old", &none),
+        Admission::Refused(String::from("too new"))
+    );
+    assert_eq!(admit(&offerings, "nosuch", &none), Admission::Unknown);
+    let unreadable = |_: &str| Err(String::from("unreadable"));
+    assert_eq!(
+        admit(&offerings, "notes", &unreadable),
+        Admission::Refused(String::from("unreadable"))
+    );
+    let mut record = Record::default();
+    request.grant(&mut record);
+    let kept = move |_: &str| Ok(record.clone());
+    assert!(matches!(
+        admit(&offerings, "clip", &kept),
+        Admission::Granted { .. }
+    ));
+}
+
+#[test]
+fn adding_on_a_terminal_asks_and_records_the_approval() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    let outcome = sandbox.answering("y\n", &["add", "tools"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let mut expected = shown("tools");
+    expected.push(String::from(
+        "Approve? [y/N] Installed marketplace tools from",
+    ));
+    let printed: Vec<&str> = outcome.out.lines().collect();
+    assert_eq!(printed[..6], expected[..6]);
+    assert!(printed[6].starts_with(&expected[6]), "{outcome:?}");
+    assert!(outcome.out.contains("Approved fetcher.\n"), "{outcome:?}");
+    let record = approved_record(&sandbox, "tools");
+    assert_eq!(record.approved("fetcher").exec, ["git"]);
+    let path = sandbox.store().approvals().join("tools.json");
+    assert!(path.is_file());
+    let left: Vec<_> = fs::read_dir(sandbox.store().approvals())
+        .expect("the approvals directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .collect();
+    assert_eq!(left, ["tools.json"]);
+    let listed = sandbox.run(&["list"]);
+    assert!(listed.out.contains("  fetcher\n"), "{listed:?}");
+}
+
+#[test]
+fn declining_or_running_without_a_terminal_installs_and_withholds() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    let declined = sandbox.answering("n\n", &["add", "tools"]);
+    assert_eq!(declined.code, 0, "{declined:?}");
+    let withheld = "Withheld until approved: fetcher. Approve with `tx marketplace approve tools`, or remove the marketplace with `tx marketplace remove tools`.\n";
+    assert!(declined.out.ends_with(withheld), "{declined:?}");
+    assert_eq!(approved_record(&sandbox, "tools"), Record::default());
+    let listed = sandbox.run(&["list"]);
+    assert!(
+        listed
+            .out
+            .contains("  fetcher (withheld until approved: tx marketplace approve tools)\n"),
+        "{listed:?}"
+    );
+    assert!(listed.out.contains("  plain\n"), "{listed:?}");
+    local(&sandbox, "other", &tools());
+    let scripted = sandbox.run(&["add", "other"]);
+    assert_eq!(scripted.code, 0, "{scripted:?}");
+    assert!(!scripted.out.contains("Approve?"), "{scripted:?}");
+    assert!(
+        scripted.out.contains("tx marketplace approve other"),
+        "{scripted:?}"
+    );
+    assert_eq!(approved_record(&sandbox, "other"), Record::default());
+}
+
+#[test]
+fn approve_on_the_command_approves_without_asking() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    let outcome = sandbox.run(&["add", "--approve", "tools"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert!(!outcome.out.contains("Approve?"), "{outcome:?}");
+    assert!(outcome.out.contains("Approved fetcher.\n"), "{outcome:?}");
+    assert_eq!(
+        approved_record(&sandbox, "tools").approved("fetcher").fetch,
+        ["http://[::1]:8080", "https://api.example.com"]
+    );
+    local(
+        &sandbox,
+        "quiet",
+        &manifest(r#"{"name": "q", "entry": "index.ts"}"#),
+    );
+    let quiet = sandbox.run(&["add", "quiet"]);
+    assert!(!quiet.out.contains("approval"), "{quiet:?}");
+    assert!(!sandbox.store().approvals().join("quiet.json").exists());
+}
+
+#[test]
+fn adding_discards_a_record_left_under_the_same_name() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    let mut stale = Record::default();
+    approval::request("tools", &parsed(&tools()).plugins, &stale).grant(&mut stale);
+    fs::create_dir_all(store.root()).expect("the store");
+    store.approve("tools", &stale).expect("a stale record");
+    local(&sandbox, "tools", &tools());
+    let outcome = sandbox.run(&["add", "tools"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert!(
+        outcome.out.contains("Withheld until approved: fetcher."),
+        "{outcome:?}"
+    );
+    assert_eq!(approved_record(&sandbox, "tools"), Record::default());
+}
+
+#[test]
+fn approve_shows_what_is_new_and_needs_a_terminal_or_the_option() {
+    let sandbox = Sandbox::new();
+    local(
+        &sandbox,
+        "tools",
+        &declaring(r#"{"fetch": ["https://api.example.com"]}"#),
+    );
+    assert_eq!(sandbox.run(&["add", "--approve", "tools"]).code, 0);
+    let unchanged = sandbox.run(&["approve", "tools"]);
+    assert_eq!(
+        (unchanged.code, unchanged.out.as_str()),
+        (
+            0,
+            "Marketplace tools declares nothing beyond what is approved.\n"
+        )
+    );
+    sandbox.write(
+        &format!("work/tools/{MANIFEST}"),
+        &declaring(r#"{"fetch": ["https://api.example.com", "https://other.example"]}"#),
+    );
+    let scripted = sandbox.run(&["approve", "tools"]);
+    assert_eq!(
+        (scripted.code, scripted.err.as_str()),
+        (
+            1,
+            "tx: tx marketplace approve tools needs --approve when it is not run on a terminal\n"
+        )
+    );
+    let declined = sandbox.answering("no\n", &["approve", "tools"]);
+    assert_eq!(declined.code, 1, "{declined:?}");
+    assert!(
+        declined.out.contains("      https://other.example (new)\n"),
+        "{declined:?}"
+    );
+    assert_eq!(declined.err, "tx: nothing was approved\n");
+    let confirmed = sandbox.answering("yes\n", &["approve", "tools"]);
+    assert_eq!(confirmed.code, 0, "{confirmed:?}");
+    assert!(
+        confirmed.out.ends_with("Approved fetcher.\n"),
+        "{confirmed:?}"
+    );
+    sandbox.write(
+        &format!("work/tools/{MANIFEST}"),
+        &declaring(r#"{"fetch": ["https://third.example"]}"#),
+    );
+    let flagged = sandbox.run(&["approve", "--approve", "tools"]);
+    assert_eq!(flagged.code, 0, "{flagged:?}");
+    assert_eq!(
+        approved_record(&sandbox, "tools").approved("fetcher").fetch,
+        ["https://third.example"]
+    );
+    assert_eq!(approve_with("tools"), "tx marketplace approve tools");
+}
+
+#[test]
+fn approve_refuses_what_it_cannot_approve() {
+    let sandbox = Sandbox::new();
+    for arguments in [
+        vec!["approve"],
+        vec!["approve", "--approve"],
+        vec!["approve", "a", "b"],
+        vec!["approve", "--approve", "--approve"],
+    ] {
+        assert_eq!(sandbox.run(&arguments).code, 1, "{arguments:?}");
+    }
+    let missing = sandbox.run(&["approve", "nosuch"]);
+    assert_eq!(missing.err, "tx: marketplace nosuch is not installed\n");
+    local(&sandbox, "tools", &tools());
+    assert_eq!(sandbox.run(&["add", "tools"]).code, 0);
+    sandbox.write(&format!("work/tools/{MANIFEST}"), "{");
+    let broken = sandbox.run(&["approve", "--approve", "tools"]);
+    assert_eq!(broken.code, 1);
+    assert!(
+        broken.err.starts_with("tx: marketplace tools is broken: "),
+        "{broken:?}"
+    );
+}
+
+#[test]
+fn removing_deletes_the_approvals_first_and_stops_when_it_cannot() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    assert_eq!(sandbox.run(&["add", "--approve", "tools"]).code, 0);
+    let record = sandbox.store().approvals().join("tools.json");
+    assert!(record.is_file());
+    fs::remove_file(&record).expect("the record is removed");
+    fs::create_dir(&record).expect("a directory in the record's place");
+    let stuck = sandbox.run(&["remove", "tools"]);
+    assert_eq!(stuck.code, 1, "{stuck:?}");
+    assert!(
+        stuck.err.ends_with("; marketplace tools was not removed\n"),
+        "{stuck:?}"
+    );
+    assert!(sandbox.store().contains("tools"));
+    fs::remove_dir(&record).expect("the directory is removed");
+    let removed = sandbox.run(&["remove", "tools"]);
+    assert_eq!(removed.code, 0, "{removed:?}");
+    assert!(!record.exists());
+    assert!(!sandbox.store().contains("tools"));
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_reported() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    assert_eq!(store.approved("tools"), Ok(Record::default()));
+    fs::create_dir_all(store.approvals()).expect("the approvals directory");
+    fs::write(store.approvals().join("tools.json"), "{").expect("a broken record");
+    assert!(store.approved("tools").is_err());
+    fs::remove_file(store.approvals().join("tools.json")).expect("removed");
+    fs::create_dir(store.approvals().join("tools.json")).expect("a directory");
+    assert!(store.approved("tools").is_err());
+    assert!(store.approve("tools", &Record::default()).is_err());
+    fs::remove_dir(store.approvals().join("tools.json")).expect("removed");
+    fs::write(store.root().join("blocked"), "").expect("a file");
+    let blocked = tx_market::store::Store::new(store.root().join("blocked"));
+    assert!(blocked.approve("tools", &Record::default()).is_err());
+    assert_eq!(store.forget_approvals("tools"), Ok(()));
+}
+
+#[test]
+fn an_approval_that_cannot_be_recorded_leaves_the_plugin_withheld() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    assert_eq!(sandbox.run(&["add", "tools"]).code, 0);
+    let locked = sandbox.store().approvals();
+    fs::create_dir_all(&locked).expect("the approvals directory");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("read-only");
+    let approved = sandbox.run(&["approve", "--approve", "tools"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("writable");
+    assert_eq!(approved.code, 1, "{approved:?}");
+    assert!(
+        approved
+            .err
+            .starts_with("tx: cannot record the approval in "),
+        "{approved:?}"
+    );
+    assert!(
+        approved.err.ends_with("tx: nothing was approved\n"),
+        "{approved:?}"
+    );
+    assert!(!locked.join("tools.json").exists());
+    let unreadable = Sandbox::new();
+    unreadable.write("data/tx/marketplaces", "a file");
+    let refused = unreadable.run(&["approve", "tools"]);
+    assert_eq!(refused.code, 1, "{refused:?}");
+    assert!(refused.err.starts_with("tx: cannot read "), "{refused:?}");
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_reported_and_never_overwritten() {
+    let sandbox = Sandbox::new();
+    local(&sandbox, "tools", &tools());
+    assert_eq!(sandbox.run(&["add", "tools"]).code, 0);
+    let record = sandbox.store().approvals().join("tools.json");
+    fs::create_dir_all(sandbox.store().approvals()).expect("the approvals directory");
+    fs::write(&record, "{").expect("a broken record");
+    let unreadable = format!("tx: {} is not an approval record: ", record.display());
+    for arguments in [
+        vec!["approve", "--approve", "tools"],
+        vec!["approve", "tools"],
+    ] {
+        let refused = sandbox.answering("yes\n", &arguments);
+        assert_eq!(refused.code, 1, "{arguments:?} {refused:?}");
+        assert!(refused.err.starts_with(&unreadable), "{refused:?}");
+        assert!(!refused.out.contains("Approve?"), "{refused:?}");
+        assert_eq!(fs::read_to_string(&record).expect("the record"), "{");
+    }
+    let scripted = sandbox.run(&["approve", "tools"]);
+    assert_eq!(scripted.code, 1, "{scripted:?}");
+    assert!(scripted.err.starts_with(&unreadable), "{scripted:?}");
+    let listed = sandbox.run(&["list"]);
+    assert!(
+        listed.out.contains(&format!(
+            "  approvals unreadable: {} is not an approval record: ",
+            record.display()
+        )),
+        "{listed:?}"
+    );
+    assert_eq!(fs::read_to_string(&record).expect("the record"), "{");
+}

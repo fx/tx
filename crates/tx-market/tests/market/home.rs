@@ -117,7 +117,7 @@ fn a_name_resolves_to_its_owner_a_withheld_plugin_or_an_incompatible_marketplace
     );
     assert_eq!(
         launch::resolve(&offerings, "clip"),
-        Resolution::Withheld(Found {
+        Resolution::Owned(Found {
             marketplace: 2,
             plugin: &tools.plugins[1],
         })

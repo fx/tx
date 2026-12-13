@@ -458,7 +458,7 @@ changes:
     path: changes/0053-grant-declared-capabilities.md
     description: Record what the user approved per plugin, ask for approval on the command line and in the application, and implement clipboard, fetch and exec
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0048", "0050", "0051", "0052"]
   - id: "0054"
     name: add-plugin-storage

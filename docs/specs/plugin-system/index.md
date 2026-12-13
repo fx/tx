@@ -798,8 +798,8 @@ These are starting values, taken from the prototype. They are design values, not
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
 | One asset | 8 MiB |
-| One `fetch` response | to be set by [Change 0053](../../changes/0053-grant-declared-capabilities.md) |
-| Collected output of one program | to be set by [Change 0053](../../changes/0053-grant-declared-capabilities.md) |
+| One `fetch` response | 4 MiB |
+| Collected output of one program | 1 MiB for each of standard output and standard error |
 | Arguments or result of one call between plugins | to be set by [Change 0060](../../changes/0060-let-plugins-provide-capabilities.md) |
 
 ### Storage Layout

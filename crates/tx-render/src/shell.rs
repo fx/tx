@@ -1,8 +1,8 @@
 use std::{borrow::Cow, mem, process::ExitCode, sync::Arc};
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, RenderImage, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, RenderImage,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
 };
 use tx_plugin::Plugin;
 use tx_ui::{
@@ -50,9 +50,17 @@ impl Shell {
             while let Ok(mut update) = updates.recv().await {
                 while let Ok(newer) = updates.try_recv() {
                     let answered = update.answered || newer.answered;
-                    update = Update { answered, ..newer };
+                    let clipboard = newer.clipboard.or(update.clipboard);
+                    update = Update {
+                        answered,
+                        clipboard,
+                        ..newer
+                    };
                 }
                 let shown = this.update(cx, |this, cx| {
+                    if let Some(text) = update.clipboard.take() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
                     this.receive(update);
                     cx.notify();
                 });

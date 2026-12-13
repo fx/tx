@@ -298,17 +298,47 @@ fn the_override_loads_an_incompatible_marketplace_with_one_warning() {
 }
 
 #[test]
-fn a_withheld_plugin_is_reported_with_its_remedy() {
+fn a_withheld_plugin_is_reported_with_its_remedy_and_runs_once_approved() {
     let sandbox = Sandbox::new();
     sandbox.marketplace(
         "tools",
-        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"clipboard": true}}"#,
-        &[("c.ts", "throw new Error(\"loaded\");\n")],
+        r#"{"name": "clip", "entry": "c.ts", "capabilities": {"exec": ["printf"]}},{"name": "provider", "entry": "c.ts", "provides": {"version": "1.0.0"}},{"name": "lister", "entry": "l.ts", "capabilities": {"plugins": true}}"#,
+        &[
+            (
+                "c.ts",
+                "tx.command(async (invocation) => { const ran = await tx.exec({ program: \"printf\", args: invocation.args }); invocation.out(ran.stdout); return ran.status; });\n",
+            ),
+            (
+                "l.ts",
+                "tx.command(async (invocation) => { const listed = await tx.plugins.list(); invocation.out(listed.map((plugin) => plugin.name).join(\",\")); return 0; });\n",
+            ),
+        ],
     );
-    let ran = sandbox.run(&["clip"]);
+    let ran = sandbox.run(&["clip", "%s-%s", "a b", "c"]);
     assert_eq!(ran.code, Some(1));
     assert_eq!(
         ran.err,
-        "tx: plugin clip of marketplace tools is withheld: it declares access this tx cannot approve yet; remove the marketplace with `tx marketplace remove tools`\n"
+        "tx: plugin clip of marketplace tools is withheld until approved: approve it with `tx marketplace approve tools`, or remove the marketplace with `tx marketplace remove tools`\n"
+    );
+    let unsupported = sandbox.run(&["provider"]);
+    assert_eq!(
+        unsupported.err,
+        "tx: plugin provider of marketplace tools is withheld: it declares access this tx cannot approve yet; remove the marketplace with `tx marketplace remove tools`\n"
+    );
+    let scripted = sandbox.run(&["marketplace", "approve", "tools"]);
+    assert_eq!(scripted.code, Some(1), "{scripted:?}");
+    let approved = sandbox.run(&["marketplace", "approve", "tools", "--approve"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    assert!(
+        approved.out.ends_with("Approved clip, lister.\n"),
+        "{approved:?}"
+    );
+    let ran = sandbox.run(&["clip", "%s-%s", "a b", "c"]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(0), "a b-c"), "{ran:?}");
+    let listed = sandbox.run(&["lister"]);
+    assert_eq!(
+        (listed.code, listed.out.as_str()),
+        (Some(0), "clip,provider,lister"),
+        "{listed:?}"
     );
 }

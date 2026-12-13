@@ -1,14 +1,15 @@
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tx_market::{
+    approval::{self, Record, Request},
     compatibility::{self, Compatibility},
-    launch::{self, Offering, Resolution},
-    manifest::{MANIFEST, Manifest, Plugin as Declared},
+    launch::{self, Offering},
+    manifest::{MANIFEST, Manifest},
     name::{RESERVED, is_name},
 };
-use tx_plugin::{Body, Cause, Failure, Fetch, Plugin};
-use tx_ui::{First, Home, Launch, Start};
+use tx_plugin::{Body, Cause, Failure, Fetch, PluginInfo};
+use tx_ui::{Approval, Directory, First, Home, Located, Opening, Start, admitted, refusal};
 
 use crate::requested;
 
@@ -17,6 +18,12 @@ const INDEX: &str = "_index.json";
 const HOST: &str = "tx";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const FILE_BOUND: u64 = 1024 * 1024;
+const APPROVALS: &str = "tx.approvals";
+
+#[must_use]
+pub fn approvals_key(pathname: &str, marketplace: &str) -> String {
+    json!([APPROVALS, pathname, marketplace]).to_string()
+}
 
 fn refused(message: impl Into<String>) -> Failure {
     Failure {
@@ -69,47 +76,16 @@ async fn marketplaces<F: Fetch>(fetch: &F) -> Result<Vec<String>, Failure> {
     Ok(names)
 }
 
+pub trait Ledger {
+    fn read(&self, marketplace: &str) -> Result<Record, String>;
+
+    fn write(&self, marketplace: &str, record: &Record) -> Result<(), String>;
+}
+
 struct Offered {
     name: String,
     manifest: Option<Manifest>,
     refusal: Option<String>,
-}
-
-struct Reader<'f, F> {
-    fetch: &'f F,
-    names: Result<Vec<String>, Failure>,
-    read: Vec<Offered>,
-}
-
-impl<'f, F: Fetch> Reader<'f, F> {
-    async fn open(fetch: &'f F) -> Self {
-        Self {
-            fetch,
-            names: marketplaces(fetch).await,
-            read: Vec::new(),
-        }
-    }
-
-    async fn next(&mut self) -> Result<bool, Failure> {
-        let names = self.names.as_ref().map_err(Clone::clone)?;
-        let Some(name) = names.get(self.read.len()).cloned() else {
-            return Ok(false);
-        };
-        let offered = offered(self.fetch, name).await;
-        self.read.push(offered);
-        Ok(true)
-    }
-
-    fn offerings(&self) -> Vec<Offering<'_>> {
-        self.read
-            .iter()
-            .map(|offered| Offering {
-                name: &offered.name,
-                manifest: offered.manifest.as_ref(),
-                refusal: offered.refusal.as_deref(),
-            })
-            .collect()
-    }
 }
 
 async fn manifest<F: Fetch>(fetch: &F, name: &str) -> Result<Manifest, String> {
@@ -137,69 +113,126 @@ async fn offered<F: Fetch>(fetch: &F, name: String) -> Offered {
     }
 }
 
-fn launch(offered: &Offered, plugin: &Declared) -> Result<Launch, Failure> {
-    if plugin.is_withheld() {
-        return Err(refused(format!(
-            "plugin {} of marketplace {} is withheld: it declares access this tx cannot approve yet",
-            plugin.name, offered.name
-        )));
-    }
-    Ok(Launch {
-        plugin: Plugin {
-            marketplace: PathBuf::from(DEPLOYMENT).join(&offered.name),
-            entry: plugin.entry.clone(),
-        },
-        name: plugin.name.clone(),
-        args: Vec::new(),
-    })
+pub struct Deployed {
+    read: Result<Vec<Offered>, Failure>,
+    ledger: Box<dyn Ledger>,
 }
 
-async fn find<F: Fetch>(reader: &mut Reader<'_, F>, name: &str) -> Result<Launch, Failure> {
-    loop {
-        if let Some(found) = launch::owner(&reader.offerings(), name) {
-            return launch(&reader.read[found.marketplace], found.plugin);
-        }
-        if !reader.next().await? {
-            break;
-        }
-    }
-    let offerings = reader.offerings();
-    if let Resolution::Incompatible { reason, .. } = launch::resolve(&offerings, name) {
-        return Err(refused(reason));
-    }
-    Err(refused(launch::unknown(
-        &offerings,
-        &format!(
-            "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
-        ),
-    )))
+fn nothing(_: &str) -> String {
+    String::new()
 }
 
-async fn home<F: Fetch>(reader: &mut Reader<'_, F>) -> Home {
-    loop {
-        if let Some(found) = launch::claims(&reader.offerings()).home {
-            return match launch(&reader.read[found.marketplace], found.plugin) {
-                Ok(launch) => Home::Claimed(launch),
-                Err(failure) => Home::Refused {
-                    name: found.plugin.name.clone(),
-                    failure,
-                },
-            };
-        }
-        match reader.next().await {
-            Ok(true) => {}
-            Ok(false) => return Home::Unclaimed,
+impl Deployed {
+    pub async fn read<F: Fetch>(fetch: &F, ledger: Box<dyn Ledger>) -> Self {
+        let read = match marketplaces(fetch).await {
+            Ok(names) => {
+                let mut read = Vec::with_capacity(names.len());
+                for name in names {
+                    read.push(offered(fetch, name).await);
+                }
+                Ok(read)
+            }
+            Err(failure) => Err(failure),
+        };
+        Self { read, ledger }
+    }
+
+    fn offerings(read: &[Offered]) -> Vec<Offering<'_>> {
+        read.iter()
+            .map(|offered| Offering {
+                name: &offered.name,
+                manifest: offered.manifest.as_ref(),
+                refusal: offered.refusal.as_deref(),
+            })
+            .collect()
+    }
+
+    #[must_use]
+    pub fn plugins(&self) -> Vec<PluginInfo> {
+        let Ok(read) = &self.read else {
+            return Vec::new();
+        };
+        launch::owners(&Self::offerings(read))
+            .into_iter()
+            .map(|found| PluginInfo {
+                name: found.plugin.name.clone(),
+                marketplace: read[found.marketplace].name.clone(),
+                description: found.plugin.description.clone(),
+            })
+            .collect()
+    }
+
+    fn home(&self) -> Home {
+        let read = match &self.read {
+            Ok(read) => read,
             Err(failure) => {
                 return Home::Refused {
                     name: HOST.to_owned(),
-                    failure,
+                    failure: failure.clone(),
                 };
             }
+        };
+        let Some(found) = launch::claims(&Self::offerings(read)).home else {
+            return Home::Unclaimed;
+        };
+        match self.open(&found.plugin.name) {
+            Opening::Launch(launch) => Home::Claimed(launch),
+            Opening::Approval(approval) => Home::Approval(approval),
+            Opening::Refused { name, failure } => Home::Refused { name, failure },
         }
     }
 }
 
-async fn first<F: Fetch, I>(reader: &mut Reader<'_, F>, query: &str) -> First<I> {
+impl Deployed {
+    fn recorded(&self, marketplace: &str) -> Result<Record, String> {
+        self.ledger.read(marketplace).map_err(|problem| {
+            format!("cannot read the approvals of marketplace {marketplace}: {problem}")
+        })
+    }
+}
+
+impl Directory for Deployed {
+    fn open(&self, name: &str) -> Opening {
+        let read = match &self.read {
+            Ok(read) => read,
+            Err(failure) => return refusal(name, failure.message.clone()),
+        };
+        let offerings = Self::offerings(read);
+        let records = |marketplace: &str| self.recorded(marketplace);
+        let marketplaces: Vec<_> = read
+            .iter()
+            .map(|offered| {
+                (
+                    offered.name.clone(),
+                    PathBuf::from(DEPLOYMENT).join(&offered.name),
+                )
+            })
+            .collect();
+        admitted(
+            approval::admit(&offerings, name, &records),
+            &Located {
+                name,
+                marketplaces: &marketplaces,
+                unknown: launch::unknown(
+                    &offerings,
+                    &format!(
+                        "unknown plugin \"{name}\": no marketplace of this deployment offers a plugin by that name"
+                    ),
+                ),
+                remedy: nothing,
+            },
+        )
+    }
+
+    fn approve(&self, approval: &Approval) -> Result<(), String> {
+        let request = Request::from_value(&approval.request)?;
+        let mut record = self.recorded(&approval.marketplace)?;
+        request.grant(&mut record);
+        self.ledger.write(&approval.marketplace, &record)
+    }
+}
+
+fn first<I>(deployed: &Deployed, query: &str) -> First<I> {
     let Some(name) = requested(query) else {
         return First::Home;
     };
@@ -217,15 +250,22 @@ async fn first<F: Fetch, I>(reader: &mut Reader<'_, F>, query: &str) -> First<I>
             )),
         };
     }
-    match find(reader, &name).await {
-        Ok(launch) => First::Plugin(launch),
-        Err(failure) => First::Refused { name, failure },
+    match deployed.open(&name) {
+        Opening::Launch(launch) => First::Plugin(launch),
+        Opening::Approval(approval) => First::Approval(approval),
+        Opening::Refused { name, failure } => First::Refused { name, failure },
     }
 }
 
-pub async fn opening<F: Fetch, I>(fetch: &F, query: &str) -> Start<I> {
-    let mut reader = Reader::open(fetch).await;
-    let first = first(&mut reader, query).await;
-    let home = home(&mut reader).await;
-    Start { home, first }
+pub async fn opening<F: Fetch, I>(
+    fetch: &F,
+    query: &str,
+    ledger: Box<dyn Ledger>,
+) -> (Start<I>, Deployed) {
+    let deployed = Deployed::read(fetch, ledger).await;
+    let start = Start {
+        home: deployed.home(),
+        first: first(&deployed, query),
+    };
+    (start, deployed)
 }

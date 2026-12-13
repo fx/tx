@@ -1,3 +1,4 @@
+import type { Connection } from "./capabilities.ts";
 import type { Asking, Copier, Requests } from "./requests.ts";
 
 type Offer = "screen" | "command";
@@ -13,6 +14,8 @@ interface Verdict {
 }
 
 interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
+  readonly complete: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
+  readonly waiting: () => boolean;
   readonly offered: () => Offered;
   readonly problem: () => string | undefined;
   readonly seal: () => void;
@@ -59,13 +62,6 @@ const ERR = 2;
 const LOWEST = 0;
 const HIGHEST = 255;
 
-const refusal = (capability: string): Error =>
-  new Error(
-    `tx.${capability} is refused: the plugin has not declared the ${capability} capability, or it was not approved`,
-  );
-
-const rejected = (capability: string): Promise<never> => Promise.reject(refusal(capability));
-
 const admit = (offers: Offers, what: string, already: boolean): void => {
   let found: string | undefined;
   if (offers.sealed) {
@@ -79,28 +75,7 @@ const admit = (offers: Offers, what: string, already: boolean): void => {
   }
 };
 
-const capabilities = {
-  clipboard: Object.freeze({
-    write: (): never => {
-      throw refusal("clipboard");
-    },
-  }),
-  storage: Object.freeze({
-    read: (): Promise<never> => rejected("storage"),
-    write: (): Promise<never> => rejected("storage"),
-    remove: (): Promise<never> => rejected("storage"),
-  }),
-  fetch: (): Promise<never> => rejected("fetch"),
-  exec: (): Promise<never> => rejected("exec"),
-  plugins: Object.freeze({
-    list: (): Promise<never> => rejected("plugins"),
-    open: (): never => {
-      throw refusal("plugins");
-    },
-  }),
-};
-
-const api = (version: string, offers: Offers): Tx =>
+const api = (version: string, offers: Offers, connection: Connection): Tx =>
   Object.freeze({
     version,
     mount: (screen: Screen): void => {
@@ -120,7 +95,7 @@ const api = (version: string, offers: Offers): Tx =>
     },
     select: offers.requests.select,
     input: offers.requests.input,
-    ...capabilities,
+    ...connection.api,
   });
 
 const fields = (data: unknown): object => {
@@ -260,7 +235,14 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
   return undefined;
 };
 
-export function install(version: string, copied: Copier, ask: Asking, emit: Emit): Host {
+interface Hooks {
+  readonly ask: Asking;
+  readonly connection: Connection;
+  readonly emit: Emit;
+}
+
+export function install(version: string, copied: Copier, hooks: Hooks): Host {
+  const { ask, connection, emit } = hooks;
   const offers: Offers = intrinsic.create(null);
   intrinsic.assign(offers, {
     screen: undefined,
@@ -271,8 +253,10 @@ export function install(version: string, copied: Copier, ask: Asking, emit: Emit
     emit,
     requests: ask(copied, () => offers.screen !== undefined),
   });
-  Object.defineProperty(globalThis, "tx", { value: api(version, offers) });
+  Object.defineProperty(globalThis, "tx", { value: api(version, offers, connection) });
   return Object.freeze({
+    complete: connection.settle,
+    waiting: connection.waiting,
     offered: (): Offered => ({
       screen: offers.screen !== undefined,
       command: offers.command !== undefined,

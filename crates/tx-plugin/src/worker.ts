@@ -1,3 +1,4 @@
+import { type Ask, connect } from "./capabilities.ts";
 import { Channel, record, type Scope } from "./channel.ts";
 import { capped } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
@@ -6,8 +7,21 @@ import { copied } from "./plain.ts";
 import { install } from "./prelude.ts";
 import { requests } from "./requests.ts";
 import { type Configuration, Runner, type Unit } from "./runner.ts";
+import { judged, type Verdicts } from "./verdicts.ts";
 
 type Host = ReturnType<typeof install>;
+
+interface State {
+  verdicts: Verdicts;
+  readonly resting: Verdicts;
+  readonly limit: number;
+  evaluation: (() => Settled) | undefined;
+}
+
+interface Completed {
+  readonly settle: string;
+  readonly bytes: Uint8Array | undefined;
+}
 
 type Settled =
   | { readonly state: "pending" }
@@ -19,6 +33,19 @@ const UNFINISHED =
 const OUTCOME = 3;
 const discard = (): undefined => undefined;
 const NOTHING = "the plugin offers nothing: its entry module must call tx.mount or tx.command";
+
+const asker =
+  (channel: Channel, state: State): Ask =>
+  (id, kind, json, bytes) => {
+    let refused: string | undefined;
+    if (kind === "clipboard" || kind === "open") {
+      refused = judged(state.verdicts, kind, json);
+    }
+    if (refused === undefined) {
+      channel.send("request", intrinsic.stringify([id, kind, json, bytes ?? null]));
+    }
+    return refused;
+  };
 
 const watch = (promise: Promise<unknown>): (() => Settled) => {
   let settled: Settled = { state: "pending" };
@@ -68,13 +95,13 @@ const deliver = (channel: Channel, host: Host, value: unknown, limit: number): v
   });
 };
 
-const answer = (channel: Channel, host: Host, settled: () => Settled, limit: number): void => {
+const answer = (channel: Channel, host: Host, outcomeOf: () => Settled, limit: number): void => {
   const unhandled = channel.unhandled();
   if (unhandled !== undefined) {
     channel.fail("exception", unhandled.reason);
     return;
   }
-  const outcome = settled();
+  const outcome = outcomeOf();
   if (!registered(channel, host)) {
     return;
   }
@@ -91,7 +118,7 @@ const answer = (channel: Channel, host: Host, settled: () => Settled, limit: num
   }
 };
 
-type Called = readonly ["screen" | "command", string, readonly unknown[]];
+type Called = readonly ["screen" | "command", string, readonly unknown[], Verdicts];
 
 type Request =
   | Called
@@ -99,16 +126,37 @@ type Request =
   | readonly ["settle", number, boolean, unknown?]
   | readonly ["show", boolean];
 
-const acknowledged = (channel: Channel, host: Host): void => {
+const acknowledged = (channel: Channel, host: Host, kind: string, payload: string): void => {
   const unhandled = channel.unhandled();
   if (unhandled !== undefined) {
     channel.fail("exception", unhandled.reason);
     return;
   }
   if (registered(channel, host)) {
-    channel.send("reply", "null");
+    channel.send(kind, payload);
   }
 };
+
+const complete = (channel: Channel, host: Host, state: State, data: Completed): void => {
+  channel.forget();
+  try {
+    const [id, ok, json] = intrinsic.parse(data.settle) as [number, boolean, string];
+    host.complete(id, ok, json, data.bytes);
+  } catch (error) {
+    channel.fail("exception", error);
+    return;
+  }
+  channel.after(() => {
+    if (state.evaluation === undefined) {
+      acknowledged(channel, host, "settled", "true");
+    } else {
+      started(channel, host, state);
+    }
+  });
+};
+
+const isCompleted = (data: unknown): data is Completed =>
+  typeof data === "object" && data !== null && typeof intrinsic.read(data, "settle") === "string";
 
 const settle = (channel: Channel, host: Host, request: Request): void => {
   let outcome: unknown;
@@ -121,12 +169,13 @@ const settle = (channel: Channel, host: Host, request: Request): void => {
     channel.fail("exception", error);
     return;
   }
-  channel.after(() => acknowledged(channel, host));
+  channel.after(() => acknowledged(channel, host, "reply", "null"));
 };
 
-const call = (channel: Channel, host: Host, request: Called, limit: number): void => {
+const call = (channel: Channel, host: Host, state: State, request: Called): void => {
   let settled: () => Settled;
   try {
+    state.verdicts = request[3];
     const result = host.call(request[0], request[1], request[2]);
     if (result instanceof intrinsic.promise) {
       settled = watch(result);
@@ -137,10 +186,18 @@ const call = (channel: Channel, host: Host, request: Called, limit: number): voi
     channel.fail("exception", error);
     return;
   }
-  channel.after(() => answer(channel, host, settled, limit));
+  channel.after(() => {
+    answer(channel, host, settled, state.limit);
+    state.verdicts = state.resting;
+  });
 };
 
-const exchange = (channel: Channel, host: Host, data: unknown, limit: number): void => {
+const exchange = (channel: Channel, host: Host, state: State, data: unknown): void => {
+  state.verdicts = state.resting;
+  if (isCompleted(data)) {
+    complete(channel, host, state, data);
+    return;
+  }
   channel.forget();
   if (typeof data !== "string") {
     channel.problem("exception", "the host sent the plugin a message that is not text");
@@ -163,17 +220,22 @@ const exchange = (channel: Channel, host: Host, data: unknown, limit: number): v
     host.show(request[1] as boolean);
     channel.after(() => channel.send("reply", "null"));
   } else {
-    call(channel, host, request as Called, limit);
+    call(channel, host, state, request as Called);
   }
 };
 
-const started = (channel: Channel, host: Host, evaluation: () => Settled): void => {
+function started(channel: Channel, host: Host, state: State): void {
   const unhandled = channel.unhandled();
   if (unhandled !== undefined) {
     channel.fail("exception", unhandled.reason);
     return;
   }
-  const outcome = evaluation();
+  const outcome = state.evaluation?.() ?? { state: "pending" };
+  if (outcome.state === "pending" && host.waiting()) {
+    channel.send("loading", "true");
+    return;
+  }
+  state.evaluation = undefined;
   if (outcome.state === "rejected") {
     channel.fail("exception", outcome.reason);
     return;
@@ -195,7 +257,7 @@ const started = (channel: Channel, host: Host, evaluation: () => Settled): void 
   fields.screen = offered.screen;
   fields.command = offered.command;
   channel.send("started", intrinsic.stringify(fields));
-};
+}
 
 export function boot(units: readonly Unit[], settings: string): void {
   const scope = globalThis as unknown as Scope;
@@ -203,9 +265,15 @@ export function boot(units: readonly Unit[], settings: string): void {
   const runner = new Runner(units, configuration);
   const channel = new Channel(scope, runner);
   let host: Host | undefined;
+  const state: State = {
+    verdicts: configuration.verdicts as Verdicts,
+    resting: configuration.verdicts as Verdicts,
+    limit: configuration.limit,
+    evaluation: undefined,
+  };
   channel.receive((data: unknown): void => {
     if (host !== undefined) {
-      exchange(channel, host, data, configuration.limit);
+      exchange(channel, host, state, data);
     }
   });
   const kept = lockdown();
@@ -213,14 +281,17 @@ export function boot(units: readonly Unit[], settings: string): void {
     channel.problem("load", `the plugin's worker cannot remove ${kept} before the plugin runs`);
     return;
   }
-  const installed = install(configuration.version, copied, requests, discard);
+  const installed = install(configuration.version, copied, {
+    ask: requests,
+    connection: connect(asker(channel, state)),
+    emit: discard,
+  });
   host = installed;
-  let evaluation: () => Settled;
   try {
-    evaluation = watch(runner.load(configuration.entry));
+    state.evaluation = watch(runner.load(configuration.entry));
   } catch (error) {
     channel.fail("exception", error);
     return;
   }
-  channel.after(() => started(channel, installed, evaluation));
+  channel.after(() => started(channel, installed, state));
 }

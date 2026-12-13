@@ -2,6 +2,7 @@ mod grammar;
 mod range;
 mod version;
 
+pub mod approval;
 #[cfg(not(target_family = "wasm"))]
 pub mod catalog;
 #[cfg(not(target_family = "wasm"))]

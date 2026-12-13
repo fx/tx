@@ -1,11 +1,53 @@
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use js_sys::Reflect;
 use serde_json::json;
+use tx_market::approval::Record;
 use tx_plugin::{Deployment, Limits, Web};
 use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
+use web_sys::Storage;
 
-use crate::{DEPLOYMENT, opening};
+use crate::{DEPLOYMENT, Ledger, approvals_key, opening};
+
+struct Browser {
+    deployment: String,
+}
+
+impl Browser {
+    fn storage() -> Result<Storage, String> {
+        web_sys::window()
+            .and_then(|window| window.local_storage().ok().flatten())
+            .ok_or_else(|| String::from("this browser offers no storage to keep approvals in"))
+    }
+
+    fn key(&self, marketplace: &str) -> String {
+        approvals_key(&self.deployment, marketplace)
+    }
+}
+
+impl Ledger for Browser {
+    fn read(&self, marketplace: &str) -> Result<Record, String> {
+        let stored = Self::storage()?
+            .get_item(&self.key(marketplace))
+            .map_err(|_| String::from("the approvals kept by this browser cannot be read"))?;
+        stored.map_or_else(
+            || Ok(Record::default()),
+            |text| Record::parse(text.as_bytes()),
+        )
+    }
+
+    fn write(&self, marketplace: &str, record: &Record) -> Result<(), String> {
+        Self::storage()?
+            .set_item(&self.key(marketplace), &record.to_text())
+            .map_err(|_| String::from("this browser refused to keep the approval"))
+    }
+}
+
+fn deployment() -> String {
+    web_sys::window()
+        .and_then(|window| window.location().pathname().ok())
+        .unwrap_or_default()
+}
 
 const PROBE: &str = "txScreen";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -43,10 +85,20 @@ pub fn start() {
         .unwrap_or_default();
     wasm_bindgen_futures::spawn_local(async move {
         let deployment = Deployment::at(Path::new(DEPLOYMENT));
-        let start = opening(&deployment, &query).await;
+        let ledger = Browser {
+            deployment: self::deployment(),
+        };
+        let (start, deployed) = opening(&deployment, &query, Box::new(ledger)).await;
         let (window, server) = tx_render::channels();
-        let engine = Web::new(VERSION, Limits::default());
-        wasm_bindgen_futures::spawn_local(tx_render::serve(engine, start, server));
+        let plugins = deployed.plugins();
+        let engine = Web::new(VERSION, Limits::default())
+            .serving(Some(server.waker()), Rc::new(move || plugins.clone()));
+        wasm_bindgen_futures::spawn_local(tx_render::serve(
+            engine,
+            start,
+            Box::new(deployed),
+            server,
+        ));
         let _ = tx_render::run(window);
     });
 }

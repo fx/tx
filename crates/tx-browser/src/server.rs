@@ -32,6 +32,8 @@ pub const REDIRECTS: [(&str, &str); 4] = [
         "http://localhost:{port}/tools/tx/marketplaces/elsewhere/far.png",
     ),
 ];
+pub const ECHO: &str = "/tools/tx/capability/echo";
+pub const BOUNCE: &str = "/tools/tx/capability/redirect";
 const CHUNK: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,7 +135,11 @@ fn serve(
         return;
     }
     let mut header = String::new();
+    let mut sent = Vec::new();
     while reader.read_line(&mut header).is_ok_and(|read| read > 2) {
+        if let Some((name, _)) = header.split_once(':') {
+            sent.push(name.trim().to_ascii_lowercase());
+        }
         header.clear();
     }
     let target = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
@@ -153,6 +159,32 @@ fn serve(
             "text/plain",
             b"",
             &format!("Location: {location}\r\n"),
+        );
+        return;
+    }
+    if path == ECHO {
+        let carried = |name: &str| {
+            if sent.iter().any(|header| header == name) {
+                "sent"
+            } else {
+                "absent"
+            }
+        };
+        let body = format!(
+            "cookie {} referer {}",
+            carried("cookie"),
+            carried("referer")
+        );
+        respond(&mut stream, "200 OK", "text/plain", body.as_bytes(), "");
+        return;
+    }
+    if path == BOUNCE {
+        respond(
+            &mut stream,
+            "302 Found",
+            "text/plain",
+            b"",
+            &format!("Location: {ECHO}\r\n"),
         );
         return;
     }

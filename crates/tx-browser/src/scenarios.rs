@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 13] = [
+pub const SCENARIOS: [(&str, Scenario); 15] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -47,6 +47,14 @@ pub const SCENARIOS: [(&str, Scenario); 13] = [
     (
         "a deployment redirect is refused, never followed",
         redirected,
+    ),
+    (
+        "an approved plugin fetches without credentials, is refused a redirect, exec and storage, and is approved only at its own address",
+        approved,
+    ),
+    (
+        "the demonstration launcher claims the home screen and opens a plugin",
+        launched,
     ),
 ];
 
@@ -148,6 +156,7 @@ fn run_natively(
         plugin: Plugin {
             marketplace: deployment.marketplace(marketplace),
             entry: entry.to_owned(),
+            grant: tx_plugin::Grant::default(),
         },
         name: entry.split('/').next().unwrap_or(entry).to_owned(),
         args: Vec::new(),
@@ -523,7 +532,7 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             "?plugin=update",
             "\"update\" is reserved for a command of tx",
         ),
-        ("?plugin=secret", "is withheld"),
+        ("?plugin=secret", "secret needs your approval"),
         ("?plugin=ancient", "requires tx >=99.0.0"),
     ];
     for (query, wanted) in cases {
@@ -746,4 +755,101 @@ fn redirected(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "no redirect target was requested and no redirected asset was drawn",
     ));
     Ok(notes)
+}
+
+fn displays(page: &mut Page<'_>, marker: &str, wanted: &str) -> Result<String, String> {
+    let screen = page.shows(marker)?;
+    let shown = squashed(&screen.text.concat());
+    if shown.contains(&squashed(wanted)) {
+        Ok(screen.flat())
+    } else {
+        Err(format!(
+            "the screen does not show \"{wanted}\"\n{}",
+            screen.text.join("\n")
+        ))
+    }
+}
+
+fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=granted", TALL)?;
+    displays(&mut page, "granted needs your approval", origin)?;
+    page.evaluate("document.cookie = \"tx-session=1; path=/\"")?;
+    let ambient = page.evaluate(&format!(
+        "fetch(\"{}\").then((response) => response.text())",
+        server::ECHO
+    ))?;
+    if ambient.as_str() != Some("cookie sent referer sent") {
+        return Err(format!(
+            "the page's own request did not carry the cookie and referer the control needs: {ambient}"
+        ));
+    }
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("granted ready")?;
+    page.key(&letter("f").down)?;
+    let fetched = displays(
+        &mut page,
+        "fetched:",
+        "fetched: 200 cookie absent referer absent",
+    )?;
+    page.key(&letter("r").down)?;
+    let bounced = displays(
+        &mut page,
+        "bounced:",
+        "tx.fetch on the web follows no redirect",
+    )?;
+    page.key(&letter("x").down)?;
+    let ran = displays(&mut page, "ran:", "a browser cannot run a local program")?;
+    page.key(&letter("s").down)?;
+    let stored = displays(
+        &mut page,
+        "stored:",
+        "tx.storage is refused: this target does not provide the storage capability",
+    )?;
+    page.close()?;
+    let mut page = open(context, "?plugin=granted", HEIGHT)?;
+    page.shows("granted ready")?;
+    page.close()?;
+    let mut page = open(context, "index.html?plugin=granted", TALL)?;
+    let apart = displays(&mut page, "granted needs your approval", origin)?;
+    page.close()?;
+    Ok(vec![fetched, bounced, ran, stored, apart])
+}
+
+fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    context.deployment.grant(&origin)?;
+    context.deployment.offer(&[fixtures::GRANTED])?;
+    let outcome = granted(context, &origin);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn launcher(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "", TALL)?;
+    page.shows("launcher needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    let listed = page.shows("> launcher")?;
+    if !listed.shows("demo") {
+        return Err(format!(
+            "the launcher does not list demo\n{}",
+            listed.text.join("\n")
+        ));
+    }
+    page.key(&letter("j").down)?;
+    page.shows("> demo")?;
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    page.key(&function(9).down)?;
+    page.shows("> demo")?;
+    page.close()?;
+    Ok(vec![listed.flat()])
+}
+
+fn launched(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer_only(&[fixtures::SHOWCASE])?;
+    let outcome = launcher(context);
+    context.deployment.offer(&[])?;
+    outcome
 }

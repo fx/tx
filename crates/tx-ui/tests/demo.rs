@@ -1,6 +1,13 @@
-use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
 
-use tx_plugin::{Desktop, Limits, Plugin, block_on};
+use tx_market::manifest::Manifest;
+use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
 use tx_ui::{
     Assets, Clock, Launch, Modifiers, Press, Rect, Request, Session, Size, Source, Theme, Variable,
     load, press,
@@ -44,6 +51,7 @@ fn open_on(clock: &Manual, size: Size, args: &[&str]) -> Session<Desktop> {
             plugin: Plugin {
                 marketplace: demo(),
                 entry: String::from("index.ts"),
+                grant: tx_plugin::Grant::default(),
             },
             name: String::from("demo"),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -368,4 +376,71 @@ fn the_demonstration_plugin_opens_on_its_dialogs_when_asked() {
     assert_eq!(session.frame().text()[0], "╔═ Dialogs ════════════╗");
     let other = open_on(&Manual::default(), SIZE, &["elsewhere"]);
     assert_eq!(other.frame().text()[0], open().frame().text()[0]);
+}
+
+fn listed() -> Vec<PluginInfo> {
+    ["launcher", "demo"]
+        .into_iter()
+        .map(|name| PluginInfo {
+            name: name.to_owned(),
+            marketplace: String::from("demo"),
+            description: None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
+    let manifest = Manifest::load(&demo()).expect("the demonstration manifest");
+    let claims: Vec<(&str, bool, bool)> = manifest
+        .plugins
+        .iter()
+        .map(|plugin| {
+            (
+                plugin.name.as_str(),
+                plugin.home,
+                plugin.capabilities.plugins,
+            )
+        })
+        .collect();
+    assert_eq!(claims, [("launcher", true, true), ("demo", false, false)]);
+}
+
+#[test]
+fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
+    let (wake, woken) = mpsc::channel();
+    let engine = Desktop::new("3.0.0-test", Limits::default()).serving(
+        Some(Arc::new(move || {
+            let _ = wake.send(());
+        })),
+        Arc::new(listed),
+    );
+    let mut session = block_on(Session::open(
+        engine,
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: String::from("launcher.ts"),
+                grant: Grant {
+                    plugins: true,
+                    ..Grant::default()
+                },
+            },
+            name: String::from("launcher"),
+            args: Vec::new(),
+        },
+        Rc::new(Manual::default()),
+        SIZE,
+    ));
+    assert_eq!(session.failure(), None);
+    assert_eq!(session.frame().text()[1], "│listing the installed plugins│");
+    woken.recv().expect("the listing completes");
+    block_on(session.resume());
+    let text = session.frame().text();
+    assert!(text[1].starts_with("│> launcher"), "{text:?}");
+    assert!(text[2].starts_with("│  demo"), "{text:?}");
+    for name in ["down", "enter"] {
+        block_on(session.press(&press(name, None, Modifiers::default()).expect("a known key")));
+    }
+    assert_eq!(session.effects(), [Effect::Open(String::from("demo"))]);
 }

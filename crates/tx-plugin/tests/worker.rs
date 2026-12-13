@@ -7,13 +7,16 @@ use std::{
 };
 
 use rquickjs::{
-    Context, Ctx, Function, Object, Persistent, Runtime, Value as JsValue, context::EvalOptions,
+    Context, Ctx, Function, Object, Persistent, Runtime, TypedArray, Value as JsValue,
+    context::EvalOptions,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Answer, Body, Cause, Desktop, DesktopIsolate, Failure, Fetch, HostRequest, Limits, Offer,
-    Offered, Plugin, Position, Reply, Script, Settlement, block_on,
+    Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
+    DesktopIsolate, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant, HostRequest,
+    Limits, Offer, Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target,
+    block_on, listing, oversized_clipboard,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -100,6 +103,10 @@ impl Fetch for Sent {
 type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
 struct Page {
+    gate: Gate,
+    moment: Moment,
+    names: Vec<String>,
+    asked: Vec<Asked>,
     script: Script,
     limits: Limits,
     deadline: Rc<Cell<Option<Instant>>>,
@@ -119,17 +126,42 @@ fn drain(ctx: &Ctx<'_>) {
 
 impl Page {
     fn start(files: &[(&str, &str)], entry: &str, limits: Limits) -> Result<Self, Failure> {
+        Self::granted(
+            files,
+            entry,
+            limits,
+            Gate::new(Grant::default(), Target::Web),
+        )
+    }
+
+    fn granted(
+        files: &[(&str, &str)],
+        entry: &str,
+        limits: Limits,
+        gate: Gate,
+    ) -> Result<Self, Failure> {
         let files = Files(
             files
                 .iter()
                 .map(|(name, source)| ((*name).to_owned(), (*source).to_owned()))
                 .collect(),
         );
-        let script = block_on(Script::prepare(&files, entry, VERSION, limits))?;
-        Self::boot(script, limits, "")
+        let names = vec![String::from("notes")];
+        let verdicts = gate.verdicts(Moment::default(), &names);
+        let script = block_on(Script::prepare(&files, entry, VERSION, limits, &verdicts))?;
+        Self::open(script, limits, "", gate)
     }
 
     fn boot(script: Script, limits: Limits, setup: &str) -> Result<Self, Failure> {
+        Self::open(
+            script,
+            limits,
+            setup,
+            Gate::new(Grant::default(), Target::Web),
+        )
+    }
+
+    fn open(script: Script, limits: Limits, setup: &str, gate: Gate) -> Result<Self, Failure> {
         let runtime = Runtime::new().expect("a runtime");
         let context = Context::full(&runtime).expect("a context");
         let deadline: Rc<Cell<Option<Instant>>> = Rc::default();
@@ -175,6 +207,10 @@ impl Page {
             Persistent::save(&ctx, harness)
         });
         let mut page = Self {
+            gate,
+            moment: Moment::default(),
+            names: vec![String::from("notes")],
+            asked: Vec::new(),
             script,
             limits,
             deadline,
@@ -187,19 +223,24 @@ impl Page {
             context,
             _runtime: runtime,
         };
-        let answer = page.exchange(|ctx, script, _| {
+        let mut answer = page.exchange(|ctx, script, _| {
             let mut options = EvalOptions::default();
             options.strict = false;
             options.filename = Some(SOURCE.to_owned());
             let _: rquickjs::Result<()> = ctx.eval_with_options(script.text(), options);
         });
+        while answer == Answer::Loading {
+            let asked = page.asked.remove(0);
+            let completion = page.respond(asked);
+            answer = page.settlement(completion);
+        }
         match answer {
             Answer::Started(offered) => {
                 page.offered = offered;
                 Ok(page)
             }
             Answer::Failed(failure) => Err(failure),
-            Answer::Reply(reply) => panic!("a start answered {reply:?}"),
+            other => panic!("a start answered {other:?}"),
         }
     }
 
@@ -231,16 +272,106 @@ impl Page {
             drop(ctx.catch());
         });
         self.deadline.set(None);
+        if self.expired.get() {
+            return Answer::Failed(self.script.overdue());
+        }
         let messages = self.sent.borrow().clone();
-        match messages.as_slice() {
-            [] if self.expired.get() => Answer::Failed(self.script.overdue()),
-            [message] => self.script.answer(message, SOURCE),
-            other => panic!("the worker answered {other:?}"),
+        let mut answers: Vec<Answer> = messages
+            .iter()
+            .map(|message| self.script.answer(message, SOURCE))
+            .collect();
+        let last = answers.pop();
+        for answer in answers {
+            match answer {
+                Answer::Asked(asked) => self.asked.push(asked),
+                other => panic!("the worker answered {other:?} before it finished"),
+            }
+        }
+        last.expect("the worker answers")
+    }
+
+    fn respond(&self, asked: Asked) -> Completion {
+        let outcome = match asked.kind.as_str() {
+            "list" => self.gate.list().map(|()| {
+                Delivery::value(listing(
+                    &self
+                        .names
+                        .iter()
+                        .map(|name| PluginInfo {
+                            name: name.clone(),
+                            marketplace: String::from("tools"),
+                            description: None,
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+            }),
+            "exec" => ExecRequest::parse(&asked.json)
+                .and_then(|request| self.gate.exec(self.moment, &request))
+                .map(|()| Delivery::value(Value::Null)),
+            _ => FetchRequest::parse(&asked.json, asked.bytes).and_then(|request| {
+                let origin = request
+                    .url
+                    .splitn(4, '/')
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join("/");
+                self.gate.fetch(&request.url, Some(&origin)).map(|()| {
+                    Fetched {
+                        status: 200,
+                        headers: Vec::new(),
+                        bytes: b"fetched".to_vec(),
+                    }
+                    .delivery()
+                })
+            }),
+        };
+        Completion {
+            id: asked.id,
+            outcome,
+        }
+    }
+
+    fn settlement(&mut self, completion: Completion) -> Answer {
+        let (settle, bytes) = Script::settlement(completion);
+        self.exchange(|ctx, _, harness| {
+            let deliver: Function = harness.get("deliver").expect("a deliver function");
+            let message = Object::new(ctx.clone()).expect("a message");
+            message
+                .set("settle", settle)
+                .expect("the settlement is set");
+            if let Some(bytes) = bytes {
+                let bytes = TypedArray::<u8>::new(ctx.clone(), bytes).expect("the bytes");
+                message.set("bytes", bytes).expect("the bytes are set");
+            }
+            let _: rquickjs::Result<()> = deliver.call((message,));
+        })
+    }
+
+    fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
+        match self.settlement(completion) {
+            Answer::Settled => Ok(()),
+            Answer::Failed(failure) => {
+                self.failed = Some(failure.clone());
+                Err(failure)
+            }
+            other => panic!("a settlement answered {other:?}"),
         }
     }
 
     fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
-        self.sent(Script::request(offer, member, arguments))
+        self.moment = Moment {
+            headless: false,
+            key: offer == Offer::Screen && matches!(member, "key" | "event"),
+        };
+        let request = Script::request(
+            offer,
+            member,
+            arguments,
+            &self.gate.verdicts(self.moment, &self.names),
+        );
+        let outcome = self.sent(request);
+        self.moment = Moment::default();
+        outcome
     }
 
     fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
@@ -266,7 +397,7 @@ impl Page {
         let outcome = match answer {
             Answer::Reply(reply) => Ok(reply),
             Answer::Failed(failure) => Err(failure),
-            Answer::Started(offered) => panic!("a call answered {offered:?}"),
+            other => panic!("a call answered {other:?}"),
         };
         if let Err(failure) = &outcome {
             self.failed = Some(failure.clone());
@@ -292,6 +423,7 @@ impl Marketplace {
         Plugin {
             marketplace: self.0.path().to_path_buf(),
             entry: entry.to_owned(),
+            grant: tx_plugin::Grant::default(),
         }
     }
 }
@@ -420,6 +552,7 @@ fn prepared(files: &[(&str, &str)]) -> Script {
         "index.ts",
         VERSION,
         Limits::default(),
+        &Value::Null,
     ))
     .expect("the script is prepared")
 }
@@ -1235,9 +1368,15 @@ fn each_module_is_read_only_up_to_what_the_budget_has_left() {
         files: Files(chain().into_iter().collect()),
         asked: RefCell::default(),
     };
-    let refused = block_on(Script::prepare(&recorded, "index.ts", VERSION, TINY))
-        .err()
-        .expect("the chain outgrows the budget");
+    let refused = block_on(Script::prepare(
+        &recorded,
+        "index.ts",
+        VERSION,
+        TINY,
+        &Value::Null,
+    ))
+    .err()
+    .expect("the chain outgrows the budget");
     assert_eq!(
         refused.message,
         "cannot read r.ts: the modules of one plugin are at most 320 bytes together, the memory bound"
@@ -1256,6 +1395,7 @@ fn a_body_over_the_limit_or_not_in_utf8_is_refused() {
         "index.ts",
         VERSION,
         Limits::default(),
+        &Value::Null,
     ))
     .err()
     .expect("the entry is refused");
@@ -1268,6 +1408,7 @@ fn a_body_over_the_limit_or_not_in_utf8_is_refused() {
         "index.ts",
         VERSION,
         Limits::default(),
+        &Value::Null,
     ))
     .err()
     .expect("the entry is refused");
@@ -1408,12 +1549,414 @@ fn the_script_names_its_modules_and_its_requests() {
     assert_eq!(script.modules(), vec!["index.ts", "lib/a.ts"]);
     assert!(script.text().starts_with("\"use strict\";\n"));
     assert_eq!(
-        Script::request(Offer::Screen, "view", &[json!(80), json!(24)]),
-        r#"["screen","view",[80,24]]"#
+        Script::request(Offer::Screen, "view", &[json!(80), json!(24)], &json!({})),
+        r#"["screen","view",[80,24],{}]"#
     );
     assert_eq!(
-        Script::request(Offer::Command, "", &[]),
-        r#"["command","",[]]"#
+        Script::request(Offer::Command, "", &[], &Value::Null),
+        r#"["command","",[],null]"#
+    );
+}
+
+const ASKING: &str = r#"
+let result: unknown = null;
+const act = (order: any): Promise<unknown> => {
+  if (order.fetch) {
+    const request = order.fetch.binary ? { ...order.fetch, body: new Uint8Array(order.fetch.binary) } : order.fetch;
+    return tx.fetch(request).then((response) => ({
+      status: response.status,
+      headers: response.headers,
+      text: response.text,
+      bytes: response.bytes === undefined ? null : Array.from(response.bytes),
+    }));
+  }
+  if (order.exec) return tx.exec(order.exec);
+  if (order.after) return tx.fetch(order.after).then(() => act(order.next));
+  if (order.storage) return tx.storage.read("key");
+  if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
+  if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
+  if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
+  return Promise.resolve(null);
+};
+const viewing: string[] = [];
+tx.mount({
+  view: () => {
+    for (const attempt of viewing) {
+      try { tx.clipboard.write(attempt); } catch (error) { result = { error: (error as Error).message }; }
+    }
+    viewing.length = 0;
+    return { type: "text", text: JSON.stringify(result) };
+  },
+  key: (key: { key: string }) => {
+    const order = JSON.parse(key.key);
+    if (order.inView !== undefined) { viewing.push(order.inView); return; }
+    if (order.unhandled) { tx.plugins.list().then(() => { throw new Error("after the answer"); }); return; }
+    result = null;
+    return act(order).then(
+      (ok) => { result = { ok }; },
+      (error) => { result = { error: error.message }; },
+    );
+  },
+});
+"#;
+
+fn asking(grant: Grant) -> Page {
+    Page::granted(
+        &[("index.ts", ASKING)],
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant, Target::Web),
+    )
+    .expect("the plugin starts")
+}
+
+impl Page {
+    fn order(&mut self, order: &Value) -> Reply {
+        self.call(Offer::Screen, "key", &[json!({ "key": order.to_string() })])
+            .expect("the key is answered")
+    }
+
+    fn shown(&mut self) -> Value {
+        let Ok(Reply::Value(described)) = self.call(
+            Offer::Screen,
+            "view",
+            &[json!({ "columns": 80, "rows": 24 })],
+        ) else {
+            panic!("the view answers");
+        };
+        serde_json::from_str(described["text"].as_str().expect("a text node")).expect("JSON")
+    }
+
+    fn asked(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.asked)
+    }
+}
+
+fn web_refused(capability: &str) -> Value {
+    json!({ "error": format!(
+        "tx.{capability} is refused: the plugin has not declared the {capability} capability, or it was not approved"
+    ) })
+}
+
+#[test]
+fn on_the_web_the_clipboard_and_open_are_asked_of_the_page_only_from_a_key() {
+    let mut page = asking(Grant {
+        clipboard: true,
+        plugins: true,
+        ..Grant::default()
+    });
+    page.order(&json!({ "clip": "copied" }));
+    assert_eq!(page.shown(), json!({ "ok": "written" }));
+    page.order(&json!({ "open": "notes" }));
+    assert_eq!(page.shown(), json!({ "ok": "opened" }));
+    assert_eq!(
+        page.asked(),
+        [
+            Asked {
+                id: 0,
+                kind: String::from("clipboard"),
+                json: String::from("\"copied\""),
+                bytes: None,
+            },
+            Asked {
+                id: 0,
+                kind: String::from("open"),
+                json: String::from("\"notes\""),
+                bytes: None,
+            },
+        ]
+    );
+    page.order(&json!({ "open": "nosuch" }));
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.plugins.open is refused: no plugin is named \"nosuch\"" })
+    );
+    page.order(&json!({ "clip": "€".repeat(CLIPBOARD_BOUND / 3 + 1) }));
+    assert_eq!(page.shown(), json!({ "error": oversized_clipboard() }));
+    page.order(&json!({ "clip": "😀".repeat(CLIPBOARD_BOUND / 4) }));
+    assert_eq!(page.shown(), json!({ "ok": "written" }));
+    page.order(&json!({ "clip": "\u{e9}a" }));
+    assert_eq!(page.shown(), json!({ "ok": "written" }));
+    page.order(&json!({ "inView": "viewed" }));
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.clipboard.write is refused: it is honoured only while the plugin's screen answers a key the user pressed" })
+    );
+    assert_eq!(page.asked().len(), 2);
+    let mut plain = asking(Grant::default());
+    plain.order(&json!({ "clip": "copied" }));
+    assert_eq!(plain.shown(), web_refused("clipboard"));
+    plain.order(&json!({ "open": "notes" }));
+    assert_eq!(plain.shown(), web_refused("plugins"));
+    assert_eq!(plain.asked(), []);
+}
+
+#[test]
+fn on_the_web_a_fetch_is_asked_of_the_page_and_settled_with_its_response() {
+    let mut page = asking(Grant {
+        fetch: vec![String::from("https://api.example.com")],
+        ..Grant::default()
+    });
+    let request = json!({ "url": "https://api.example.com/a", "method": "POST", "headers": { "x": "y" }, "body": "text" });
+    assert_eq!(page.order(&json!({ "fetch": request })), Reply::Waiting);
+    let asked = page.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].kind, "fetch");
+    assert_eq!(
+        serde_json::from_str::<Value>(&asked[0].json).expect("JSON"),
+        request
+    );
+    let delivery = Fetched {
+        status: 404,
+        headers: vec![(String::from("x-one"), String::from("a, b"))],
+        bytes: b"\xef\xbb\xbfgone".to_vec(),
+    }
+    .delivery();
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Ok(delivery),
+    })
+    .expect("the response is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "status": 404, "headers": { "x-one": "a, b" }, "text": "gone", "bytes": [239, 187, 191, 103, 111, 110, 101] } })
+    );
+    page.order(&json!({ "fetch": { "url": "https://api.example.com/b", "binary": [1, 2, 3] } }));
+    let asked = page.asked();
+    assert_eq!(asked[0].bytes, Some(vec![1, 2, 3]));
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Err(String::from("tx.fetch failed: blocked")),
+    })
+    .expect("the failure is settled");
+    assert_eq!(page.shown(), json!({ "error": "tx.fetch failed: blocked" }));
+    page.complete(Completion {
+        id: 999,
+        outcome: Err(String::from("nobody waits")),
+    })
+    .expect("an unknown settlement is ignored");
+    assert_eq!(page.shown(), json!({ "error": "tx.fetch failed: blocked" }));
+}
+
+#[test]
+fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
+    let gate = Gate::new(
+        Grant {
+            exec: vec![String::from("git")],
+            plugins: true,
+            ..Grant::default()
+        },
+        Target::Web,
+    );
+    let mut page = asking(Grant {
+        exec: vec![String::from("git")],
+        plugins: true,
+        ..Grant::default()
+    });
+    page.order(&json!({ "exec": { "program": "git", "args": ["status"] } }));
+    let asked = page.asked();
+    assert_eq!(asked[0].kind, "exec");
+    let request = ExecRequest::parse(&asked[0].json).expect("a request");
+    let refusal = gate
+        .exec(Moment::default(), &request)
+        .expect_err("the web refuses exec");
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Err(refusal),
+    })
+    .expect("the refusal is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
+    );
+    page.order(&json!({ "list": true }));
+    let asked = page.asked();
+    assert_eq!(
+        (asked[0].kind.as_str(), asked[0].json.as_str()),
+        ("list", "null")
+    );
+    let listed = vec![PluginInfo {
+        name: String::from("notes"),
+        marketplace: String::from("tools"),
+        description: None,
+    }];
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Ok(Delivery::value(listing(&listed))),
+    })
+    .expect("the listing is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools" }], "frozen": true } })
+    );
+}
+
+#[test]
+fn on_the_web_a_key_that_awaits_capabilities_one_after_another_sees_each_result() {
+    let mut page = asking(Grant {
+        plugins: true,
+        fetch: vec![String::from("https://api.example.com")],
+        ..Grant::default()
+    });
+    let link = json!({ "url": "https://api.example.com/" });
+    let order = json!({ "after": link, "next": { "after": link, "next": { "list": true } } });
+    assert_eq!(page.order(&order), Reply::Waiting);
+    for kind in ["fetch", "fetch", "list"] {
+        let asked = page.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].kind, kind);
+        let completion = page.respond(asked[0].clone());
+        page.complete(completion).expect("the next await waits");
+    }
+    assert_eq!(page.asked(), []);
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools" }], "frozen": true } })
+    );
+}
+
+#[test]
+fn on_the_web_a_rejection_left_unhandled_after_a_settlement_fails_the_plugin() {
+    let mut page = asking(Grant {
+        plugins: true,
+        ..Grant::default()
+    });
+    page.order(&json!({ "unhandled": true }));
+    let asked = page.asked();
+    let failure = page
+        .complete(Completion {
+            id: asked[0].id,
+            outcome: Ok(Delivery::value(json!([]))),
+        })
+        .expect_err("the plugin fails");
+    assert_eq!(failure.message, "Error: after the answer");
+}
+
+#[test]
+fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
+    let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
+    for message in [
+        r#"{"request":[1,"fetch"]}"#,
+        r#"{"request":[1,"fetch","{}",[300]]}"#,
+        r#"{"request":[1,"fetch","{}","bytes"]}"#,
+        r#"{"request":[-1,"fetch","{}",null]}"#,
+        r#"{"request":"no"}"#,
+        r#"{"settled":false}"#,
+        r#"{"loading":false}"#,
+    ] {
+        assert_eq!(
+            script.answer(message, SOURCE),
+            Answer::Failed(Failure {
+                cause: Cause::Exception,
+                message: String::from(
+                    "the plugin's worker sent a message the host does not understand"
+                ),
+                position: None,
+            }),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        script.answer(r#"{"request":[7,"fetch","{}",[1,2]]}"#, SOURCE),
+        Answer::Asked(Asked {
+            id: 7,
+            kind: String::from("fetch"),
+            json: String::from("{}"),
+            bytes: Some(vec![1, 2]),
+        })
+    );
+    assert_eq!(
+        script.answer(r#"{"settled":true}"#, SOURCE),
+        Answer::Settled
+    );
+    assert_eq!(
+        script.answer(r#"{"loading":true}"#, SOURCE),
+        Answer::Loading
+    );
+}
+
+const AWAITED: &str = r#"
+const listed = await tx.plugins.list();
+const ran = await tx.exec({ program: "printf", args: ["ran"] }).then(() => "ran", (error) => error.message);
+const fetched = await tx.fetch({ url: "https://api.example.com/" });
+const refused = await tx.fetch({ url: "https://elsewhere.example/" }).then(() => "fetched", (error) => error.message);
+const shown = JSON.stringify({ listed: listed.map((plugin) => plugin.name), ran, fetched: fetched.text, refused });
+tx.mount({ view: () => ({ type: "text", text: shown }) });
+"#;
+
+fn awaiting(source: &str, grant: Grant) -> Result<Page, Failure> {
+    Page::granted(
+        &[("index.ts", source)],
+        "index.ts",
+        Limits {
+            time: Duration::from_millis(200),
+            ..Limits::default()
+        },
+        Gate::new(grant, Target::Web),
+    )
+}
+
+#[test]
+fn on_the_web_an_entry_module_may_await_each_capability_before_it_offers_a_screen() {
+    let mut page = awaiting(
+        AWAITED,
+        Grant {
+            plugins: true,
+            exec: vec![String::from("printf")],
+            fetch: vec![String::from("https://api.example.com")],
+            ..Grant::default()
+        },
+    )
+    .expect("the plugin starts once its awaited capabilities complete");
+    let Ok(Reply::Value(described)) = page.call(
+        Offer::Screen,
+        "view",
+        &[json!({ "columns": 80, "rows": 24 })],
+    ) else {
+        panic!("the view answers");
+    };
+    let shown: Value =
+        serde_json::from_str(described["text"].as_str().expect("a text node")).expect("JSON");
+    assert_eq!(
+        shown,
+        json!({
+            "listed": ["notes"],
+            "ran": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program",
+            "fetched": "fetched",
+            "refused": "tx.fetch is refused: https://elsewhere.example is not an origin the plugin declared",
+        })
+    );
+}
+
+#[test]
+fn on_the_web_an_entry_module_that_runs_past_the_time_bound_after_an_awaited_capability_is_stopped()
+{
+    let failure = awaiting(
+        "await tx.plugins.list();\nfor (;;) {}\n",
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    )
+    .err()
+    .expect("the plugin is stopped");
+    assert_eq!(failure.cause, Cause::Time, "{failure:?}");
+}
+
+#[test]
+fn on_the_web_an_entry_module_still_waiting_on_nothing_it_asked_for_is_unfinished() {
+    let failure = awaiting(
+        "await tx.plugins.list();\nawait new Promise(() => undefined);\n",
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    )
+    .err()
+    .expect("the load fails");
+    assert_eq!(
+        failure.message,
+        "the entry module did not finish evaluating: it awaits something that never settles"
     );
 }
 
@@ -1798,4 +2341,73 @@ fn replaced_globals_change_nothing_handed_over_on_the_web_as_on_the_desktop() {
     assert_eq!(seen[1], nothing_asked());
     assert_eq!(seen[3], asked(1, "input", json!({ "message": "Name" })));
     assert_eq!(text(&seen[5]), json!("typed"));
+}
+
+const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n});\n";
+
+fn gestured(steps: &[Step]) -> Vec<Seen> {
+    let files = [("index.ts", GESTURES)];
+    let grant = Grant {
+        clipboard: true,
+        plugins: true,
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let mut plugin = marketplace.plugin("index.ts");
+    plugin.grant = grant.clone();
+    let mut desktop = Desktop::new(VERSION, Limits::default())
+        .start(&plugin)
+        .expect("the plugin starts on the desktop");
+    let mut page = Page::granted(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant, Target::Web),
+    )
+    .expect("the plugin starts on the web");
+    let on_desktop = stepped(&mut desktop, steps);
+    let on_the_web = stepped(&mut page, steps);
+    assert_eq!(on_the_web, on_desktop, "the web and the desktop disagree");
+    on_the_web
+}
+
+fn ungestured(label: &str) -> Value {
+    json!(format!(
+        "{label}: tx.clipboard.write is refused: it is honoured only while the plugin's screen answers a key the user pressed / tx.plugins.open is refused: it is honoured only while the plugin's screen answers a key the user pressed"
+    ))
+}
+
+#[test]
+fn a_dialog_result_after_a_key_is_no_gesture_on_the_web_or_the_desktop() {
+    let seen = gestured(&[
+        Step::Show(true),
+        Step::Key("d"),
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("typed")))),
+        Step::View,
+    ]);
+    assert_eq!(text(&seen[4]), ungestured("dialog"));
+}
+
+#[test]
+fn on_the_web_an_approved_storage_declaration_is_refused_as_not_provided() {
+    let mut page = asking(Grant {
+        storage: true,
+        ..Grant::default()
+    });
+    assert_eq!(page.order(&json!({ "storage": true })), Reply::Waiting);
+    let asked = page.asked();
+    assert_eq!(
+        (asked[0].kind.as_str(), asked[0].json.as_str()),
+        ("storage", "null")
+    );
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Err(tx_plugin::unprovided("storage", "")),
+    })
+    .expect("the refusal is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.storage is refused: this target does not provide the storage capability" })
+    );
 }

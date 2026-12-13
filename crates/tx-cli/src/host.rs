@@ -1,6 +1,6 @@
 use std::{cell::RefCell, future, path::PathBuf, rc::Rc};
 
-use tx_plugin::{Desktop, DesktopIsolate, Engine, Failure, Limits, Plugin};
+use tx_plugin::{Desktop, DesktopIsolate, Engine, Failure, Limits, Listing, Notify, Plugin};
 
 #[derive(Clone)]
 pub struct Host {
@@ -9,9 +9,9 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn new(warnings: Vec<(PathBuf, String)>) -> Self {
+    pub fn new(warnings: Vec<(PathBuf, String)>, notify: Notify, listing: Listing) -> Self {
         Self {
-            desktop: Desktop::new(crate::VERSION, Limits::default()),
+            desktop: Desktop::new(crate::VERSION, Limits::default()).serving(Some(notify), listing),
             warnings: Rc::new(RefCell::new(warnings)),
         }
     }

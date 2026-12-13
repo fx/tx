@@ -1,10 +1,11 @@
-use std::{collections::HashMap, future, path::PathBuf};
+use std::{cell::RefCell, collections::HashMap, future, path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
+use tx_market::approval::Record;
 use tx_market::manifest::Manifest;
-use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, block_on};
-use tx_ui::{First, Home, Launch, Start};
-use tx_web::{DEPLOYMENT, FILE_BOUND, opening, requested};
+use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, PluginInfo, block_on};
+use tx_ui::{Directory, First, Home, Launch, Opening, Start};
+use tx_web::{DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested};
 
 struct Site(HashMap<String, Vec<u8>>);
 
@@ -57,8 +58,31 @@ fn deployment() -> Site {
     ])
 }
 
+#[derive(Clone, Default)]
+struct Kept(Rc<RefCell<HashMap<String, String>>>);
+
+impl Ledger for Kept {
+    fn read(&self, marketplace: &str) -> Result<Record, String> {
+        self.0.borrow().get(marketplace).map_or_else(
+            || Ok(Record::default()),
+            |text| Record::parse(text.as_bytes()),
+        )
+    }
+
+    fn write(&self, marketplace: &str, record: &Record) -> Result<(), String> {
+        self.0
+            .borrow_mut()
+            .insert(marketplace.to_owned(), record.to_text());
+        Ok(())
+    }
+}
+
+fn read(fetch: &Site, query: &str, ledger: &Kept) -> (Start<()>, Deployed) {
+    block_on(opening(fetch, query, Box::new(ledger.clone())))
+}
+
 fn started(fetch: &Site, query: &str) -> Start<()> {
-    block_on(opening(fetch, query))
+    read(fetch, query, &Kept::default()).0
 }
 
 fn first(fetch: &Site, query: &str) -> First<()> {
@@ -107,6 +131,7 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
             plugin: Plugin {
                 marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
                 entry: entry.to_owned(),
+                grant: tx_plugin::Grant::default(),
             },
             name: name.to_owned(),
             args: Vec::new(),
@@ -339,6 +364,7 @@ fn launched(marketplace: &str, entry: &str, name: &str) -> Launch {
         plugin: Plugin {
             marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
             entry: entry.to_owned(),
+            grant: tx_plugin::Grant::default(),
         },
         name: name.to_owned(),
         args: Vec::new(),
@@ -416,7 +442,7 @@ fn the_home_screen_belongs_to_the_first_claim_that_owns_its_name() {
 }
 
 #[test]
-fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known_and_a_broken_marketplace_owns_nothing()
+fn the_home_claim_and_the_named_plugin_come_from_their_owners_and_a_broken_marketplace_owns_nothing()
  {
     let mut claimed = offering(&[(
         "alpha",
@@ -471,28 +497,109 @@ fn reading_stops_once_the_home_claim_and_the_named_plugin_are_known_and_a_broken
 }
 
 #[test]
-fn a_withheld_plugin_is_refused_by_address_and_as_the_home_screen() {
+fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
     let site = offering(&[(
         "alpha",
         json!({ "plugins": [
-            { "name": "launcher", "entry": "l.ts", "home": true, "capabilities": { "plugins": true } },
+            { "name": "launcher", "entry": "l.ts", "home": true, "description": "Starts things", "capabilities": { "plugins": true } },
             { "name": "provider", "entry": "p.ts", "provides": true }
         ] }),
     )]);
-    let withheld = |name: &str| {
-        format!(
-            "plugin {name} of marketplace alpha is withheld: it declares access this tx cannot approve yet"
-        )
-    };
-    let start = started(&site, "?plugin=provider");
-    assert_eq!(start.first, refused("provider", &withheld("provider")));
+    let ledger = Kept::default();
+    let (start, deployed) = read(&site, "?plugin=provider", &ledger);
     assert_eq!(
-        start.home,
+        start.first,
+        refused(
+            "provider",
+            "plugin provider of marketplace alpha is withheld: it declares access this tx cannot approve yet"
+        )
+    );
+    let Home::Approval(approval) = start.home else {
+        panic!("the launcher is withheld");
+    };
+    assert_eq!(
+        approval.text,
+        [
+            "Marketplace alpha declares access that needs your approval:",
+            "  launcher",
+            "    plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access",
+        ]
+    );
+    let (first, _) = deployed_first(&site, "?plugin=launcher", &ledger);
+    assert_eq!(first, First::Approval(approval.clone()));
+    assert_eq!(deployed.approve(&approval), Ok(()));
+    assert!(ledger.0.borrow().contains_key("alpha"));
+    let mut granted = launched("alpha", "l.ts", "launcher");
+    granted.plugin.grant.plugins = true;
+    assert_eq!(deployed.open("launcher"), Opening::Launch(granted.clone()));
+    assert_eq!(started_with(&site, &ledger).home, Home::Claimed(granted));
+    assert_eq!(
+        deployed.plugins(),
+        [
+            PluginInfo {
+                name: String::from("launcher"),
+                marketplace: String::from("alpha"),
+                description: Some(String::from("Starts things")),
+            },
+            PluginInfo {
+                name: String::from("provider"),
+                marketplace: String::from("alpha"),
+                description: None,
+            },
+        ]
+    );
+    let kept = ledger
+        .0
+        .borrow_mut()
+        .insert(String::from("alpha"), String::from("{"))
+        .expect("the approval is kept");
+    let Opening::Refused { failure: shown, .. } = deployed.open("launcher") else {
+        panic!("a corrupt record refuses the plugin");
+    };
+    let unreadable = "cannot read the approvals of marketplace alpha: it is not valid JSON: ";
+    assert!(shown.message.starts_with(unreadable), "{shown:?}");
+    assert!(
+        deployed
+            .approve(&approval)
+            .is_err_and(|message| message.starts_with(unreadable))
+    );
+    assert_eq!(ledger.0.borrow()["alpha"], "{");
+    ledger.0.borrow_mut().insert(String::from("alpha"), kept);
+    let mut broken = approval;
+    broken.request = Value::Null;
+    assert!(deployed.approve(&broken).is_err());
+    let (_, unreadable) = read(&site_without_index(), "", &ledger);
+    assert_eq!(unreadable.plugins(), []);
+    assert!(matches!(
+        unreadable.open("launcher"),
+        Opening::Refused { .. }
+    ));
+    let providing = offering(&[(
+        "alpha",
+        json!({ "plugins": [{ "name": "launcher", "entry": "l.ts", "home": true, "provides": true }] }),
+    )]);
+    assert_eq!(
+        started_with(&providing, &ledger).home,
         Home::Refused {
             name: String::from("launcher"),
-            failure: failure(&withheld("launcher"))
+            failure: failure(
+                "plugin launcher of marketplace alpha is withheld: it declares access this tx cannot approve yet"
+            )
         }
     );
+}
+
+fn deployed_first(fetch: &Site, query: &str, ledger: &Kept) -> (First<()>, Deployed) {
+    let (start, deployed) = read(fetch, query, ledger);
+    (start.first, deployed)
+}
+
+fn started_with(fetch: &Site, ledger: &Kept) -> Start<()> {
+    read(fetch, "", ledger).0
+}
+
+fn site_without_index() -> Site {
+    site(&[])
 }
 
 #[test]
@@ -564,5 +671,25 @@ fn a_broken_marketplace_does_not_hide_the_healthy_ones_after_it() {
                 "unknown plugin \"chess\": no marketplace of this deployment offers a plugin by that name; marketplace aaa is broken and may offer it: cannot read .tx/config.json: no such file in the deployment (HTTP 404); marketplace aab is broken and may offer it: {invalid}"
             )
         )
+    );
+}
+
+#[test]
+fn each_deployment_address_keeps_its_own_approvals() {
+    assert_ne!(
+        approvals_key("/tenant-a", "alpha"),
+        approvals_key("/tenant-b", "alpha")
+    );
+    assert_ne!(
+        approvals_key("/tools/tx/", "alpha"),
+        approvals_key("/tools/tx/index.html", "alpha")
+    );
+    assert_ne!(
+        approvals_key("/tenant-a", "alpha"),
+        approvals_key("/tenant-a", "beta")
+    );
+    assert_eq!(
+        approvals_key("/tenant-a", "alpha"),
+        r#"["tx.approvals","/tenant-a","alpha"]"#
     );
 }

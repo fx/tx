@@ -4,7 +4,9 @@ use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
 use std::time::Instant;
 
 use serde_json::Value;
-use tx_plugin::{Cause, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement};
+use tx_plugin::{
+    Cause, Effect, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement,
+};
 
 use crate::{
     Content, Description, Drawing, Frame, Interactive, Key, Node, Press, Reserved, Size, Style,
@@ -55,7 +57,7 @@ fn emphasis(text: String) -> Node {
     Node::text(text).styled(Style::from(Variable::Strong))
 }
 
-fn hint() -> Node {
+pub(crate) fn hint() -> Node {
     Node::text(KEYS).styled(Style::from(Variable::Chrome))
 }
 
@@ -75,7 +77,7 @@ fn redact(message: &str, marketplace: &Path) -> String {
     })
 }
 
-fn wrapped(text: &str, columns: u16) -> Vec<String> {
+pub(crate) fn wrapped(text: &str, columns: u16) -> Vec<String> {
     let columns = u32::from(columns).max(1);
     let mut lines = Vec::new();
     for line in text.split('\n') {
@@ -180,6 +182,7 @@ pub struct Session<E: Engine> {
     dialogs: Dialogs,
     frame: Frame,
     composed: Duration,
+    hidden: bool,
 }
 
 fn opened(busy: bool, request: &HostRequest, now: Duration) -> Result<Dialog, String> {
@@ -218,6 +221,7 @@ impl<E: Engine> Session<E> {
             dialogs: Dialogs::default(),
             frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             composed: Duration::ZERO,
+            hidden: false,
         }
     }
 
@@ -277,16 +281,50 @@ impl<E: Engine> Session<E> {
         self.view().await;
     }
 
+    pub fn effects(&mut self) -> Vec<Effect> {
+        match &mut self.shown {
+            Shown::Running(running) => running.isolate.effects(),
+            Shown::Failed(_) => Vec::new(),
+        }
+    }
+
+    pub async fn resume(&mut self) {
+        let now = self.clock.now();
+        let Shown::Running(running) = &mut self.shown else {
+            return;
+        };
+        match running.isolate.resume().await {
+            Ok(true) => {
+                let outcome = Self::asked(running, now).await;
+                self.after(outcome).await;
+            }
+            Ok(false) => {}
+            Err(failure) => self.fail(failure),
+        }
+    }
+
+    pub async fn reload(&mut self, plugin: Plugin) {
+        self.launch.plugin = plugin;
+        self.start().await;
+    }
+
     pub async fn image_arrived(&mut self) {
         self.view().await;
     }
 
     pub async fn shown(&mut self, shown: bool) {
-        let Shown::Running(running) = &mut self.shown else {
+        if self.hidden != shown {
             return;
-        };
-        if let Err(failure) = running.isolate.show(shown).await {
+        }
+        self.hidden = !shown;
+        if let Shown::Running(running) = &mut self.shown
+            && let Err(failure) = running.isolate.show(shown).await
+        {
             self.fail(failure);
+            return;
+        }
+        if shown {
+            self.view().await;
         }
     }
 
@@ -366,9 +404,10 @@ impl<E: Engine> Session<E> {
     async fn opened(
         launch: &Launch,
         started: Result<E::Isolate, Failure>,
+        shown: bool,
     ) -> Result<E::Isolate, Failure> {
         let mut isolate = started?;
-        isolate.show(true).await?;
+        isolate.show(shown).await?;
         if !launch.args.is_empty() {
             let args = Value::from(launch.args.clone());
             isolate.call(Offer::Screen, "open", &[args]).await?;
@@ -384,7 +423,7 @@ impl<E: Engine> Session<E> {
 
     async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
         self.dialogs = Dialogs::default();
-        match Self::opened(&self.launch, started).await {
+        match Self::opened(&self.launch, started, !self.hidden).await {
             Ok(isolate) => {
                 let mut running = Box::new(Running {
                     isolate,
@@ -513,6 +552,9 @@ impl<E: Engine> Session<E> {
     }
 
     async fn view(&mut self) {
+        if self.hidden {
+            return;
+        }
         let now = self.clock.now();
         let running = match &mut self.shown {
             Shown::Running(running) => running,

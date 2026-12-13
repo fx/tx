@@ -1,13 +1,20 @@
-use std::{cell::RefCell, fs, future, path::Path, rc::Rc};
+use std::{
+    cell::RefCell,
+    fs, future,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, mpsc},
+};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Cause, Desktop, DesktopIsolate, Engine, Failure, HostRequest, Isolate, Limits, Offer, Offered,
-    Plugin, Reply, Settlement, block_on,
+    Cause, Desktop, DesktopIsolate, Effect, Engine, Failure, Grant, HostRequest, Isolate, Limits,
+    Offer, Offered, Plugin, PluginInfo, Reply, Settlement, block_on,
 };
 use tx_ui::{
-    First, Home, KEYS, Launch, Modifiers, Press, Reserved, Sessions, Size, Start, Steady, press,
+    Approval, Directory, First, Home, KEYS, Launch, Modifier, Modifiers, Opening, Press, Reserved,
+    Sessions, Size, Start, Steady, press,
 };
 
 const SIZE: Size = Size {
@@ -42,6 +49,7 @@ impl Market {
             plugin: Plugin {
                 marketplace: self.root().to_path_buf(),
                 entry: format!("{name}.ts"),
+                grant: tx_plugin::Grant::default(),
             },
             name: name.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -49,17 +57,93 @@ impl Market {
     }
 }
 
+#[derive(Clone)]
+struct Listed {
+    root: PathBuf,
+    approved: Rc<RefCell<Vec<String>>>,
+    grants: Rc<RefCell<Vec<(String, Grant)>>>,
+}
+
+impl Listed {
+    fn of(market: &Market) -> Self {
+        Self {
+            root: market.root().to_path_buf(),
+            approved: Rc::default(),
+            grants: Rc::default(),
+        }
+    }
+
+    fn launch(&self, name: &str) -> Launch {
+        let grant = self
+            .grants
+            .borrow()
+            .iter()
+            .find(|(granted, _)| granted == name)
+            .map_or_else(Grant::default, |(_, grant)| grant.clone());
+        Launch {
+            plugin: Plugin {
+                marketplace: self.root.clone(),
+                entry: format!("{name}.ts"),
+                grant,
+            },
+            name: name.to_owned(),
+            args: Vec::new(),
+        }
+    }
+}
+
+impl Directory for Listed {
+    fn open(&self, name: &str) -> Opening {
+        if name == "missing" {
+            return tx_ui::refusal(name, "no plugin is named missing");
+        }
+        if name.starts_with("gated") && !self.approved.borrow().iter().any(|known| known == name) {
+            return Opening::Approval(Approval {
+                name: name.to_owned(),
+                marketplace: String::from("market"),
+                text: vec![String::from(
+                    "Marketplace market declares access that needs your approval:",
+                )],
+                request: json!({ "plugin": name }),
+            });
+        }
+        Opening::Launch(self.launch(name))
+    }
+
+    fn approve(&self, approval: &Approval) -> Result<(), String> {
+        if approval.name == "gated-broken" {
+            return Err(String::from("the approval could not be recorded"));
+        }
+        self.approved.borrow_mut().push(approval.name.clone());
+        Ok(())
+    }
+}
+
 fn engine() -> Desktop {
     Desktop::new("3.0.0-test", Limits::default())
 }
 
-fn start(home: Home, first: First<<Desktop as tx_plugin::Engine>::Isolate>) -> Sessions<Desktop> {
+fn start_with(
+    directory: &Listed,
+    home: Home,
+    first: First<<Desktop as tx_plugin::Engine>::Isolate>,
+) -> Sessions<Desktop> {
     block_on(Sessions::start(
         engine(),
         Start { home, first },
         Rc::new(Steady::started()),
+        Box::new(directory.clone()),
         SIZE,
     ))
+}
+
+fn start(home: Home, first: First<<Desktop as tx_plugin::Engine>::Isolate>) -> Sessions<Desktop> {
+    let directory = Listed {
+        root: std::env::temp_dir(),
+        approved: Rc::default(),
+        grants: Rc::default(),
+    };
+    start_with(&directory, home, first)
 }
 
 fn shown<E: Engine + Clone>(sessions: &Sessions<E>) -> String {
@@ -107,7 +191,8 @@ fn reserved_keys_never_reach_the_plugin_on_screen() {
 #[test]
 fn reloading_restarts_only_the_plugin_on_screen() {
     let market = Market::new();
-    let mut sessions = start(
+    let mut sessions = start_with(
+        &Listed::of(&market),
         Home::Claimed(market.launch("home", &[])),
         First::Plugin(market.launch("board", &["first"])),
     );
@@ -131,7 +216,8 @@ fn a_running_plugin_is_adopted_with_its_state_and_its_arguments() {
     isolate
         .call(Offer::Command, "", &[json!({})])
         .expect("the command runs");
-    let mut sessions = start(
+    let mut sessions = start_with(
+        &Listed::of(&market),
         Home::Unclaimed,
         First::Running {
             launch: market.launch("board", &["sprint-12"]),
@@ -300,6 +386,14 @@ impl Isolate for Tap {
     fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>> {
         future::ready(self.0.borrow_mut().show(shown))
     }
+
+    fn resume(&mut self) -> impl Future<Output = Result<bool, Failure>> {
+        future::ready(self.0.borrow_mut().resume())
+    }
+
+    fn effects(&mut self) -> Vec<Effect> {
+        Isolate::effects(&mut *self.0.borrow_mut())
+    }
 }
 
 const ASKER: &str = "let seen = \"none\";\ntx.mount({\n  view: () => ({ type: \"text\", text: seen }),\n  key: (key: Key) => {\n    if (key.key === \"x\") { throw new Error(\"broke while hidden\"); }\n    tx.input({ message: \"Branch name\" }).then((typed) => { seen = `typed ${typed}`; }, (error: unknown) => { seen = error instanceof Error ? error.message : \"?\"; });\n  },\n});\n";
@@ -330,6 +424,7 @@ fn a_session_left_for_another_is_not_shown_until_it_is_selected_again() {
             first: First::Plugin(market.launch("asker", &[])),
         },
         Rc::new(Steady::started()),
+        Box::new(Listed::of(&market)),
         SIZE,
     ));
     block_on(sessions.press(&Press::Reserved(Reserved::Home)));
@@ -361,4 +456,262 @@ fn a_session_left_for_another_is_not_shown_until_it_is_selected_again() {
     );
     block_on(sessions.press(&Press::Reserved(Reserved::Home)));
     assert!(shown(&sessions).starts_with("home"), "{}", shown(&sessions));
+}
+
+const OPENER: &str = "let shown = \"opener\";\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: { key: string }) => {\n    const opened: Record<string, string> = { o: \"board\", g: \"gated\", m: \"missing\", b: \"gated-broken\", h: \"gated-two\" };\n    if (key.key === \"c\") tx.clipboard.write(\"copied\");\n    if (opened[key.key] !== undefined) tx.plugins.open(opened[key.key]);\n    if (key.key === \"l\") return tx.plugins.list().then((listed) => { shown = `listed ${listed.length}`; });\n    if (key.key === \"x\") return tx.plugins.list().then(() => { throw new Error(\"listing refused\"); });\n  },\n});\n";
+
+fn names() -> Vec<PluginInfo> {
+    ["board", "gated", "missing", "gated-broken", "gated-two"]
+        .into_iter()
+        .map(|name| PluginInfo {
+            name: name.to_owned(),
+            marketplace: String::from("market"),
+            description: None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_plugin_on_screen_writes_the_clipboard_and_opens_plugins_through_the_shell() {
+    let market = Market::new();
+    market.write("opener", OPENER);
+    market.write("gated", &COUNTER.replace("NAME", "gated"));
+    let directory = Listed::of(&market);
+    directory.grants.borrow_mut().push((
+        String::from("opener"),
+        Grant {
+            clipboard: true,
+            plugins: true,
+            ..Grant::default()
+        },
+    ));
+    let (wake, woken) = mpsc::channel();
+    let engine = engine().serving(
+        Some(Arc::new(move || {
+            let _ = wake.send(());
+        })),
+        Arc::new(names),
+    );
+    let mut sessions = block_on(Sessions::start(
+        engine,
+        Start {
+            home: Home::Unclaimed,
+            first: First::Plugin(directory.launch("opener")),
+        },
+        Rc::new(Steady::started()),
+        Box::new(directory.clone()),
+        SIZE,
+    ));
+    let opener = directory.launch("opener");
+    block_on(sessions.press(&key("c")));
+    assert_eq!(sessions.clipboard(), Some(String::from("copied")));
+    assert_eq!(sessions.clipboard(), None);
+    block_on(sessions.press(&key("l")));
+    assert_eq!(shown(&sessions), "opener");
+    woken.recv().expect("the listing completes");
+    block_on(sessions.wake());
+    assert_eq!(shown(&sessions), "listed 5");
+    block_on(sessions.wake());
+    block_on(sessions.press(&key("o")));
+    assert_eq!(shown(&sessions), "board 0  60x6");
+    block_on(sessions.open(opener.clone()));
+    block_on(sessions.press(&key("g")));
+    let approval = [
+        "gated needs your approval",
+        "Marketplace market declares access that needs your approval:",
+        "",
+        "Press y to approve what is shown, or F9 to go home without a",
+        "pproving.",
+        KEYS,
+    ]
+    .join("\n");
+    assert_eq!(shown(&sessions), approval);
+    assert_eq!(sessions.plugin(), None);
+    block_on(sessions.press(&key("n")));
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), approval);
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), "gated 0  60x6");
+    block_on(sessions.open(opener.clone()));
+    block_on(sessions.press(&key("m")));
+    assert_eq!(
+        shown(&sessions),
+        ["missing failed", "no plugin is named missing", "", KEYS].join("\n")
+    );
+    block_on(sessions.press(&key("f8")));
+    block_on(sessions.open(opener.clone()));
+    block_on(sessions.press(&key("b")));
+    block_on(sessions.press(&key("y")));
+    assert_eq!(
+        shown(&sessions),
+        [
+            "gated-broken failed",
+            "the approval could not be recorded",
+            "",
+            KEYS
+        ]
+        .join("\n")
+    );
+    block_on(sessions.open(opener.clone()));
+    block_on(sessions.press(&key("h")));
+    directory
+        .approved
+        .borrow_mut()
+        .push(String::from("gated-two"));
+    market.write("gated-two", &COUNTER.replace("NAME", "two"));
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "two 0  60x6");
+    block_on(sessions.open(opener));
+    block_on(sessions.press(&key("x")));
+    woken.recv().expect("the listing completes");
+    block_on(sessions.wake());
+    assert!(
+        shown(&sessions).starts_with("opener failed"),
+        "{}",
+        shown(&sessions)
+    );
+    block_on(sessions.press(&key("c")));
+    block_on(sessions.wake());
+    assert_eq!(sessions.clipboard(), None);
+}
+
+#[test]
+fn an_approval_is_shown_first_or_for_the_home_claim() {
+    let market = Market::new();
+    market.write("gated-home", &COUNTER.replace("NAME", "claimed"));
+    let directory = Listed::of(&market);
+    let Opening::Approval(approval) = directory.open("gated-home") else {
+        panic!("the claim is withheld");
+    };
+    let mut sessions = start_with(
+        &directory,
+        Home::Approval(approval.clone()),
+        First::Approval(approval),
+    );
+    assert!(shown(&sessions).starts_with("gated-home needs your approval"));
+    block_on(sessions.press(&key("f9")));
+    assert!(shown(&sessions).starts_with("gated-home needs your approval"));
+    block_on(sessions.resize(Size {
+        columns: 60,
+        rows: 4,
+    }));
+    assert_eq!(
+        shown(&sessions),
+        [
+            "gated-home needs your approval",
+            "The request does not fit: enlarge the window to read all of",
+            "it before approving, or press F9 to go home.",
+            KEYS,
+        ]
+        .join("\n")
+    );
+    block_on(sessions.press(&key("y")));
+    assert!(directory.approved.borrow().is_empty());
+    block_on(sessions.resize(SIZE));
+    block_on(
+        sessions.press(
+            &press("y", None, Modifiers::default().with(Modifier::Ctrl, true)).expect("a key"),
+        ),
+    );
+    assert!(directory.approved.borrow().is_empty());
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), "claimed 0  60x6");
+    block_on(sessions.press(&key("f9")));
+    assert_eq!(shown(&sessions), "claimed 0  60x6");
+    market.write("missing", "");
+    block_on(sessions.open(directory.launch("missing")));
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(
+        shown(&sessions),
+        ["missing failed", "no plugin is named missing", "", KEYS].join("\n")
+    );
+}
+
+const WATCHER: &str = "let views = 0;\nlet state = \"idle\";\ntx.mount({\n  view: (size: Size) => { views += 1; return { type: \"text\", text: `views ${views} ${state} ${size.columns}` }; },\n  key: (key: { key: string }) => {\n    if (key.key === \"l\") return tx.plugins.list().then((listed) => { state = `listed ${listed.length}`; });\n  },\n});\n";
+
+#[test]
+fn a_session_left_for_the_home_screen_takes_its_completions_but_is_not_asked_for_a_view() {
+    let market = Market::new();
+    market.write("watcher", WATCHER);
+    market.write("home", &COUNTER.replace("NAME", "home"));
+    let directory = Listed::of(&market);
+    directory.grants.borrow_mut().push((
+        String::from("watcher"),
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    ));
+    let (wake, woken) = mpsc::channel();
+    let engine = engine().serving(
+        Some(Arc::new(move || {
+            let _ = wake.send(());
+        })),
+        Arc::new(names),
+    );
+    let mut sessions = block_on(Sessions::start(
+        engine,
+        Start {
+            home: Home::Claimed(directory.launch("home")),
+            first: First::Plugin(directory.launch("watcher")),
+        },
+        Rc::new(Steady::started()),
+        Box::new(directory.clone()),
+        SIZE,
+    ));
+    assert_eq!(shown(&sessions), "views 1 idle 60");
+    block_on(sessions.press(&key("l")));
+    assert_eq!(shown(&sessions), "views 2 idle 60");
+    block_on(sessions.press(&Press::Reserved(Reserved::Home)));
+    assert!(shown(&sessions).starts_with("home"), "{}", shown(&sessions));
+    woken.recv().expect("the listing completes");
+    block_on(sessions.wake());
+    block_on(sessions.resize(Size {
+        columns: 50,
+        rows: 6,
+    }));
+    assert!(shown(&sessions).starts_with("home"), "{}", shown(&sessions));
+    block_on(sessions.open(directory.launch("watcher")));
+    assert_eq!(shown(&sessions), "views 3 listed 5 50");
+}
+
+#[test]
+fn a_kept_plugin_reloaded_from_its_approval_screen_is_shown_and_drawn_once() {
+    let market = Market::new();
+    let viewer = |label: &str| {
+        format!(
+            "let views = 0;\ntx.mount({{ view: (size: Size) => {{ views += 1; return {{ type: \"text\", text: `{label} views ${{views}} ${{size.columns}}` }}; }} }});\n"
+        )
+    };
+    market.write("gated-viewer", &viewer("first"));
+    let directory = Listed::of(&market);
+    directory
+        .approved
+        .borrow_mut()
+        .push(String::from("gated-viewer"));
+    let mut sessions = start_with(
+        &directory,
+        Home::Unclaimed,
+        First::Plugin(directory.launch("gated-viewer")),
+    );
+    assert_eq!(shown(&sessions), "first views 1 60");
+    directory.approved.borrow_mut().clear();
+    block_on(sessions.press(&key("f8")));
+    assert!(
+        shown(&sessions).starts_with("gated-viewer needs your approval"),
+        "{}",
+        shown(&sessions)
+    );
+    directory
+        .approved
+        .borrow_mut()
+        .push(String::from("gated-viewer"));
+    market.write("gated-viewer", &viewer("fresh"));
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "fresh views 1 60");
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "fresh views 1 60");
+    block_on(sessions.press(&Press::Reserved(Reserved::Home)));
+    block_on(sessions.open(directory.launch("gated-viewer")));
+    assert_eq!(shown(&sessions), "fresh views 2 60");
 }

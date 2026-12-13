@@ -1,3 +1,4 @@
+mod directory;
 mod headless;
 mod host;
 mod usage;
@@ -5,26 +6,25 @@ mod usage;
 use std::{
     env,
     ffi::{OsStr, OsString},
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::PathBuf,
     process::ExitCode,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
 };
 
 use tx_market::{
-    catalog::{Catalog, Marketplace, State},
+    catalog::{Catalog, State},
     command::{self, Context},
     compatibility::Compatibility,
     git::{Environment, SystemGit},
-    launch::{self, Found, Resolution},
-    manifest::Plugin as Declared,
-    store::Store,
+    launch,
 };
-use tx_plugin::{Cause, Failure, Plugin};
-use tx_ui::{First, Home, Launch, Start};
+use tx_plugin::{Cause, Failure};
+use tx_ui::{First, Home, Launch, Opening, Start};
 
 use crate::{
+    directory::{Catalogued, admission, catalog, plugins, withheld},
     headless::Outcome,
     host::Host,
     usage::{Listed, usage},
@@ -39,19 +39,19 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn catalog(environment: &Environment) -> Result<Catalog, String> {
-    let store = Store::locate(environment)?;
-    Catalog::read(&store, environment, VERSION)
-}
-
 fn marketplace(arguments: &[OsString], environment: Environment) -> ExitCode {
     let mut out = io::stdout().lock();
     let mut err = io::stderr().lock();
+    let stdin = io::stdin();
+    let terminal = stdin.is_terminal();
+    let mut input = stdin.lock();
     let mut context = Context {
         directory: env::current_dir().unwrap_or_default(),
         environment,
         version: VERSION.to_owned(),
         git: &SystemGit,
+        terminal,
+        input: &mut input,
         out: &mut out,
         err: &mut err,
     };
@@ -82,28 +82,6 @@ fn listed(catalog: &Catalog) -> Vec<Listed> {
         .collect()
 }
 
-fn owner<'a>(catalog: &'a Catalog, found: Found<'_>) -> &'a Marketplace {
-    &catalog.marketplaces[found.marketplace]
-}
-
-fn launch_of(marketplace: &Marketplace, plugin: &Declared, args: Vec<String>) -> Launch {
-    Launch {
-        plugin: Plugin {
-            marketplace: marketplace.path.clone(),
-            entry: plugin.entry.clone(),
-        },
-        name: plugin.name.clone(),
-        args,
-    }
-}
-
-fn withheld(marketplace: &Marketplace, plugin: &Declared) -> String {
-    format!(
-        "plugin {} of marketplace {} is withheld: it declares access this tx cannot approve yet; remove the marketplace with `tx marketplace remove {}`",
-        plugin.name, marketplace.name, marketplace.name
-    )
-}
-
 fn refused(name: &str, message: String) -> Home {
     Home::Refused {
         name: name.to_owned(),
@@ -115,7 +93,7 @@ fn refused(name: &str, message: String) -> Home {
     }
 }
 
-fn home(catalog: &Result<Catalog, String>) -> Home {
+fn home(environment: &Environment, catalog: &Result<Catalog, String>) -> Home {
     let catalog = match catalog {
         Ok(catalog) => catalog,
         Err(message) => return refused(HOST, message.clone()),
@@ -123,11 +101,11 @@ fn home(catalog: &Result<Catalog, String>) -> Home {
     let Some(found) = catalog.claims().home else {
         return Home::Unclaimed;
     };
-    let marketplace = owner(catalog, found);
-    if found.plugin.is_withheld() {
-        return refused(&found.plugin.name, withheld(marketplace, found.plugin));
+    match admission(environment, catalog, &found.plugin.name) {
+        Opening::Launch(launch) => Home::Claimed(launch),
+        Opening::Approval(approval) => Home::Approval(approval),
+        Opening::Refused { name, failure } => Home::Refused { name, failure },
     }
-    Home::Claimed(launch_of(marketplace, found.plugin, Vec::new()))
 }
 
 fn overridden(catalog: &Result<Catalog, String>) -> Vec<(PathBuf, String)> {
@@ -152,16 +130,23 @@ enum Decision {
     Open,
 }
 
-fn start(catalog: &Result<Catalog, String>, target: Option<Launch>) -> ExitCode {
-    let home = home(catalog);
+fn start(
+    environment: &Environment,
+    catalog: &Result<Catalog, String>,
+    target: Option<Launch>,
+) -> ExitCode {
+    let home = home(environment, catalog);
     let warnings = overridden(catalog);
     let (window, server) = tx_render::channels();
     let (decided, decision) = mpsc::channel();
+    let waker = server.waker();
+    let listed = environment.clone();
+    let directory = Catalogued(environment.clone());
     let spawned = thread::Builder::new()
         .name(String::from("tx-plugin"))
         .stack_size(STACK)
         .spawn(move || {
-            let engine = Host::new(warnings);
+            let engine = Host::new(warnings, waker, Arc::new(move || plugins(&listed)));
             let first = match target.map(|launch| headless::run(&engine, launch)) {
                 None => First::Home,
                 Some(Outcome::Open(first)) => *first,
@@ -171,7 +156,7 @@ fn start(catalog: &Result<Catalog, String>, target: Option<Launch>) -> ExitCode 
                 }
             };
             let _ = decided.send(Decision::Open);
-            tx_render::serve(engine, Start { home, first }, server);
+            tx_render::serve(engine, Start { home, first }, Box::new(directory), server);
         });
     drop(spawned);
     match decision.recv().unwrap_or(Decision::Exit(1)) {
@@ -185,39 +170,30 @@ fn plugin(environment: &Environment, name: &OsStr, args: &[OsString]) -> ExitCod
     let found = match &catalog {
         Ok(catalog) => {
             let name = name.to_string_lossy();
-            let offerings = catalog.offerings();
-            match launch::resolve(&offerings, &name) {
-                Resolution::Owned(found) => launch_of(
-                    owner(catalog, found),
-                    found.plugin,
-                    args.iter()
+            match admission(environment, catalog, &name) {
+                Opening::Launch(launch) => Launch {
+                    args: args
+                        .iter()
                         .map(|arg| arg.to_string_lossy().into_owned())
                         .collect(),
-                ),
-                Resolution::Withheld(found) => {
-                    return fail(&withheld(owner(catalog, found), found.plugin));
+                    ..launch
+                },
+                Opening::Approval(approval) => {
+                    return fail(&withheld(&name, &approval.marketplace));
                 }
-                Resolution::Incompatible { reason, .. } => return fail(reason),
-                Resolution::Unknown => {
-                    return fail(&launch::unknown(
-                        &offerings,
-                        &format!(
-                            "unknown command {name:?}; run tx --help to list the host commands and the installed plugins"
-                        ),
-                    ));
-                }
+                Opening::Refused { failure, .. } => return fail(&failure.message),
             }
         }
         Err(message) => return fail(message),
     };
-    start(&catalog, Some(found))
+    start(environment, &catalog, Some(found))
 }
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     let environment: Environment = env::vars_os().collect();
     let Some((first, rest)) = arguments.split_first() else {
-        return start(&catalog(&environment), None);
+        return start(&environment, &catalog(&environment), None);
     };
     match first.to_str() {
         Some("--help" | "-h") => help(&environment),
