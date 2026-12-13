@@ -204,14 +204,15 @@ fn approval_shows_each_used_plugin_its_marketplace_and_what_it_can_reach_through
 }
 
 #[test]
-fn a_record_or_request_of_the_wrong_shape_is_refused() {
+fn a_request_of_the_wrong_shape_is_refused_and_a_record_entry_of_it_approves_nothing() {
     for broken in [
         r#"{"plugins": {"a": {"capabilities": {}, "uses": []}}}"#,
         r#"{"plugins": {"a": {"capabilities": {}, "uses": {"b": {}}}}}"#,
         r#"{"plugins": {"a": {"capabilities": {}, "uses": {"b": {"marketplace": "-x"}}}}}"#,
         r#"{"plugins": {"a": {"capabilities": {}, "uses": {"b": {"marketplace": "m", "reach": {"exec": 1}}}}}}"#,
     ] {
-        assert!(Record::parse(broken.as_bytes()).is_err(), "{broken}");
+        let parsed = Record::parse(broken.as_bytes()).expect("the record is read");
+        assert_eq!(parsed, Record::default(), "{broken}");
     }
     let user = json!({ "marketplace": "notes", "plugin": "issues", "uses": "github", "provider": "tools", "reach": {} });
     for broken in [
@@ -653,4 +654,47 @@ fn removing_a_marketplace_nothing_uses_names_no_one() {
         offering("extra", &extra),
     ];
     assert_eq!(dependents(&offerings, 2), Vec::new());
+}
+
+#[test]
+fn an_approval_entry_this_tx_cannot_read_counts_as_not_approved_and_the_next_approval_replaces_it()
+{
+    let tools = parsed(
+        r#"{"name": "old", "entry": "o.ts", "capabilities": {"exec": ["git"]}},{"name": "fresh", "entry": "f.ts", "capabilities": {"exec": ["gh"]}}"#,
+    );
+    let stored = std::cell::RefCell::new(String::from(
+        r#"{"plugins": {"old": {"exec": ["git"]}, "gone": {"exec": ["ls"]}, "fresh": {"capabilities": {"exec": ["gh"]}}}}"#,
+    ));
+    let read = |_: &str| Record::parse(stored.borrow().as_bytes());
+    let offerings = [offering("tools", &tools)];
+    assert!(matches!(
+        admit(&offerings, "fresh", &read),
+        Admission::Granted(_)
+    ));
+    let Admission::Withheld { request, .. } = admit(&offerings, "old", &read) else {
+        panic!("an entry this tx cannot read approves nothing");
+    };
+    request
+        .apply(&read, &mut |_: &str, record: &Record| {
+            *stored.borrow_mut() = record.to_text();
+            Ok(())
+        })
+        .expect("the approval is recorded");
+    assert!(matches!(
+        admit(&offerings, "old", &read),
+        Admission::Granted(_)
+    ));
+    assert!(matches!(
+        admit(&offerings, "fresh", &read),
+        Admission::Granted(_)
+    ));
+    let written: serde_json::Value =
+        serde_json::from_str(&stored.borrow()).expect("the record is JSON");
+    assert_eq!(
+        written["plugins"],
+        json!({
+            "fresh": { "capabilities": { "exec": ["gh"] } },
+            "old": { "capabilities": { "exec": ["git"] } },
+        })
+    );
 }

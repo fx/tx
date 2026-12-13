@@ -242,8 +242,18 @@ impl Record {
     pub fn parse(text: &[u8]) -> Result<Self, String> {
         let value: Value = serde_json::from_slice(text)
             .map_err(|error| format!("it is not valid JSON: {error}"))?;
+        let listed = value
+            .get("plugins")
+            .and_then(Value::as_object)
+            .ok_or("it carries no plugins object")?;
         Ok(Self {
-            plugins: entries(&value, "it")?,
+            plugins: listed
+                .iter()
+                .filter_map(|(name, entry)| {
+                    let approved = approved_entry(entry, &format!("plugins.{name}")).ok()?;
+                    Some((name.clone(), approved))
+                })
+                .collect(),
         })
     }
 

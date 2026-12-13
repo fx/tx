@@ -138,14 +138,18 @@ fn a_record_holds_the_approved_capabilities_per_plugin() {
     );
     assert_eq!(standing(&manifest, 0, &record), Standing::Granted);
     assert_eq!(record.approved("plain"), Capabilities::default());
-    for broken in [
-        "not json",
-        "[]",
-        r#"{"plugins": []}"#,
+    for broken in ["not json", "[]", r#"{"plugins": []}"#] {
+        assert!(Record::parse(broken.as_bytes()).is_err(), "{broken}");
+    }
+    for unread in [
         r#"{"plugins": {"a": []}}"#,
         r#"{"plugins": {"a": {"capabilities": {"fetch": "x"}}}}"#,
     ] {
-        assert!(Record::parse(broken.as_bytes()).is_err(), "{broken}");
+        assert_eq!(
+            Record::parse(unread.as_bytes()),
+            Ok(Record::default()),
+            "{unread}"
+        );
     }
 }
 
