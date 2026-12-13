@@ -28,7 +28,7 @@ pub use browser::{Deployment, Listing, Notify, Web, WebIsolate};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, Target, is_redirect,
-    joined, listing, origin, oversized_clipboard, unowned,
+    joined, listing, origin, oversized_clipboard, unowned, unprovided,
 };
 pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]

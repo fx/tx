@@ -23,7 +23,7 @@ use serde_json::json;
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
     OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, UNKNOWN, is_redirect, joined, listing,
-    origin, too_large, unowned,
+    origin, too_large, unowned, unprovided,
 };
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
@@ -368,6 +368,7 @@ impl Host {
             }),
             "fetch" => self.fetch(id, json, bytes),
             "exec" => self.exec(id, context, json),
+            "storage" => Err(unprovided("storage", "")),
             _ => Err(UNKNOWN.to_owned()),
         };
         outcome.err()
@@ -414,7 +415,9 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use super::{Host, desktop_origin, reason};
-    use crate::capability::{Context, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN};
+    use crate::capability::{
+        Context, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN, unprovided,
+    };
 
     fn host(grant: Grant) -> Host {
         Host::new(Gate::new(grant, Target::Desktop), None, Arc::new(Vec::new))
@@ -438,12 +441,25 @@ mod tests {
             );
         }
         assert_eq!(
-            host.request(1, "storage", "{}", None),
+            host.request(1, "store", "{}", None),
             Some(UNKNOWN.to_owned())
         );
         assert_eq!(host.effects(), Vec::new());
         assert!(!host.outstanding());
         assert!(host.ready().is_none());
+    }
+
+    #[test]
+    fn an_approved_storage_declaration_is_refused_as_not_provided() {
+        let host = host(Grant {
+            storage: true,
+            ..Grant::default()
+        });
+        assert_eq!(
+            host.request(1, "storage", "null", None),
+            Some(unprovided("storage", ""))
+        );
+        assert!(!host.outstanding());
     }
 
     fn board() -> Vec<PluginInfo> {

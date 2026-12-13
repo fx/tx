@@ -22,7 +22,7 @@ use crate::{
     Offered, Plugin, Reply, Script, Settlement, Value, bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
-        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin,
+        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin, unprovided,
     },
     worker::misunderstood,
 };
@@ -388,6 +388,7 @@ impl Page {
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }
+            "storage" => self.complete(asked.id, Err(unprovided("storage", ""))),
             _ => self.complete(asked.id, Err(UNKNOWN.to_owned())),
         }
     }

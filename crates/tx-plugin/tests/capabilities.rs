@@ -259,6 +259,18 @@ fn fetching(origin: &str) -> Grant {
 }
 
 #[test]
+fn an_approved_storage_declaration_is_refused_as_not_provided() {
+    let mut rig = Rig::new(Grant {
+        storage: true,
+        ..Grant::default()
+    });
+    assert_eq!(
+        rig.act(&json!({ "storage": true })),
+        error("tx.storage is refused: this target does not provide the storage capability")
+    );
+}
+
+#[test]
 fn a_capability_that_is_not_granted_is_refused_by_name() {
     let mut rig = Rig::new(Grant::default());
     assert_eq!(rig.act(&json!({ "clip": "text" })), refused("clipboard"));
@@ -272,7 +284,10 @@ fn a_capability_that_is_not_granted_is_refused_by_name() {
         rig.act(&json!({ "exec": { "program": "printf" } })),
         refused("exec")
     );
-    assert_eq!(rig.act(&json!({ "storage": true })), refused("storage"));
+    assert_eq!(
+        rig.act(&json!({ "storage": true })),
+        error("tx.storage is refused: this target does not provide the storage capability")
+    );
     assert_eq!(rig.isolate.effects(), []);
 }
 

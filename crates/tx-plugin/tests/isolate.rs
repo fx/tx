@@ -510,14 +510,16 @@ fn every_capability_member_exists_and_refuses() {
             "Error: tx.{capability} is refused: the plugin has not declared the {capability} capability, or it was not approved"
         )
     };
+    let unprovided =
+        "Error: tx.storage is refused: this target does not provide the storage capability";
     assert_eq!(
         messages,
         json!([
             refusal("clipboard"),
             refusal("plugins"),
-            refusal("storage"),
-            refusal("storage"),
-            refusal("storage"),
+            unprovided,
+            unprovided,
+            unprovided,
             refusal("fetch"),
             refusal("exec"),
             refusal("plugins"),

@@ -31,13 +31,6 @@ const intrinsic = Object.freeze({
   from: Array.from,
 });
 
-const refusal = (capability: string): Error =>
-  new Error(
-    `tx.${capability} is refused: the plugin has not declared the ${capability} capability, or it was not approved`,
-  );
-
-const rejected = (capability: string): Promise<never> => Promise.reject(refusal(capability));
-
 const invalid = (message: string): Promise<never> =>
   intrinsic.promise.reject(new intrinsic.typeError(message));
 
@@ -164,9 +157,9 @@ const capabilities = (link: Link) => ({
     },
   }),
   storage: Object.freeze({
-    read: (): Promise<never> => rejected("storage"),
-    write: (): Promise<never> => rejected("storage"),
-    remove: (): Promise<never> => rejected("storage"),
+    read: (): Promise<never> => ask(link, "storage", "null") as Promise<never>,
+    write: (): Promise<never> => ask(link, "storage", "null") as Promise<never>,
+    remove: (): Promise<never> => ask(link, "storage", "null") as Promise<never>,
   }),
   fetch: (request: FetchRequest): Promise<FetchResponse> =>
     fetching(link, request) as Promise<FetchResponse>,

@@ -1571,6 +1571,7 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) return tx.exec(order.exec);
+  if (order.storage) return tx.storage.read("key");
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -2361,4 +2362,27 @@ fn a_dialog_result_after_a_key_is_no_gesture_on_the_web_or_the_desktop() {
         Step::View,
     ]);
     assert_eq!(text(&seen[4]), ungestured("dialog"));
+}
+
+#[test]
+fn on_the_web_an_approved_storage_declaration_is_refused_as_not_provided() {
+    let mut page = asking(Grant {
+        storage: true,
+        ..Grant::default()
+    });
+    assert_eq!(page.order(&json!({ "storage": true })), Reply::Waiting);
+    let asked = page.asked();
+    assert_eq!(
+        (asked[0].kind.as_str(), asked[0].json.as_str()),
+        ("storage", "null")
+    );
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Err(tx_plugin::unprovided("storage", "")),
+    })
+    .expect("the refusal is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.storage is refused: this target does not provide the storage capability" })
+    );
 }

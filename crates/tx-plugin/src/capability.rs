@@ -85,6 +85,13 @@ fn refused(capability: &str) -> String {
     )
 }
 
+#[must_use]
+pub fn unprovided(capability: &str, reason: &str) -> String {
+    format!(
+        "tx.{capability} is refused: this target does not provide the {capability} capability{reason}"
+    )
+}
+
 fn unanswered(member: &str) -> String {
     format!(
         "tx.{member} is refused: it is honoured only while the plugin's screen answers a key the user pressed"
@@ -242,7 +249,10 @@ impl Gate {
 
     pub fn exec(&self, context: Context, request: &ExecRequest) -> Result<(), String> {
         if self.target == Target::Web {
-            return Err("tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program".to_owned());
+            return Err(unprovided(
+                "exec",
+                ", because a browser cannot run a local program",
+            ));
         }
         if self.grant.exec.is_empty() {
             return Err(refused("exec"));
