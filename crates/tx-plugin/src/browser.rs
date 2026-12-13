@@ -17,8 +17,8 @@ use web_sys::{
 };
 
 use crate::{
-    Answer, Body, Chunks, Engine, Failure, Fetch, Isolate, Limits, Offer, Offered, Plugin, Reply,
-    Script, Value, bounded, worker::misunderstood,
+    Answer, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer, Offered,
+    Plugin, Reply, Script, Settlement, Value, bounded, worker::misunderstood,
 };
 
 const NOT_FOUND: u16 = 404;
@@ -281,6 +281,18 @@ impl WebIsolate {
             Answer::Started(_) => Err(misunderstood()),
         }
     }
+
+    async fn sent(&mut self, request: &str) -> Result<Reply, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let outcome = self.exchange(request).await;
+        if let Err(failure) = &outcome {
+            self.failed = Some(failure.clone());
+            self.worker.terminate();
+        }
+        outcome
+    }
 }
 
 impl Engine for Web {
@@ -313,16 +325,21 @@ impl Isolate for WebIsolate {
         member: &str,
         arguments: &[Value],
     ) -> Result<Reply, Failure> {
-        if let Some(failure) = &self.failed {
-            return Err(failure.clone());
-        }
-        let outcome = self
-            .exchange(&Script::request(offer, member, arguments))
-            .await;
-        if let Err(failure) = &outcome {
-            self.failed = Some(failure.clone());
-            self.worker.terminate();
-        }
-        outcome
+        self.sent(&Script::request(offer, member, arguments)).await
+    }
+
+    async fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        let reply = self.sent(&Script::asking()).await?;
+        Script::requested(reply)
+    }
+
+    async fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {
+        self.sent(&Script::settling(id, &settlement))
+            .await
+            .map(drop)
+    }
+
+    async fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        self.sent(&Script::showing(shown)).await.map(drop)
     }
 }

@@ -745,16 +745,7 @@ impl DesktopIsolate {
             })
         });
         let list: Value = serde_json::from_str(&text?).unwrap_or_default();
-        Ok(list
-            .as_array()
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|asked| HostRequest {
-                id: asked["id"].as_u64().unwrap_or_default(),
-                member: asked["member"].as_str().unwrap_or_default().to_owned(),
-                argument: asked["argument"].clone(),
-            })
-            .collect())
+        Ok(HostRequest::listed(&list))
     }
 
     pub fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {

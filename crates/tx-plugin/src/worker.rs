@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Body, Limits, Offer, Offered, Reply,
+    Body, HostRequest, Limits, Offer, Offered, Reply, Settlement,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime,
         shortened,
@@ -313,6 +313,33 @@ impl Script {
             Offer::Command => "command",
         };
         json!([target, member, arguments]).to_string()
+    }
+
+    #[must_use]
+    pub fn asking() -> String {
+        json!(["requests"]).to_string()
+    }
+
+    #[must_use]
+    pub fn settling(id: u64, settlement: &Settlement) -> String {
+        match settlement {
+            Settlement::Fulfil(None) => json!(["settle", id, true]),
+            Settlement::Fulfil(Some(value)) => json!(["settle", id, true, value]),
+            Settlement::Reject(reason) => json!(["settle", id, false, reason]),
+        }
+        .to_string()
+    }
+
+    #[must_use]
+    pub fn showing(shown: bool) -> String {
+        json!(["show", shown]).to_string()
+    }
+
+    pub fn requested(reply: Reply) -> Result<Vec<HostRequest>, Failure> {
+        match reply {
+            Reply::Value(list) => Ok(HostRequest::listed(&list)),
+            Reply::Waiting => Err(misunderstood()),
+        }
     }
 
     #[must_use]

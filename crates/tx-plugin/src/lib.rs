@@ -69,6 +69,20 @@ pub struct HostRequest {
     pub argument: Value,
 }
 
+impl HostRequest {
+    pub(crate) fn listed(list: &Value) -> Vec<Self> {
+        list.as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|asked| Self {
+                id: asked["id"].as_u64().unwrap_or_default(),
+                member: asked["member"].as_str().unwrap_or_default().to_owned(),
+                argument: asked["argument"].clone(),
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Settlement {
     Fulfil(Option<Value>),
