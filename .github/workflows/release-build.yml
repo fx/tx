@@ -134,6 +134,12 @@ jobs:
           mise run web:browser
           deps="$(paste -sd, target/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64/deb.deps)"
           sudo apt-get satisfy -y --no-install-recommends "$deps"
+      # Ubuntu 24.04 confines unprivileged user namespaces through AppArmor, and
+      # chrome-headless-shell, which ships no setuid sandbox helper, needs one
+      # to start its own sandbox. Lifting the restriction on this throwaway
+      # GitHub-hosted machine keeps the browser's sandbox on.
+      - name: Let the headless browser create its sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build the bundle and draw it in a browser engine
         run: env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET mise run release:web
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

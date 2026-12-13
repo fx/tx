@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -13,6 +13,8 @@ use tempfile::TempDir;
 use crate::socket::Socket;
 
 const ACTIVE_PORT: &str = "DevToolsActivePort";
+const STDERR: &str = "browser-stderr.log";
+const STDERR_LINES: usize = 20;
 const STARTUP: Duration = Duration::from_secs(30);
 const STEP: Duration = Duration::from_millis(50);
 const WITHOUT_WEBGPU: &str = "delete Navigator.prototype.gpu;";
@@ -67,7 +69,7 @@ fn runs_as_root() -> bool {
     })
 }
 
-fn active_port(profile: &Path) -> Result<(u16, String), String> {
+fn active_port(profile: &Path, child: &mut Child) -> Result<(u16, String), String> {
     let started = Instant::now();
     loop {
         if let Ok(text) = fs::read_to_string(profile.join(ACTIVE_PORT))
@@ -77,16 +79,44 @@ fn active_port(profile: &Path) -> Result<(u16, String), String> {
         {
             return Ok((port, path.trim().to_owned()));
         }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!(
+                "the browser did not open its debugging port: it exited with {status}"
+            ));
+        }
         if started.elapsed() > STARTUP {
-            return Err(String::from("the browser did not open its debugging port"));
+            return Err(format!(
+                "the browser did not open its debugging port within {} s",
+                STARTUP.as_secs()
+            ));
         }
         thread::sleep(STEP);
     }
 }
 
+fn last_lines(path: &Path) -> String {
+    let bytes = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let tail = &lines[lines.len().saturating_sub(STDERR_LINES)..];
+    if tail.is_empty() {
+        return String::from("; it wrote nothing to standard error");
+    }
+    format!(
+        "; the last lines it wrote to standard error:\n{}",
+        tail.join("\n")
+    )
+}
+
 impl Browser {
     pub fn launch(executable: &Path, graphics: Graphics) -> Result<Self, String> {
         let profile = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let stderr = profile.path().join(STDERR);
+        let errors = File::create(&stderr)
+            .map_err(|error| format!("cannot create {}: {error}", stderr.display()))?;
         let mut command = Command::new(executable);
         command
             .arg("--remote-debugging-port=0")
@@ -101,7 +131,7 @@ impl Browser {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(errors);
         if graphics == Graphics::WebGpu {
             command.arg("--enable-unsafe-webgpu");
         }
@@ -112,7 +142,7 @@ impl Browser {
             .arg("about:blank")
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
-        let connected = active_port(profile.path()).and_then(|(port, path)| {
+        let connected = active_port(profile.path(), &mut child).and_then(|(port, path)| {
             Socket::connect(port, &path).map_err(|error| error.to_string())
         });
         match connected {
@@ -127,7 +157,7 @@ impl Browser {
             Err(error) => {
                 drop(child.kill());
                 drop(child.wait());
-                Err(error)
+                Err(format!("{error}{}", last_lines(&stderr)))
             }
         }
     }
@@ -327,4 +357,38 @@ pub fn executable(root: &Path) -> Result<PathBuf, String> {
             root.display()
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{Browser, Graphics};
+
+    fn refusal(executable: &str) -> String {
+        match Browser::launch(Path::new(executable), Graphics::WebGl2) {
+            Ok(_) => panic!("{executable} is not a browser"),
+            Err(error) => error,
+        }
+    }
+
+    #[test]
+    fn a_browser_that_exits_reports_its_status_and_standard_error() {
+        let error = refusal("ls");
+        assert!(
+            error.starts_with(
+                "the browser did not open its debugging port: it exited with exit status: 2; the last lines it wrote to standard error:\n"
+            ),
+            "{error}"
+        );
+        assert!(error.contains("--remote-debugging-port=0"), "{error}");
+    }
+
+    #[test]
+    fn a_browser_that_exits_silently_says_so() {
+        assert_eq!(
+            refusal("false"),
+            "the browser did not open its debugging port: it exited with exit status: 1; it wrote nothing to standard error"
+        );
+    }
 }
