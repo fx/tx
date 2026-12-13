@@ -10,7 +10,7 @@ use oxc::{
 };
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
-use tx_plugin::{Desktop, DesktopIsolate, Engine, Isolate, Limits, Offer, Plugin, Reply};
+use tx_plugin::{Desktop, DesktopIsolate, Limits, Offer, Plugin, Reply};
 
 const VERSION: &str = "3.0.0-test";
 

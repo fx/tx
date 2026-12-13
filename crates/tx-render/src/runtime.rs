@@ -1,6 +1,6 @@
 use std::{sync::mpsc, thread};
 
-use tx_plugin::{Desktop, Limits};
+use tx_plugin::{Desktop, Limits, block_on};
 use tx_ui::{Frame, Inert, Launch, Press, Session, Size};
 
 const STACK: usize = 64 * 1024 * 1024;
@@ -27,7 +27,7 @@ pub fn spawn(
         .stack_size(STACK)
         .spawn(move || {
             let engine = Desktop::new(env!("CARGO_PKG_VERSION"), Limits::default());
-            let mut session = Session::open(engine, launch, Box::new(Inert), size);
+            let mut session = block_on(Session::open(engine, launch, Box::new(Inert), size));
             let first = Update {
                 frame: session.frame().clone(),
                 answered: false,
@@ -38,9 +38,9 @@ pub fn spawn(
             for message in messages {
                 let answered = matches!(message, Message::Press(_));
                 match message {
-                    Message::Press(press) => session.press(&press),
-                    Message::Resize(size) => session.resize(size),
-                    Message::ImageArrived => session.image_arrived(),
+                    Message::Press(press) => block_on(session.press(&press)),
+                    Message::Resize(size) => block_on(session.resize(size)),
+                    Message::ImageArrived => block_on(session.image_arrived()),
                 }
                 let update = Update {
                     frame: session.frame().clone(),

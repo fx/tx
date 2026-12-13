@@ -169,7 +169,12 @@ pub struct Session<E: Engine> {
 }
 
 impl<E: Engine> Session<E> {
-    pub fn open(engine: E, launch: Launch, interaction: Box<dyn Interaction>, size: Size) -> Self {
+    pub async fn open(
+        engine: E,
+        launch: Launch,
+        interaction: Box<dyn Interaction>,
+        size: Size,
+    ) -> Self {
         let shown = Shown::Failed(failure(NOT_STARTED));
         let frame = layout(&Node::col(Vec::new()), size, &Theme::DEFAULT);
         let mut session = Self {
@@ -180,7 +185,7 @@ impl<E: Engine> Session<E> {
             shown,
             frame,
         };
-        session.start();
+        session.start().await;
         session
     }
 
@@ -197,54 +202,53 @@ impl<E: Engine> Session<E> {
         }
     }
 
-    pub fn press(&mut self, press: &Press) {
+    pub async fn press(&mut self, press: &Press) {
         match press {
-            Press::Key(key) => self.key(key),
-            Press::Reserved(Reserved::Reload) => self.start(),
+            Press::Key(key) => self.key(key).await,
+            Press::Reserved(Reserved::Reload) => self.start().await,
             Press::Reserved(Reserved::Home | Reserved::Quit) => {}
         }
     }
 
-    pub fn resize(&mut self, size: Size) {
+    pub async fn resize(&mut self, size: Size) {
         if size != self.size {
             self.size = size;
-            self.view();
+            self.view().await;
         }
     }
 
-    pub fn delivered(&mut self) {
-        self.view();
+    pub async fn delivered(&mut self) {
+        self.view().await;
     }
 
-    pub fn image_arrived(&mut self) {
-        self.view();
+    pub async fn image_arrived(&mut self) {
+        self.view().await;
     }
 
-    fn start(&mut self) {
+    async fn start(&mut self) {
         self.shown = Shown::Failed(failure(NOT_STARTED));
-        let started = self
-            .engine
-            .start(&self.launch.plugin)
-            .and_then(|mut isolate| {
-                if !self.launch.args.is_empty() {
-                    let args = Value::from(self.launch.args.clone());
-                    isolate.call(Offer::Screen, "open", &[args])?;
-                }
-                Ok(isolate)
-            });
+        let mut started = self.engine.start(&self.launch.plugin).await;
+        if let Ok(isolate) = &mut started
+            && !self.launch.args.is_empty()
+        {
+            let args = Value::from(self.launch.args.clone());
+            if let Err(failure) = isolate.call(Offer::Screen, "open", &[args]).await {
+                started = Err(failure);
+            }
+        }
         match started {
             Ok(isolate) => {
                 self.shown = Shown::Running {
                     isolate,
                     focused: None,
                 };
-                self.view();
+                self.view().await;
             }
             Err(failure) => self.fail(failure),
         }
     }
 
-    fn key(&mut self, key: &Key) {
+    async fn key(&mut self, key: &Key) {
         let Shown::Running { isolate, focused } = &mut self.shown else {
             return;
         };
@@ -252,17 +256,21 @@ impl<E: Engine> Session<E> {
             .as_ref()
             .map_or(Answer::Passed, |node| self.interaction.offer(node, key));
         let outcome = match answer {
-            Answer::Passed => isolate.call(Offer::Screen, "key", &[key.to_value()]),
+            Answer::Passed => isolate.call(Offer::Screen, "key", &[key.to_value()]).await,
             Answer::Consumed => Ok(Reply::Waiting),
-            Answer::Settled(event) => isolate.call(Offer::Screen, "event", &[event.to_value()]),
+            Answer::Settled(event) => {
+                isolate
+                    .call(Offer::Screen, "event", &[event.to_value()])
+                    .await
+            }
         };
         match outcome {
-            Ok(_) => self.view(),
+            Ok(_) => self.view().await,
             Err(failure) => self.fail(failure),
         }
     }
 
-    fn view(&mut self) {
+    async fn view(&mut self) {
         let (isolate, focused) = match &mut self.shown {
             Shown::Running { isolate, focused } => (isolate, focused),
             Shown::Failed(failure) => {
@@ -275,6 +283,7 @@ impl<E: Engine> Session<E> {
         let kinds = self.interaction.kinds();
         let described = isolate
             .call(Offer::Screen, "view", &[self.size.to_value()])
+            .await
             .and_then(|reply| match reply {
                 Reply::Value(value) => {
                     validate(&value, kinds).map_err(|invalid| failure(invalid.to_string()))

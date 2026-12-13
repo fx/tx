@@ -2,6 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     convert::identity,
+    future,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -384,7 +385,13 @@ pub struct DesktopIsolate {
 impl Engine for Desktop {
     type Isolate = DesktopIsolate;
 
-    fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<DesktopIsolate, Failure>> {
+        future::ready(Desktop::start(self, plugin))
+    }
+}
+
+impl Desktop {
+    pub fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
         let marketplace = Marketplace::open(&plugin.marketplace, self.limits.memory)?;
         let entry = marketplace.entry(&plugin.entry)?;
         let (runtime, context, slice) = Runtime::new()
@@ -500,7 +507,23 @@ impl Isolate for DesktopIsolate {
         self.offered
     }
 
-    fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
+    fn call(
+        &mut self,
+        offer: Offer,
+        member: &str,
+        arguments: &[Value],
+    ) -> impl Future<Output = Result<Reply, Failure>> {
+        future::ready(DesktopIsolate::call(self, offer, member, arguments))
+    }
+}
+
+impl DesktopIsolate {
+    pub fn call(
+        &mut self,
+        offer: Offer,
+        member: &str,
+        arguments: &[Value],
+    ) -> Result<Reply, Failure> {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }

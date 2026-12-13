@@ -2,7 +2,7 @@ use std::{cell::RefCell, fs, path::Path, rc::Rc};
 
 use serde_json::json;
 use tempfile::TempDir;
-use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position};
+use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
     Answer, Appearance, Hue, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers,
     NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, idle, layout,
@@ -47,12 +47,12 @@ impl Market {
     }
 
     fn open_with(&self, args: &[&str], interaction: Box<dyn Interaction>) -> Session<Desktop> {
-        Session::open(
+        block_on(Session::open(
             Desktop::new("3.0.0-test", Limits::default()),
             self.launch(args),
             interaction,
             SIZE,
-        )
+        ))
     }
 
     fn open(&self) -> Session<Desktop> {
@@ -78,8 +78,8 @@ const COUNTER: &str = "let count = 0;\nconst seen: string[] = [];\ntx.mount({\n 
 fn the_screen_follows_the_plugin_state_without_a_redraw_request() {
     let mut session = Market::new(COUNTER).open();
     assert_eq!(first(&session), "count 0 keys");
-    session.press(&key("a"));
-    session.press(&key("down"));
+    block_on(session.press(&key("a")));
+    block_on(session.press(&key("down")));
     assert_eq!(first(&session), "count 2 keys a,down");
     assert_eq!(session.failure(), None);
 }
@@ -87,9 +87,9 @@ fn the_screen_follows_the_plugin_state_without_a_redraw_request() {
 #[test]
 fn reserved_keys_never_reach_the_plugin() {
     let mut session = Market::new(COUNTER).open();
-    session.press(&key("f9"));
-    session.press(&key("f10"));
-    session.press(&Press::Reserved(Reserved::Home));
+    block_on(session.press(&key("f9")));
+    block_on(session.press(&key("f10")));
+    block_on(session.press(&Press::Reserved(Reserved::Home)));
     assert_eq!(first(&session), "count 0 keys");
 }
 
@@ -97,10 +97,10 @@ fn reserved_keys_never_reach_the_plugin() {
 fn reloading_discards_the_state_and_reads_the_source_again() {
     let market = Market::new(COUNTER);
     let mut session = market.open();
-    session.press(&key("a"));
+    block_on(session.press(&key("a")));
     assert_eq!(first(&session), "count 1 keys a");
     market.write(&COUNTER.replace("count ${count}", "edited ${count}"));
-    session.press(&key("f8"));
+    block_on(session.press(&key("f8")));
     assert_eq!(first(&session), "edited 0 keys");
 }
 
@@ -111,10 +111,10 @@ fn the_view_is_given_the_space_available_and_follows_a_resize() {
     )
     .open();
     assert_eq!(shown(&session).first().map(String::len), Some(60));
-    session.resize(Size {
+    block_on(session.resize(Size {
         columns: 12,
         rows: 3,
-    });
+    }));
     assert_eq!(
         shown(&session),
         ["-".repeat(12), String::from("3"), String::new()]
@@ -135,11 +135,11 @@ fn a_new_description_is_asked_for_after_a_delivered_result_or_an_arrived_image()
     )
     .open();
     assert_eq!(first(&session), "1");
-    session.delivered();
+    block_on(session.delivered());
     assert_eq!(first(&session), "2");
-    session.image_arrived();
+    block_on(session.image_arrived());
     assert_eq!(first(&session), "3");
-    session.resize(SIZE);
+    block_on(session.resize(SIZE));
     assert_eq!(first(&session), "3");
 }
 
@@ -195,15 +195,15 @@ fn a_focused_node_takes_its_keys_first() {
         offered: Rc::clone(&offered),
     };
     let mut session = Market::new(ROUTED).open_with(&[], Box::new(probe));
-    session.press(&key("down"));
+    block_on(session.press(&key("down")));
     assert_eq!(first(&session), "");
-    session.press(&key("enter"));
+    block_on(session.press(&key("enter")));
     assert_eq!(first(&session), "submit:second:2");
-    session.press(&key("escape"));
+    block_on(session.press(&key("escape")));
     assert_eq!(first(&session), "submit:second:2 cancel:second:");
-    session.press(&key("x"));
+    block_on(session.press(&key("x")));
     assert_eq!(first(&session), "submit:second:2 cancel:second: key:x");
-    session.press(&key("down"));
+    block_on(session.press(&key("down")));
     assert_eq!(
         first(&session),
         "submit:second:2 cancel:second: key:x key:down"
@@ -230,12 +230,12 @@ fn an_invalid_description_is_refused_whole_and_named_on_the_failure_screen() {
         ))
     );
     assert!(text.iter().any(|line| line == KEYS), "{text:?}");
-    session.press(&key("a"));
+    block_on(session.press(&key("a")));
     assert_eq!(shown(&session), text);
-    session.resize(Size {
+    block_on(session.resize(Size {
         columns: 11,
         rows: 2,
-    });
+    }));
     assert_eq!(shown(&session), ["sample fail", "F8 reload"]);
 }
 
@@ -259,7 +259,7 @@ fn an_exception_in_view_shows_its_message_and_position_and_reload_retries() {
         ]
     );
     market.write("tx.mount({ view: () => ({ type: \"text\", text: \"fine\" }) });\n");
-    session.press(&key("f8"));
+    block_on(session.press(&key("f8")));
     assert_eq!(first(&session), "fine");
     assert_eq!(session.failure(), None);
 }
@@ -277,13 +277,13 @@ fn failures_in_key_event_and_open_replace_the_screen() {
         })
     };
     let mut keyed = throwing("key").open_with(&[], probe());
-    keyed.press(&key("a"));
+    block_on(keyed.press(&key("a")));
     assert_eq!(
         keyed.failure().map(|failure| failure.message.as_str()),
         Some("Error: key broke")
     );
     let mut evented = throwing("event").open_with(&[], probe());
-    evented.press(&key("enter"));
+    block_on(evented.press(&key("enter")));
     assert_eq!(
         evented.failure().map(|failure| failure.message.as_str()),
         Some("Error: event broke")
@@ -311,7 +311,7 @@ fn the_failure_screen_shows_no_host_path() {
     let market = Market::new("tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\n");
     let mut launch = market.launch(&[]);
     launch.plugin.marketplace = market.root().join("missing");
-    let session = Session::open(
+    let session = block_on(Session::open(
         Desktop::new("3.0.0-test", Limits::default()),
         launch,
         Box::new(Inert),
@@ -319,7 +319,7 @@ fn the_failure_screen_shows_no_host_path() {
             columns: 200,
             rows: 6,
         },
-    );
+    ));
     let text = shown(&session).join("\n");
     let root = market.root().display().to_string();
     assert!(!text.contains(&root), "{text}");
@@ -458,7 +458,7 @@ fn what_a_key_handler_returns_is_not_read() {
         "let pressed = 0;\ntx.mount({ view: () => ({ type: \"text\", text: `pressed ${pressed}` }), key: () => { pressed += 1; return new Map(); } });\n",
     )
     .open();
-    session.press(&key("a"));
+    block_on(session.press(&key("a")));
     assert_eq!(session.failure(), None);
     assert_eq!(first(&session), "pressed 1");
 }
@@ -476,15 +476,15 @@ fn a_message_longer_than_the_window_leaves_the_name_and_the_keys_in_view() {
     assert!(text[6].starts_with("g long long"), "{text:?}");
     assert_eq!(text[7], KEYS);
     for rows in [3, 2] {
-        session.resize(Size { columns: 60, rows });
+        block_on(session.resize(Size { columns: 60, rows }));
         let text = shown(&session);
         assert_eq!(text.first().map(String::as_str), Some("sample failed"));
         assert_eq!(text.last().map(String::as_str), Some(KEYS), "{rows}");
     }
-    session.resize(Size {
+    block_on(session.resize(Size {
         columns: 60,
         rows: 1,
-    });
+    }));
     assert_eq!(shown(&session), [KEYS]);
 }
 
@@ -496,7 +496,7 @@ fn each_key_is_answered_and_drawn_before_the_next_is_delivered() {
     let mut drawn = Vec::new();
     let mut deliver = |session: &mut Session<Desktop>, press: Option<Press>| {
         if let Some(press) = press {
-            session.press(&press);
+            block_on(session.press(&press));
             drawn.push(first(session));
         }
     };
