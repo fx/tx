@@ -7,9 +7,7 @@ use tx_plugin::{Deployment, Limits, Web};
 use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
 use web_sys::Storage;
 
-use crate::{DEPLOYMENT, Ledger, opening};
-
-const APPROVALS: &str = "tx.approvals";
+use crate::{DEPLOYMENT, Ledger, approvals_key, opening};
 
 struct Browser {
     deployment: String,
@@ -23,7 +21,7 @@ impl Browser {
     }
 
     fn key(&self, marketplace: &str) -> String {
-        json!([APPROVALS, self.deployment, marketplace]).to_string()
+        approvals_key(&self.deployment, marketplace)
     }
 }
 
@@ -46,11 +44,9 @@ impl Ledger for Browser {
 }
 
 fn deployment() -> String {
-    let path = web_sys::window()
+    web_sys::window()
         .and_then(|window| window.location().pathname().ok())
-        .unwrap_or_default();
-    path.rsplit_once('/')
-        .map_or_else(String::new, |(directory, _)| directory.to_owned())
+        .unwrap_or_default()
 }
 
 const PROBE: &str = "txScreen";

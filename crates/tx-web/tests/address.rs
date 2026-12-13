@@ -5,7 +5,7 @@ use tx_market::approval::Record;
 use tx_market::manifest::Manifest;
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, PluginInfo, block_on};
 use tx_ui::{Directory, First, Home, Launch, Opening, Start};
-use tx_web::{DEPLOYMENT, Deployed, FILE_BOUND, Ledger, opening, requested};
+use tx_web::{DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested};
 
 struct Site(HashMap<String, Vec<u8>>);
 
@@ -671,5 +671,25 @@ fn a_broken_marketplace_does_not_hide_the_healthy_ones_after_it() {
                 "unknown plugin \"chess\": no marketplace of this deployment offers a plugin by that name; marketplace aaa is broken and may offer it: cannot read .tx/config.json: no such file in the deployment (HTTP 404); marketplace aab is broken and may offer it: {invalid}"
             )
         )
+    );
+}
+
+#[test]
+fn each_deployment_address_keeps_its_own_approvals() {
+    assert_ne!(
+        approvals_key("/tenant-a", "alpha"),
+        approvals_key("/tenant-b", "alpha")
+    );
+    assert_ne!(
+        approvals_key("/tools/tx/", "alpha"),
+        approvals_key("/tools/tx/index.html", "alpha")
+    );
+    assert_ne!(
+        approvals_key("/tenant-a", "alpha"),
+        approvals_key("/tenant-a", "beta")
+    );
+    assert_eq!(
+        approvals_key("/tenant-a", "alpha"),
+        r#"["tx.approvals","/tenant-a","alpha"]"#
     );
 }

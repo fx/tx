@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tx_market::{
     approval::{self, Record, Request},
     compatibility::{self, Compatibility},
@@ -18,6 +18,12 @@ const INDEX: &str = "_index.json";
 const HOST: &str = "tx";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const FILE_BOUND: u64 = 1024 * 1024;
+const APPROVALS: &str = "tx.approvals";
+
+#[must_use]
+pub fn approvals_key(pathname: &str, marketplace: &str) -> String {
+    json!([APPROVALS, pathname, marketplace]).to_string()
+}
 
 fn refused(message: impl Into<String>) -> Failure {
     Failure {

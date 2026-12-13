@@ -4,4 +4,4 @@ mod deployment;
 mod start;
 
 pub use address::requested;
-pub use deployment::{DEPLOYMENT, Deployed, FILE_BOUND, Ledger, opening};
+pub use deployment::{DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening};

@@ -49,7 +49,7 @@ pub const SCENARIOS: [(&str, Scenario); 15] = [
         redirected,
     ),
     (
-        "an approved plugin fetches without credentials and is refused a redirect, exec and storage",
+        "an approved plugin fetches without credentials, is refused a redirect, exec and storage, and is approved only at its own address",
         approved,
     ),
     (
@@ -810,7 +810,10 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     let mut page = open(context, "?plugin=granted", HEIGHT)?;
     page.shows("granted ready")?;
     page.close()?;
-    Ok(vec![fetched, bounced, ran, stored])
+    let mut page = open(context, "index.html?plugin=granted", TALL)?;
+    let apart = displays(&mut page, "granted needs your approval", origin)?;
+    page.close()?;
+    Ok(vec![fetched, bounced, ran, stored, apart])
 }
 
 fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
