@@ -144,10 +144,9 @@ impl Item for Executable<'_> {
                 return Outcome::Failed(format!("cannot locate the running executable: {message}"));
             }
         };
-        let managers = manager::recognize(location, self.environment);
-        if !managers.is_empty() {
+        if let Some(manager) = manager::recognize(location, self.environment) {
             return manager::delegate(
-                &managers,
+                manager,
                 self.programs,
                 location,
                 self.environment,

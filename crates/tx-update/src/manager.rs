@@ -53,17 +53,17 @@ fn mise_installs(environment: &Environment) -> Vec<PathBuf> {
 }
 
 #[must_use]
-pub fn recognize(location: &Path, environment: &Environment) -> Vec<Manager> {
-    let npm = location
+pub fn recognize(location: &Path, environment: &Environment) -> Option<Manager> {
+    if location
         .components()
-        .any(|component| component.as_os_str() == "node_modules");
-    let mise = mise_installs(environment)
+        .any(|component| component.as_os_str() == "node_modules")
+    {
+        return Some(Manager::Npm);
+    }
+    mise_installs(environment)
         .iter()
-        .any(|installs| location.starts_with(installs));
-    [(npm, Manager::Npm), (mise, Manager::Mise)]
-        .into_iter()
-        .filter_map(|(recognized, manager)| recognized.then_some(manager))
-        .collect()
+        .any(|installs| location.starts_with(installs))
+        .then_some(Manager::Mise)
 }
 
 fn entry(version: &Value, path: &Value) -> Option<(String, PathBuf)> {
@@ -193,40 +193,29 @@ fn owner(installed: &Installed, location: &Path) -> Option<(String, Vec<String>)
 }
 
 pub fn delegate(
-    managers: &[Manager],
+    manager: Manager,
     programs: &dyn Programs,
     location: &Path,
     environment: &Environment,
     running: &str,
 ) -> Outcome {
-    let names: Vec<&str> = managers.iter().map(|manager| manager.program()).collect();
-    let mut claimed = None;
-    for &manager in managers {
-        let program = manager.program();
-        match manager.interrogate(programs, environment) {
-            Ok(installed) => {
-                claimed = owner(&installed, location).map(|found| (manager, found));
-                if claimed.is_some() {
-                    break;
-                }
-            }
-            Err(message) => {
-                return Outcome::Failed(format!(
-                    "{program} could not be asked which tool owns {}: {message}; tx does not replace a file that {program} manages",
-                    location.display()
-                ));
-            }
+    let program = manager.program();
+    let refusal = format!("tx does not replace a file that {program} manages");
+    let installed = match manager.interrogate(programs, environment) {
+        Ok(installed) => installed,
+        Err(message) => {
+            return Outcome::Failed(format!(
+                "{program} could not be asked which tool owns {}: {message}; {refusal}",
+                location.display()
+            ));
         }
-    }
-    let Some((manager, (tool, before))) = claimed else {
+    };
+    let Some((tool, before)) = owner(&installed, location) else {
         return Outcome::Failed(format!(
-            "{} reports no tool that owns {}; tx does not replace a file that {} manages",
-            names.join(" and "),
-            location.display(),
-            names.join(" or ")
+            "{program} reports no tool that owns {}; {refusal}",
+            location.display()
         ));
     };
-    let program = manager.program();
     let tool = tool.as_str();
     let arguments = manager.upgrade(tool);
     let command = manager.command(&arguments);

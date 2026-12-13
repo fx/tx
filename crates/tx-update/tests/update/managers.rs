@@ -540,14 +540,27 @@ fn npm_under_a_mise_managed_node_is_delegated_to_npm() {
         Some(r#"{"dependencies": {}}"#.to_owned()),
         mise.clone(),
     ));
-    rig.run(&unclaimed, location.clone());
+    let outcome = rig.run(&unclaimed, location.clone());
     assert_eq!(
-        unclaimed.commands()[..3],
-        [
-            "npm ls --global --json --long --depth=0".to_owned(),
-            "mise ls --json".to_owned(),
-            "mise upgrade node".to_owned(),
-        ]
+        (outcome.code, outcome.err),
+        (
+            1,
+            format!(
+                "tx: tx: npm reports no tool that owns {}; tx does not replace a file that npm manages\n",
+                location.display()
+            )
+        )
+    );
+    assert_eq!(
+        unclaimed.commands(),
+        vec!["npm ls --global --json --long --depth=0".to_owned()]
+    );
+    assert!(!location.exists());
+    assert!(
+        rig.server
+            .requests()
+            .iter()
+            .all(|request| !request.contains("/download/"))
     );
     let broken = Fake::new(answer(None, mise));
     let outcome = rig.run(&broken, location.clone());
