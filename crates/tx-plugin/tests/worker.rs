@@ -996,6 +996,87 @@ fn asynchronous_results_settle_or_wait_as_on_the_desktop() {
 }
 
 #[test]
+fn a_rejection_left_unhandled_while_a_reply_is_copied_fails_the_plugin_as_on_the_desktop() {
+    let (started, replies) = parity(
+        &[(
+            "index.ts",
+            "tx.mount({ view: () => ({ type: \"text\", get text() { void Promise.reject(new Error(\"copied view\")); return \"shown\"; } }) });\n",
+        )],
+        &[
+            (Offer::Screen, "view", json!([80, 24])),
+            (Offer::Screen, "view", json!([80, 24])),
+        ],
+    );
+    assert!(started.is_ok(), "{started:?}");
+    for reply in replies {
+        assert_eq!(
+            reply.map_err(|failure| failure.message),
+            Err(String::from("Error: copied view"))
+        );
+    }
+    let result = command(&[(
+        "index.ts",
+        "tx.command(() => ({ get value() { void Promise.reject(new Error(\"copied result\")); return 1; } }));\n",
+    )]);
+    assert_eq!(
+        result.map_err(|failure| failure.message),
+        Err(String::from("Error: copied result"))
+    );
+    let impure = command(&[(
+        "index.ts",
+        "tx.command(() => ({ get value() { void Promise.reject(new Error(\"copied impurity\")); return () => 1; } }));\n",
+    )]);
+    assert_eq!(
+        impure.map_err(|failure| failure.message),
+        Err(String::from("Error: copied impurity"))
+    );
+    let awaited = command(&[(
+        "index.ts",
+        "tx.command(async () => { await Promise.resolve(); return { get value() { void Promise.reject(new Error(\"copied later\")); return 1; } }; });\n",
+    )]);
+    assert_eq!(
+        awaited.map_err(|failure| failure.message),
+        Err(String::from("Error: copied later"))
+    );
+}
+
+#[test]
+fn a_rejection_left_unhandled_while_a_failure_is_described_changes_nothing_as_on_the_desktop() {
+    let (_, replies) = parity(
+        &[(
+            "index.ts",
+            "tx.command(() => {\n  const error = new Error(\"plain\");\n  Object.defineProperty(error, \"message\", { get() { void Promise.reject(new Error(\"described\")); return \"thrown anyway\"; } });\n  throw error;\n});\n",
+        )],
+        &[
+            (Offer::Command, "", json!([])),
+            (Offer::Command, "", json!([])),
+        ],
+    );
+    for reply in replies {
+        assert_eq!(
+            reply.map_err(|failure| failure.message),
+            Err(String::from("Error: thrown anyway"))
+        );
+    }
+    let starting = start_failure(&[(
+        "index.ts",
+        "const error = new Error(\"plain\");\nObject.defineProperty(error, \"message\", { get() { void Promise.reject(new Error(\"described\")); return \"thrown while starting\"; } });\nthrow error;\n",
+    )]);
+    assert_eq!(starting.message, "Error: thrown while starting");
+    let screen = parity(
+        &[(
+            "index.ts",
+            "tx.mount({ get view() { void Promise.reject(new Error(\"mounted\")); return () => ({ type: \"text\", text: \"shown\" }); } });\n",
+        )],
+        &[(Offer::Screen, "view", json!([80, 24]))],
+    );
+    assert_eq!(
+        screen.0.map_err(|failure| failure.message),
+        Err(String::from("Error: mounted"))
+    );
+}
+
+#[test]
 fn results_cross_as_plain_data_as_on_the_desktop() {
     for result in [
         "({ a: [1, \"two\", null, true], b: { c: 1.5 } })",

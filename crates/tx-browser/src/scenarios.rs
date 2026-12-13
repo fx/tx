@@ -442,24 +442,34 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 
 fn rejections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let deployment = context.deployment;
-    let starting = native_failure(deployment, fixtures::REJECT_START, &[])?;
-    let mut page = open(context, "?plugin=rejectstart", HEIGHT)?;
-    page.shows(&starting)?;
-    page.close()?;
-    let strokes = [letter("a")];
-    let pressed = native_failure(deployment, fixtures::REJECT_KEY, &strokes)?;
-    let mut page = open(context, "?plugin=rejectkey", HEIGHT)?;
-    page.shows("reject ready")?;
-    page.click()?;
-    for stroke in &strokes {
-        page.key(&stroke.down)?;
+    let mut notes = Vec::new();
+    for (entry, query) in [
+        (fixtures::REJECT_START, "?plugin=rejectstart"),
+        (fixtures::REJECT_VIEW, "?plugin=rejectview"),
+    ] {
+        let wanted = native_failure(deployment, entry, &[])?;
+        let mut page = open(context, query, HEIGHT)?;
+        page.shows(&wanted)?;
+        page.close()?;
+        notes.push(format!("{entry}: {wanted}"));
     }
-    page.shows(&pressed)?;
-    page.close()?;
-    Ok(vec![
-        format!("while starting: {starting}"),
-        format!("in a key handler: {pressed}"),
-    ])
+    let strokes = [letter("a")];
+    for (entry, query) in [
+        (fixtures::REJECT_KEY, "?plugin=rejectkey"),
+        (fixtures::REJECT_THROW, "?plugin=rejectthrow"),
+    ] {
+        let wanted = native_failure(deployment, entry, &strokes)?;
+        let mut page = open(context, query, HEIGHT)?;
+        page.shows("reject ready")?;
+        page.click()?;
+        for stroke in &strokes {
+            page.key(&stroke.down)?;
+        }
+        page.shows(&wanted)?;
+        page.close()?;
+        notes.push(format!("{entry} after a key: {wanted}"));
+    }
+    Ok(notes)
 }
 
 fn time(context: &mut Context<'_>) -> Result<Vec<String>, String> {

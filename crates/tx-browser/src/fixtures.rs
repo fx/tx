@@ -14,6 +14,12 @@ pub const RELOAD: &str = "reload/index.ts";
 pub const ELSEWHERE: &str = "elsewhere";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
+pub const REJECT_VIEW: &str = "rejectview/index.ts";
+pub const REJECT_THROW: &str = "rejectthrow/index.ts";
+
+const REJECTED_VIEW: &str = "tx.mount({ view: () => ({ type: \"text\", get text() { void Promise.reject(new Error(\"rejected while copying a view\")); return \"shown anyway\"; } }) });\n";
+
+const REJECTED_THROW: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"reject ready\" }),\n  key: () => {\n    const error = new Error(\"plain\");\n    Object.defineProperty(error, \"message\", { get() { void Promise.reject(new Error(\"described\")); return \"thrown with a rejecting message\"; } });\n    throw error;\n  },\n});\n";
 
 const REJECTED_START: &str = "void Promise.reject(new Error(\"rejected while starting\"));\ntx.mount({ view: () => ({ type: \"text\", text: \"started anyway\" }) });\n";
 
@@ -189,8 +195,10 @@ impl Deployment {
             { "name": "astray", "entry": "astray/index.ts" },
             { "name": "rejectstart", "entry": REJECT_START },
             { "name": "rejectkey", "entry": REJECT_KEY },
+            { "name": "rejectview", "entry": REJECT_VIEW },
+            { "name": "rejectthrow", "entry": REJECT_THROW },
         ] });
-        let files: [(&str, Vec<u8>); 13] = [
+        let files: [(&str, Vec<u8>); 15] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -204,6 +212,8 @@ impl Deployment {
             ("astray/index.ts", ASTRAY.into()),
             (REJECT_START, REJECTED_START.into()),
             (REJECT_KEY, REJECTED_KEY.into()),
+            (REJECT_VIEW, REJECTED_VIEW.into()),
+            (REJECT_THROW, REJECTED_THROW.into()),
         ];
         for (name, bytes) in files {
             write(&fixtures.join(name), &bytes)?;

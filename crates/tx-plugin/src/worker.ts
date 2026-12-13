@@ -42,21 +42,27 @@ const registered = (channel: Channel, host: Host): boolean => {
 const deliver = (channel: Channel, host: Host, value: unknown, limit: number): void => {
   const checked = host.copied(value) as { problem: string | undefined; copy: unknown };
   if (checked.problem !== undefined) {
-    channel.problem(
-      "exception",
-      `the plugin returned a value that is not plain data: ${capped(checked.problem)}`,
+    const problem = capped(checked.problem);
+    channel.unlessRejected(() =>
+      channel.problem(
+        "exception",
+        `the plugin returned a value that is not plain data: ${problem}`,
+      ),
     );
     return;
   }
   const text: string = intrinsic.stringify(checked.copy) ?? "null";
-  if (host.length(text) > limit) {
-    channel.problem(
-      "exception",
-      `the plugin returned more than ${limit} bytes of data, a sixteenth of the memory bound`,
-    );
-    return;
-  }
-  channel.send("reply", text);
+  const length = host.length(text);
+  channel.unlessRejected(() => {
+    if (length > limit) {
+      channel.problem(
+        "exception",
+        `the plugin returned more than ${limit} bytes of data, a sixteenth of the memory bound`,
+      );
+      return;
+    }
+    channel.send("reply", text);
+  });
 };
 
 const answer = (channel: Channel, host: Host, settled: () => Settled, limit: number): void => {

@@ -69,6 +69,17 @@ export class Channel {
     this.#tick();
   }
 
+  unlessRejected(then: () => void): void {
+    this.after(() => {
+      const unhandled = this.unhandled();
+      if (unhandled === undefined) {
+        then();
+      } else {
+        this.fail("exception", unhandled.reason);
+      }
+    });
+  }
+
   forget(): void {
     this.#rejections.length = 0;
   }
