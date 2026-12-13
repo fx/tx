@@ -9,11 +9,10 @@ const tasks: Task[] = [
   { label: "measure 漢字 and emoji 🎉 as two cells", done: true },
   { label: "reload the plugin on screen", done: true },
   { label: "draw vector and raster images", done: true },
-  { label: "resolve theme variables", done: false },
+  { label: "resolve theme variables", done: true },
   { label: "run on the web", done: false },
 ];
 
-const dim = "#6b7280";
 const accent = "#7dd3fc";
 const ok = "#86efac";
 const track = "#374151";
@@ -31,17 +30,12 @@ const finished = (): number => tasks.filter((task) => task.done).length;
 
 const mark = (task: Task): TextNode => {
   if (task.done) {
-    return { type: "text", text: "[x]", fg: ok };
+    return { type: "text", text: "[x]" };
   }
-  return { type: "text", text: "[ ]", fg: dim };
+  return { type: "text", text: "[ ]" };
 };
 
-const label = (task: Task): TextNode => {
-  if (task.done) {
-    return { type: "text", text: task.label, grow: true, fg: dim };
-  }
-  return { type: "text", text: task.label, grow: true };
-};
+const label = (task: Task): TextNode => ({ type: "text", text: task.label, grow: true });
 
 const line = (task: Task, index: number): RowNode => {
   const children: Node[] = [mark(task), label(task)];
@@ -49,8 +43,16 @@ const line = (task: Task, index: number): RowNode => {
     return {
       type: "row",
       gap: 1,
-      bg: shade,
-      children: [{ type: "text", text: ">", fg: accent }, ...children],
+      variable: "cursor",
+      children: [{ type: "text", text: ">" }, ...children],
+    };
+  }
+  if (task.done) {
+    return {
+      type: "row",
+      gap: 1,
+      variable: "muted",
+      children: [{ type: "text", text: " " }, ...children],
     };
   }
   return { type: "row", gap: 1, children: [{ type: "text", text: " " }, ...children] };
@@ -118,12 +120,12 @@ const view = (size: Size): Node => ({
       type: "row",
       gap: 2,
       children: [
-        { type: "text", text: `${finished()}/${tasks.length} done`, fg: ok, bold: true },
-        { type: "text", text: status, fg: dim, grow: true },
-        { type: "text", text: `${size.columns}x${size.rows}`, fg: dim },
+        { type: "text", text: `${finished()}/${tasks.length} done`, variable: "strong" },
+        { type: "text", text: status, variable: "muted", grow: true },
+        { type: "text", text: `${size.columns}x${size.rows}`, variable: "muted" },
       ],
     },
-    { type: "text", text: "j/k move   space toggle", fg: dim },
+    { type: "text", text: "j/k move   space toggle", variable: "chrome" },
   ],
 });
 

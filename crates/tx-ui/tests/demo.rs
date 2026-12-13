@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
 use tx_plugin::{Desktop, Limits, Plugin};
-use tx_ui::{Assets, Inert, Launch, Modifiers, Rect, Request, Session, Size, Source, load, press};
+use tx_ui::{
+    Assets, Inert, Launch, Modifiers, Rect, Request, Session, Size, Source, Theme, Variable, load,
+    press,
+};
 
 const SIZE: Size = Size {
     columns: 60,
@@ -41,7 +44,7 @@ fn the_demonstration_plugin_draws_every_kind_of_node() {
             "│  [x] measure 漢字 and emoji 🎉 as two cells│",
             "│  [x] reload the plugin on screen           │",
             "│  [x] draw vector and raster images         │",
-            "│  [ ] resolve theme variables               │",
+            "│  [x] resolve theme variables               │",
             "│  [ ] run on the web                        │",
             "└────────────────────────────────────────────┘",
             "",
@@ -95,5 +98,20 @@ fn the_demonstration_plugin_follows_its_keys() {
     }
     let text = session.frame().text();
     assert_eq!(text[2], "│> [ ] lay it out in cells                   │");
-    assert_eq!(text[18], "4/7 done  key: space  60x24");
+    assert_eq!(text[18], "5/7 done  key: space  60x24");
+}
+
+#[test]
+fn the_demonstration_plugin_names_roles_for_the_theme_to_draw() {
+    let session = open();
+    let theme = Theme::DEFAULT;
+    let ink = |column: u16, row: u16| session.frame().cell(column, row).map(|cell| cell.ink);
+    assert_eq!(ink(0, 0), Some(theme.paint(Variable::Chrome, None)));
+    assert_eq!(ink(1, 1), Some(theme.paint(Variable::Cursor, None)));
+    assert_eq!(ink(42, 1), Some(theme.paint(Variable::Cursor, None)));
+    assert_eq!(ink(43, 1), Some(theme.canvas()));
+    assert_eq!(ink(3, 2), Some(theme.paint(Variable::Muted, None)));
+    assert_eq!(ink(3, 7), Some(theme.paint(Variable::Content, None)));
+    assert_eq!(ink(0, 18), Some(theme.paint(Variable::Strong, None)));
+    assert_eq!(ink(0, 20), Some(theme.paint(Variable::Chrome, None)));
 }
