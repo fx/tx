@@ -3,8 +3,9 @@ use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
-    Appearance, Clock, Hue, KEYS, Launch, Modifier, Modifiers, Pacer, Press, Reserved, Session,
-    Size, Steady, Theme, Variable, diagnostic, layout, press, unclaimed, unclaimed_on_the_web,
+    Appearance, Clock, Frame, Glyph, Hue, KEYS, Launch, Modifier, Modifiers, Pacer, Press,
+    Reserved, Session, Size, Steady, Theme, Variable, diagnostic, layout, press, unclaimed,
+    unclaimed_on_the_web, width,
 };
 
 const SIZE: Size = Size {
@@ -1143,5 +1144,141 @@ fn an_entry_under_a_promise_select_covers_its_own_width() {
             format!(" Enter submit · Esc cancel{}", xs(34)),
             "{name}"
         );
+    }
+}
+
+const REFERENCE: Size = Size {
+    columns: 80,
+    rows: 9,
+};
+
+const REFERENCES: &str = r#"tx.mount({
+  view: () => ({ type: "col", children: [] }),
+  key: async (key: Key) => {
+    if (key.key === "b") {
+      await tx.select({ message: "Which branch?", options: ["main", "release/0.9-with-a-long-name-for-its", "release/1.4", "release/1.5", "release/1.6", "release/2.0-rc", "release/2.1", "release/2.2", "release/3.0", "release/3.1"].map((label) => ({ label, value: label })) });
+    }
+    if (key.key === "h") {
+      await tx.select({ message: "Which hosts?", multiple: true, options: ["alpha", "beta", "gamma", "delta"].map((label) => ({ label, value: label })) });
+    }
+  },
+});
+"#;
+
+fn grid(frame: &Frame) -> Vec<Vec<Glyph>> {
+    frame
+        .rows()
+        .map(<[_]>::to_vec)
+        .map(|row| row.into_iter().map(|cell| cell.glyph).collect())
+        .collect()
+}
+
+fn drawn(lines: &[&str], size: Size) -> Vec<Vec<Glyph>> {
+    (0..usize::from(size.rows))
+        .map(|row| {
+            let line = lines.get(row).copied().unwrap_or("");
+            let mut glyphs: Vec<Glyph> = line
+                .chars()
+                .map(|glyph| Glyph::Narrow(glyph.to_string()))
+                .collect();
+            assert_eq!(
+                usize::try_from(width(line)).ok(),
+                Some(glyphs.len()),
+                "{line}"
+            );
+            glyphs.resize(usize::from(size.columns), Glyph::Blank);
+            glyphs
+        })
+        .collect()
+}
+
+fn inks(
+    frame: &Frame,
+    row: u16,
+    columns: std::ops::RangeInclusive<u16>,
+) -> Vec<Option<tx_ui::Ink>> {
+    columns
+        .map(|column| frame.cell(column, row).map(|cell| cell.ink))
+        .collect()
+}
+
+fn reference_session() -> Session<Desktop> {
+    let market = Market::new(REFERENCES);
+    block_on(Session::open(
+        Desktop::new("3.0.0-test", Limits::default()),
+        market.launch(&[]),
+        Rc::new(Manual::default()),
+        REFERENCE,
+    ))
+}
+
+#[test]
+fn the_reference_select_is_laid_out_cell_for_cell() {
+    let mut session = reference_session();
+    keys(&mut session, &["b"]);
+    presses(&mut session, &typed("rel"));
+    for _ in 0..6 {
+        keys(&mut session, &["down"]);
+    }
+    for _ in 0..5 {
+        keys(&mut session, &["up"]);
+    }
+    let frame = session.frame();
+    assert_eq!(
+        grid(frame),
+        drawn(
+            &[
+                "╔═ Which branch? ═════════════════ ▲ 1 ╗",
+                "║ release/1.4                          ║",
+                "║ release/1.5                          ║",
+                "║ release/1.6                          ║",
+                "║ release/2.0-rc                       ║",
+                "║ release/2.1                          ║",
+                "║ release/2.2                          ║",
+                "╚═ › rel█ ════════════════════════ ▼ 2 ╝",
+                " ↑↓ move · Enter select · type to filter · Esc cancel",
+            ],
+            REFERENCE
+        )
+    );
+    let theme = Theme::DEFAULT;
+    let cursor = Some(theme.paint(Variable::Cursor, None));
+    let content = Some(theme.paint(Variable::Content, None));
+    assert_eq!(inks(frame, 1, 2..=37), vec![cursor; 36]);
+    assert_eq!(inks(frame, 1, 1..=1), vec![content]);
+    assert_eq!(inks(frame, 1, 38..=38), vec![content]);
+    for row in 2..=6 {
+        assert_eq!(inks(frame, row, 2..=37), vec![content; 36], "{row}");
+    }
+}
+
+#[test]
+fn the_reference_multiple_column_is_laid_out_cell_for_cell() {
+    let mut session = reference_session();
+    keys(&mut session, &["h", "space", "down", "down", "space", "up"]);
+    let frame = session.frame();
+    assert_eq!(
+        grid(frame),
+        drawn(
+            &[
+                "╔═ Which hosts? ═╗",
+                "║ ■ alpha        ║",
+                "║ □ beta         ║",
+                "║ ■ gamma        ║",
+                "║ □ delta        ║",
+                "╚════════════════╝",
+                " ↑↓ move · Space tick · Enter select · type to filter · Esc cancel",
+            ],
+            REFERENCE
+        )
+    );
+    let theme = Theme::DEFAULT;
+    let cursor = Some(theme.paint(Variable::Cursor, None));
+    let content = Some(theme.paint(Variable::Content, None));
+    let marker = Some(theme.paint(Variable::Marker, None));
+    assert_eq!(inks(frame, 2, 2..=15), vec![cursor; 14]);
+    for row in [1, 3, 4] {
+        assert_eq!(inks(frame, row, 2..=3), vec![marker; 2], "{row}");
+        assert_eq!(inks(frame, row, 4..=15), vec![content; 12], "{row}");
     }
 }

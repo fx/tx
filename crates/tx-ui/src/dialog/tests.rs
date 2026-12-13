@@ -154,44 +154,6 @@ fn only_select_and_input_are_dialogs() {
 }
 
 #[test]
-fn the_reference_select_is_drawn_cell_for_cell() {
-    let mut dialog = select(&labelled(
-        "Which branch?",
-        &[
-            "main",
-            "release/0.9-with-a-long-name-for-its",
-            "release/1.4",
-            "release/1.5",
-            "release/1.6",
-            "release/2.0-rc",
-            "release/2.1",
-            "release/2.2",
-            "release/3.0",
-            "release/3.1",
-        ],
-    ));
-    let mut acts = typed("rel");
-    acts.extend(std::iter::repeat_n(Act::Down, 6));
-    acts.extend(std::iter::repeat_n(Act::Up, 5));
-    let reference = space(80, 9);
-    assert_eq!(press(&mut dialog, &acts, reference), None);
-    assert_eq!(
-        shown(&dialog, reference),
-        [
-            "╔═ Which branch? ═════════════════ ▲ 1 ╗",
-            "║ release/1.4                          ║",
-            "║ release/1.5                          ║",
-            "║ release/1.6                          ║",
-            "║ release/2.0-rc                       ║",
-            "║ release/2.1                          ║",
-            "║ release/2.2                          ║",
-            "╚═ › rel█ ════════════════════════ ▼ 2 ╝",
-            " ↑↓ move · Enter select · type to filter · Esc cancel",
-        ]
-    );
-}
-
-#[test]
 fn down_and_enter_flash_the_bar_and_then_take_the_second_option() {
     let mut dialog = select(&labelled("Pick", &["a", "b", "c"]));
     assert_eq!(press(&mut dialog, &[Act::Down, Act::Enter], WIDE), None);
@@ -881,18 +843,6 @@ fn a_multiple_column_ticks_with_space_and_takes_the_ticks() {
             WIDE
         ),
         None
-    );
-    assert_eq!(
-        shown(&dialog, WIDE),
-        [
-            "╔═ Which hosts? ═╗",
-            "║ ■ alpha        ║",
-            "║ □ beta         ║",
-            "║ ■ gamma        ║",
-            "║ □ delta        ║",
-            "╚════════════════╝",
-            " ↑↓ move · Space tick · Enter select · type to filter · Esc cancel",
-        ]
     );
     let drawing = dialog.draw(WIDE, look(AT_REST));
     assert_eq!(variable_at(&drawing, 1, 2), Some(Variable::Marker));
