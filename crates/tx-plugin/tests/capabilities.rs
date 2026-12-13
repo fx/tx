@@ -271,6 +271,39 @@ fn an_approved_storage_declaration_is_refused_as_not_provided() {
 }
 
 #[test]
+fn a_key_or_command_that_awaits_capabilities_one_after_another_sees_each_result() {
+    let server = serve(|_| vec![response("200 OK", &[], b""); 4]);
+    let mut rig = Rig::new(Grant {
+        plugins: true,
+        ..fetching(&server.origin)
+    });
+    let link = json!({ "url": format!("{}/", server.origin) });
+    let order = json!({ "after": link, "next": { "after": link, "next": { "list": true } } });
+    let reply = rig
+        .isolate
+        .call(Offer::Screen, "key", &[json!({ "key": order.to_string() })])
+        .expect("the key is answered");
+    assert_eq!(reply, Reply::Waiting);
+    for _ in 0..3 {
+        rig.woken.recv().expect("the next capability completes");
+        assert_eq!(rig.isolate.resume(), Ok(true));
+    }
+    assert_eq!(rig.isolate.resume(), Ok(false));
+    let listed = json!({ "listed": [
+        { "name": "notes", "marketplace": "tools", "description": "Keeps notes" },
+        { "name": "board", "marketplace": "tools" }
+    ], "frozen": true });
+    assert_eq!(rig.shown(), json!({ "ok": listed }));
+    let out = rig.command(&order);
+    assert_eq!(out.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&out[0]).expect("JSON"),
+        json!({ "ok": listed })
+    );
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[test]
 fn a_capability_that_is_not_granted_is_refused_by_name() {
     let mut rig = Rig::new(Grant::default());
     assert_eq!(rig.act(&json!({ "clip": "text" })), refused("clipboard"));

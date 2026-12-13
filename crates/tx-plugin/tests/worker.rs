@@ -1571,6 +1571,7 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) return tx.exec(order.exec);
+  if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
@@ -1784,6 +1785,30 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
         outcome: Ok(Delivery::value(listing(&listed))),
     })
     .expect("the listing is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools" }], "frozen": true } })
+    );
+}
+
+#[test]
+fn on_the_web_a_key_that_awaits_capabilities_one_after_another_sees_each_result() {
+    let mut page = asking(Grant {
+        plugins: true,
+        fetch: vec![String::from("https://api.example.com")],
+        ..Grant::default()
+    });
+    let link = json!({ "url": "https://api.example.com/" });
+    let order = json!({ "after": link, "next": { "after": link, "next": { "list": true } } });
+    assert_eq!(page.order(&order), Reply::Waiting);
+    for kind in ["fetch", "fetch", "list"] {
+        let asked = page.asked();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].kind, kind);
+        let completion = page.respond(asked[0].clone());
+        page.complete(completion).expect("the next await waits");
+    }
+    assert_eq!(page.asked(), []);
     assert_eq!(
         page.shown(),
         json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools" }], "frozen": true } })
