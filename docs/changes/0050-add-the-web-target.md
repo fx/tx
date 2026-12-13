@@ -61,7 +61,7 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
 - **Decision**: A worker per plugin rather than an engine compiled to WebAssembly.
   - **Why**: The browser already has an engine and a boundary; the prototype used it successfully.
   - **Alternatives considered**: Compiling the desktop engine to WebAssembly, which the engine binding does not support for this target.
-- **Decision**: Drive browser tests with a permissively licensed browser automation tool pinned through `mise`.
+- **Decision**: Drive browser tests with a browser automation tool pinned through `mise`.
   - **Why**: The prototype was verified by hand the same way.
   - **Alternatives considered**: Hand verification only, which is how the known gaps stayed open.
 

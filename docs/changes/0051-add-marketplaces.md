@@ -83,7 +83,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Open Questions
 
-- [ ] Which range implementation is used: an existing permissively licensed crate if it passes the reference cases, or one written for `tx`?
+- [ ] Which range implementation is used: an existing crate if it passes the reference cases, or one written for `tx`?
 
 ## References
 

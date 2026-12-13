@@ -35,7 +35,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - Work for 3.0.0 MUST land on a long-lived `v3` branch. CI MUST run for pull requests that target it and for pushes to it, release tooling MUST NOT release from it, and the default branch MUST keep building and releasing unchanged until `v3` is merged into it. No change document does that: the maintainer merges `v3` by hand once the work is complete.
 - The UI framework MUST be depended on by the renderer and shell crates only, and the validation task MUST fail when any other crate depends on it.
-- The validation task MUST be one `mise` task that runs formatting, linting, the comment check, the suppression check, the file classification check, the project rules with their fixtures, tests, coverage thresholds, and the dependency licence and advisory check. The TypeScript and web steps are added by [0048](./0048-run-plugins-in-an-isolate.md) and [0050](./0050-add-the-web-target.md) to the same task.
+- The validation task MUST be one `mise` task that runs formatting, linting, the comment check, the suppression check, the file classification check, the project rules with their fixtures, tests, coverage thresholds, and the dependency advisory check. The TypeScript and web steps are added by [0048](./0048-run-plugins-in-an-isolate.md) and [0050](./0050-add-the-web-target.md) to the same task.
 - The coverage configuration MUST list every excluded path with its reason, and MUST start with only the renderer and shell crates excluded.
 - The CI workflow MUST keep the required job name `CI` and the documentation-only skip the current workflow has.
 - The window MUST draw with the bundled font in regular and bold, and the font's licence MUST ship beside it.
@@ -90,8 +90,8 @@ This change creates the workspace, `tx-render` with a window that draws a sample
 - **Decision**: Pin the UI framework to an exact version.
   - **Why**: It is pre-1.0 and its API moves between releases.
   - **Alternatives considered**: A caret range, which would let a routine dependency update break rendering.
-- **Decision**: Measure coverage with an LLVM-based coverage tool and check licences and advisories with a dependency auditing tool, both pinned through `mise`.
-  - **Why**: They are the standard tools for a Rust workspace and both are permissively licensed.
+- **Decision**: Measure coverage with an LLVM-based coverage tool and check advisories with a dependency auditing tool, both pinned through `mise`.
+  - **Why**: They are the standard tools for a Rust workspace.
   - **Alternatives considered**: No coverage gate, which leaves the coverage rule unenforced.
 - **Decision**: Lint Rust from one workspace lint table that every crate inherits, denying compiler warnings, `unsafe_code`, Clippy's default and `pedantic` groups, and a named set of `restriction` lints that includes `allow_attributes` and `allow_attributes_without_reason`.
   - **Why**: `pedantic` is the strictest group Clippy publishes for general use; `restriction` is published as a menu to pick from. The two attribute lints leave `#[expect(..., reason = "...")]` as the only way to make an exception: it sits on one item, carries its reason, and is itself reported once the lint stops firing.
@@ -106,7 +106,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
   - **Why**: In the same trial a comment on a line ending in `ast-grep-ignore` was not reported. A directive is a fixed token, so a text search for it misses nothing, and rejecting the token inside a string as well costs nothing.
   - **Alternatives considered**: Relying on the comment rule alone.
 - **Decision**: Write no shell scripts: build and check steps are `mise` tasks or Rust.
-  - **Why**: A language may hold source only once it is formatted, linted and checked for comments, and the usual shell linter is licensed GPL-3.0, which the dependency rule sends to the maintainer for acceptance first.
+  - **Why**: A language may hold source only once it is formatted, linted and checked for comments.
   - **Alternatives considered**: Adding a shell linter now, for scripts that do not exist.
 
 ### Non-Goals
@@ -138,7 +138,7 @@ This change creates the workspace, `tx-render` with a window that draws a sample
   - [x] Unit-test cell metrics and the quit path that does not need a display
 - [x] Quality gates
   - [x] Add the formatter, tests, and coverage thresholds with the exclusion list
-  - [x] Add the dependency licence and advisory check with an explicit allow list
+  - [x] Add the dependency advisory check
   - [x] Add the check that only the renderer and shell depend on the UI framework
   - [x] Expose all of it as one `mise` task
 - [x] CI

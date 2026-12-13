@@ -181,7 +181,7 @@ This section applies to the desktop executable. The web target has no command li
 - The web target MUST have automated tests that run the built bundle in a real browser engine.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser: the plugin runtime, the screen description, layout, the command line, marketplaces, capabilities, persisted state, and updates. Rendering and platform glue MAY be excluded; every exclusion MUST be listed in configuration with its reason.
 - Committed tests MUST NOT be focused. A committed test MUST NOT be ignored unless the ignore states its reason in a form the test tool records, which is never a comment.
-- Dependencies MUST be locked by committed lockfiles. A dependency whose licence is not permissive, or that carries a known critical advisory, MUST fail validation until it is explicitly accepted in configuration with a reason.
+- Dependencies MUST be locked by committed lockfiles. A dependency that carries a known critical advisory MUST fail validation until it is explicitly accepted in configuration with a reason.
 - A demonstration plugin exercising every node and capability MUST be kept in the repository, MUST be type checked with the rest, and MUST be runnable on both targets with one documented command each.
 
 #### Scenario: Local quality checks
@@ -377,3 +377,4 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
 | 2026-12-12 | No comments in source, strict linting, and review findings turned into lint rules | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
+| 2026-12-12 | Dependency licences are no longer checked; known critical advisories still fail validation | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |

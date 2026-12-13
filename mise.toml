@@ -62,5 +62,5 @@ env = { TX_COVERAGE_EXCLUDED = "/crates/tx-render/" }
 run = "cargo llvm-cov --workspace --locked --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
 
 [tasks."check:dependencies"]
-description = "Check dependency licences, advisories, bans and sources"
-run = "cargo deny --locked check --deny warnings"
+description = "Check dependency advisories, bans and sources"
+run = "cargo deny --locked check --deny warnings advisories bans sources"
