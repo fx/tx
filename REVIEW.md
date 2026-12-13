@@ -1,5 +1,11 @@
 # PR Review
 
+## tx 3 conventions that are not findings
+
+- Platforms: tx 3 supports Linux and the web only. macOS, Windows, Android and iOS are planned and must not be claimed as supported, and their builds are a non-goal of the 3.0.0 release. Do not ask for Windows or macOS portability, and do not flag Unix-only APIs (`std::os::unix`, libc flags) in tx 3 crates.
+- Version: on `v3` the Rust workspace version is the placeholder `0.0.0` until the release tooling (docs/changes/0059) writes the one version into the workspace, package and plugin API declarations. Do not flag code that takes the tx version from the workspace (`CARGO_PKG_VERSION`) or compatibility results that follow from the placeholder.
+- Change ownership: each tx 3 pull request implements the change document named in its description. Behaviour that a later change document owns, in its tasks or in this PR's change document Non-Goals, is not a finding here; command exit-status mapping, for example, belongs to docs/changes/0052. Before reporting that code violates the spec, confirm the requirement exists in the linked spec or change document.
+
 ## Critical: Trusted Marketplace Execution
 
 Marketplace plugins are explicitly trusted code and execute with tx's permissions. Dependency-install lifecycle scripts are therefore not a sandbox boundary. Do not require arbitrary timeouts for Git or Bun operations unless the specification defines one.

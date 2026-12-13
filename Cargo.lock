@@ -5045,6 +5045,7 @@ name = "tx-cli"
 version = "0.0.0"
 dependencies = [
  "tempfile",
+ "tx-market",
  "tx-render",
 ]
 
@@ -5062,6 +5063,12 @@ dependencies = [
 [[package]]
 name = "tx-market"
 version = "0.0.0"
+dependencies = [
+ "regex",
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "tx-plugin"

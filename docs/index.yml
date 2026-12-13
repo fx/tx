@@ -444,7 +444,7 @@ changes:
     path: changes/0051-add-marketplaces.md
     description: Implement marketplace manifests, names, add, list, remove, install, reduced retrieval, local sources, compatibility and web export
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0047"]
   - id: "0052"
     name: add-the-launch-surface
