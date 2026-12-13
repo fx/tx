@@ -72,7 +72,9 @@ impl<E: Engine + Clone> Sessions<E> {
         match start.first {
             First::Home => sessions.home().await,
             First::Plugin(launch) => sessions.open(launch).await,
-            First::Refused { name, failure } => sessions.show(Showing::Refused { name, failure }),
+            First::Refused { name, failure } => {
+                sessions.show(Showing::Refused { name, failure }).await;
+            }
             First::Running { launch, isolate } => {
                 let session = Session::adopt(
                     sessions.engine.clone(),
@@ -83,7 +85,7 @@ impl<E: Engine + Clone> Sessions<E> {
                 )
                 .await;
                 sessions.opened.push(session);
-                sessions.show(Showing::Session(0));
+                sessions.show(Showing::Session(0)).await;
             }
         }
         sessions
@@ -149,6 +151,9 @@ impl<E: Engine + Clone> Sessions<E> {
             .iter()
             .position(|session| session.launch().name == launch.name);
         let index = if let Some(index) = kept {
+            if self.index() != Some(index) {
+                self.opened[index].shown(true).await;
+            }
             self.opened[index].resize(size).await;
             index
         } else {
@@ -157,7 +162,7 @@ impl<E: Engine + Clone> Sessions<E> {
             self.opened.push(session);
             self.opened.len() - 1
         };
-        self.show(Showing::Session(index));
+        self.show(Showing::Session(index)).await;
     }
 
     pub async fn home(&mut self) {
@@ -168,27 +173,37 @@ impl<E: Engine + Clone> Sessions<E> {
                     name: name.clone(),
                     failure: failure.clone(),
                 };
-                self.show(showing);
+                self.show(showing).await;
             }
-            Home::Unclaimed => self.show(Showing::Unclaimed),
+            Home::Unclaimed => self.show(Showing::Unclaimed).await,
+        }
+    }
+
+    fn index(&self) -> Option<usize> {
+        match self.showing {
+            Showing::Session(index) => Some(index),
+            _ => None,
         }
     }
 
     fn current(&self) -> Option<&Session<E>> {
-        match self.showing {
-            Showing::Session(index) => self.opened.get(index),
-            _ => None,
-        }
+        self.index().and_then(|index| self.opened.get(index))
     }
 
     fn current_mut(&mut self) -> Option<&mut Session<E>> {
-        match self.showing {
-            Showing::Session(index) => self.opened.get_mut(index),
-            _ => None,
-        }
+        self.index().and_then(|index| self.opened.get_mut(index))
     }
 
-    fn show(&mut self, showing: Showing) {
+    async fn show(&mut self, showing: Showing) {
+        let entered = match showing {
+            Showing::Session(index) => Some(index),
+            _ => None,
+        };
+        if let Some(left) = self.index().filter(|left| Some(*left) != entered)
+            && let Some(session) = self.opened.get_mut(left)
+        {
+            session.shown(false).await;
+        }
         self.showing = showing;
         self.render();
     }

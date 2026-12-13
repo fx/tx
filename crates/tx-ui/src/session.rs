@@ -281,6 +281,15 @@ impl<E: Engine> Session<E> {
         self.view().await;
     }
 
+    pub async fn shown(&mut self, shown: bool) {
+        let Shown::Running(running) = &mut self.shown else {
+            return;
+        };
+        if let Err(failure) = running.isolate.show(shown).await {
+            self.fail(failure);
+        }
+    }
+
     #[must_use]
     pub fn due(&self) -> Option<Duration> {
         let Shown::Running(running) = &self.shown else {
