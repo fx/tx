@@ -4,7 +4,7 @@ use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
 use std::time::Instant;
 
 use serde_json::Value;
-use tx_plugin::{Cause, Engine, Failure, Isolate, Offer, Plugin, Reply, Settlement};
+use tx_plugin::{Cause, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement};
 
 use crate::{
     Content, Description, Drawing, Frame, Interactive, Key, Node, Press, Reserved, Size, Style,
@@ -180,6 +180,13 @@ pub struct Session<E: Engine> {
     dialogs: Dialogs,
     frame: Frame,
     composed: Duration,
+}
+
+fn opened(busy: bool, request: &HostRequest, now: Duration) -> Result<Dialog, String> {
+    if busy {
+        return Err(String::from("a dialog is already open"));
+    }
+    Dialog::open(&request.member, &request.argument, now)
 }
 
 fn look(now: Duration) -> Look {
@@ -462,7 +469,7 @@ impl<E: Engine> Session<E> {
                 return Ok(());
             }
             for request in requests {
-                match Dialog::open(&request.member, &request.argument, now) {
+                match opened(running.asked.is_some(), &request, now) {
                     Ok(dialog) => {
                         running.asked = Some(Asked {
                             id: request.id,
