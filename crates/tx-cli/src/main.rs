@@ -185,7 +185,8 @@ fn plugin(environment: &Environment, name: &OsStr, args: &[OsString]) -> ExitCod
     let found = match &catalog {
         Ok(catalog) => {
             let name = name.to_string_lossy();
-            match launch::resolve(&catalog.offerings(), &name) {
+            let offerings = catalog.offerings();
+            match launch::resolve(&offerings, &name) {
                 Resolution::Owned(found) => launch_of(
                     owner(catalog, found),
                     found.plugin,
@@ -198,8 +199,11 @@ fn plugin(environment: &Environment, name: &OsStr, args: &[OsString]) -> ExitCod
                 }
                 Resolution::Incompatible { reason, .. } => return fail(reason),
                 Resolution::Unknown => {
-                    return fail(&format!(
-                        "unknown command {name:?}; run tx --help to list the host commands and the installed plugins"
+                    return fail(&launch::unknown(
+                        &offerings,
+                        &format!(
+                            "unknown command {name:?}; run tx --help to list the host commands and the installed plugins"
+                        ),
                     ));
                 }
             }

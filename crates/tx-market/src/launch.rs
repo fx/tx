@@ -2,6 +2,7 @@ use crate::manifest::{Manifest, Plugin};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Offering<'a> {
+    pub name: &'a str,
     pub manifest: Option<&'a Manifest>,
     pub refusal: Option<&'a str>,
 }
@@ -69,6 +70,21 @@ pub fn resolve<'a>(offerings: &[Offering<'a>], name: &str) -> Resolution<'a> {
             })
         })
         .unwrap_or(Resolution::Unknown)
+}
+
+#[must_use]
+pub fn unknown(offerings: &[Offering<'_>], message: &str) -> String {
+    let broken = offerings.iter().filter_map(|offering| match offering {
+        Offering {
+            manifest: None,
+            refusal: Some(reason),
+            name,
+        } => Some(format!(
+            "; marketplace {name} is broken and may offer it: {reason}"
+        )),
+        _ => None,
+    });
+    std::iter::once(message.to_owned()).chain(broken).collect()
 }
 
 #[must_use]

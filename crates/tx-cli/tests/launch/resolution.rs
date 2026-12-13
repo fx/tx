@@ -121,6 +121,39 @@ fn an_unknown_command_is_reported_with_tx_help() {
 }
 
 #[test]
+fn a_broken_marketplace_owns_nothing_and_is_named_when_a_name_is_unknown() {
+    let sandbox = Sandbox::new();
+    sandbox.raw_marketplace("aaa", "[]", &[]);
+    sandbox.marketplace(
+        "bbb",
+        r#"{"name": "launcher", "entry": "l.ts", "home": true}, {"name": "tool", "entry": "t.ts"}"#,
+        &[
+            ("l.ts", ""),
+            (
+                "t.ts",
+                "tx.command((invocation: Invocation) => { invocation.out(\"healthy\"); });\n",
+            ),
+        ],
+    );
+    let ran = sandbox.run(&["tool"]);
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (Some(0), "healthy", "")
+    );
+    let listing = sandbox.run(&["marketplace", "list"]);
+    assert!(
+        listing.out.contains("  launcher (has the home screen)\n"),
+        "{listing:?}"
+    );
+    let ran = sandbox.run(&["nosuch"]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    assert_eq!(
+        ran.err,
+        "tx: unknown command \"nosuch\"; run tx --help to list the host commands and the installed plugins; marketplace aaa is broken and may offer it: invalid manifest .tx/config.json: must be a JSON object\n"
+    );
+}
+
+#[test]
 fn update_is_reserved_for_the_host() {
     let sandbox = Sandbox::new();
     sandbox.marketplace(

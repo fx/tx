@@ -35,18 +35,22 @@ fn the_first_claim_that_owns_its_name_has_the_home_screen() {
     );
     let offerings = [
         Offering {
+            name: "aaa",
             manifest: Some(&refused),
             refusal: Some("marketplace aaa requires tx >=9"),
         },
         Offering {
+            name: "broken",
             manifest: None,
-            refusal: None,
+            refusal: Some("invalid manifest .tx/config.json: expected an object"),
         },
         Offering {
+            name: "alpha",
             manifest: Some(&alpha),
             refusal: None,
         },
         Offering {
+            name: "beta",
             manifest: Some(&beta),
             refusal: None,
         },
@@ -89,14 +93,17 @@ fn a_name_resolves_to_its_owner_a_withheld_plugin_or_an_incompatible_marketplace
     );
     let offerings = [
         Offering {
+            name: "aaa",
             manifest: Some(&refused),
             refusal: Some("too new"),
         },
         Offering {
+            name: "broken",
             manifest: None,
-            refusal: None,
+            refusal: Some("invalid manifest .tx/config.json: expected an object"),
         },
         Offering {
+            name: "tools",
             manifest: Some(&tools),
             refusal: None,
         },
@@ -123,6 +130,14 @@ fn a_name_resolves_to_its_owner_a_withheld_plugin_or_an_incompatible_marketplace
         }
     );
     assert_eq!(launch::resolve(&offerings, "absent"), Resolution::Unknown);
+    assert_eq!(
+        launch::unknown(&offerings, "unknown plugin \"absent\""),
+        "unknown plugin \"absent\"; marketplace broken is broken and may offer it: invalid manifest .tx/config.json: expected an object"
+    );
+    assert_eq!(
+        launch::unknown(&[offerings[0], offerings[2]], "unknown plugin \"absent\""),
+        "unknown plugin \"absent\""
+    );
 }
 
 fn add(sandbox: &Sandbox, name: &str, plugins: &str) {

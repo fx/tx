@@ -64,10 +64,12 @@ impl Marketplace {
             State::Ready {
                 compatibility: Compatibility::Refused(reason),
                 ..
-            } => Some(reason.as_str()),
-            _ => None,
+            }
+            | State::Broken(reason) => Some(reason.as_str()),
+            State::Ready { .. } => None,
         };
         Offering {
+            name: &self.name,
             manifest: self.manifest(),
             refusal,
         }
