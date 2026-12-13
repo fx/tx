@@ -104,4 +104,6 @@ pub trait Isolate {
         id: u64,
         settlement: Settlement,
     ) -> impl Future<Output = Result<(), Failure>>;
+
+    fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>>;
 }

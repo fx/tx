@@ -547,6 +547,10 @@ impl Isolate for DesktopIsolate {
     ) -> impl Future<Output = Result<(), Failure>> {
         future::ready(DesktopIsolate::settle(self, id, settlement))
     }
+
+    fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>> {
+        future::ready(DesktopIsolate::show(self, shown))
+    }
 }
 
 impl DesktopIsolate {
@@ -781,6 +785,21 @@ impl DesktopIsolate {
             self.failed = Some(failure.clone());
         }
         settled
+    }
+
+    pub fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                host.get::<_, Function>("show")?.call::<_, ()>((shown,))
+            })
+        })
     }
 }
 

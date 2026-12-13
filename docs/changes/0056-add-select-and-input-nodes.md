@@ -54,6 +54,9 @@ The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, 
 - **Decision**: Correct the spec's multiple-column reference rendering from a 40-cell frame to the 18-cell frame its content gives.
   - **Why**: Its four labels and its title `Which hosts?` need 18 cells, and Presentation requires that "a frame MUST fit its content", so no request can produce the 40-cell frame the illustration showed; the normative rule wins over the illustration. The select reference rendering needs no correction: its 40-cell frame is what a filtered list holding a 36-cell option hidden above the window gives, because fields are measured over every visible option rather than over the rows in the window.
   - **Alternatives considered**: Padding frames to a minimum width, which the fit-content rule forbids.
+- **Decision**: The host marks a plugin's screen as being shown, through `Isolate::show`, and the promise forms are refused whenever it is not marked: during evaluation, in a plugin that offers no screen, and in any command call and its continuations.
+  - **Why**: Dialog Forms makes a promise form available "only while that screen is the one being shown", and only the host knows when that is. A single host-set state, kept where plugin code cannot reach it, is also the one switch that the provided-capability calls of [0060](./0060-let-plugins-provide-capabilities.md) and the switching between plugins of [0052](./0052-add-the-launch-surface.md) need to clear.
+  - **Alternatives considered**: Inferring it inside the plugin from which call is running, which misses evaluation and continuations and which every later context would have to extend.
 
 ### Non-Goals
 

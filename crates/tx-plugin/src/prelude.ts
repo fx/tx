@@ -23,6 +23,7 @@ interface Host {
   readonly verdict: (value: unknown) => Verdict;
   readonly taken: () => string;
   readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
+  readonly show: (showing: boolean) => void;
 }
 
 type Emit = (stream: number, text: string) => void;
@@ -54,6 +55,7 @@ interface Offers {
   run: Run;
   readonly emit: Emit;
   headless: boolean;
+  showing: boolean;
   dialog: boolean;
   next: number;
   asked: Asked[];
@@ -149,14 +151,28 @@ const ask = (
   });
 };
 
+const unshown = (offers: Offers): string | undefined => {
+  if (offers.headless) {
+    return "a command cannot show a dialog";
+  }
+  if (offers.screen === undefined) {
+    return "the plugin offers no screen";
+  }
+  if (!offers.showing) {
+    return "the plugin's screen is not being shown";
+  }
+  if (offers.dialog) {
+    return "a dialog is already open";
+  }
+  return undefined;
+};
+
 const shown =
   (offers: Offers, member: string) =>
   (request: unknown): Promise<never> => {
-    if (offers.headless) {
-      return Promise.reject(new Error(`tx.${member} is refused: a command cannot show a dialog`));
-    }
-    if (offers.dialog) {
-      return Promise.reject(new Error(`tx.${member} is refused: a dialog is already open`));
+    const reason = unshown(offers);
+    if (reason !== undefined) {
+      return Promise.reject(new Error(`tx.${member} is refused: ${reason}`));
     }
     return ask(offers, member, request, true) as Promise<never>;
   };
@@ -323,7 +339,8 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
 const discard: Emit = (): void => undefined;
 
 export function install(version: string, copied: Copier, emit: Emit = discard): Host {
-  const offers: Offers = {
+  const offers: Offers = intrinsic.create(null);
+  intrinsic.assign(offers, {
     screen: undefined,
     command: undefined,
     sealed: false,
@@ -331,12 +348,13 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     run: { readers: [], opened: undefined },
     emit,
     headless: false,
+    showing: false,
     dialog: false,
     next: 1,
     asked: [],
     waiting: intrinsic.create(null),
     copied,
-  };
+  });
   Object.defineProperty(globalThis, "tx", { value: api(version, offers) });
   return Object.freeze({
     offered: (): Offered => ({
@@ -377,6 +395,9 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
       } else {
         waiter.reject(new Error(String(outcome)));
       }
+    },
+    show: (showing: boolean): void => {
+      offers.showing = showing === true;
     },
   });
 }

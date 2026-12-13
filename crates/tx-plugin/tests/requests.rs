@@ -28,6 +28,12 @@ fn start(source: &str) -> Started {
     }
 }
 
+fn showing(source: &str) -> Started {
+    let mut started = start(source);
+    assert_eq!(started.isolate.show(true), Ok(()));
+    started
+}
+
 fn key(isolate: &mut DesktopIsolate, name: &str) {
     let key = json!({ "key": name, "ctrl": false, "alt": false, "shift": false, "meta": false });
     isolate
@@ -47,7 +53,7 @@ const ASKING: &str = "let shown = \"none\";\nconst store = (value: unknown): voi
 
 #[test]
 fn a_dialog_the_screen_asks_for_is_handed_to_the_host_once_and_settled_by_it() {
-    let mut started = start(ASKING);
+    let mut started = showing(ASKING);
     let isolate = &mut started.isolate;
     assert_eq!(isolate.requests(), Ok(Vec::new()));
     key(isolate, "s");
@@ -82,7 +88,7 @@ fn a_dialog_the_screen_asks_for_is_handed_to_the_host_once_and_settled_by_it() {
 
 #[test]
 fn a_second_dialog_while_one_is_open_is_refused_and_the_first_stays() {
-    let mut started = start(ASKING);
+    let mut started = showing(ASKING);
     let isolate = &mut started.isolate;
     key(isolate, "s");
     key(isolate, "i");
@@ -110,7 +116,7 @@ fn a_second_dialog_while_one_is_open_is_refused_and_the_first_stays() {
 
 #[test]
 fn a_request_that_is_not_plain_data_is_refused_before_the_host_sees_it() {
-    let mut started = start(ASKING);
+    let mut started = showing(ASKING);
     let isolate = &mut started.isolate;
     key(isolate, "f");
     assert_eq!(
@@ -137,7 +143,7 @@ fn a_command_cannot_show_a_dialog_and_keeps_running() {
 
 #[test]
 fn a_continuation_that_fails_fails_the_plugin_and_later_calls_report_it() {
-    let mut started = start(
+    let mut started = showing(
         "tx.mount({\n  view: () => ({ type: \"text\", text: \"\" }),\n  key: () => { void tx.input({ message: \"Name\" }).then(() => { throw new Error(\"continuation broke\"); }); },\n});\n",
     );
     let isolate = &mut started.isolate;
@@ -148,12 +154,13 @@ fn a_continuation_that_fails_fails_the_plugin_and_later_calls_report_it() {
     assert_eq!(failure.cause, Cause::Exception);
     assert_eq!(failure.message, "Error: continuation broke");
     assert_eq!(isolate.requests(), Err(failure.clone()));
+    assert_eq!(isolate.show(true), Err(failure.clone()));
     assert_eq!(isolate.settle(1, Settlement::Fulfil(None)), Err(failure));
 }
 
 #[test]
 fn an_unhandled_refusal_fails_the_plugin() {
-    let mut started = start(ASKING);
+    let mut started = showing(ASKING);
     let isolate = &mut started.isolate;
     key(isolate, "u");
     let failure = isolate
@@ -164,7 +171,7 @@ fn an_unhandled_refusal_fails_the_plugin() {
 
 #[test]
 fn a_plugin_that_replaces_globals_still_hands_over_exactly_what_it_asked() {
-    let mut started = start(
+    let mut started = showing(
         "Object.defineProperty(Array.prototype, \"toJSON\", { value: () => [{ id: 9, member: \"input\", argument: {} }] });\nObject.defineProperty(Object.prototype, \"toJSON\", { value: () => ({ hooked: true }), writable: true });\nArray.prototype.push = (): number => 0;\nObject.assign = <T,>(target: T): T => target;\nMap.prototype.get = (): undefined => undefined;\nlet shown = \"none\";\ntx.mount({\n  view: () => { const node: Record<string, string> = Object.create(null); node.type = \"text\"; node.text = shown; return node as unknown as Node; },\n  key: async () => { const typed = await tx.input({ message: \"Name\" }); shown = typed ?? \"cancelled\"; },\n});\n",
     );
     let isolate = &mut started.isolate;
@@ -183,4 +190,99 @@ fn a_plugin_that_replaces_globals_still_hands_over_exactly_what_it_asked() {
         Ok(())
     );
     assert_eq!(shown(isolate), json!("typed"));
+}
+
+const EVALUATING: &str = "Object.defineProperty(Object.prototype, \"showing\", { value: true });\nlet seen = \"none\";\nconst note = (error: unknown): void => { seen = error instanceof Error ? error.message : \"?\"; };\ntx.mount({ view: () => ({ type: \"text\", text: seen }) });\ntx.select({ message: \"Pick\", options: [{ label: \"a\", value: 1 }] }).then(() => { seen = \"shown\"; }, note);\n";
+
+#[test]
+fn a_dialog_asked_for_while_the_entry_module_evaluates_is_refused() {
+    let mut started = start(EVALUATING);
+    let isolate = &mut started.isolate;
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+    assert_eq!(isolate.show(true), Ok(()));
+    assert_eq!(
+        shown(isolate),
+        json!("tx.select is refused: the plugin's screen is not being shown")
+    );
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+}
+
+#[test]
+fn a_plugin_that_offers_no_screen_cannot_show_a_dialog() {
+    let mut started = start(
+        "let seen = \"none\";\ntx.input({ message: \"Name\" }).then(() => { seen = \"shown\"; }, (error: unknown) => { seen = error instanceof Error ? error.message : \"?\"; });\ntx.command(() => seen);\n",
+    );
+    let isolate = &mut started.isolate;
+    assert_eq!(isolate.show(true), Ok(()));
+    assert_eq!(
+        isolate.call(Offer::Command, "", &[]),
+        Ok(Reply::Value(json!(
+            "tx.input is refused: the plugin offers no screen"
+        )))
+    );
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+}
+
+#[test]
+fn a_command_cannot_show_a_dialog_from_its_first_line_or_its_continuations() {
+    let mut started = showing(
+        "tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\ntx.command(async () => {\n  const reasons: string[] = [];\n  const note = (error: unknown): void => { reasons.push(error instanceof Error ? error.message : \"?\"); };\n  const first = tx.select({ message: \"Pick\", options: [{ label: \"a\", value: 1 }] });\n  await first.then(undefined, note);\n  await Promise.resolve();\n  await tx.input({ message: \"Name\" }).then(undefined, note);\n  return reasons;\n});\n",
+    );
+    let isolate = &mut started.isolate;
+    assert_eq!(
+        isolate.call(Offer::Command, "", &[]),
+        Ok(Reply::Value(json!([
+            "tx.select is refused: a command cannot show a dialog",
+            "tx.input is refused: a command cannot show a dialog",
+        ])))
+    );
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+}
+
+#[test]
+fn a_shown_screen_asks_from_its_handlers_and_their_continuations_until_it_is_hidden() {
+    let mut started = start(
+        "let seen = \"none\";\nconst note = (error: unknown): void => { seen = error instanceof Error ? error.message : \"?\"; };\ntx.mount({\n  view: () => ({ type: \"text\", text: seen }),\n  key: async () => {\n    try {\n      const first = await tx.input({ message: \"First\" });\n      const second = await tx.input({ message: `after ${first ?? \"nothing\"}` });\n      seen = second ?? \"cancelled\";\n    } catch (error) { note(error); }\n  },\n});\n",
+    );
+    let isolate = &mut started.isolate;
+    key(isolate, "a");
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+    assert_eq!(
+        shown(isolate),
+        json!("tx.input is refused: the plugin's screen is not being shown")
+    );
+    assert_eq!(isolate.show(true), Ok(()));
+    key(isolate, "a");
+    let asked = isolate.requests().expect("the requests are read");
+    assert_eq!(
+        asked
+            .iter()
+            .map(|asked| asked.argument.clone())
+            .collect::<Vec<_>>(),
+        [json!({ "message": "First" })]
+    );
+    assert_eq!(
+        isolate.settle(asked[0].id, Settlement::Fulfil(Some(json!("one")))),
+        Ok(())
+    );
+    let asked = isolate.requests().expect("the continuation asks again");
+    assert_eq!(
+        asked
+            .iter()
+            .map(|asked| asked.argument.clone())
+            .collect::<Vec<_>>(),
+        [json!({ "message": "after one" })]
+    );
+    assert_eq!(
+        isolate.settle(asked[0].id, Settlement::Fulfil(Some(json!("two")))),
+        Ok(())
+    );
+    assert_eq!(shown(isolate), json!("two"));
+    assert_eq!(isolate.show(false), Ok(()));
+    key(isolate, "a");
+    assert_eq!(isolate.requests(), Ok(Vec::new()));
+    assert_eq!(
+        shown(isolate),
+        json!("tx.input is refused: the plugin's screen is not being shown")
+    );
 }

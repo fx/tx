@@ -340,6 +340,7 @@ impl<E: Engine> Session<E> {
         started: Result<E::Isolate, Failure>,
     ) -> Result<E::Isolate, Failure> {
         let mut isolate = started?;
+        isolate.show(true).await?;
         if !launch.args.is_empty() {
             let args = Value::from(launch.args.clone());
             isolate.call(Offer::Screen, "open", &[args]).await?;
