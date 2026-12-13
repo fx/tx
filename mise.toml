@@ -1,0 +1,7 @@
+[tools]
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+ast-grep = "0.51.3"
+rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
+bun = "1.4.4"
+"npm:typescript" = "7.0.2"
