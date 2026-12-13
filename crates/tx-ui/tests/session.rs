@@ -415,6 +415,18 @@ fn a_description_that_is_not_plain_data_fails_with_the_path_to_it() {
             "tx.mount({ view: () => ({ type: \"col\", children: new Proxy([], { get: (target: unknown[], key: string | symbol): unknown => (key === \"length\" ? \"many\" : Reflect.get(target, key)) }) }) as unknown as Node });\n",
             "root.children is not a plain array",
         ),
+        (
+            "tx.mount({ view: () => { const children: unknown[] = [{ type: \"text\", text: \"x\" }]; Object.assign(children, { extra: () => 1 }); return { type: \"col\", children } as unknown as Node; } });\n",
+            "root.children is not a plain array",
+        ),
+        (
+            "tx.mount({ view: () => { const children: unknown[] = [{ type: \"text\", text: \"x\" }]; Object.assign(children, { extra: \"plain\" }); return { type: \"col\", children } as unknown as Node; } });\n",
+            "root.children is not a plain array",
+        ),
+        (
+            "tx.mount({ view: () => { const children: unknown[] = [{ type: \"text\", text: \"x\" }]; Object.assign(children, { \"01\": 1 }); return { type: \"col\", children } as unknown as Node; } });\n",
+            "root.children is not a plain array",
+        ),
     ];
     for (source, path) in cases {
         let session = Market::new(source).open();
@@ -625,4 +637,24 @@ fn a_long_message_is_cut_only_after_the_spacer_and_the_position_are_gone() {
         screen(false, message, 4),
         ["sample failed", "one", "two", KEYS]
     );
+}
+
+#[test]
+fn holes_read_as_nothing_and_symbol_keyed_members_are_never_read() {
+    let session = Market::new(
+        "tx.mount({ view: () => { const node = { type: \"col\", gap: 0, children: [{ type: \"text\", text: \"after a hole\" }] }; Object.assign(node, { [Symbol(\"hidden\")]: () => 1 }); const holey: unknown[] = []; holey[2] = { type: \"text\", text: \"x\" }; Object.assign(node.children[0] ?? {}, { [Symbol(\"also\")]: new Map() }); return { type: \"col\", children: [node, { type: \"row\", children: holey }] } as unknown as Node; } });\n",
+    )
+    .open();
+    assert_eq!(
+        session.failure().map(|failure| failure.message.as_str()),
+        Some(
+            "the plugin described an invalid screen: root.children[1].children[0] is null, not a node"
+        )
+    );
+    let session = Market::new(
+        "tx.mount({ view: () => { const node = { type: \"text\", text: \"symbols ignored\" }; Object.assign(node, { [Symbol(\"hidden\")]: () => 1 }); return node as Node; } });\n",
+    )
+    .open();
+    assert_eq!(session.failure(), None);
+    assert_eq!(first(&session), "symbols ignored");
 }
