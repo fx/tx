@@ -2,6 +2,7 @@
 "aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 ast-grep = "0.51.3"
+biome = "2.6.10"
 rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
 bun = "1.4.4"
 "npm:typescript" = "7.0.2"
@@ -11,6 +12,8 @@ description = "Run the complete validation that CI runs"
 depends = [
   "check:format",
   "check:lint",
+  "check:typescript",
+  "check:types",
   "check:files",
   "check:comments",
   "check:suppressions",
@@ -27,6 +30,14 @@ run = "cargo fmt --all --check"
 [tasks."check:lint"]
 description = "Lint every crate against the workspace lint table"
 run = "cargo clippy --workspace --all-targets --locked"
+
+[tasks."check:typescript"]
+description = "Check that TypeScript and JavaScript source is formatted and passes the linter"
+run = "cargo run --quiet --locked --package tx-lint -- typescript"
+
+[tasks."check:types"]
+description = "Type-check every TypeScript project and compile each rejected type fixture apart from it"
+run = "cargo run --quiet --locked --package tx-lint -- types"
 
 [tasks."check:files"]
 description = "Check that every file is classified in lint/files.toml"
