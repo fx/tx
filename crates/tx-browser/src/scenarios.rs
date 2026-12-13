@@ -35,7 +35,7 @@ pub const SCENARIOS: [(&str, Scenario); 16] = [
         dialogs,
     ),
     (
-        "a grid node draws its table and printing from a screen is refused",
+        "a grid draws its table, keeps an undefined action and refuses printing from a screen",
         grid,
     ),
     ("each reserved key reaches the application", reserved),
@@ -502,11 +502,24 @@ fn grid(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.shows("print from the screen")?;
     chosen(&mut page, 5)?;
     page.shows(UNPRINTABLE)?;
-    page.close()?;
-    Ok(vec![
+    let mut notes = vec![
         format!("{} table lines as on the desktop", GRID_TABLE.len()),
         format!("print refused: {UNPRINTABLE}"),
-    ])
+    ];
+    for (position, answered) in [
+        (3, "value=\"beta\" action=undefined"),
+        (4, "tx.grid.select: value=\"beta\" action=undefined"),
+    ] {
+        chosen(&mut page, position)?;
+        page.shows("Fleet")?;
+        for _ in 0..2 {
+            chosen(&mut page, 1)?;
+        }
+        page.shows(answered)?;
+        notes.push(format!("acknowledged: {answered}"));
+    }
+    page.close()?;
+    Ok(notes)
 }
 
 fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {

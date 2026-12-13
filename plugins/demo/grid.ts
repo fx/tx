@@ -1,6 +1,6 @@
 type State = "up" | "down" | "draining";
 
-type Action = "connect" | "logs";
+type Action = "connect" | "logs" | undefined;
 
 interface Host {
   readonly name: string;
@@ -66,7 +66,10 @@ const none: GridContent = {
 
 const actions = (host: Host): GridAction<Action>[] => {
   if (host.state === "down") {
-    return [{ label: "open logs", value: "logs" }];
+    return [
+      { label: "open logs", value: "logs" },
+      { label: "acknowledge", value: undefined },
+    ];
   }
   if (host.state === "draining") {
     return [];
@@ -90,11 +93,20 @@ const refused = (error: unknown): string => {
   return String(error);
 };
 
+const written = (value: unknown): string => JSON.stringify(value) ?? "undefined";
+
+const selected = (selection: GridSelection<string, Action>): string => {
+  if ("action" in selection) {
+    return `value=${written(selection.value)} action=${written(selection.action)}`;
+  }
+  return `value=${written(selection.value)}`;
+};
+
 const answered = (answer: GridSelection<string, Action> | undefined): string => {
   if (answer === undefined) {
     return "tx.grid.select: cancelled";
   }
-  return `tx.grid.select: ${JSON.stringify(answer)}`;
+  return `tx.grid.select: ${selected(answer)}`;
 };
 
 const scenarios: readonly Scenario[] = [
@@ -144,7 +156,7 @@ const said = (happened: NodeEvent): string => {
   if (happened.type === "cancel") {
     return `${happened.id}: cancelled`;
   }
-  return `${happened.id}: ${JSON.stringify(happened.result)}`;
+  return `${happened.id}: ${selected(happened.result as GridSelection<string, Action>)}`;
 };
 
 export const gridView = (): Node[] => {

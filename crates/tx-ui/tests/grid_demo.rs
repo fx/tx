@@ -208,18 +208,19 @@ fn the_demonstration_plugin_drives_a_grid_and_acts_on_a_row() {
     );
     keys(&mut session, &["enter", "down", "enter"]);
     settle(&mut session, &clock);
-    assert_eq!(
-        status(&session),
-        r#"rows-1: {"action":"logs","value":"alpha"}"#
-    );
+    assert_eq!(status(&session), r#"rows-1: value="alpha" action="logs""#);
     chosen(&mut session, &clock, 3);
     keys(&mut session, &["end", "up", "enter"]);
     settle(&mut session, &clock);
-    assert_eq!(status(&session), r#"rows-3: {"value":"delta"}"#);
+    assert_eq!(status(&session), r#"rows-3: value="delta""#);
+    chosen(&mut session, &clock, 3);
+    keys(&mut session, &["down", "enter", "down", "enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(status(&session), r#"rows-5: value="beta" action=undefined"#);
     chosen(&mut session, &clock, 3);
     keys(&mut session, &["down", "enter", "escape"]);
     keys(&mut session, &["escape"]);
-    assert_eq!(status(&session), "rows-5: cancelled");
+    assert_eq!(status(&session), "rows-7: cancelled");
 }
 
 #[test]
@@ -232,7 +233,14 @@ fn the_demonstration_plugin_asks_with_tx_grid_select_and_cannot_print_from_its_s
     settle(&mut session, &clock);
     assert_eq!(
         status(&session),
-        r#"tx.grid.select: {"action":"logs","value":"beta"}"#
+        r#"tx.grid.select: value="beta" action="logs""#
+    );
+    chosen(&mut session, &clock, 4);
+    keys(&mut session, &["down", "enter", "down", "enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"tx.grid.select: value="beta" action=undefined"#
     );
     chosen(&mut session, &clock, 4);
     keys(&mut session, &["escape"]);
