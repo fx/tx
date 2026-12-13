@@ -18,7 +18,8 @@ use rquickjs::{
 };
 
 use crate::{
-    Ending, Engine, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply, Streams, Value,
+    Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
+    Settlement, Streams, Value,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized,
         overtime,
@@ -534,6 +535,18 @@ impl Isolate for DesktopIsolate {
     ) -> impl Future<Output = Result<Reply, Failure>> {
         future::ready(DesktopIsolate::call(self, offer, member, arguments))
     }
+
+    fn requests(&mut self) -> impl Future<Output = Result<Vec<HostRequest>, Failure>> {
+        future::ready(DesktopIsolate::requests(self))
+    }
+
+    fn settle(
+        &mut self,
+        id: u64,
+        settlement: Settlement,
+    ) -> impl Future<Output = Result<(), Failure>> {
+        future::ready(DesktopIsolate::settle(self, id, settlement))
+    }
 }
 
 impl DesktopIsolate {
@@ -712,6 +725,62 @@ impl DesktopIsolate {
             }
         }
         None
+    }
+
+    pub fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        let text = self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                host.get::<_, Function>("taken")?.call::<_, String>(())
+            })
+        });
+        let list: Value = serde_json::from_str(&text?).unwrap_or_default();
+        Ok(list
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|asked| HostRequest {
+                id: asked["id"].as_u64().unwrap_or_default(),
+                member: asked["member"].as_str().unwrap_or_default().to_owned(),
+                argument: asked["argument"].clone(),
+            })
+            .collect())
+    }
+
+    pub fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let (fulfilled, outcome) = match settlement {
+            Settlement::Fulfil(value) => (true, value.map(|value| value.to_string())),
+            Settlement::Reject(reason) => (false, Some(Value::from(reason).to_string())),
+        };
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        let settled = self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            let host = sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                let outcome = match outcome {
+                    Some(text) => ctx.json_parse(text)?,
+                    None => JsValue::new_undefined(ctx.clone()),
+                };
+                host.get::<_, Function>("settle")?
+                    .call::<_, ()>((id, fulfilled, outcome))?;
+                Ok(host)
+            })?;
+            offered_by(sandbox, &ctx, &host).map(drop)
+        });
+        if let Err(failure) = &settled {
+            self.failed = Some(failure.clone());
+        }
+        settled
     }
 }
 

@@ -21,6 +21,8 @@ interface Host {
   readonly deliver: (text: string | undefined) => void;
   readonly opened: () => readonly string[] | undefined;
   readonly verdict: (value: unknown) => Verdict;
+  readonly taken: () => string;
+  readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
 }
 
 type Emit = (stream: number, text: string) => void;
@@ -32,6 +34,18 @@ interface Run {
   opened: readonly string[] | undefined;
 }
 
+interface Asked {
+  readonly id: number;
+  readonly member: string;
+  readonly argument: unknown;
+}
+
+interface Waiter {
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (reason: Error) => void;
+  readonly dialog: boolean;
+}
+
 interface Offers {
   screen: Screen | undefined;
   command: Command | undefined;
@@ -39,6 +53,12 @@ interface Offers {
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
+  headless: boolean;
+  dialog: boolean;
+  next: number;
+  asked: Asked[];
+  readonly waiting: Map<number, Waiter>;
+  readonly copied: Copier;
 }
 
 const intrinsic = Object.freeze({
@@ -47,6 +67,7 @@ const intrinsic = Object.freeze({
   freeze: Object.freeze,
   isArray: Array.isArray,
   isInteger: Number.isInteger,
+  stringify: JSON.stringify,
 });
 
 const OUT = 1;
@@ -54,7 +75,12 @@ const ERR = 2;
 const LOWEST = 0;
 const HIGHEST = 255;
 
-type Copier = (value: unknown) => unknown;
+interface Copied {
+  readonly problem: string | undefined;
+  readonly copy: unknown;
+}
+
+type Copier = (value: unknown, path?: string) => Copied;
 
 const refusal = (capability: string): Error =>
   new Error(
@@ -97,6 +123,37 @@ const capabilities = {
   }),
 };
 
+const ask = (
+  offers: Offers,
+  member: string,
+  argument: unknown,
+  dialog: boolean,
+): Promise<unknown> => {
+  const checked = offers.copied(argument, "request");
+  if (checked.problem !== undefined) {
+    return Promise.reject(new TypeError(`tx.${member} expects plain data: ${checked.problem}`));
+  }
+  const id = offers.next;
+  offers.next += 1;
+  return new Promise((resolve, reject) => {
+    offers.waiting.set(id, { resolve, reject, dialog });
+    offers.asked.push({ id, member, argument: checked.copy });
+    offers.dialog ||= dialog;
+  });
+};
+
+const shown =
+  (offers: Offers, member: string) =>
+  (request: unknown): Promise<never> => {
+    if (offers.headless) {
+      return Promise.reject(new Error(`tx.${member} is refused: a command cannot show a dialog`));
+    }
+    if (offers.dialog) {
+      return Promise.reject(new Error(`tx.${member} is refused: a dialog is already open`));
+    }
+    return ask(offers, member, request, true) as Promise<never>;
+  };
+
 const api = (version: string, offers: Offers): Tx =>
   Object.freeze({
     version,
@@ -114,6 +171,8 @@ const api = (version: string, offers: Offers): Tx =>
       }
       offers.command = run;
     },
+    select: shown(offers, "select"),
+    input: shown(offers, "input"),
     ...capabilities,
   });
 
@@ -228,6 +287,7 @@ const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
 
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
   if (target === "command") {
+    offers.headless = true;
     if (offers.command === undefined) {
       throw new Error("the plugin offers no command");
     }
@@ -263,6 +323,12 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
+    headless: false,
+    dialog: false,
+    next: 1,
+    asked: [],
+    waiting: new Map(),
+    copied,
   };
   Object.defineProperty(globalThis, "tx", { value: api(version, offers) });
   return Object.freeze({
@@ -284,5 +350,25 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     },
     opened: (): readonly string[] | undefined => offers.run.opened,
     verdict,
+    taken: (): string => {
+      const { asked } = offers;
+      offers.asked = [];
+      return intrinsic.stringify(asked);
+    },
+    settle: (id: number, fulfilled: boolean, outcome: unknown): void => {
+      const waiter = offers.waiting.get(id);
+      if (waiter === undefined) {
+        return;
+      }
+      offers.waiting.delete(id);
+      if (waiter.dialog) {
+        offers.dialog = false;
+      }
+      if (fulfilled) {
+        waiter.resolve(outcome);
+      } else {
+        waiter.reject(new Error(String(outcome)));
+      }
+    },
   });
 }

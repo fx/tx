@@ -57,7 +57,60 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number } & (
     | { src: string }
   );
 
-type Node = TextNode | RowNode | ColNode | BoxNode | ImageNode;
+interface TextField {
+  readonly type: "text";
+  readonly name: string;
+  readonly message: string;
+  readonly initialValue?: string;
+}
+
+type SelectOption<T> = {
+  readonly value: T;
+  readonly fields?: readonly TextField[];
+  readonly dialog?: SelectRequest<T> | TextField;
+  readonly selected?: boolean;
+} & (
+  | { readonly label: string; readonly cells?: never }
+  | { readonly cells: readonly string[]; readonly label?: never }
+);
+
+interface SelectRequest<T> {
+  readonly message: string;
+  readonly options: readonly SelectOption<T>[];
+  readonly headers?: readonly string[];
+  readonly filter?: "typed" | "always";
+  readonly expand?: "enter" | "tab";
+  readonly multiple?: boolean;
+}
+
+interface SelectResult<T> {
+  readonly value: T;
+  readonly values: Readonly<Record<string, string>>;
+  readonly selected: readonly T[];
+}
+
+interface InputRequest {
+  readonly message: string;
+  readonly initialValue?: string;
+}
+
+type SelectNode<T = unknown> = Sizing & {
+  readonly type: "select";
+  readonly id: string;
+  readonly request: SelectRequest<T>;
+  readonly focus?: boolean;
+  readonly keyHints?: boolean;
+};
+
+type InputNode = Sizing & {
+  readonly type: "input";
+  readonly id: string;
+  readonly request: InputRequest;
+  readonly focus?: boolean;
+  readonly keyHints?: boolean;
+};
+
+type Node = TextNode | RowNode | ColNode | BoxNode | ImageNode | SelectNode | InputNode;
 
 interface Key {
   key: string;
@@ -151,6 +204,8 @@ interface Tx {
   readonly version: string;
   readonly mount: (screen: Screen) => void;
   readonly command: (run: Command) => void;
+  readonly select: <T>(request: SelectRequest<T>) => Promise<SelectResult<T> | undefined>;
+  readonly input: (request: InputRequest) => Promise<string | undefined>;
   readonly clipboard: Clipboard;
   readonly storage: Storage;
   readonly fetch: (request: FetchRequest) => Promise<FetchResponse>;

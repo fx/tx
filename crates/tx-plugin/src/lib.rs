@@ -63,6 +63,19 @@ pub struct Offered {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct HostRequest {
+    pub id: u64,
+    pub member: String,
+    pub argument: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Settlement {
+    Fulfil(Option<Value>),
+    Reject(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Value(Value),
     Waiting,
@@ -83,4 +96,12 @@ pub trait Isolate {
         member: &str,
         arguments: &[Value],
     ) -> impl Future<Output = Result<Reply, Failure>>;
+
+    fn requests(&mut self) -> impl Future<Output = Result<Vec<HostRequest>, Failure>>;
+
+    fn settle(
+        &mut self,
+        id: u64,
+        settlement: Settlement,
+    ) -> impl Future<Output = Result<(), Failure>>;
 }
