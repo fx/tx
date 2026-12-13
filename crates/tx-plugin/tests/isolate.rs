@@ -1024,6 +1024,10 @@ fn reading_what_a_plugin_threw_is_bounded_in_time() {
             Some(""),
         ),
         (
+            "tx.command(() => { let reads = 0; return { get late(): number { reads += 1; if (reads > 1) { for (;;) {} } return reads; } }; });\n",
+            Some(""),
+        ),
+        (
             "tx.mount({ view: () => { throw looping(\"message\"); } });\n",
             Some("view"),
         ),
