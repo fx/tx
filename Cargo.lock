@@ -5793,6 +5793,7 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "serde_json",
+ "tx-market",
  "tx-plugin",
  "tx-render",
  "tx-ui",

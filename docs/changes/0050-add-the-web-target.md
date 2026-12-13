@@ -82,7 +82,7 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
   - **Why**: Chromium defines `TEMPORARY` and `PERSISTENT` on the worker's global as permanent number constants. They grant nothing, and refusing to start every plugin because of them would make the web target unusable.
 - **Decision**: `F10` does nothing on the web, and the hint line there names only `F8` and `F9`.
   - **Why**: A page cannot close the browser tab that holds it. The key still reaches the application, and the browser does not act on it.
-- **Decision**: The web target reads the layout `tx marketplace export` from [0051](./0051-add-marketplaces.md) writes: `marketplaces/_index.json` lists the marketplaces, and each `.tx/config.json` lists its plugins. Until [0052](./0052-add-the-launch-surface.md) adds the launch surface, the first marketplace in the index that offers the named plugin runs it, and only the manifest checks a lookup needs are applied.
+- **Decision**: The web target reads the layout `tx marketplace export` from [0051](./0051-add-marketplaces.md) writes: `marketplaces/_index.json` lists the marketplaces, and each `.tx/config.json` lists its plugins. Until [0052](./0052-add-the-launch-surface.md) adds the launch surface, the first marketplace in the index that offers the named plugin runs it. Every manifest read on the way is validated by the same code and with the same message as on the desktop, and an address naming a name reserved for a command of tx is refused. Checks that need the marketplace's own files — an entry resolving to a regular file inside it — become the deployment's read of that entry, and the compatibility of a marketplace's `tx` range is left to the launch surface.
 
 ### Non-Goals
 

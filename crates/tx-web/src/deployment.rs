@@ -1,6 +1,10 @@
 use std::path::PathBuf;
 
 use serde_json::Value;
+use tx_market::{
+    manifest::{MANIFEST, Manifest},
+    name::{RESERVED, is_name},
+};
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin};
 use tx_ui::{Launch, Opening};
 
@@ -8,7 +12,6 @@ use crate::requested;
 
 pub const DEPLOYMENT: &str = "marketplaces";
 const INDEX: &str = "_index.json";
-const MANIFEST: &str = ".tx/config.json";
 const HOST: &str = "tx";
 pub const FILE_BOUND: u64 = 1024 * 1024;
 
@@ -20,15 +23,7 @@ fn refused(message: impl Into<String>) -> Failure {
     }
 }
 
-fn is_name(text: &str) -> bool {
-    let mut characters = text.chars();
-    characters
-        .next()
-        .is_some_and(|first| first.is_ascii_alphanumeric())
-        && characters.all(|rest| rest.is_ascii_alphanumeric() || ".-_".contains(rest))
-}
-
-async fn read<F: Fetch>(fetch: &F, name: &str, what: &str) -> Result<Value, Failure> {
+async fn fetched<F: Fetch>(fetch: &F, name: &str, what: &str) -> Result<Vec<u8>, Failure> {
     let cannot = |reason: &str| refused(format!("cannot read {what}: {reason}"));
     let body = fetch
         .fetch(name, FILE_BOUND)
@@ -37,12 +32,12 @@ async fn read<F: Fetch>(fetch: &F, name: &str, what: &str) -> Result<Value, Fail
     let Body::Within(bytes) = body else {
         return Err(cannot(&format!("it is larger than {FILE_BOUND} bytes")));
     };
-    let text = String::from_utf8(bytes).map_err(|_| cannot("it is not UTF-8 text"))?;
-    parsed(&text, what)
+    Ok(bytes)
 }
 
-fn parsed(text: &str, what: &str) -> Result<Value, Failure> {
-    serde_json::from_str(text)
+async fn read<F: Fetch>(fetch: &F, name: &str, what: &str) -> Result<Value, Failure> {
+    let bytes = fetched(fetch, name, what).await?;
+    serde_json::from_slice(&bytes)
         .map_err(|error| refused(format!("{what} is not valid JSON: {error}")))
 }
 
@@ -74,23 +69,14 @@ async fn entry<F: Fetch>(
     name: &str,
 ) -> Result<Option<String>, Failure> {
     let what = format!("the manifest of the marketplace \"{marketplace}\"");
-    let manifest = read(fetch, &format!("{marketplace}/{MANIFEST}"), &what).await?;
-    let plugins = manifest
-        .get("plugins")
-        .and_then(Value::as_array)
-        .ok_or_else(|| refused(format!("{what} carries no plugins array")))?;
-    let Some(plugin) = plugins
-        .iter()
-        .find(|plugin| plugin.get("name").and_then(Value::as_str) == Some(name))
-    else {
-        return Ok(None);
-    };
-    plugin
-        .get("entry")
-        .and_then(Value::as_str)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| Some(entry.to_owned()))
-        .ok_or_else(|| refused(format!("{what} gives the plugin \"{name}\" no entry")))
+    let bytes = fetched(fetch, &format!("{marketplace}/{MANIFEST}"), &what).await?;
+    let manifest = Manifest::parse(&bytes)
+        .map_err(|error| refused(format!("marketplace \"{marketplace}\": {error}")))?;
+    Ok(manifest
+        .plugins
+        .into_iter()
+        .find(|plugin| plugin.name == name)
+        .map(|plugin| plugin.entry))
 }
 
 pub async fn find<F: Fetch>(fetch: &F, name: &str) -> Result<Launch, Failure> {
@@ -119,6 +105,14 @@ pub async fn opening<F: Fetch>(fetch: &F, query: &str) -> Opening {
         return Opening::Refused {
             name: HOST.to_owned(),
             failure: refused("unknown plugin: the address names no plugin by a valid plugin name"),
+        };
+    }
+    if RESERVED.contains(&name.as_str()) {
+        return Opening::Refused {
+            name: HOST.to_owned(),
+            failure: refused(format!(
+                "unknown plugin: {name:?} is reserved for a command of tx"
+            )),
         };
     }
     match find(fetch, &name).await {

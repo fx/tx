@@ -1,6 +1,7 @@
 use std::{collections::HashMap, future, path::PathBuf};
 
-use serde_json::json;
+use serde_json::{Value, json};
+use tx_market::manifest::Manifest;
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, block_on};
 use tx_ui::{Launch, Opening};
 use tx_web::{DEPLOYMENT, FILE_BOUND, opening, requested};
@@ -175,31 +176,6 @@ fn a_deployment_that_cannot_be_read_is_reported() {
                 "cannot read the manifest of the marketplace \"tools\": no such file in the deployment (HTTP 404)",
             ),
         ),
-        (
-            vec![
-                (
-                    "_index.json",
-                    json!({ "marketplaces": ["tools"] }).to_string(),
-                ),
-                ("tools/.tx/config.json", json!({ "plugin": [] }).to_string()),
-            ],
-            String::from("the manifest of the marketplace \"tools\" carries no plugins array"),
-        ),
-        (
-            vec![
-                (
-                    "_index.json",
-                    json!({ "marketplaces": ["tools"] }).to_string(),
-                ),
-                (
-                    "tools/.tx/config.json",
-                    json!({ "plugins": [{ "name": "board", "entry": "" }] }).to_string(),
-                ),
-            ],
-            String::from(
-                "the manifest of the marketplace \"tools\" gives the plugin \"board\" no entry",
-            ),
-        ),
     ] {
         assert_eq!(
             block_on(opening(&site(&files), "?plugin=board")),
@@ -247,9 +223,79 @@ fn a_file_of_the_deployment_is_read_only_up_to_its_bound() {
         .insert(String::from("tools/.tx/config.json"), vec![b'{', 0xff]);
     assert_eq!(
         block_on(opening(&garbled, "?plugin=board")),
-        refused(
-            "board",
-            "cannot read the manifest of the marketplace \"tools\": it is not UTF-8 text"
-        )
+        refused("board", &desktop(&[b'{', 0xff]))
+    );
+}
+
+fn desktop(manifest: &[u8]) -> String {
+    let error = Manifest::parse(manifest).expect_err("the desktop refuses the manifest");
+    format!("marketplace \"tools\": {error}")
+}
+
+#[test]
+fn a_reserved_name_in_the_address_is_refused() {
+    for name in ["update", "marketplace"] {
+        assert_eq!(
+            block_on(opening(&deployment(), &format!("?plugin={name}"))),
+            refused(
+                "tx",
+                &format!("unknown plugin: {name:?} is reserved for a command of tx")
+            )
+        );
+    }
+}
+
+#[test]
+fn a_manifest_the_desktop_refuses_is_refused_with_the_desktop_s_message() {
+    let board = json!({ "name": "board", "entry": "board/index.ts" });
+    let manifests: Vec<Value> = vec![
+        json!({ "plugins": [board, { "name": "update", "entry": "update.ts" }] }),
+        json!({ "plugins": [board, { "name": "marketplace", "entry": "m.ts" }] }),
+        json!({ "plugins": [board, { "name": ".hidden", "entry": "h.ts" }] }),
+        json!({ "plugins": [board, { "name": "board", "entry": "again.ts" }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "../escape.ts" }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "/absolute.ts" }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "" }] }),
+        json!({ "plugins": [{ "name": "board" }] }),
+        json!({ "plugins": [{ "entry": "board/index.ts" }] }),
+        json!({ "plugins": [] }),
+        json!({ "plugin": [board] }),
+        json!([board]),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "package": "old" }] }),
+        json!({ "plugins": [board, "board"] }),
+        json!({ "version": "v1.0.0", "plugins": [board] }),
+        json!({ "tx": "not a range", "plugins": [board] }),
+        json!({ "versions": [{ "version": "1.0.0", "ref": "main", "tx": "^3" }], "plugins": [board] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "home": "yes" }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "description": 1 }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "teleport": true } }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "fetch": ["ftp://x"] } }] }),
+    ];
+    for manifest in manifests {
+        let text = manifest.to_string();
+        let files = [
+            (
+                "_index.json",
+                json!({ "marketplaces": ["tools"] }).to_string(),
+            ),
+            ("tools/.tx/config.json", text.clone()),
+        ];
+        assert_eq!(
+            block_on(opening(&site(&files), "?plugin=board")),
+            refused("board", &desktop(text.as_bytes())),
+            "{text}"
+        );
+    }
+    let invalid = "{";
+    let files = [
+        (
+            "_index.json",
+            json!({ "marketplaces": ["tools"] }).to_string(),
+        ),
+        ("tools/.tx/config.json", String::from(invalid)),
+    ];
+    assert_eq!(
+        block_on(opening(&site(&files), "?plugin=board")),
+        refused("board", &desktop(invalid.as_bytes()))
     );
 }

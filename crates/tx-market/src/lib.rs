@@ -2,16 +2,23 @@ mod grammar;
 mod range;
 mod version;
 
+#[cfg(not(target_family = "wasm"))]
 pub mod catalog;
+#[cfg(not(target_family = "wasm"))]
 pub mod command;
 pub mod compatibility;
+#[cfg(not(target_family = "wasm"))]
 pub mod configured;
+#[cfg(not(target_family = "wasm"))]
 pub mod export;
+#[cfg(not(target_family = "wasm"))]
 pub mod git;
 pub mod manifest;
 pub mod name;
+#[cfg(not(target_family = "wasm"))]
 pub mod retrieve;
 pub mod source;
+#[cfg(not(target_family = "wasm"))]
 pub mod store;
 
 use std::{fmt, io};

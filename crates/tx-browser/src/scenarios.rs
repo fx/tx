@@ -431,6 +431,10 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         ("?plugin=crash", "broken on purpose"),
         ("?plugin=nosuch", "unknown plugin \"nosuch\""),
         ("?plugin=..%2Fboard", "valid plugin name"),
+        (
+            "?plugin=update",
+            "\"update\" is reserved for a command of tx",
+        ),
     ];
     for (query, wanted) in cases {
         let mut page = open(context, query, HEIGHT)?;
