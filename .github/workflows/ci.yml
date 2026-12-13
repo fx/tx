@@ -15,7 +15,10 @@ permissions:
 jobs:
   ci:
     name: CI
-    runs-on: ubuntu-latest
+    # Pull requests from forks run on GitHub-hosted runners; pushes, manual
+    # runs and pull requests from this repository's own branches run on the
+    # project's own runners.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'self-hosted' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,6 +68,11 @@ jobs:
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
             pkg-config
+      # mise installs `npm:` tools with npm, which not every runner ships.
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.documentation_only != 'true'
+        with:
+          node-version: 22
       - uses: jdx/mise-action@v5
         if: steps.scope.outputs.documentation_only != 'true'
         with:
