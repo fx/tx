@@ -589,7 +589,11 @@ impl Select {
             }
             (Act::Escape, _) => None,
             (Act::Enter, Entry::Leaf { value, field, line }) => {
-                let result = self.result(value.as_ref(), vec![(field.name, line.text)]);
+                let result = self.result(
+                    value.as_ref(),
+                    vec![(field.name.clone(), line.text.clone())],
+                );
+                self.entry = Some(Entry::Leaf { value, field, line });
                 self.confirm(result, now)
             }
             (
@@ -669,9 +673,12 @@ impl Select {
         Some(Outcome::Submit(confirmed.result))
     }
 
+    fn accepting(&self, look: Look) -> bool {
+        look.focused && !self.settled && self.confirmed.is_none()
+    }
+
     fn animated(&self, look: Look) -> bool {
-        look.focused
-            && !self.settled
+        self.accepting(look)
             && (self.entry.is_some() || self.driven().filter_shown() || self.hidden.get() > 0)
     }
 
@@ -722,7 +729,7 @@ impl Select {
         if !column.filter_shown() {
             return Vec::new();
         }
-        let accepting = look.focused && !self.settled && self.entry.is_none();
+        let accepting = self.accepting(look) && self.entry.is_none();
         vec![
             run(PROMPT, Variable::Chrome),
             run(
@@ -741,7 +748,7 @@ impl Select {
         if count == 0 {
             return Vec::new();
         }
-        let pulsed = if look.focused && !self.settled && !on(look.now, self.epoch) {
+        let pulsed = if self.accepting(look) && !on(look.now, self.epoch) {
             Variable::Content
         } else {
             Variable::Chrome
@@ -808,7 +815,7 @@ impl Select {
             ),
             Entry::Leaf { field, line, .. } => (field.message.as_str(), line, Escape::Back),
         };
-        let shown = look.focused && !self.settled && on(look.now, self.epoch);
+        let shown = self.accepting(look) && on(look.now, self.epoch);
         panel(message, line, shown, escape, space, look.hints).rows
     }
 

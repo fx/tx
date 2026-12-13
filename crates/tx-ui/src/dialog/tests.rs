@@ -1355,3 +1355,47 @@ fn an_entry_collected_without_key_hints_leaves_a_row_more_for_options() {
         assert_eq!(lines.iter().any(|line| line.contains("Enter")), hints);
     }
 }
+
+fn carets(dialog: &Dialog, look: Look) -> usize {
+    text(&dialog.draw(WIDE, look))
+        .iter()
+        .map(|line| line.matches(super::entry::CARET).count())
+        .sum()
+}
+
+#[test]
+fn no_line_carries_a_caret_once_it_stops_taking_keys() {
+    let unfocused = Look {
+        hints: true,
+        focused: false,
+        now: AT_REST,
+    };
+    let mut leaf = select(&nested());
+    assert_eq!(press(&mut leaf, &[Act::Down, Act::Right], WIDE), None);
+    assert_eq!(press(&mut leaf, &typed("x"), WIDE), None);
+    assert_eq!(shown(&leaf, WIDE)[6], "│ x█    │");
+    assert_eq!(carets(&leaf, unfocused), 0);
+    assert_eq!(press(&mut leaf, &[Act::Enter], WIDE), None);
+    assert_eq!(shown(&leaf, WIDE)[6], "│ x     │");
+    assert_eq!(carets(&leaf, look(AT_REST)), 0);
+    let mut filtered = select(&labelled("Pick", &["a", "b"]));
+    assert_eq!(press(&mut filtered, &typed("a"), WIDE), None);
+    assert_eq!(carets(&filtered, look(AT_REST)), 1);
+    assert_eq!(carets(&filtered, unfocused), 0);
+    assert_eq!(press(&mut filtered, &[Act::Enter], WIDE), None);
+    assert_eq!(carets(&filtered, look(AT_REST)), 0);
+    assert_eq!(filtered.due(look(AT_REST)), Some(FLASH / 2));
+    let mut cancelled = select(&labelled("Pick", &["a", "b"]));
+    assert_eq!(press(&mut cancelled, &typed("a"), WIDE), None);
+    assert_eq!(
+        press(&mut cancelled, &[Act::Escape], WIDE),
+        Some(Outcome::Cancel)
+    );
+    assert_eq!(carets(&cancelled, look(AT_REST)), 0);
+    let mut entered = input(&json!({ "message": "Name" }));
+    assert_eq!(
+        press(&mut entered, &[Act::Enter], WIDE),
+        Some(Outcome::Submit(json!("")))
+    );
+    assert_eq!(carets(&entered, look(AT_REST)), 0);
+}
