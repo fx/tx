@@ -698,3 +698,78 @@ fn an_approval_entry_this_tx_cannot_read_counts_as_not_approved_and_the_next_app
         })
     );
 }
+
+#[test]
+fn approving_a_user_of_a_withheld_or_blocked_provider_records_only_what_was_shown_and_runs_nothing_until_the_provider_can()
+ {
+    let tools = parsed(
+        r#"{"name": "github", "entry": "g.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["gh"]}},{"name": "gitlab", "entry": "l.ts", "provides": {"version": "1.0.0"}, "uses": {"missing": "^1.0.0"}}"#,
+    );
+    let notes = parsed(
+        r#"{"name": "notes", "entry": "n.ts", "uses": {"github": "^1.0.0"}},{"name": "other", "entry": "o.ts", "uses": {"gitlab": "^1.0.0"}}"#,
+    );
+    let stored = std::cell::RefCell::new(std::collections::BTreeMap::<String, Record>::new());
+    let read = |marketplace: &str| {
+        Ok(stored
+            .borrow()
+            .get(marketplace)
+            .cloned()
+            .unwrap_or_default())
+    };
+    let mut write = |marketplace: &str, record: &Record| {
+        stored
+            .borrow_mut()
+            .insert(marketplace.to_owned(), record.clone());
+        Ok(())
+    };
+    let offerings = [offering("notes", &notes), offering("tools", &tools)];
+    let request = Graph::new(&offerings, &read).request("notes");
+    let shown: Vec<_> = request
+        .plugins
+        .iter()
+        .map(|asked| (asked.plugin.as_str(), asked.uses[0].provider.clone()))
+        .collect();
+    let nothing = |new| {
+        Ok(tx_market::approval::Reached {
+            marketplace: String::from("tools"),
+            reach: Capabilities::default(),
+            new,
+        })
+    };
+    assert_eq!(
+        shown,
+        [("notes", nothing(false)), ("other", nothing(false))]
+    );
+    request
+        .apply(&read, &mut write)
+        .expect("the approval is recorded");
+    let recorded = read("notes").expect("the record");
+    assert_eq!(
+        recorded.plugins["notes"].uses["github"].reach,
+        Capabilities::default()
+    );
+    assert_eq!(
+        blocked(admit(&offerings, "notes", &read)),
+        "plugin notes of marketplace notes cannot run: it uses github ^1.0.0, but plugin github of marketplace tools is withheld until approved; open github to approve it"
+    );
+    assert_eq!(
+        blocked(admit(&offerings, "other", &read)),
+        "plugin other of marketplace notes cannot run: it uses gitlab ^1.0.0, but plugin gitlab of marketplace tools cannot run: it uses missing ^1.0.0, but no installed plugin is named missing; install a marketplace whose missing provides a version in ^1.0.0"
+    );
+    let widened = Graph::new(&offerings, &read).request("tools");
+    assert_eq!(
+        widened
+            .users
+            .iter()
+            .map(|user| (user.plugin.as_str(), user.reach.exec.clone()))
+            .collect::<Vec<_>>(),
+        [("notes", vec![String::from("gh")])]
+    );
+    widened
+        .apply(&read, &mut write)
+        .expect("the provider's approval is recorded");
+    let Admission::Granted(granted) = admit(&offerings, "notes", &read) else {
+        panic!("notes runs once the request that showed it the wider reach is approved");
+    };
+    assert_eq!(granted.uses[0].1.capabilities.exec, ["gh"]);
+}

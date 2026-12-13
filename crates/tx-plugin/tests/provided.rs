@@ -425,6 +425,17 @@ fn every_caller_and_the_providers_own_screen_reach_one_instance() {
 }
 
 #[test]
+fn a_provider_screen_opened_after_it_answered_a_call_offers_its_view() {
+    let fixture = fixture();
+    let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
+    assert_eq!(asked(&mut caller, "count", &json!([])), "1");
+    let screen = start(&fixture.routed, &fixture.market.provider());
+    let offered = screen.offered();
+    assert!(offered.provider);
+    assert!(offered.screen);
+}
+
+#[test]
 fn reloading_a_plugin_starts_its_providers_afresh_and_rejects_their_waiting_calls() {
     let fixture = fixture();
     let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
