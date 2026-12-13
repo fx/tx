@@ -10,7 +10,7 @@ use crate::{
     name::{derive_git_name, derive_local_name, is_name},
     retrieve::Retrieval,
     source::{Source, classify, credential_free},
-    store::Store,
+    store::{Store, discard},
 };
 
 pub const USAGE: &str = "usage: tx marketplace <command>
@@ -98,10 +98,21 @@ impl Context<'_> {
                     environment: &self.environment,
                     full,
                 };
-                let retrieved = retrieval
-                    .retrieve(&source)
-                    .map_err(|failure| failure.message)?;
-                let published = store.publish(retrieved.staging, &name);
+                let retrieved = match retrieval.retrieve(&source) {
+                    Ok(retrieved) => retrieved,
+                    Err(failure) => {
+                        self.report_leftovers(&failure.leftovers);
+                        return Err(failure.message);
+                    }
+                };
+                self.report_leftovers(&retrieved.leftovers);
+                let published = match store.publish(retrieved.staging, &name) {
+                    Ok(()) => Ok(()),
+                    Err((failure, staging)) => {
+                        self.report_leftovers(discard(staging).as_slice());
+                        Err(failure)
+                    }
+                };
                 (retrieved.manifest, credential_free(&source), published)
             }
         };
@@ -109,6 +120,12 @@ impl Context<'_> {
         self.say(&format!("Installed marketplace {name} from {recorded}."));
         self.report_added(store, &name, &manifest, cloned);
         Ok(Added { name, recorded })
+    }
+
+    fn report_leftovers(&mut self, leftovers: &[String]) {
+        for leftover in leftovers {
+            self.warn(&format!("warning: {leftover}"));
+        }
     }
 
     fn report_added(&mut self, store: &Store, name: &str, manifest: &Manifest, cloned: bool) {

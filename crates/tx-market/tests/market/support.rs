@@ -179,10 +179,13 @@ impl Sandbox {
     }
 }
 
+pub type Hook = Box<dyn Fn(&Path, &[String]) -> Option<&'static str>>;
+
 pub enum Response {
     Fail(&'static str),
     Print(&'static str),
     Unstartable,
+    Hook(Hook),
 }
 
 pub struct Scripted {
@@ -252,6 +255,14 @@ impl Git for Scripted {
                         stderr: Vec::new(),
                     }),
                     Response::Unstartable => Err(io::Error::other("not startable")),
+                    Response::Hook(hook) => match hook(directory, &texts) {
+                        Some(message) => Ok(Output {
+                            status: status(1),
+                            stdout: Vec::new(),
+                            stderr: message.as_bytes().to_vec(),
+                        }),
+                        None => SystemGit.run(directory, arguments, environment),
+                    },
                 };
             }
         }

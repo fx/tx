@@ -1,4 +1,10 @@
-use std::{fs, os::unix::fs::symlink};
+use std::{
+    cell::RefCell,
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    rc::Rc,
+};
 
 use serde_json::json;
 use tx_market::{git::SystemGit, manifest::MANIFEST, retrieve::Retrieval};
@@ -29,24 +35,6 @@ fn files<'a>(owned: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)
 fn remote(sandbox: &Sandbox, name: &str) -> String {
     let owned = marketplace_files(&notes());
     Sandbox::url(&sandbox.repository(name, &files(&owned)))
-}
-
-fn one_target(sandbox: &Sandbox, git: &Scripted) {
-    let targets: Vec<String> = git
-        .calls_to(&["clone"])
-        .into_iter()
-        .filter_map(|(arguments, _)| arguments.last().cloned())
-        .collect();
-    assert!(targets.len() > 1, "{targets:?}");
-    assert!(
-        targets.iter().all(|target| target == &targets[0]),
-        "{targets:?}"
-    );
-    let staging = sandbox.store().marketplaces().join(".staging-");
-    assert!(
-        targets[0].starts_with(&staging.display().to_string()),
-        "{targets:?}"
-    );
 }
 
 fn staging_left(sandbox: &Sandbox) -> Vec<String> {
@@ -227,7 +215,6 @@ fn a_failing_reduction_falls_back_to_a_complete_clone() {
         assert_eq!(outcome.code, 0, "{failing:?}: {outcome:?}");
         assert!(sandbox.store().path("tools/assets/big.bin").is_file());
         assert_eq!(git.calls_to(&["clone"]).len(), 2);
-        one_target(&sandbox, &git);
     }
 }
 
@@ -300,7 +287,6 @@ fn a_failing_completion_falls_back_to_a_complete_clone() {
         "{outcome:?}"
     );
     assert_eq!(git.calls_to(&["clone"]).len(), 2);
-    one_target(&sandbox, &git);
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
 }
 
@@ -343,7 +329,6 @@ fn a_source_that_is_not_http_is_attempted_once() {
             .iter()
             .all(|(arguments, _)| arguments.contains(&source))
     );
-    one_target(&sandbox, &git);
     assert!(outcome.err.starts_with("tx: fatal: "), "{outcome:?}");
     assert!(!outcome.err.contains("SSH retry"));
 }
@@ -389,7 +374,6 @@ fn a_failed_https_clone_is_retried_over_ssh() {
     assert_eq!(outcome.code, 0, "{outcome:?}");
     let clones = git.calls_to(&["clone"]);
     assert_eq!(clones.len(), 3);
-    one_target(&sandbox, &git);
     assert!(
         clones[1]
             .0
@@ -694,16 +678,27 @@ fn a_rejected_reduced_clone_falls_back_to_a_complete_clone() {
     let outcome = sandbox.run_with(&git, sandbox.environment(), &["add", &source]);
     assert_eq!(outcome.code, 0, "{outcome:?}");
     assert_eq!(git.calls_to(&["clone"]).len(), 2);
-    one_target(&sandbox, &git);
     assert!(sandbox.store().path("tools/assets/big.bin").is_file());
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
 }
 
-#[test]
-fn every_attempt_of_one_addition_clones_into_the_same_target() {
-    let sandbox = Sandbox::new();
-    let environment = rewrite(
-        &sandbox,
+const HTTPS: &str = "https://example.invalid/owner/tools.git";
+
+fn clone_targets(git: &Scripted) -> Vec<String> {
+    git.calls_to(&["clone"])
+        .into_iter()
+        .filter_map(|(arguments, _)| arguments.last().cloned())
+        .collect()
+}
+
+fn retried(sandbox: &Sandbox, ssh_succeeds: bool) -> tx_market::git::Environment {
+    let ssh = if ssh_succeeds {
+        "remotes"
+    } else {
+        "nowhere-either"
+    };
+    rewrite(
+        sandbox,
         &[
             (
                 "https://example.invalid/",
@@ -711,18 +706,176 @@ fn every_attempt_of_one_addition_clones_into_the_same_target() {
             ),
             (
                 "git@example.invalid:",
-                Sandbox::url(&sandbox.path("nowhere-either")) + "/",
+                Sandbox::url(&sandbox.path(ssh)) + "/",
             ),
         ],
-    );
-    let git = Scripted::new(Vec::new());
+    )
+}
+
+fn litter(directory: &Path) {
+    let locked = directory.join("locked");
+    fs::create_dir_all(&locked).expect("a partial checkout");
+    fs::write(locked.join("file"), "").expect("a file in it");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("read-only");
+}
+
+fn unlock(sandbox: &Sandbox) -> usize {
+    let left = staging_left(sandbox);
+    for name in &left {
+        let locked = sandbox.store().marketplaces().join(name).join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("writable");
+    }
+    left.len()
+}
+
+#[test]
+fn each_attempt_stages_into_its_own_fresh_directory() {
+    let sandbox = Sandbox::new();
+    remote(&sandbox, "owner/tools");
+    let fresh = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&fresh);
+    let git = Scripted::new(vec![(
+        vec!["clone"],
+        Response::Hook(Box::new(move |_, arguments| {
+            let target = Path::new(arguments.last().expect("a target"));
+            let empty = fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none());
+            seen.borrow_mut().push(empty);
+            None
+        })),
+    )]);
     let outcome = sandbox.run_with(
         &git,
-        environment,
-        &["add", "https://example.invalid/owner/tools.git"],
+        retried(&sandbox, true),
+        &["add", HTTPS, "--name", "requested"],
     );
-    assert_eq!(outcome.code, 1, "{outcome:?}");
-    assert_eq!(git.calls_to(&["clone"]).len(), 4);
-    one_target(&sandbox, &git);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let targets = clone_targets(&git);
+    assert_eq!(targets.len(), 3);
+    let mut distinct = targets.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 3, "{targets:?}");
+    let staging = sandbox.store().marketplaces().join(".staging-");
+    assert!(
+        targets
+            .iter()
+            .all(|target| target.starts_with(&staging.display().to_string())),
+        "{targets:?}"
+    );
+    assert_eq!(*fresh.borrow(), vec![true, true, true]);
+    assert!(sandbox.store().path("requested/.git").is_dir());
+    assert_eq!(
+        sandbox.run(&["list"]).out,
+        "requested git@example.invalid:owner/tools.git\n  notes\n"
+    );
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
+}
+
+#[test]
+fn a_refused_removal_does_not_stop_the_retry() {
+    let sandbox = Sandbox::new();
+    remote(&sandbox, "owner/tools");
+    let git = Scripted::new(vec![(
+        vec!["clone", "--quiet", "--", HTTPS],
+        Response::Hook(Box::new(|_, arguments| {
+            litter(Path::new(arguments.last().expect("a target")));
+            Some("fatal: the HTTPS clone failed")
+        })),
+    )]);
+    let outcome = sandbox.run_with(&git, retried(&sandbox, true), &["add", "--full", HTTPS]);
+    let left = unlock(&sandbox);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert_eq!(git.calls_to(&["clone"]).len(), 2);
+    assert!(sandbox.store().path("tools/.git").is_dir());
+    assert!(
+        outcome
+            .err
+            .starts_with("tx: warning: the staging directory ")
+            && outcome.err.contains(" could not be removed: "),
+        "{outcome:?}"
+    );
+    assert_eq!(left, 1);
+}
+
+#[test]
+fn a_refused_removal_does_not_replace_the_clone_failure() {
+    let sandbox = Sandbox::new();
+    let git = Scripted::new(vec![(
+        vec!["clone", "--quiet", "--", HTTPS],
+        Response::Hook(Box::new(|_, arguments| {
+            litter(Path::new(arguments.last().expect("a target")));
+            Some("fatal: the HTTPS clone failed")
+        })),
+    )]);
+    let outcome = sandbox.run_with(&git, retried(&sandbox, false), &["add", "--full", HTTPS]);
+    let left = unlock(&sandbox);
+    assert_eq!(outcome.code, 1);
+    assert_eq!(git.calls_to(&["clone"]).len(), 2);
+    let lines: Vec<_> = outcome.err.lines().collect();
+    assert!(lines.len() >= 2, "{outcome:?}");
+    assert!(lines[0].starts_with("tx: warning: the staging directory "));
+    assert!(
+        lines[1].starts_with(&format!(
+            "tx: cloning {HTTPS} failed: fatal: the HTTPS clone failed; the SSH retry git@example.invalid:owner/tools.git failed too: "
+        )),
+        "{outcome:?}"
+    );
+    assert_eq!(left, 1);
+}
+
+#[test]
+fn a_refused_removal_does_not_replace_a_failure_at_publication() {
+    let invalid = Sandbox::new();
+    let bare = invalid.repository("tools", &[(MANIFEST, "{")]);
+    let git = Scripted::new(vec![(
+        vec!["sparse-checkout", "set"],
+        Response::Hook(Box::new(|directory, _| {
+            litter(directory);
+            None
+        })),
+    )]);
+    let outcome = invalid.run_with(&git, invalid.environment(), &["add", &Sandbox::url(&bare)]);
+    let left = unlock(&invalid);
+    assert_eq!(outcome.code, 1);
+    let lines: Vec<_> = outcome.err.lines().collect();
+    assert_eq!(lines.len(), 2, "{outcome:?}");
+    assert!(lines[0].starts_with("tx: warning: the staging directory "));
+    assert!(lines[1].starts_with("tx: invalid manifest .tx/config.json: not valid JSON"));
+    assert_eq!(left, 1);
+
+    let taken = Sandbox::new();
+    let source = remote(&taken, "tools");
+    let occupied = taken.store().path("tools");
+    let occupy = occupied.clone();
+    let git = Scripted::new(vec![(
+        vec!["sparse-checkout", "set"],
+        Response::Hook(Box::new(move |directory, _| {
+            fs::create_dir_all(&occupy).expect("the name is taken meanwhile");
+            litter(directory);
+            None
+        })),
+    )]);
+    let outcome = taken.run_with(&git, taken.environment(), &["add", &source]);
+    let left = unlock(&taken);
+    assert_eq!(outcome.code, 1);
+    let lines: Vec<_> = outcome.err.lines().collect();
+    assert_eq!(lines.len(), 2, "{outcome:?}");
+    assert!(lines[0].starts_with("tx: warning: the staging directory "));
+    assert_eq!(lines[1], "tx: marketplace tools is already installed");
+    assert_eq!(left, 1);
+    assert_eq!(fs::read_dir(&occupied).expect("the occupant").count(), 0);
+
+    let plain = Sandbox::new();
+    let source = remote(&plain, "tools");
+    let occupy = plain.store().path("tools");
+    let git = Scripted::new(vec![(
+        vec!["sparse-checkout", "set"],
+        Response::Hook(Box::new(move |_, _| {
+            fs::create_dir_all(&occupy).expect("the name is taken meanwhile");
+            None
+        })),
+    )]);
+    let outcome = plain.run_with(&git, plain.environment(), &["add", &source]);
+    assert_eq!(outcome.err, "tx: marketplace tools is already installed\n");
+    assert_eq!(staging_left(&plain), Vec::<String>::new());
 }

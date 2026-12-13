@@ -114,12 +114,16 @@ impl Store {
             .tempdir_in(parent)
     }
 
-    pub fn publish(&self, staging: TempDir, name: &str) -> Result<(), Published> {
+    pub fn publish(&self, staging: TempDir, name: &str) -> Result<(), (Published, TempDir)> {
         let target = self.path(name);
         let renamed = renameat_with(CWD, staging.path(), CWD, &target, RenameFlags::NOREPLACE);
-        Published::check(renamed.map_err(io::Error::from), name)?;
-        let _published = staging.keep();
-        Ok(())
+        match Published::check(renamed.map_err(io::Error::from), name) {
+            Ok(()) => {
+                let _published = staging.keep();
+                Ok(())
+            }
+            Err(failure) => Err((failure, staging)),
+        }
     }
 
     pub fn reference(&self, target: &Path, name: &str) -> Result<(), Published> {
@@ -145,6 +149,15 @@ impl Store {
         };
         describe(removed, format_args!("cannot remove marketplace {name}"))
     }
+}
+
+#[must_use]
+pub fn discard(staging: TempDir) -> Option<String> {
+    let path = staging.path().display().to_string();
+    staging
+        .close()
+        .err()
+        .map(|error| format!("the staging directory {path} could not be removed: {error}"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

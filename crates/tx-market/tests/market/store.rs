@@ -2,7 +2,7 @@ use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
 use tx_market::{
     git::Environment,
-    store::{Installed, Kind, Published, Store},
+    store::{Installed, Kind, Published, Store, discard},
 };
 
 use crate::support::Sandbox;
@@ -96,10 +96,12 @@ fn publication_never_replaces_an_entry() {
         .expect("the first publication");
     let second = store.stage().expect("a staging directory");
     let staged = second.path().to_owned();
-    assert_eq!(
-        store.publish(second, "tools"),
-        Err(Published::Exists("tools".to_owned()))
-    );
+    let (failure, unpublished) = store
+        .publish(second, "tools")
+        .expect_err("the name is taken");
+    assert_eq!(failure, Published::Exists("tools".to_owned()));
+    assert!(staged.exists());
+    assert_eq!(discard(unpublished), None);
     assert!(!staged.exists());
     assert_eq!(
         fs::read_to_string(store.path("tools").join("marker")).expect("the marker"),
@@ -111,10 +113,18 @@ fn publication_never_replaces_an_entry() {
     );
     let vanished = store.stage().expect("a staging directory");
     fs::remove_dir(vanished.path()).expect("the staging directory is removed");
-    let failure = store
+    let vanished_path = vanished.path().display().to_string();
+    let (failure, unpublished) = store
         .publish(vanished, "other")
         .expect_err("nothing to publish");
     assert!(String::from(failure).starts_with("cannot publish marketplace other"));
+    let leftover = discard(unpublished).expect("a refused removal");
+    assert!(
+        leftover.starts_with(&format!(
+            "the staging directory {vanished_path} could not be removed: "
+        )),
+        "{leftover}"
+    );
     assert_eq!(
         String::from(Published::Exists("tools".to_owned())),
         "marketplace tools is already installed"
