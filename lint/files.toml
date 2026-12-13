@@ -12,6 +12,7 @@ configuration = [
   ".github/workflows/*.yml",
   ".gitignore",
   ".release-please-manifest.json",
+  ".cargo/config.toml",
   "Cargo.lock",
   "Cargo.toml",
   "crates/*/Cargo.toml",

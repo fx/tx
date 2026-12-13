@@ -1,0 +1,31 @@
+id: project-tool-switch
+language: Rust
+severity: error
+message: No attribute switches off or lowers a check of the validation task. The only exception is `#[expect(<lint>, reason = "...")]`.
+rule:
+  any:
+    - kind: attribute_item
+    - kind: inner_attribute_item
+  has:
+    stopBy: end
+    any:
+      - kind: identifier
+        regex: ^(rustfmt|coverage|coverage_nightly|warn|automatically_derived)$
+      - kind: identifier
+        regex: ^clippy$
+        not:
+          inside:
+            kind: token_tree
+            follows:
+              kind: identifier
+              regex: ^(expect|allow|deny|forbid)$
+      - kind: identifier
+        regex: ^any$
+        precedes:
+          kind: token_tree
+          regex: ^\(\s*\)$
+      - kind: identifier
+        regex: ^not$
+        precedes:
+          kind: token_tree
+          regex: ^\(\s*all\s*\(\s*\)\s*\)$

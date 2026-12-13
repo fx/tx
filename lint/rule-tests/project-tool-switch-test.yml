@@ -1,0 +1,77 @@
+id: project-tool-switch
+valid:
+  - |
+    #[expect(clippy::unwrap_used, reason = "fixture")]
+    fn excepted() {}
+  - |
+    #[cfg_attr(test, expect(clippy::unwrap_used, reason = "fixture"))]
+    fn excepted_in_tests() {}
+  - |
+    #[deny(clippy::pedantic)]
+    fn stricter() {}
+  - |
+    #[cfg(any(test, unix))]
+    fn conditional() {}
+  - |
+    #[cfg(not(test))]
+    fn outside_tests() {}
+  - |
+    #[derive(Clone)]
+    struct Derived;
+  - |
+    const SKIP: &str = "#[rustfmt::skip] #[coverage(off)] #[warn(warnings)]";
+invalid:
+  - |
+    #[rustfmt::skip]
+    fn unformatted() {}
+  - |
+    #![rustfmt::skip]
+  - |
+    #[rustfmt::skip::macros(vec)]
+    fn unformatted_macros() {}
+  - |
+    #[rustfmt::skip::attributes(derive)]
+    fn unformatted_attributes() {}
+  - |
+    #[cfg_attr(all(), rustfmt::skip)]
+    fn conditionally_unformatted() {}
+  - |
+    #[coverage(off)]
+    fn uncovered() {}
+  - |
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn conditionally_uncovered() {}
+  - |
+    #[cfg(not(coverage))]
+    fn hidden_from_coverage() {}
+  - |
+    #[warn(clippy::unwrap_used)]
+    fn warned() {}
+  - |
+    #![warn(warnings)]
+  - |
+    #[cfg_attr(test, warn(dead_code))]
+    fn conditionally_warned() {}
+  - |
+    #[automatically_derived]
+    impl Clone for Derived {
+        fn clone(&self) -> Self { Derived }
+    }
+  - |
+    #[cfg(not(clippy))]
+    fn hidden_from_clippy() {}
+  - |
+    #[cfg_attr(clippy, expect(dead_code, reason = "fixture"))]
+    fn excepted_only_under_clippy() {}
+  - |
+    #[clippy::msrv = "1.0"]
+    fn older_rust() {}
+  - |
+    #[cfg_attr(test, clippy::msrv = "1.0")]
+    fn conditionally_older_rust() {}
+  - |
+    #[cfg(any())]
+    fn never_compiled() {}
+  - |
+    #[cfg(not(all()))]
+    fn never_compiled_either() {}
