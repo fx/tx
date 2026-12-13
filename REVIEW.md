@@ -10,7 +10,7 @@ Apply [Architecture: Linting and Comments](docs/specs/architecture/index.md#lint
 
 - Never ask for a comment, a documentation comment or a `doc` attribute. Ask for a clearer name, a narrower type, a smaller unit, a test, or a change to a spec.
 - When you report something a lint rule could have reported, name the rule: the compiler or Clippy lint to enable, or the project rule to add under `lint/`. The finding is closed only when the pull request adds or tightens that rule and fixes every instance it reports. When no rule fits, say so.
-- Request changes for any comment in source, any suppression directive, any `#[allow]`, and any `#[expect]` that lacks a reason, is written as an inner attribute, or sits on an item that contains another item. Request changes when the pull request adds an exception, removes a rule or lowers its level without naming it and its reason in the description.
+- Request changes for any comment in source, any suppression directive, any attribute that switches off or lowers a check (`#[allow]`, `#[warn]`, `#[rustfmt::skip]`, `coverage(off)` and the like), and any `#[expect]` that lacks a reason, is written as an inner attribute, or sits on anything but one item that contains no other item and no statement-position macro. Request changes when the pull request adds an exception, removes a rule or lowers its level without naming it and its reason in the description.
 
 ## Task Cross-Reference
 
