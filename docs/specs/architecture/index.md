@@ -126,6 +126,8 @@ This section applies to the desktop executable. The web target has no command li
 - The desktop executable MUST start without a separately installed language runtime. It MAY depend on the graphics and windowing libraries of a desktop Linux installation, and the commands that open no window MUST NOT require them to be usable.
 - Every release MUST publish, under one version: `tx-linux-x64`, `tx-linux-arm64`, a web bundle `tx-web.tar.gz` holding the static files of the web target, and one `SHA256SUMS` covering all three.
 - The package `@fx/tx` MUST be published with each release, carrying the x64 executable and the type declarations of the plugin API that release implements.
+- No arm64 package is published: arm64 installations take the `tx-linux-arm64` asset.
+- The project's site describes `tx` and links its releases; it does not host the web bundle.
 - The executable, the web bundle, the package, and the plugin API declarations MUST report the same version.
 - The web bundle MUST be servable as static files by any web server, MUST NOT require cross-origin isolation headers, and MUST work when served from a path other than the origin root.
 - The interface MUST be drawn in a monospace font shipped with `tx`, so a cell has the same proportions on every platform and no plugin depends on a font the user has installed.
@@ -350,8 +352,6 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 - Should `tx` ship or recommend a launcher plugin, so that a new installation does not open on the notice that nothing claims the home screen?
 - When several plugins claim the home screen, the first wins. Should the user be able to choose?
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
-- Should an arm64 package be published alongside the x64 one?
-- Should the web bundle be published to the project's own site as a hosted instance, and if so with which marketplaces?
 - Should the plugin API declarations be allowed documentation comments, so that an editor shows a plugin author a description of each member? For now they are banned like every other comment; see [Linting and Comments](#linting-and-comments).
 - Automatic update checking is prohibited outright, not deferred; see [Updates: Never Automatic](../updates/index.md#never-automatic).
 
@@ -378,3 +378,4 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 | 2026-12-12 | Initial spec for `tx` 3 | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
 | 2026-12-12 | No comments in source, strict linting, and review findings turned into lint rules | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
 | 2026-12-12 | Dependency licences are no longer checked; known critical advisories still fail validation | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
+| 2026-12-13 | No arm64 package; the site describes `tx` and hosts no web bundle | [0059-release-3-0-0](../../changes/0059-release-3-0-0.md) |
