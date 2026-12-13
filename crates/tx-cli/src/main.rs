@@ -26,7 +26,7 @@ use tx_ui::{First, Home, Launch, Opening, Start};
 use crate::{
     directory::{Catalogued, admission, catalog, plugins, withheld},
     headless::Outcome,
-    host::Host,
+    host::{Document, Host},
     usage::{Listed, usage},
 };
 
@@ -142,11 +142,12 @@ fn start(
     let waker = server.waker();
     let listed = environment.clone();
     let directory = Catalogued(environment.clone());
+    let shelf = Arc::new(Document::locate(environment));
     let spawned = thread::Builder::new()
         .name(String::from("tx-plugin"))
         .stack_size(STACK)
         .spawn(move || {
-            let engine = Host::new(warnings, waker, Arc::new(move || plugins(&listed)));
+            let engine = Host::new(warnings, waker, Arc::new(move || plugins(&listed)), shelf);
             let first = match target.map(|launch| headless::run(&engine, launch)) {
                 None => First::Home,
                 Some(Outcome::Open(first)) => *first,

@@ -283,7 +283,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   }
   const installed = install(configuration.version, copied, {
     ask: requests,
-    connection: connect(asker(channel, state)),
+    connection: connect(asker(channel, state), copied),
     emit: discard,
   });
   host = installed;

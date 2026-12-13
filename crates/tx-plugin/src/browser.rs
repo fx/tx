@@ -22,13 +22,15 @@ use crate::{
     Offered, Plugin, Reply, Script, Settlement, Value, bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
-        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin, unprovided,
+        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin,
     },
+    storage::{Shelf, stored},
     worker::misunderstood,
 };
 
 pub type Notify = Rc<dyn Fn()>;
 pub type Listing = Rc<dyn Fn() -> Vec<PluginInfo>>;
+pub type Shelved = Rc<dyn Shelf>;
 
 const NOT_FOUND: u16 = 404;
 
@@ -38,6 +40,7 @@ pub struct Web {
     limits: Limits,
     notify: Option<Notify>,
     listing: Listing,
+    shelf: Option<Shelved>,
 }
 
 impl Web {
@@ -48,6 +51,7 @@ impl Web {
             limits,
             notify: None,
             listing: Rc::new(Vec::new),
+            shelf: None,
         }
     }
 
@@ -56,6 +60,14 @@ impl Web {
         Self {
             notify,
             listing,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn storing(self, store: Shelved) -> Self {
+        Self {
+            shelf: Some(store),
             ..self
         }
     }
@@ -311,6 +323,7 @@ struct Page {
     effects: RefCell<Vec<Effect>>,
     notify: Option<Notify>,
     listing: Listing,
+    shelf: Option<Shelved>,
 }
 
 impl Page {
@@ -388,7 +401,10 @@ impl Page {
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }
-            "storage" => self.complete(asked.id, Err(unprovided("storage", ""))),
+            "storage" => {
+                let outcome = stored(&self.gate, self.shelf.as_deref(), &asked.json);
+                self.complete(asked.id, outcome);
+            }
             _ => self.complete(asked.id, Err(UNKNOWN.to_owned())),
         }
     }
@@ -584,6 +600,7 @@ impl Engine for Web {
             effects: RefCell::default(),
             notify: self.notify.clone(),
             listing: Rc::clone(&self.listing),
+            shelf: self.shelf.clone(),
         };
         let script = Script::prepare(
             &deployment,
