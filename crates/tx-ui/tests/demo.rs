@@ -2,8 +2,8 @@ use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
-    Assets, Clock, Launch, Modifiers, Rect, Request, Session, Size, Source, Theme, Variable, load,
-    press,
+    Assets, Clock, Launch, Modifiers, Press, Rect, Request, Session, Size, Source, Theme, Variable,
+    load, press,
 };
 
 const SIZE: Size = Size {
@@ -24,7 +24,20 @@ impl Clock for Manual {
     }
 }
 
+const WIDE: Size = Size {
+    columns: 160,
+    rows: 24,
+};
+
 fn open() -> Session<Desktop> {
+    open_with(&Manual::default(), SIZE)
+}
+
+fn open_with(clock: &Manual, size: Size) -> Session<Desktop> {
+    open_on(clock, size, &[])
+}
+
+fn open_on(clock: &Manual, size: Size, args: &[&str]) -> Session<Desktop> {
     block_on(Session::open(
         Desktop::new("3.0.0-test", Limits::default()),
         Launch {
@@ -33,10 +46,10 @@ fn open() -> Session<Desktop> {
                 entry: String::from("index.ts"),
             },
             name: String::from("demo"),
-            args: Vec::new(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         },
-        Rc::new(Manual::default()),
-        SIZE,
+        Rc::new(clock.clone()),
+        size,
     ))
 }
 
@@ -123,4 +136,236 @@ fn the_demonstration_plugin_names_roles_for_the_theme_to_draw() {
     assert_eq!(ink(3, 7), Some(theme.paint(Variable::Content, None)));
     assert_eq!(ink(0, 18), Some(theme.paint(Variable::Strong, None)));
     assert_eq!(ink(0, 20), Some(theme.paint(Variable::Chrome, None)));
+}
+
+fn key(name: &str) -> Press {
+    press(name, None, Modifiers::default()).expect("a known key")
+}
+
+fn keys(session: &mut Session<Desktop>, names: &[&str]) {
+    for name in names {
+        block_on(session.press(&key(name)));
+    }
+}
+
+fn typed(session: &mut Session<Desktop>, text: &str) {
+    for typed in text.chars() {
+        let name = typed.to_string();
+        block_on(
+            session.press(&press(&name, Some(&name), Modifiers::default()).expect("a known key")),
+        );
+    }
+}
+
+fn settle(session: &mut Session<Desktop>, clock: &Manual) {
+    clock.0.set(clock.0.get() + Duration::from_millis(120));
+    block_on(session.tick());
+}
+
+fn status(session: &Session<Desktop>) -> String {
+    let text = session.frame().text();
+    text.iter()
+        .rev()
+        .find(|line| !line.is_empty() && !line.starts_with("Esc back"))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn chosen(session: &mut Session<Desktop>, clock: &Manual, downs: usize) {
+    for _ in 0..downs {
+        keys(session, &["down"]);
+    }
+    keys(session, &["enter"]);
+    settle(session, clock);
+}
+
+#[test]
+fn the_demonstration_plugin_lists_a_dialog_scenario_for_each_behaviour() {
+    let mut session = open();
+    keys(&mut session, &["tab"]);
+    assert_eq!(session.failure(), None);
+    let text = session.frame().text();
+    assert_eq!(
+        text[..13],
+        [
+            "╔═ Dialogs ════════════╗",
+            "║ pick a branch        ║",
+            "║ provide a value      ║",
+            "║ browse columns       ║",
+            "║ open with Tab        ║",
+            "║ tick hosts           ║",
+            "║ a table of cells     ║",
+            "║ type a name          ║",
+            "║ select without hints ║",
+            "║ input without hints  ║",
+            "║ ask with tx.select   ║",
+            "╚═════════════════ ▼ 3 ╝",
+            " ↑↓ move · Enter select · type to filter · Esc cancel",
+        ]
+    );
+    keys(&mut session, &["escape"]);
+    assert_eq!(
+        session.frame().text()[1],
+        "│> [x] describe a screen as a tree of nodes  │"
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_picks_a_branch_with_the_filter() {
+    let clock = Manual::default();
+    let mut session = open_with(&clock, WIDE);
+    keys(&mut session, &["tab"]);
+    chosen(&mut session, &clock, 0);
+    typed(&mut session, "rel");
+    keys(&mut session, &["down", "enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"branches-1: {"selected":["release/1.4"],"value":"release/1.4","values":{}}"#
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_collects_fields_and_browses_columns() {
+    let clock = Manual::default();
+    let mut session = open_with(&clock, WIDE);
+    keys(&mut session, &["tab"]);
+    chosen(&mut session, &clock, 1);
+    keys(&mut session, &["end", "enter"]);
+    typed(&mut session, "fx");
+    keys(&mut session, &["enter", "enter"]);
+    assert_eq!(
+        status(&session),
+        r#"clone-1: {"selected":["other"],"value":"other","values":{"owner":"fx","repository":"tx"}}"#
+    );
+    chosen(&mut session, &clock, 2);
+    keys(&mut session, &["enter", "down", "enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"columns-3: {"selected":["dev"],"value":"dev","values":{}}"#
+    );
+    chosen(&mut session, &clock, 3);
+    keys(
+        &mut session,
+        &["down", "tab", "tab", "escape", "escape", "enter"],
+    );
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"tab-5: {"selected":["upstream"],"value":"upstream","values":{}}"#
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_ticks_hosts_and_reads_a_table() {
+    let clock = Manual::default();
+    let mut session = open_with(&clock, WIDE);
+    keys(&mut session, &["tab"]);
+    chosen(&mut session, &clock, 4);
+    keys(&mut session, &["space", "end", "right", "space", "enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"hosts-1: {"selected":["alpha","beta","edge-1"],"value":"edge-1","values":{}}"#
+    );
+    chosen(&mut session, &clock, 5);
+    assert_eq!(
+        session.frame().text()[..8],
+        [
+            "╔═ Branches ═════════════════════╗",
+            "║ name             age  author   ║",
+            "║ main             2d   ada      ║",
+            "║ release/1.4      3w   grace    ║",
+            "║ feature/columns  1h   linus    ║",
+            "║ topic            -    -      ▸ ║",
+            "╚═ › █ ══════════════════════════╝",
+            " ↑↓ move · Enter select · type to filter · Esc cancel",
+        ]
+    );
+    typed(&mut session, "gra");
+    keys(&mut session, &["enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"table-3: {"selected":["release/1.4"],"value":"release/1.4","values":{}}"#
+    );
+    chosen(&mut session, &clock, 6);
+    keys(&mut session, &["backspace", "backspace"]);
+    typed(&mut session, "ux");
+    keys(&mut session, &["enter"]);
+    assert_eq!(status(&session), r#"name-5: "ux""#);
+    chosen(&mut session, &clock, 7);
+    keys(&mut session, &["end", "enter"]);
+    assert_eq!(
+        session.frame().text()[..8],
+        [
+            "╔═ No key hints ═╗",
+            "║ one            ║",
+            "║ two            ║",
+            "║ Other…         ║",
+            "╚════════════════╝",
+            "┌─ Name ─┐",
+            "│ █      │",
+            "└────────┘",
+        ]
+    );
+    keys(&mut session, &["escape"]);
+    assert_eq!(status(&session), "quiet-select-7: cancelled");
+    chosen(&mut session, &clock, 8);
+    assert_eq!(
+        session.frame().text()[..4],
+        ["┌─ Quiet ─┐", "│ █       │", "└─────────┘", ""]
+    );
+    keys(&mut session, &["enter"]);
+    assert_eq!(status(&session), r#"quiet-input-9: """#);
+}
+
+#[test]
+fn the_demonstration_plugin_asks_with_the_promise_forms() {
+    let clock = Manual::default();
+    let mut session = open_with(&clock, WIDE);
+    keys(&mut session, &["tab"]);
+    chosen(&mut session, &clock, 9);
+    assert_eq!(
+        session.frame().text()[..6],
+        [
+            "╔═ Pick a colour ═╗════╗",
+            "║ red             ║    ║",
+            "║ green           ║    ║",
+            "║ blue            ║    ║",
+            "╚═════════════════╝    ║",
+            " ↑↓ move · Enter select · type to filter · Esc cancel",
+        ]
+    );
+    assert_eq!(status(&session), "asking…");
+    keys(&mut session, &["down", "enter"]);
+    settle(&mut session, &clock);
+    assert_eq!(
+        status(&session),
+        r#"tx.select: {"selected":["green"],"value":"green","values":{}}"#
+    );
+    chosen(&mut session, &clock, 10);
+    typed(&mut session, "fix");
+    keys(&mut session, &["enter"]);
+    assert_eq!(status(&session), r#"tx.input: "fix""#);
+    chosen(&mut session, &clock, 11);
+    keys(&mut session, &["escape"]);
+    assert_eq!(
+        status(&session),
+        "tx.select is refused: a dialog is already open; first: undefined"
+    );
+    chosen(&mut session, &clock, 12);
+    assert_eq!(
+        status(&session),
+        "tx.select was refused: request.options is empty: a select needs an option to select"
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_opens_on_its_dialogs_when_asked() {
+    let session = open_on(&Manual::default(), SIZE, &["dialogs"]);
+    assert_eq!(session.frame().text()[0], "╔═ Dialogs ════════════╗");
+    let other = open_on(&Manual::default(), SIZE, &["elsewhere"]);
+    assert_eq!(other.frame().text()[0], open().frame().text()[0]);
 }
