@@ -371,3 +371,76 @@ fn a_node_event_is_delivered_as_plain_data() {
         json!({ "id": "b", "type": "cancel" })
     );
 }
+
+#[test]
+fn a_description_that_is_not_plain_data_fails_with_the_path_to_it() {
+    let cases = [
+        (
+            "class Text { type = \"text\"; text = \"classy\"; }\ntx.mount({ view: () => ({ type: \"col\", children: [new Text()] }) as unknown as Node });\n",
+            "root.children[0] is an instance of Text",
+        ),
+        (
+            "tx.mount({ view: () => ({ type: \"text\", text: \"x\", onClick: () => 1 }) as unknown as Node });\n",
+            "root.onClick is a function",
+        ),
+        (
+            "tx.mount({ view: () => ({ type: \"text\", text: \"x\", toJSON: () => ({ type: \"text\", text: \"y\" }) }) as unknown as Node });\n",
+            "root.toJSON is a function",
+        ),
+        (
+            "const node: { type: string; children: unknown[] } = { type: \"col\", children: [] };\nnode.children.push({ type: \"box\", children: [node] });\ntx.mount({ view: () => node as unknown as Node });\n",
+            "root.children[0].children[0] refers to a node that contains it",
+        ),
+        (
+            "tx.mount({ view: () => ({ type: \"text\", text: \"x\", at: new Date(0) }) as unknown as Node });\n",
+            "root.at is an instance of Date",
+        ),
+        (
+            "tx.mount({ view: () => ({ type: \"row\", children: [{ type: \"text\", text: \"x\", id: Symbol(\"s\") }] }) as unknown as Node });\n",
+            "root.children[0].id is a symbol",
+        ),
+        (
+            "tx.mount({ view: () => ({ type: \"text\", text: \"x\", n: 1n }) as unknown as Node });\n",
+            "root.n is a bigint",
+        ),
+        (
+            "class Many extends Array<unknown> {}\ntx.mount({ view: () => ({ type: \"col\", children: Many.of({ type: \"text\", text: \"x\" }) }) as unknown as Node });\n",
+            "root.children is not a plain array",
+        ),
+        (
+            "tx.mount({ view: () => ({ type: \"col\", children: [Object.create(Object.create(null))] }) as unknown as Node });\n",
+            "root.children[0] is not a plain object",
+        ),
+    ];
+    for (source, path) in cases {
+        let session = Market::new(source).open();
+        assert_eq!(
+            session.failure().map(|failure| failure.message.clone()),
+            Some(format!(
+                "the plugin returned a value that is not plain data: {path}"
+            )),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn plain_data_may_share_a_node_and_leave_members_undefined() {
+    let session = Market::new(
+        "const shared = { type: \"text\", text: \"twice\" };\ntx.mount({ view: () => ({ type: \"col\", fg: undefined, children: [shared, Object.assign(Object.create(null), shared)] }) as unknown as Node });\n",
+    )
+    .open();
+    assert_eq!(session.failure(), None);
+    assert_eq!(shown(&session)[..2], ["twice", "twice"]);
+}
+
+#[test]
+fn what_a_key_handler_returns_is_not_read() {
+    let mut session = Market::new(
+        "let pressed = 0;\ntx.mount({ view: () => ({ type: \"text\", text: `pressed ${pressed}` }), key: () => { pressed += 1; return new Map(); } });\n",
+    )
+    .open();
+    session.press(&key("a"));
+    assert_eq!(session.failure(), None);
+    assert_eq!(first(&session), "pressed 1");
+}
