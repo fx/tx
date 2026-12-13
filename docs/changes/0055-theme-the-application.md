@@ -59,9 +59,9 @@ The [Theming](../specs/theming/) spec owns the behavior this change implements, 
 
 ## Tasks
 
-- [ ] Variables and the default theme
-  - [ ] The variable set and the default theme's concrete colours
-  - [ ] Record the colours in the Theming spec
+- [x] Variables and the default theme
+  - [x] The variable set and the default theme's concrete colours
+  - [x] Record the colours in the Theming spec
 - [ ] Resolution in descriptions
   - [ ] Resolve `variable` with explicit style taking precedence and container defaults
   - [ ] Frame of a box drawn in `chrome` unless set

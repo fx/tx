@@ -167,6 +167,27 @@ The host owns the variable set, the theme in effect, the canvas, and the colour-
 
 Plugins own the mapping from their own content to a variable. Only the plugin knows that a particular row is failed; only the theme knows what failed should look like.
 
+### Default Theme Colours
+
+The default theme's canvas is three greys and its hues are a palette chosen to stay legible on that background. Dimmed text has a contrast ratio of about 5.4:1 against the background, above the 4.5:1 that [WCAG 2.2](https://www.w3.org/TR/WCAG22/#contrast-minimum) asks of body text.
+
+| Role | Colour |
+|------|--------|
+| Background | `#121212` |
+| Foreground | `#d4d4d4` |
+| Dimmed | `#8a8a8a` |
+| `black` | `#3a3a3a` |
+| `red` | `#e06c75` |
+| `green` | `#98c379` |
+| `yellow` | `#e5c07b` |
+| `blue` | `#61afef` |
+| `magenta` | `#c678dd` |
+| `cyan` | `#56b6c2` |
+| `white` | `#f0f0f0` |
+| `gray` | `#9e9e9e` |
+
+`black` is a dark grey rather than the background itself, so a theme or a variable that later names it still draws something visible.
+
 ### Why Roles Rather Than a Palette
 
 A palette exposed to plugins is a palette plugins embed. Naming `red` in a plugin makes the colour a fact about that plugin, and a later decision to restyle `tx`, to offer a light theme, or to drop hue entirely then has to be made once per plugin. Naming `danger` leaves every one of those decisions with the theme.
@@ -220,3 +241,4 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |
+| 2026-12-12 | Recorded the default theme's colours | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |

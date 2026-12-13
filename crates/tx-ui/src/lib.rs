@@ -3,6 +3,7 @@ mod keys;
 mod layout;
 mod picture;
 mod session;
+mod theme;
 mod width;
 
 pub use description::{
@@ -14,4 +15,5 @@ pub use picture::{
     ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, load,
 };
 pub use session::{Answer, Inert, Interaction, KEYS, Launch, NodeEvent, Session, diagnostic, idle};
+pub use theme::{Appearance, Hue, Hues, Ink, Theme, Variable, Variables};
 pub use width::{clusters, width};
