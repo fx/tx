@@ -2,10 +2,10 @@ use std::{cell::RefCell, fs, path::Path, rc::Rc};
 
 use serde_json::json;
 use tempfile::TempDir;
-use tx_plugin::{Desktop, Limits, Plugin};
+use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position};
 use tx_ui::{
     Answer, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers, NodeEvent, Pacer, Press,
-    Reserved, Session, Size, idle, layout, press,
+    Reserved, Session, Size, diagnostic, idle, layout, press,
 };
 
 const SIZE: Size = Size {
@@ -459,8 +459,7 @@ fn a_message_longer_than_the_window_leaves_the_name_and_the_keys_in_view() {
     assert_eq!(text.len(), usize::from(SIZE.rows));
     assert_eq!(text[0], "sample failed");
     assert!(text[1].starts_with("Error: long long"), "{text:?}");
-    assert_eq!(text[5], "at index.ts:1:56");
-    assert_eq!(text[6], "");
+    assert!(text[6].starts_with("g long long"), "{text:?}");
     assert_eq!(text[7], KEYS);
     for rows in [3, 2] {
         session.resize(Size { columns: 60, rows });
@@ -560,5 +559,70 @@ fn a_getter_that_reads_as_something_not_plain_is_refused_with_its_path() {
         Some(
             "the plugin returned a value that is not plain data: root.children[0].text is a symbol"
         )
+    );
+}
+
+fn screen(position: bool, message: &str, rows: u16) -> Vec<String> {
+    let failure = Failure {
+        cause: Cause::Exception,
+        message: message.to_owned(),
+        position: position.then(|| Position {
+            file: String::from("index.ts"),
+            line: 3,
+            column: 7,
+        }),
+    };
+    let size = Size { columns: 40, rows };
+    layout(
+        &diagnostic("sample", &failure, Path::new("/nowhere"), size),
+        size,
+    )
+    .text()
+}
+
+#[test]
+fn a_short_failure_screen_drops_the_spacer_then_the_position_before_the_message() {
+    let with = |rows| screen(true, "it broke", rows);
+    let without = |rows| screen(false, "it broke", rows);
+    assert_eq!(
+        with(5),
+        ["sample failed", "it broke", "at index.ts:3:7", "", KEYS]
+    );
+    assert_eq!(
+        with(4),
+        ["sample failed", "it broke", "at index.ts:3:7", KEYS]
+    );
+    assert_eq!(with(3), ["sample failed", "it broke", KEYS]);
+    assert_eq!(with(2), ["sample failed", KEYS]);
+    assert_eq!(without(4), ["sample failed", "it broke", "", KEYS]);
+    assert_eq!(without(3), ["sample failed", "it broke", KEYS]);
+    assert_eq!(without(2), ["sample failed", KEYS]);
+}
+
+#[test]
+fn a_long_message_is_cut_only_after_the_spacer_and_the_position_are_gone() {
+    let message = "one\ntwo\nthree";
+    assert_eq!(
+        screen(true, message, 6),
+        [
+            "sample failed",
+            "one",
+            "two",
+            "three",
+            "at index.ts:3:7",
+            KEYS
+        ]
+    );
+    assert_eq!(
+        screen(true, message, 5),
+        ["sample failed", "one", "two", "three", KEYS]
+    );
+    assert_eq!(
+        screen(true, message, 4),
+        ["sample failed", "one", "two", KEYS]
+    );
+    assert_eq!(
+        screen(false, message, 4),
+        ["sample failed", "one", "two", KEYS]
     );
 }

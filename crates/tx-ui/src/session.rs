@@ -115,22 +115,27 @@ pub fn diagnostic(name: &str, failure: &Failure, marketplace: &Path, size: Size)
     if rows < 2 {
         return Node::col(vec![hint()]);
     }
-    let mut tail: Vec<Node> = failure
-        .position
-        .iter()
-        .map(|position| Node::text(format!("at {position}")))
-        .collect();
-    tail.push(Node::text(""));
-    tail.push(hint());
-    while tail.len() + 1 > rows {
-        tail.remove(0);
-    }
-    let room = rows - 1 - tail.len();
     let mut message = wrapped(&redact(&failure.message, marketplace), size.columns);
-    message.truncate(room);
+    let mut position = failure
+        .position
+        .as_ref()
+        .map(|position| Node::text(format!("at {position}")));
+    let mut spacer = Some(Node::text(""));
+    let used = |message: &[String], position: &Option<Node>, spacer: &Option<Node>| {
+        2 + message.len() + usize::from(position.is_some()) + usize::from(spacer.is_some())
+    };
+    if used(&message, &position, &spacer) > rows {
+        spacer = None;
+    }
+    if used(&message, &position, &spacer) > rows {
+        position = None;
+    }
+    message.truncate(rows - 2);
     let mut lines = vec![emphasis(format!("{name} failed"))];
     lines.extend(message.into_iter().map(Node::text));
-    lines.extend(tail);
+    lines.extend(position);
+    lines.extend(spacer);
+    lines.push(hint());
     Node::col(lines)
 }
 
