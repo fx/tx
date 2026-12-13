@@ -5,8 +5,8 @@ use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
     Answer, Appearance, Hue, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers,
-    NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, idle, layout,
-    press,
+    NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, idle,
+    idle_on_the_web, layout, press,
 };
 
 const SIZE: Size = Size {
@@ -349,6 +349,27 @@ fn with_no_plugin_the_host_says_how_to_open_one_and_names_the_reserved_keys() {
         [
             "tx: no plugin to open",
             "Run tx <path to a plugin's entry file> [arguments] to open one.",
+            "",
+            KEYS
+        ]
+    );
+}
+
+#[test]
+fn on_the_web_with_no_plugin_the_host_names_the_address_parameter() {
+    assert_eq!(
+        layout(
+            &idle_on_the_web(),
+            Size {
+                columns: 70,
+                rows: 4
+            },
+            &Theme::DEFAULT,
+        )
+        .text(),
+        [
+            "tx: no plugin to open",
+            "Add ?plugin=<name> to the address to open a plugin by name.",
             "",
             KEYS
         ]

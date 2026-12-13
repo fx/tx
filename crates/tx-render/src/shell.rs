@@ -1,24 +1,20 @@
-use std::{
-    borrow::Cow,
-    mem,
-    panic::{self, AssertUnwindSafe},
-    process::ExitCode,
-    sync::{Arc, mpsc},
-};
+use std::{borrow::Cow, mem, path::PathBuf, process::ExitCode, sync::Arc};
 
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, RenderImage, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, WindowingModes, div, font, prelude::*, px, rgb, size,
+    WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
 };
+use tx_plugin::Failure;
 use tx_ui::{
-    Assets, Cache, FONT_FAMILY, FONTS, Frame, Launch, Modifier, Modifiers, Pacer, Press, Request,
-    Reserved, Size, Theme, idle, layout, load, press,
+    Assets, Cache, FONT_FAMILY, FONTS, Frame, Launch, Modifier, Modifiers, Opening, Pacer, Press,
+    Request, Reserved, Size, Theme, diagnostic, layout, press,
 };
 
 use crate::{
     Cell,
     draw::{self, Metrics},
-    runtime::{self, Message, Update},
+    runtime::{self, Link, Message, Update},
+    target,
 };
 
 const THEME: Theme = Theme::DEFAULT;
@@ -27,10 +23,15 @@ const LINE_HEIGHT: Pixels = px(20.);
 
 enum Screen {
     Idle,
+    Refused {
+        name: String,
+        failure: Failure,
+    },
     Waiting(Launch),
     Running {
-        sender: mpsc::Sender<Message>,
+        sender: Link,
         assets: Arc<Assets>,
+        marketplace: PathBuf,
     },
 }
 
@@ -45,12 +46,17 @@ struct Shell {
 }
 
 impl Shell {
-    fn new(launch: Option<Launch>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let screen = match opening {
+            Opening::Home => Screen::Idle,
+            Opening::Plugin(launch) => Screen::Waiting(launch),
+            Opening::Refused { name, failure } => Screen::Refused { name, failure },
+        };
         Self {
             focus,
-            screen: launch.map_or(Screen::Idle, Screen::Waiting),
+            screen,
             frame: None,
             size: None,
             images: Cache::default(),
@@ -61,7 +67,7 @@ impl Shell {
 
     fn send(&self, message: Message) {
         if let Screen::Running { sender, .. } = &self.screen {
-            drop(sender.send(message));
+            sender.send(message);
         }
     }
 
@@ -80,8 +86,13 @@ impl Shell {
             &launch.plugin.marketplace,
             &launch.plugin.entry,
         ));
-        let (sender, updates) = runtime::spawn(launch, size);
-        self.screen = Screen::Running { sender, assets };
+        let marketplace = launch.plugin.marketplace.clone();
+        let (sender, updates) = runtime::spawn(launch, size, cx);
+        self.screen = Screen::Running {
+            sender,
+            assets,
+            marketplace,
+        };
         cx.spawn(async move |this, cx| {
             while let Ok(Update {
                 mut frame,
@@ -108,13 +119,17 @@ impl Shell {
     fn load(&mut self, requests: &[Request], cx: &mut Context<Self>) {
         let fresh = self.images.want(requests);
         let generation = self.images.generation();
-        let Screen::Running { assets, .. } = &self.screen else {
+        let Screen::Running {
+            assets,
+            marketplace,
+            ..
+        } = &self.screen
+        else {
             return;
         };
         for request in fresh {
-            let assets = Arc::clone(assets);
-            let loading = request.clone();
-            let task = cx.background_spawn(async move { load(&assets, &loading) });
+            let task =
+                target::picture(Arc::clone(assets), marketplace.clone(), request.clone(), cx);
             cx.spawn(async move |this, cx| {
                 let picture = task.await.ok().and_then(draw::picture);
                 drop(this.update(cx, |this, cx| {
@@ -136,10 +151,14 @@ impl Shell {
             .with(Modifier::Shift, keystroke.modifiers.shift)
             .with(Modifier::Meta, keystroke.modifiers.platform);
         let typed = keystroke.key_char.as_deref();
-        match press(&keystroke.key, typed, modifiers) {
-            None | Some(Press::Reserved(Reserved::Home)) => {}
-            Some(Press::Reserved(Reserved::Quit)) => cx.quit(),
-            Some(other) => {
+        let Some(pressed) = press(&keystroke.key, typed, modifiers) else {
+            return;
+        };
+        cx.stop_propagation();
+        match pressed {
+            Press::Reserved(Reserved::Home) => {}
+            Press::Reserved(Reserved::Quit) => target::quit(cx),
+            other => {
                 if matches!(self.screen, Screen::Running { .. }) {
                     let now = self.pacer.press(other);
                     self.deliver(now);
@@ -170,7 +189,12 @@ impl Render for Shell {
         };
 
         match mem::replace(&mut self.screen, Screen::Idle) {
-            Screen::Idle => self.frame = Some(layout(&idle(), size, &THEME)),
+            Screen::Idle => self.frame = Some(layout(&target::home(), size, &THEME)),
+            Screen::Refused { name, failure } => {
+                let shown = diagnostic(&name, &failure, &PathBuf::new(), size);
+                self.frame = Some(layout(&shown, size, &THEME));
+                self.screen = Screen::Refused { name, failure };
+            }
             Screen::Waiting(launch) => self.start(launch, size, cx),
             running @ Screen::Running { .. } => {
                 self.screen = running;
@@ -184,7 +208,8 @@ impl Render for Shell {
         let frame = self
             .frame
             .take()
-            .unwrap_or_else(|| layout(&idle(), Size::default(), &THEME));
+            .unwrap_or_else(|| layout(&target::home(), Size::default(), &THEME));
+        target::shown(&frame);
         let requests: Vec<Request> = frame
             .images()
             .iter()
@@ -213,15 +238,10 @@ impl Render for Shell {
     }
 }
 
-fn fail(message: &str) -> ! {
-    eprintln!("tx: {message}");
-    std::process::exit(1);
-}
-
-fn open(launch: Option<Launch>, cx: &mut App) {
+pub(crate) fn open(opening: Opening, cx: &mut App) {
     let fonts = FONTS.into_iter().map(Cow::Borrowed).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        fail(&format!("failed to load fonts: {error:#}"));
+        target::fail(&format!("failed to load fonts: {error:#}"));
     }
 
     cx.on_window_closed(|cx, _| {
@@ -241,35 +261,17 @@ fn open(launch: Option<Launch>, cx: &mut App) {
         ..Default::default()
     };
     let window = cx.open_window(options, |window, cx| {
-        cx.new(|cx| Shell::new(launch, window, cx))
+        cx.new(|cx| Shell::new(opening, window, cx))
     });
     cx.spawn(async move |_| {
         if let Err(error) = window.await {
-            fail(&format!("failed to open window: {error:#}"));
+            target::fail(&format!("failed to open window: {error:#}"));
         }
     })
     .detach();
     cx.activate(true);
 }
 
-fn report(info: &panic::PanicHookInfo<'_>) {
-    eprintln!(
-        "tx: {}",
-        info.payload_as_str().unwrap_or("the renderer stopped")
-    );
-}
-
-pub fn run(launch: Option<Launch>) -> ExitCode {
-    panic::set_hook(Box::new(report));
-    let application = gpui_platform::linux(WindowingModes::WAYLAND | WindowingModes::X11);
-    if panic::catch_unwind(AssertUnwindSafe(|| {
-        application.run(move |cx| open(launch, cx));
-    }))
-    .is_ok()
-    {
-        ExitCode::SUCCESS
-    } else {
-        eprintln!("tx: failed to open a window");
-        ExitCode::FAILURE
-    }
+pub fn run(opening: Opening) -> ExitCode {
+    target::run(opening)
 }

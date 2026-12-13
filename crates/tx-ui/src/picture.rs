@@ -1,10 +1,14 @@
 use std::{
     collections::HashMap,
-    fs::OpenOptions,
-    io::{self, Cursor, Read},
-    os::unix::fs::OpenOptionsExt,
+    io::Cursor,
     path::{Component, Path, PathBuf},
     sync::{Arc, LazyLock},
+};
+#[cfg(not(target_family = "wasm"))]
+use std::{
+    fs::OpenOptions,
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
 };
 
 use image::{ImageFormat, ImageReader, Limits};
@@ -94,6 +98,7 @@ pub struct Picture {
 
 #[derive(Clone, Debug)]
 pub struct Assets {
+    #[cfg(not(target_family = "wasm"))]
     root: Option<PathBuf>,
     base: PathBuf,
 }
@@ -110,7 +115,10 @@ fn has_scheme(src: &str) -> bool {
 impl Assets {
     #[must_use]
     pub fn new(marketplace: &Path, entry: &str) -> Self {
+        #[cfg(target_family = "wasm")]
+        let _ = marketplace;
         Self {
+            #[cfg(not(target_family = "wasm"))]
             root: marketplace.canonicalize().ok(),
             base: Path::new(entry)
                 .parent()
@@ -118,10 +126,7 @@ impl Assets {
         }
     }
 
-    fn locate(&self, src: &str) -> Result<(PathBuf, Format), String> {
-        let Some(root) = &self.root else {
-            return Err(String::from("the marketplace cannot be opened"));
-        };
+    fn lexical(&self, src: &str) -> Result<(PathBuf, Format), String> {
         if has_scheme(src) {
             return Err(String::from(
                 "an asset is named by a relative path, not a URL",
@@ -139,6 +144,25 @@ impl Assets {
             }
         }
         let format = Format::of(src).ok_or_else(|| String::from(FORMATS))?;
+        Ok((lexical, format))
+    }
+
+    pub fn name(&self, src: &str) -> Result<String, String> {
+        self.lexical(src).map(|(lexical, _)| {
+            lexical
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn locate(&self, src: &str) -> Result<(PathBuf, Format), String> {
+        let Some(root) = &self.root else {
+            return Err(String::from("the marketplace cannot be opened"));
+        };
+        let (lexical, format) = self.lexical(src)?;
         let canonical = root
             .join(lexical)
             .canonicalize()
@@ -151,6 +175,7 @@ impl Assets {
         Ok((canonical, format))
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn read(&self, src: &str) -> Result<(Format, Vec<u8>), String> {
         let (path, format) = self.locate(src)?;
         let read = || -> io::Result<Option<Vec<u8>>> {
@@ -168,11 +193,16 @@ impl Assets {
         let bytes = read()
             .map_err(|error| error.to_string())?
             .ok_or_else(|| String::from("an asset is a regular file"))?;
-        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > ASSET_BOUND {
-            return Err(format!("an asset is at most {ASSET_BOUND} bytes"));
-        }
+        bounded(&bytes)?;
         Ok((format, bytes))
     }
+}
+
+fn bounded(bytes: &[u8]) -> Result<(), String> {
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > ASSET_BOUND {
+        return Err(format!("an asset is at most {ASSET_BOUND} bytes"));
+    }
+    Ok(())
 }
 
 fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Picture, String> {
@@ -236,14 +266,37 @@ fn rasterize(markup: &[u8], width: u32, height: u32) -> Result<Picture, String> 
     })
 }
 
+fn draw(format: Format, bytes: &[u8], request: &Request) -> Result<Picture, String> {
+    match format {
+        Format::Svg => rasterize(bytes, request.width, request.height),
+        Format::Raster(format) => decode(format, bytes),
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn load(assets: &Assets, request: &Request) -> Result<Picture, String> {
     match &request.source {
-        Source::Svg(markup) => rasterize(markup.as_bytes(), request.width, request.height),
-        Source::Asset(src) => match assets.read(src)? {
-            (Format::Svg, bytes) => rasterize(&bytes, request.width, request.height),
-            (Format::Raster(format), bytes) => decode(format, &bytes),
-        },
+        Source::Svg(markup) => inline(markup, request),
+        Source::Asset(src) => {
+            let (format, bytes) = assets.read(src)?;
+            draw(format, &bytes, request)
+        }
     }
+}
+
+pub fn inline(markup: &str, request: &Request) -> Result<Picture, String> {
+    rasterize(markup.as_bytes(), request.width, request.height)
+}
+
+pub fn rendered(
+    assets: &Assets,
+    src: &str,
+    bytes: &[u8],
+    request: &Request,
+) -> Result<Picture, String> {
+    let (_, format) = assets.lexical(src)?;
+    bounded(bytes)?;
+    draw(format, bytes, request)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

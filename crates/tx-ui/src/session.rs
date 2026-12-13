@@ -8,7 +8,10 @@ use crate::{
     clusters, layout, validate,
 };
 
+#[cfg(not(target_family = "wasm"))]
 pub const KEYS: &str = "F8 reload   F9 home   F10 quit";
+#[cfg(target_family = "wasm")]
+pub const KEYS: &str = "F8 reload   F9 home";
 const MARKETPLACE: &str = "<marketplace>";
 const NOT_STARTED: &str = "the plugin has not started";
 
@@ -141,6 +144,23 @@ pub fn idle() -> Node {
         Node::text(""),
         hint(),
     ])
+}
+
+#[must_use]
+pub fn idle_on_the_web() -> Node {
+    Node::col(vec![
+        emphasis(String::from("tx: no plugin to open")),
+        Node::text("Add ?plugin=<name> to the address to open a plugin by name."),
+        Node::text(""),
+        hint(),
+    ])
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+    Home,
+    Plugin(Launch),
+    Refused { name: String, failure: Failure },
 }
 
 fn failure(message: impl Into<String>) -> Failure {
