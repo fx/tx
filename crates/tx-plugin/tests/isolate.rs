@@ -1000,3 +1000,41 @@ fn a_module_that_is_not_text_is_refused() {
         "cannot read lib.ts: stream did not contain valid UTF-8"
     );
 }
+
+const REENTRANT: &str = "const reentrant = (): Error => {\n  const error = new Error(\"outer\");\n  Object.defineProperty(error, \"message\", {\n    get: (): string => {\n      void Promise.reject(new Error(\"inner\"));\n      return \"outer\";\n    },\n  });\n  return error;\n};\n";
+
+#[test]
+fn a_rejection_raised_while_the_host_describes_a_rejection_fails_only_the_plugin() {
+    let failure = single(&format!(
+        "{REENTRANT}void Promise.reject(reentrant());\ntx.command(() => 1);\n"
+    ))
+    .failure("index.ts");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(failure.message, "Error: inner");
+    let mut isolate = single(&format!(
+        "{REENTRANT}tx.command(() => {{ void Promise.reject(reentrant()); return 1; }});\n"
+    ))
+    .start("index.ts")
+    .expect("the plugin starts");
+    let failure = run(&mut isolate).expect_err("the rejection is not handled");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(failure.message, "Error: inner");
+    let mut handled = single(&format!(
+        "{REENTRANT}tx.command(() => {{ const failed = Promise.reject(reentrant()); failed.catch(() => undefined); return 1; }});\n"
+    ))
+    .start("index.ts")
+    .expect("the plugin starts");
+    let failure = run(&mut handled).expect_err("the inner rejection is not handled");
+    assert_eq!(failure.message, "Error: inner");
+}
+
+#[test]
+fn a_refusal_whose_error_runs_plugin_code_fails_only_the_plugin() {
+    let failure = single(
+        "Object.defineProperty(Error.prototype, \"message\", { set: (): void => { void Promise.reject(new Error(\"inner\")); void import(\"./other.ts\"); }, configurable: true });\nconst loaded = await import(\"lodash\").then(() => \"loaded\", (error: unknown) => String(error));\ntx.command(() => loaded);\n",
+    )
+    .with("other.ts", "export const other = 1;\n")
+    .failure("index.ts");
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(failure.message, "Error: inner");
+}

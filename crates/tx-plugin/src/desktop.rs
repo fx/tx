@@ -172,21 +172,23 @@ impl Resolver for Resolve {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        let mut modules = self.0.borrow_mut();
-        let resolved = modules.marketplace.resolve(base, name);
-        resolved.map_err(|failure| {
-            let position = modules
-                .stripped
-                .get(base)
-                .and_then(|stripped| stripped.request(name));
-            refuse(ctx, &mut modules, failure.at(position))
-        })
+        let resolved = {
+            let modules = self.0.borrow();
+            modules.marketplace.resolve(base, name).map_err(|failure| {
+                let position = modules
+                    .stripped
+                    .get(base)
+                    .and_then(|stripped| stripped.request(name));
+                failure.at(position)
+            })
+        };
+        resolved.map_err(|failure| refuse(ctx, &self.0, failure))
     }
 }
 
-fn refuse(ctx: &Ctx<'_>, modules: &mut Modules, failure: Failure) -> Error {
+fn refuse(ctx: &Ctx<'_>, modules: &Shared, failure: Failure) -> Error {
     let message = failure.message.clone();
-    modules.refusal = Some(failure);
+    modules.borrow_mut().refusal = Some(failure);
     Exception::from_message(ctx.clone(), &message)
         .map_or_else(identity, |exception| ctx.throw(exception.into_value()))
 }
@@ -200,10 +202,8 @@ impl Loader for Load {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
-        let mut modules = self.0.borrow_mut();
-        let prepared = modules.prepare(name);
-        let code = prepared.map_err(|failure| refuse(ctx, &mut modules, failure))?;
-        drop(modules);
+        let prepared = self.0.borrow_mut().prepare(name);
+        let code = prepared.map_err(|failure| refuse(ctx, &self.0, failure))?;
         Module::declare(ctx.clone(), name, code)
     }
 }
@@ -335,13 +335,15 @@ impl Engine for Desktop {
         let tracked = Rc::clone(&rejections);
         runtime.set_host_promise_rejection_tracker(Some(Box::new(
             move |ctx, promise, reason, handled| {
-                let mut tracked = tracked.borrow_mut();
                 if handled {
-                    tracked.retain(|(stored, _)| {
+                    tracked.borrow_mut().retain(|(stored, _)| {
                         stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
                     });
                 } else {
-                    tracked.push((Persistent::save(&ctx, promise), describe(&reason)));
+                    let described = describe(&reason);
+                    tracked
+                        .borrow_mut()
+                        .push((Persistent::save(&ctx, promise), described));
                 }
             },
         )));
