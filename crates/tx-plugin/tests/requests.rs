@@ -355,3 +355,42 @@ fn a_request_whose_copy_throws_is_rejected_and_frees_the_dialog() {
         }])
     );
 }
+
+const SELECTING: &str = "let shown = \"none\";\nconst members = (result: unknown): string => {\n  if (typeof result !== \"object\" || result === null) { return String(result); }\n  const held = result as Record<string, unknown>;\n  return Object.keys(held).sort().map((name) => `${name}=${JSON.stringify(held[name]) ?? \"undefined\"}`).join(\" \");\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"g\") { tx.grid.select({ message: \"Hosts\", rows: [{ cells: [\"a\"], value: undefined, actions: [{ label: \"go\", value: undefined }] }] }).then((result) => { shown = members(result); }); }\n  },\n  event: (happened: NodeEvent) => { shown = `${happened.id} ${members(happened.type === \"submit\" ? happened.result : undefined)}`; },\n});\n";
+
+#[test]
+fn a_selection_member_the_host_marks_undefined_reaches_the_plugin_present_and_undefined() {
+    let marked = |members: Value| {
+        let mut result = members.as_object().cloned().unwrap_or_default();
+        result.insert(String::from(tx_plugin::UNDEFINED), json!(["action"]));
+        Value::Object(result)
+    };
+    let mut started = showing(SELECTING);
+    let isolate = &mut started.isolate;
+    key(isolate, "g");
+    let asked = isolate.requests().expect("the requests are read");
+    assert_eq!(
+        asked.first().map(|asked| asked.argument.clone()),
+        Some(
+            json!({ "message": "Hosts", "rows": [{ "cells": ["a"], "actions": [{ "label": "go" }] }] })
+        )
+    );
+    let result = marked(json!({ "value": "r" }));
+    assert_eq!(isolate.settle(1, Settlement::Fulfil(Some(result))), Ok(()));
+    assert_eq!(shown(isolate), json!("action=undefined value=\"r\""));
+    key(isolate, "g");
+    let both = json!({ tx_plugin::UNDEFINED: ["action", "value"] });
+    assert_eq!(isolate.settle(2, Settlement::Fulfil(Some(both))), Ok(()));
+    assert_eq!(shown(isolate), json!("action=undefined value=undefined"));
+    let event = json!({ "id": "fleet", "type": "submit", "result": marked(json!({ "value": { tx_plugin::UNDEFINED: ["n"] } })) });
+    isolate
+        .call(Offer::Screen, "event", &[event])
+        .expect("the event is handled");
+    assert_eq!(
+        shown(isolate),
+        json!(format!(
+            "fleet action=undefined value={{\"{}\":[\"n\"]}}",
+            tx_plugin::UNDEFINED
+        ))
+    );
+}

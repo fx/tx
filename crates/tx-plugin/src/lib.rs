@@ -39,6 +39,8 @@ pub use perform::{Listing, Notify};
 pub use serde_json::Value;
 pub use worker::{Answer, Asked, Fetch, Script};
 
+pub const UNDEFINED: &str = "tx:undefined";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
     pub marketplace: PathBuf,

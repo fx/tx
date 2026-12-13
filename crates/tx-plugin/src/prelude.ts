@@ -267,7 +267,7 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
       offers.sealed = true;
     },
     call: (target: Offer, member: string, args: readonly unknown[]): unknown =>
-      call(offers, target, member, args),
+      call(offers, target, member, offers.requests.delivered(member, args)),
     length: (text: string): number => text.length,
     copied,
     reading: (): boolean => offers.run.readers.length > 0,

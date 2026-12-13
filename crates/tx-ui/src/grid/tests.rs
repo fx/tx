@@ -1,7 +1,7 @@
 use std::{ffi::OsString, time::Duration};
 
 use serde_json::{Value, json};
-use tx_plugin::Terminal;
+use tx_plugin::{Terminal, UNDEFINED};
 
 use super::{
     cells::grid,
@@ -324,6 +324,7 @@ fn fleet() -> Value {
             ] },
             { "cells": [{ "text": "beta", "variable": "danger", "align": "end" }], "value": 2, "actions": [] },
             { "cells": ["gamma", ""] },
+            { "cells": ["delta"], "value": 4, "actions": [{ "label": "drain" }] },
         ],
     })
 }
@@ -353,6 +354,7 @@ fn a_driven_grid_is_a_select_of_padded_sanitised_cells() {
             [String::from("alpha"), String::from("up")],
             [String::from("beta"), String::from("—")],
             [String::from("gamma"), String::from("—")],
+            [String::from("delta"), String::from("—")],
         ]
     );
     assert_eq!(
@@ -361,7 +363,8 @@ fn a_driven_grid_is_a_select_of_padded_sanitised_cells() {
             json!({ "value": { "id": 1 }, "action": "connect" }),
             json!({ "value": { "id": 1 }, "action": { "logs": true } }),
             json!({ "value": 2 }),
-            json!({}),
+            json!({ UNDEFINED: ["value"] }),
+            json!({ "value": 4, UNDEFINED: ["action"] }),
         ]
     );
     let (unheaded, _) =
@@ -393,6 +396,13 @@ fn selecting_a_row_reports_its_value_and_acting_reports_both() {
         acted(&mut act, &[Act::Down, Act::Enter]),
         Some(Outcome::Submit(
             json!({ "value": { "id": 1 }, "action": { "logs": true } })
+        ))
+    );
+    let mut unvalued = driven(&fleet());
+    assert_eq!(
+        acted(&mut unvalued, &[Act::End, Act::Enter, Act::Enter]),
+        Some(Outcome::Submit(
+            json!({ "value": 4, UNDEFINED: ["action"] })
         ))
     );
     let mut back = driven(&fleet());

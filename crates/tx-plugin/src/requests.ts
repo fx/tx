@@ -43,6 +43,7 @@ interface Requests {
   readonly command: () => void;
   readonly taken: () => string;
   readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
+  readonly delivered: (member: string, args: readonly unknown[]) => readonly unknown[];
   readonly show: (showing: boolean) => void;
 }
 
@@ -60,11 +61,17 @@ const intrinsic = Object.freeze({
   assign: Object.assign,
   orphan: Object.setPrototypeOf,
   remove: Reflect.deleteProperty,
+  define: Reflect.defineProperty,
+  own: Object.hasOwn,
+  read: Reflect.get,
+  isArray: Array.isArray,
   promise: Promise,
   reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
 });
 
 const PRINTED = 3;
+const UNDEFINED = "tx:undefined";
+const EVENT = "event";
 const UNPRINTABLE =
   "tx.grid.print is refused: a screen shows a grid as a grid node, and only a command prints one";
 
@@ -142,6 +149,39 @@ const print =
     }
   };
 
+const revived = (result: unknown): unknown => {
+  if (typeof result !== "object" || result === null || !intrinsic.own(result, UNDEFINED)) {
+    return result;
+  }
+  const marked: unknown = intrinsic.read(result, UNDEFINED);
+  intrinsic.remove(result, UNDEFINED);
+  if (!intrinsic.isArray(marked)) {
+    return result;
+  }
+  let index = 0;
+  while (index < marked.length) {
+    const name: unknown = marked[index];
+    if (typeof name === "string") {
+      intrinsic.define(result, name, {
+        value: undefined,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    index += 1;
+  }
+  return result;
+};
+
+const delivered = (member: string, args: readonly unknown[]): readonly unknown[] => {
+  const [happened] = args;
+  if (member === EVENT && typeof happened === "object" && happened !== null) {
+    revived(intrinsic.read(happened, "result"));
+  }
+  return args;
+};
+
 const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown): void => {
   const waiter = state.waiting[id];
   if (waiter === undefined) {
@@ -152,7 +192,7 @@ const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown):
     state.dialog = false;
   }
   if (fulfilled) {
-    waiter.resolve(outcome);
+    waiter.resolve(revived(outcome));
   } else {
     waiter.reject(new Error(String(outcome)));
   }
@@ -186,6 +226,7 @@ const requests: Asking = (copied, screened, emit, waiting = intrinsic.create(nul
     settle: (id: number, fulfilled: boolean, outcome: unknown): void => {
       settle(state, id, fulfilled, outcome);
     },
+    delivered,
     show: (showing: boolean): void => {
       state.showing = showing === true;
       state.headless &&= !state.showing;

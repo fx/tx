@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use tx_plugin::UNDEFINED;
 
 use super::cells::{PLACEHOLDER, headers, row, sanitised, shown};
 use crate::dialog::{
@@ -6,13 +7,19 @@ use crate::dialog::{
     request::{Choice, Filter, SelectRequest, Shape, Sub, reader},
 };
 
-fn selection(value: Option<&Value>, action: Option<&Value>) -> Value {
+fn selection(members: &[(&str, Option<&Value>)]) -> Value {
     let mut selection = Map::new();
-    if let Some(action) = action {
-        selection.insert(String::from("action"), action.clone());
+    let mut undefined = Vec::new();
+    for (name, member) in members {
+        match member {
+            Some(member) => {
+                selection.insert((*name).to_owned(), (*member).clone());
+            }
+            None => undefined.push(Value::from(*name)),
+        }
     }
-    if let Some(value) = value {
-        selection.insert(String::from("value"), value.clone());
+    if !undefined.is_empty() {
+        selection.insert(String::from(UNDEFINED), Value::Array(undefined));
     }
     Value::Object(selection)
 }
@@ -103,14 +110,17 @@ pub fn request(value: &Value) -> Result<(SelectRequest, Vec<Value>), String> {
             .collect();
         if row.actions.is_empty() {
             let index = Value::from(table.len());
-            table.push(selection(row.value.as_ref(), None));
+            table.push(selection(&[("value", row.value.as_ref())]));
             options.push(choice(Shape::Cells(cells), Some(index), None));
             continue;
         }
         let mut actions = Vec::new();
         for (label, action) in &row.actions {
             let index = Value::from(table.len());
-            table.push(selection(row.value.as_ref(), action.as_ref()));
+            table.push(selection(&[
+                ("action", action.as_ref()),
+                ("value", row.value.as_ref()),
+            ]));
             actions.push(choice(Shape::Label(label.clone()), Some(index), None));
         }
         let sub = SelectRequest {
