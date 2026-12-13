@@ -6,7 +6,7 @@ use tx_plugin::{Terminal, UNDEFINED};
 use super::{
     cells::grid,
     driven::{picked, request},
-    geometry::lines,
+    geometry::{lines, size},
     print::{printed, text},
 };
 use crate::{
@@ -157,6 +157,35 @@ fn a_flow_reads_down_each_column_before_across() {
     assert_eq!(plain(&six, 19), ["one    three  five", "two    four   six"]);
     assert_eq!(plain(&six, 1).len(), 6);
     assert_eq!(plain(&six, 80), ["one    two    three  four   five   six"]);
+}
+
+#[test]
+fn no_line_of_a_flow_widens_the_width_it_is_measured_or_printed_at() {
+    let flow = |summary: &str| json!({ "layout": "flow", "rows": [["one"], ["two"], ["three"], ["four"], ["five"], ["six"]], "summary": summary });
+    let measured = |value: &Value, available: u32| {
+        size(&grid(value, "grid").expect("the grid is valid"), available)
+    };
+    let long = flow("six items in a list longer than any width here");
+    assert_eq!(measured(&long, 12), (12, 5));
+    assert_eq!(measured(&long, 3), (5, 8));
+    assert_eq!(measured(&flow("6"), 30), (19, 4));
+    assert_eq!(measured(&flow("six items, every one of them"), 30), (28, 4));
+    assert_eq!(measured(&long, 30), (30, 4));
+    let empty = json!({ "layout": "flow", "rows": [], "empty": "nothing to show", "summary": "0 items here" });
+    assert_eq!(measured(&empty, 6), (6, 3));
+    assert_eq!(measured(&empty, 80), (15, 3));
+    let table = json!({ "rows": [["a"]], "summary": "a summary wider than the space" });
+    assert_eq!(measured(&table, 6), (30, 3));
+    let narrow = Terminal {
+        columns: Some(12),
+        ..PIPE
+    };
+    assert_eq!(
+        printed(&long, &narrow, nowhere),
+        Ok(String::from(
+            "one    four\ntwo    five\nthree  six\n\n\u{1b}[2msix items in a list longer than any width here\u{1b}[0m\n"
+        ))
+    );
 }
 
 #[test]

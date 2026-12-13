@@ -175,8 +175,11 @@ pub fn size(grid: &Grid, available: u32) -> (u32, u32) {
     let drawing = Drawing {
         rows: lines(grid, available),
     };
-    let mut across = drawing.width();
-    if grid.layout == Layout::Flow && !grid.rows.is_empty() {
+    if grid.layout == Layout::Table {
+        return (drawing.width(), drawing.height());
+    }
+    let mut across = drawing.width().min(available);
+    if !grid.rows.is_empty() {
         let plan = plan(grid, available);
         let used = u32::try_from(plan.items.len().div_ceil(plan.lines)).unwrap_or(u32::MAX);
         across = across.max(used * plan.widest + (used - 1) * GAP);

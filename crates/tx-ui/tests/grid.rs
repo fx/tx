@@ -204,3 +204,60 @@ fn a_growing_flow_is_measured_at_the_width_it_is_drawn_at() {
     ] });
     assert_eq!(drawn(&deeper, 30, 5), expected);
 }
+
+#[test]
+fn a_summary_or_empty_message_wider_than_a_flow_is_cut_off_and_never_widens_its_plan() {
+    let mut summarised = six_members();
+    summarised.insert(
+        String::from("summary"),
+        json!("six items in a list longer than any width here"),
+    );
+    let summarised = Value::Object(summarised);
+    let expected = [
+        "one    four",
+        "two    five",
+        "three  six",
+        "",
+        "six items in",
+    ];
+    for nested in [
+        json!({ "type": "col", "children": [summarised.clone()] }),
+        json!({ "type": "row", "children": [summarised.clone()] }),
+        json!({ "type": "col", "children": [{ "type": "row", "children": [summarised.clone()] }] }),
+    ] {
+        let wide = json!({ "type": "row", "width": 12, "children": [nested.clone()] });
+        assert_eq!(drawn(&wide, 30, 6)[..5], expected, "{nested}");
+    }
+    let boxed = json!({ "type": "row", "width": 14, "children": [{ "type": "box", "children": [summarised.clone()] }] });
+    assert_eq!(
+        drawn(&boxed, 30, 7),
+        [
+            "┌────────────┐",
+            "│one    four │",
+            "│two    five │",
+            "│three  six  │",
+            "│            │",
+            "│six items in│",
+            "└────────────┘",
+        ]
+    );
+    let beside = json!({ "type": "row", "gap": 1, "children": [
+        { "type": "text", "text": "list:" },
+        { "type": "col", "children": [summarised] },
+    ] });
+    assert_eq!(
+        drawn(&beside, 18, 6)[..5],
+        [
+            "list: one    four",
+            "      two    five",
+            "      three  six",
+            "",
+            "      six items in",
+        ]
+    );
+    let empty = json!({ "type": "row", "width": 6, "children": [{ "type": "col", "children": [
+        { "type": "grid", "layout": "flow", "rows": [], "empty": "nothing to show", "summary": "0 items here" },
+        { "type": "text", "text": "below" },
+    ] }] });
+    assert_eq!(drawn(&empty, 30, 5), ["nothin", "", "0 item", "below", ""]);
+}
