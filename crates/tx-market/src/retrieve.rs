@@ -3,9 +3,11 @@ use std::{collections::BTreeSet, ffi::OsStr, path::Path};
 use tempfile::TempDir;
 
 use crate::{
+    checkout::Checkout,
     describe,
     git::{self, Environment, Git},
     manifest::{MANIFEST, Manifest, ManifestError},
+    select::{Selection, select},
     source::{credential_free, derive_ssh, redact, redactions},
     store::{Store, discard},
 };
@@ -15,6 +17,7 @@ pub struct Retrieved {
     pub staging: TempDir,
     pub manifest: Manifest,
     pub leftovers: Vec<String>,
+    pub selected: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +38,7 @@ impl Failure {
 }
 
 enum Attempt {
-    Retrieved(Manifest, TempDir),
+    Retrieved(Manifest, TempDir, Option<String>),
     Rejected(Failure),
     Failed(String),
 }
@@ -53,13 +56,144 @@ pub struct Retrieval<'a> {
     pub directory: &'a Path,
     pub environment: &'a Environment,
     pub full: bool,
+    pub reference: Option<&'a str>,
+    pub running: &'a str,
 }
 
 fn rejected(error: &ManifestError) -> Attempt {
     Attempt::Rejected(Failure::new(error.to_string()))
 }
 
+fn manifest_in_tree(git: &dyn Git, staging: &Path, remote: &Environment) -> Result<bool, String> {
+    let listing = git::run(
+        git,
+        staging,
+        &git::args(&["ls-tree", "-z", "HEAD", "--", ".tx", MANIFEST]),
+        remote,
+    )?;
+    Ok(listing.split('\0').any(|entry| {
+        let (description, path) = entry.split_once('\t').unwrap_or_default();
+        path == MANIFEST || (path == ".tx" && description.starts_with("120000 "))
+    }))
+}
+
+fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
+    if git::run(
+        git,
+        staging,
+        &git::args(&["sparse-checkout", "set", ".tx"]),
+        remote,
+    )
+    .is_err()
+    {
+        return Reduction::Unsupported;
+    }
+    let manifest = match Manifest::read(staging) {
+        Ok(manifest) => manifest,
+        Err(ManifestError::Missing) => {
+            return match manifest_in_tree(git, staging, remote) {
+                Ok(false) => Reduction::Rejected(ManifestError::Missing),
+                Ok(true) => Reduction::Complete,
+                Err(_) => Reduction::Unsupported,
+            };
+        }
+        Err(ManifestError::Path(_)) => return Reduction::Complete,
+        Err(error) => return Reduction::Rejected(error),
+    };
+    let directories: BTreeSet<_> = manifest
+        .plugins
+        .iter()
+        .map(crate::manifest::Plugin::directory)
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .collect();
+    if !directories.is_empty() {
+        let mut arguments = git::args(&["sparse-checkout", "add", "--"]);
+        arguments.extend(directories.iter().map(|directory| directory.as_os_str()));
+        if git::run(git, staging, &arguments, remote).is_err() {
+            return Reduction::Unsupported;
+        }
+    }
+    match manifest.check_entries(staging) {
+        Ok(()) => Reduction::Validated(manifest),
+        Err(_) => Reduction::Complete,
+    }
+}
+
+fn sparse(git: &dyn Git, path: &Path, remote: &Environment) -> bool {
+    git::run(
+        git,
+        path,
+        &git::args(&[
+            "config",
+            "--bool",
+            "--default",
+            "false",
+            "--get",
+            "core.sparseCheckout",
+        ]),
+        remote,
+    )
+    .is_ok_and(|value| value.trim() == "true")
+}
+
+pub fn materialize(
+    git: &dyn Git,
+    path: &Path,
+    remote: &Environment,
+) -> Result<Manifest, ManifestError> {
+    if sparse(git, path, remote) {
+        match reduce(git, path, remote) {
+            Reduction::Validated(manifest) => return Ok(manifest),
+            Reduction::Rejected(error) => return Err(error),
+            Reduction::Complete | Reduction::Unsupported => {
+                drop(git::run(
+                    git,
+                    path,
+                    &git::args(&["sparse-checkout", "disable"]),
+                    remote,
+                ));
+            }
+        }
+    }
+    Manifest::load(path)
+}
+
 impl Retrieval<'_> {
+    fn choose(&self, staging: &Path) -> Result<Option<String>, String> {
+        let checkout = Checkout::new(self.git, staging, self.environment);
+        if let Some(reference) = self.reference {
+            let resolved = checkout.resolve(reference).ok_or_else(|| {
+                format!("the remote publishes no tag, branch or commit named {reference}")
+            })?;
+            checkout.set_pin(reference)?;
+            checkout.move_to(&resolved.commit)?;
+            return Ok(None);
+        }
+        let tip = checkout.head()?;
+        match select(&checkout, &tip, self.running) {
+            Selection::Tip => Ok(None),
+            Selection::History {
+                commit,
+                version,
+                tip,
+                range,
+            } => {
+                checkout.move_to(&commit)?;
+                Ok(Some(format!(
+                    "Installed version {version}: {tip} requires tx {range}, which tx {} does not satisfy.",
+                    self.running
+                )))
+            }
+            Selection::Nothing { tip, range, reason } => {
+                let reason = reason.map_or(String::new(), |reason| format!("; {reason}"));
+                Err(format!(
+                    "no version of this marketplace supports tx {}: {tip} requires tx {range}{reason}; add a specific version with <source>@<ref>",
+                    self.running
+                ))
+            }
+        }
+    }
+
     fn git(
         &self,
         directory: &Path,
@@ -67,60 +201,6 @@ impl Retrieval<'_> {
         environment: &Environment,
     ) -> Result<String, String> {
         git::run(self.git, directory, arguments, environment)
-    }
-
-    fn manifest_in_tree(&self, staging: &Path, remote: &Environment) -> Result<bool, String> {
-        let listing = self.git(
-            staging,
-            &git::args(&["ls-tree", "-z", "HEAD", "--", ".tx", MANIFEST]),
-            remote,
-        )?;
-        Ok(listing.split('\0').any(|entry| {
-            let (description, path) = entry.split_once('\t').unwrap_or_default();
-            path == MANIFEST || (path == ".tx" && description.starts_with("120000 "))
-        }))
-    }
-
-    fn reduce(&self, staging: &Path, remote: &Environment) -> Reduction {
-        if self
-            .git(
-                staging,
-                &git::args(&["sparse-checkout", "set", ".tx"]),
-                remote,
-            )
-            .is_err()
-        {
-            return Reduction::Unsupported;
-        }
-        let manifest = match Manifest::read(staging) {
-            Ok(manifest) => manifest,
-            Err(ManifestError::Missing) => {
-                return match self.manifest_in_tree(staging, remote) {
-                    Ok(false) => Reduction::Rejected(ManifestError::Missing),
-                    Ok(true) => Reduction::Complete,
-                    Err(_) => Reduction::Unsupported,
-                };
-            }
-            Err(ManifestError::Path(_)) => return Reduction::Complete,
-            Err(error) => return Reduction::Rejected(error),
-        };
-        let directories: BTreeSet<_> = manifest
-            .plugins
-            .iter()
-            .map(crate::manifest::Plugin::directory)
-            .filter(|directory| !directory.as_os_str().is_empty())
-            .collect();
-        if !directories.is_empty() {
-            let mut arguments = git::args(&["sparse-checkout", "add", "--"]);
-            arguments.extend(directories.iter().map(|directory| directory.as_os_str()));
-            if self.git(staging, &arguments, remote).is_err() {
-                return Reduction::Unsupported;
-            }
-        }
-        match manifest.check_entries(staging) {
-            Ok(()) => Reduction::Validated(manifest),
-            Err(_) => Reduction::Complete,
-        }
     }
 
     fn clone(
@@ -154,9 +234,18 @@ impl Retrieval<'_> {
             leftovers.extend(discard(staging));
             return Attempt::Failed(message);
         }
+        let selected = match self.choose(staging.path()) {
+            Ok(selected) => selected,
+            Err(message) => {
+                leftovers.extend(discard(staging));
+                return Attempt::Rejected(Failure::new(message));
+            }
+        };
         if reduced {
-            match self.reduce(staging.path(), remote) {
-                Reduction::Validated(manifest) => return Attempt::Retrieved(manifest, staging),
+            match reduce(self.git, staging.path(), remote) {
+                Reduction::Validated(manifest) => {
+                    return Attempt::Retrieved(manifest, staging, selected);
+                }
                 Reduction::Rejected(error) => {
                     leftovers.extend(discard(staging));
                     return rejected(&error);
@@ -181,7 +270,7 @@ impl Retrieval<'_> {
             }
         }
         match Manifest::load(staging.path()) {
-            Ok(manifest) => Attempt::Retrieved(manifest, staging),
+            Ok(manifest) => Attempt::Retrieved(manifest, staging, selected),
             Err(error) => {
                 leftovers.extend(discard(staging));
                 rejected(&error)
@@ -199,11 +288,12 @@ impl Retrieval<'_> {
         let mut leftovers = Vec::new();
         for candidate in &attempts {
             match self.clone(candidate, reduced, &remote, &mut leftovers) {
-                Attempt::Retrieved(manifest, staging) => {
+                Attempt::Retrieved(manifest, staging, selected) => {
                     return Ok(Retrieved {
                         staging,
                         manifest,
                         leftovers,
+                        selected,
                     });
                 }
                 Attempt::Rejected(failure) => {

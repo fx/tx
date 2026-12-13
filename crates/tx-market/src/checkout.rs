@@ -1,0 +1,234 @@
+use std::{collections::BTreeSet, ffi::OsStr, path::Path};
+
+use crate::{
+    git::{self, Environment, Git},
+    manifest::{MANIFEST, Manifest},
+};
+
+pub const PIN: &str = "tx.pin";
+pub const TIP: &str = "refs/tx/tip";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Tag,
+    Branch,
+    Commit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub commit: String,
+    pub kind: Kind,
+    pub name: String,
+}
+
+pub struct Checkout<'a> {
+    git: &'a dyn Git,
+    path: &'a Path,
+    environment: &'a Environment,
+    remote: Environment,
+}
+
+fn is_hex(text: &str) -> bool {
+    (4..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte.to_ascii_lowercase()))
+}
+
+#[must_use]
+pub fn is_repository(path: &Path) -> bool {
+    path.join(".git").exists()
+}
+
+impl<'a> Checkout<'a> {
+    #[must_use]
+    pub fn new(git: &'a dyn Git, path: &'a Path, environment: &'a Environment) -> Self {
+        Self {
+            git,
+            path,
+            environment,
+            remote: git::remote_environment(git, path, environment),
+        }
+    }
+
+    #[must_use]
+    pub fn remote(&self) -> &Environment {
+        &self.remote
+    }
+
+    fn local(&self, arguments: &[&str]) -> Result<String, String> {
+        git::run(self.git, self.path, &git::args(arguments), self.environment)
+    }
+
+    fn network(&self, arguments: &[&OsStr]) -> Result<String, String> {
+        git::run(self.git, self.path, arguments, &self.remote)
+    }
+
+    pub fn head(&self) -> Result<String, String> {
+        self.commit("HEAD")
+            .ok_or_else(|| format!("{} holds no commit", self.path.display()))
+    }
+
+    fn commit(&self, name: &str) -> Option<String> {
+        self.local(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ])
+        .ok()
+        .map(|commit| commit.trim().to_owned())
+    }
+
+    pub fn label(&self, commit: &str) -> Result<String, String> {
+        self.local(&["describe", "--tags", "--always", commit])
+            .map(|label| label.trim().to_owned())
+    }
+
+    pub fn pin(&self) -> Result<Option<String>, String> {
+        let pin = self.local(&["config", "--default", "", "--get", PIN])?;
+        let pin = pin.trim();
+        Ok((!pin.is_empty()).then(|| pin.to_owned()))
+    }
+
+    pub fn set_pin(&self, reference: &str) -> Result<(), String> {
+        self.local(&["config", PIN, reference]).map(drop)
+    }
+
+    pub fn clear_pin(&self) -> Result<bool, String> {
+        if self.pin()?.is_none() {
+            return Ok(false);
+        }
+        self.local(&["config", "--unset-all", PIN]).map(|_| true)
+    }
+
+    pub fn fetch(&self) -> Result<(), String> {
+        let tip = format!("+HEAD:{TIP}");
+        self.network(&git::args(&[
+            "fetch",
+            "--quiet",
+            "--prune",
+            "origin",
+            "+refs/heads/*:refs/remotes/origin/*",
+            "+refs/tags/*:refs/tags/*",
+            &tip,
+        ]))
+        .map(drop)
+    }
+
+    #[must_use]
+    pub fn tip(&self) -> Option<String> {
+        self.commit(TIP)
+    }
+
+    #[must_use]
+    pub fn resolve(&self, reference: &str) -> Option<Resolved> {
+        let mut names = vec![reference.to_owned()];
+        if reference.starts_with(|first: char| first.is_ascii_digit()) {
+            names.push(format!("v{reference}"));
+        }
+        names.iter().find_map(|name| self.resolve_exactly(name))
+    }
+
+    fn resolve_exactly(&self, name: &str) -> Option<Resolved> {
+        let found = |kind: Kind, commit: String| Resolved {
+            commit,
+            kind,
+            name: name.to_owned(),
+        };
+        if let Some(commit) = self.commit(&format!("refs/tags/{name}")) {
+            return Some(found(Kind::Tag, commit));
+        }
+        if let Some(commit) = self.commit(&format!("refs/remotes/origin/{name}")) {
+            return Some(found(Kind::Branch, commit));
+        }
+        if !is_hex(name) {
+            return None;
+        }
+        self.commit(name)
+            .or_else(|| self.fetched(name))
+            .filter(|commit| commit.starts_with(&name.to_ascii_lowercase()))
+            .map(|commit| found(Kind::Commit, commit))
+    }
+
+    fn fetched(&self, name: &str) -> Option<String> {
+        if !matches!(name.len(), 40 | 64) || self.fetch_commit(name).is_err() {
+            return None;
+        }
+        self.commit(name)
+    }
+
+    pub fn tags(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .local(&["tag", "--list"])?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub fn manifest_at(&self, commit: &str) -> Result<Manifest, String> {
+        let shown = format!("{commit}:{MANIFEST}");
+        let text = self
+            .network(&git::args(&["show", &shown]))
+            .map_err(|message| format!("cannot be read: {message}"))?;
+        Manifest::parse(text.as_bytes()).map_err(|error| format!("is invalid: {error}"))
+    }
+
+    #[must_use]
+    pub fn contains(&self, commit: &str) -> bool {
+        self.commit(commit).is_some()
+    }
+
+    pub fn fetch_commit(&self, commit: &str) -> Result<(), String> {
+        self.network(&git::args(&["fetch", "--quiet", "origin", commit]))
+            .map(drop)
+    }
+
+    #[must_use]
+    pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> bool {
+        self.local(&["merge-base", "--is-ancestor", ancestor, descendant])
+            .is_ok()
+    }
+
+    pub fn modified(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .local(&["status", "--porcelain=v1", "-z", "--untracked-files=no"])?
+            .split('\0')
+            .filter_map(|entry| entry.get(3..))
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub fn in_the_way(&self, target: &str) -> Result<Vec<String>, String> {
+        let untracked = self.local(&["ls-files", "--others", "-z"])?;
+        let tracked = self.local(&["ls-tree", "-r", "--name-only", "-z", target])?;
+        let tracked: BTreeSet<&str> = tracked
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .collect();
+        Ok(untracked
+            .split('\0')
+            .filter(|path| {
+                !path.is_empty()
+                    && (tracked.contains(path)
+                        || tracked
+                            .range(format!("{path}/").as_str()..)
+                            .next()
+                            .is_some_and(|next| next.starts_with(&format!("{path}/")))
+                        || Path::new(path)
+                            .ancestors()
+                            .skip(1)
+                            .filter_map(Path::to_str)
+                            .any(|ancestor| tracked.contains(ancestor)))
+            })
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub fn move_to(&self, commit: &str) -> Result<(), String> {
+        self.network(&git::args(&["checkout", "--quiet", "--detach", commit]))
+            .map(drop)
+    }
+}

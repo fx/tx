@@ -86,6 +86,15 @@ impl Sandbox {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
+    pub fn label(&self, name: &str) -> String {
+        self.git(
+            &self.store().path(name),
+            &["describe", "--tags", "--always", "HEAD"],
+        )
+        .trim()
+        .to_owned()
+    }
+
     pub fn write(&self, relative: &str, contents: &str) -> PathBuf {
         let path = self.path(relative);
         fs::create_dir_all(path.parent().expect("a parent")).expect("parent directories");

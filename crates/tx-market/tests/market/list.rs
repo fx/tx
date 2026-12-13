@@ -49,7 +49,7 @@ fn conflicting_plugins_belong_to_the_first_marketplace_by_name() {
     assert_eq!(
         outcome.out,
         format!(
-            "alpha {}\n  notes - Alpha notes\n  todo\nbeta {}\n  notes (hidden by marketplace alpha's)\n",
+            "alpha live {} <none>\n  notes - Alpha notes\n  todo\nbeta live {} <none>\n  notes (hidden by marketplace alpha's)\n",
             alpha.display(),
             beta.display()
         )
@@ -103,14 +103,14 @@ fn stale_and_foreign_entries_are_listed_as_broken() {
     assert_eq!(outcome.code, 0);
     let work = fs::canonicalize(sandbox.path("work")).expect("the working directory");
     let expected = [
-        format!("gone {}/gone", work.display()),
+        format!("gone live {}/gone <none>", work.display()),
         format!(
             "  broken: the referenced directory {}/gone no longer exists",
             marketplaces.display()
         ),
-        format!("invalid {}/invalid", work.display()),
+        format!("invalid live {}/invalid <none>", work.display()),
         "  broken: invalid manifest .tx/config.json: must be a JSON object".to_owned(),
-        "looping looping".to_owned(),
+        "looping live looping <none>".to_owned(),
     ];
     let lines: Vec<_> = outcome.out.lines().collect();
     assert_eq!(
@@ -122,12 +122,15 @@ fn stale_and_foreign_entries_are_listed_as_broken() {
         "  broken: the referenced directory {}/looping cannot be inspected: ",
         marketplaces.display()
     )));
-    assert_eq!(lines[6], "plain <unknown source>");
+    assert_eq!(lines[6], "plain <unknown> <unknown source> <none>");
     assert!(
         lines[7].starts_with("  broken: no manifest at"),
         "{outcome:?}"
     );
-    assert_eq!(lines[8], format!("replaced {}/replaced", work.display()));
+    assert_eq!(
+        lines[8],
+        format!("replaced live {}/replaced <none>", work.display())
+    );
     assert_eq!(
         lines[9],
         format!(
@@ -135,7 +138,7 @@ fn stale_and_foreign_entries_are_listed_as_broken() {
             marketplaces.display()
         )
     );
-    assert_eq!(lines[10], "stray <unknown source>");
+    assert_eq!(lines[10], "stray <unknown> <unknown source> <none>");
     assert_eq!(
         lines[11],
         "  broken: it is neither a checkout nor a reference to a directory"
@@ -163,7 +166,7 @@ fn compatibility_is_reported_per_marketplace() {
             ("plugins/notes/index.ts", ""),
         ],
     );
-    let outcome = sandbox.run(&["add", &Sandbox::url(&bare)]);
+    let outcome = sandbox.run(&["add", &format!("{}@main", Sandbox::url(&bare))]);
     assert_eq!(outcome.code, 0, "{outcome:?}");
     let refused = sandbox.run(&["list"]);
     let lines: Vec<_> = refused.out.lines().collect();
@@ -229,7 +232,13 @@ fn a_checkout_without_a_readable_origin_has_an_unknown_source() {
     assert_eq!(sandbox.run(&["add", &Sandbox::url(&bare)]).code, 0);
     let git = Scripted::new(vec![(vec!["config", "--get"], Response::Fail("no origin"))]);
     let outcome = sandbox.run_with(&git, sandbox.environment(), &["list"]);
-    assert_eq!(outcome.out, "tools <unknown source>\n  notes\n");
+    assert_eq!(
+        outcome.out,
+        format!(
+            "tools {} <unknown source> <none>\n  notes\n",
+            sandbox.label("tools")
+        )
+    );
 }
 
 #[test]

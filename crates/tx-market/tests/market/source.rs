@@ -3,8 +3,8 @@ use std::{fs, os::unix::fs::symlink, path::Path};
 use tx_market::{
     name::{derive_git_name, derive_local_name, is_name},
     source::{
-        Source, classify, credential_free, derive_ssh, expand_shorthand, has_git_syntax, is_http,
-        redact, redactions,
+        Source, classify, classify_requested, credential_free, derive_ssh, expand_shorthand,
+        has_git_syntax, is_http, redact, redactions, split_ref,
     },
 };
 
@@ -178,4 +178,67 @@ fn credentials_are_removed_from_sources_and_messages() {
         ),
         "fatal: 'https://example.com/x' and 'https://example.com' for git@example.com"
     );
+}
+
+#[test]
+fn a_ref_is_separated_by_the_last_at_outside_the_authority() {
+    let cases = [
+        ("fx/cc@1.4.0", ("fx/cc", Some("1.4.0"))),
+        ("fx/cc@release/1.4", ("fx/cc", Some("release/1.4"))),
+        ("fx/cc", ("fx/cc", None)),
+        ("fx/cc@", ("fx/cc", Some(""))),
+        (
+            "git@host:owner/repository",
+            ("git@host:owner/repository", None),
+        ),
+        (
+            "git@host:owner/repository@v2",
+            ("git@host:owner/repository", Some("v2")),
+        ),
+        (
+            "https://user@host/owner/repository",
+            ("https://user@host/owner/repository", None),
+        ),
+        (
+            "https://user@host/owner/repository@a@b",
+            ("https://user@host/owner/repository@a", Some("b")),
+        ),
+        ("https://user@host", ("https://user@host", None)),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(split_ref(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_requested_ref_is_split_only_from_a_git_source() {
+    let sandbox = Sandbox::new();
+    let work = sandbox.path("work");
+    sandbox.directory("work/tools@2", &[("a", "")]);
+    sandbox.directory("work/local", &[("a", "")]);
+    let real = fs::canonicalize(work.join("tools@2")).expect("a real path");
+    assert_eq!(
+        classify_requested("tools@2", &work),
+        Ok((Source::Local(real), None))
+    );
+    assert_eq!(
+        classify_requested("fx/cc@1.4.0", &work),
+        Ok((
+            Source::Git("https://github.com/fx/cc.git".to_owned()),
+            Some("1.4.0".to_owned())
+        ))
+    );
+    assert_eq!(
+        classify_requested("fx/cc", &work),
+        Ok((Source::Git("https://github.com/fx/cc.git".to_owned()), None))
+    );
+    assert_eq!(
+        classify_requested("local@v1", &work),
+        Err("the local source local cannot carry a version: a local marketplace is a live reference, so there is no version to pin it to".to_owned())
+    );
+    assert_eq!(
+        classify_requested("https://user:secret@host/o/r@", &work),
+        Err("the version suffix of https://host/o/r@ is empty; name a tag, a branch or a commit after the @".to_owned())
+    );
+    assert!(classify_requested("@v1", &work).is_err());
 }

@@ -256,6 +256,24 @@ fn compatibility_fields_are_validated() {
         Some("1.4.0")
     );
     assert_eq!(parsed.tx.map(|tx| tx.text).as_deref(), Some("^3.0.0"));
+    let history: Vec<(String, String, String)> = parsed
+        .versions
+        .iter()
+        .map(|release| {
+            (
+                release.version.to_string(),
+                release.commit.clone(),
+                release.tx.text.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        history,
+        vec![
+            ("1.3.0".to_owned(), "a".repeat(40), ">=3".to_owned()),
+            ("1.4.0".to_owned(), "0".repeat(64), "*".to_owned()),
+        ]
+    );
     let commit = "b".repeat(40);
     let cases = [
         (
