@@ -1,4 +1,7 @@
-use std::{fmt, fs, io, path::Path};
+use std::{
+    fmt, fs, io,
+    path::{Component, Path},
+};
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 
@@ -22,9 +25,16 @@ pub struct Summary {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reading {
-    Nothing,
+    Opening,
     Title,
+    AfterTitle,
     Description,
+}
+
+fn incomplete() -> String {
+    format!(
+        "{SOURCE} must open with a level-one heading and a paragraph, which become the page title and description"
+    )
 }
 
 fn options() -> Options {
@@ -33,32 +43,41 @@ fn options() -> Options {
 
 pub fn summary(markdown: &str) -> Result<Summary, String> {
     let mut summary = Summary::default();
-    let mut reading = Reading::Nothing;
+    let mut reading = Reading::Opening;
     for event in Parser::new_ext(markdown, options()) {
-        match event {
-            Event::Start(Tag::Heading {
-                level: HeadingLevel::H1,
-                ..
-            }) if summary.title.is_empty() => reading = Reading::Title,
-            Event::Start(Tag::Paragraph) if summary.description.is_empty() => {
-                reading = Reading::Description;
+        match (reading, event) {
+            (
+                Reading::Opening,
+                Event::Start(Tag::Heading {
+                    level: HeadingLevel::H1,
+                    ..
+                }),
+            ) => reading = Reading::Title,
+            (Reading::Opening, _) => {
+                return Err(format!(
+                    "{SOURCE} must open with its level-one heading, which becomes the page title, with nothing before it"
+                ));
             }
-            Event::End(TagEnd::Heading(_) | TagEnd::Paragraph) => reading = Reading::Nothing,
-            Event::Text(text) | Event::Code(text) => match reading {
-                Reading::Title => summary.title.push_str(&text),
-                Reading::Description => summary.description.push_str(&text),
-                Reading::Nothing => {}
-            },
-            Event::SoftBreak if reading == Reading::Description => {
-                summary.description.push(' ');
+            (Reading::Title, Event::End(TagEnd::Heading(_))) => reading = Reading::AfterTitle,
+            (Reading::AfterTitle, Event::Start(Tag::Paragraph)) => reading = Reading::Description,
+            (Reading::AfterTitle, _) => {
+                return Err(format!(
+                    "{SOURCE} must follow its level-one heading directly with the paragraph that becomes the page description"
+                ));
             }
+            (Reading::Description, Event::End(TagEnd::Paragraph)) => break,
+            (Reading::Title, Event::Text(text) | Event::Code(text)) => {
+                summary.title.push_str(&text);
+            }
+            (Reading::Description, Event::Text(text) | Event::Code(text)) => {
+                summary.description.push_str(&text);
+            }
+            (Reading::Description, Event::SoftBreak) => summary.description.push(' '),
             _ => {}
         }
     }
     if summary.title.is_empty() || summary.description.is_empty() {
-        return Err(format!(
-            "{SOURCE} must open with a level-one heading and a paragraph, which become the page title and description"
-        ));
+        return Err(incomplete());
     }
     Ok(summary)
 }
@@ -90,6 +109,41 @@ pub fn page(markdown: &str) -> Result<String, String> {
     ))
 }
 
+fn clear(site: &Path, out: &Path) -> Result<(), String> {
+    let Ok(metadata) = fs::symlink_metadata(out) else {
+        return Ok(());
+    };
+    let refusal = if metadata.file_type().is_symlink() {
+        Some("it is a symbolic link")
+    } else if !metadata.is_dir() {
+        Some("it is not a directory")
+    } else if fs::canonicalize(site)
+        .ok()
+        .zip(fs::canonicalize(out).ok())
+        .is_none_or(|(site, out)| site.starts_with(out))
+    {
+        Some("it holds the site sources")
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        return Err(format!("refusing to replace {}: {reason}", out.display()));
+    }
+    describe(
+        fs::remove_dir_all(out),
+        format_args!("cannot clear {}", out.display()),
+    )
+}
+
+#[must_use]
+pub fn contained(path: &str) -> bool {
+    let path = Path::new(path);
+    path.components().next().is_some()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
 pub fn build(site: &Path, out: &Path) -> Result<Vec<String>, String> {
     let source = site.join(SOURCE);
     let markdown = describe(
@@ -97,6 +151,7 @@ pub fn build(site: &Path, out: &Path) -> Result<Vec<String>, String> {
         format_args!("cannot read {}", source.display()),
     )?;
     let page = page(&markdown)?;
+    clear(site, out)?;
     describe(
         fs::create_dir_all(out),
         format_args!("cannot create {}", out.display()),
@@ -117,6 +172,12 @@ pub fn build(site: &Path, out: &Path) -> Result<Vec<String>, String> {
 #[must_use]
 pub fn run(arguments: &[String], root: &Path) -> (u8, Vec<String>) {
     match arguments {
+        [_, out] if !contained(out) => (
+            1,
+            vec![format!(
+                "tx-site: the output directory {out} must be a relative path below the working directory, because every build replaces it"
+            )],
+        ),
         [site, out] => match build(&root.join(site), &root.join(out)) {
             Ok(lines) => (0, lines),
             Err(message) => (1, vec![format!("tx-site: {message}")]),
