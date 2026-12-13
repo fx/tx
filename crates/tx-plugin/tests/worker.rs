@@ -1580,6 +1580,41 @@ fn the_script_names_its_modules_and_its_requests() {
 }
 
 const ASKING: &str = r#"
+const inputs: Record<string, () => unknown> = {
+  getter: () => ({ get url(): string { throw new Error("getter"); }, get program(): string { throw new Error("getter"); } }),
+  trap: () => new Proxy({}, { get: () => { throw new Error("trap"); }, ownKeys: () => { throw new Error("trap"); }, getPrototypeOf: () => { throw new Error("trap"); } }),
+  revoked: () => { const made = Proxy.revocable({}, {}); made.revoke(); return made.proxy; },
+  number: () => 5,
+};
+const probes: Record<string, (input: any) => Promise<unknown>> = {
+  read: (input) => tx.storage.read(input),
+  remove: (input) => tx.storage.remove(input),
+  key: (input) => tx.storage.write(input, 1),
+  write: (input) => tx.storage.write("kept", [input, () => 1]),
+  fetch: (input) => tx.fetch(input),
+  headers: (input) => tx.fetch({ url: "https://api.example.com/", headers: input }),
+  body: (input) => tx.fetch({ url: "https://api.example.com/", body: input }),
+  exec: (input) => tx.exec(input),
+  args: (input) => tx.exec({ program: "printf", args: input }),
+};
+const hostile = (): Promise<unknown> => {
+  const outcomes: Record<string, string> = {};
+  const settling: Promise<void>[] = [];
+  for (const probe of Object.keys(probes)) {
+    for (const input of Object.keys(inputs)) {
+      const name = `${probe} ${input}`;
+      try {
+        settling.push(probes[probe](inputs[input]()).then(
+          () => { outcomes[name] = "resolved"; },
+          (error) => { outcomes[name] = error.name === "Error" ? `rejected ${error.message}` : `rejected ${error.name}`; },
+        ));
+      } catch (error) {
+        outcomes[name] = `thrown ${(error as Error).message}`;
+      }
+    }
+  }
+  return Promise.all(settling).then(() => outcomes);
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
@@ -1594,6 +1629,7 @@ const act = (order: any): Promise<unknown> => {
   if (order.exec) return tx.exec(order.exec);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
+  if (order.hostile) return hostile();
   if (order.store) {
     const [member, ...given] = order.store;
     return (tx.storage as any)[member](...given).then((value: unknown) => value === undefined ? { absent: true } : { value });
@@ -2524,4 +2560,43 @@ fn on_the_web_an_unapproved_plugin_stores_nothing() {
         assert_eq!(page.store(&given), web_refused("storage"));
     }
     assert!(page.kept.0.borrow().is_empty());
+}
+
+fn every_failure_rejected() -> Value {
+    let thrown = [
+        "write getter",
+        "write trap",
+        "fetch getter",
+        "fetch trap",
+        "headers getter",
+        "headers trap",
+        "body trap",
+        "exec getter",
+        "exec trap",
+    ];
+    let mut outcomes = serde_json::Map::new();
+    for probe in [
+        "read", "remove", "key", "write", "fetch", "headers", "body", "exec", "args",
+    ] {
+        for input in ["getter", "trap", "revoked", "number"] {
+            let name = format!("{probe} {input}");
+            let mut outcome = String::from("rejected TypeError");
+            if thrown.contains(&name.as_str()) {
+                outcome = format!("rejected {input}");
+            }
+            outcomes.insert(name, Value::String(outcome));
+        }
+    }
+    Value::Object(outcomes)
+}
+
+#[test]
+fn on_the_web_a_throwing_getter_a_throwing_proxy_or_a_wrong_argument_rejects_and_never_throws() {
+    let mut page = asking(Grant::default());
+    assert_eq!(
+        page.order(&json!({ "hostile": true })),
+        Reply::Value(Value::Null)
+    );
+    assert_eq!(page.shown(), json!({ "ok": every_failure_rejected() }));
+    assert_eq!(page.asked(), []);
 }

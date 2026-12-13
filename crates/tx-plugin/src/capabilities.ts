@@ -39,6 +39,14 @@ const intrinsic = Object.freeze({
 const invalid = (message: string): Promise<never> =>
   intrinsic.promise.reject(new intrinsic.typeError(message));
 
+const guarded = (work: () => Promise<unknown>): Promise<unknown> => {
+  try {
+    return work();
+  } catch (thrown) {
+    return intrinsic.promise.reject(thrown);
+  }
+};
+
 const plain = (bytes: Uint8Array | undefined): readonly number[] | undefined => {
   if (bytes === undefined) {
     return;
@@ -201,18 +209,19 @@ const capabilities = (link: Link) => ({
     },
   }),
   storage: Object.freeze({
-    read: (key: string): Promise<unknown> => storing(link, "read", key),
+    read: (key: string): Promise<unknown> => guarded(() => storing(link, "read", key)),
     write: (key: string, value: unknown): Promise<void> =>
-      storing(link, "write", key, value) as Promise<void>,
-    remove: (key: string): Promise<void> => storing(link, "remove", key) as Promise<void>,
+      guarded(() => storing(link, "write", key, value)) as Promise<void>,
+    remove: (key: string): Promise<void> =>
+      guarded(() => storing(link, "remove", key)) as Promise<void>,
   }),
   fetch: (request: FetchRequest): Promise<FetchResponse> =>
-    fetching(link, request) as Promise<FetchResponse>,
+    guarded(() => fetching(link, request)) as Promise<FetchResponse>,
   exec: (request: ExecRequest): Promise<ExecResult> =>
-    running(link, request) as Promise<ExecResult>,
+    guarded(() => running(link, request)) as Promise<ExecResult>,
   plugins: Object.freeze({
     list: (): Promise<readonly PluginInfo[]> =>
-      ask(link, "list", "null") as Promise<readonly PluginInfo[]>,
+      guarded(() => ask(link, "list", "null")) as Promise<readonly PluginInfo[]>,
     open: (name: string): void => {
       if (typeof name !== "string") {
         throw new intrinsic.typeError("tx.plugins.open expects a plugin name");

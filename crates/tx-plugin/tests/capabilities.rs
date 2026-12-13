@@ -17,6 +17,41 @@ use tx_plugin::{
 };
 
 const SCREEN: &str = r#"
+const inputs: Record<string, () => unknown> = {
+  getter: () => ({ get url(): string { throw new Error("getter"); }, get program(): string { throw new Error("getter"); } }),
+  trap: () => new Proxy({}, { get: () => { throw new Error("trap"); }, ownKeys: () => { throw new Error("trap"); }, getPrototypeOf: () => { throw new Error("trap"); } }),
+  revoked: () => { const made = Proxy.revocable({}, {}); made.revoke(); return made.proxy; },
+  number: () => 5,
+};
+const probes: Record<string, (input: any) => Promise<unknown>> = {
+  read: (input) => tx.storage.read(input),
+  remove: (input) => tx.storage.remove(input),
+  key: (input) => tx.storage.write(input, 1),
+  write: (input) => tx.storage.write("kept", [input, () => 1]),
+  fetch: (input) => tx.fetch(input),
+  headers: (input) => tx.fetch({ url: "https://api.example.com/", headers: input }),
+  body: (input) => tx.fetch({ url: "https://api.example.com/", body: input }),
+  exec: (input) => tx.exec(input),
+  args: (input) => tx.exec({ program: "printf", args: input }),
+};
+const hostile = (): Promise<unknown> => {
+  const outcomes: Record<string, string> = {};
+  const settling: Promise<void>[] = [];
+  for (const probe of Object.keys(probes)) {
+    for (const input of Object.keys(inputs)) {
+      const name = `${probe} ${input}`;
+      try {
+        settling.push(probes[probe](inputs[input]()).then(
+          () => { outcomes[name] = "resolved"; },
+          (error) => { outcomes[name] = error.name === "Error" ? `rejected ${error.message}` : `rejected ${error.name}`; },
+        ));
+      } catch (error) {
+        outcomes[name] = `thrown ${(error as Error).message}`;
+      }
+    }
+  }
+  return Promise.all(settling).then(() => outcomes);
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
@@ -37,6 +72,7 @@ const act = (order: any): Promise<unknown> => {
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
   if (order.storage) return tx.storage.read("key");
+  if (order.hostile) return hostile();
   return Promise.resolve(null);
 };
 const viewing: string[] = [];
@@ -932,4 +968,42 @@ fn a_refused_capability_awaited_by_an_entry_module_fails_the_load_with_its_messa
             .contains("tx.plugins is refused: the plugin has not declared the plugins capability"),
         "{failure:?}"
     );
+}
+
+fn every_failure_rejected() -> Value {
+    let thrown = [
+        "write getter",
+        "write trap",
+        "fetch getter",
+        "fetch trap",
+        "headers getter",
+        "headers trap",
+        "body trap",
+        "exec getter",
+        "exec trap",
+    ];
+    let mut outcomes = serde_json::Map::new();
+    for probe in [
+        "read", "remove", "key", "write", "fetch", "headers", "body", "exec", "args",
+    ] {
+        for input in ["getter", "trap", "revoked", "number"] {
+            let name = format!("{probe} {input}");
+            let mut outcome = String::from("rejected TypeError");
+            if thrown.contains(&name.as_str()) {
+                outcome = format!("rejected {input}");
+            }
+            outcomes.insert(name, Value::String(outcome));
+        }
+    }
+    Value::Object(outcomes)
+}
+
+#[test]
+fn a_throwing_getter_a_throwing_proxy_or_a_wrong_argument_rejects_and_never_throws() {
+    let mut rig = Rig::new(Grant::default());
+    assert_eq!(
+        rig.act(&json!({ "hostile": true })),
+        json!({ "ok": every_failure_rejected() })
+    );
+    assert_eq!(rig.isolate.effects(), []);
 }
