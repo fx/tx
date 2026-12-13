@@ -16,6 +16,7 @@ const PROBE: &str = "typeof globalThis.txScreen === \"function\" ? globalThis.tx
 pub struct Screen {
     pub size: Size,
     pub text: Vec<String>,
+    pub inks: Vec<String>,
 }
 
 impl Screen {
@@ -56,17 +57,21 @@ fn parsed(value: &Value) -> Option<Screen> {
             .as_u64()
             .and_then(|number| u16::try_from(number).ok())
     };
-    let text = screen["text"]
-        .as_array()?
-        .iter()
-        .map(|line| line.as_str().map(str::to_owned))
-        .collect::<Option<Vec<_>>>()?;
+    let lines = |name: &str| {
+        screen[name]
+            .as_array()?
+            .iter()
+            .map(|line| line.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+    };
+    let (text, inks) = (lines("text")?, lines("inks")?);
     Some(Screen {
         size: Size {
             columns: number("columns")?,
             rows: number("rows")?,
         },
         text,
+        inks,
     })
 }
 

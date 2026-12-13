@@ -140,9 +140,10 @@ fn native(
         if let Some(failure) = session.failure() {
             return Err(format!("the desktop run failed: {}", failure.message));
         }
-        Ok(session.frame().text())
+        Ok((session.frame().text(), session.frame().inks()))
     })?;
-    Ok(Screen { size, text })
+    let (text, inks) = text;
+    Ok(Screen { size, text, inks })
 }
 
 fn same(web: &Screen, desktop: &Screen) -> Result<(), String> {
@@ -150,11 +151,13 @@ fn same(web: &Screen, desktop: &Screen) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "the web and the desktop differ at {}x{}\n--- web ---\n{}\n--- desktop ---\n{}",
+        "the web and the desktop differ at {}x{}\n--- web ---\n{}\n{}\n--- desktop ---\n{}\n{}",
         web.size.columns,
         web.size.rows,
         web.text.join("\n"),
-        desktop.text.join("\n")
+        web.inks.join("\n"),
+        desktop.text.join("\n"),
+        desktop.inks.join("\n")
     ))
 }
 
@@ -256,8 +259,37 @@ fn board(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
+const CURSOR: [u8; 3] = [0xd4, 0xd4, 0xd4];
+const CURSOR_PIXELS: usize = 2_000;
+
+fn themed(screen: &Screen) -> Result<String, String> {
+    let row = |wanted: &str| {
+        screen
+            .text
+            .iter()
+            .position(|line| line.contains(wanted))
+            .and_then(|index| screen.inks.get(index))
+            .ok_or_else(|| format!("the demo shows no row with \"{wanted}\""))
+    };
+    let cursor = row("> ")?;
+    let muted = row("[x] describe a screen")?;
+    let strong = row(" done")?;
+    let checks = [
+        (cursor, "/d4d4d4", "an inverse cursor row"),
+        (muted, "8a8a8a/-", "a muted row"),
+        (strong, " bold", "a bold count"),
+    ];
+    for (inks, wanted, what) in checks {
+        if !inks.contains(wanted) {
+            return Err(format!("{what} is not themed: {inks}"));
+        }
+    }
+    Ok(format!("cursor row {cursor}; muted row {muted}"))
+}
+
 fn demo(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let deployment = context.deployment;
+    let graphics = context.browser.graphics;
     let mut page = open(context, "?plugin=demo", HEIGHT)?;
     page.shows("describe a screen as a tree of nodes")?;
     let strokes = [
@@ -280,8 +312,24 @@ fn demo(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             &strokes,
         )?,
     )?;
+    let mut notes = vec![themed(&screen)?];
+    let session = page.session.clone();
+    let shot = page.browser.screenshot(&session)?;
+    let lit = shot
+        .pixels()
+        .filter(|pixel| pixel[0] == CURSOR[0] && pixel[1] == CURSOR[1] && pixel[2] == CURSOR[2])
+        .count();
+    match (graphics, lit >= CURSOR_PIXELS) {
+        (_, true) => notes.push(format!("{lit} pixels of the cursor row's inverse background on screen")),
+        (Graphics::WebGpu, false) => notes.push(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; the cursor row is checked in pixels under WebGL 2",
+        )),
+        (Graphics::WebGl2, false) => {
+            return Err(format!("only {lit} pixels of the cursor row's background on screen"));
+        }
+    }
     page.close()?;
-    Ok(Vec::new())
+    Ok(notes)
 }
 
 fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
