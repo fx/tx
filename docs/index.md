@@ -21,7 +21,7 @@
 | 0048 | [Run Plugins in an Isolate](changes/0048-run-plugins-in-an-isolate.md) | [Plugin System](specs/plugin-system/) | draft | 0047 |
 | 0049 | [Render the UI Tree](changes/0049-render-the-ui-tree.md) | [UI](specs/ui/) | draft | 0047, 0048 |
 | 0050 | [Add the Web Target](changes/0050-add-the-web-target.md) | [Architecture](specs/architecture/) | draft | 0049 |
-| 0051 | [Add Marketplaces](changes/0051-add-marketplaces.md) | [Plugin System](specs/plugin-system/) | draft | 0047 |
+| 0051 | [Add Marketplaces](changes/0051-add-marketplaces.md) | [Plugin System](specs/plugin-system/) | complete | 0047 |
 | 0052 | [Add the Launch Surface](changes/0052-add-the-launch-surface.md) | [Architecture](specs/architecture/) | draft | 0049, 0050, 0051 |
 | 0053 | [Grant Declared Capabilities](changes/0053-grant-declared-capabilities.md) | [Plugin System](specs/plugin-system/) | draft | 0048, 0050, 0051, 0052 |
 | 0054 | [Add Plugin Storage](changes/0054-add-plugin-storage.md) | [Config](specs/config/) | draft | 0053 |

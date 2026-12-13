@@ -5,7 +5,7 @@
 Implement marketplaces in the host: the `.tx/config.json` manifest, name ownership, `marketplace add`, `list`, `remove` and `install`, reduced retrieval, local sources, configured marketplaces, compatibility, and `marketplace export` for web deployments. Implements the marketplace sections of [Plugin System](../specs/plugin-system/).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0047
 
 ## Motivation
@@ -62,28 +62,29 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Manifest, names, and compatibility
-  - [ ] Parse and validate `.tx/config.json` with `description`, `capabilities` shape, reserved names, and the `package` refusal
-  - [ ] Range parsing and matching verified against the reference test cases
-  - [ ] Discovery, ordering, and name ownership from manifests alone
-- [ ] Add, list, remove
-  - [ ] Source classification, shorthand, name derivation, and `--name`
-  - [ ] Clone with the SSH retry, non-interactive execution, and credential redaction
-  - [ ] Staging, validation, atomic no-replace publication, and cleanup on every exit path
-  - [ ] `list` and `remove`, including broken and unknown-source marketplaces
-- [ ] Reduced retrieval
-  - [ ] Partial, sparse retrieval derived from the manifest with the fall-back and re-validation rules
-  - [ ] `--full`
-- [ ] Local sources and configured marketplaces
-  - [ ] Live references recorded by real path, never written into
-  - [ ] The configured list, write-back from `add` and `remove`, and `marketplace install`
-- [ ] Web export
-  - [ ] `marketplace export` writing the index and per-marketplace directories, by default the manifest and entry directories and on request every file but version control metadata
-  - [ ] The warning before writing and the refusal to write into a foreign non-empty directory
+- [x] Manifest, names, and compatibility
+  - [x] Parse and validate `.tx/config.json` with `description`, `capabilities` shape, reserved names, and the `package` refusal
+  - [x] Range parsing and matching verified against the reference test cases
+  - [x] Discovery, ordering, and name ownership from manifests alone
+- [x] Add, list, remove
+  - [x] Source classification, shorthand, name derivation, and `--name`
+  - [x] Clone with the SSH retry, non-interactive execution, and credential redaction
+  - [x] Staging, validation, atomic no-replace publication, and cleanup on every exit path
+  - [x] `list` and `remove`, including broken and unknown-source marketplaces
+- [x] Reduced retrieval
+  - [x] Partial, sparse retrieval derived from the manifest with the fall-back and re-validation rules
+  - [x] `--full`
+- [x] Local sources and configured marketplaces
+  - [x] Live references recorded by real path, never written into
+  - [x] The configured list, write-back from `add` and `remove`, and `marketplace install`
+- [x] Web export
+  - [x] `marketplace export` writing the index and per-marketplace directories, by default the manifest and entry directories and on request every file but version control metadata
+  - [x] The warning before writing and the refusal to write into a foreign non-empty directory
 
 ## Open Questions
 
-- [ ] Which range implementation is used: an existing crate if it passes the reference cases, or one written for `tx`?
+- [x] Which range implementation is used: an existing crate if it passes the reference cases, or one written for `tx`?
+  - Resolved: one written for `tx`, ported from npm's node-semver 7.8.6 and verified against its `range-include`, `range-exclude` and `range-parse` test cases in default strict mode. The `semver` crate fails those cases: it implements Cargo's requirement syntax, which reads a bare version as a caret range and has no `||` or hyphen ranges.
 
 ## References
 
