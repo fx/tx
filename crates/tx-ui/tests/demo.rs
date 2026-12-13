@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tx_plugin::{Desktop, Limits, Plugin};
+use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
     Assets, Inert, Launch, Modifiers, Rect, Request, Session, Size, Source, Theme, Variable, load,
     press,
@@ -16,7 +16,7 @@ fn demo() -> PathBuf {
 }
 
 fn open() -> Session<Desktop> {
-    Session::open(
+    block_on(Session::open(
         Desktop::new("3.0.0-test", Limits::default()),
         Launch {
             plugin: Plugin {
@@ -28,7 +28,7 @@ fn open() -> Session<Desktop> {
         },
         Box::new(Inert),
         SIZE,
-    )
+    ))
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn the_demonstration_plugin_images_load() {
 fn the_demonstration_plugin_follows_its_keys() {
     let mut session = open();
     for name in ["down", "space"] {
-        session.press(&press(name, None, Modifiers::default()).expect("a known key"));
+        block_on(session.press(&press(name, None, Modifiers::default()).expect("a known key")));
     }
     let text = session.frame().text();
     assert_eq!(text[2], "│> [ ] lay it out in cells                   │");

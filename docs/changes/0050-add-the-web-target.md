@@ -5,7 +5,7 @@
 Build `tx` for the browser: the same shell and renderer compiled to WebAssembly, plugins isolated in dedicated workers, a static bundle servable from any path, and automated tests that run it in a real browser engine. Implements [Architecture: Web Target](../specs/architecture/index.md#web-target) and the web side of [Plugin System: Isolation](../specs/plugin-system/index.md#isolation).
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049
 
 ## Motivation
@@ -65,6 +65,25 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
   - **Why**: The prototype was verified by hand the same way.
   - **Alternatives considered**: Hand verification only, which is how the known gaps stayed open.
 
+- **Decision**: The runtime interface is asynchronous on both targets.
+  - **Why**: A worker answers through messages, so a call on the web cannot return before the worker replies. The desktop engine implements the same asynchronous interface over its synchronous one, and nothing above the interface knows which is running.
+  - **Alternatives considered**: Blocking the page until the worker answers, which a browser does not allow on its main thread.
+- **Decision**: A dynamic `import()` whose specifier is a string literal is resolved and fetched with the entry's modules before the worker starts, and one whose specifier is computed at run time is refused on the web.
+  - **Why**: The worker has no way to fetch, so everything a plugin may import has to be in the script it is created from. A literal specifier can be checked against the rules of a static import beforehand; a computed one cannot. The desktop still resolves a computed specifier inside the marketplace when it is called.
+  - **Alternatives considered**: Letting the worker ask the page for a module at run time, which reopens a channel to the deployment that the lockdown closed.
+  - **How**: The distinction is made when the source is transformed, not by the value at run time. A template literal without substitutions counts as a string literal on both targets. A computed specifier is refused even when its value names a module the plugin also imports literally. On the web a plugin may not name an identifier beginning `__vite_ssr_`, which the module transform reserves, and its modules' `arguments` do not reach the host's importers.
+- **Decision**: Everything the web target reads from a deployment is read as a stream and abandoned as soon as it passes its bound: a module at the module budget it has left, an asset at 8 MiB, and the marketplace index or a manifest at 1 MiB. A declared length over the bound fails at once, and one within it is not trusted.
+  - **Why**: [Plugin System: Isolation](../specs/plugin-system/index.md#isolation) bounds what a plugin can make the host hold, and a body read whole before its length is checked is not bounded. The 1 MiB bound on the index and manifests is a design value; the desktop reads a manifest from its own disk.
+- **Decision**: A run past the time bound is reported on the web without a source position.
+  - **Why**: The page stops the worker from outside, so nothing is left to say where it was running. The desktop reports the position its engine was interrupted at.
+- **Decision**: The plugin memory bound is not enforced on the web.
+  - **Why**: A browser gives a page no way to cap a worker's memory. [Plugin System: Isolation](../specs/plugin-system/index.md#isolation) asks for the bound only where the target can enforce one, and [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits) records that the web cannot.
+- **Decision**: The worker's lockdown removes every global and every member of the global's prototype chain that is not a language intrinsic, and leaves in place only a non-writable, non-configurable data property holding a primitive.
+  - **Why**: Chromium defines `TEMPORARY` and `PERSISTENT` on the worker's global as permanent number constants. They grant nothing, and refusing to start every plugin because of them would make the web target unusable.
+- **Decision**: `F10` does nothing on the web, and the hint line there names only `F8` and `F9`.
+  - **Why**: A page cannot close the browser tab that holds it. The key still reaches the application, and the browser does not act on it.
+- **Decision**: The web target reads the layout `tx marketplace export` from [0051](./0051-add-marketplaces.md) writes: `marketplaces/_index.json` lists the marketplaces, and each `.tx/config.json` lists its plugins. Until [0052](./0052-add-the-launch-surface.md) adds the launch surface, the plugin of the marketplace whose name sorts first by code unit runs, per [Plugin System: Plugin Names](../specs/plugin-system/index.md#plugin-names), whatever order the index lists them in. Every manifest read on the way is validated by the same code and with the same message as on the desktop, and an address naming a name reserved for a command of tx is refused. Checks that need the marketplace's own files — an entry resolving to a regular file inside it — become the deployment's read of that entry, and the compatibility of a marketplace's `tx` range is left to the launch surface.
+
 ### Non-Goals
 
 - Marketplace export ([0051](./0051-add-marketplaces.md)).
@@ -74,28 +93,32 @@ The renderer and shell compile to WebAssembly and run single-threaded on the pag
 
 ## Tasks
 
-- [ ] Worker runtime and isolation
-  - [ ] Implement the runtime interface over a dedicated worker with the lockdown script
-  - [ ] Stop a worker that exceeds the time bound and report it as a plugin failure
-  - [ ] Close dynamic `import()`, script loading, nested workers, storage, and timers
-- [ ] Page shell and bundle
-  - [ ] Extend formatting, linting and the comment rules to HTML, CSS and the page's JavaScript
-  - [ ] Page shell, worker bootstrap, and address handling that names a plugin
-  - [ ] Production bundle build that works from a sub-path
-  - [ ] Report raw and compressed bundle size in CI
-- [ ] Browser tests
-  - [ ] Harness that serves the built bundle and drives a browser engine
-  - [ ] Rendering, keys, reload, failure screen, time bound, isolation probes
-  - [ ] Layout and key parity with the desktop
-- [ ] Reserved keys on the web
-  - [ ] Browser test that each reserved key reaches the application; rebind in the Architecture spec if a browser withholds one
+- [x] Worker runtime and isolation
+  - [x] Implement the runtime interface over a dedicated worker with the lockdown script
+  - [x] Stop a worker that exceeds the time bound and report it as a plugin failure
+  - [x] Close dynamic `import()`, script loading, nested workers, storage, and timers
+- [x] Page shell and bundle
+  - [x] Extend formatting, linting and the comment rules to HTML, CSS and the page's JavaScript
+  - [x] Page shell, worker bootstrap, and address handling that names a plugin
+  - [x] Production bundle build that works from a sub-path
+  - [x] Report raw and compressed bundle size in CI
+- [x] Browser tests
+  - [x] Harness that serves the built bundle and drives a browser engine
+  - [x] Rendering, keys, reload, failure screen, time bound, isolation probes
+  - [x] Layout and key parity with the desktop
+- [x] Reserved keys on the web
+  - [x] Browser test that each reserved key reaches the application; rebind in the Architecture spec if a browser withholds one
 
 ## Open Questions
 
-- [ ] Can a content security policy restrict plugin workers without also blocking the `fetch` capability, which must reach origins unknown when the bundle is built? Tracked in [Plugin System: Open Questions](../specs/plugin-system/index.md#open-questions).
-- [ ] Which browsers are tested? The prototype ran only in Chromium with WebGPU; the spec also names WebGL 2.
-- [ ] Is there a bundle size budget? The prototype measured about 17.5 MB raw and 3.4 MB compressed without size optimisation.
-- [ ] Which formatter and linter cover the page shell's HTML? If none meets [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments), the page is produced by the build and classified as generated.
+- [x] Can a content security policy restrict plugin workers without also blocking the `fetch` capability, which must reach origins unknown when the bundle is built? Tracked in [Plugin System: Open Questions](../specs/plugin-system/index.md#open-questions).
+  - **Decision (2026-12-13)**: The page ships a strict policy in a `meta` element: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src *; base-uri 'none'; form-action 'none'; object-src 'none'`. Plugin workers inherit it, so plugin code cannot evaluate a string as code or load a script from anywhere. `connect-src` stays open so the `fetch` capability can reach origins unknown when the bundle is built; plugin code cannot use it because the lockdown removes every network facility from the worker. Whether a policy can close the network to plugin code while the `fetch` capability stays open remains an open question in the Plugin System spec.
+- [x] Which browsers are tested? The prototype ran only in Chromium with WebGPU; the spec also names WebGL 2.
+  - **Decision (2026-12-13)**: Headless Chromium, pinned through `mise`, runs every browser test twice: once with WebGPU, and once with WebGPU removed from the page before it loads, which forces WebGL 2. Each run checks from the renderer's own log that the backend it meant to test is the one drawing.
+- [x] Is there a bundle size budget? The prototype measured about 17.5 MB raw and 3.4 MB compressed without size optimisation.
+  - **Decision (2026-12-13)**: The bundle is built for size, and validation fails only when its compressed size grows more than 10% over the baseline recorded in `web/size.json`, a ratchet that is re-recorded when the bundle deliberately grows or shrinks. The first baseline is 4,707,787 bytes compressed, 11,633,903 bytes raw.
+- [x] Which formatter and linter cover the page shell's HTML? If none meets [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments), the page is produced by the build and classified as generated.
+  - **Decision (2026-12-13)**: No HTML linter is used. The build writes `index.html` from code in the `tx-bundle` crate, so the page exists only in the built bundle and the repository holds no HTML file. The page's stylesheet and script are formatted, linted and checked for comments with the TypeScript sources.
 
 ## References
 

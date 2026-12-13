@@ -1,6 +1,6 @@
 use std::fs;
 
-use tx_plugin::{Cause, Desktop, Engine, Isolate, Limits, Offer, Plugin};
+use tx_plugin::{Cause, Desktop, Limits, Offer, Plugin};
 
 const MIB: u64 = 1024 * 1024;
 const TRUNCATED: &str = " [truncated]";

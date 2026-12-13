@@ -3,9 +3,13 @@
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 ast-grep = "0.51.3"
 biome = "2.6.10"
-rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
+rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt,llvm-tools", targets = "wasm32-unknown-unknown" }
 bun = "1.4.4"
 "npm:typescript" = "7.0.2"
+node = "24.24.0"
+"npm:@puppeteer/browsers" = "3.3.2"
+"github:wasm-bindgen/wasm-bindgen" = "0.2.130"
+"aqua:WebAssembly/binaryen" = "133"
 
 [tasks.check]
 description = "Run the complete validation that CI runs"
@@ -21,6 +25,7 @@ depends = [
   "check:crates",
   "check:test",
   "check:dependencies",
+  "check:web",
 ]
 
 [tasks."check:format"]
@@ -32,7 +37,7 @@ description = "Lint every crate against the workspace lint table"
 run = "cargo clippy --workspace --all-targets --locked"
 
 [tasks."check:typescript"]
-description = "Check that TypeScript and JavaScript source is formatted and passes the linter"
+description = "Check that TypeScript, JavaScript and CSS source is formatted and passes the linter"
 run = "cargo run --quiet --locked --package tx-lint -- typescript"
 
 [tasks."check:types"]
@@ -69,9 +74,34 @@ run = [
 description = "Run every test and hold line and function coverage at 100%"
 # Coverage exclusions, each with its reason:
 #   crates/tx-render: the renderer and shell need a window and a GPU; their tests run but are not counted.
-env = { TX_COVERAGE_EXCLUDED = "/crates/tx-render/" }
+#   crates/tx-browser: the harness drives a real browser; check:web runs it against the built bundle.
+env = { TX_COVERAGE_EXCLUDED = "/crates/(tx-render|tx-browser)/" }
 run = "cargo llvm-cov --workspace --locked --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
 
 [tasks."check:dependencies"]
 description = "Check dependency advisories, bans and sources"
 run = "cargo deny --locked check --deny warnings advisories bans sources"
+
+[tasks."web:browser"]
+description = "Install the headless Chromium that check:web drives into target/browsers"
+run = [
+  "cargo run --quiet --locked --package tx-browser -- prune",
+  "browsers install chrome-headless-shell@152.0.7977.64 --path target/browsers",
+]
+
+[tasks."web:build"]
+description = "Build the size-optimised web bundle into target/web/bundle"
+run = [
+  "cargo build --locked --package tx-web --target wasm32-unknown-unknown --profile web",
+  "wasm-bindgen --target web --no-typescript --out-dir target/web/bindgen --out-name tx_web target/wasm32-unknown-unknown/web/tx_web.wasm",
+  "wasm-opt -Oz --strip-debug --strip-producers target/web/bindgen/tx_web_bg.wasm -o target/web/bindgen/tx_web_bg.wasm",
+  "cargo run --quiet --locked --package tx-bundle -- assemble target/web/bindgen web target/web/bundle",
+]
+
+[tasks."check:web"]
+description = "Run the bundle in headless Chromium under WebGPU and WebGL 2 and hold its compressed size to the recorded baseline"
+depends = ["web:build", "web:browser"]
+run = [
+  "cargo run --quiet --locked --package tx-browser -- target/web/bundle",
+  "cargo run --quiet --locked --package tx-bundle -- size target/web/bundle web/size.json",
+]

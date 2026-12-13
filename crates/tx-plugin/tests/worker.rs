@@ -1,0 +1,1386 @@
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fs, future,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use rquickjs::{
+    Context, Ctx, Function, Object, Persistent, Runtime, Value as JsValue, context::EvalOptions,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tx_plugin::{
+    Answer, Body, Cause, Desktop, Failure, Fetch, Limits, Offer, Offered, Plugin, Position, Reply,
+    Script, block_on,
+};
+
+const VERSION: &str = "3.0.0-test";
+const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
+const MISSING: &str = "no such file in the deployment (HTTP 404)";
+const HARNESS: &str = r#"(() => {
+  const queue = [];
+  const slots = { message: null, rejection: null };
+  const send = globalThis.send;
+  const kinds = { message: "message", unhandledrejection: "rejection" };
+  globalThis.addEventListener = function (kind, listener) {
+    if (this !== globalThis) {
+      throw new TypeError("addEventListener called on another object");
+    }
+    slots[kinds[kind]] = listener;
+  };
+  globalThis.postMessage = (text) => send(text);
+  globalThis.MessageChannel = class {
+    constructor() {
+      const port1 = { onmessage: null };
+      this.port1 = port1;
+      this.port2 = { postMessage: () => { queue.push(() => port1.onmessage()); } };
+    }
+  };
+  return {
+    step: () => {
+      const next = queue.shift();
+      if (next === undefined) {
+        return false;
+      }
+      next();
+      return true;
+    },
+    deliver: (data) => slots.message({ data }),
+    reject: (reason) => {
+      queue.push(() => slots.rejection({ reason, preventDefault: () => undefined }));
+    },
+  };
+})()"#;
+
+struct Files(HashMap<String, String>);
+
+fn streamed(text: &str, limit: u64) -> Body {
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > limit {
+        return Body::Over;
+    }
+    Body::Within(text.as_bytes().to_vec())
+}
+
+impl Fetch for Files {
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>> {
+        future::ready(
+            self.0
+                .get(name)
+                .map(|text| streamed(text, limit))
+                .ok_or_else(|| MISSING.to_owned()),
+        )
+    }
+}
+
+struct Recorded {
+    files: Files,
+    asked: RefCell<Vec<(String, u64)>>,
+}
+
+impl Fetch for Recorded {
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>> {
+        self.asked.borrow_mut().push((name.to_owned(), limit));
+        self.files.fetch(name, limit)
+    }
+}
+
+struct Sent(Result<Body, String>);
+
+impl Fetch for Sent {
+    fn fetch(&self, _: &str, _: u64) -> impl Future<Output = Result<Body, String>> {
+        future::ready(self.0.clone())
+    }
+}
+
+type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
+
+struct Page {
+    script: Script,
+    limits: Limits,
+    deadline: Rc<Cell<Option<Instant>>>,
+    expired: Rc<Cell<bool>>,
+    sent: Rc<RefCell<Vec<String>>>,
+    rejections: Rejections,
+    harness: Persistent<Object<'static>>,
+    offered: Offered,
+    failed: Option<Failure>,
+    context: Context,
+    _runtime: Runtime,
+}
+
+fn drain(ctx: &Ctx<'_>) {
+    while ctx.drain_jobs().is_err() {}
+}
+
+impl Page {
+    fn start(files: &[(&str, &str)], entry: &str, limits: Limits) -> Result<Self, Failure> {
+        let files = Files(
+            files
+                .iter()
+                .map(|(name, source)| ((*name).to_owned(), (*source).to_owned()))
+                .collect(),
+        );
+        let script = block_on(Script::prepare(&files, entry, VERSION, limits))?;
+        Self::boot(script, limits, "")
+    }
+
+    fn boot(script: Script, limits: Limits, setup: &str) -> Result<Self, Failure> {
+        let runtime = Runtime::new().expect("a runtime");
+        let context = Context::full(&runtime).expect("a context");
+        let deadline: Rc<Cell<Option<Instant>>> = Rc::default();
+        let expired: Rc<Cell<bool>> = Rc::default();
+        let (watched, flag) = (Rc::clone(&deadline), Rc::clone(&expired));
+        runtime.set_interrupt_handler(Some(Box::new(move || {
+            let over = watched
+                .get()
+                .is_some_and(|deadline| Instant::now() > deadline);
+            if over {
+                flag.set(true);
+            }
+            over
+        })));
+        let rejections: Rejections = Rc::default();
+        let tracked = Rc::clone(&rejections);
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(
+            move |ctx, promise, reason, handled| {
+                if handled {
+                    tracked.borrow_mut().retain(|(stored, _)| {
+                        stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
+                    });
+                } else {
+                    tracked.borrow_mut().push((
+                        Persistent::save(&ctx, promise),
+                        Persistent::save(&ctx, reason),
+                    ));
+                }
+            },
+        )));
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let outbox = Rc::clone(&sent);
+        let harness = context.with(|ctx| {
+            let outgoing = Function::new(ctx.clone(), move |text: String| {
+                outbox.borrow_mut().push(text);
+            })
+            .expect("a send function");
+            ctx.globals()
+                .set("send", outgoing)
+                .expect("send is installed");
+            let harness: Object = ctx.eval(HARNESS).expect("the harness installs");
+            let _: () = ctx.eval(setup).expect("the setup runs");
+            Persistent::save(&ctx, harness)
+        });
+        let mut page = Self {
+            script,
+            limits,
+            deadline,
+            expired,
+            sent,
+            rejections,
+            harness,
+            offered: Offered::default(),
+            failed: None,
+            context,
+            _runtime: runtime,
+        };
+        let answer = page.exchange(|ctx, script, _| {
+            let mut options = EvalOptions::default();
+            options.strict = false;
+            options.filename = Some(SOURCE.to_owned());
+            let _: rquickjs::Result<()> = ctx.eval_with_options(script.text(), options);
+        });
+        match answer {
+            Answer::Started(offered) => {
+                page.offered = offered;
+                Ok(page)
+            }
+            Answer::Failed(failure) => Err(failure),
+            Answer::Reply(reply) => panic!("a start answered {reply:?}"),
+        }
+    }
+
+    fn exchange(&mut self, send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>)) -> Answer {
+        self.sent.borrow_mut().clear();
+        self.expired.set(false);
+        self.deadline.set(Some(Instant::now() + self.limits.time));
+        let script = &self.script;
+        let harness = &self.harness;
+        let rejections = &self.rejections;
+        self.context.with(|ctx| {
+            let harness = harness.clone().restore(&ctx).expect("the harness");
+            send(&ctx, script, &harness);
+            drop(ctx.catch());
+            let step: Function = harness.get("step").expect("a step function");
+            let reject: Function = harness.get("reject").expect("a reject function");
+            loop {
+                drain(&ctx);
+                let pending: Vec<_> = rejections.borrow_mut().drain(..).collect();
+                for (_, reason) in pending {
+                    let reason = reason.restore(&ctx).expect("a reason");
+                    let _: rquickjs::Result<()> = reject.call((reason,));
+                }
+                drain(&ctx);
+                if !step.call::<_, bool>(()).unwrap_or(false) {
+                    break;
+                }
+            }
+            drop(ctx.catch());
+        });
+        self.deadline.set(None);
+        let messages = self.sent.borrow().clone();
+        match messages.as_slice() {
+            [] if self.expired.get() => Answer::Failed(self.script.overdue()),
+            [message] => self.script.answer(message, SOURCE),
+            other => panic!("the worker answered {other:?}"),
+        }
+    }
+
+    fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let request = Script::request(offer, member, arguments);
+        let answer = self.exchange(|_, _, harness| {
+            let deliver: Function = harness.get("deliver").expect("a deliver function");
+            let _: rquickjs::Result<()> = deliver.call((request,));
+        });
+        let outcome = match answer {
+            Answer::Reply(reply) => Ok(reply),
+            Answer::Failed(failure) => Err(failure),
+            Answer::Started(offered) => panic!("a call answered {offered:?}"),
+        };
+        if let Err(failure) = &outcome {
+            self.failed = Some(failure.clone());
+        }
+        outcome
+    }
+}
+
+struct Marketplace(TempDir);
+
+impl Marketplace {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        for (name, source) in files {
+            let path = directory.path().join(name);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("the directory");
+            fs::write(path, source).expect("the file is written");
+        }
+        Self(directory)
+    }
+
+    fn plugin(&self, entry: &str) -> Plugin {
+        Plugin {
+            marketplace: self.0.path().to_path_buf(),
+            entry: entry.to_owned(),
+        }
+    }
+}
+
+type Call<'a> = (Offer, &'a str, Value);
+
+fn on_desktop(
+    files: &[(&str, &str)],
+    entry: &str,
+    limits: Limits,
+    calls: &[Call<'_>],
+) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
+    let marketplace = Marketplace::new(files);
+    match Desktop::new(VERSION, limits).start(&marketplace.plugin(entry)) {
+        Ok(mut isolate) => {
+            let offered = tx_plugin::Isolate::offered(&isolate);
+            let replies = calls
+                .iter()
+                .map(|(offer, member, arguments)| {
+                    isolate.call(*offer, member, &arguments_of(arguments))
+                })
+                .collect();
+            (Ok(offered), replies)
+        }
+        Err(failure) => (Err(failure), Vec::new()),
+    }
+}
+
+fn on_the_web(
+    files: &[(&str, &str)],
+    entry: &str,
+    limits: Limits,
+    calls: &[Call<'_>],
+) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
+    match Page::start(files, entry, limits) {
+        Ok(mut page) => {
+            let offered = page.offered;
+            let replies = calls
+                .iter()
+                .map(|(offer, member, arguments)| {
+                    page.call(*offer, member, &arguments_of(arguments))
+                })
+                .collect();
+            (Ok(offered), replies)
+        }
+        Err(failure) => (Err(failure), Vec::new()),
+    }
+}
+
+fn arguments_of(arguments: &Value) -> Vec<Value> {
+    arguments.as_array().cloned().unwrap_or_default()
+}
+
+fn parity_with(
+    files: &[(&str, &str)],
+    limits: Limits,
+    calls: &[Call<'_>],
+) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
+    let (started, replies) = on_desktop(files, "index.ts", limits, calls);
+    let desktop = (
+        started.map_err(unpositioned_in_time),
+        replies
+            .into_iter()
+            .map(|reply| reply.map_err(unpositioned_in_time))
+            .collect::<Vec<_>>(),
+    );
+    let web = on_the_web(files, "index.ts", limits, calls);
+    assert_eq!(
+        web, desktop,
+        "the web and the desktop disagree on {files:?}"
+    );
+    web
+}
+
+fn unpositioned_in_time(failure: Failure) -> Failure {
+    if failure.cause == Cause::Time {
+        Failure {
+            position: None,
+            ..failure
+        }
+    } else {
+        failure
+    }
+}
+
+fn parity(
+    files: &[(&str, &str)],
+    calls: &[Call<'_>],
+) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
+    parity_with(files, Limits::default(), calls)
+}
+
+fn start_failure(files: &[(&str, &str)]) -> Failure {
+    parity(files, &[]).0.expect_err("the plugin fails to start")
+}
+
+fn web_failure(files: &[(&str, &str)]) -> Failure {
+    on_the_web(files, "index.ts", Limits::default(), &[])
+        .0
+        .expect_err("the plugin fails to start on the web")
+}
+
+fn command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
+    let (offered, mut replies) = parity(files, &[(Offer::Command, "", json!([]))]);
+    assert!(offered.expect("the plugin starts").command);
+    replies.remove(0)
+}
+
+fn position(file: &str, line: u32, column: u32) -> Position {
+    Position {
+        file: file.to_owned(),
+        line,
+        column,
+    }
+}
+
+fn prepared(files: &[(&str, &str)]) -> Script {
+    let files = Files(
+        files
+            .iter()
+            .map(|(name, source)| ((*name).to_owned(), (*source).to_owned()))
+            .collect(),
+    );
+    block_on(Script::prepare(
+        &files,
+        "index.ts",
+        VERSION,
+        Limits::default(),
+    ))
+    .expect("the script is prepared")
+}
+
+#[test]
+fn a_plugin_runs_on_the_web_as_it_runs_on_the_desktop() {
+    let (offered, replies) = parity(
+        &[
+            (
+                "index.ts",
+                "import { Colour, paint } from \"./lib/paint.ts\";\nexport * from \"./lib/paint.ts\";\nlet count = 0;\ntx.mount({ view: (width: number) => [paint(Colour.Blue), width, count], key: () => { count += 1; } });\ntx.command(() => ({ version: tx.version, colour: Colour.Red }));\n",
+            ),
+            (
+                "lib/paint.ts",
+                "export enum Colour { Red = 1, Blue = 4 }\nexport const paint = (colour: Colour): string => `colour ${colour}`;\n",
+            ),
+        ],
+        &[
+            (Offer::Screen, "view", json!([80])),
+            (Offer::Screen, "key", json!(["enter"])),
+            (Offer::Screen, "view", json!([40])),
+            (Offer::Screen, "event", json!(["anything"])),
+            (Offer::Command, "", json!([{"args": []}])),
+        ],
+    );
+    assert_eq!(
+        offered,
+        Ok(Offered {
+            screen: true,
+            command: true
+        })
+    );
+    assert_eq!(
+        replies,
+        vec![
+            Ok(Reply::Value(json!(["colour 4", 80, 0]))),
+            Ok(Reply::Value(Value::Null)),
+            Ok(Reply::Value(json!(["colour 4", 40, 1]))),
+            Ok(Reply::Value(Value::Null)),
+            Ok(Reply::Value(json!({"version": VERSION, "colour": 1}))),
+        ]
+    );
+}
+
+#[test]
+fn modules_that_import_each_other_evaluate_once() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "import { later, order } from \"./a.ts\";\nimport \"./b.ts\";\ntx.command(() => [order, later()]);\n",
+        ),
+        (
+            "a.ts",
+            "import { mark } from \"./b.ts\";\nexport const order: string[] = [];\nmark(\"a\");\nexport const later = (): string => \"later\";\n",
+        ),
+        (
+            "b.ts",
+            "import { order } from \"./a.ts\";\nexport const mark = (name: string): void => { void order; globalThis.marks = [...(globalThis.marks ?? []), name]; };\n",
+        ),
+    ]);
+    assert_eq!(reply, Ok(Reply::Value(json!([[], "later"]))));
+}
+
+#[test]
+fn a_module_imported_again_after_it_evaluated_is_the_same_module() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "import { count } from \"./counter.ts\";\nconst again = await import(\"./counter.ts\");\nconst third = await import(\"./counter.ts\");\ntx.command(() => [count, again.count, third.count, again === third, (globalThis as { runs?: number }).runs]);\n",
+        ),
+        (
+            "counter.ts",
+            "const scope = globalThis as { runs?: number };\nscope.runs = (scope.runs ?? 0) + 1;\nexport const count = scope.runs;\n",
+        ),
+    ]);
+    assert_eq!(reply, Ok(Reply::Value(json!([1, 1, 1, true, 1]))));
+}
+
+#[test]
+fn an_import_of_a_module_still_evaluating_waits_for_it_unless_it_closes_a_cycle() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "const [first, second] = await Promise.all([import(\"./slow.ts\"), import(\"./slow.ts\")]);\nconst pending = import(\"./later.ts\");\nconst other = await import(\"./other.ts\");\nconst late = await pending;\ntx.command(() => [first.ready, second.ready, first === second, other.seen, late.ready]);\n",
+        ),
+        (
+            "slow.ts",
+            "await Promise.resolve();\nawait Promise.resolve();\nexport const ready = \"ready\";\n",
+        ),
+        (
+            "later.ts",
+            "await Promise.resolve();\nawait Promise.resolve();\nexport const ready = \"later ready\";\n",
+        ),
+        (
+            "other.ts",
+            "import { ready } from \"./later.ts\";\nexport const seen = ready;\n",
+        ),
+    ]);
+    assert_eq!(
+        reply,
+        Ok(Reply::Value(json!([
+            "ready",
+            "ready",
+            true,
+            "later ready",
+            "later ready"
+        ])))
+    );
+}
+
+#[test]
+fn a_cycle_sees_the_partial_module_statically_and_the_finished_one_dynamically() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "import { value, read, later } from \"./a.ts\";\ntx.command(async () => [value, read(), await later]);\n",
+        ),
+        (
+            "a.ts",
+            "import { reader, eventually } from \"./b.ts\";\nexport const value = \"a\";\nexport const read = (): string => reader();\nexport const later = eventually;\n",
+        ),
+        (
+            "b.ts",
+            "import * as a from \"./a.ts\";\nexport const reader = (): string => `read ${a.value}`;\nexport const eventually = import(\"./a.ts\").then((finished) => `later ${finished.value}`);\n",
+        ),
+    ]);
+    assert_eq!(reply, Ok(Reply::Value(json!(["a", "read a", "later a"]))));
+    let (started, _) = parity(
+        &[
+            ("index.ts", "import \"./a.ts\";\ntx.command(() => 1);\n"),
+            ("a.ts", "import \"./b.ts\";\nexport const value = 1;\n"),
+            (
+                "b.ts",
+                "const a = await import(\"./a.ts\");\nexport const seen = a.value;\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(
+        started.err().map(|failure| failure.cause),
+        Some(Cause::Load)
+    );
+}
+
+#[test]
+fn every_import_of_a_module_that_failed_rejects_with_its_error() {
+    let reply = command(&[
+        (
+            "index.ts",
+            "const errors: unknown[] = [];\nfor (const load of [() => import(\"./bad.ts\"), () => import(\"./bad.ts\"), () => import(\"./user.ts\")]) {\n  errors.push(await load().then(() => \"loaded\", (error: unknown) => error));\n}\ntx.command(() => [...errors.map((error) => (error as Error).message ?? error), errors[0] === errors[1], errors[1] === errors[2]]);\n",
+        ),
+        (
+            "bad.ts",
+            "export const before = 1;\nthrow new Error(\"bad\");\n",
+        ),
+        (
+            "user.ts",
+            "import { before } from \"./bad.ts\";\nexport const used = before;\n",
+        ),
+    ]);
+    assert_eq!(
+        reply,
+        Ok(Reply::Value(json!(["bad", "bad", "bad", true, true])))
+    );
+    let concurrent = command(&[
+        (
+            "index.ts",
+            "const outcomes = await Promise.allSettled([import(\"./bad.ts\"), import(\"./bad.ts\")]);\ntx.command(() => outcomes.map((outcome) => outcome.status === \"rejected\" ? (outcome.reason as Error).message : \"loaded\"));\n",
+        ),
+        (
+            "bad.ts",
+            "await Promise.resolve();\nthrow new Error(\"bad later\");\n",
+        ),
+    ]);
+    assert_eq!(
+        concurrent,
+        Ok(Reply::Value(json!(["bad later", "bad later"])))
+    );
+    let statically = start_failure(&[
+        (
+            "index.ts",
+            "await import(\"./bad.ts\").catch(() => undefined);\nawait import(\"./user.ts\");\n",
+        ),
+        ("bad.ts", "throw new Error(\"bad\");\n"),
+        ("user.ts", "import \"./bad.ts\";\n"),
+    ]);
+    assert_eq!(statically.cause, Cause::Exception);
+    assert_eq!(statically.message, "Error: bad");
+}
+
+#[test]
+fn load_failures_match_the_desktop() {
+    let syntax = start_failure(&[("index.ts", "const answer = ;\n")]);
+    assert_eq!(syntax.cause, Cause::Load);
+    assert_eq!(syntax.position, Some(position("index.ts", 1, 16)));
+    for (specifier, column) in [("lodash", 19), ("@fx/tx/plugin", 19), ("../outside.ts", 19)] {
+        let failure = start_failure(&[(
+            "index.ts",
+            &format!("import {{ x }} from \"{specifier}\";\ntx.command(() => x);\n"),
+        )]);
+        assert_eq!(failure.cause, Cause::Load, "{specifier}");
+        assert_eq!(
+            failure.position,
+            Some(position("index.ts", 1, column)),
+            "{specifier}"
+        );
+    }
+    let language = start_failure(&[
+        (
+            "index.ts",
+            "import \"./data.json\";\ntx.command(() => 1);\n",
+        ),
+        ("data.json", "{}"),
+    ]);
+    assert!(language.message.contains("only TypeScript and JavaScript"));
+    let thrown = start_failure(&[
+        ("index.ts", "import \"./lib.ts\";\ntx.command(() => 1);\n"),
+        (
+            "lib.ts",
+            "const limit = 1;\nif (limit < 2) {\n  throw new RangeError(`too small: ${limit}`);\n}\n",
+        ),
+    ]);
+    assert_eq!(thrown.cause, Cause::Exception);
+    assert_eq!(thrown.message, "RangeError: too small: 1");
+    assert_eq!(thrown.position, Some(position("lib.ts", 3, 38)));
+    let nested = start_failure(&[
+        ("index.ts", "import \"./a.ts\";\ntx.command(() => 1);\n"),
+        ("a.ts", "import \"./b.ts\";\n"),
+        ("b.ts", "export const broken = ;\n"),
+    ]);
+    assert_eq!(nested.position, Some(position("b.ts", 1, 23)));
+}
+
+#[test]
+fn the_entry_is_checked_before_anything_is_fetched() {
+    for entry in ["../escape.ts", "data.json"] {
+        assert_eq!(
+            on_the_web(&[], entry, Limits::default(), &[]).0,
+            on_desktop(&[("data.json", "{}")], entry, Limits::default(), &[]).0,
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_file_is_named_with_the_reason_the_deployment_gave() {
+    assert_eq!(
+        on_the_web(&[], "index.ts", Limits::default(), &[]).0,
+        Err(Failure {
+            cause: Cause::Load,
+            message: format!("cannot load the entry \"index.ts\": {MISSING}"),
+            position: None,
+        })
+    );
+    let import = web_failure(&[(
+        "index.ts",
+        "import \"./gone.ts\";\nimport \"./gone.ts\";\ntx.command(() => 1);\n",
+    )]);
+    assert_eq!(
+        import.message,
+        format!("cannot load the import \"./gone.ts\": {MISSING}")
+    );
+    assert_eq!(import.position, Some(position("index.ts", 1, 8)));
+    let twice = web_failure(&[
+        (
+            "index.ts",
+            "import \"./a.ts\";\nimport \"./b.ts\";\ntx.command(() => 1);\n",
+        ),
+        (
+            "a.ts",
+            "export const a = await import(\"./gone.ts\").catch(() => 0);\n",
+        ),
+        ("b.ts", "import \"./gone.ts\";\n"),
+    ]);
+    assert_eq!(twice.position, Some(position("b.ts", 1, 8)));
+    let (_, replies) = on_the_web(
+        &[
+            (
+                "index.ts",
+                "import { b } from \"./b.ts\";\nconst a = await import(\"./gone.ts\").then(() => \"loaded\", (error: Error) => error.message);\nconst c = await b;\ntx.command(() => [a, c]);\n",
+            ),
+            (
+                "b.ts",
+                "export const b = import(\"./gone.ts\").then(() => \"loaded\", (error: Error) => error.message);\n",
+            ),
+        ],
+        "index.ts",
+        Limits::default(),
+        &[(Offer::Command, "", json!([]))],
+    );
+    let refused = format!("cannot load the import \"./gone.ts\": {MISSING}");
+    assert_eq!(replies, vec![Ok(Reply::Value(json!([refused, refused])))]);
+}
+
+#[test]
+fn a_polluted_object_prototype_does_not_turn_a_refused_import_into_a_module() {
+    let caught = command(&[
+        (
+            "index.ts",
+            "const proto = Object.prototype as Record<string, unknown>;\nproto.module = \"lib.ts\";\nproto.found = \"lib.ts\";\nconst outcome = await import(\"lodash\").then((module: { value?: number }) => `loaded ${module.value}`, (error: Error) => error.message);\ndelete proto.module;\ndelete proto.found;\ntx.command(() => outcome);\n",
+        ),
+        ("lib.ts", "export const value = 3;\n"),
+    ]);
+    assert_eq!(
+        caught,
+        Ok(Reply::Value(json!(
+            "cannot load the import \"lodash\": a plugin imports only files of its own marketplace, by a relative path"
+        )))
+    );
+}
+
+#[test]
+fn a_dynamic_import_follows_the_rules_of_a_static_one() {
+    let caught = command(&[
+        (
+            "index.ts",
+            "const outcomes: string[] = [];\nfor (const load of [() => import(\"lodash\"), () => import(\"./lib.ts\"), () => import(\"./broken.ts\"), () => import(\"./lib.ts\")]) {\n  outcomes.push(await load().then((module: { value?: number }) => `loaded ${module.value}`, (error: Error) => error.message));\n}\ntx.command(() => outcomes);\n",
+        ),
+        ("lib.ts", "export const value = 3;\n"),
+        (
+            "broken.ts",
+            "import \"./lib.ts\";\nexport const broken = ;\n",
+        ),
+    ]);
+    let Ok(Reply::Value(outcomes)) = caught else {
+        panic!("the command returns the outcomes, not {caught:?}");
+    };
+    assert_eq!(
+        outcomes[0],
+        json!(
+            "cannot load the import \"lodash\": a plugin imports only files of its own marketplace, by a relative path"
+        )
+    );
+    assert_eq!(outcomes[1], json!("loaded 3"));
+    assert_eq!(outcomes[3], json!("loaded 3"));
+    let rethrown = start_failure(&[(
+        "index.ts",
+        "try {\n  await import(\"lodash\");\n} catch (error: unknown) {\n  throw error;\n}\n",
+    )]);
+    assert_eq!(rethrown.cause, Cause::Load);
+    assert_eq!(rethrown.position, None);
+    let inner = start_failure(&[
+        (
+            "index.ts",
+            "await import(\"./a.ts\");\ntx.command(() => 1);\n",
+        ),
+        ("a.ts", "import \"./b.ts\";\nimport \"lodash\";\n"),
+        ("b.ts", "await import(\"./c.ts\").then(() => undefined);\n"),
+        ("c.ts", "export {};\n"),
+    ]);
+    assert_eq!(inner.position, Some(position("a.ts", 2, 8)));
+}
+
+#[test]
+fn an_import_named_at_run_time_is_refused_on_the_web() {
+    let failure = web_failure(&[
+        (
+            "index.ts",
+            "const name = \"./lib.ts\";\nawait import(name);\ntx.command(() => 1);\n",
+        ),
+        ("lib.ts", "export {};\n"),
+    ]);
+    assert_eq!(failure.cause, Cause::Exception);
+    assert_eq!(
+        failure.message,
+        "Error: cannot load the import \"./lib.ts\": on the web, a plugin imports only modules it names by a string literal"
+    );
+}
+
+fn web_command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
+    let (offered, mut replies) = on_the_web(
+        files,
+        "index.ts",
+        Limits::default(),
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert!(offered.expect("the plugin starts on the web").command);
+    replies.remove(0)
+}
+
+fn desktop_command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
+    let (offered, mut replies) = on_desktop(
+        files,
+        "index.ts",
+        Limits::default(),
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert!(offered.expect("the plugin starts on the desktop").command);
+    replies.remove(0)
+}
+
+const COMPUTED: &str = "on the web, a plugin imports only modules it names by a string literal";
+
+#[test]
+fn an_import_computed_at_run_time_is_refused_even_when_its_value_was_prefetched() {
+    let index = "import \"./lib.ts\";\nawait import(\"./other.ts\");\nconst outcomes: string[] = [];\nfor (const name of [\"./lib.ts\", \"./other.ts\"]) {\n  outcomes.push(await import(name).then((module: { value: number }) => `loaded ${module.value}`, (error: Error) => error.message));\n}\ntx.command(() => outcomes);\n";
+    let files = [
+        ("index.ts", index),
+        ("lib.ts", "export const value = 1;\n"),
+        ("other.ts", "export const value = 2;\n"),
+    ];
+    assert_eq!(
+        web_command(&files),
+        Ok(Reply::Value(json!([
+            format!("cannot load the import \"./lib.ts\": {COMPUTED}"),
+            format!("cannot load the import \"./other.ts\": {COMPUTED}"),
+        ])))
+    );
+    assert_eq!(
+        desktop_command(&files),
+        Ok(Reply::Value(json!(["loaded 1", "loaded 2"])))
+    );
+}
+
+#[test]
+fn an_import_named_by_a_template_without_substitutions_is_a_literal_on_both_targets() {
+    let (_, replies) = parity(
+        &[
+            (
+                "index.ts",
+                "const module: { value: number } = await import(`./lib.ts`);\ntx.command(() => module.value);\n",
+            ),
+            ("lib.ts", "export const value = 4;\n"),
+        ],
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert_eq!(replies[0], Ok(Reply::Value(json!(4))));
+}
+
+#[test]
+fn a_computed_import_names_what_it_was_given_however_it_converts() {
+    let reply = web_command(&[(
+        "index.ts",
+        "const outcomes: string[] = [];\nfor (const name of [7, Symbol(\"s\"), { toString: (): string => { throw new Error(\"no\"); } }]) {\n  outcomes.push(await import(name as never).then(() => \"loaded\", (error: Error) => error.message));\n}\ntx.command(() => outcomes);\n",
+    )]);
+    assert_eq!(
+        reply,
+        Ok(Reply::Value(json!([
+            format!("cannot load the import \"7\": {COMPUTED}"),
+            format!("cannot load the import \"Symbol(s)\": {COMPUTED}"),
+            format!("cannot load the import \"a value computed at run time\": {COMPUTED}"),
+        ])))
+    );
+}
+
+#[test]
+fn the_host_s_module_hooks_are_out_of_a_plugin_s_reach_on_the_web() {
+    for hook in [
+        "__vite_ssr_import__",
+        "__vite_ssr_dynamic_import__",
+        "__vite_ssr_exports__",
+        "__vite_ssr_exportAll__",
+        "__vite_ssr_import_meta__",
+        "__vite_ssr_import_0__",
+    ] {
+        let failure = web_failure(&[
+            (
+                "index.ts",
+                &format!("const found = typeof {hook};\ntx.command(() => found);\n"),
+            ),
+            ("lib.ts", "export {};\n"),
+        ]);
+        assert_eq!(failure.cause, Cause::Load, "{hook}");
+        assert_eq!(
+            failure.message,
+            format!("cannot load index.ts: the name {hook} is reserved by the host on the web"),
+            "{hook}"
+        );
+        assert_eq!(
+            failure.position,
+            Some(position("index.ts", 1, 22)),
+            "{hook}"
+        );
+    }
+    let declared = web_failure(&[(
+        "index.ts",
+        "const __vite_ssr_import__ = 1;\ntx.command(() => __vite_ssr_import__);\n",
+    )]);
+    assert_eq!(declared.position, Some(position("index.ts", 1, 7)));
+    assert_eq!(
+        web_command(&[(
+            "index.ts",
+            "const holder = { __vite_ssr_import__: 1 };\ntx.command(() => holder.__vite_ssr_import__);\n",
+        )]),
+        Ok(Reply::Value(json!(1)))
+    );
+}
+
+#[test]
+fn a_module_s_arguments_do_not_reach_the_host_s_importers_on_the_web() {
+    assert_eq!(
+        web_command(&[
+            (
+                "index.ts",
+                "import \"./lib.ts\";\nconst found = typeof arguments === \"undefined\" ? [] : Array.from(arguments as ArrayLike<unknown>, (part) => typeof part);\ntx.command(() => found);\n",
+            ),
+            ("lib.ts", "export {};\n"),
+        ]),
+        Ok(Reply::Value(json!([])))
+    );
+}
+
+#[test]
+fn registration_failures_match_the_desktop() {
+    let nothing = start_failure(&[("index.ts", "export {};\n")]);
+    assert_eq!(nothing.cause, Cause::Registration);
+    let twice = start_failure(&[(
+        "index.ts",
+        "tx.command(() => 1);\ntry { tx.command(() => 2); } catch { }\n",
+    )]);
+    assert_eq!(twice.cause, Cause::Registration);
+    let (offered, replies) = parity(
+        &[(
+            "index.ts",
+            "tx.command(() => { tx.mount({ view: () => [] }); return 1; });\n",
+        )],
+        &[
+            (Offer::Command, "", json!([])),
+            (Offer::Command, "", json!([])),
+        ],
+    );
+    assert!(offered.is_ok());
+    assert!(replies[0].is_err());
+    assert_eq!(replies[1], replies[0]);
+}
+
+#[test]
+fn thrown_values_are_described_as_on_the_desktop() {
+    for source in [
+        "throw \"plain text\";\n",
+        "throw 42;\n",
+        "throw 4.5;\n",
+        "throw null;\n",
+        "throw undefined;\n",
+        "throw true;\n",
+        "throw [1];\n",
+        "throw {};\n",
+        "throw Symbol(\"s\");\n",
+        "throw 7n;\n",
+        "throw () => 1;\n",
+        "throw function named() {};\n",
+        "throw Promise.resolve(1);\n",
+        "throw new Error();\n",
+        "const error = new Error(\"quiet\");\nObject.defineProperty(error, \"name\", { value: 7 });\nthrow error;\n",
+        "const error = new Error(\"loud\");\nObject.defineProperty(error, \"message\", { get() { throw new Error(\"no\"); } });\nthrow error;\n",
+        "const error = new Error(\"empty\");\nObject.defineProperty(error, \"stack\", { value: null });\nthrow error;\n",
+        &format!("throw new Error(\"{}\");\n", "x".repeat(20_000)),
+        &format!("throw \"{}\";\n", "y".repeat(20_000)),
+    ] {
+        start_failure(&[("index.ts", source)]);
+    }
+}
+
+#[test]
+fn asynchronous_results_settle_or_wait_as_on_the_desktop() {
+    let calls = [
+        (Offer::Command, "", json!([])),
+        (Offer::Command, "", json!([])),
+        (Offer::Command, "", json!([])),
+    ];
+    let (_, replies) = parity(
+        &[(
+            "index.ts",
+            "let calls = 0;\ntx.command(async (): Promise<number> => { calls += 1; if (calls === 1) { return 5; } if (calls === 2) { return await new Promise<number>(() => {}); } throw new Error(\"rejected\"); });\n",
+        )],
+        &calls,
+    );
+    assert_eq!(replies[0], Ok(Reply::Value(json!(5))));
+    assert_eq!(replies[1], Ok(Reply::Waiting));
+    assert_eq!(
+        replies[2]
+            .as_ref()
+            .map_err(|failure| failure.message.as_str()),
+        Err("Error: rejected")
+    );
+    let never = start_failure(&[(
+        "index.ts",
+        "await new Promise<void>(() => {});\ntx.command(() => 1);\n",
+    )]);
+    assert_eq!(never.cause, Cause::Load);
+    let unhandled = start_failure(&[(
+        "index.ts",
+        "void Promise.reject(new Error(\"ignored\"));\ntx.command(() => 1);\n",
+    )]);
+    assert_eq!(unhandled.message, "Error: ignored");
+    let late = command(&[(
+        "index.ts",
+        "tx.command(() => { void Promise.reject(new Error(\"stray\")); return 1; });\n",
+    )]);
+    assert_eq!(
+        late.map_err(|failure| failure.message),
+        Err(String::from("Error: stray"))
+    );
+    assert_eq!(
+        command(&[(
+            "index.ts",
+            "const late = Promise.reject(new Error(\"later\"));\nlet seen = \"\";\nlate.catch((error: unknown) => { seen = String(error); });\nawait Promise.resolve();\ntx.command(() => seen);\n",
+        )]),
+        Ok(Reply::Value(json!("Error: later")))
+    );
+    let thrown = command(&[(
+        "index.ts",
+        "tx.command(() => { throw new TypeError(\"sync\"); });\n",
+    )]);
+    assert_eq!(
+        thrown.map_err(|failure| failure.position),
+        Err(Some(position("index.ts", 1, 30)))
+    );
+}
+
+#[test]
+fn a_rejection_left_unhandled_while_a_reply_is_copied_fails_the_plugin_as_on_the_desktop() {
+    let (started, replies) = parity(
+        &[(
+            "index.ts",
+            "tx.mount({ view: () => ({ type: \"text\", get text() { void Promise.reject(new Error(\"copied view\")); return \"shown\"; } }) });\n",
+        )],
+        &[
+            (Offer::Screen, "view", json!([80, 24])),
+            (Offer::Screen, "view", json!([80, 24])),
+        ],
+    );
+    assert!(started.is_ok(), "{started:?}");
+    for reply in replies {
+        assert_eq!(
+            reply.map_err(|failure| failure.message),
+            Err(String::from("Error: copied view"))
+        );
+    }
+    let result = command(&[(
+        "index.ts",
+        "tx.command(() => ({ get value() { void Promise.reject(new Error(\"copied result\")); return 1; } }));\n",
+    )]);
+    assert_eq!(
+        result.map_err(|failure| failure.message),
+        Err(String::from("Error: copied result"))
+    );
+    let impure = command(&[(
+        "index.ts",
+        "tx.command(() => ({ get value() { void Promise.reject(new Error(\"copied impurity\")); return () => 1; } }));\n",
+    )]);
+    assert_eq!(
+        impure.map_err(|failure| failure.message),
+        Err(String::from("Error: copied impurity"))
+    );
+    let awaited = command(&[(
+        "index.ts",
+        "tx.command(async () => { await Promise.resolve(); return { get value() { void Promise.reject(new Error(\"copied later\")); return 1; } }; });\n",
+    )]);
+    assert_eq!(
+        awaited.map_err(|failure| failure.message),
+        Err(String::from("Error: copied later"))
+    );
+}
+
+#[test]
+fn a_rejection_left_unhandled_while_a_failure_is_described_changes_nothing_as_on_the_desktop() {
+    let (_, replies) = parity(
+        &[(
+            "index.ts",
+            "tx.command(() => {\n  const error = new Error(\"plain\");\n  Object.defineProperty(error, \"message\", { get() { void Promise.reject(new Error(\"described\")); return \"thrown anyway\"; } });\n  throw error;\n});\n",
+        )],
+        &[
+            (Offer::Command, "", json!([])),
+            (Offer::Command, "", json!([])),
+        ],
+    );
+    for reply in replies {
+        assert_eq!(
+            reply.map_err(|failure| failure.message),
+            Err(String::from("Error: thrown anyway"))
+        );
+    }
+    let starting = start_failure(&[(
+        "index.ts",
+        "const error = new Error(\"plain\");\nObject.defineProperty(error, \"message\", { get() { void Promise.reject(new Error(\"described\")); return \"thrown while starting\"; } });\nthrow error;\n",
+    )]);
+    assert_eq!(starting.message, "Error: thrown while starting");
+    let screen = parity(
+        &[(
+            "index.ts",
+            "tx.mount({ get view() { void Promise.reject(new Error(\"mounted\")); return () => ({ type: \"text\", text: \"shown\" }); } });\n",
+        )],
+        &[(Offer::Screen, "view", json!([80, 24]))],
+    );
+    assert_eq!(
+        screen.0.map_err(|failure| failure.message),
+        Err(String::from("Error: mounted"))
+    );
+}
+
+#[test]
+fn results_cross_as_plain_data_as_on_the_desktop() {
+    for result in [
+        "({ a: [1, \"two\", null, true], b: { c: 1.5 } })",
+        "new Map()",
+        "({ deep: { fn: () => 1 } })",
+        "undefined",
+        "\"x\".repeat(5_000_000)",
+    ] {
+        command(&[("index.ts", &format!("tx.command(() => {result});\n"))]).ok();
+    }
+    let (_, replies) = parity(
+        &[("index.ts", "tx.command(() => new Map());\n")],
+        &[
+            (Offer::Command, "", json!([])),
+            (Offer::Command, "", json!([])),
+        ],
+    );
+    assert_eq!(replies[1], replies[0]);
+    assert!(replies[0].is_err());
+}
+
+#[test]
+fn a_run_past_the_time_bound_is_stopped_as_on_the_desktop() {
+    let limits = Limits {
+        time: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let (_, replies) = parity_with(
+        &[("index.ts", "tx.command(() => { for (;;) {} });\n")],
+        limits,
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert_eq!(
+        replies[0].as_ref().map_err(|failure| failure.cause),
+        Err(Cause::Time)
+    );
+    let start = parity_with(&[("index.ts", "for (;;) {}\n")], limits, &[]).0;
+    assert_eq!(start.map_err(|failure| failure.cause), Err(Cause::Time));
+}
+
+#[test]
+fn the_worker_leaves_the_plugin_only_the_language() {
+    let (_, replies) = parity(
+        &[(
+            "index.ts",
+            "const names = Object.getOwnPropertyNames(globalThis).filter((name) => ![\"Intl\", \"WebAssembly\", \"Float16Array\", \"Iterator\", \"SuppressedError\", \"DisposableStack\", \"AsyncDisposableStack\", \"escape\", \"unescape\"].includes(name)).sort();\ntx.command(() => names);\n",
+        )],
+        &[(Offer::Command, "", json!([]))],
+    );
+    let Ok(Reply::Value(Value::Array(names))) = &replies[0] else {
+        panic!("the names are listed");
+    };
+    for absent in [
+        "send",
+        "postMessage",
+        "MessageChannel",
+        "onmessage",
+        "console",
+    ] {
+        assert!(!names.contains(&json!(absent)), "{absent}");
+    }
+}
+
+#[test]
+fn a_constant_the_browser_will_not_let_go_is_left_in_place() {
+    let script = prepared(&[(
+        "index.ts",
+        "tx.command(() => [typeof TEMPORARY, Object.getOwnPropertyNames(globalThis).includes(\"PERSISTENT\")]);\n",
+    )]);
+    let setup = "for (const [name, value] of [[\"TEMPORARY\", 0], [\"PERSISTENT\", 1]]) { Object.defineProperty(globalThis, name, { value, enumerable: true }); }";
+    let mut page = Page::boot(script, Limits::default(), setup).expect("the plugin starts");
+    assert_eq!(
+        page.call(Offer::Command, "", &[]),
+        Ok(Reply::Value(json!(["number", true])))
+    );
+}
+
+#[test]
+fn a_facility_the_browser_will_not_let_go_stops_the_plugin_from_starting() {
+    for setup in [
+        "Object.defineProperty(globalThis, \"held\", { value: () => 1 });",
+        "Object.defineProperty(globalThis, \"held\", { value: {} });",
+        "Object.defineProperty(globalThis, \"held\", { get: () => 1 });",
+        "Object.defineProperty(globalThis, \"held\", { value: 1, writable: true });",
+    ] {
+        let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
+        let failure = Page::boot(script, Limits::default(), setup)
+            .err()
+            .expect("the plugin does not start");
+        assert_eq!(failure.cause, Cause::Load, "{setup}");
+        assert_eq!(
+            failure.message, "the plugin's worker cannot remove held before the plugin runs",
+            "{setup}"
+        );
+    }
+}
+
+fn chain() -> Vec<(String, String)> {
+    let names: Vec<String> = "abcdefghijklmnopqrs"
+        .chars()
+        .map(|letter| format!("{letter}.ts"))
+        .collect();
+    let mut sources = vec![(
+        String::from("index.ts"),
+        String::from("import \"./a.ts\";\n"),
+    )];
+    for pair in names.windows(2) {
+        sources.push((pair[0].clone(), format!("import \"./{}\";\n", pair[1])));
+    }
+    sources
+}
+
+const TINY: Limits = Limits {
+    time: Duration::from_secs(1),
+    memory: 320,
+};
+
+#[test]
+fn each_module_is_read_only_up_to_what_the_budget_has_left() {
+    let recorded = Recorded {
+        files: Files(chain().into_iter().collect()),
+        asked: RefCell::default(),
+    };
+    let refused = block_on(Script::prepare(&recorded, "index.ts", VERSION, TINY))
+        .err()
+        .expect("the chain outgrows the budget");
+    assert_eq!(
+        refused.message,
+        "cannot read r.ts: the modules of one plugin are at most 320 bytes together, the memory bound"
+    );
+    let asked = recorded.asked.into_inner();
+    assert_eq!(asked.len(), 19);
+    assert_eq!(asked[0], (String::from("index.ts"), 20));
+    assert_eq!(asked[17], (String::from("q.ts"), 20));
+    assert_eq!(asked[18], (String::from("r.ts"), 14));
+}
+
+#[test]
+fn a_body_over_the_limit_or_not_in_utf8_is_refused() {
+    let over = block_on(Script::prepare(
+        &Sent(Ok(Body::Over)),
+        "index.ts",
+        VERSION,
+        Limits::default(),
+    ))
+    .err()
+    .expect("the entry is refused");
+    assert_eq!(
+        over.message,
+        "cannot read index.ts: a module is at most 4194304 bytes, a sixteenth of the memory bound"
+    );
+    let garbled = block_on(Script::prepare(
+        &Sent(Ok(Body::Within(vec![0xff, 0xfe]))),
+        "index.ts",
+        VERSION,
+        Limits::default(),
+    ))
+    .err()
+    .expect("the entry is refused");
+    assert_eq!(
+        garbled.message,
+        "cannot read index.ts: stream did not contain valid UTF-8"
+    );
+}
+
+#[test]
+fn the_module_budget_applies_on_the_web() {
+    let limits = Limits {
+        memory: 16 * 1024,
+        ..Limits::default()
+    };
+    let large = format!("export const padding = \"{}\";\n", "p".repeat(2_000));
+    let failure = on_the_web(&[("index.ts", &large)], "index.ts", limits, &[]).0;
+    assert_eq!(
+        failure.map_err(|failure| failure.message),
+        Err(String::from(
+            "cannot read index.ts: a module is at most 1024 bytes, a sixteenth of the memory bound"
+        ))
+    );
+    let small = "export const padding = 1;\n";
+    let lazily = on_the_web(
+        &[
+            (
+                "index.ts",
+                "import \"./other.ts\";\nconst outcome = await import(\"./large.ts\").then(() => \"loaded\", (error: Error) => error.message);\nconst again = await import(\"./large.ts\").then(() => \"loaded\", (error: Error) => error.message);\ntx.command(() => [outcome, again]);\n",
+            ),
+            ("large.ts", &large),
+            ("small.ts", small),
+            (
+                "other.ts",
+                "export const other = await import(\"./large.ts\").catch(() => 0);\n",
+            ),
+        ],
+        "index.ts",
+        limits,
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert_eq!(
+        lazily.1,
+        vec![Ok(Reply::Value(json!([
+            "cannot read large.ts: a module is at most 1024 bytes, a sixteenth of the memory bound",
+            "cannot read large.ts: a module is at most 1024 bytes, a sixteenth of the memory bound"
+        ])))]
+    );
+}
+
+#[test]
+fn the_page_reads_only_messages_it_understands() {
+    let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
+    let not_understood = Answer::Failed(Failure {
+        cause: Cause::Exception,
+        message: String::from("the plugin's worker sent a message the host does not understand"),
+        position: None,
+    });
+    for message in [
+        "",
+        "[]",
+        "{}",
+        r#"{"started":{"screen":true,"command":false},"reply":1}"#,
+        r#"{"started":{"screen":true}}"#,
+        r#"{"started":{"screen":1,"command":true}}"#,
+        r#"{"waiting":false}"#,
+        r#"{"failure":{"refused":0}}"#,
+        r#"{"failure":{"refused":-1}}"#,
+        r#"{"failure":{"cause":"time","message":"x","stack":null}}"#,
+        r#"{"failure":{"cause":"load","message":1,"stack":null}}"#,
+        r#"{"failure":{"cause":"load","message":"x","stack":1}}"#,
+        r#"{"failure":{"cause":"load","message":"x"}}"#,
+        r#"{"failure":{"message":"x","stack":null}}"#,
+        r#"{"other":1}"#,
+    ] {
+        assert_eq!(script.answer(message, SOURCE), not_understood, "{message}");
+    }
+    assert_eq!(
+        script.answer(r#"{"started":{"screen":false,"command":false}}"#, SOURCE),
+        Answer::Failed(Failure {
+            cause: Cause::Registration,
+            message: String::from(
+                "the plugin offers nothing: its entry module must call tx.mount or tx.command"
+            ),
+            position: None,
+        })
+    );
+    let oversized = format!(r#"{{"reply":"{}"}}"#, "z".repeat(4 * 1024 * 1024));
+    assert_eq!(
+        script.answer(&oversized, SOURCE),
+        Answer::Failed(Failure {
+            cause: Cause::Exception,
+            message: String::from(
+                "the plugin returned more than 4194304 bytes of data, a sixteenth of the memory bound"
+            ),
+            position: None,
+        })
+    );
+    let long = format!(
+        r#"{{"failure":{{"cause":"exception","message":"{}","stack":"at elsewhere:1:1\nat {SOURCE}:99999:1"}}}}"#,
+        "m".repeat(70_000)
+    );
+    let Answer::Failed(failure) = script.answer(&long, SOURCE) else {
+        panic!("a failure is read");
+    };
+    assert!(failure.message.ends_with(" [truncated]"));
+    assert_eq!(failure.position, None);
+    assert_eq!(
+        Script::crashed("SyntaxError: unexpected token"),
+        Failure {
+            cause: Cause::Load,
+            message: String::from("the plugin's worker stopped: SyntaxError: unexpected token"),
+            position: None,
+        }
+    );
+}
+
+#[test]
+fn the_script_names_its_modules_and_its_requests() {
+    let script = prepared(&[
+        ("index.ts", "import \"./lib/a.ts\";\ntx.command(() => 1);\n"),
+        ("lib/a.ts", "export {};\n"),
+    ]);
+    assert_eq!(script.modules(), vec!["index.ts", "lib/a.ts"]);
+    assert!(script.text().starts_with("\"use strict\";\n"));
+    assert_eq!(
+        Script::request(Offer::Screen, "view", &[json!(80), json!(24)]),
+        r#"["screen","view",[80,24]]"#
+    );
+    assert_eq!(
+        Script::request(Offer::Command, "", &[]),
+        r#"["command","",[]]"#
+    );
+}

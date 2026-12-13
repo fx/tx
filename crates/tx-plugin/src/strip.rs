@@ -5,17 +5,29 @@ use std::{
 };
 
 use oxc::{
-    allocator::Allocator,
+    allocator::{Allocator, ArenaVec, ReplaceWith},
+    ast::{
+        ast::{
+            ArrayExpressionElement, BindingIdentifier, Expression, IdentifierReference,
+            ImportExpression, Program,
+        },
+        builder::AstBuilder,
+    },
+    ast_visit::{Visit, VisitMut, walk_mut},
     codegen::{Codegen, CodegenOptions},
     diagnostics::Diagnostics,
     parser::Parser,
     semantic::SemanticBuilder,
-    span::{LabeledSpan, SourceType},
+    span::{GetSpan, LabeledSpan, SourceType, Span},
+    str::JSStr,
     transformer::{TransformOptions, Transformer},
+    transformer_plugins::ModuleRunnerTransform,
 };
 use oxc_sourcemap::SourceMap;
 
 use crate::failure::{Cause, Failure, Position, shortened};
+
+const HOOKS: &str = "__vite_ssr_";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -38,6 +50,15 @@ pub struct Stripped {
     map: SourceMap<'static>,
     requests: HashMap<String, Position>,
     name: String,
+    pub imports: Vec<String>,
+    pub dynamic: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    #[cfg(not(target_family = "wasm"))]
+    Module,
+    Runner,
 }
 
 struct Lines<'a> {
@@ -96,11 +117,97 @@ fn contained<T>(
     })
 }
 
-pub fn strip(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
-    contained(name, || transform(name, source, language))
+#[derive(Default)]
+struct Reserved {
+    first: Option<(u32, String)>,
 }
 
-fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+impl Reserved {
+    fn note(&mut self, span: Span, name: &str) {
+        let earlier = self.first.as_ref().is_none_or(|(at, _)| span.start < *at);
+        if name.starts_with(HOOKS) && earlier {
+            self.first = Some((span.start, name.to_owned()));
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Reserved {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.note(it.span, &it.name);
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.note(it.span, &it.name);
+    }
+}
+
+fn reserved(name: &str, lines: &Lines<'_>, program: &Program<'_>) -> Result<(), Failure> {
+    let mut found = Reserved::default();
+    found.visit_program(program);
+    found.first.map_or(Ok(()), |(offset, hook)| {
+        Err(Failure::new(
+            Cause::Load,
+            format!("cannot load {name}: the name {hook} is reserved by the host on the web"),
+        )
+        .at(Some(lines.position(name, offset))))
+    })
+}
+
+struct Computed<'a> {
+    builder: AstBuilder<'a>,
+}
+
+impl<'a> VisitMut<'a> for Computed<'a> {
+    fn visit_import_expression(&mut self, it: &mut ImportExpression<'a>) {
+        walk_mut::walk_import_expression(self, it);
+        let span = it.source.span();
+        let builder = &self.builder;
+        let cooked = match &it.source {
+            Expression::StringLiteral(_) => return,
+            Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
+                template.quasis.first().and_then(|quasi| quasi.value.cooked)
+            }
+            _ => None,
+        };
+        it.source.replace_with(|source| {
+            if let Some(value) = cooked {
+                return Expression::new_string_literal(span, value, None, builder);
+            }
+            let element = ArrayExpressionElement::from(source);
+            Expression::new_array_expression(
+                span,
+                ArenaVec::from_value_in(element, builder),
+                builder,
+            )
+        });
+    }
+}
+
+fn specifiers<'a>(requested: impl IntoIterator<Item = JSStr<'a>>) -> Vec<String> {
+    let mut named: Vec<String> = requested
+        .into_iter()
+        .filter_map(JSStr::as_str)
+        .map(str::to_owned)
+        .collect();
+    named.sort();
+    named
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn strip(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+    contained(name, || transform(name, source, language, Form::Module))
+}
+
+pub fn strip_for_runner(name: &str, source: &str, language: Language) -> Result<Stripped, Failure> {
+    contained(name, || transform(name, source, language, Form::Runner))
+}
+
+fn transform(
+    name: &str,
+    source: &str,
+    language: Language,
+    form: Form,
+) -> Result<Stripped, Failure> {
     let allocator = Allocator::default();
     let source_type = match language {
         Language::TypeScript => SourceType::ts(),
@@ -124,6 +231,9 @@ fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, F
         })
         .collect();
     let mut program = parsed.program;
+    if form == Form::Runner {
+        reserved(name, &lines, &program)?;
+    }
     let scoping = SemanticBuilder::new()
         .with_enum_eval(true)
         .build(&program)
@@ -135,6 +245,17 @@ fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, F
     lines
         .report(name, &transformed.diagnostics)
         .map_or(Ok(()), Err)?;
+    let (imports, dynamic) = if form == Form::Runner {
+        Computed {
+            builder: AstBuilder::new(&allocator),
+        }
+        .visit_program(&mut program);
+        let (imports, dynamic) =
+            ModuleRunnerTransform::new().transform(&allocator, &mut program, transformed.scoping);
+        (specifiers(imports), specifiers(dynamic))
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let generated = Codegen::new()
         .with_options(CodegenOptions {
             source_map_path: Some(name.into()),
@@ -146,6 +267,8 @@ fn transform(name: &str, source: &str, language: Language) -> Result<Stripped, F
         map: generated.map.unwrap_or_default().into_owned(),
         requests,
         name: name.to_owned(),
+        imports,
+        dynamic,
     })
 }
 

@@ -523,3 +523,26 @@ fn the_same_description_and_size_lay_out_the_same() {
         ]
     );
 }
+
+#[test]
+fn the_inks_of_a_frame_are_listed_row_by_row_in_runs() {
+    let frame = frame(
+        &json!({ "type": "col", "children": [
+            { "type": "row", "children": [
+                { "type": "text", "text": "ab", "variable": "strong" },
+                { "type": "text", "text": "cd", "variable": "muted" },
+            ] },
+            { "type": "text", "text": "cursor", "variable": "cursor", "grow": true },
+        ] }),
+        6,
+        3,
+    );
+    assert_eq!(
+        frame.inks(),
+        [
+            "0-1 d4d4d4/- bold 2-3 8a8a8a/- 4-5 d4d4d4/-",
+            "0-5 121212/d4d4d4",
+            "0-5 121212/d4d4d4",
+        ]
+    );
+}

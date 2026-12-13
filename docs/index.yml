@@ -437,7 +437,7 @@ changes:
     path: changes/0050-add-the-web-target.md
     description: Run the same shell and plugins in a browser from a static bundle, with plugins isolated in workers and tested in a real browser engine
     spec: architecture
-    status: draft
+    status: complete
     depends_on: ["0049"]
   - id: "0051"
     name: add-marketplaces

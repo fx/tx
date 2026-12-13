@@ -7,8 +7,8 @@ use std::{
 use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{
-    Cause, Desktop, DesktopIsolate, Engine, Failure, Isolate, Limits, Offer, Offered, Plugin,
-    Position, Reply,
+    Cause, Desktop, DesktopIsolate, Failure, Isolate, Limits, Offer, Offered, Plugin, Position,
+    Reply,
 };
 
 const VERSION: &str = "3.0.0-test";

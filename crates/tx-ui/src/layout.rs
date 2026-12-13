@@ -90,6 +90,31 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn inks(&self) -> Vec<String> {
+        self.rows()
+            .map(|row| {
+                let mut runs: Vec<(usize, usize, Ink)> = Vec::new();
+                for (column, cell) in row.iter().enumerate() {
+                    match runs.last_mut() {
+                        Some((_, end, ink)) if *ink == cell.ink => *end = column,
+                        _ => runs.push((column, column, cell.ink)),
+                    }
+                }
+                runs.iter()
+                    .map(|(start, end, ink)| {
+                        let bg = ink
+                            .bg
+                            .map_or_else(|| String::from("-"), |bg| format!("{:06x}", bg.rgb()));
+                        let weight = if ink.bold { " bold" } else { "" };
+                        format!("{start}-{end} {:06x}/{bg}{weight}", ink.fg.rgb())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
+
+    #[must_use]
     pub fn text(&self) -> Vec<String> {
         self.rows()
             .map(|row| {

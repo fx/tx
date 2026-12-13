@@ -7,7 +7,7 @@ use std::{
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use tempfile::TempDir;
-use tx_ui::{ASSET_BOUND, Assets, Cache, Picture, Request, Source, State, load};
+use tx_ui::{ASSET_BOUND, Assets, Cache, Picture, Request, Source, State, inline, load, rendered};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const SQUARE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><rect width="20" height="10" fill="#ff0000"/></svg>"##;
@@ -342,4 +342,36 @@ fn a_load_started_before_the_cache_was_cleared_is_discarded() {
     assert!(cache.arrive(&one, after, Some(2)));
     assert!(!cache.arrive(&one, before, None));
     assert_eq!(cache.get(&one), Some(&State::Ready(2)));
+}
+
+#[test]
+fn bytes_fetched_from_a_deployment_are_drawn_by_the_same_rules() {
+    let assets = Assets::new(Path::new("/nonexistent"), "plugin/index.ts");
+    assert_eq!(
+        assets.name("art/../logo.png"),
+        Ok(String::from("plugin/logo.png"))
+    );
+    assert_eq!(
+        assets.name("../shared/a.svg"),
+        Ok(String::from("shared/a.svg"))
+    );
+    assert!(assets.name("../../outside.png").is_err());
+    assert!(assets.name("https://example.com/a.png").is_err());
+    assert!(assets.name("notes.txt").is_err());
+    let raster = Request::new(Source::Asset(String::from("logo.png")), 40, 40);
+    let picture = rendered(&assets, "logo.png", &encoded(ImageFormat::Png), &raster)
+        .expect("the fetched image decodes");
+    assert_eq!((picture.width, picture.height), (2, 1));
+    assert_eq!(pixel(&picture, 0, 0), RED);
+    let vector = Request::new(Source::Asset(String::from("a.svg")), 40, 40);
+    let drawn = rendered(&assets, "a.svg", SQUARE.as_bytes(), &vector).expect("the svg draws");
+    assert_eq!((drawn.width, drawn.height), (40, 20));
+    assert!(rendered(&assets, "notes.txt", b"text", &raster).is_err());
+    let large = vec![0; usize::try_from(ASSET_BOUND).expect("a size") + 1];
+    assert_eq!(
+        rendered(&assets, "logo.png", &large, &raster),
+        Err(format!("an asset is at most {ASSET_BOUND} bytes"))
+    );
+    let inline_request = Request::new(Source::Svg(SQUARE.to_owned()), 20, 20);
+    assert_eq!(inline(SQUARE, &inline_request), svg(SQUARE, 20, 20));
 }

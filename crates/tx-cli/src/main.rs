@@ -11,7 +11,7 @@ use tx_market::{
     git::{Environment, SystemGit},
 };
 use tx_plugin::Plugin;
-use tx_ui::Launch;
+use tx_ui::{Launch, Opening};
 
 fn marketplace(arguments: &[OsString]) -> ExitCode {
     let mut out = io::stdout().lock();
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     match arguments.split_first() {
         Some((first, rest)) if first == "marketplace" => marketplace(rest),
-        Some((entry, rest)) => tx_render::run(Some(launch(entry, rest))),
-        None => tx_render::run(None),
+        Some((entry, rest)) => tx_render::run(Opening::Plugin(launch(entry, rest))),
+        None => tx_render::run(Opening::Home),
     }
 }

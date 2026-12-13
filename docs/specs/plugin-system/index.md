@@ -795,7 +795,7 @@ These are starting values, taken from the prototype. They are design values, not
 | Limit | Value |
 |---|---|
 | One synchronous run of plugin code | 1 second |
-| Plugin memory, where enforceable | 64 MiB |
+| Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
 | One asset | 8 MiB |
 | One `fetch` response | to be set by [Change 0053](../../changes/0053-grant-declared-capabilities.md) |
@@ -844,7 +844,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - Whether a marketplace author can declare, short of the user asking for the complete tree, that their plugins reach outside the directories derived from the manifest, so a reduced retrieval is never attempted, remains unresolved. The same question applies to `marketplace export`.
 - Should `marketplace export` be able to verify that a plugin's whole module graph and assets were exported, by resolving its imports?
 - How does the desktop host keep deeply nested plugin source from aborting it while types are stripped? The transformer has no recursion limit, so a module nested deeply enough overflows the native stack and ends the host process, which [Isolation](#isolation) forbids. [0048](../../changes/0048-run-plugins-in-an-isolate.md) accepted this risk on 2026-12-12 and records the thresholds measured and the remedies considered: a dedicated large-stack thread, a child process for stripping, or a depth-limited pre-parser.
-- How is isolation on the web enforced beyond removing globals — in particular, whether a content security policy can restrict plugin code without also blocking the `fetch` capability, which must reach origins unknown when the bundle is built?
+- How is isolation on the web enforced beyond removing globals — in particular, whether a content security policy can restrict plugin code without also blocking the `fetch` capability, which must reach origins unknown when the bundle is built? [0050](../../changes/0050-add-the-web-target.md) ships a policy that stops plugin code from evaluating strings as code and from loading scripts, and leaves `connect-src` open for the `fetch` capability; plugin code reaches no network facility only because the worker's lockdown removes them all. Whether a policy can also close the network to plugin code while `fetch` stays open is unresolved.
 
 ## References
 
@@ -868,3 +868,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0048-run-plugins-in-an-isolate](../../changes/0048-run-plugins-in-an-isolate.md) |
 | 2026-12-12 | Open question on deeply nested plugin source overflowing the stack while types are stripped | [0048-run-plugins-in-an-isolate](../../changes/0048-run-plugins-in-an-isolate.md) |
+| 2026-12-13 | The web's content security policy recorded against the open question on web isolation; the memory bound is not enforced on the web | [0050-add-the-web-target](../../changes/0050-add-the-web-target.md) |

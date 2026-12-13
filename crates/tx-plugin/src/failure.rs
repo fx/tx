@@ -1,7 +1,43 @@
 use std::fmt;
 
+use crate::Limits;
+
 pub(crate) const TEXT_LIMIT: usize = 16 * 1024;
 pub(crate) const TRUNCATED: &str = " [truncated]";
+pub(crate) const RESULT_SHARE: usize = 16;
+pub(crate) const NOTHING: &str =
+    "the plugin offers nothing: its entry module must call tx.mount or tx.command";
+
+pub(crate) fn overtime(limits: Limits) -> Failure {
+    Failure::new(
+        Cause::Time,
+        format!(
+            "the plugin ran longer than the time bound of {} ms",
+            limits.time.as_millis()
+        ),
+    )
+}
+
+pub(crate) fn oversized(limit: usize) -> Failure {
+    Failure::new(
+        Cause::Exception,
+        format!(
+            "the plugin returned more than {limit} bytes of data, a sixteenth of the memory bound"
+        ),
+    )
+}
+
+pub(crate) fn frames(stack: &str) -> impl Iterator<Item = (&str, u32, u32)> {
+    stack.lines().filter_map(|frame| {
+        let location = frame.trim().strip_prefix("at ")?;
+        let location = location
+            .rsplit_once(" (")
+            .map_or(location, |(_, inside)| inside.trim_end_matches(')'));
+        let (rest, column) = location.rsplit_once(':')?;
+        let (file, line) = rest.rsplit_once(':')?;
+        Some((file, line.parse().ok()?, column.parse().ok()?))
+    })
+}
 
 pub(crate) fn shortened(text: &str) -> String {
     let end = text.floor_char_boundary(TEXT_LIMIT);

@@ -83,6 +83,15 @@ jobs:
           cache: true
       - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.documentation_only != 'true'
+      - name: Install the headless browser and its system libraries
+        if: steps.scope.outputs.documentation_only != 'true'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          mise run web:browser
+          deps="$(paste -sd, target/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64/deb.deps)"
+          sudo apt-get satisfy -y --no-install-recommends "$deps"
       - name: Validate tx 3
         if: steps.scope.outputs.documentation_only != 'true'
         run: mise run check

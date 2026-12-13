@@ -1,13 +1,29 @@
+#[cfg(not(target_family = "wasm"))]
+mod block;
+mod body;
+#[cfg(target_family = "wasm")]
+mod browser;
+#[cfg(not(target_family = "wasm"))]
 mod desktop;
 mod failure;
+#[cfg(not(target_family = "wasm"))]
 mod marketplace;
+mod module;
 mod strip;
+mod worker;
 
 use std::{path::PathBuf, time::Duration};
 
+#[cfg(not(target_family = "wasm"))]
+pub use block::block_on;
+pub use body::{Body, Chunks, bounded};
+#[cfg(target_family = "wasm")]
+pub use browser::{Deployment, Web, WebIsolate};
+#[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 pub use serde_json::Value;
+pub use worker::{Answer, Fetch, Script};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
@@ -51,11 +67,16 @@ pub enum Reply {
 pub trait Engine {
     type Isolate: Isolate;
 
-    fn start(&self, plugin: &Plugin) -> Result<Self::Isolate, Failure>;
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>>;
 }
 
 pub trait Isolate {
     fn offered(&self) -> Offered;
 
-    fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure>;
+    fn call(
+        &mut self,
+        offer: Offer,
+        member: &str,
+        arguments: &[Value],
+    ) -> impl Future<Output = Result<Reply, Failure>>;
 }
