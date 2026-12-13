@@ -141,6 +141,34 @@ fn a_running_plugin_is_adopted_with_its_state_and_its_arguments() {
 }
 
 #[test]
+fn the_screen_a_command_handed_over_to_shows_its_dialogs() {
+    let market = Market::new();
+    market.write(
+        "asker",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"asker\" }), key: () => { void tx.input({ message: \"Branch name\" }); } });\ntx.command(() => 0);\n",
+    );
+    let mut isolate = engine()
+        .start(&market.launch("asker", &[]).plugin)
+        .expect("the plugin starts");
+    isolate
+        .call(Offer::Command, "", &[json!({})])
+        .expect("the command runs");
+    let mut sessions = start(
+        Home::Unclaimed,
+        First::Running {
+            launch: market.launch("asker", &[]),
+            isolate,
+        },
+    );
+    block_on(sessions.press(&key("a")));
+    assert!(
+        shown(&sessions).contains("Branch name"),
+        "{}",
+        shown(&sessions)
+    );
+}
+
+#[test]
 fn with_no_claim_the_home_screen_is_the_host_s_notice() {
     let market = Market::new();
     let mut sessions = start(Home::Unclaimed, First::Home);

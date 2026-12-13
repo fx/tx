@@ -142,6 +142,26 @@ fn a_command_cannot_show_a_dialog_and_keeps_running() {
 }
 
 #[test]
+fn the_screen_a_command_hands_over_to_may_show_a_dialog() {
+    let mut started = start(ASKING);
+    let isolate = &mut started.isolate;
+    assert_eq!(
+        isolate.call(Offer::Command, "", &[]),
+        Ok(Reply::Value(json!(
+            "tx.select is refused: a command cannot show a dialog"
+        )))
+    );
+    assert_eq!(isolate.show(true), Ok(()));
+    key(isolate, "i");
+    assert_eq!(
+        isolate
+            .requests()
+            .map(|asked| asked.into_iter().map(|request| request.member).collect()),
+        Ok(vec![String::from("input")])
+    );
+}
+
+#[test]
 fn a_continuation_that_fails_fails_the_plugin_and_later_calls_report_it() {
     let mut started = showing(
         "tx.mount({\n  view: () => ({ type: \"text\", text: \"\" }),\n  key: () => { void tx.input({ message: \"Name\" }).then(() => { throw new Error(\"continuation broke\"); }); },\n});\n",

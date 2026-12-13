@@ -151,6 +151,7 @@ const requests: Asking = (copied, screened) => {
     },
     show: (showing: boolean): void => {
       state.showing = showing === true;
+      state.headless &&= !state.showing;
     },
   });
 };
