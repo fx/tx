@@ -1,0 +1,68 @@
+mod browser;
+mod fixtures;
+mod page;
+mod scenarios;
+mod server;
+mod socket;
+
+use std::{env, path::PathBuf, process::ExitCode};
+
+use browser::{Browser, Graphics};
+use scenarios::{Context, SCENARIOS};
+
+const BUNDLE: &str = "target/web/bundle";
+const BROWSERS: &str = "target/browsers";
+
+fn run() -> Result<usize, String> {
+    let root = env::current_dir().map_err(|error| error.to_string())?;
+    let bundle = env::args_os()
+        .nth(1)
+        .map_or_else(|| root.join(BUNDLE), PathBuf::from);
+    if !bundle.join("index.html").is_file() {
+        return Err(format!(
+            "no bundle at {}; run `mise run web:build`",
+            bundle.display()
+        ));
+    }
+    let executable = browser::executable(&root.join(BROWSERS))?;
+    let deployment = fixtures::Deployment::write(&root)?;
+    let server = server::Server::start(bundle, deployment.root())?;
+    let mut failed = 0;
+    for graphics in [Graphics::WebGpu, Graphics::WebGl2] {
+        let mut browser = Browser::launch(&executable, graphics)?;
+        for (name, scenario) in SCENARIOS {
+            let mut context = Context {
+                browser: &mut browser,
+                server: &server,
+                deployment: &deployment,
+            };
+            match scenario(&mut context) {
+                Ok(notes) => {
+                    println!("ok    {:<8} {name}", graphics.name());
+                    for note in notes {
+                        println!("        {note}");
+                    }
+                }
+                Err(error) => {
+                    failed += 1;
+                    println!("FAIL  {:<8} {name}\n{error}", graphics.name());
+                }
+            }
+        }
+    }
+    Ok(failed)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(failed) => {
+            eprintln!("{failed} browser scenarios failed");
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            eprintln!("tx-browser: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

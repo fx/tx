@@ -1,0 +1,407 @@
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use tx_plugin::{Desktop, Limits, Plugin, block_on};
+use tx_ui::{Inert, Launch, Modifier, Modifiers, Press, Session, Size, press};
+
+use crate::{
+    browser::{Browser, Graphics, HEIGHT},
+    fixtures::{self, Deployment},
+    page::{Page, Screen},
+    server::{self, Server},
+};
+
+const TALL: u32 = 1100;
+const RED_PIXELS: usize = 64;
+
+pub struct Context<'a> {
+    pub browser: &'a mut Browser,
+    pub server: &'a Server,
+    pub deployment: &'a Deployment,
+}
+
+pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
+
+pub const SCENARIOS: [(&str, Scenario); 8] = [
+    ("home screen", home),
+    ("rendering and key parity with the desktop", board),
+    ("the demo plugin matches the desktop", demo),
+    ("each reserved key reaches the application", reserved),
+    ("F8 reloads the edited plugin", reload),
+    ("failure screens", failures),
+    ("the time bound ends a runaway plugin and F8 recovers", time),
+    ("the worker reaches no browser facility", isolation),
+];
+
+struct Stroke {
+    down: Value,
+    framework: &'static str,
+    typed: Option<&'static str>,
+    modifiers: Modifiers,
+}
+
+fn typed(key: &'static str, code: &str, vk: u32, shift: bool) -> Stroke {
+    Stroke {
+        down: json!({
+            "type": "keyDown", "key": key, "code": code, "text": key,
+            "unmodifiedText": key, "windowsVirtualKeyCode": vk,
+            "modifiers": if shift { 8 } else { 0 },
+        }),
+        framework: key,
+        typed: Some(key),
+        modifiers: Modifiers::default().with(Modifier::Shift, shift),
+    }
+}
+
+fn named(key: &str, code: &str, vk: u32, framework: &'static str) -> Stroke {
+    Stroke {
+        down: json!({ "type": "rawKeyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk }),
+        framework,
+        typed: None,
+        modifiers: Modifiers::default(),
+    }
+}
+
+fn letter(character: &'static str) -> Stroke {
+    let upper = character.to_uppercase();
+    let vk = upper.chars().next().map_or(0, u32::from);
+    typed(character, &format!("Key{upper}"), vk, false)
+}
+
+fn shifted_b() -> Stroke {
+    let mut stroke = typed("B", "KeyB", 66, true);
+    stroke.framework = "b";
+    stroke
+}
+
+fn control_x() -> Stroke {
+    Stroke {
+        down: json!({
+            "type": "rawKeyDown", "key": "x", "code": "KeyX",
+            "windowsVirtualKeyCode": 88, "modifiers": 2,
+        }),
+        framework: "x",
+        typed: None,
+        modifiers: Modifiers::default().with(Modifier::Ctrl, true),
+    }
+}
+
+fn space() -> Stroke {
+    let mut stroke = typed(" ", "Space", 32, false);
+    stroke.framework = "space";
+    stroke
+}
+
+fn function(number: u32) -> Stroke {
+    let key: &'static str = match number {
+        8 => "F8",
+        9 => "F9",
+        _ => "F10",
+    };
+    let framework: &'static str = match number {
+        8 => "f8",
+        9 => "f9",
+        _ => "f10",
+    };
+    named(key, key, 111 + number, framework)
+}
+
+fn native_press(stroke: &Stroke) -> Result<Press, String> {
+    press(stroke.framework, stroke.typed, stroke.modifiers)
+        .ok_or_else(|| format!("no native press for {}", stroke.framework))
+}
+
+fn native(
+    deployment: &Deployment,
+    marketplace: &str,
+    entry: &str,
+    size: Size,
+    strokes: &[Stroke],
+) -> Result<Screen, String> {
+    let presses = strokes
+        .iter()
+        .map(native_press)
+        .collect::<Result<Vec<_>, _>>()?;
+    let launch = Launch {
+        plugin: Plugin {
+            marketplace: deployment.marketplace(marketplace),
+            entry: entry.to_owned(),
+        },
+        name: entry.split('/').next().unwrap_or(entry).to_owned(),
+        args: Vec::new(),
+    };
+    let engine = Desktop::new(env!("CARGO_PKG_VERSION"), Limits::default());
+    let text = block_on(async {
+        let mut session = Session::open(engine, launch, Box::new(Inert), size).await;
+        for press in &presses {
+            session.press(press).await;
+        }
+        if let Some(failure) = session.failure() {
+            return Err(format!("the desktop run failed: {}", failure.message));
+        }
+        Ok(session.frame().text())
+    })?;
+    Ok(Screen { size, text })
+}
+
+fn same(web: &Screen, desktop: &Screen) -> Result<(), String> {
+    if web == desktop {
+        return Ok(());
+    }
+    Err(format!(
+        "the web and the desktop differ at {}x{}\n--- web ---\n{}\n--- desktop ---\n{}",
+        web.size.columns,
+        web.size.rows,
+        web.text.join("\n"),
+        desktop.text.join("\n")
+    ))
+}
+
+fn open<'a>(context: &'a mut Context<'_>, query: &str, height: u32) -> Result<Page<'a>, String> {
+    let url = context.server.address(query);
+    Page::open(context.browser, &url, height)
+}
+
+fn home(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "", HEIGHT)?;
+    let screen = page.shows("F8 reload")?;
+    for wanted in ["F9 home", "?plugin=<name>"] {
+        if !screen.shows(wanted) {
+            return Err(format!("the home screen does not show \"{wanted}\""));
+        }
+    }
+    if screen.shows("F10") {
+        return Err(String::from(
+            "the home screen offers F10, which a page cannot honour",
+        ));
+    }
+    page.close()?;
+    Ok(vec![format!(
+        "{}x{} cells",
+        screen.size.columns, screen.size.rows
+    )])
+}
+
+fn red(browser: &mut Browser, session: &str) -> Result<usize, String> {
+    let shot = browser.screenshot(session)?;
+    Ok(shot
+        .pixels()
+        .filter(|pixel| pixel[0] > 200 && pixel[1] < 64 && pixel[2] < 64)
+        .count())
+}
+
+fn board(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let deployment = context.deployment;
+    let graphics = context.browser.graphics;
+    let mut page = open(context, "?plugin=board", HEIGHT)?;
+    let first = page.shows("board ")?;
+    let label = format!("board {}x{}", first.size.columns, first.size.rows);
+    if !first.shows(&label) {
+        return Err(format!("the board does not show its size as \"{label}\""));
+    }
+    let images = page.shows("none")?;
+    same(
+        &images,
+        &native(
+            deployment,
+            fixtures::MARKETPLACE,
+            "board/index.ts",
+            images.size,
+            &[],
+        )?,
+    )?;
+    let strokes = [
+        letter("a"),
+        shifted_b(),
+        control_x(),
+        named("Enter", "Enter", 13, "enter"),
+        named("ArrowDown", "ArrowDown", 40, "down"),
+        named("Tab", "Tab", 9, "tab"),
+        space(),
+        named("Escape", "Escape", 27, "escape"),
+    ];
+    page.click()?;
+    for stroke in &strokes {
+        page.key(&stroke.down)?;
+    }
+    let pressed = page.shows("escape")?;
+    let expected = "a(a) shift+b(B) ctrl+x enter down tab space( ) escape";
+    if !pressed.shows(expected) {
+        return Err(format!("the keys arrived as\n{}", pressed.text.join("\n")));
+    }
+    let desktop = native(
+        deployment,
+        fixtures::MARKETPLACE,
+        "board/index.ts",
+        pressed.size,
+        &strokes,
+    )?;
+    same(&pressed, &desktop)?;
+    let session = page.session.clone();
+    let mut notes = vec![format!("keys: {expected}")];
+    let red = red(page.browser, &session)?;
+    match (graphics, red >= RED_PIXELS) {
+        (_, true) => notes.push(format!("{red} red pixels of the PNG on screen")),
+        (Graphics::WebGpu, false) => notes.push(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; pixels are checked under WebGL 2",
+        )),
+        (Graphics::WebGl2, false) => {
+            return Err(format!(
+                "only {red} red pixels on screen: the PNG was not drawn"
+            ));
+        }
+    }
+    page.close()?;
+    Ok(notes)
+}
+
+fn demo(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let deployment = context.deployment;
+    let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    let strokes = [
+        letter("j"),
+        named("ArrowDown", "ArrowDown", 40, "down"),
+        space(),
+    ];
+    page.click()?;
+    for stroke in &strokes {
+        page.key(&stroke.down)?;
+    }
+    let screen = page.shows("key: space")?;
+    same(
+        &screen,
+        &native(
+            deployment,
+            fixtures::DEMO,
+            "index.ts",
+            screen.size,
+            &strokes,
+        )?,
+    )?;
+    page.close()?;
+    Ok(Vec::new())
+}
+
+fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=board", HEIGHT)?;
+    page.shows("none")?;
+    page.evaluate(
+        "globalThis.seen = []; addEventListener(\"keydown\", (event) => seen.push([event.key, event.defaultPrevented]));",
+    )?;
+    page.click()?;
+    page.key(&letter("a").down)?;
+    page.shows("a(a)")?;
+    for stroke in [function(9), function(10), letter("z")] {
+        page.key(&stroke.down)?;
+    }
+    let after = page.shows("a(a) z(z)")?;
+    if after.shows("f9") || after.shows("f10") {
+        return Err(String::from("F9 or F10 reached the plugin"));
+    }
+    page.key(&function(8).down)?;
+    page.shows("none")?;
+    let seen = page.evaluate("JSON.stringify(seen)")?;
+    let seen: Vec<(String, bool)> =
+        serde_json::from_str(seen.as_str().unwrap_or("[]")).map_err(|error| error.to_string())?;
+    for key in ["F9", "F10", "F8"] {
+        match seen.iter().find(|(name, _)| name == key) {
+            Some((_, true)) => {}
+            Some((_, false)) => {
+                return Err(format!(
+                    "{key} reached the page but the application did not take it"
+                ));
+            }
+            None => return Err(format!("the browser withheld {key} from the page")),
+        }
+    }
+    page.close()?;
+    Ok(vec![format!("keydown seen by the page: {seen:?}")])
+}
+
+fn reload(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context
+        .deployment
+        .rewrite(fixtures::RELOAD, &fixtures::reload(1))?;
+    let deployment = context.deployment;
+    let mut page = open(context, "?plugin=reload", HEIGHT)?;
+    page.shows("generation 1")?;
+    deployment.rewrite(fixtures::RELOAD, &fixtures::reload(2))?;
+    page.click()?;
+    page.key(&function(8).down)?;
+    page.shows("generation 2")?;
+    deployment.rewrite(fixtures::RELOAD, &fixtures::reload(1))?;
+    page.close()?;
+    Ok(Vec::new())
+}
+
+fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let cases = [
+        ("?plugin=crash", "broken on purpose"),
+        ("?plugin=nosuch", "unknown plugin \"nosuch\""),
+        ("?plugin=..%2Fboard", "valid plugin name"),
+    ];
+    for (query, wanted) in cases {
+        let mut page = open(context, query, HEIGHT)?;
+        page.shows(wanted)?;
+        page.close()?;
+    }
+    Ok(Vec::new())
+}
+
+fn time(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=spin", HEIGHT)?;
+    page.shows("spin 0")?;
+    page.click()?;
+    let started = std::time::Instant::now();
+    page.key(&letter("a").down)?;
+    page.shows("time bound of 1000 ms")?;
+    let ended = started.elapsed();
+    page.key(&function(8).down)?;
+    page.shows("spin 0")?;
+    page.close()?;
+    Ok(vec![format!("ended after {} ms", ended.as_millis())])
+}
+
+fn isolation(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let attempts: Vec<&str> = fixtures::PROBE
+        .lines()
+        .filter_map(|line| line.strip_prefix("await attempt(\""))
+        .filter_map(|line| line.split('"').next())
+        .collect();
+    let last = attempts.last().copied().unwrap_or_default();
+    let server = context.server;
+    let mut page = open(context, "?plugin=probe", TALL)?;
+    let screen = page.shows(&format!("{last}:"))?;
+    let mut lines = Vec::new();
+    for attempt in &attempts {
+        let line = screen
+            .text
+            .iter()
+            .find(|line| line.starts_with(&format!("{attempt}:")))
+            .ok_or_else(|| {
+                format!(
+                    "the probe shows no line for {attempt}\n{}",
+                    screen.text.join("\n")
+                )
+            })?;
+        if !line.starts_with(&format!("{attempt}: refused")) {
+            return Err(format!(
+                "the worker reached a facility: {}",
+                line.trim_end()
+            ));
+        }
+        lines.push(line.trim_end().to_owned());
+    }
+    let leaked: Vec<PathBuf> = server
+        .requests()
+        .iter()
+        .filter(|request| !request.starts_with(server::PREFIX))
+        .map(PathBuf::from)
+        .collect();
+    if !leaked.is_empty() {
+        return Err(format!("the worker reached the server: {leaked:?}"));
+    }
+    page.close()?;
+    Ok(lines)
+}

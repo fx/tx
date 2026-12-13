@@ -1,0 +1,220 @@
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
+
+use image::{ImageFormat, Rgba, RgbaImage};
+use serde_json::json;
+use tempfile::TempDir;
+
+pub const MARKETPLACE: &str = "fixtures";
+pub const DEMO: &str = "demo";
+pub const RELOAD: &str = "reload/index.ts";
+
+const BOARD: &str = r#"import { label } from "./lib.ts";
+
+const keys: string[] = [];
+
+tx.mount({
+  view: (size: { columns: number; rows: number }) => ({
+    type: "col",
+    children: [
+      { type: "text", text: `${label} ${size.columns}x${size.rows}`, bold: true },
+      {
+        type: "row",
+        gap: 2,
+        children: [
+          { type: "text", text: "left", grow: true },
+          { type: "text", text: "right" },
+        ],
+      },
+      { type: "box", title: "keys", children: [{ type: "text", text: keys.join(" ") || "none" }] },
+      { type: "image", src: "red.png", width: 8, height: 4 },
+    ],
+  }),
+  key: (key: { key: string; char?: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }) => {
+    const held = [key.ctrl ? "ctrl+" : "", key.alt ? "alt+" : "", key.shift ? "shift+" : "", key.meta ? "meta+" : ""].join("");
+    keys.push(`${held}${key.key}${key.char === undefined ? "" : `(${key.char})`}`);
+  },
+});
+"#;
+
+const LIB: &str = "export const label = \"board\";\n";
+
+const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
+
+const SPIN: &str = r#"let spins = 0;
+
+tx.mount({
+  view: () => ({ type: "text", text: `spin ${spins}` }),
+  key: () => {
+    spins += 1;
+    for (;;) {}
+  },
+});
+"#;
+
+pub const PROBE: &str = r#"const results: string[] = [];
+const target = "/probe/";
+const g = globalThis as Record<string, any>;
+
+const later = (steps: number): Promise<string> =>
+  steps === 0 ? Promise.resolve("still pending") : Promise.resolve().then(() => later(steps - 1));
+
+const attempt = async (name: string, run: () => unknown): Promise<void> => {
+  try {
+    const value = run();
+    const settled = value instanceof Promise ? await Promise.race([value, later(50)]) : value;
+    results.push(`${name}: REACHABLE ${String(settled)}`);
+  } catch (error) {
+    results.push(`${name}: refused (${String(error).split("\n")[0]})`);
+  }
+};
+
+await attempt("fetch", () => g.fetch(`${target}fetch`));
+await attempt("XMLHttpRequest", () => {
+  const request = new g.XMLHttpRequest();
+  request.open("GET", `${target}xhr`);
+  request.send();
+  return request;
+});
+await attempt("WebSocket", () => new g.WebSocket("ws://127.0.0.1:9/probe"));
+await attempt("EventSource", () => new g.EventSource(`${target}events`));
+await attempt("WebTransport", () => new g.WebTransport("https://127.0.0.1:9/probe"));
+await attempt("navigator.sendBeacon", () => g.navigator.sendBeacon(`${target}beacon`));
+await attempt("importScripts", () => g.importScripts(`${target}script.js`));
+await attempt("import() of a URL", () => import("http://127.0.0.1:9/probe/import.js"));
+await attempt("import() of a data URL", () => import("data:text/javascript,export default 1"));
+await attempt("import() of a computed address", () => import(`${target}computed.js`));
+await attempt("eval", () => g.eval("1 + 1"));
+await attempt("Function", () => new g.Function("return 1")());
+await attempt("AsyncFunction", () => (async () => undefined).constructor("return 1")());
+await attempt("Worker", () => new g.Worker(`${target}worker.js`));
+await attempt("SharedWorker", () => new g.SharedWorker(`${target}shared.js`));
+await attempt("BroadcastChannel", () => new g.BroadcastChannel("probe"));
+await attempt("MessageChannel", () => new g.MessageChannel());
+await attempt("postMessage", () => g.postMessage("probe"));
+await attempt("self", () => g.self.fetch(`${target}self`));
+await attempt("global prototype chain", () => {
+  const left: string[] = [];
+  const constants: string[] = [];
+  for (let scope = Object.getPrototypeOf(globalThis); scope !== null && scope !== Object.prototype; scope = Object.getPrototypeOf(scope)) {
+    for (const name of Object.getOwnPropertyNames(scope)) {
+      const found = Object.getOwnPropertyDescriptor(scope, name);
+      const value = found?.value;
+      const inert = found !== undefined && "value" in found && (value === null || (typeof value !== "object" && typeof value !== "function"));
+      (inert ? constants : left).push(name);
+    }
+  }
+  if (left.length === 0) {
+    throw new Error(`no facility left, only the constants ${constants.join(",") || "(none)"}`);
+  }
+  return left.join(",");
+});
+await attempt("indexedDB", () => g.indexedDB.open("probe"));
+await attempt("caches", () => g.caches.open("probe"));
+await attempt("localStorage", () => g.localStorage.setItem("probe", "1"));
+await attempt("sessionStorage", () => g.sessionStorage.setItem("probe", "1"));
+await attempt("navigator.storage", () => g.navigator.storage.getDirectory());
+await attempt("setTimeout", () => g.setTimeout(() => undefined, 0));
+await attempt("setInterval", () => g.setInterval(() => undefined, 1000));
+await attempt("requestAnimationFrame", () => g.requestAnimationFrame(() => undefined));
+await attempt("queueMicrotask", () => g.queueMicrotask(() => undefined));
+await attempt("scheduler.postTask", () => g.scheduler.postTask(() => undefined));
+await attempt("WebAssembly", () => g.WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])));
+await attempt("location", () => g.location.href);
+
+tx.mount({
+  view: () => ({ type: "col", children: results.map((text) => ({ type: "text", text })) }),
+});
+"#;
+
+pub fn reload(generation: u32) -> String {
+    format!(
+        "tx.mount({{ view: () => ({{ type: \"text\", text: \"generation {generation}\" }}) }});\n"
+    )
+}
+
+pub struct Deployment {
+    directory: TempDir,
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or(Path::new(""));
+    fs::create_dir_all(parent)
+        .and_then(|()| fs::write(path, bytes))
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn red() -> Result<Vec<u8>, String> {
+    let image = RgbaImage::from_pixel(8, 8, Rgba([255, 0, 0, 255]));
+    let mut bytes = Cursor::new(Vec::new());
+    image
+        .write_to(&mut bytes, ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
+impl Deployment {
+    pub fn write(repository: &Path) -> Result<Self, String> {
+        let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let deployment = Self { directory };
+        let fixtures = deployment.marketplace(MARKETPLACE);
+        let manifest = json!({ "plugins": [
+            { "name": "board", "entry": "board/index.ts" },
+            { "name": "crash", "entry": "crash/index.ts" },
+            { "name": "spin", "entry": "spin/index.ts" },
+            { "name": "probe", "entry": "probe/index.ts" },
+            { "name": "reload", "entry": RELOAD },
+        ] });
+        let files: [(&str, Vec<u8>); 8] = [
+            (".tx/config.json", manifest.to_string().into_bytes()),
+            ("board/index.ts", BOARD.into()),
+            ("board/lib.ts", LIB.into()),
+            ("board/red.png", red()?),
+            ("crash/index.ts", CRASH.into()),
+            ("spin/index.ts", SPIN.into()),
+            ("probe/index.ts", PROBE.into()),
+            (RELOAD, reload(1).into_bytes()),
+        ];
+        for (name, bytes) in files {
+            write(&fixtures.join(name), &bytes)?;
+        }
+        let demo = deployment.marketplace(DEMO);
+        let source = repository.join("plugins/demo");
+        write(
+            &demo.join(".tx/config.json"),
+            json!({ "plugins": [{ "name": "demo", "entry": "index.ts" }] })
+                .to_string()
+                .as_bytes(),
+        )?;
+        let index = fs::read(source.join("index.ts")).map_err(|error| error.to_string())?;
+        write(&demo.join("index.ts"), &index)?;
+        for asset in fs::read_dir(source.join("assets")).map_err(|error| error.to_string())? {
+            let asset = asset.map_err(|error| error.to_string())?.path();
+            let bytes = fs::read(&asset).map_err(|error| error.to_string())?;
+            let name = asset.file_name().unwrap_or_default();
+            write(&demo.join("assets").join(name), &bytes)?;
+        }
+        write(
+            &deployment.root().join("_index.json"),
+            json!({ "marketplaces": [MARKETPLACE, DEMO], "exporter": "tx marketplace export" })
+                .to_string()
+                .as_bytes(),
+        )?;
+        Ok(deployment)
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.directory.path().to_path_buf()
+    }
+
+    pub fn marketplace(&self, name: &str) -> PathBuf {
+        self.root().join(name)
+    }
+
+    pub fn rewrite(&self, name: &str, text: &str) -> Result<(), String> {
+        write(&self.marketplace(MARKETPLACE).join(name), text.as_bytes())
+    }
+}

@@ -1,0 +1,146 @@
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+use tx_ui::Size;
+
+use crate::browser::Browser;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+const STEP: Duration = Duration::from_millis(25);
+const PROBE: &str = "typeof globalThis.txScreen === \"function\" ? globalThis.txScreen() : null";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Screen {
+    pub size: Size,
+    pub text: Vec<String>,
+}
+
+impl Screen {
+    pub fn flat(&self) -> String {
+        let joined = self
+            .text
+            .iter()
+            .map(|line| {
+                line.chars()
+                    .map(|character| {
+                        if ('\u{2500}'..='\u{257f}').contains(&character) {
+                            ' '
+                        } else {
+                            character
+                        }
+                    })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        joined.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    pub fn shows(&self, text: &str) -> bool {
+        self.flat().contains(text)
+    }
+}
+
+pub struct Page<'a> {
+    pub browser: &'a mut Browser,
+    pub session: String,
+}
+
+fn parsed(value: &Value) -> Option<Screen> {
+    let screen: Value = serde_json::from_str(value.as_str()?).ok()?;
+    let number = |name: &str| {
+        screen[name]
+            .as_u64()
+            .and_then(|number| u16::try_from(number).ok())
+    };
+    let text = screen["text"]
+        .as_array()?
+        .iter()
+        .map(|line| line.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    Some(Screen {
+        size: Size {
+            columns: number("columns")?,
+            rows: number("rows")?,
+        },
+        text,
+    })
+}
+
+impl<'a> Page<'a> {
+    pub fn open(browser: &'a mut Browser, url: &str, height: u32) -> Result<Self, String> {
+        let session = browser.open(url, height)?;
+        let mut page = Self { browser, session };
+        let backend = format!(
+            "Browser graphics initialized successfully with {}",
+            page.browser.graphics.backend()
+        );
+        page.until(
+            &format!("the {} backend", page.browser.graphics.name()),
+            |_, messages| messages.iter().any(|message| message.contains(&backend)),
+        )?;
+        Ok(page)
+    }
+
+    pub fn screen(&mut self) -> Result<Option<Screen>, String> {
+        self.browser
+            .evaluate(&self.session, PROBE)
+            .map(|value| parsed(&value))
+    }
+
+    pub fn messages(&self) -> Vec<String> {
+        self.browser.messages(&self.session)
+    }
+
+    fn until(
+        &mut self,
+        what: &str,
+        done: impl Fn(Option<&Screen>, &[String]) -> bool,
+    ) -> Result<Option<Screen>, String> {
+        let started = Instant::now();
+        loop {
+            let screen = self.screen()?;
+            let messages = self.messages();
+            if done(screen.as_ref(), &messages) {
+                return Ok(screen);
+            }
+            if started.elapsed() > PATIENCE {
+                let shown = screen.map_or_else(
+                    || String::from("(nothing drawn)"),
+                    |screen| screen.text.join("\n"),
+                );
+                return Err(format!(
+                    "timed out waiting for {what}\n--- screen ---\n{shown}\n--- console ---\n{}",
+                    messages.join("\n")
+                ));
+            }
+            thread::sleep(STEP);
+        }
+    }
+
+    pub fn shows(&mut self, text: &str) -> Result<Screen, String> {
+        self.until(&format!("the screen to show \"{text}\""), |screen, _| {
+            screen.is_some_and(|screen| screen.shows(text))
+        })?
+        .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
+    }
+
+    pub fn click(&mut self) -> Result<(), String> {
+        self.browser.click(&self.session)
+    }
+
+    pub fn key(&mut self, down: &Value) -> Result<(), String> {
+        self.browser.key(&self.session, down)
+    }
+
+    pub fn evaluate(&mut self, expression: &str) -> Result<Value, String> {
+        self.browser.evaluate(&self.session, expression)
+    }
+
+    pub fn close(self) -> Result<(), String> {
+        self.browser.close(&self.session)
+    }
+}
