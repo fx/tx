@@ -17,7 +17,7 @@ pub use layout::{Cell, Frame, Glyph, Placement, Rect, Size, layout};
 pub use picture::load;
 pub use picture::{
     ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, inline,
-    rendered,
+    oversized, rendered,
 };
 pub use session::{
     Answer, Inert, Interaction, KEYS, Launch, NodeEvent, Opening, Session, diagnostic, idle,

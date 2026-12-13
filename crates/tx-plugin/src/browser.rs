@@ -8,17 +8,17 @@ use std::{
     task::{Poll, Waker},
 };
 
-use js_sys::{Array, Function, JsString, Promise, Uint8Array};
+use js_sys::{Array, Function, JsString, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Blob, BlobPropertyBag, ErrorEvent, MessageEvent, RequestCache, RequestInit, Response, Url,
-    Window, Worker,
+    Blob, BlobPropertyBag, ErrorEvent, MessageEvent, ReadableStreamDefaultReader, RequestCache,
+    RequestInit, Response, Url, Window, Worker,
 };
 
 use crate::{
-    Answer, Engine, Failure, Fetch, Isolate, Limits, Offer, Offered, Plugin, Reply, Script, Value,
-    worker::misunderstood,
+    Answer, Body, Chunks, Engine, Failure, Fetch, Isolate, Limits, Offer, Offered, Plugin, Reply,
+    Script, Value, bounded, worker::misunderstood,
 };
 
 const NOT_FOUND: u16 = 404;
@@ -100,29 +100,52 @@ impl Deployment {
         Ok(response)
     }
 
-    pub async fn text(&self, name: &str) -> Result<String, String> {
+    pub async fn read(&self, name: &str, limit: u64) -> Result<Body, String> {
         let response = self.response(name).await?;
-        let text = response.text().map_err(|error| described(&error))?;
-        let text = JsFuture::from(text)
-            .await
-            .map_err(|error| described(&error))?;
-        text.as_string()
-            .ok_or_else(|| String::from("the deployment sent something that is not text"))
+        let headers = response.headers();
+        let header = |name: &str| headers.get(name).ok().flatten();
+        let encoded = header("content-encoding")
+            .is_some_and(|coding| !coding.trim().eq_ignore_ascii_case("identity"));
+        let declared = header("content-length")
+            .filter(|_| !encoded)
+            .and_then(|length| length.trim().parse().ok());
+        let Some(stream) = response.body() else {
+            return Ok(Body::Within(Vec::new()));
+        };
+        let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
+        bounded(Reader { reader, declared }, limit).await
+    }
+}
+
+struct Reader {
+    reader: ReadableStreamDefaultReader,
+    declared: Option<u64>,
+}
+
+impl Chunks for Reader {
+    fn declared(&self) -> Option<u64> {
+        self.declared
     }
 
-    pub async fn bytes(&self, name: &str) -> Result<Vec<u8>, String> {
-        let response = self.response(name).await?;
-        let buffer = response.array_buffer().map_err(|error| described(&error))?;
-        let buffer = JsFuture::from(buffer)
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let read = JsFuture::from(self.reader.read())
             .await
             .map_err(|error| described(&error))?;
-        Ok(Uint8Array::new(&buffer).to_vec())
+        let field = |name: &str| Reflect::get(&read, &JsValue::from_str(name)).unwrap_or_default();
+        if field("done").as_bool().unwrap_or(true) {
+            return Ok(None);
+        }
+        Ok(Some(Uint8Array::new(&field("value")).to_vec()))
+    }
+
+    fn cancel(&mut self) {
+        drop(self.reader.cancel());
     }
 }
 
 impl Fetch for Deployment {
-    fn fetch(&self, name: &str) -> impl Future<Output = Result<String, String>> {
-        self.text(name)
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>> {
+        self.read(name, limit)
     }
 }
 

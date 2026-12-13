@@ -1,5 +1,6 @@
 #[cfg(not(target_family = "wasm"))]
 mod block;
+mod body;
 #[cfg(target_family = "wasm")]
 mod browser;
 #[cfg(not(target_family = "wasm"))]
@@ -15,6 +16,7 @@ use std::{path::PathBuf, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
+pub use body::{Body, Chunks, bounded};
 #[cfg(target_family = "wasm")]
 pub use browser::{Deployment, Web, WebIsolate};
 #[cfg(not(target_family = "wasm"))]

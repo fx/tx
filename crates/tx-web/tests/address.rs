@@ -1,18 +1,24 @@
 use std::{collections::HashMap, future, path::PathBuf};
 
 use serde_json::json;
-use tx_plugin::{Cause, Failure, Fetch, Plugin, block_on};
+use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, block_on};
 use tx_ui::{Launch, Opening};
-use tx_web::{DEPLOYMENT, opening, requested};
+use tx_web::{DEPLOYMENT, FILE_BOUND, opening, requested};
 
-struct Site(HashMap<String, String>);
+struct Site(HashMap<String, Vec<u8>>);
 
 impl Fetch for Site {
-    fn fetch(&self, name: &str) -> impl Future<Output = Result<String, String>> {
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>> {
         future::ready(
             self.0
                 .get(name)
-                .cloned()
+                .map(|bytes| {
+                    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+                        Body::Over
+                    } else {
+                        Body::Within(bytes.clone())
+                    }
+                })
                 .ok_or_else(|| String::from("no such file in the deployment (HTTP 404)")),
         )
     }
@@ -22,7 +28,7 @@ fn site(files: &[(&str, String)]) -> Site {
     Site(
         files
             .iter()
-            .map(|(name, text)| ((*name).to_owned(), text.clone()))
+            .map(|(name, text)| ((*name).to_owned(), text.clone().into_bytes()))
             .collect(),
     )
 }
@@ -200,4 +206,50 @@ fn a_deployment_that_cannot_be_read_is_reported() {
             refused("board", &message)
         );
     }
+}
+
+fn padded(length: usize) -> String {
+    let bare = json!({ "marketplaces": ["tools"], "pad": "" }).to_string();
+    json!({ "marketplaces": ["tools"], "pad": "p".repeat(length - bare.len()) }).to_string()
+}
+
+#[test]
+fn a_file_of_the_deployment_is_read_only_up_to_its_bound() {
+    let bound = usize::try_from(FILE_BOUND).unwrap_or(usize::MAX);
+    let manifest = json!({ "plugins": [{ "name": "board", "entry": "index.ts" }] }).to_string();
+    let exact = site(&[
+        ("_index.json", padded(bound)),
+        ("tools/.tx/config.json", manifest.clone()),
+    ]);
+    assert_eq!(exact.0["_index.json"].len(), bound);
+    assert!(matches!(
+        block_on(opening(&exact, "?plugin=board")),
+        Opening::Plugin(_)
+    ));
+    let index = "the marketplace index marketplaces/_index.json of this deployment";
+    let over = site(&[
+        ("_index.json", padded(bound + 1)),
+        ("tools/.tx/config.json", manifest),
+    ]);
+    assert_eq!(
+        block_on(opening(&over, "?plugin=board")),
+        refused(
+            "board",
+            &format!("cannot read {index}: it is larger than 1048576 bytes")
+        )
+    );
+    let mut garbled = site(&[(
+        "_index.json",
+        json!({ "marketplaces": ["tools"] }).to_string(),
+    )]);
+    garbled
+        .0
+        .insert(String::from("tools/.tx/config.json"), vec![b'{', 0xff]);
+    assert_eq!(
+        block_on(opening(&garbled, "?plugin=board")),
+        refused(
+            "board",
+            "cannot read the manifest of the marketplace \"tools\": it is not UTF-8 text"
+        )
+    );
 }

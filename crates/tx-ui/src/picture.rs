@@ -198,9 +198,14 @@ impl Assets {
     }
 }
 
+#[must_use]
+pub fn oversized() -> String {
+    format!("an asset is at most {ASSET_BOUND} bytes")
+}
+
 fn bounded(bytes: &[u8]) -> Result<(), String> {
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > ASSET_BOUND {
-        return Err(format!("an asset is at most {ASSET_BOUND} bytes"));
+        return Err(oversized());
     }
     Ok(())
 }

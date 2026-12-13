@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Limits, Offer, Offered, Reply,
+    Body, Limits, Offer, Offered, Reply,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime,
         shortened,
@@ -33,7 +33,7 @@ const REPLY_FRAME: usize = r#"{"reply":}"#.len();
 const NOT_UNDERSTOOD: &str = "the plugin's worker sent a message the host does not understand";
 
 pub trait Fetch {
-    fn fetch(&self, name: &str) -> impl Future<Output = Result<String, String>>;
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,17 +93,16 @@ impl<F: Fetch> Gathering<'_, F> {
         }
         let fetched = match self.missing.get(name) {
             Some(reason) => Err(reason.clone()),
-            None => self.fetch.fetch(name).await,
+            None => self.fetch.fetch(name, self.budget.readable()).await,
         };
-        let source = fetched.map_err(|reason| {
+        let body = fetched.map_err(|reason| {
             self.missing.insert(name.to_owned(), reason.clone());
             refused(subject, &reason).at(request)
         })?;
         let language = Language::of(name).unwrap_or(Language::JavaScript);
         let stripped = self
-            .budget
-            .admit(name, &source)
-            .and_then(|()| strip_for_runner(name, &source, language))
+            .admitted(name, body)
+            .and_then(|source| strip_for_runner(name, &source, language))
             .inspect_err(|failure| {
                 self.unreadable.insert(name.to_owned(), failure.clone());
             })?;
@@ -111,6 +110,20 @@ impl<F: Fetch> Gathering<'_, F> {
         self.units.push((name.to_owned(), stripped));
         self.index.insert(name.to_owned(), index);
         Ok((index, true))
+    }
+
+    fn admitted(&mut self, name: &str, body: Body) -> Result<String, Failure> {
+        let Body::Within(bytes) = body else {
+            return Err(self.budget.over(name));
+        };
+        self.budget
+            .admit(name, u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
+        String::from_utf8(bytes).map_err(|_| {
+            Failure::new(
+                Cause::Load,
+                format!("cannot read {name}: stream did not contain valid UTF-8"),
+            )
+        })
     }
 
     async fn follow(&mut self, base: usize, specifier: &str) -> Result<(usize, bool), Failure> {

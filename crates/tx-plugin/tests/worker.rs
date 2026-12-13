@@ -12,7 +12,7 @@ use rquickjs::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Answer, Cause, Desktop, Failure, Fetch, Limits, Offer, Offered, Plugin, Position, Reply,
+    Answer, Body, Cause, Desktop, Failure, Fetch, Limits, Offer, Offered, Plugin, Position, Reply,
     Script, block_on,
 };
 
@@ -57,9 +57,41 @@ const HARNESS: &str = r#"(() => {
 
 struct Files(HashMap<String, String>);
 
+fn streamed(text: &str, limit: u64) -> Body {
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > limit {
+        return Body::Over;
+    }
+    Body::Within(text.as_bytes().to_vec())
+}
+
 impl Fetch for Files {
-    fn fetch(&self, name: &str) -> impl Future<Output = Result<String, String>> {
-        future::ready(self.0.get(name).cloned().ok_or_else(|| MISSING.to_owned()))
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>> {
+        future::ready(
+            self.0
+                .get(name)
+                .map(|text| streamed(text, limit))
+                .ok_or_else(|| MISSING.to_owned()),
+        )
+    }
+}
+
+struct Recorded {
+    files: Files,
+    asked: RefCell<Vec<(String, u64)>>,
+}
+
+impl Fetch for Recorded {
+    fn fetch(&self, name: &str, limit: u64) -> impl Future<Output = Result<Body, String>> {
+        self.asked.borrow_mut().push((name.to_owned(), limit));
+        self.files.fetch(name, limit)
+    }
+}
+
+struct Sent(Result<Body, String>);
+
+impl Fetch for Sent {
+    fn fetch(&self, _: &str, _: u64) -> impl Future<Output = Result<Body, String>> {
+        future::ready(self.0.clone())
     }
 }
 
@@ -933,6 +965,74 @@ fn a_facility_the_browser_will_not_let_go_stops_the_plugin_from_starting() {
             "{setup}"
         );
     }
+}
+
+fn chain() -> Vec<(String, String)> {
+    let names: Vec<String> = "abcdefghijklmnopqrs"
+        .chars()
+        .map(|letter| format!("{letter}.ts"))
+        .collect();
+    let mut sources = vec![(
+        String::from("index.ts"),
+        String::from("import \"./a.ts\";\n"),
+    )];
+    for pair in names.windows(2) {
+        sources.push((pair[0].clone(), format!("import \"./{}\";\n", pair[1])));
+    }
+    sources
+}
+
+const TINY: Limits = Limits {
+    time: Duration::from_secs(1),
+    memory: 320,
+};
+
+#[test]
+fn each_module_is_read_only_up_to_what_the_budget_has_left() {
+    let recorded = Recorded {
+        files: Files(chain().into_iter().collect()),
+        asked: RefCell::default(),
+    };
+    let refused = block_on(Script::prepare(&recorded, "index.ts", VERSION, TINY))
+        .err()
+        .expect("the chain outgrows the budget");
+    assert_eq!(
+        refused.message,
+        "cannot read r.ts: the modules of one plugin are at most 320 bytes together, the memory bound"
+    );
+    let asked = recorded.asked.into_inner();
+    assert_eq!(asked.len(), 19);
+    assert_eq!(asked[0], (String::from("index.ts"), 20));
+    assert_eq!(asked[17], (String::from("q.ts"), 20));
+    assert_eq!(asked[18], (String::from("r.ts"), 14));
+}
+
+#[test]
+fn a_body_over_the_limit_or_not_in_utf8_is_refused() {
+    let over = block_on(Script::prepare(
+        &Sent(Ok(Body::Over)),
+        "index.ts",
+        VERSION,
+        Limits::default(),
+    ))
+    .err()
+    .expect("the entry is refused");
+    assert_eq!(
+        over.message,
+        "cannot read index.ts: a module is at most 4194304 bytes, a sixteenth of the memory bound"
+    );
+    let garbled = block_on(Script::prepare(
+        &Sent(Ok(Body::Within(vec![0xff, 0xfe]))),
+        "index.ts",
+        VERSION,
+        Limits::default(),
+    ))
+    .err()
+    .expect("the entry is refused");
+    assert_eq!(
+        garbled.message,
+        "cannot read index.ts: stream did not contain valid UTF-8"
+    );
 }
 
 #[test]

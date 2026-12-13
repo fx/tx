@@ -95,26 +95,45 @@ impl Budget {
         self.memory / MODULE_SHARE
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn readable(&self) -> u64 {
         self.module().min(self.remaining)
     }
 
-    pub(crate) fn admit(&mut self, name: &str, source: &str) -> Result<(), Failure> {
-        let unreadable =
-            |reason: String| Failure::new(Cause::Load, format!("cannot read {name}: {reason}"));
-        let length = u64::try_from(source.len()).unwrap_or(u64::MAX);
+    fn unreadable(name: &str, reason: &str) -> Failure {
+        Failure::new(Cause::Load, format!("cannot read {name}: {reason}"))
+    }
+
+    fn whole_module(&self, name: &str) -> Failure {
         let module = self.module();
-        if length > module {
-            return Err(unreadable(format!(
-                "a module is at most {module} bytes, a sixteenth of the memory bound"
-            )));
-        }
-        if length > self.remaining {
-            return Err(unreadable(format!(
+        Self::unreadable(
+            name,
+            &format!("a module is at most {module} bytes, a sixteenth of the memory bound"),
+        )
+    }
+
+    fn all_modules(&self, name: &str) -> Failure {
+        Self::unreadable(
+            name,
+            &format!(
                 "the modules of one plugin are at most {} bytes together, the memory bound",
                 self.memory
-            )));
+            ),
+        )
+    }
+
+    pub(crate) fn over(&self, name: &str) -> Failure {
+        if self.remaining < self.module() {
+            return self.all_modules(name);
+        }
+        self.whole_module(name)
+    }
+
+    pub(crate) fn admit(&mut self, name: &str, length: u64) -> Result<(), Failure> {
+        if length > self.module() {
+            return Err(self.whole_module(name));
+        }
+        if length > self.remaining {
+            return Err(self.all_modules(name));
         }
         self.remaining -= length;
         Ok(())

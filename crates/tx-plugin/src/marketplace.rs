@@ -86,7 +86,8 @@ impl Marketplace {
                     .read_to_string(&mut source)
             })
             .map_err(|error| Failure::new(Cause::Load, format!("cannot read {name}: {error}")))?;
-        self.budget.admit(name, &source)?;
+        self.budget
+            .admit(name, u64::try_from(source.len()).unwrap_or(u64::MAX))?;
         Ok(source)
     }
 }

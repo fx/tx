@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::Value;
-use tx_plugin::{Cause, Failure, Fetch, Plugin};
+use tx_plugin::{Body, Cause, Failure, Fetch, Plugin};
 use tx_ui::{Launch, Opening};
 
 use crate::requested;
@@ -10,6 +10,7 @@ pub const DEPLOYMENT: &str = "marketplaces";
 const INDEX: &str = "_index.json";
 const MANIFEST: &str = ".tx/config.json";
 const HOST: &str = "tx";
+pub const FILE_BOUND: u64 = 1024 * 1024;
 
 fn refused(message: impl Into<String>) -> Failure {
     Failure {
@@ -27,6 +28,19 @@ fn is_name(text: &str) -> bool {
         && characters.all(|rest| rest.is_ascii_alphanumeric() || ".-_".contains(rest))
 }
 
+async fn read<F: Fetch>(fetch: &F, name: &str, what: &str) -> Result<Value, Failure> {
+    let cannot = |reason: &str| refused(format!("cannot read {what}: {reason}"));
+    let body = fetch
+        .fetch(name, FILE_BOUND)
+        .await
+        .map_err(|reason| cannot(&reason))?;
+    let Body::Within(bytes) = body else {
+        return Err(cannot(&format!("it is larger than {FILE_BOUND} bytes")));
+    };
+    let text = String::from_utf8(bytes).map_err(|_| cannot("it is not UTF-8 text"))?;
+    parsed(&text, what)
+}
+
 fn parsed(text: &str, what: &str) -> Result<Value, Failure> {
     serde_json::from_str(text)
         .map_err(|error| refused(format!("{what} is not valid JSON: {error}")))
@@ -34,11 +48,7 @@ fn parsed(text: &str, what: &str) -> Result<Value, Failure> {
 
 async fn marketplaces<F: Fetch>(fetch: &F) -> Result<Vec<String>, Failure> {
     let what = format!("the marketplace index {DEPLOYMENT}/{INDEX} of this deployment");
-    let text = fetch
-        .fetch(INDEX)
-        .await
-        .map_err(|reason| refused(format!("cannot read {what}: {reason}")))?;
-    let listed = parsed(&text, &what)?;
+    let listed = read(fetch, INDEX, &what).await?;
     let names = listed
         .get("marketplaces")
         .and_then(Value::as_array)
@@ -64,11 +74,7 @@ async fn entry<F: Fetch>(
     name: &str,
 ) -> Result<Option<String>, Failure> {
     let what = format!("the manifest of the marketplace \"{marketplace}\"");
-    let text = fetch
-        .fetch(&format!("{marketplace}/{MANIFEST}"))
-        .await
-        .map_err(|reason| refused(format!("cannot read {what}: {reason}")))?;
-    let manifest = parsed(&text, &what)?;
+    let manifest = read(fetch, &format!("{marketplace}/{MANIFEST}"), &what).await?;
     let plugins = manifest
         .get("plugins")
         .and_then(Value::as_array)

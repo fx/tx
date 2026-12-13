@@ -64,10 +64,10 @@ mod web {
     use std::{cell::RefCell, path::PathBuf, process::ExitCode, sync::Arc};
 
     use gpui::App;
-    use tx_plugin::Deployment;
+    use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        Assets, Frame, Node, Opening, Picture, Request, Size, Source, idle_on_the_web, inline,
-        rendered,
+        ASSET_BOUND, Assets, Frame, Node, Opening, Picture, Request, Size, Source, idle_on_the_web,
+        inline, oversized, rendered,
     };
 
     use crate::shell::open;
@@ -100,8 +100,13 @@ mod web {
             Source::Svg(markup) => inline(markup, &request),
             Source::Asset(src) => {
                 let name = assets.name(src)?;
-                let bytes = Deployment::at(&marketplace).bytes(&name).await?;
-                rendered(&assets, src, &bytes, &request)
+                match Deployment::at(&marketplace)
+                    .read(&name, ASSET_BOUND)
+                    .await?
+                {
+                    Body::Within(bytes) => rendered(&assets, src, &bytes, &request),
+                    Body::Over => Err(oversized()),
+                }
             }
         }
     }
