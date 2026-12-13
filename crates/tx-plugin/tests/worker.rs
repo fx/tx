@@ -3576,3 +3576,65 @@ for (;;) {}
         }
     );
 }
+
+const AWAITED_USE: &str = r#"type Words = { get: () => Promise<string> };
+const words = await tx.use<Words>("words");
+let shown = `then is ${typeof (words as unknown as Record<string, unknown>).then}`;
+const show = (value: unknown): void => { shown = String(value); };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "g") {
+      words.get().then(show);
+    }
+    if (key.key === "a") {
+      (async () => (await tx.use<Words>("words")).get())().then(show);
+    }
+  },
+});
+"#;
+
+#[test]
+fn what_tx_use_returns_can_be_awaited_and_then_called_on_the_web_as_on_the_desktop() {
+    let (desktop, page) = users(AWAITED_USE);
+    let mut desktop = desktop.expect("the plugin awaits tx.use and mounts on the desktop");
+    let mut page = page.expect("the plugin awaits tx.use and mounts on the web");
+    let steps = [
+        Step::View,
+        Step::Key("g"),
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("words answers")))),
+        Step::View,
+        Step::Key("a"),
+        Step::Requests,
+        Step::Settle(2, Settlement::Fulfil(Some(json!("words answers again")))),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    let text =
+        |text: &str| Seen::Replied(Ok(Reply::Value(json!({ "type": "text", "text": text }))));
+    let nothing = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    let call = |id: u64| {
+        Seen::Asked(Ok(vec![HostRequest {
+            id,
+            member: String::from("call"),
+            argument: json!({ "provider": "words", "function": "get", "args": [] }),
+        }]))
+    };
+    assert_eq!(
+        on_the_web,
+        [
+            text("then is undefined"),
+            nothing(),
+            call(1),
+            Seen::Done(Ok(())),
+            text("words answers"),
+            nothing(),
+            call(2),
+            Seen::Done(Ok(())),
+            text("words answers again"),
+        ]
+    );
+}

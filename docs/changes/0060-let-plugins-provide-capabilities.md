@@ -93,9 +93,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: `provides` accepts only `version`, and every key of `uses` must be a plugin name.
   - **Why**: The spec makes any other shape invalid; refusing unknown members keeps a later member from being silently ignored.
   - **Alternatives considered**: Ignoring unknown members.
-- **Decision**: What `tx.use` returns answers every string key with a function and every symbol key with nothing, so it is never mistaken for a promise or an iterator by a caller that does not call it.
-  - **Why**: The spec gives it a function for every name called on it.
-  - **Alternatives considered**: A fixed list of functions read from the provider, which would need the provider loaded.
+- **Decision**: What `tx.use` returns answers every string key with a function except `then`, and `then` and every symbol key with nothing, so it is never mistaken for a promise or an iterator: `await tx.use("words")` gives back the same value instead of sending `then` to the provider. `then` is therefore reserved: a provider may offer a function by that name, but no caller can reach it through `tx.use`. `provides` declares only a version, not function names, so this is documented rather than checked against the manifest.
+  - **Why**: The spec gives it a function for every name called on it, and a value with a callable `then` is a thenable to `await`, which called it with two functions; those are not plain data, so the call was refused and the plugin failed.
+  - **Alternatives considered**: A fixed list of functions read from the provider, which would need the provider loaded. Refusing `then` in `tx.provide`, which would fail a provider for a name nothing could call anyway.
 - **Decision**: The members of `tx` that show something are refused only while a provider's function runs synchronously for a call; the provider's screen, when it has one, is unaffected.
   - **Why**: A provider that also has a screen is the same instance, and its screen must keep working.
   - **Alternatives considered**: Refusing them for a plugin that provides anything, which breaks a provider with a screen.

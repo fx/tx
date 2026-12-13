@@ -195,7 +195,7 @@ const using =
     const call = calling(requests, copied, provider);
     return new intrinsic.proxy(intrinsic.freeze(intrinsic.create(null)), {
       get: (_target: object, key: string | symbol): unknown => {
-        if (typeof key !== "string") {
+        if (typeof key !== "string" || key === "then") {
           return;
         }
         return (...args: unknown[]): Promise<unknown> => connection.guarded(() => call(key, args));
