@@ -1462,6 +1462,33 @@ fn a_worker_that_never_reports_fails_at_the_start_up_watchdog() {
 }
 
 #[test]
+fn the_names_the_worker_script_declares_around_the_modules_are_beyond_plugin_code() {
+    let (_, replies) = parity(
+        &[(
+            "index.ts",
+            "const g = globalThis as Record<string, unknown>;\nconst names = [\"post\", \"hosts\", \"host\", \"units\", \"settings\"];\nconst seen = [typeof post, typeof hosts, typeof host, typeof units, typeof settings, ...names.map((name) => typeof g[name])];\nlet called = \"refused\";\ntry {\n  post(\"{\\\"ready\\\":true}\");\n  called = \"reached\";\n} catch (error) {\n  called = String(error).split(\" \")[0];\n}\ntx.command(() => [...seen, called]);\n",
+        )],
+        &[(Offer::Command, "", json!([]))],
+    );
+    assert_eq!(
+        replies[0],
+        Ok(Reply::Value(json!([
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "ReferenceError:"
+        ])))
+    );
+}
+
+#[test]
 fn the_worker_leaves_the_plugin_only_the_language() {
     let (_, replies) = parity(
         &[(
