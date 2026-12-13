@@ -6,6 +6,7 @@ mod usage;
 use std::{
     env,
     ffi::{OsStr, OsString},
+    fs,
     io::{self, IsTerminal, Write},
     path::PathBuf,
     process::ExitCode,
@@ -31,6 +32,7 @@ use crate::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const RELEASE: bool = matches!(env!("TX_BUILD").as_bytes(), b"release");
 const STACK: usize = 64 * 1024 * 1024;
 const HOST: &str = "tx";
 
@@ -56,6 +58,29 @@ fn marketplace(arguments: &[OsString], environment: Environment) -> ExitCode {
         err: &mut err,
     };
     let code = command::run(arguments, &mut context);
+    let _ = out.flush();
+    ExitCode::from(code)
+}
+
+fn update(arguments: &[OsString], environment: Environment) -> ExitCode {
+    let mut out = io::stdout().lock();
+    let mut err = io::stderr().lock();
+    let build = tx_update::Build {
+        version: VERSION.to_owned(),
+        release: RELEASE,
+        platform: tx_update::platform(env::consts::OS, env::consts::ARCH),
+    };
+    let mut context = tx_update::Context {
+        releases: tx_update::releases(&build, &environment),
+        environment,
+        git: &SystemGit,
+        programs: &tx_update::SystemPrograms,
+        build,
+        location: tx_update::locate(env::current_exe().and_then(fs::canonicalize)),
+        out: &mut out,
+        err: &mut err,
+    };
+    let code = tx_update::run(arguments, &mut context);
     let _ = out.flush();
     ExitCode::from(code)
 }
@@ -202,7 +227,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("marketplace") => marketplace(rest, environment),
-        Some("update") => fail("tx update is not available in this build yet"),
+        Some("update") => update(rest, environment),
         _ => plugin(&environment, first, rest),
     }
 }

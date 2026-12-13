@@ -157,16 +157,13 @@ fn a_broken_marketplace_owns_nothing_and_is_named_when_a_name_is_unknown() {
 fn update_is_reserved_for_the_host() {
     let sandbox = Sandbox::new();
     sandbox.marketplace(
-        "alpha",
-        &plugin("notes", "n.ts"),
+        "update",
+        &plugin("update", "n.ts"),
         &[("n.ts", "tx.command(() => 0);\n")],
     );
-    let ran = sandbox.run(&["update"]);
+    let ran = sandbox.run(&["update", "--bogus"]);
     assert_eq!(ran.code, Some(1));
-    assert_eq!(
-        ran.err,
-        "tx: tx update is not available in this build yet\n"
-    );
+    assert!(ran.err.starts_with("usage: tx update"), "{ran:?}");
 }
 
 #[test]

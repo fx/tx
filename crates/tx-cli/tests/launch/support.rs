@@ -83,6 +83,9 @@ impl Sandbox {
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
             .env_remove("TX_IGNORE_COMPATIBILITY")
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env("TX_UPDATE_RELEASES", "http://127.0.0.1:9/no-release-host")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

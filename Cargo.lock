@@ -6216,6 +6216,7 @@ dependencies = [
  "tx-plugin",
  "tx-render",
  "tx-ui",
+ "tx-update",
 ]
 
 [[package]]
@@ -6291,6 +6292,13 @@ dependencies = [
 [[package]]
 name = "tx-update"
 version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tx-market",
+]
 
 [[package]]
 name = "tx-web"
