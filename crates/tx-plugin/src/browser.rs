@@ -460,6 +460,22 @@ fn sleep(window: &Window, milliseconds: i32) -> (Promise, Option<i32>) {
     (promise, handle)
 }
 
+fn settlement(completion: Completion) -> Result<JsValue, Failure> {
+    let (settle, bytes) = Script::settlement(completion);
+    let message = Object::new();
+    let crashed = |error: JsValue| Script::crashed(&described(&error));
+    Reflect::set(&message, &"settle".into(), &settle.into()).map_err(crashed)?;
+    if let Some(bytes) = bytes {
+        Reflect::set(
+            &message,
+            &"bytes".into(),
+            &Uint8Array::from(bytes.as_slice()),
+        )
+        .map_err(crashed)?;
+    }
+    Ok(message.into())
+}
+
 impl WebIsolate {
     async fn receive(&mut self, deadline: f64) -> Answer {
         let Ok(window) = window() else {
@@ -526,24 +542,8 @@ impl WebIsolate {
         }
     }
 
-    fn settlement(&self, completion: Completion) -> Result<JsValue, Failure> {
-        let (settle, bytes) = Script::settlement(completion, &self.page.verdicts());
-        let message = Object::new();
-        let crashed = |error: JsValue| Script::crashed(&described(&error));
-        Reflect::set(&message, &"settle".into(), &settle.into()).map_err(crashed)?;
-        if let Some(bytes) = bytes {
-            Reflect::set(
-                &message,
-                &"bytes".into(),
-                &Uint8Array::from(bytes.as_slice()),
-            )
-            .map_err(crashed)?;
-        }
-        Ok(message.into())
-    }
-
     async fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
-        let message = self.settlement(completion)?;
+        let message = settlement(completion)?;
         match self.answered(&message).await? {
             Answer::Settled => Ok(()),
             _ => Err(misunderstood()),
@@ -599,7 +599,7 @@ impl Engine for Web {
                 Answer::Asked(asked) => isolate.page.handle(asked),
                 Answer::Loading => {
                     let completion = isolate.page.next().await;
-                    let message = isolate.settlement(completion)?;
+                    let message = settlement(completion)?;
                     isolate
                         .worker
                         .post_message(&message)

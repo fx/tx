@@ -13,6 +13,7 @@ type Host = ReturnType<typeof install>;
 
 interface State {
   verdicts: Verdicts;
+  readonly resting: Verdicts;
   readonly limit: number;
   evaluation: (() => Settled) | undefined;
 }
@@ -139,13 +140,7 @@ const acknowledged = (channel: Channel, host: Host, kind: string, payload: strin
 const complete = (channel: Channel, host: Host, state: State, data: Completed): void => {
   channel.forget();
   try {
-    const [id, ok, json, verdicts] = intrinsic.parse(data.settle) as [
-      number,
-      boolean,
-      string,
-      Verdicts,
-    ];
-    state.verdicts = verdicts;
+    const [id, ok, json] = intrinsic.parse(data.settle) as [number, boolean, string];
     host.complete(id, ok, json, data.bytes);
   } catch (error) {
     channel.fail("exception", error);
@@ -191,10 +186,14 @@ const call = (channel: Channel, host: Host, state: State, request: Called): void
     channel.fail("exception", error);
     return;
   }
-  channel.after(() => answer(channel, host, settled, state.limit));
+  channel.after(() => {
+    answer(channel, host, settled, state.limit);
+    state.verdicts = state.resting;
+  });
 };
 
 const exchange = (channel: Channel, host: Host, state: State, data: unknown): void => {
+  state.verdicts = state.resting;
   if (isCompleted(data)) {
     complete(channel, host, state, data);
     return;
@@ -268,6 +267,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   let host: Host | undefined;
   const state: State = {
     verdicts: configuration.verdicts as Verdicts,
+    resting: configuration.verdicts as Verdicts,
     limit: configuration.limit,
     evaluation: undefined,
   };

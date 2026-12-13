@@ -356,15 +356,12 @@ impl Script {
     }
 
     #[must_use]
-    pub fn settlement(completion: Completion, verdicts: &Value) -> (String, Option<Vec<u8>>) {
+    pub fn settlement(completion: Completion) -> (String, Option<Vec<u8>>) {
         let (ok, text, bytes) = match completion.outcome {
             Ok(delivery) => (true, delivery.value.to_string(), delivery.bytes),
             Err(message) => (false, message, None),
         };
-        (
-            json!([completion.id, ok, text, verdicts]).to_string(),
-            bytes,
-        )
+        (json!([completion.id, ok, text]).to_string(), bytes)
     }
 
     #[must_use]

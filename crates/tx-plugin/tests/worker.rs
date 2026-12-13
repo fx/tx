@@ -332,8 +332,7 @@ impl Page {
     }
 
     fn settlement(&mut self, completion: Completion) -> Answer {
-        let (settle, bytes) =
-            Script::settlement(completion, &self.gate.verdicts(self.moment, &self.names));
+        let (settle, bytes) = Script::settlement(completion);
         self.exchange(|ctx, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let message = Object::new(ctx.clone()).expect("a message");
@@ -2316,4 +2315,50 @@ fn replaced_globals_change_nothing_handed_over_on_the_web_as_on_the_desktop() {
     assert_eq!(seen[1], nothing_asked());
     assert_eq!(seen[3], asked(1, "input", json!({ "message": "Name" })));
     assert_eq!(text(&seen[5]), json!("typed"));
+}
+
+const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n});\n";
+
+fn gestured(steps: &[Step]) -> Vec<Seen> {
+    let files = [("index.ts", GESTURES)];
+    let grant = Grant {
+        clipboard: true,
+        plugins: true,
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let mut plugin = marketplace.plugin("index.ts");
+    plugin.grant = grant.clone();
+    let mut desktop = Desktop::new(VERSION, Limits::default())
+        .start(&plugin)
+        .expect("the plugin starts on the desktop");
+    let mut page = Page::granted(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant, Target::Web),
+    )
+    .expect("the plugin starts on the web");
+    let on_desktop = stepped(&mut desktop, steps);
+    let on_the_web = stepped(&mut page, steps);
+    assert_eq!(on_the_web, on_desktop, "the web and the desktop disagree");
+    on_the_web
+}
+
+fn ungestured(label: &str) -> Value {
+    json!(format!(
+        "{label}: tx.clipboard.write is refused: it is honoured only while the plugin's screen answers a key the user pressed / tx.plugins.open is refused: it is honoured only while the plugin's screen answers a key the user pressed"
+    ))
+}
+
+#[test]
+fn a_dialog_result_after_a_key_is_no_gesture_on_the_web_or_the_desktop() {
+    let seen = gestured(&[
+        Step::Show(true),
+        Step::Key("d"),
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("typed")))),
+        Step::View,
+    ]);
+    assert_eq!(text(&seen[4]), ungestured("dialog"));
 }
