@@ -10,7 +10,6 @@ name: CI
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   ci:
@@ -87,19 +86,3 @@ jobs:
       - name: Validate tx 3
         if: steps.scope.outputs.documentation_only != 'true'
         run: mise run check
-      # tx 2 stays on this branch until docs/changes/0059-release-3-0-0.md
-      # removes it, and its checks keep passing until then.
-      - name: Install tx 2 dependencies
-        if: steps.scope.outputs.documentation_only != 'true'
-        run: bun ci
-      # Fork PRs do not receive repository secrets. Do not let install scripts
-      # read registry credentials on runs where a token is available.
-      - name: Install site dependencies
-        if: steps.scope.outputs.documentation_only != 'true'
-        working-directory: site
-        env:
-          GITHUB_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-        run: bun install --frozen-lockfile --ignore-scripts
-      - name: Validate tx 2
-        if: steps.scope.outputs.documentation_only != 'true'
-        run: bun run check
