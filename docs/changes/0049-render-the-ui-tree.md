@@ -70,18 +70,18 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 - [x] Description, validation, and layout
   - [x] Node types and whole-description validation with path reporting
   - [x] Cell layout for text, rows, columns, boxes, fixed sizes, `grow`, `gap`, and clipping
-- [ ] Drawing and the description cycle
-  - [ ] Draw from the laid-out result
-  - [ ] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
+- [x] Drawing and the description cycle
+  - [x] Draw from the laid-out result
+  - [x] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
   - [x] Pass the available size to `view` and arguments to `open`
-- [ ] Keys, focus routing, and reload
+- [x] Keys, focus routing, and reload
   - [x] Normalise key names in one table and filter reserved keys
   - [x] Route keys to a focused node first and deliver its events with its `id`
-  - [ ] Reload the plugin on screen without restarting
-- [ ] Images
+  - [x] Reload the plugin on screen without restarting
+- [x] Images
   - [x] Inline vector markup with external references disabled
   - [x] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
-  - [ ] Empty while loading, placeholder on failure
+  - [x] Empty while loading, placeholder on failure
 - [x] Failure screen
   - [x] Show name, message, file and position, and the reload and home keys
   - [x] Keep host paths and environment values out of it
