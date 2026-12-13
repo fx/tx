@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 12] = [
+pub const SCENARIOS: [(&str, Scenario); 13] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -30,6 +30,10 @@ pub const SCENARIOS: [(&str, Scenario); 12] = [
     ),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
+    (
+        "a promise-form dialog takes keys, settles after its flash and refuses a second",
+        dialogs,
+    ),
     ("each reserved key reaches the application", reserved),
     ("F8 reloads the edited plugin", reload),
     ("failure screens", failures),
@@ -416,6 +420,40 @@ fn demo(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     }
     page.close()?;
     Ok(notes)
+}
+
+fn chosen(page: &mut Page<'_>, position: usize) -> Result<(), String> {
+    for _ in 0..position {
+        page.key(&named("ArrowDown", "ArrowDown", 40, "down").down)?;
+    }
+    page.key(&named("Enter", "Enter", 13, "enter").down)
+}
+
+fn dialogs(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    page.click()?;
+    page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    page.shows("choose a scenario")?;
+    chosen(&mut page, 10)?;
+    page.shows("Commit message")?;
+    for stroke in [letter("h"), letter("i")] {
+        page.key(&stroke.down)?;
+    }
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    let answered = "tx.input: \"hi\"";
+    page.shows(answered)?;
+    chosen(&mut page, 11)?;
+    page.shows("First question")?;
+    page.key(&letter("x").down)?;
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    let refused = "tx.select is refused: a dialog is already open; first: \"x\"";
+    page.shows(refused)?;
+    page.close()?;
+    Ok(vec![
+        format!("answered: {answered}"),
+        format!("second dialog: {refused}"),
+    ])
 }
 
 fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {

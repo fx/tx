@@ -267,8 +267,10 @@ impl Deployment {
                 .to_string()
                 .as_bytes(),
         )?;
-        let index = fs::read(source.join("index.ts")).map_err(|error| error.to_string())?;
-        write(&demo.join("index.ts"), &index)?;
+        for module in ["index.ts", "dialogs.ts"] {
+            let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
+            write(&demo.join(module), &bytes)?;
+        }
         for asset in fs::read_dir(source.join("assets")).map_err(|error| error.to_string())? {
             let asset = asset.map_err(|error| error.to_string())?.path();
             let bytes = fs::read(&asset).map_err(|error| error.to_string())?;
