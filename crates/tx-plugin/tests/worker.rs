@@ -18,7 +18,7 @@ use tx_plugin::{
     Limits, Offer, Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target,
     block_on, listing, oversized_clipboard,
 };
-use tx_plugin::{Change, Entry, Shelf, stored};
+use tx_plugin::{Change, Entry, Name, Shelf, stored};
 
 const VERSION: &str = "3.0.0-test";
 const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
@@ -2545,6 +2545,29 @@ fn on_the_web_a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() 
     assert_eq!(
         page.shown(),
         json!({ "ok": { "same": true, "unit": 0xdc00, "named": 0xd83d, "others": true } })
+    );
+}
+
+#[test]
+fn on_the_web_a_value_too_deep_for_the_isolate_to_parse_rejects_the_read() {
+    let mut page = storing("tools/notes");
+    let mut entry = Entry::default();
+    entry.set(
+        Name::of("deep"),
+        format!("{}{}", "[".repeat(100_000), "]".repeat(100_000)),
+    );
+    entry.set(Name::of("shallow"), String::from("1"));
+    page.kept
+        .0
+        .borrow_mut()
+        .insert(String::from("tools/notes"), entry);
+    assert_eq!(
+        page.store(&json!(["read", "deep"])),
+        json!({ "error": "Maximum call stack size exceeded" })
+    );
+    assert_eq!(
+        page.store(&json!(["read", "shallow"])),
+        json!({ "ok": { "value": 1 } })
     );
 }
 

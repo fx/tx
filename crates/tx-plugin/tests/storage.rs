@@ -52,6 +52,7 @@ const act = (order: any): Promise<unknown> => {
   if (order.unpairedRead !== undefined) {
     return tx.storage.read("k\ud800").then((back) => JSON.stringify(back));
   }
+  if (order.nested !== undefined) return tx.storage.read(order.nested).then((value) => Array.isArray(value));
   if (order.mutate !== undefined) {
     return tx.storage.read(order.mutate).then((value: any) => { value.added = true; value.list.push(2); return value; });
   }
@@ -585,4 +586,23 @@ fn a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() {
             r#"{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}"#
         ))
     );
+}
+
+#[test]
+fn a_value_too_deep_for_the_isolate_to_parse_rejects_the_read_and_the_plugin_continues() {
+    let shelf = Arc::new(Memory::default());
+    let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    shelf.seed("tools/notes", &json!({ "shallow": [1] }));
+    shelf
+        .change("tools/notes", &mut |entry| {
+            entry.set(Name::of("deep"), deep.clone());
+            true
+        })
+        .expect("the entry is seeded");
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    assert_eq!(
+        rig.act(&json!({ "nested": "deep" })),
+        error("Maximum call stack size exceeded", "RangeError")
+    );
+    assert_eq!(rig.act(&json!({ "nested": "shallow" })), ok(&json!(true)));
 }

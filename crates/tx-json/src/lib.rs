@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Value, value::RawValue};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +134,10 @@ impl<'a> Scan<'a> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Object(Vec<(Name, String)>);
+pub struct Object {
+    members: Vec<(Name, String)>,
+    index: HashMap<Vec<u16>, usize>,
+}
 
 impl Object {
     pub fn parse(text: &str) -> Result<Option<Self>, serde_json::Error> {
@@ -166,47 +171,53 @@ impl Object {
 
     #[must_use]
     pub fn get(&self, name: &Name) -> Option<&str> {
-        self.0
-            .iter()
-            .find(|(member, _)| member.units == name.units)
-            .map(|(_, value)| value.as_str())
+        let at = *self.index.get(&name.units)?;
+        self.members.get(at).map(|(_, value)| value.as_str())
     }
 
     pub fn set(&mut self, name: Name, value: String) {
-        match self
-            .0
-            .iter_mut()
-            .find(|(member, _)| member.units == name.units)
-        {
-            Some((_, kept)) => *kept = value,
-            None => self.0.push((name, value)),
+        let kept = self
+            .index
+            .get(&name.units)
+            .and_then(|at| self.members.get_mut(*at));
+        if let Some((_, kept)) = kept {
+            *kept = value;
+        } else {
+            self.index.insert(name.units.clone(), self.members.len());
+            self.members.push((name, value));
         }
     }
 
     pub fn remove(&mut self, name: &Name) -> bool {
-        self.retain(|member| member.units != name.units)
+        self.index.contains_key(&name.units) && self.retain(|member| member.units != name.units)
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&Name) -> bool) -> bool {
-        let before = self.0.len();
-        self.0.retain(|(name, _)| keep(name));
-        self.0.len() != before
+        let before = self.members.len();
+        self.members.retain(|(name, _)| keep(name));
+        self.index = self
+            .members
+            .iter()
+            .enumerate()
+            .map(|(at, (name, _))| (name.units.clone(), at))
+            .collect();
+        self.members.len() != before
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.members.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.members.is_empty()
     }
 
     #[must_use]
     pub fn compact(&self) -> String {
         let members: Vec<String> = self
-            .0
+            .members
             .iter()
             .map(|(name, value)| format!("{}:{}", name.literal, minified(value)))
             .collect();
@@ -215,14 +226,23 @@ impl Object {
 
     #[must_use]
     pub fn text(&self, depth: usize) -> String {
-        if self.0.is_empty() {
+        self.lines(depth, str::to_owned)
+    }
+
+    #[must_use]
+    pub fn spread(&self, depth: usize) -> String {
+        self.lines(depth, minified)
+    }
+
+    fn lines(&self, depth: usize, written: fn(&str) -> String) -> String {
+        if self.members.is_empty() {
             return String::from("{}");
         }
         let indent = "  ".repeat(depth);
         let members: Vec<String> = self
-            .0
+            .members
             .iter()
-            .map(|(name, value)| format!("{indent}  {}: {value}", name.literal))
+            .map(|(name, value)| format!("{indent}  {}: {}", name.literal, written(value)))
             .collect();
         format!("{{\n{}\n{indent}}}", members.join(",\n"))
     }
@@ -248,48 +268,6 @@ pub fn minified(raw: &str) -> String {
         match next {
             '"' => quoted(&mut chars, &mut out),
             ' ' | '\t' | '\n' | '\r' => {}
-            _ => out.push(next),
-        }
-    }
-    out
-}
-
-fn closing(open: char) -> char {
-    if open == '{' { '}' } else { ']' }
-}
-
-#[must_use]
-pub fn indented(raw: &str, depth: usize) -> String {
-    let compact = minified(raw);
-    let mut out = String::with_capacity(compact.len() * 2);
-    let mut chars = compact.chars().peekable();
-    let mut level = depth + 1;
-    let line = |out: &mut String, level: usize| {
-        out.push('\n');
-        out.push_str(&"  ".repeat(level));
-    };
-    while let Some(next) = chars.next() {
-        match next {
-            '"' => quoted(&mut chars, &mut out),
-            '{' | '[' if chars.next_if_eq(&closing(next)).is_some() => {
-                out.push(next);
-                out.push(closing(next));
-            }
-            '{' | '[' => {
-                out.push(next);
-                level += 1;
-                line(&mut out, level);
-            }
-            '}' | ']' => {
-                level -= 1;
-                line(&mut out, level);
-                out.push(next);
-            }
-            ',' => {
-                out.push(',');
-                line(&mut out, level);
-            }
-            ':' => out.push_str(": "),
             _ => out.push(next),
         }
     }

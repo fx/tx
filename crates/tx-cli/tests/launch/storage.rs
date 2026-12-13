@@ -181,11 +181,7 @@ fn an_unpaired_surrogate_round_trips_and_the_rest_of_the_document_is_kept() {
     "other/board": {"k\ud800": "v\udfff", "n": 1.50e2},
     "tools/notes": {
       "seed": "\ud800",
-      "k\ud800": {
-        "list": [
-          "\udc00x"
-        ]
-      }
+      "k\ud800": {"list":["\udc00x"]}
     }
   }
 }

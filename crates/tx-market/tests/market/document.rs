@@ -135,9 +135,7 @@ fn unpaired_surrogates_anywhere_in_the_document_survive_a_write_and_a_removal() 
     "tools/\ud800": {"k\ud800": "v\udfff", "n": 1.50e2},
     "other/notes": {
       "\udc00": "\ud800",
-      "k\udbff": [
-        "\ude00"
-      ]
+      "k\udbff": ["\ude00"]
     }
   }
 }
@@ -148,6 +146,24 @@ fn unpaired_surrogates_anywhere_in_the_document_survive_a_write_and_a_removal() 
     assert_eq!(
         fs::read_to_string(&path).expect("the document"),
         "{\n  \"\\ud800odd\": {\"\\udc00\": [1, \"\\udfff\"]},\n  \"plugins\": {}\n}\n"
+    );
+}
+
+#[test]
+fn a_deeply_nested_value_is_written_at_about_its_compact_size() {
+    let sandbox = Sandbox::new();
+    let path = located(&sandbox);
+    let deep = format!("{}{}", "[".repeat(2000), "]".repeat(2000));
+    change_entry(&path, "tools/notes", &mut |entry| {
+        entry.set(Name::of("deep"), deep.clone());
+        true
+    })
+    .expect("a write");
+    let written = fs::read_to_string(&path).expect("the document");
+    assert!(written.len() < deep.len() + 200, "{} bytes", written.len());
+    assert_eq!(
+        entry(&path, "tools/notes").map(|entry| entry.get(&Name::of("deep")).map(str::to_owned)),
+        Ok(Some(deep))
     );
 }
 

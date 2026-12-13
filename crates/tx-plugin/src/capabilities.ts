@@ -267,7 +267,9 @@ const settle = (link: Link, answer: Answer): void => {
   }
   link.pending.delete(answer.id);
   if (answer.ok) {
-    waiting.resolve(delivered(waiting.kind, answer.json, answer.bytes));
+    waiting.resolve(
+      guarded(() => intrinsic.promise.resolve(delivered(waiting.kind, answer.json, answer.bytes))),
+    );
   } else {
     waiting.reject(new intrinsic.error(answer.json));
   }

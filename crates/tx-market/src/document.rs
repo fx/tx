@@ -6,13 +6,18 @@ use std::{
 };
 
 use serde_json::Value;
-use tx_json::{Name, Object, indented};
+use tx_json::{Name, Object};
 
 use crate::describe;
 
 pub const PLUGINS: &str = "plugins";
 
 static WRITING: Mutex<()> = Mutex::new(());
+
+fn rendered(value: &Value) -> String {
+    let text = serde_json::to_string_pretty(value).unwrap_or_default();
+    text.replace('\n', "\n  ")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Document {
@@ -29,8 +34,7 @@ impl Document {
     }
 
     pub fn set(&mut self, name: &str, value: &Value) {
-        self.members
-            .set(Name::of(name), indented(&value.to_string(), 0));
+        self.members.set(Name::of(name), rendered(value));
     }
 
     fn plugins(&self) -> Result<Object, String> {
@@ -61,7 +65,7 @@ impl Document {
 
     pub fn set_entry(&mut self, scope: &str, entry: &Object) -> Result<(), String> {
         let mut plugins = self.plugins()?;
-        plugins.set(Name::of(scope), indented(&entry.compact(), 1));
+        plugins.set(Name::of(scope), entry.spread(2));
         self.members.set(Name::of(PLUGINS), plugins.text(1));
         Ok(())
     }

@@ -1,5 +1,7 @@
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
-use tx_json::{Name, Object, indented, minified};
+use tx_json::{Name, Object, minified};
 
 fn literal(text: &str) -> Name {
     Name::literal(text).expect("a JSON string")
@@ -112,21 +114,42 @@ fn minifying_drops_only_the_space_between_tokens() {
 }
 
 #[test]
-fn indenting_matches_serde_s_pretty_form_at_each_depth() {
-    let value = json!({ "a": [1, { "b": {}, "c": [] }], "d": "x, y: {z} [w]", "e": { "f": null } });
-    let pretty = serde_json::to_string_pretty(&value).expect("pretty");
-    for depth in [0, 1, 3] {
-        assert_eq!(
-            indented(&value.to_string(), depth),
-            pretty.replace('\n', &format!("\n{}", "  ".repeat(depth + 1)))
-        );
-    }
-    assert_eq!(indented("1.50e2", 0), "1.50e2");
-    assert_eq!(indented(" [ ] ", 0), "[]");
+fn spreading_puts_each_member_on_its_own_line_with_its_value_compact() {
+    let object = Object::parse(r#"{"a": [ 1, { "b" : [] } ], "\ud800": "x y"}"#)
+        .expect("valid JSON")
+        .expect("an object");
     assert_eq!(
-        indented(r#"{"\ud800":["\udc00"]}"#, 0),
-        "{\n    \"\\ud800\": [\n      \"\\udc00\"\n    ]\n  }"
+        object.spread(2),
+        "{\n      \"a\": [1,{\"b\":[]}],\n      \"\\ud800\": \"x y\"\n    }"
     );
-    let reparsed: Value = serde_json::from_str(&indented(&value.to_string(), 2)).expect("JSON");
-    assert_eq!(reparsed, value);
+    assert_eq!(Object::default().spread(2), "{}");
+    let plain = Object::parse(r#"{"a": [ 1, { "b" : [] } ], "c": "x y"}"#)
+        .expect("valid JSON")
+        .expect("an object");
+    let reparsed: Value = serde_json::from_str(&plain.spread(0)).expect("JSON");
+    assert_eq!(reparsed, json!({ "a": [1, { "b": [] }], "c": "x y" }));
+}
+
+#[test]
+fn an_object_of_many_members_is_parsed_and_rewritten_in_linear_time() {
+    let members: Vec<String> = (0..100_000)
+        .map(|index| format!("\"k{index}\":{index}"))
+        .collect();
+    let text = format!("{{{},\"k0\":\"last\"}}", members.join(","));
+    let started = Instant::now();
+    let mut object = Object::parse(&text)
+        .expect("valid JSON")
+        .expect("an object");
+    for index in (0..100_000).step_by(7) {
+        assert!(object.get(&Name::of(&format!("k{index}"))).is_some());
+        object.set(Name::of(&format!("n{index}")), String::from("0"));
+    }
+    let rewritten = object.compact();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(object.len(), 100_000 + 100_000_usize.div_ceil(7));
+    assert!(rewritten.starts_with("{\"k0\":\"last\",\"k1\":1,"));
 }
