@@ -1,11 +1,12 @@
-use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Duration};
 
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
-    Appearance, Clock, Frame, Glyph, Hue, KEYS, Launch, Modifier, Modifiers, Pacer, Press,
-    Reserved, Session, Size, Steady, Theme, Variable, diagnostic, layout, press, unclaimed,
-    unclaimed_on_the_web, width,
+    Appearance, Clock, First, Frame, Glyph, Home, Hue, Inbox, KEYS, Launch, Message, Modifier,
+    Modifiers, Pacer, Press, Reserved, Session, Sessions, Size, Start, Steady, Theme, Update,
+    Variable, Waited, Waiting, diagnostic, layout, press, serve, unclaimed, unclaimed_on_the_web,
+    width,
 };
 
 const SIZE: Size = Size {
@@ -61,6 +62,18 @@ impl Market {
 
     fn open(&self) -> Session<Desktop> {
         self.open_with(&[], &Manual::default())
+    }
+
+    fn sessions_tall(&self, clock: &Manual) -> Sessions<Desktop> {
+        block_on(Sessions::start(
+            Desktop::new("3.0.0-test", Limits::default()),
+            Start {
+                home: Home::Unclaimed,
+                first: First::Plugin(self.launch(&[])),
+            },
+            Rc::new(clock.clone()),
+            TALL,
+        ))
     }
 
     fn open_tall(&self, clock: &Manual) -> Session<Desktop> {
@@ -1281,4 +1294,122 @@ fn the_reference_multiple_column_is_laid_out_cell_for_cell() {
         assert_eq!(inks(frame, row, 2..=3), vec![marker; 2], "{row}");
         assert_eq!(inks(frame, row, 4..=15), vec![content; 12], "{row}");
     }
+}
+
+struct Scripted {
+    clock: Manual,
+    step: Duration,
+    script: VecDeque<Waited>,
+    timeouts: Vec<Option<Duration>>,
+}
+
+impl Inbox for Scripted {
+    fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+        self.timeouts.push(timeout);
+        self.clock.advance(self.step);
+        Box::pin(std::future::ready(
+            self.script.pop_front().unwrap_or(Waited::Closed),
+        ))
+    }
+}
+
+fn scripted(clock: &Manual, step: Duration, script: Vec<Waited>) -> Scripted {
+    Scripted {
+        clock: clock.clone(),
+        step,
+        script: script.into(),
+        timeouts: Vec::new(),
+    }
+}
+
+#[test]
+fn a_flood_of_messages_does_not_hold_back_the_confirmation_flash() {
+    let clock = Manual::default();
+    let sessions = Market::new(EMBEDDED).sessions_tall(&clock);
+    let mut script = vec![
+        Waited::Message(Message::Press(key("down"))),
+        Waited::Message(Message::Press(key("enter"))),
+    ];
+    for at in 0..60 {
+        script.push(Waited::Message(if at % 2 == 0 {
+            Message::Resize(TALL)
+        } else {
+            Message::ImageArrived
+        }));
+    }
+    let step = Duration::from_millis(10);
+    let mut inbox = scripted(&clock, step, script);
+    let mut seen: Vec<(Duration, String, bool)> = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        let line = update.frame.text().into_iter().next().unwrap_or_default();
+        seen.push((clock.now(), line, update.answered));
+        true
+    }));
+    let entered = Duration::from_millis(20);
+    assert_eq!(seen[2], (entered, String::new(), true));
+    let settled = seen
+        .iter()
+        .find(|(_, line, _)| line.starts_with("submit:branch"))
+        .map(|(at, _, _)| *at)
+        .expect("the selection settles while messages keep arriving");
+    assert_eq!(settled, entered + Duration::from_millis(120));
+    assert_eq!(seen.len(), 63);
+    assert!(seen[3..].iter().all(|(_, _, answered)| !answered));
+}
+
+#[test]
+fn a_host_notice_has_no_deadline_and_a_tick_leaves_it_alone() {
+    let mut sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Home,
+        },
+        Rc::new(Manual::default()),
+        TALL,
+    ));
+    let before = sessions.frame().text();
+    assert_eq!((sessions.until(), sessions.overdue()), (None, false));
+    block_on(sessions.tick());
+    assert_eq!(sessions.frame().text(), before);
+}
+
+#[test]
+fn the_loop_ticks_on_a_timeout_and_stops_when_either_side_closes() {
+    let clock = Manual::default();
+    let source = r#"tx.mount({ view: () => ({ type: "input", id: "i", focus: true, request: { message: "Name" } }) as unknown as Node });
+"#;
+    let market = Market::new(source);
+    let blink = Duration::from_millis(500);
+    let mut inbox = scripted(&clock, blink, vec![Waited::Timeout, Waited::Timeout]);
+    let mut rows = Vec::new();
+    block_on(serve(
+        market.sessions_tall(&clock),
+        &mut inbox,
+        &mut |update: Update| {
+            rows.push(update.frame.text()[1].clone());
+            true
+        },
+    ));
+    assert_eq!(rows, ["│ █      │", "│        │", "│ █      │"]);
+    assert_eq!(inbox.timeouts, [Some(blink), Some(blink), Some(blink)]);
+    let mut sent = 0;
+    let mut never = scripted(&clock, blink, vec![Waited::Timeout]);
+    block_on(serve(
+        market.sessions_tall(&clock),
+        &mut never,
+        &mut |_: Update| {
+            sent += 1;
+            false
+        },
+    ));
+    assert_eq!((sent, never.timeouts.len()), (1, 0));
+    let quiet = Market::new("tx.mount({ view: () => ({ type: \"text\", text: \"still\" }) });\n");
+    let mut idle = scripted(&clock, blink, Vec::new());
+    block_on(serve(
+        quiet.sessions_tall(&clock),
+        &mut idle,
+        &mut |_: Update| true,
+    ));
+    assert_eq!(idle.timeouts, [None]);
 }

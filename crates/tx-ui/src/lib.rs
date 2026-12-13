@@ -4,6 +4,7 @@ mod dialog;
 mod keys;
 mod layout;
 mod picture;
+mod serve;
 mod session;
 mod sessions;
 mod theme;
@@ -21,6 +22,7 @@ pub use picture::{
     ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, inline,
     oversized, rendered,
 };
+pub use serve::{Inbox, Message, Update, Waited, Waiting, serve};
 #[cfg(not(target_family = "wasm"))]
 pub use session::Steady;
 pub use session::{Clock, KEYS, Launch, Session, diagnostic, unclaimed, unclaimed_on_the_web};

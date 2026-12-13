@@ -179,6 +179,7 @@ pub struct Session<E: Engine> {
     shown: Shown<E::Isolate>,
     dialogs: Dialogs,
     frame: Frame,
+    composed: Duration,
 }
 
 fn look(now: Duration) -> Look {
@@ -209,6 +210,7 @@ impl<E: Engine> Session<E> {
             shown: Shown::Failed(failure(NOT_STARTED)),
             dialogs: Dialogs::default(),
             frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+            composed: Duration::ZERO,
         }
     }
 
@@ -277,12 +279,23 @@ impl<E: Engine> Session<E> {
         let Shown::Running(running) = &self.shown else {
             return None;
         };
-        let now = self.clock.now();
+        let drawn = self.composed;
         let asked = running
             .asked
             .as_ref()
-            .and_then(|asked| asked.dialog.due(look(now)));
-        asked.into_iter().chain(self.dialogs.due(now)).min()
+            .and_then(|asked| asked.dialog.due(look(drawn)));
+        asked.into_iter().chain(self.dialogs.due(drawn)).min()
+    }
+
+    #[must_use]
+    pub fn until(&self) -> Option<Duration> {
+        let now = self.clock.now();
+        self.due().map(|due| due.saturating_sub(now))
+    }
+
+    #[must_use]
+    pub fn overdue(&self) -> bool {
+        self.until().is_some_and(|until| until.is_zero())
     }
 
     pub async fn tick(&mut self) {
@@ -297,6 +310,7 @@ impl<E: Engine> Session<E> {
         let events = self.dialogs.tick(now);
         if settled.is_none() && events.is_empty() {
             self.frame = Self::composed(running, self.size, &self.dialogs, now);
+            self.composed = now;
             return;
         }
         let outcome = Self::reacted(running, settled, events, now).await;
@@ -396,13 +410,13 @@ impl<E: Engine> Session<E> {
         };
         let act = Act::of(key, pasted);
         if let Some(asked) = &mut running.asked {
-            match asked.dialog.act(&act, now) {
-                Some(outcome) => {
-                    let id = asked.id;
-                    let answered = Self::answered(running, id, outcome, now).await;
-                    self.after(answered).await;
-                }
-                None => self.frame = Self::composed(running, self.size, &self.dialogs, now),
+            if let Some(outcome) = asked.dialog.act(&act, now) {
+                let id = asked.id;
+                let answered = Self::answered(running, id, outcome, now).await;
+                self.after(answered).await;
+            } else {
+                self.frame = Self::composed(running, self.size, &self.dialogs, now);
+                self.composed = now;
             }
             return;
         }
@@ -413,6 +427,7 @@ impl<E: Engine> Session<E> {
         let outcome = match answer {
             Answer::Consumed => {
                 self.frame = Self::composed(running, self.size, &self.dialogs, now);
+                self.composed = now;
                 return;
             }
             Answer::Passed => {
@@ -503,6 +518,7 @@ impl<E: Engine> Session<E> {
                 running.root = root;
                 running.focused = focused;
                 self.frame = Self::composed(running, self.size, &self.dialogs, now);
+                self.composed = now;
             }
             Err(failure) => self.fail(failure),
         }

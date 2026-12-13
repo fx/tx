@@ -127,8 +127,13 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     #[must_use]
-    pub fn due(&self) -> Option<Duration> {
-        self.current().and_then(Session::due)
+    pub fn until(&self) -> Option<Duration> {
+        self.current().and_then(Session::until)
+    }
+
+    #[must_use]
+    pub fn overdue(&self) -> bool {
+        self.current().is_some_and(Session::overdue)
     }
 
     pub async fn tick(&mut self) {

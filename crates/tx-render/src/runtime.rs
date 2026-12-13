@@ -1,49 +1,4 @@
-use std::time::Duration;
-
-use tx_plugin::{Engine, Plugin};
-use tx_ui::{Frame, Press, Sessions, Size};
-
-pub enum Message {
-    Press(Press),
-    Resize(Size),
-    ImageArrived,
-}
-
-pub struct Update {
-    pub frame: Frame,
-    pub answered: bool,
-    pub plugin: Option<Plugin>,
-}
-
-enum Waited {
-    Message(Message),
-    Timeout,
-    Closed,
-}
-
-fn update<E: Engine + Clone>(sessions: &Sessions<E>, answered: bool) -> Update {
-    Update {
-        frame: sessions.frame().clone(),
-        answered,
-        plugin: sessions.plugin().cloned(),
-    }
-}
-
-async fn handle<E: Engine + Clone>(sessions: &mut Sessions<E>, waited: Waited) -> Option<bool> {
-    let answered = matches!(waited, Waited::Message(Message::Press(_)));
-    match waited {
-        Waited::Message(Message::Press(press)) => sessions.press(&press).await,
-        Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
-        Waited::Message(Message::ImageArrived) => sessions.image_arrived().await,
-        Waited::Timeout => sessions.tick().await,
-        Waited::Closed => return None,
-    }
-    Some(answered)
-}
-
-fn until(due: Duration, now: Duration) -> Duration {
-    due.saturating_sub(now)
-}
+pub use tx_ui::{Message, Update};
 
 pub struct Window {
     pub(crate) link: Link,
@@ -53,14 +8,16 @@ pub struct Window {
 #[cfg(not(target_family = "wasm"))]
 mod target {
     use std::{
+        future::ready,
         rc::Rc,
         sync::mpsc::{self, RecvTimeoutError},
+        time::Duration,
     };
 
     use tx_plugin::{Engine, block_on};
-    use tx_ui::{Clock, Sessions, Start, Steady};
+    use tx_ui::{Inbox, Message, Sessions, Start, Steady, Update, Waited, Waiting};
 
-    use super::{Message, Update, Waited, Window, handle, until, update};
+    use super::Window;
 
     pub struct Link(mpsc::Sender<Message>);
 
@@ -73,6 +30,23 @@ mod target {
     pub struct Server {
         messages: mpsc::Receiver<Message>,
         frames: async_channel::Sender<Update>,
+    }
+
+    struct Queue(mpsc::Receiver<Message>);
+
+    impl Inbox for Queue {
+        fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+            let received = match timeout {
+                Some(timeout) => self.0.recv_timeout(timeout),
+                None => self.0.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let waited = match received {
+                Ok(message) => Waited::Message(message),
+                Err(RecvTimeoutError::Timeout) => Waited::Timeout,
+                Err(RecvTimeoutError::Disconnected) => Waited::Closed,
+            };
+            Box::pin(ready(waited))
+        }
     }
 
     #[must_use]
@@ -97,29 +71,14 @@ mod target {
                 Err(_) => return,
             }
         };
-        let clock = Rc::new(Steady::started());
-        let shared: Rc<dyn Clock> = clock.clone();
-        let mut sessions = block_on(Sessions::start(engine, start, shared, size));
-        if frames.send_blocking(update(&sessions, false)).is_err() {
-            return;
-        }
-        loop {
-            let received = match sessions.due() {
-                Some(due) => messages.recv_timeout(until(due, clock.now())),
-                None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            let waited = match received {
-                Ok(message) => Waited::Message(message),
-                Err(RecvTimeoutError::Timeout) => Waited::Timeout,
-                Err(RecvTimeoutError::Disconnected) => Waited::Closed,
-            };
-            let Some(answered) = block_on(handle(&mut sessions, waited)) else {
-                return;
-            };
-            if frames.send_blocking(update(&sessions, answered)).is_err() {
-                return;
-            }
-        }
+        block_on(async {
+            let clock = Rc::new(Steady::started());
+            let sessions = Sessions::start(engine, start, clock, size).await;
+            tx_ui::serve(sessions, &mut Queue(messages), &mut |update| {
+                frames.send_blocking(update).is_ok()
+            })
+            .await;
+        });
     }
 }
 
@@ -134,10 +93,10 @@ mod target {
     };
 
     use tx_plugin::Engine;
-    use tx_ui::{Clock, Sessions, Start};
+    use tx_ui::{Clock, Inbox, Message, Sessions, Start, Update, Waited, Waiting};
     use wasm_bindgen_futures::JsFuture;
 
-    use super::{Message, Update, Waited, Window, handle, until, update};
+    use super::Window;
 
     pub struct Link(async_channel::Sender<Message>);
 
@@ -150,19 +109,6 @@ mod target {
     pub struct Server {
         messages: async_channel::Receiver<Message>,
         frames: async_channel::Sender<Update>,
-    }
-
-    #[must_use]
-    pub fn channels() -> (Window, Server) {
-        let (sender, messages) = async_channel::unbounded();
-        let (frames, updates) = async_channel::unbounded();
-        (
-            Window {
-                link: Link(sender),
-                updates,
-            },
-            Server { messages, frames },
-        )
     }
 
     struct Performance(Option<web_sys::Performance>);
@@ -189,7 +135,7 @@ mod target {
         drop(JsFuture::from(promise).await);
     }
 
-    async fn wait(
+    async fn waited(
         messages: &async_channel::Receiver<Message>,
         timeout: Option<Duration>,
     ) -> Waited {
@@ -210,6 +156,27 @@ mod target {
         .await
     }
 
+    struct Queue(async_channel::Receiver<Message>);
+
+    impl Inbox for Queue {
+        fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+            Box::pin(waited(&self.0, timeout))
+        }
+    }
+
+    #[must_use]
+    pub fn channels() -> (Window, Server) {
+        let (sender, messages) = async_channel::unbounded();
+        let (frames, updates) = async_channel::unbounded();
+        (
+            Window {
+                link: Link(sender),
+                updates,
+            },
+            Server { messages, frames },
+        )
+    }
+
     pub async fn serve<E: Engine + Clone>(engine: E, start: Start<E::Isolate>, server: Server) {
         let Server { messages, frames } = server;
         let size = loop {
@@ -221,21 +188,11 @@ mod target {
         };
         let performance = web_sys::window().and_then(|window| window.performance());
         let clock = Rc::new(Performance(performance));
-        let shared: Rc<dyn Clock> = clock.clone();
-        let mut sessions = Sessions::start(engine, start, shared, size).await;
-        if frames.send(update(&sessions, false)).await.is_err() {
-            return;
-        }
-        loop {
-            let timeout = sessions.due().map(|due| until(due, clock.now()));
-            let waited = wait(&messages, timeout).await;
-            let Some(answered) = handle(&mut sessions, waited).await else {
-                return;
-            };
-            if frames.send(update(&sessions, answered)).await.is_err() {
-                return;
-            }
-        }
+        let sessions = Sessions::start(engine, start, clock, size).await;
+        tx_ui::serve(sessions, &mut Queue(messages), &mut |update| {
+            frames.try_send(update).is_ok()
+        })
+        .await;
     }
 }
 
