@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, ffi::OsStr, path::Path};
+use std::{collections::BTreeSet, ffi::OsStr, fs, path::Path};
 
 use tempfile::TempDir;
 
@@ -32,7 +32,7 @@ impl Failure {
 }
 
 enum Attempt {
-    Retrieved(Retrieved),
+    Retrieved(Manifest),
     Rejected(Failure),
     Failed(String),
 }
@@ -50,6 +50,34 @@ pub struct Retrieval<'a> {
     pub directory: &'a Path,
     pub environment: &'a Environment,
     pub full: bool,
+}
+
+fn empty(directory: &Path) -> Result<(), String> {
+    let entries = describe(
+        fs::read_dir(directory),
+        format_args!("cannot read the staging directory {}", directory.display()),
+    )?;
+    for entry in entries {
+        let path = describe(
+            entry,
+            format_args!("cannot read the staging directory {}", directory.display()),
+        )?
+        .path();
+        let removed = if is_real_directory(&path) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        describe(
+            removed,
+            format_args!("cannot empty {}", directory.display()),
+        )?;
+    }
+    Ok(())
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 fn rejected(error: &ManifestError) -> Attempt {
@@ -120,59 +148,44 @@ impl Retrieval<'_> {
         }
     }
 
-    fn clone(&self, candidate: &str, reduced: bool, remote: &Environment) -> Attempt {
-        let staging = match describe(
-            self.store.stage(),
-            format_args!("cannot create a staging directory"),
-        ) {
-            Ok(staging) => staging,
-            Err(message) => return Attempt::Rejected(Failure::new(message)),
-        };
+    fn clone(
+        &self,
+        candidate: &str,
+        reduced: bool,
+        remote: &Environment,
+        staging: &Path,
+    ) -> Result<Attempt, String> {
+        empty(staging)?;
         let mut arguments = git::args(&["clone", "--quiet"]);
         if reduced {
             arguments.extend(git::args(&["--filter=blob:none", "--sparse"]));
         }
-        arguments.extend([
-            OsStr::new("--"),
-            OsStr::new(candidate),
-            staging.path().as_os_str(),
-        ]);
+        arguments.extend([OsStr::new("--"), OsStr::new(candidate), staging.as_os_str()]);
         if let Err(message) = self.git(self.directory, &arguments, remote) {
             if reduced {
-                drop(staging);
-                return self.clone(candidate, false, remote);
+                return self.clone(candidate, false, remote, staging);
             }
-            return Attempt::Failed(message);
+            return Ok(Attempt::Failed(message));
         }
         if reduced {
-            match self.reduce(staging.path(), remote) {
-                Reduction::Validated(manifest) => {
-                    return Attempt::Retrieved(Retrieved { staging, manifest });
-                }
-                Reduction::Rejected(error) => return rejected(&error),
-                Reduction::Unsupported => {
-                    drop(staging);
-                    return self.clone(candidate, false, remote);
-                }
+            match self.reduce(staging, remote) {
+                Reduction::Validated(manifest) => return Ok(Attempt::Retrieved(manifest)),
+                Reduction::Rejected(error) => return Ok(rejected(&error)),
+                Reduction::Unsupported => return self.clone(candidate, false, remote, staging),
                 Reduction::Complete => {
                     if self
-                        .git(
-                            staging.path(),
-                            &git::args(&["sparse-checkout", "disable"]),
-                            remote,
-                        )
+                        .git(staging, &git::args(&["sparse-checkout", "disable"]), remote)
                         .is_err()
                     {
-                        drop(staging);
-                        return self.clone(candidate, false, remote);
+                        return self.clone(candidate, false, remote, staging);
                     }
                 }
             }
         }
-        match Manifest::load(staging.path()) {
-            Ok(manifest) => Attempt::Retrieved(Retrieved { staging, manifest }),
+        Ok(match Manifest::load(staging) {
+            Ok(manifest) => Attempt::Retrieved(manifest),
             Err(error) => rejected(&error),
-        }
+        })
     }
 
     pub fn retrieve(&self, source: &str) -> Result<Retrieved, Failure> {
@@ -181,10 +194,18 @@ impl Retrieval<'_> {
         let remote = git::remote_environment(self.git, self.directory, self.environment);
         let reduced = !self.full
             && git::supports_reduced_retrieval(self.git, self.directory, self.environment);
+        let staging = describe(
+            self.store.stage(),
+            format_args!("cannot create a staging directory"),
+        )
+        .map_err(Failure::new)?;
         let mut failures = Vec::new();
         for candidate in &attempts {
-            match self.clone(candidate, reduced, &remote) {
-                Attempt::Retrieved(retrieved) => return Ok(retrieved),
+            match self
+                .clone(candidate, reduced, &remote, staging.path())
+                .map_err(Failure::new)?
+            {
+                Attempt::Retrieved(manifest) => return Ok(Retrieved { staging, manifest }),
                 Attempt::Rejected(failure) => return Err(failure),
                 Attempt::Failed(message) => failures.push(message),
             }

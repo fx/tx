@@ -31,6 +31,24 @@ fn remote(sandbox: &Sandbox, name: &str) -> String {
     Sandbox::url(&sandbox.repository(name, &files(&owned)))
 }
 
+fn one_target(sandbox: &Sandbox, git: &Scripted) {
+    let targets: Vec<String> = git
+        .calls_to(&["clone"])
+        .into_iter()
+        .filter_map(|(arguments, _)| arguments.last().cloned())
+        .collect();
+    assert!(targets.len() > 1, "{targets:?}");
+    assert!(
+        targets.iter().all(|target| target == &targets[0]),
+        "{targets:?}"
+    );
+    let staging = sandbox.store().marketplaces().join(".staging-");
+    assert!(
+        targets[0].starts_with(&staging.display().to_string()),
+        "{targets:?}"
+    );
+}
+
 fn staging_left(sandbox: &Sandbox) -> Vec<String> {
     fs::read_dir(sandbox.store().marketplaces()).map_or_default(|entries| {
         entries
@@ -209,6 +227,7 @@ fn a_failing_reduction_falls_back_to_a_complete_clone() {
         assert_eq!(outcome.code, 0, "{failing:?}: {outcome:?}");
         assert!(sandbox.store().path("tools/assets/big.bin").is_file());
         assert_eq!(git.calls_to(&["clone"]).len(), 2);
+        one_target(&sandbox, &git);
     }
 }
 
@@ -281,6 +300,7 @@ fn a_failing_completion_falls_back_to_a_complete_clone() {
         "{outcome:?}"
     );
     assert_eq!(git.calls_to(&["clone"]).len(), 2);
+    one_target(&sandbox, &git);
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
 }
 
@@ -323,6 +343,7 @@ fn a_source_that_is_not_http_is_attempted_once() {
             .iter()
             .all(|(arguments, _)| arguments.contains(&source))
     );
+    one_target(&sandbox, &git);
     assert!(outcome.err.starts_with("tx: fatal: "), "{outcome:?}");
     assert!(!outcome.err.contains("SSH retry"));
 }
@@ -368,6 +389,7 @@ fn a_failed_https_clone_is_retried_over_ssh() {
     assert_eq!(outcome.code, 0, "{outcome:?}");
     let clones = git.calls_to(&["clone"]);
     assert_eq!(clones.len(), 3);
+    one_target(&sandbox, &git);
     assert!(
         clones[1]
             .0
@@ -672,6 +694,35 @@ fn a_rejected_reduced_clone_falls_back_to_a_complete_clone() {
     let outcome = sandbox.run_with(&git, sandbox.environment(), &["add", &source]);
     assert_eq!(outcome.code, 0, "{outcome:?}");
     assert_eq!(git.calls_to(&["clone"]).len(), 2);
+    one_target(&sandbox, &git);
     assert!(sandbox.store().path("tools/assets/big.bin").is_file());
+    assert_eq!(staging_left(&sandbox), Vec::<String>::new());
+}
+
+#[test]
+fn every_attempt_of_one_addition_clones_into_the_same_target() {
+    let sandbox = Sandbox::new();
+    let environment = rewrite(
+        &sandbox,
+        &[
+            (
+                "https://example.invalid/",
+                Sandbox::url(&sandbox.path("nowhere")) + "/",
+            ),
+            (
+                "git@example.invalid:",
+                Sandbox::url(&sandbox.path("nowhere-either")) + "/",
+            ),
+        ],
+    );
+    let git = Scripted::new(Vec::new());
+    let outcome = sandbox.run_with(
+        &git,
+        environment,
+        &["add", "https://example.invalid/owner/tools.git"],
+    );
+    assert_eq!(outcome.code, 1, "{outcome:?}");
+    assert_eq!(git.calls_to(&["clone"]).len(), 4);
+    one_target(&sandbox, &git);
     assert_eq!(staging_left(&sandbox), Vec::<String>::new());
 }
