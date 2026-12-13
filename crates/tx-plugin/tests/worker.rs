@@ -3279,3 +3279,96 @@ fn a_value_json_cannot_carry_exactly_is_refused_both_ways_on_the_web_as_on_the_d
     let tiny = sent[0]["args"][0]["tiny"].as_f64().unwrap_or_default();
     assert_eq!(tiny.to_bits(), 1.071_566_039_146_582_6e-75_f64.to_bits());
 }
+
+const NESTED: &str = r#"
+const nest = (levels: number): unknown => {
+  let value: unknown = [];
+  for (let level = 1; level < levels; level += 1) {
+    value = [value];
+  }
+  return value;
+};
+tx.provide({
+  returns: (_call: Call, levels: number) => nest(levels),
+  sends: (_call: Call, levels: number) =>
+    tx
+      .use<{ count: (value: unknown) => Promise<unknown> }>("words")
+      .count(nest(levels))
+      .then(
+        () => "sent",
+        (error: unknown) => `rejected: ${String(error)}`,
+      ),
+});
+"#;
+
+const CALL_DEPTH: usize = 64;
+
+fn nested_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    let mut seen = Vec::new();
+    for (id, function, levels) in [
+        (1, "returns", CALL_DEPTH),
+        (2, "returns", CALL_DEPTH + 1),
+        (3, "sends", CALL_DEPTH),
+        (4, "sends", CALL_DEPTH + 1),
+    ] {
+        seen.push(Seen::Replied(isolate.call(
+            Offer::Provider,
+            "",
+            &[json!(id), caller.clone(), json!(function), json!([levels])],
+        )));
+    }
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+fn nested(levels: usize) -> Value {
+    (1..levels).fold(json!([]), |inner, _| json!([inner]))
+}
+
+#[test]
+fn a_call_value_at_the_nesting_bound_crosses_and_one_level_deeper_is_refused_on_both_targets() {
+    let (mut desktop, mut page) = providers(NESTED);
+    let on_desktop = nested_steps(&mut desktop);
+    let on_the_web = nested_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop);
+    let Some(Seen::Asked(Ok(asked))) = on_the_web.last() else {
+        panic!("the answers are asked for, not {on_the_web:?}");
+    };
+    let deep = "nests deeper than 64 levels of arrays and objects, the bound on a call";
+    let inner = "[0]".repeat(CALL_DEPTH);
+    let answer = |call: u64, ok: bool, value: Value| {
+        (
+            String::from("answer"),
+            json!({ "call": call, "ok": ok, "value": value }),
+        )
+    };
+    let seen: Vec<(String, Value)> = asked
+        .iter()
+        .map(|request| (request.member.clone(), request.argument.clone()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            answer(1, true, nested(CALL_DEPTH)),
+            answer(
+                2,
+                false,
+                json!(format!(
+                    "the provider returned a value that is not plain data: result{inner} {deep}"
+                )),
+            ),
+            (
+                String::from("call"),
+                json!({ "provider": "words", "function": "count", "args": [nested(CALL_DEPTH)] }),
+            ),
+            answer(
+                4,
+                true,
+                json!(format!(
+                    "rejected: TypeError: words.count expects plain data: arguments[0]{inner} {deep}"
+                )),
+            ),
+        ]
+    );
+}

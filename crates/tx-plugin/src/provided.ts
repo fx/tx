@@ -8,6 +8,13 @@ interface Caller {
 
 type Delivered = readonly [number, Caller, string, readonly unknown[]];
 
+interface Depth {
+  readonly levels: number;
+  readonly reason: string;
+}
+
+type Carrier = (value: unknown, path: string, depth: Depth) => ReturnType<Copier>;
+
 const intrinsic = Object.freeze({
   keys: Object.keys,
   read: Reflect.get,
@@ -27,6 +34,14 @@ const intrinsic = Object.freeze({
   wellFormed: String.prototype.isWellFormed,
   formed: String.prototype.toWellFormed,
 });
+
+const CALL_DEPTH = 64;
+
+const deep = `nests deeper than ${CALL_DEPTH} levels of arrays and objects, the bound on a call`;
+
+const resultDepth: Depth = Object.freeze({ levels: CALL_DEPTH, reason: deep });
+
+const argumentsDepth: Depth = Object.freeze({ levels: CALL_DEPTH + 1, reason: deep });
 
 const offered = (functions: unknown): object => {
   if (typeof functions !== "object" || functions === null || intrinsic.isArray(functions)) {
@@ -67,7 +82,7 @@ const answer = (requests: Requests, call: number, ok: boolean, value: unknown): 
 };
 
 const calling =
-  (requests: Requests, copied: Copier, provider: string) =>
+  (requests: Requests, copied: Carrier, provider: string) =>
   (name: string, args: readonly unknown[]): Promise<unknown> => {
     if (!intrinsic.apply(intrinsic.wellFormed, name, [])) {
       return intrinsic.reject(
@@ -76,7 +91,7 @@ const calling =
         ),
       );
     }
-    const checked = copied(args, "arguments");
+    const checked = copied(args, "arguments", argumentsDepth);
     if (checked.problem !== undefined) {
       return intrinsic.reject(
         new intrinsic.typeError(`${provider}.${name} expects plain data: ${checked.problem}`),
@@ -89,12 +104,12 @@ const calling =
 
 const unplain = "the provider returned a value that is not plain data: ";
 
-const answered = (copied: Copier, value: unknown): readonly [boolean, unknown] => {
+const answered = (copied: Carrier, value: unknown): readonly [boolean, unknown] => {
   if (value === undefined) {
     return [true, undefined];
   }
   try {
-    const checked = copied(value, "result");
+    const checked = copied(value, "result", resultDepth);
     if (checked.problem === undefined) {
       return [true, checked.copy];
     }
@@ -106,7 +121,7 @@ const answered = (copied: Copier, value: unknown): readonly [boolean, unknown] =
 
 const settled = (
   requests: Requests,
-  copied: Copier,
+  copied: Carrier,
   id: number,
   outcome: Promise<unknown>,
 ): void => {
@@ -123,7 +138,7 @@ const settled = (
 
 const deliver = (
   requests: Requests,
-  copied: Copier,
+  copied: Carrier,
   provided: object | undefined,
   delivered: readonly unknown[],
 ): void => {
@@ -153,7 +168,7 @@ const deliver = (
 };
 
 const using =
-  (requests: Requests, connection: Connection, copied: Copier) =>
+  (requests: Requests, connection: Connection, copied: Carrier) =>
   <T>(provider: string): T => {
     if (typeof provider !== "string") {
       throw new intrinsic.typeError("tx.use expects a plugin name");
@@ -180,7 +195,7 @@ export interface Provision {
   readonly use: (requests: Requests, connection: Connection) => <T>(provider: string) => T;
 }
 
-export function provision(copier: Copier): Provision {
+export function provision(copier: Carrier): Provision {
   return intrinsic.freeze({
     offered,
     deliver: (

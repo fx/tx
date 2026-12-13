@@ -17,6 +17,13 @@ const intrinsic = Object.freeze({
 
 type Checked = readonly [string | undefined, unknown];
 
+interface Depth {
+  readonly levels: number;
+  readonly reason: string;
+}
+
+const unbounded: Depth = Object.freeze({ levels: Number.POSITIVE_INFINITY, reason: "" });
+
 interface Copy {
   [key: string]: unknown;
 }
@@ -68,7 +75,7 @@ const indexed = (names: readonly string[], length: number): boolean => {
   return true;
 };
 
-const listed = (value: object, path: string, holding: object[]): Checked => {
+const listed = (value: object, path: string, holding: object[], depth: Depth): Checked => {
   const length: unknown = intrinsic.read(value, "length");
   if (typeof length !== "number" || !indexed(intrinsic.keys(value), length)) {
     return refused(path, "is not a plain array");
@@ -76,7 +83,7 @@ const listed = (value: object, path: string, holding: object[]): Checked => {
   const copy: unknown[] = [];
   intrinsic.detach(copy, null);
   for (let index = 0; index < length; index += 1) {
-    const checked = plain(intrinsic.read(value, index), `${path}[${index}]`, holding);
+    const checked = plain(intrinsic.read(value, index), `${path}[${index}]`, holding, depth);
     if (checked[0] !== undefined) {
       return checked;
     }
@@ -85,13 +92,13 @@ const listed = (value: object, path: string, holding: object[]): Checked => {
   return [undefined, copy];
 };
 
-const named = (value: object, path: string, holding: object[]): Checked => {
+const named = (value: object, path: string, holding: object[], depth: Depth): Checked => {
   const names = intrinsic.keys(value);
   const copy: Copy = intrinsic.create(null);
   let index = 0;
   while (index < names.length) {
     const name = names[index] ?? "";
-    const checked = plain(intrinsic.read(value, name), `${path}.${name}`, holding);
+    const checked = plain(intrinsic.read(value, name), `${path}.${name}`, holding, depth);
     if (checked[0] !== undefined) {
       return checked;
     }
@@ -101,21 +108,21 @@ const named = (value: object, path: string, holding: object[]): Checked => {
   return [undefined, copy];
 };
 
-const structure = (value: object, path: string, holding: object[]): Checked => {
+const structure = (value: object, path: string, holding: object[], depth: Depth): Checked => {
   const prototype: object | null = intrinsic.prototypeOf(value);
   if (intrinsic.isArray(value)) {
     if (prototype !== intrinsic.arrayPrototype) {
       return refused(path, "is not a plain array");
     }
-    return listed(value, path, holding);
+    return listed(value, path, holding, depth);
   }
   if (prototype !== intrinsic.objectPrototype && prototype !== null) {
     return refused(path, construction(prototype));
   }
-  return named(value, path, holding);
+  return named(value, path, holding, depth);
 };
 
-function plain(value: unknown, path: string, holding: object[]): Checked {
+function plain(value: unknown, path: string, holding: object[], depth: Depth): Checked {
   const kind = primitive(value);
   if (kind !== undefined) {
     return refused(path, kind);
@@ -123,11 +130,14 @@ function plain(value: unknown, path: string, holding: object[]): Checked {
   if (typeof value !== "object" || value === null) {
     return [undefined, value];
   }
+  if (holding.length >= depth.levels) {
+    return refused(path, depth.reason);
+  }
   if (contains(holding, value)) {
     return refused(path, "refers to a node that contains it");
   }
   holding[holding.length] = value;
-  const checked = structure(value, path, holding);
+  const checked = structure(value, path, holding, depth);
   holding.length -= 1;
   return checked;
 }
@@ -179,13 +189,15 @@ const unrepresented = (value: unknown, path: string, leaf: Leaf): string | undef
   return undefined;
 };
 
-export const copied = (value: unknown, path = "root"): Copied => {
-  const checked = plain(value, path, []);
+const bounded = (value: unknown, path: string, depth: Depth): Copied => {
+  const checked = plain(value, path, [], depth);
   const result: Copied = intrinsic.create(null);
   result.problem = checked[0];
   result.copy = checked[1];
   return result;
 };
+
+export const copied = (value: unknown, path = "root"): Copied => bounded(value, path, unbounded);
 
 export const stored = (value: unknown, path = "root"): Copied => {
   const result = copied(value, path);
@@ -193,8 +205,8 @@ export const stored = (value: unknown, path = "root"): Copied => {
   return result;
 };
 
-export const carried = (value: unknown, path = "root"): Copied => {
-  const result = copied(value, path);
+export const carried = (value: unknown, path: string, depth: Depth): Copied => {
+  const result = bounded(value, path, depth);
   result.problem ??= unrepresented(result.copy, path, exact);
   return result;
 };

@@ -803,6 +803,7 @@ These are starting values, taken from the prototype. They are design values, not
 | One `fetch` response | 4 MiB |
 | Collected output of one program | 1 MiB for each of standard output and standard error |
 | Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
+| Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
 
 ### Storage Layout
 
@@ -874,3 +875,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-13 | The per-plugin storage bound added to the initial limits | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-13 | The start-up watchdog for a plugin's worker on the web added to the initial limits | — |
 | 2026-12-13 | The bound on a call between plugins set to 1 MiB for its arguments and for its result | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-13 | The nesting of a call's arguments and result bounded to 64 levels | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |

@@ -966,8 +966,16 @@ impl DesktopIsolate {
                 host.get::<_, Function>("taken")?.call::<_, String>(())
             })
         });
-        let list: Value = serde_json::from_str(&text?).unwrap_or_default();
-        Ok(HostRequest::listed(&list))
+        let list = serde_json::from_str::<Value>(&text?).map_err(|error| {
+            Failure::new(
+                Cause::Exception,
+                format!("the host cannot read the requests the plugin made: {error}"),
+            )
+        });
+        if let Err(failure) = &list {
+            self.failed = Some(failure.clone());
+        }
+        Ok(HostRequest::listed(&list?))
     }
 
     pub fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {
