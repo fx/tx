@@ -1,0 +1,373 @@
+use std::{cell::RefCell, fs, path::Path, rc::Rc};
+
+use serde_json::json;
+use tempfile::TempDir;
+use tx_plugin::{Desktop, Limits, Plugin};
+use tx_ui::{
+    Answer, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers, NodeEvent, Press,
+    Reserved, Session, Size, idle, layout, press,
+};
+
+const SIZE: Size = Size {
+    columns: 60,
+    rows: 8,
+};
+
+struct Market {
+    directory: TempDir,
+}
+
+impl Market {
+    fn new(source: &str) -> Self {
+        let market = Self {
+            directory: tempfile::tempdir().expect("a temporary directory"),
+        };
+        market.write(source);
+        market
+    }
+
+    fn root(&self) -> &Path {
+        self.directory.path()
+    }
+
+    fn write(&self, source: &str) {
+        fs::write(self.root().join("index.ts"), source).expect("the entry is written");
+    }
+
+    fn launch(&self, args: &[&str]) -> Launch {
+        Launch {
+            plugin: Plugin {
+                marketplace: self.root().to_path_buf(),
+                entry: String::from("index.ts"),
+            },
+            name: String::from("sample"),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        }
+    }
+
+    fn open_with(&self, args: &[&str], interaction: Box<dyn Interaction>) -> Session<Desktop> {
+        Session::open(
+            Desktop::new("3.0.0-test", Limits::default()),
+            self.launch(args),
+            interaction,
+            SIZE,
+        )
+    }
+
+    fn open(&self) -> Session<Desktop> {
+        self.open_with(&[], Box::new(Inert))
+    }
+}
+
+fn key(name: &str) -> Press {
+    press(name, None, Modifiers::default()).expect("a key the table knows")
+}
+
+fn shown(session: &Session<Desktop>) -> Vec<String> {
+    session.frame().text()
+}
+
+fn first(session: &Session<Desktop>) -> String {
+    shown(session).into_iter().next().unwrap_or_default()
+}
+
+const COUNTER: &str = "let count = 0;\nconst seen: string[] = [];\ntx.mount({\n  view: () => ({ type: \"text\", text: `count ${count} keys ${seen.join(\",\")}` }),\n  key: (key: Key) => { count += 1; seen.push(key.key); },\n});\n";
+
+#[test]
+fn the_screen_follows_the_plugin_state_without_a_redraw_request() {
+    let mut session = Market::new(COUNTER).open();
+    assert_eq!(first(&session), "count 0 keys");
+    session.press(&key("a"));
+    session.press(&key("down"));
+    assert_eq!(first(&session), "count 2 keys a,down");
+    assert_eq!(session.failure(), None);
+}
+
+#[test]
+fn reserved_keys_never_reach_the_plugin() {
+    let mut session = Market::new(COUNTER).open();
+    session.press(&key("f9"));
+    session.press(&key("f10"));
+    session.press(&Press::Reserved(Reserved::Home));
+    assert_eq!(first(&session), "count 0 keys");
+}
+
+#[test]
+fn reloading_discards_the_state_and_reads_the_source_again() {
+    let market = Market::new(COUNTER);
+    let mut session = market.open();
+    session.press(&key("a"));
+    assert_eq!(first(&session), "count 1 keys a");
+    market.write(&COUNTER.replace("count ${count}", "edited ${count}"));
+    session.press(&key("f8"));
+    assert_eq!(first(&session), "edited 0 keys");
+}
+
+#[test]
+fn the_view_is_given_the_space_available_and_follows_a_resize() {
+    let mut session = Market::new(
+        "tx.mount({ view: (size: Size) => ({ type: \"text\", text: \"-\".repeat(size.columns) + `\\n${size.rows}` }) });\n",
+    )
+    .open();
+    assert_eq!(shown(&session).first().map(String::len), Some(60));
+    session.resize(Size {
+        columns: 12,
+        rows: 3,
+    });
+    assert_eq!(
+        shown(&session),
+        ["-".repeat(12), String::from("3"), String::new()]
+    );
+    assert_eq!(
+        session.frame().size(),
+        Size {
+            columns: 12,
+            rows: 3
+        }
+    );
+}
+
+#[test]
+fn a_new_description_is_asked_for_after_a_delivered_result_or_an_arrived_image() {
+    let mut session = Market::new(
+        "let views = 0;\ntx.mount({ view: () => { views += 1; return { type: \"text\", text: String(views) }; } });\n",
+    )
+    .open();
+    assert_eq!(first(&session), "1");
+    session.delivered();
+    assert_eq!(first(&session), "2");
+    session.image_arrived();
+    assert_eq!(first(&session), "3");
+    session.resize(SIZE);
+    assert_eq!(first(&session), "3");
+}
+
+#[test]
+fn arguments_reach_open_before_the_first_view() {
+    let source = "let opened = \"never\";\ntx.mount({\n  view: () => ({ type: \"text\", text: opened }),\n  open: (args: readonly string[]) => { if (args.length === 0) { throw new Error(\"no arguments\"); } opened = args.join(\" \"); },\n});\n";
+    let market = Market::new(source);
+    assert_eq!(
+        first(&market.open_with(&["a", "b c"], Box::new(Inert))),
+        "a b c"
+    );
+    assert_eq!(first(&market.open()), "never");
+    let silent = Market::new("tx.mount({ view: () => ({ type: \"text\", text: \"shown\" }) });\n");
+    assert_eq!(
+        first(&silent.open_with(&["ignored"], Box::new(Inert))),
+        "shown"
+    );
+}
+
+struct Probe {
+    offered: Rc<RefCell<Vec<String>>>,
+}
+
+impl Interaction for Probe {
+    fn kinds(&self) -> &[&'static str] {
+        &["probe"]
+    }
+
+    fn offer(&mut self, node: &Interactive, key: &Key) -> Answer {
+        self.offered
+            .borrow_mut()
+            .push(format!("{}:{}", node.id, key.key));
+        match key.key.as_str() {
+            "down" => Answer::Consumed,
+            "enter" => Answer::Settled(NodeEvent::Submit {
+                id: node.id.clone(),
+                result: node.members.get("value").cloned().unwrap_or_default(),
+            }),
+            "escape" => Answer::Settled(NodeEvent::Cancel {
+                id: node.id.clone(),
+            }),
+            _ => Answer::Passed,
+        }
+    }
+}
+
+const ROUTED: &str = "const log: string[] = [];\nlet focusOn = \"second\";\ntx.mount({\n  view: () => ({ type: \"col\", children: [\n    { type: \"text\", text: log.join(\" \") },\n    { type: \"probe\", id: \"first\", value: 1, focus: focusOn === \"first\" },\n    { type: \"probe\", id: \"second\", value: 2, focus: focusOn === \"second\" },\n  ] }) as unknown as Node,\n  key: (key: Key) => { log.push(`key:${key.key}`); if (key.key === \"x\") { focusOn = \"none\"; } },\n  event: (event: NodeEvent) => { log.push(`${event.type}:${event.id}:${event.type === \"submit\" ? JSON.stringify(event.result) : \"\"}`); },\n});\n";
+
+#[test]
+fn a_focused_node_takes_its_keys_first() {
+    let offered = Rc::new(RefCell::new(Vec::new()));
+    let probe = Probe {
+        offered: Rc::clone(&offered),
+    };
+    let mut session = Market::new(ROUTED).open_with(&[], Box::new(probe));
+    session.press(&key("down"));
+    assert_eq!(first(&session), "");
+    session.press(&key("enter"));
+    assert_eq!(first(&session), "submit:second:2");
+    session.press(&key("escape"));
+    assert_eq!(first(&session), "submit:second:2 cancel:second:");
+    session.press(&key("x"));
+    assert_eq!(first(&session), "submit:second:2 cancel:second: key:x");
+    session.press(&key("down"));
+    assert_eq!(
+        first(&session),
+        "submit:second:2 cancel:second: key:x key:down"
+    );
+    assert_eq!(
+        *offered.borrow(),
+        ["second:down", "second:enter", "second:escape", "second:x"]
+    );
+}
+
+#[test]
+fn an_invalid_description_is_refused_whole_and_named_on_the_failure_screen() {
+    let market = Market::new(
+        "tx.mount({ view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"drawn?\" }, { type: \"box\", children: [{ type: \"tabel\" }] }] }) as unknown as Node, key: () => { throw new Error(\"unreachable\"); } });\n",
+    );
+    let mut session = market.open();
+    let text = shown(&session);
+    assert!(!text.iter().any(|line| line.contains("drawn?")), "{text:?}");
+    assert_eq!(text.first().map(String::as_str), Some("sample failed"));
+    assert_eq!(
+        text.get(1..3).map(<[String]>::concat),
+        Some(String::from(
+            "the plugin described an invalid screen: root.children[1].children[0] has the unknown type \"tabel\""
+        ))
+    );
+    assert!(text.iter().any(|line| line == KEYS), "{text:?}");
+    session.press(&key("a"));
+    assert_eq!(shown(&session), text);
+    session.resize(Size {
+        columns: 11,
+        rows: 2,
+    });
+    assert_eq!(shown(&session), ["sample fail", "the plugin"]);
+}
+
+#[test]
+fn an_exception_in_view_shows_its_message_and_position_and_reload_retries() {
+    let market = Market::new(
+        "const broken = true;\ntx.mount({\n  view: (): Node => {\n    if (broken) { throw new Error(\"view broke\"); }\n    return { type: \"text\", text: \"fine\" };\n  },\n});\n",
+    );
+    let mut session = market.open();
+    assert_eq!(
+        shown(&session),
+        [
+            "sample failed",
+            "Error: view broke",
+            "at index.ts:4:29",
+            "",
+            KEYS,
+            "",
+            "",
+            ""
+        ]
+    );
+    market.write("tx.mount({ view: () => ({ type: \"text\", text: \"fine\" }) });\n");
+    session.press(&key("f8"));
+    assert_eq!(first(&session), "fine");
+    assert_eq!(session.failure(), None);
+}
+
+#[test]
+fn failures_in_key_event_and_open_replace_the_screen() {
+    let throwing = |member: &str| {
+        Market::new(&format!(
+            "tx.mount({{ view: () => ({{ type: \"probe\", id: \"p\", focus: true }}) as unknown as Node, {member}: () => {{ throw new Error(\"{member} broke\"); }} }});\n"
+        ))
+    };
+    let probe = || {
+        Box::new(Probe {
+            offered: Rc::default(),
+        })
+    };
+    let mut keyed = throwing("key").open_with(&[], probe());
+    keyed.press(&key("a"));
+    assert_eq!(
+        keyed.failure().map(|failure| failure.message.as_str()),
+        Some("Error: key broke")
+    );
+    let mut evented = throwing("event").open_with(&[], probe());
+    evented.press(&key("enter"));
+    assert_eq!(
+        evented.failure().map(|failure| failure.message.as_str()),
+        Some("Error: event broke")
+    );
+    let opened = throwing("open").open_with(&["a"], probe());
+    assert_eq!(
+        opened.failure().map(|failure| failure.message.as_str()),
+        Some("Error: open broke")
+    );
+}
+
+#[test]
+fn a_view_that_returns_a_pending_promise_fails() {
+    let session =
+        Market::new("tx.mount({ view: () => new Promise<Node>(() => {}) as unknown as Node });\n")
+            .open();
+    assert_eq!(
+        session.failure().map(|failure| failure.message.as_str()),
+        Some("the screen's view returned a promise that has not settled, not a description")
+    );
+}
+
+#[test]
+fn the_failure_screen_shows_no_host_path() {
+    let market = Market::new("tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\n");
+    let mut launch = market.launch(&[]);
+    launch.plugin.marketplace = market.root().join("missing");
+    let session = Session::open(
+        Desktop::new("3.0.0-test", Limits::default()),
+        launch,
+        Box::new(Inert),
+        Size {
+            columns: 200,
+            rows: 6,
+        },
+    );
+    let text = shown(&session).join("\n");
+    let root = market.root().display().to_string();
+    assert!(!text.contains(&root), "{text}");
+    assert!(
+        text.contains("cannot open the marketplace <marketplace>"),
+        "{text}"
+    );
+    assert!(
+        session
+            .failure()
+            .is_some_and(|failure| failure.message.contains(&root))
+    );
+}
+
+#[test]
+fn with_no_plugin_the_host_says_how_to_open_one_and_names_the_reserved_keys() {
+    assert_eq!(
+        layout(
+            &idle(),
+            Size {
+                columns: 70,
+                rows: 4
+            }
+        )
+        .text(),
+        [
+            "tx: no plugin to open",
+            "Run tx <path to a plugin's entry file> [arguments] to open one.",
+            "",
+            KEYS
+        ]
+    );
+}
+
+#[test]
+fn a_node_event_is_delivered_as_plain_data() {
+    assert_eq!(
+        NodeEvent::Submit {
+            id: String::from("a"),
+            result: json!([1])
+        }
+        .to_value(),
+        json!({ "id": "a", "type": "submit", "result": [1] })
+    );
+    assert_eq!(
+        NodeEvent::Cancel {
+            id: String::from("b")
+        }
+        .to_value(),
+        json!({ "id": "b", "type": "cancel" })
+    );
+}

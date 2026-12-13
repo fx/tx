@@ -5747,6 +5747,7 @@ dependencies = [
  "resvg",
  "serde_json",
  "tempfile",
+ "tx-plugin",
  "unicode-segmentation",
  "unicode-width",
 ]

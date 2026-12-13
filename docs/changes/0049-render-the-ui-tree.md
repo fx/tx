@@ -73,18 +73,18 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 - [ ] Drawing and the description cycle
   - [ ] Draw from the laid-out result
   - [ ] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
-  - [ ] Pass the available size to `view` and arguments to `open`
+  - [x] Pass the available size to `view` and arguments to `open`
 - [ ] Keys, focus routing, and reload
   - [x] Normalise key names in one table and filter reserved keys
-  - [ ] Route keys to a focused node first and deliver its events with its `id`
+  - [x] Route keys to a focused node first and deliver its events with its `id`
   - [ ] Reload the plugin on screen without restarting
 - [ ] Images
   - [x] Inline vector markup with external references disabled
   - [x] Assets by plugin-relative path, contained in the marketplace, with the supported formats and the size bound
   - [ ] Empty while loading, placeholder on failure
-- [ ] Failure screen
-  - [ ] Show name, message, file and position, and the reload and home keys
-  - [ ] Keep host paths and environment values out of it
+- [x] Failure screen
+  - [x] Show name, message, file and position, and the reload and home keys
+  - [x] Keep host paths and environment values out of it
 - [ ] Demonstration plugin
   - [ ] Port the prototype's plugin to the `tx` API, exercising every node in this change
 - [x] Character width
