@@ -1,0 +1,140 @@
+use std::{cell::RefCell, fs, future, rc::Rc, sync::Arc};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tx_plugin::{
+    Desktop, DesktopIsolate, Engine, Failure, Grant, Handle, Identity, Isolate, Limits, Offer,
+    Plugin, Reply, Routed, block_on,
+};
+
+const SIZE: &str = r#"{ "columns": 80, "rows": 24 }"#;
+
+const LOWEST: &str = r"tx.provide({
+  get: (call: Call) => `c for ${call.caller.plugin}`,
+});
+";
+
+const MIDDLE: &str = r#"const lowest = tx.use<{ get: () => Promise<string> }>("c");
+tx.provide({
+  relay: async (call: Call) => `b for ${call.caller.plugin} after ${await lowest.get()}`,
+});
+"#;
+
+const TOP: &str = r#"type Remote = Record<string, (...args: unknown[]) => Promise<unknown>>;
+let shown = "none";
+const show = (value: unknown): void => { shown = JSON.stringify(value) ?? "undefined"; };
+const fail = (error: unknown): void => { shown = `rejected ${error instanceof Error ? error.message : String(error)}`; };
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    if (key.key === "r") {
+      tx.use<Remote>("b").relay().then(show, fail);
+    }
+  },
+});
+"#;
+
+#[derive(Clone)]
+struct Counted {
+    desktop: Desktop,
+    started: Rc<RefCell<Vec<String>>>,
+}
+
+impl Engine for Counted {
+    type Isolate = DesktopIsolate;
+
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<DesktopIsolate, Failure>> {
+        self.started
+            .borrow_mut()
+            .push(plugin.identity.plugin.clone());
+        future::ready(self.desktop.start(plugin))
+    }
+}
+
+struct Layers {
+    directory: TempDir,
+    engine: Counted,
+    routed: Routed<Counted>,
+}
+
+impl Layers {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        for (name, source) in [("c.ts", LOWEST), ("b.ts", MIDDLE), ("a.ts", TOP)] {
+            fs::write(directory.path().join(name), source).expect("the module is written");
+        }
+        let engine = Counted {
+            desktop: Desktop::new("3.0.0-test", Limits::default()),
+            started: Rc::default(),
+        };
+        let routed = Routed::new(engine.clone());
+        Self {
+            directory,
+            engine,
+            routed,
+        }
+    }
+
+    fn plugin(&self, name: &str, uses: &[Plugin]) -> Plugin {
+        Plugin {
+            identity: Identity {
+                marketplace: String::from("tools"),
+                plugin: name.to_owned(),
+            },
+            marketplace: self.directory.path().to_path_buf(),
+            entry: format!("{name}.ts"),
+            provides: matches!(name, "b" | "c"),
+            grant: Grant {
+                uses: uses
+                    .iter()
+                    .map(|used| used.identity.plugin.clone())
+                    .collect(),
+                ..Grant::default()
+            },
+            uses: uses
+                .iter()
+                .map(|used| (used.identity.plugin.clone(), Arc::new(used.clone())))
+                .collect(),
+        }
+    }
+
+    fn lowest(&self) -> Plugin {
+        self.plugin("c", &[])
+    }
+
+    fn top(&self) -> Plugin {
+        let lowest = self.lowest();
+        let middle = self.plugin("b", std::slice::from_ref(&lowest));
+        self.plugin("a", &[middle, lowest])
+    }
+
+    fn started(&self) -> Vec<String> {
+        self.engine.started.borrow().clone()
+    }
+}
+
+fn press(handle: &mut Handle<Counted>, key: &str) -> Result<(), Failure> {
+    let key = json!({ "key": key, "ctrl": false, "alt": false, "shift": false, "meta": false });
+    block_on(handle.call(Offer::Screen, "key", &[key]))?;
+    block_on(handle.requests()).map(drop)
+}
+
+fn shown(handle: &mut Handle<Counted>) -> Result<String, Failure> {
+    let size: Value = serde_json::from_str(SIZE).expect("a size");
+    match block_on(handle.call(Offer::Screen, "view", &[size]))? {
+        Reply::Value(value) => Ok(value["text"].as_str().unwrap_or_default().to_owned()),
+        Reply::Waiting => Ok(String::from("waiting")),
+    }
+}
+
+#[test]
+fn a_provider_that_awaits_the_provider_it_uses_answers_through_three_layers() {
+    let layers = Layers::new();
+    let mut top = block_on(layers.routed.start(&layers.top())).expect("the top layer starts");
+    assert_eq!(press(&mut top, "r"), Ok(()));
+    assert_eq!(
+        shown(&mut top),
+        Ok(String::from("\"b for a after c for b\""))
+    );
+    assert_eq!(layers.started(), ["a", "b", "c"]);
+}

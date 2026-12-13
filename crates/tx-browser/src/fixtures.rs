@@ -42,12 +42,19 @@ const WORDS: &str = r"tx.provide({
 });
 ";
 
+const PHRASES: &str = r#"const words = tx.use<{ readonly greet: () => Promise<string> }>("words");
+tx.provide({
+  relay: async (call: Call): Promise<string> => `phrases for ${call.caller.plugin} after ${await words.greet()}`,
+});
+"#;
+
 const WORDY: &str = r#"interface Words {
   readonly greet: () => Promise<string>;
   readonly spin: () => Promise<string>;
 }
 
 const words = tx.use<Words>("words");
+const phrases = tx.use<{ readonly relay: () => Promise<string> }>("phrases");
 let shown = "wordy ready";
 const report = (label: string, work: Promise<string>): Promise<void> =>
   work.then(
@@ -63,6 +70,7 @@ tx.mount({
   key: (key: { key: string }) => {
     if (key.key === "g") return report("greeted", words.greet());
     if (key.key === "s") return report("spun", words.spin());
+    if (key.key === "p") return report("relayed", phrases.relay());
   },
 });
 "#;
@@ -346,13 +354,15 @@ impl Deployment {
         let provided = deployment.marketplace(PROVIDED);
         let declared = json!({ "plugins": [
             { "name": "words", "entry": "words.ts", "provides": { "version": "1.2.0" } },
-            { "name": "wordy", "entry": "wordy.ts", "uses": { "words": "^1.0.0" } },
+            { "name": "phrases", "entry": "phrases.ts", "provides": { "version": "1.0.0" }, "uses": { "words": "^1.0.0" } },
+            { "name": "wordy", "entry": "wordy.ts", "uses": { "words": "^1.0.0", "phrases": "^1.0.0" } },
         ] });
         write(
             &provided.join(".tx/config.json"),
             declared.to_string().as_bytes(),
         )?;
         write(&provided.join("words.ts"), WORDS.as_bytes())?;
+        write(&provided.join("phrases.ts"), PHRASES.as_bytes())?;
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
         deployment.demonstrate(&repository.join("plugins/demo"))?;
         deployment.offer(&[])?;
