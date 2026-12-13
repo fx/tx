@@ -464,15 +464,15 @@ A column MAY let the reader tick several of its options and take them together. 
 - `value` and `values` MUST keep their meaning when options are ticked: `value` MUST be the completing option's value whether or not it is ticked, and `values` MUST hold only the fields collected along the path to it, so a ticked option's own fields MUST NOT be collected.
 - Every row of a multiple column MUST carry a tick cell at its start, before its label or its first cell, drawn as [Theming](../theming/)'s `marker` variable and as part of the cursor bar on the active row. A header row of a multiple column MUST be offset by the same cell, so each header stays over its field. The tick cell MUST NOT take part in [filtering](#filtering), and a column too narrow for its whole row MUST narrow its label or fields before the tick cell, because a row whose tick cannot be seen cannot be told ticked.
 
-The tick cell is the tick glyph followed by one space: `■` on a ticked option and `□` on an unticked one. Reference rendering of a multiple column with the first and third options ticked and the second active, appearances omitted:
+The tick cell is the tick glyph followed by one space: `■` on a ticked option and `□` on an unticked one. Reference rendering of a multiple column with the first and third options ticked and the second active, appearances omitted; the frame fits its content, as [Presentation](#presentation) requires, so it is as wide as its title needs:
 
 ```text
-╔═ Which hosts? ═══════════════════════╗
-║ ■ alpha                              ║
-║ □ beta                               ║  ← cursor bar
-║ ■ gamma                              ║
-║ □ delta                              ║
-╚══════════════════════════════════════╝
+╔═ Which hosts? ═╗
+║ ■ alpha        ║
+║ □ beta         ║  ← cursor bar
+║ ■ gamma        ║
+║ □ delta        ║
+╚════════════════╝
  ↑↓ move · Space tick · Enter select · type to filter · Esc cancel
 ```
 
@@ -847,3 +847,4 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0056-add-select-and-input-nodes](../../changes/0056-add-select-and-input-nodes.md) |
+| 2026-12-12 | Correct the multiple-column reference rendering to the width a frame fitting its content gives | [0056-add-select-and-input-nodes](../../changes/0056-add-select-and-input-nodes.md) |

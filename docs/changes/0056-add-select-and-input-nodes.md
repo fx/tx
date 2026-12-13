@@ -51,6 +51,9 @@ The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, 
 - **Decision**: Test presentation as cell comparisons.
   - **Why**: The spec fixes glyphs, hint wording and windowing in cells, so a test can assert exactly that.
   - **Alternatives considered**: Screenshot tests, which are slow and tied to a font and a GPU.
+- **Decision**: Correct the spec's multiple-column reference rendering from a 40-cell frame to the 18-cell frame its content gives.
+  - **Why**: Its four labels and its title `Which hosts?` need 18 cells, and Presentation requires that "a frame MUST fit its content", so no request can produce the 40-cell frame the illustration showed; the normative rule wins over the illustration. The select reference rendering needs no correction: its 40-cell frame is what a filtered list holding a 36-cell option hidden above the window gives, because fields are measured over every visible option rather than over the rows in the window.
+  - **Alternatives considered**: Padding frames to a minimum width, which the fit-content rule forbids.
 
 ### Non-Goals
 
