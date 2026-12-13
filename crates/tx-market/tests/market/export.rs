@@ -531,3 +531,26 @@ fn a_marketplace_may_share_the_name_of_an_ordinary_file() {
     let again = export(&sandbox, &["site"]);
     assert_eq!(again.code, 0, "{again:?}");
 }
+
+#[test]
+fn a_linked_metadata_entry_is_skipped_before_it_is_resolved() {
+    for (name, target) in [("dangling", "nowhere"), ("escaping", "/")] {
+        let sandbox = Sandbox::new();
+        local(&sandbox, name);
+        let root = sandbox.path(&format!("work/{name}"));
+        symlink(target, root.join(".git")).expect("a linked metadata entry");
+        symlink(target, root.join("plugins/notes/.git")).expect("a nested linked metadata entry");
+        for arguments in [vec!["site"], vec!["site", "--full"]] {
+            let outcome = export(&sandbox, &arguments);
+            assert_eq!(outcome.code, 0, "{name} {arguments:?}: {outcome:?}");
+            let site = sandbox.path(&format!("work/site/{name}"));
+            assert_eq!(read(&site.join("plugins/notes/index.ts")), "notes");
+            assert!(fs::symlink_metadata(site.join(".git")).is_err());
+            assert!(fs::symlink_metadata(site.join("plugins/notes/.git")).is_err());
+        }
+        assert_eq!(
+            read(&sandbox.path(&format!("work/site/{name}/assets/big.bin"))),
+            "large"
+        );
+    }
+}

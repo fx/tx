@@ -324,6 +324,9 @@ fn copy_entry(
     destination: &Path,
     ancestors: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
+    if is_version_control(relative) {
+        return Ok(());
+    }
     let path = root.join(relative);
     let target = destination.join(relative);
     let resolved = describe(
@@ -336,9 +339,7 @@ fn copy_entry(
             path.display()
         ));
     }
-    if is_version_control(relative)
-        || is_version_control(resolved.strip_prefix(root).unwrap_or(&resolved))
-    {
+    if is_version_control(resolved.strip_prefix(root).unwrap_or(&resolved)) {
         return Ok(());
     }
     if resolved.is_dir() {
