@@ -1,0 +1,356 @@
+use std::{fs, os::unix::fs::symlink, path::PathBuf};
+
+use tx_market::manifest::{Capabilities, MANIFEST, Manifest, ManifestError};
+
+use crate::support::{Sandbox, manifest, plugin};
+
+fn content_error(text: &str) -> String {
+    match Manifest::parse(text.as_bytes()) {
+        Err(ManifestError::Content(message)) => message,
+        other => panic!("expected a content error for {text}, got {other:?}"),
+    }
+}
+
+fn with_plugin(fields: &str) -> String {
+    manifest(&format!(
+        r#"{{"name": "notes", "entry": "notes/index.ts"{fields}}}"#
+    ))
+}
+
+#[test]
+fn a_manifest_names_its_plugins_in_order() {
+    let parsed = Manifest::parse(
+        manifest(&format!(
+            r#"{},{{"name": "b", "entry": "./b/../c/index.ts", "description": "Bee", "home": true}}"#,
+            plugin("a", "a/index.ts")
+        ))
+        .as_bytes(),
+    )
+    .expect("a valid manifest");
+    let names: Vec<_> = parsed
+        .plugins
+        .iter()
+        .map(|plugin| plugin.name.as_str())
+        .collect();
+    assert_eq!(names, ["a", "b"]);
+    assert_eq!(parsed.plugins[1].description.as_deref(), Some("Bee"));
+    assert!(parsed.plugins[1].home);
+    assert_eq!(parsed.plugins[1].directory(), PathBuf::from("c"));
+    assert!(!parsed.plugins[0].is_withheld());
+    assert!(parsed.version.is_none() && parsed.tx.is_none());
+}
+
+#[test]
+fn the_document_must_be_a_json_object_with_plugins() {
+    assert!(content_error("not json").starts_with("not valid JSON"));
+    assert_eq!(content_error("[]"), "must be a JSON object");
+    assert_eq!(content_error("{}"), "plugins: must be a non-empty array");
+    assert_eq!(
+        content_error(r#"{"plugins": []}"#),
+        "plugins: must be a non-empty array"
+    );
+    assert_eq!(
+        content_error(&manifest("1")),
+        "plugins[0]: must be an object"
+    );
+}
+
+#[test]
+fn plugin_names_are_checked() {
+    assert_eq!(
+        content_error(&manifest(r#"{"entry": "a.ts"}"#)),
+        "plugins[0].name: must be a plugin name"
+    );
+    assert!(
+        content_error(&manifest(&plugin("-dash", "a.ts")))
+            .starts_with("plugins[0].name: \"-dash\" must begin")
+    );
+    assert!(content_error(&manifest(&plugin("marketplace", "a.ts"))).contains("reserved"));
+    assert!(content_error(&manifest(&plugin("update", "a.ts"))).contains("reserved"));
+    assert_eq!(
+        content_error(&manifest(&format!(
+            "{},{}",
+            plugin("a", "a.ts"),
+            plugin("a", "b.ts")
+        ))),
+        "plugins[1].name: \"a\" is already declared by plugins[0]"
+    );
+}
+
+#[test]
+fn an_entry_must_stay_inside_the_marketplace() {
+    for entry in [
+        "",
+        "/etc/passwd",
+        "../outside.ts",
+        "a/../../outside.ts",
+        "a\\u0000b",
+    ] {
+        assert_eq!(
+            content_error(&manifest(&plugin("a", entry))),
+            "plugins[0].entry: must be a non-empty relative path inside the marketplace",
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn a_package_member_is_refused_as_an_earlier_major_version() {
+    let message = content_error(&with_plugin(r#", "package": "notes""#));
+    assert!(
+        message.starts_with("plugins[0] (notes): targets an earlier major version of tx"),
+        "{message}"
+    );
+    let unnamed = content_error(&manifest(r#"{"package": "x"}"#));
+    assert!(
+        unnamed.starts_with("plugins[0]: targets an earlier major version"),
+        "{unnamed}"
+    );
+}
+
+#[test]
+fn optional_plugin_members_are_typed() {
+    assert_eq!(
+        content_error(&with_plugin(r#", "description": 1"#)),
+        "plugins[0].description: must be a string"
+    );
+    assert_eq!(
+        content_error(&with_plugin(r#", "home": "yes""#)),
+        "plugins[0].home: must be a boolean"
+    );
+}
+
+#[test]
+fn capabilities_are_validated_for_shape() {
+    let parsed = Manifest::parse(
+        with_plugin(
+            r#", "capabilities": {"clipboard": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "exec": ["git"]}"#,
+        )
+        .as_bytes(),
+    )
+    .expect("valid capabilities");
+    assert_eq!(
+        parsed.plugins[0].capabilities,
+        Capabilities {
+            clipboard: true,
+            storage: true,
+            fetch: vec![
+                "https://api.example.com".to_owned(),
+                "http://[::1]:8080".to_owned(),
+                "http://localhost".to_owned()
+            ],
+            exec: vec!["git".to_owned()],
+            plugins: true,
+        }
+    );
+    assert!(parsed.plugins[0].is_withheld());
+    let cases = [
+        (r#""yes""#, "plugins[0].capabilities: must be an object"),
+        (
+            r#"{"clipboard": false}"#,
+            "plugins[0].capabilities.clipboard: must be true",
+        ),
+        (
+            r#"{"storage": 1}"#,
+            "plugins[0].capabilities.storage: must be true",
+        ),
+        (
+            r#"{"plugins": null}"#,
+            "plugins[0].capabilities.plugins: must be true",
+        ),
+        (
+            r#"{"network": true}"#,
+            "plugins[0].capabilities.network: is not a capability this tx knows",
+        ),
+        (
+            r#"{"fetch": []}"#,
+            "plugins[0].capabilities.fetch: must be a non-empty array of http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": "https://a.example"}"#,
+            "plugins[0].capabilities.fetch: must be a non-empty array of http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": ["https://a.example/"]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": ["ftp://a.example"]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": ["https://a.example:0"]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": ["https://a.example:70000"]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": ["https://user@a.example"]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": [1]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"exec": ["/usr/bin/git"]}"#,
+            "plugins[0].capabilities.exec[0]: must be program names without a path separator",
+        ),
+        (
+            r#"{"exec": [""]}"#,
+            "plugins[0].capabilities.exec[0]: must be program names without a path separator",
+        ),
+    ];
+    for (capabilities, expected) in cases {
+        assert_eq!(
+            content_error(&with_plugin(&format!(
+                r#", "capabilities": {capabilities}"#
+            ))),
+            expected
+        );
+    }
+}
+
+#[test]
+fn provides_and_uses_withhold_a_plugin_until_they_can_be_resolved() {
+    let provides = Manifest::parse(with_plugin(r#", "provides": {"version": "1.0.0"}"#).as_bytes())
+        .expect("a manifest");
+    assert!(provides.plugins[0].provides && provides.plugins[0].is_withheld());
+    let uses = Manifest::parse(with_plugin(r#", "uses": {"github": "^1.0.0"}"#).as_bytes())
+        .expect("a manifest");
+    assert_eq!(uses.plugins[0].uses, Some(vec!["github".to_owned()]));
+    let malformed = Manifest::parse(with_plugin(r#", "uses": []"#).as_bytes()).expect("a manifest");
+    assert_eq!(malformed.plugins[0].uses, Some(Vec::new()));
+    assert!(malformed.plugins[0].is_withheld());
+}
+
+#[test]
+fn compatibility_fields_are_validated() {
+    let valid = format!(
+        r#"{{"version": "1.4.0", "tx": "^3.0.0", "unknown": 1, "versions": [{{"version": "1.3.0", "ref": "{}", "tx": ">=3", "note": "x"}}, {{"version": "1.4.0", "ref": "{}", "tx": "*"}}], "plugins": [{}]}}"#,
+        "a".repeat(40),
+        "0".repeat(64),
+        plugin("a", "a.ts")
+    );
+    let parsed = Manifest::parse(valid.as_bytes()).expect("a valid manifest");
+    assert_eq!(
+        parsed.version.map(|version| version.to_string()).as_deref(),
+        Some("1.4.0")
+    );
+    assert_eq!(parsed.tx.map(|tx| tx.text).as_deref(), Some("^3.0.0"));
+    let commit = "b".repeat(40);
+    let cases = [
+        (
+            r#""version": 1"#.to_owned(),
+            "version: must be a semantic version without a `v` prefix",
+        ),
+        (
+            r#""version": "v1.0.0""#.to_owned(),
+            "version: must be a semantic version without a `v` prefix",
+        ),
+        (
+            r#""tx": "^3.0.0 garbage""#.to_owned(),
+            "tx: must be a version range",
+        ),
+        (r#""tx": "  ""#.to_owned(), "tx: must be a version range"),
+        (r#""tx": 3"#.to_owned(), "tx: must be a version range"),
+        (r#""versions": {}"#.to_owned(), "versions: must be an array"),
+        (
+            r#""versions": [1]"#.to_owned(),
+            "versions[0]: must be an object",
+        ),
+        (
+            r#""versions": [{}]"#.to_owned(),
+            "versions[0].version: must be a semantic version without a `v` prefix",
+        ),
+        (
+            r#""versions": [{"version": "1.0.0", "ref": "abc1234", "tx": "*"}]"#.to_owned(),
+            "versions[0].ref: must be a full commit name in lowercase hexadecimal",
+        ),
+        (
+            format!(
+                r#""versions": [{{"version": "1.0.0", "ref": "{}", "tx": "*"}}]"#,
+                "A".repeat(40)
+            ),
+            "versions[0].ref: must be a full commit name in lowercase hexadecimal",
+        ),
+        (
+            format!(r#""versions": [{{"version": "1.0.0", "ref": "{commit}"}}]"#),
+            "versions[0].tx: must be a version range",
+        ),
+        (
+            format!(
+                r#""versions": [{{"version": "1.4.0+a", "ref": "{commit}", "tx": "*"}}, {{"version": "1.4.0+b", "ref": "{commit}", "tx": "*"}}]"#
+            ),
+            "versions[1].version: 1.4.0 repeats the version of versions[0]",
+        ),
+    ];
+    for (fields, expected) in cases {
+        let text = format!(r#"{{{fields}, "plugins": [{}]}}"#, plugin("a", "a.ts"));
+        assert_eq!(content_error(&text), expected, "{fields}");
+    }
+}
+
+#[test]
+fn errors_describe_themselves() {
+    assert_eq!(
+        ManifestError::Missing.to_string(),
+        format!("no manifest at {MANIFEST}")
+    );
+    assert_eq!(
+        ManifestError::Path("x".to_owned()).to_string(),
+        format!("invalid manifest {MANIFEST}: x")
+    );
+}
+
+#[test]
+fn entries_must_resolve_to_files_inside_the_marketplace() {
+    let sandbox = Sandbox::new();
+    sandbox.write("outside.ts", "");
+    let root = sandbox.directory(
+        "market",
+        &[
+            (MANIFEST, &manifest(&plugin("a", "a/index.ts"))),
+            ("a/index.ts", ""),
+            ("dir/x", ""),
+        ],
+    );
+    symlink(sandbox.path("outside.ts"), root.join("escape.ts")).expect("a symbolic link");
+    assert!(Manifest::load(&root).is_ok());
+    let cases = [
+        ("missing.ts", "does not resolve to a file"),
+        ("escape.ts", "resolves outside the marketplace"),
+        ("dir", "is not a regular file"),
+    ];
+    for (entry, expected) in cases {
+        fs::write(root.join(MANIFEST), manifest(&plugin("a", entry))).expect("a manifest");
+        match Manifest::load(&root) {
+            Err(ManifestError::Path(message)) => assert!(message.contains(expected), "{message}"),
+            other => panic!("expected a path error for {entry}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_manifest_file_itself_must_resolve_inside_the_marketplace() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.directory("market", &[("a.ts", "")]);
+    assert_eq!(Manifest::load(&root), Err(ManifestError::Missing));
+    let outside = sandbox.write("outside.json", &manifest(&plugin("a", "a.ts")));
+    fs::create_dir_all(root.join(".tx")).expect("a manifest directory");
+    symlink(&outside, root.join(MANIFEST)).expect("a symbolic link");
+    assert!(
+        matches!(Manifest::load(&root), Err(ManifestError::Path(message)) if message.contains("outside"))
+    );
+    fs::remove_file(root.join(MANIFEST)).expect("the link is removed");
+    fs::create_dir_all(root.join(MANIFEST)).expect("a directory where the manifest belongs");
+    assert!(
+        matches!(Manifest::load(&root), Err(ManifestError::Path(message)) if message.contains("regular file"))
+    );
+    assert!(matches!(
+        Manifest::load(&sandbox.path("absent")),
+        Err(ManifestError::Path(message)) if message.contains("cannot be resolved")
+    ));
+}

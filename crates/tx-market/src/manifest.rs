@@ -1,0 +1,442 @@
+use std::{
+    collections::BTreeMap,
+    fmt, fs,
+    io::ErrorKind,
+    path::{Component, Path, PathBuf},
+    sync::LazyLock,
+};
+
+use regex::Regex;
+use serde_json::{Map, Value};
+
+use crate::{
+    describe,
+    grammar::trim,
+    name::{RESERVED, is_name},
+    range::Range,
+    version::Version,
+};
+
+pub const MANIFEST: &str = ".tx/config.json";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Manifest {
+    pub version: Option<Version>,
+    pub tx: Option<Requirement>,
+    pub plugins: Vec<Plugin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Requirement {
+    pub text: String,
+    pub range: Range,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub clipboard: bool,
+    pub storage: bool,
+    pub fetch: Vec<String>,
+    pub exec: Vec<String>,
+    pub plugins: bool,
+}
+
+impl Capabilities {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugin {
+    pub name: String,
+    pub entry: String,
+    pub description: Option<String>,
+    pub home: bool,
+    pub capabilities: Capabilities,
+    pub provides: bool,
+    pub uses: Option<Vec<String>>,
+}
+
+impl Plugin {
+    #[must_use]
+    pub fn is_withheld(&self) -> bool {
+        !self.capabilities.is_empty() || self.provides || self.uses.is_some()
+    }
+
+    #[must_use]
+    pub fn directory(&self) -> PathBuf {
+        let mut directory = PathBuf::new();
+        for component in Path::new(&self.entry).components() {
+            match component {
+                Component::Normal(part) => directory.push(part),
+                Component::ParentDir => {
+                    directory.pop();
+                }
+                _ => {}
+            }
+        }
+        directory.pop();
+        directory
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManifestError {
+    Missing,
+    Content(String),
+    Path(String),
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => write!(formatter, "no manifest at {MANIFEST}"),
+            Self::Content(message) | Self::Path(message) => {
+                write!(formatter, "invalid manifest {MANIFEST}: {message}")
+            }
+        }
+    }
+}
+
+type Check<T> = Result<T, String>;
+
+fn string<'a>(value: &'a Value, field: &str, expected: &str) -> Check<&'a str> {
+    value
+        .as_str()
+        .ok_or_else(|| format!("{field}: must be {expected}"))
+}
+
+fn version(value: &Value, field: &str) -> Check<Version> {
+    let expected = "a semantic version without a `v` prefix";
+    Version::parse(string(value, field, expected)?)
+        .ok_or_else(|| format!("{field}: must be {expected}"))
+}
+
+fn requirement(value: &Value, field: &str) -> Check<Requirement> {
+    let expected = "a version range";
+    let text = string(value, field, expected)?;
+    match Range::parse(text) {
+        Ok(range) if !trim(text).is_empty() => Ok(Requirement {
+            text: text.to_owned(),
+            range,
+        }),
+        _ => Err(format!("{field}: must be {expected}")),
+    }
+}
+
+fn is_commit(text: &str) -> bool {
+    matches!(text.len(), 40 | 64)
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn versions(value: &Value) -> Check<()> {
+    let elements = value
+        .as_array()
+        .ok_or_else(|| "versions: must be an array".to_owned())?;
+    let mut seen: Vec<Version> = Vec::new();
+    for (index, element) in elements.iter().enumerate() {
+        let field = format!("versions[{index}]");
+        let object = element
+            .as_object()
+            .ok_or_else(|| format!("{field}: must be an object"))?;
+        let parsed = version(
+            object.get("version").unwrap_or(&Value::Null),
+            &format!("{field}.version"),
+        )?;
+        let reference = object
+            .get("ref")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !is_commit(reference) {
+            return Err(format!(
+                "{field}.ref: must be a full commit name in lowercase hexadecimal"
+            ));
+        }
+        requirement(
+            object.get("tx").unwrap_or(&Value::Null),
+            &format!("{field}.tx"),
+        )?;
+        if let Some(earlier) = seen
+            .iter()
+            .position(|earlier| earlier.precedence(&parsed).is_eq())
+        {
+            return Err(format!(
+                "{field}.version: {parsed} repeats the version of versions[{earlier}]"
+            ));
+        }
+        seen.push(parsed);
+    }
+    Ok(())
+}
+
+static ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^https?://(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?$",
+    )
+    .expect("the origin pattern compiles")
+});
+
+fn is_origin(text: &str) -> bool {
+    ORIGIN.captures(text).is_some_and(|captures| {
+        captures
+            .get(1)
+            .is_none_or(|port| port.as_str().parse::<u16>().is_ok_and(|port| port > 0))
+    })
+}
+
+fn is_program(text: &str) -> bool {
+    !text.is_empty() && !text.contains(['/', '\\', '\0'])
+}
+
+fn flag(value: &Value, field: &str) -> Check<bool> {
+    if value == &Value::Bool(true) {
+        Ok(true)
+    } else {
+        Err(format!("{field}: must be true"))
+    }
+}
+
+fn list(value: &Value, field: &str, valid: fn(&str) -> bool, expected: &str) -> Check<Vec<String>> {
+    let elements = value
+        .as_array()
+        .filter(|elements| !elements.is_empty())
+        .ok_or_else(|| format!("{field}: must be a non-empty array of {expected}"))?;
+    let mut items = Vec::new();
+    for (index, element) in elements.iter().enumerate() {
+        match element.as_str() {
+            Some(item) if valid(item) => items.push(item.to_owned()),
+            _ => return Err(format!("{field}[{index}]: must be {expected}")),
+        }
+    }
+    Ok(items)
+}
+
+fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
+    let members = value
+        .as_object()
+        .ok_or_else(|| format!("{field}: must be an object"))?;
+    let mut capabilities = Capabilities::default();
+    for (name, member) in members {
+        let field = format!("{field}.{name}");
+        match name.as_str() {
+            "clipboard" => capabilities.clipboard = flag(member, &field)?,
+            "storage" => capabilities.storage = flag(member, &field)?,
+            "plugins" => capabilities.plugins = flag(member, &field)?,
+            "fetch" => {
+                capabilities.fetch = list(
+                    member,
+                    &field,
+                    is_origin,
+                    "http or https origins with nothing after the host and port",
+                )?;
+            }
+            "exec" => {
+                capabilities.exec = list(
+                    member,
+                    &field,
+                    is_program,
+                    "program names without a path separator",
+                )?;
+            }
+            _ => return Err(format!("{field}: is not a capability this tx knows")),
+        }
+    }
+    Ok(capabilities)
+}
+
+fn is_contained(entry: &str) -> bool {
+    if entry.is_empty() || entry.contains('\0') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for component in Path::new(entry).components() {
+        match component {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir => match depth.checked_sub(1) {
+                Some(shallower) => depth = shallower,
+                None => return false,
+            },
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    true
+}
+
+fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) -> Check<Plugin> {
+    let field = format!("plugins[{index}]");
+    let object = element
+        .as_object()
+        .ok_or_else(|| format!("{field}: must be an object"))?;
+    if object.contains_key("package") {
+        let label = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map_or(String::new(), |name| format!(" ({name})"));
+        return Err(format!(
+            "{field}{label}: targets an earlier major version of tx; tx 3 installs no packages, so a plugin declares no `package`"
+        ));
+    }
+    let name = string(
+        object.get("name").unwrap_or(&Value::Null),
+        &format!("{field}.name"),
+        "a plugin name",
+    )?;
+    if !is_name(name) {
+        return Err(format!(
+            "{field}.name: {name:?} must begin with an ASCII letter or digit and continue with ASCII letters, digits, '.', '_' or '-'"
+        ));
+    }
+    if RESERVED.contains(&name) {
+        return Err(format!(
+            "{field}.name: {name:?} is reserved for a command of tx"
+        ));
+    }
+    if let Some(earlier) = names.insert(name.to_owned(), index) {
+        return Err(format!(
+            "{field}.name: {name:?} is already declared by plugins[{earlier}]"
+        ));
+    }
+    let entry = object
+        .get("entry")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !is_contained(entry) {
+        return Err(format!(
+            "{field}.entry: must be a non-empty relative path inside the marketplace"
+        ));
+    }
+    let description = match object.get("description") {
+        Some(value) => Some(string(value, &format!("{field}.description"), "a string")?.to_owned()),
+        None => None,
+    };
+    let home = match object.get("home") {
+        Some(Value::Bool(home)) => *home,
+        Some(_) => return Err(format!("{field}.home: must be a boolean")),
+        None => false,
+    };
+    let capabilities = match object.get("capabilities") {
+        Some(value) => capabilities(value, &format!("{field}.capabilities"))?,
+        None => Capabilities::default(),
+    };
+    let uses = object.get("uses").map(|uses| {
+        uses.as_object()
+            .map_or_else(Vec::new, |uses| uses.keys().cloned().collect())
+    });
+    Ok(Plugin {
+        name: name.to_owned(),
+        entry: entry.to_owned(),
+        description,
+        home,
+        capabilities,
+        provides: object.contains_key("provides"),
+        uses,
+    })
+}
+
+fn parse_object(object: &Map<String, Value>) -> Check<Manifest> {
+    let version = match object.get("version") {
+        Some(value) => Some(version(value, "version")?),
+        None => None,
+    };
+    let tx = match object.get("tx") {
+        Some(value) => Some(requirement(value, "tx")?),
+        None => None,
+    };
+    if let Some(value) = object.get("versions") {
+        versions(value)?;
+    }
+    let elements = object
+        .get("plugins")
+        .and_then(Value::as_array)
+        .filter(|elements| !elements.is_empty())
+        .ok_or_else(|| "plugins: must be a non-empty array".to_owned())?;
+    let mut names = BTreeMap::new();
+    let plugins = elements
+        .iter()
+        .enumerate()
+        .map(|(index, element)| plugin(element, index, &mut names))
+        .collect::<Check<Vec<_>>>()?;
+    Ok(Manifest {
+        version,
+        tx,
+        plugins,
+    })
+}
+
+impl Manifest {
+    pub fn parse(text: &[u8]) -> Result<Self, ManifestError> {
+        let value: Value = serde_json::from_slice(text)
+            .map_err(|error| ManifestError::Content(format!("not valid JSON: {error}")))?;
+        let object = value
+            .as_object()
+            .ok_or_else(|| ManifestError::Content("must be a JSON object".to_owned()))?;
+        parse_object(object).map_err(ManifestError::Content)
+    }
+
+    pub fn read(root: &Path) -> Result<Self, ManifestError> {
+        let resolved_root = resolve_root(root)?;
+        let path = root.join(MANIFEST);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Err(ManifestError::Missing);
+            }
+            _ => {}
+        }
+        let resolved = resolve_file(&resolved_root, &path, MANIFEST)?;
+        let text = describe(
+            fs::read(&resolved),
+            format_args!("{MANIFEST} cannot be read"),
+        )
+        .map_err(ManifestError::Path)?;
+        Self::parse(&text)
+    }
+
+    pub fn check_entries(&self, root: &Path) -> Result<(), ManifestError> {
+        let resolved_root = resolve_root(root)?;
+        for (index, plugin) in self.plugins.iter().enumerate() {
+            resolve_file(
+                &resolved_root,
+                &resolved_root.join(&plugin.entry),
+                &format!("plugins[{index}].entry {:?}", plugin.entry),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn load(root: &Path) -> Result<Self, ManifestError> {
+        let manifest = Self::read(root)?;
+        manifest.check_entries(root)?;
+        Ok(manifest)
+    }
+}
+
+fn resolve_root(root: &Path) -> Result<PathBuf, ManifestError> {
+    fs::canonicalize(root).map_err(|error| {
+        ManifestError::Path(format!(
+            "the marketplace directory {} cannot be resolved: {error}",
+            root.display()
+        ))
+    })
+}
+
+fn resolve_file(root: &Path, path: &Path, field: &str) -> Result<PathBuf, ManifestError> {
+    let resolved = fs::canonicalize(path).map_err(|error| {
+        ManifestError::Path(format!("{field}: does not resolve to a file: {error}"))
+    })?;
+    if !resolved.starts_with(root) {
+        return Err(ManifestError::Path(format!(
+            "{field}: resolves outside the marketplace"
+        )));
+    }
+    if !resolved.is_file() {
+        return Err(ManifestError::Path(format!(
+            "{field}: is not a regular file"
+        )));
+    }
+    Ok(resolved)
+}
