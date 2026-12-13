@@ -235,7 +235,7 @@ fn an_invalid_description_is_refused_whole_and_named_on_the_failure_screen() {
         columns: 11,
         rows: 2,
     });
-    assert_eq!(shown(&session), ["sample fail", "the plugin"]);
+    assert_eq!(shown(&session), ["sample fail", "F8 reload"]);
 }
 
 #[test]
@@ -443,4 +443,30 @@ fn what_a_key_handler_returns_is_not_read() {
     session.press(&key("a"));
     assert_eq!(session.failure(), None);
     assert_eq!(first(&session), "pressed 1");
+}
+
+#[test]
+fn a_message_longer_than_the_window_leaves_the_name_and_the_keys_in_view() {
+    let market = Market::new(
+        "tx.mount({ view: (): Node => { throw new Error(\"long \".repeat(200)); } });\n",
+    );
+    let mut session = market.open();
+    let text = shown(&session);
+    assert_eq!(text.len(), usize::from(SIZE.rows));
+    assert_eq!(text[0], "sample failed");
+    assert!(text[1].starts_with("Error: long long"), "{text:?}");
+    assert_eq!(text[5], "at index.ts:1:56");
+    assert_eq!(text[6], "");
+    assert_eq!(text[7], KEYS);
+    for rows in [3, 2] {
+        session.resize(Size { columns: 60, rows });
+        let text = shown(&session);
+        assert_eq!(text.first().map(String::as_str), Some("sample failed"));
+        assert_eq!(text.last().map(String::as_str), Some(KEYS), "{rows}");
+    }
+    session.resize(Size {
+        columns: 60,
+        rows: 1,
+    });
+    assert_eq!(shown(&session), [KEYS]);
 }

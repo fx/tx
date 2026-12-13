@@ -90,7 +90,7 @@ fn redact(message: &str, marketplace: &Path) -> String {
     })
 }
 
-fn wrapped(text: &str, columns: u16) -> String {
+fn wrapped(text: &str, columns: u16) -> Vec<String> {
     let columns = u32::from(columns).max(1);
     let mut lines = Vec::new();
     for line in text.split('\n') {
@@ -106,21 +106,31 @@ fn wrapped(text: &str, columns: u16) -> String {
         }
         lines.push(current);
     }
-    lines.join("\n")
+    lines
 }
 
 #[must_use]
-pub fn diagnostic(name: &str, failure: &Failure, marketplace: &Path, columns: u16) -> Node {
-    let message = redact(&failure.message, marketplace);
-    let mut lines = vec![
-        emphasis(format!("{name} failed")),
-        Node::text(wrapped(&message, columns)),
-    ];
-    if let Some(position) = &failure.position {
-        lines.push(Node::text(format!("at {position}")));
+pub fn diagnostic(name: &str, failure: &Failure, marketplace: &Path, size: Size) -> Node {
+    let rows = usize::from(size.rows);
+    if rows < 2 {
+        return Node::col(vec![hint()]);
     }
-    lines.push(Node::text(""));
-    lines.push(hint());
+    let mut tail: Vec<Node> = failure
+        .position
+        .iter()
+        .map(|position| Node::text(format!("at {position}")))
+        .collect();
+    tail.push(Node::text(""));
+    tail.push(hint());
+    while tail.len() + 1 > rows {
+        tail.remove(0);
+    }
+    let room = rows - 1 - tail.len();
+    let mut message = wrapped(&redact(&failure.message, marketplace), size.columns);
+    message.truncate(room);
+    let mut lines = vec![emphasis(format!("{name} failed"))];
+    lines.extend(message.into_iter().map(Node::text));
+    lines.extend(tail);
     Node::col(lines)
 }
 
@@ -258,7 +268,7 @@ impl<E: Engine> Session<E> {
             Shown::Running { isolate, focused } => (isolate, focused),
             Shown::Failed(failure) => {
                 let marketplace = &self.launch.plugin.marketplace;
-                let shown = diagnostic(&self.launch.name, failure, marketplace, self.size.columns);
+                let shown = diagnostic(&self.launch.name, failure, marketplace, self.size);
                 self.frame = layout(&shown, self.size);
                 return;
             }
@@ -285,7 +295,7 @@ impl<E: Engine> Session<E> {
 
     fn fail(&mut self, failure: Failure) {
         let marketplace = &self.launch.plugin.marketplace;
-        let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size.columns);
+        let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
         self.shown = Shown::Failed(failure);
         self.frame = layout(&shown, self.size);
     }
@@ -318,11 +328,11 @@ mod tests {
 
     #[test]
     fn the_failure_message_is_wrapped_to_the_screen() {
-        assert_eq!(wrapped("abcdef\ngh", 4), "abcd\nef\ngh");
-        assert_eq!(wrapped("a中b", 2), "a\n中\nb");
-        assert_eq!(wrapped("中", 1), "中");
-        assert_eq!(wrapped("ab", 0), "a\nb");
-        assert_eq!(wrapped("", 4), "");
+        assert_eq!(wrapped("abcdef\ngh", 4), ["abcd", "ef", "gh"]);
+        assert_eq!(wrapped("a中b", 2), ["a", "中", "b"]);
+        assert_eq!(wrapped("中", 1), ["中"]);
+        assert_eq!(wrapped("ab", 0), ["a", "b"]);
+        assert_eq!(wrapped("", 4), [""]);
     }
 
     #[test]
