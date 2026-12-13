@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use tx_ui::{
-    Cell, Color, Frame, Glyph, Ink, Placement, Rect, Size, Source, Theme, Variable, layout,
-    validate,
+    Cell, Color, Drawing, Frame, Glyph, Ink, Interactive, Nodes, Placement, Rect, Run, Size,
+    Source, Theme, Variable, compose, layout, validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
@@ -545,4 +545,97 @@ fn the_inks_of_a_frame_are_listed_row_by_row_in_runs() {
             "0-5 121212/d4d4d4",
         ]
     );
+}
+
+struct Plain;
+
+impl Nodes for Plain {
+    fn measure(&self, _: &Interactive) -> (u32, u32) {
+        (0, 0)
+    }
+
+    fn draw(&self, _: &Interactive, _: u32, _: u32) -> Drawing {
+        Drawing::default()
+    }
+}
+
+fn under_cover(image: Rect) -> Frame {
+    let description = json!({
+        "type": "col",
+        "children": [{
+            "type": "row",
+            "children": [
+                { "type": "text", "text": "", "width": image.x },
+                { "type": "image", "src": "a.png", "width": image.width, "height": image.height },
+            ],
+            "height": image.height,
+        }],
+    });
+    let shifted = json!({ "type": "col", "children": [
+        { "type": "text", "text": "", "height": image.y },
+        description,
+    ]});
+    let root = validate(&shifted, &[])
+        .expect("the description is valid")
+        .root;
+    let cover = Drawing {
+        rows: ["┌──┐", "│ab│", "└──┘"]
+            .into_iter()
+            .map(|text| {
+                vec![Run {
+                    text: String::from(text),
+                    variable: Variable::Chrome,
+                }]
+            })
+            .collect(),
+    };
+    compose(
+        &root,
+        Size {
+            columns: 10,
+            rows: 5,
+        },
+        &THEME,
+        &Plain,
+        Some(&cover),
+    )
+}
+
+fn placed(area: Rect, visible: &[Rect]) -> Vec<Placement> {
+    visible
+        .iter()
+        .map(|visible| Placement {
+            source: Source::Asset(String::from("a.png")),
+            area,
+            visible: *visible,
+        })
+        .collect()
+}
+
+fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[test]
+fn a_dialog_hides_the_parts_of_images_it_draws_over() {
+    let drawn = ["┌──┐", "│ab│", "└──┘", "", ""];
+    let entirely = under_cover(rect(1, 0, 2, 3));
+    assert_eq!(entirely.text(), drawn);
+    assert_eq!(entirely.images(), []);
+    let area = rect(2, 1, 5, 3);
+    let partly = under_cover(area);
+    assert_eq!(partly.text(), drawn);
+    assert_eq!(
+        partly.images(),
+        placed(area, &[rect(4, 1, 3, 2), rect(2, 3, 5, 1)])
+    );
+    let beside = rect(5, 0, 3, 4);
+    let clear = under_cover(beside);
+    assert_eq!(clear.text(), drawn);
+    assert_eq!(clear.images(), placed(beside, &[beside]));
 }

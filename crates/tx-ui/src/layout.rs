@@ -552,10 +552,56 @@ pub fn compose(
             height: rows,
         };
         painter.drawing(cover, whole, clip, canvas);
+        painter.images = painter
+            .images
+            .iter()
+            .flat_map(|placement| uncovered(placement, cover, columns))
+            .collect();
     }
     Frame {
         size,
         cells: painter.cells,
         images: painter.images,
     }
+}
+
+fn covered(cover: &Drawing, y: u32, columns: u32) -> u32 {
+    usize::try_from(y)
+        .ok()
+        .and_then(|row| cover.rows.get(row))
+        .map_or(0, |row| {
+            row.iter()
+                .map(|run| width(&run.text))
+                .fold(0, u32::saturating_add)
+                .min(columns)
+        })
+}
+
+fn uncovered(placement: &Placement, cover: &Drawing, columns: u32) -> Vec<Placement> {
+    let visible = placement.visible;
+    let mut pieces: Vec<Placement> = Vec::new();
+    for y in visible.y..visible.bottom() {
+        let x = covered(cover, y, columns).max(visible.x);
+        if x >= visible.right() {
+            continue;
+        }
+        if let Some(last) = pieces.last_mut()
+            && last.visible.x == x
+            && last.visible.bottom() == y
+        {
+            last.visible.height += 1;
+            continue;
+        }
+        pieces.push(Placement {
+            source: placement.source.clone(),
+            area: placement.area,
+            visible: Rect {
+                x,
+                y,
+                width: visible.right() - x,
+                height: 1,
+            },
+        });
+    }
+    pieces
 }
