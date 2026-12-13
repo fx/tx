@@ -93,7 +93,7 @@ fn an_address_without_a_plugin_opens_the_home_screen() {
 }
 
 #[test]
-fn an_address_naming_a_plugin_opens_it_from_the_first_marketplace_offering_it() {
+fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_first() {
     let launch = |marketplace: &str, entry: &str, name: &str| {
         Opening::Plugin(Launch {
             plugin: Plugin {
@@ -110,7 +110,34 @@ fn an_address_naming_a_plugin_opens_it_from_the_first_marketplace_offering_it() 
     );
     assert_eq!(
         block_on(opening(&deployment(), "?plugin=notes&args=--force")),
-        launch("tools", "plugins/notes/index.ts", "notes")
+        launch("games", "elsewhere.ts", "notes")
+    );
+    let notes =
+        |entry: &str| json!({ "plugins": [{ "name": "notes", "entry": entry }] }).to_string();
+    let unordered = site(&[
+        (
+            "_index.json",
+            json!({ "marketplaces": ["zeta", "Zeta", "alpha", "zeta"] }).to_string(),
+        ),
+        ("zeta/.tx/config.json", notes("zeta.ts")),
+        ("Zeta/.tx/config.json", notes("upper.ts")),
+        ("alpha/.tx/config.json", notes("alpha.ts")),
+    ]);
+    assert_eq!(
+        block_on(opening(&unordered, "?plugin=notes")),
+        launch("Zeta", "upper.ts", "notes")
+    );
+    let lower = site(&[
+        (
+            "_index.json",
+            json!({ "marketplaces": ["zeta", "alpha", "zeta"] }).to_string(),
+        ),
+        ("zeta/.tx/config.json", notes("zeta.ts")),
+        ("alpha/.tx/config.json", notes("alpha.ts")),
+    ]);
+    assert_eq!(
+        block_on(opening(&lower, "?plugin=notes")),
+        launch("alpha", "alpha.ts", "notes")
     );
 }
 

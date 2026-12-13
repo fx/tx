@@ -48,7 +48,7 @@ async fn marketplaces<F: Fetch>(fetch: &F) -> Result<Vec<String>, Failure> {
         .get("marketplaces")
         .and_then(Value::as_array)
         .ok_or_else(|| refused(format!("{what} carries no marketplaces array")))?;
-    names
+    let mut names = names
         .iter()
         .map(|name| {
             name.as_str()
@@ -60,7 +60,10 @@ async fn marketplaces<F: Fetch>(fetch: &F) -> Result<Vec<String>, Failure> {
                     ))
                 })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    names.sort_unstable();
+    names.dedup();
+    Ok(names)
 }
 
 async fn entry<F: Fetch>(
