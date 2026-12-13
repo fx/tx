@@ -7,6 +7,7 @@ use std::{
 
 use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, CommentMap, ParseOptions, ast, parse_to_ast,
+    parse_to_serde_value,
 };
 use serde_json::{Map, Value};
 
@@ -234,8 +235,10 @@ pub fn types(root: &Path) -> Result<Vec<String>, Failure> {
     for project in &projects {
         let path = Path::new(project);
         let directory = path.parent().unwrap_or(Path::new(""));
-        let settings: Map<String, Value> =
-            serde_json::from_str(&fs::read_to_string(root.join(path))?)?;
+        let settings: Map<String, Value> = parse_to_serde_value(
+            &fs::read_to_string(root.join(path))?,
+            &ParseOptions::default(),
+        )?;
         if !inherits_base(&settings, directory) {
             findings.push(format!(
                 "{project}: a TypeScript project extends {BASE} as `{}` and sets nothing but include and files",

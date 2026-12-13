@@ -507,6 +507,15 @@ fn a_project_configuration_must_parse() {
 }
 
 #[test]
+fn a_project_configuration_may_carry_comments_and_trailing_commas() {
+    let repository = with_project().write(
+        "api/tsconfig.json",
+        "{\n  // The plugin API.\n  \"extends\": \"../lint/tsconfig.json\",\n  \"include\": [\"*.ts\",],\n}\n",
+    );
+    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
+}
+
+#[test]
 fn a_script_outside_every_project_fails() {
     let repository = with_project().write("loose/stray.ts", "export const stray = 1;\n");
     let (verdict, report) = repository.check("types");
