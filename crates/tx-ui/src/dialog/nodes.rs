@@ -145,12 +145,19 @@ impl Dialogs {
         events
     }
 
-    pub fn due(&self, now: Duration) -> Option<Duration> {
+    pub fn settles(&self) -> Option<Duration> {
+        self.held
+            .values()
+            .filter_map(|held| held.dialog.settles())
+            .min()
+    }
+
+    pub fn due(&self, now: Duration) -> Vec<Duration> {
         self.held
             .values()
             .filter(|held| !held.done)
             .filter_map(|held| held.dialog.due(held.look(now)))
-            .min()
+            .collect()
     }
 
     pub fn at(&self, now: Duration) -> Drawn<'_> {

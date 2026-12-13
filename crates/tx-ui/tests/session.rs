@@ -1413,3 +1413,112 @@ fn the_loop_ticks_on_a_timeout_and_stops_when_either_side_closes() {
     ));
     assert_eq!(idle.timeouts, [None]);
 }
+
+#[test]
+fn a_caret_clipped_away_schedules_no_blink_until_it_is_back_in_view() {
+    let clock = Manual::default();
+    let mut fixed = Market::new(
+        r#"tx.mount({ view: () => ({ type: "col", children: [{ type: "input", id: "i", focus: true, height: 1, request: { message: "Name" } }] }) as unknown as Node });
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(shown(&fixed)[..2], ["┌─ Name ─┐", ""]);
+    assert_eq!(fixed.due(), None);
+    block_on(fixed.tick());
+    assert_eq!(fixed.due(), None);
+    let mut moved = Market::new(
+        r#"tx.mount({ view: () => ({ type: "col", children: [{ type: "text", text: "top" }, { type: "input", id: "i", focus: true, request: { message: "Name" } }] }) as unknown as Node });
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(moved.due(), Some(Duration::from_millis(500)));
+    block_on(moved.resize(Size {
+        columns: 60,
+        rows: 2,
+    }));
+    assert_eq!(shown(&moved), ["top", "┌─ Name ─┐"]);
+    assert_eq!(moved.due(), None);
+    clock.advance(Duration::from_millis(700));
+    block_on(moved.resize(TALL));
+    assert_eq!(shown(&moved)[2], "│        │");
+    assert_eq!(moved.due(), Some(Duration::from_millis(1000)));
+}
+
+const OVERFLOWING: &str = r#"const log: string[] = [];
+tx.mount({
+  view: () => ({ type: "col", children: [
+    { type: "text", text: log.join(" ") },
+    ...Array.from({ length: 11 }, () => ({ type: "text", text: "-" })),
+    { type: "select", id: "s", focus: true, width: 20, height: 6, keyHints: false, request: { message: "Pick", options: Array.from({ length: 10 }, (_, at) => ({ label: `o${at}`, value: at })) } },
+  ] }) as unknown as Node,
+  event: (event: NodeEvent) => { log.push(event.type); },
+});
+"#;
+
+#[test]
+fn an_overflow_pulse_clipped_away_schedules_nothing_and_resumes_in_view() {
+    let clock = Manual::default();
+    let mut session = Market::new(OVERFLOWING).open_tall(&clock);
+    assert_eq!(
+        shown(&session)[12..],
+        [
+            "╔═ Pick ═════╗",
+            "║ o0         ║",
+            "║ o1         ║",
+            "║ o2         ║"
+        ]
+    );
+    assert_eq!(session.due(), None);
+    block_on(session.resize(Size {
+        columns: 60,
+        rows: 18,
+    }));
+    assert_eq!(shown(&session)[17], "╚═══════ ▼ 6 ╝");
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+}
+
+#[test]
+fn a_confirmation_flash_clipped_away_still_settles_on_time() {
+    let clock = Manual::default();
+    let mut session = Market::new(OVERFLOWING).open_with(&[], &clock);
+    keys(&mut session, &["enter"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(120)));
+    clock.advance(Duration::from_millis(120));
+    block_on(session.tick());
+    assert_eq!(first(&session), "submit");
+    assert_eq!(session.due(), None);
+}
+
+#[test]
+fn a_promise_caret_clipped_away_schedules_no_blink_until_it_is_back_in_view() {
+    let clock = Manual::default();
+    let mut session = Market::new(ASKING).open_tall(&clock);
+    keys(&mut session, &["i"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+    block_on(session.resize(Size {
+        columns: 60,
+        rows: 1,
+    }));
+    assert_eq!(shown(&session), ["┌─ Name ─┐ng"]);
+    assert_eq!(session.due(), None);
+    block_on(session.resize(TALL));
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+}
+
+#[test]
+fn a_caret_under_a_promise_dialog_leaves_the_timing_to_the_dialog_on_top() {
+    let clock = Manual::default();
+    let mut session = Market::new(
+        r#"tx.mount({
+  view: () => ({ type: "col", children: [{ type: "input", id: "i", focus: true, request: { message: "Name" } }] }) as unknown as Node,
+  key: async () => { await tx.input({ message: "Over" }); },
+});
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+    clock.advance(Duration::from_millis(200));
+    keys(&mut session, &["down"]);
+    assert_eq!(shown(&session)[..2], ["┌─ Over ─┐", "│ █      │"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(700)));
+}

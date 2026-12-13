@@ -682,6 +682,12 @@ impl Select {
             && (self.entry.is_some() || self.driven().filter_shown() || self.hidden.get() > 0)
     }
 
+    pub fn settles(&self) -> Option<Duration> {
+        self.confirmed
+            .as_ref()
+            .map(|confirmed| confirmed.at + FLASH)
+    }
+
     pub fn due(&self, look: Look) -> Option<Duration> {
         if let Some(confirmed) = &self.confirmed {
             let half = confirmed.at + FLASH / 2;

@@ -155,6 +155,13 @@ impl Dialog {
         }
     }
 
+    pub fn settles(&self) -> Option<Duration> {
+        match self {
+            Self::Select(select) => select.settles(),
+            Self::Input(_) => None,
+        }
+    }
+
     pub fn due(&self, look: Look) -> Option<Duration> {
         match self {
             Self::Select(select) => select.due(look),

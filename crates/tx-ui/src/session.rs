@@ -296,11 +296,23 @@ impl<E: Engine> Session<E> {
             return None;
         };
         let drawn = self.composed;
-        let asked = running
-            .asked
-            .as_ref()
-            .and_then(|asked| asked.dialog.due(look(drawn)));
-        asked.into_iter().chain(self.dialogs.due(drawn)).min()
+        let asked = running.asked.as_ref().map(|asked| &asked.dialog);
+        let settles = asked
+            .and_then(Dialog::settles)
+            .into_iter()
+            .chain(self.dialogs.settles())
+            .min();
+        let mut changes: Vec<Duration> = asked
+            .and_then(|dialog| dialog.due(look(drawn)))
+            .into_iter()
+            .chain(self.dialogs.due(drawn))
+            .collect();
+        changes.sort_unstable();
+        changes.dedup();
+        let shown = changes
+            .into_iter()
+            .find(|due| Self::composed(running, self.size, &self.dialogs, *due) != self.frame);
+        settles.into_iter().chain(shown).min()
     }
 
     #[must_use]
