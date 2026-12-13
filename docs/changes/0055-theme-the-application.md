@@ -5,7 +5,7 @@
 Give named appearances their meaning in the application: the default greyscale theme with its canvas colours, resolution of `variable` on nodes, and the colour decision for text that headless commands print. Implements the [Theming](../specs/theming/) spec.
 
 **Spec:** [Theming](../specs/theming/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049
 
 ## Motivation
