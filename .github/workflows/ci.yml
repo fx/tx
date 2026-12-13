@@ -6,6 +6,7 @@ name: CI
   push:
     branches:
       - main
+      - v3
 
 permissions:
   contents: read
@@ -50,12 +51,36 @@ jobs:
             echo "Documentation-only change; skipping the quality commands."
             echo "documentation_only=true" >>"$GITHUB_OUTPUT"
           fi
-      - uses: oven-sh/setup-bun@v2
+      - name: Install the UI framework's system libraries
+        if: steps.scope.outputs.documentation_only != 'true'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev \
+            libfreetype-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+      - uses: jdx/mise-action@v5
         if: steps.scope.outputs.documentation_only != 'true'
         with:
-          bun-version: 1.4.4
-      - run: bun ci
+          version: 2026.8.11
+          install: true
+          cache: true
+      - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.documentation_only != 'true'
+      - name: Validate tx 3
+        if: steps.scope.outputs.documentation_only != 'true'
+        run: mise run check
+      # tx 2 stays on this branch until docs/changes/0059-release-3-0-0.md
+      # removes it, and its checks keep passing until then.
+      - name: Install tx 2 dependencies
+        if: steps.scope.outputs.documentation_only != 'true'
+        run: bun ci
       # Fork PRs do not receive repository secrets. Do not let install scripts
       # read registry credentials on runs where a token is available.
       - name: Install site dependencies
@@ -64,5 +89,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
         run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run check
+      - name: Validate tx 2
         if: steps.scope.outputs.documentation_only != 'true'
+        run: bun run check
