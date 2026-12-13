@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::{path::Path, rc::Rc, time::Duration};
 
 use tx_plugin::{Engine, Failure, Plugin};
 
 use crate::{
-    Frame, Inert, Launch, Node, Press, Reserved, Session, Size, Theme, diagnostic, layout,
+    Clock, Frame, Launch, Node, Press, Reserved, Session, Size, Theme, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +45,7 @@ fn unclaimed() -> Node {
 
 pub struct Sessions<E: Engine> {
     engine: E,
+    clock: Rc<dyn Clock>,
     home: Home,
     opened: Vec<Session<E>>,
     showing: Showing,
@@ -53,9 +54,15 @@ pub struct Sessions<E: Engine> {
 }
 
 impl<E: Engine + Clone> Sessions<E> {
-    pub async fn start(engine: E, start: Start<E::Isolate>, size: Size) -> Self {
+    pub async fn start(
+        engine: E,
+        start: Start<E::Isolate>,
+        clock: Rc<dyn Clock>,
+        size: Size,
+    ) -> Self {
         let mut sessions = Self {
             engine,
+            clock,
             home: start.home,
             opened: Vec::new(),
             showing: Showing::Unclaimed,
@@ -65,18 +72,20 @@ impl<E: Engine + Clone> Sessions<E> {
         match start.first {
             First::Home => sessions.home().await,
             First::Plugin(launch) => sessions.open(launch).await,
-            First::Refused { name, failure } => sessions.show(Showing::Refused { name, failure }),
+            First::Refused { name, failure } => {
+                sessions.show(Showing::Refused { name, failure }).await;
+            }
             First::Running { launch, isolate } => {
                 let session = Session::adopt(
                     sessions.engine.clone(),
                     launch,
                     isolate,
-                    Box::new(Inert),
+                    Rc::clone(&sessions.clock),
                     size,
                 )
                 .await;
                 sessions.opened.push(session);
-                sessions.show(Showing::Session(0));
+                sessions.show(Showing::Session(0)).await;
             }
         }
         sessions
@@ -119,6 +128,22 @@ impl<E: Engine + Clone> Sessions<E> {
         }
     }
 
+    #[must_use]
+    pub fn until(&self) -> Option<Duration> {
+        self.current().and_then(Session::until)
+    }
+
+    #[must_use]
+    pub fn overdue(&self) -> bool {
+        self.current().is_some_and(Session::overdue)
+    }
+
+    pub async fn tick(&mut self) {
+        if let Some(session) = self.current_mut() {
+            session.tick().await;
+        }
+    }
+
     pub async fn open(&mut self, launch: Launch) {
         let size = self.size;
         let kept = self
@@ -126,14 +151,18 @@ impl<E: Engine + Clone> Sessions<E> {
             .iter()
             .position(|session| session.launch().name == launch.name);
         let index = if let Some(index) = kept {
+            if self.index() != Some(index) {
+                self.opened[index].shown(true).await;
+            }
             self.opened[index].resize(size).await;
             index
         } else {
-            let session = Session::open(self.engine.clone(), launch, Box::new(Inert), size).await;
+            let clock = Rc::clone(&self.clock);
+            let session = Session::open(self.engine.clone(), launch, clock, size).await;
             self.opened.push(session);
             self.opened.len() - 1
         };
-        self.show(Showing::Session(index));
+        self.show(Showing::Session(index)).await;
     }
 
     pub async fn home(&mut self) {
@@ -144,27 +173,37 @@ impl<E: Engine + Clone> Sessions<E> {
                     name: name.clone(),
                     failure: failure.clone(),
                 };
-                self.show(showing);
+                self.show(showing).await;
             }
-            Home::Unclaimed => self.show(Showing::Unclaimed),
+            Home::Unclaimed => self.show(Showing::Unclaimed).await,
+        }
+    }
+
+    fn index(&self) -> Option<usize> {
+        match self.showing {
+            Showing::Session(index) => Some(index),
+            _ => None,
         }
     }
 
     fn current(&self) -> Option<&Session<E>> {
-        match self.showing {
-            Showing::Session(index) => self.opened.get(index),
-            _ => None,
-        }
+        self.index().and_then(|index| self.opened.get(index))
     }
 
     fn current_mut(&mut self) -> Option<&mut Session<E>> {
-        match self.showing {
-            Showing::Session(index) => self.opened.get_mut(index),
-            _ => None,
-        }
+        self.index().and_then(|index| self.opened.get_mut(index))
     }
 
-    fn show(&mut self, showing: Showing) {
+    async fn show(&mut self, showing: Showing) {
+        let entered = match showing {
+            Showing::Session(index) => Some(index),
+            _ => None,
+        };
+        if let Some(left) = self.index().filter(|left| Some(*left) != entered)
+            && let Some(session) = self.opened.get_mut(left)
+        {
+            session.shown(false).await;
+        }
         self.showing = showing;
         self.render();
     }

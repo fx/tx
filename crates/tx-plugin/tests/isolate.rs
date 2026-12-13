@@ -410,6 +410,15 @@ fn a_plugin_that_offers_nothing_or_twice_fails() {
     .failure("index.ts");
     assert_eq!(twice.cause, Cause::Registration);
     assert_eq!(twice.message, "tx.mount was called more than once");
+    let inner = "{ view: () => ({ type: \"text\" as const, text: \"inner\" }) }";
+    let reentrant = single(&format!(
+        "tx.mount({{ get view() {{ try {{ tx.mount({inner}); }} catch {{}} return () => ({{ type: \"text\" as const, text: \"outer\" }}); }} }});\n"
+    ))
+    .failure("index.ts");
+    assert_eq!(
+        reentrant.message,
+        "Error: tx.mount was called more than once"
+    );
     let commands = single("tx.command(() => 1);\ntx.command(() => 2);\n").failure("index.ts");
     assert_eq!(commands.cause, Cause::Exception);
     assert_eq!(

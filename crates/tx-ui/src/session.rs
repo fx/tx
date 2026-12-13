@@ -1,11 +1,16 @@
-use std::{cmp::Reverse, path::Path};
+use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
 
-use serde_json::{Value, json};
-use tx_plugin::{Cause, Engine, Failure, Isolate, Offer, Plugin, Reply};
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+
+use serde_json::Value;
+use tx_plugin::{Cause, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement};
 
 use crate::{
-    Description, Frame, Interactive, Key, Node, Press, Reserved, Size, Style, Theme, Variable,
-    clusters, layout, validate,
+    Content, Description, Drawing, Frame, Interactive, Key, Node, Press, Reserved, Size, Style,
+    Theme, Variable, clusters, compose,
+    dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
+    layout, validate,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -14,45 +19,28 @@ pub const KEYS: &str = "F8 reload   F9 home   F10 quit";
 pub const KEYS: &str = "F8 reload   F9 home";
 const MARKETPLACE: &str = "<marketplace>";
 const NOT_STARTED: &str = "the plugin has not started";
+const REFUSALS: usize = 100;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum NodeEvent {
-    Submit { id: String, result: Value },
-    Cancel { id: String },
+pub trait Clock {
+    fn now(&self) -> Duration;
 }
 
-impl NodeEvent {
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug)]
+pub struct Steady(Instant);
+
+#[cfg(not(target_family = "wasm"))]
+impl Steady {
     #[must_use]
-    pub fn to_value(&self) -> Value {
-        match self {
-            Self::Submit { id, result } => json!({ "id": id, "type": "submit", "result": result }),
-            Self::Cancel { id } => json!({ "id": id, "type": "cancel" }),
-        }
+    pub fn started() -> Self {
+        Self(Instant::now())
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Answer {
-    Passed,
-    Consumed,
-    Settled(NodeEvent),
-}
-
-pub trait Interaction {
-    fn kinds(&self) -> &[&'static str];
-
-    fn offer(&mut self, node: &Interactive, key: &Key) -> Answer;
-}
-
-pub struct Inert;
-
-impl Interaction for Inert {
-    fn kinds(&self) -> &[&'static str] {
-        &[]
-    }
-
-    fn offer(&mut self, _: &Interactive, _: &Key) -> Answer {
-        Answer::Passed
+#[cfg(not(target_family = "wasm"))]
+impl Clock for Steady {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
     }
 }
 
@@ -166,42 +154,75 @@ fn failure(message: impl Into<String>) -> Failure {
     }
 }
 
+struct Asked {
+    id: u64,
+    dialog: Dialog,
+}
+
+struct Running<I> {
+    isolate: I,
+    root: Node,
+    focused: Option<Interactive>,
+    asked: Option<Asked>,
+}
+
 enum Shown<I> {
-    Running {
-        isolate: I,
-        focused: Option<Interactive>,
-    },
+    Running(Box<Running<I>>),
     Failed(Failure),
 }
 
 pub struct Session<E: Engine> {
     engine: E,
     launch: Launch,
-    interaction: Box<dyn Interaction>,
+    clock: Rc<dyn Clock>,
     size: Size,
     shown: Shown<E::Isolate>,
+    dialogs: Dialogs,
     frame: Frame,
+    composed: Duration,
+}
+
+fn opened(busy: bool, request: &HostRequest, now: Duration) -> Result<Dialog, String> {
+    if busy {
+        return Err(String::from("a dialog is already open"));
+    }
+    Dialog::open(&request.member, &request.argument, now)
+}
+
+fn look(now: Duration) -> Look {
+    Look {
+        hints: true,
+        focused: true,
+        now,
+    }
+}
+
+fn interactive(node: &Node) -> Vec<&Interactive> {
+    match &node.content {
+        Content::Row { children, .. }
+        | Content::Col { children, .. }
+        | Content::Box { children, .. } => children.iter().flat_map(interactive).collect(),
+        Content::Interactive(found) => vec![found],
+        Content::Text(_) | Content::Image(_) => Vec::new(),
+    }
 }
 
 impl<E: Engine> Session<E> {
-    fn unstarted(engine: E, launch: Launch, interaction: Box<dyn Interaction>, size: Size) -> Self {
+    fn unstarted(engine: E, launch: Launch, clock: Rc<dyn Clock>, size: Size) -> Self {
         Self {
             engine,
             launch,
-            interaction,
+            clock,
             size,
             shown: Shown::Failed(failure(NOT_STARTED)),
+            dialogs: Dialogs::default(),
             frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+            composed: Duration::ZERO,
         }
     }
 
-    pub async fn open(
-        engine: E,
-        launch: Launch,
-        interaction: Box<dyn Interaction>,
-        size: Size,
-    ) -> Self {
-        let mut session = Self::unstarted(engine, launch, interaction, size);
+    pub async fn open(engine: E, launch: Launch, clock: Rc<dyn Clock>, size: Size) -> Self {
+        let mut session = Self::unstarted(engine, launch, clock, size);
         session.start().await;
         session
     }
@@ -210,10 +231,10 @@ impl<E: Engine> Session<E> {
         engine: E,
         launch: Launch,
         isolate: E::Isolate,
-        interaction: Box<dyn Interaction>,
+        clock: Rc<dyn Clock>,
         size: Size,
     ) -> Self {
-        let mut session = Self::unstarted(engine, launch, interaction, size);
+        let mut session = Self::unstarted(engine, launch, clock, size);
         session.begin(Ok(isolate)).await;
         session
     }
@@ -231,14 +252,15 @@ impl<E: Engine> Session<E> {
     #[must_use]
     pub fn failure(&self) -> Option<&Failure> {
         match &self.shown {
-            Shown::Running { .. } => None,
+            Shown::Running(_) => None,
             Shown::Failed(failure) => Some(failure),
         }
     }
 
     pub async fn press(&mut self, press: &Press) {
         match press {
-            Press::Key(key) => self.key(key).await,
+            Press::Key(key) => self.key(key, None).await,
+            Press::Paste { key, text } => self.key(key, Some(text)).await,
             Press::Reserved(Reserved::Reload) => self.start().await,
             Press::Reserved(Reserved::Home | Reserved::Quit) => {}
         }
@@ -259,58 +281,241 @@ impl<E: Engine> Session<E> {
         self.view().await;
     }
 
+    pub async fn shown(&mut self, shown: bool) {
+        let Shown::Running(running) = &mut self.shown else {
+            return;
+        };
+        if let Err(failure) = running.isolate.show(shown).await {
+            self.fail(failure);
+        }
+    }
+
+    #[must_use]
+    pub fn due(&self) -> Option<Duration> {
+        let Shown::Running(running) = &self.shown else {
+            return None;
+        };
+        let drawn = self.composed;
+        let asked = running.asked.as_ref().map(|asked| &asked.dialog);
+        let settles = asked
+            .and_then(Dialog::settles)
+            .into_iter()
+            .chain(self.dialogs.settles())
+            .min();
+        let mut changes: Vec<Duration> = asked
+            .and_then(|dialog| dialog.due(look(drawn)))
+            .into_iter()
+            .chain(self.dialogs.due(drawn))
+            .collect();
+        changes.sort_unstable();
+        changes.dedup();
+        let shown = changes
+            .into_iter()
+            .find(|due| Self::composed(running, self.size, &self.dialogs, *due) != self.frame);
+        settles.into_iter().chain(shown).min()
+    }
+
+    #[must_use]
+    pub fn until(&self) -> Option<Duration> {
+        let now = self.clock.now();
+        self.due().map(|due| due.saturating_sub(now))
+    }
+
+    #[must_use]
+    pub fn overdue(&self) -> bool {
+        self.until().is_some_and(|until| until.is_zero())
+    }
+
+    pub async fn tick(&mut self) {
+        let now = self.clock.now();
+        let Shown::Running(running) = &mut self.shown else {
+            return;
+        };
+        let settled = running
+            .asked
+            .as_mut()
+            .and_then(|asked| asked.dialog.tick(now).map(|outcome| (asked.id, outcome)));
+        let events = self.dialogs.tick(now);
+        if settled.is_none() && events.is_empty() {
+            self.frame = Self::composed(running, self.size, &self.dialogs, now);
+            self.composed = now;
+            return;
+        }
+        let outcome = Self::reacted(running, settled, events, now).await;
+        self.after(outcome).await;
+    }
+
+    async fn reacted(
+        running: &mut Running<E::Isolate>,
+        settled: Option<(u64, Outcome)>,
+        events: Vec<NodeEvent>,
+        now: Duration,
+    ) -> Result<(), Failure> {
+        if let Some((id, outcome)) = settled {
+            Self::answer(running, id, outcome).await?;
+        }
+        for event in events {
+            running
+                .isolate
+                .call(Offer::Screen, "event", &[event.to_value()])
+                .await?;
+        }
+        Self::asked(running, now).await
+    }
+
+    async fn opened(
+        launch: &Launch,
+        started: Result<E::Isolate, Failure>,
+    ) -> Result<E::Isolate, Failure> {
+        let mut isolate = started?;
+        isolate.show(true).await?;
+        if !launch.args.is_empty() {
+            let args = Value::from(launch.args.clone());
+            isolate.call(Offer::Screen, "open", &[args]).await?;
+        }
+        Ok(isolate)
+    }
+
     async fn start(&mut self) {
         self.shown = Shown::Failed(failure(NOT_STARTED));
         let started = self.engine.start(&self.launch.plugin).await;
         self.begin(started).await;
     }
 
-    async fn begin(&mut self, mut started: Result<E::Isolate, Failure>) {
-        if let Ok(isolate) = &mut started
-            && !self.launch.args.is_empty()
-        {
-            let args = Value::from(self.launch.args.clone());
-            if let Err(failure) = isolate.call(Offer::Screen, "open", &[args]).await {
-                started = Err(failure);
-            }
-        }
-        match started {
+    async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
+        self.dialogs = Dialogs::default();
+        match Self::opened(&self.launch, started).await {
             Ok(isolate) => {
-                self.shown = Shown::Running {
+                let mut running = Box::new(Running {
                     isolate,
+                    root: Node::col(Vec::new()),
                     focused: None,
-                };
-                self.view().await;
+                    asked: None,
+                });
+                let outcome = Self::asked(&mut running, self.clock.now()).await;
+                self.shown = Shown::Running(running);
+                self.after(outcome).await;
             }
             Err(failure) => self.fail(failure),
         }
     }
 
-    async fn key(&mut self, key: &Key) {
-        let Shown::Running { isolate, focused } = &mut self.shown else {
+    async fn answer(
+        running: &mut Running<E::Isolate>,
+        id: u64,
+        outcome: Outcome,
+    ) -> Result<(), Failure> {
+        running.asked = None;
+        let settlement = match outcome {
+            Outcome::Submit(result) => Settlement::Fulfil(Some(result)),
+            Outcome::Cancel => Settlement::Fulfil(None),
+        };
+        running.isolate.settle(id, settlement).await
+    }
+
+    async fn answered(
+        running: &mut Running<E::Isolate>,
+        id: u64,
+        outcome: Outcome,
+        now: Duration,
+    ) -> Result<(), Failure> {
+        Self::answer(running, id, outcome).await?;
+        Self::asked(running, now).await
+    }
+
+    async fn replied(
+        running: &mut Running<E::Isolate>,
+        replied: Result<Reply, Failure>,
+        now: Duration,
+    ) -> Result<(), Failure> {
+        replied?;
+        Self::asked(running, now).await
+    }
+
+    async fn key(&mut self, key: &Key, pasted: Option<&str>) {
+        let now = self.clock.now();
+        let Shown::Running(running) = &mut self.shown else {
             return;
         };
-        let answer = focused
+        let act = Act::of(key, pasted);
+        if let Some(asked) = &mut running.asked {
+            if let Some(outcome) = asked.dialog.act(&act, now) {
+                let id = asked.id;
+                let answered = Self::answered(running, id, outcome, now).await;
+                self.after(answered).await;
+            } else {
+                self.frame = Self::composed(running, self.size, &self.dialogs, now);
+                self.composed = now;
+            }
+            return;
+        }
+        let answer = running
+            .focused
             .as_ref()
-            .map_or(Answer::Passed, |node| self.interaction.offer(node, key));
+            .map_or(Answer::Passed, |node| self.dialogs.offer(node, &act, now));
         let outcome = match answer {
-            Answer::Passed => isolate.call(Offer::Screen, "key", &[key.to_value()]).await,
-            Answer::Consumed => Ok(Reply::Waiting),
+            Answer::Consumed => {
+                self.frame = Self::composed(running, self.size, &self.dialogs, now);
+                self.composed = now;
+                return;
+            }
+            Answer::Passed => {
+                running
+                    .isolate
+                    .call(Offer::Screen, "key", &[key.to_value()])
+                    .await
+            }
             Answer::Settled(event) => {
-                isolate
+                running
+                    .isolate
                     .call(Offer::Screen, "event", &[event.to_value()])
                     .await
             }
         };
+        let outcome = Self::replied(running, outcome, now).await;
+        self.after(outcome).await;
+    }
+
+    async fn after(&mut self, outcome: Result<(), Failure>) {
         match outcome {
-            Ok(_) => self.view().await,
+            Ok(()) => self.view().await,
             Err(failure) => self.fail(failure),
         }
     }
 
+    async fn asked(running: &mut Running<E::Isolate>, now: Duration) -> Result<(), Failure> {
+        for _ in 0..REFUSALS {
+            let requests = running.isolate.requests().await?;
+            if requests.is_empty() {
+                return Ok(());
+            }
+            for request in requests {
+                match opened(running.asked.is_some(), &request, now) {
+                    Ok(dialog) => {
+                        running.asked = Some(Asked {
+                            id: request.id,
+                            dialog,
+                        });
+                    }
+                    Err(reason) => {
+                        let refusal = format!("tx.{} was refused: {reason}", request.member);
+                        running
+                            .isolate
+                            .settle(request.id, Settlement::Reject(refusal))
+                            .await?;
+                    }
+                }
+            }
+        }
+        Err(failure(format!(
+            "the plugin asked for a dialog again each time it was refused, {REFUSALS} times"
+        )))
+    }
+
     async fn view(&mut self) {
-        let (isolate, focused) = match &mut self.shown {
-            Shown::Running { isolate, focused } => (isolate, focused),
+        let now = self.clock.now();
+        let running = match &mut self.shown {
+            Shown::Running(running) => running,
             Shown::Failed(failure) => {
                 let marketplace = &self.launch.plugin.marketplace;
                 let shown = diagnostic(&self.launch.name, failure, marketplace, self.size);
@@ -318,25 +523,57 @@ impl<E: Engine> Session<E> {
                 return;
             }
         };
-        let kinds = self.interaction.kinds();
-        let described = isolate
+        let dialogs = &mut self.dialogs;
+        let described = running
+            .isolate
             .call(Offer::Screen, "view", &[self.size.to_value()])
             .await
             .and_then(|reply| match reply {
                 Reply::Value(value) => {
-                    validate(&value, kinds).map_err(|invalid| failure(invalid.to_string()))
+                    validate(&value, &KINDS).map_err(|invalid| failure(invalid.to_string()))
                 }
                 Reply::Waiting => Err(failure(
                     "the screen's view returned a promise that has not settled, not a description",
                 )),
+            })
+            .and_then(|description| {
+                dialogs
+                    .describe(&interactive(&description.root), now)
+                    .map_err(|invalid| failure(invalid.to_string()))
+                    .map(|()| description)
             });
         match described {
-            Ok(Description { root, focused: now }) => {
-                *focused = now;
-                self.frame = layout(&root, self.size, &Theme::DEFAULT);
+            Ok(Description { root, focused }) => {
+                running.root = root;
+                running.focused = focused;
+                self.frame = Self::composed(running, self.size, &self.dialogs, now);
+                self.composed = now;
             }
             Err(failure) => self.fail(failure),
         }
+    }
+
+    fn composed(
+        running: &Running<E::Isolate>,
+        size: Size,
+        dialogs: &Dialogs,
+        now: Duration,
+    ) -> Frame {
+        let space = Space {
+            width: u32::from(size.columns),
+            height: u32::from(size.rows),
+        };
+        let cover: Option<Drawing> = running
+            .asked
+            .as_ref()
+            .map(|asked| asked.dialog.draw(space, look(now)));
+        compose(
+            &running.root,
+            size,
+            &Theme::DEFAULT,
+            &dialogs.at(now),
+            cover.as_ref(),
+        )
     }
 
     fn fail(&mut self, failure: Failure) {
@@ -351,26 +588,7 @@ impl<E: Engine> Session<E> {
 mod tests {
     use std::path::Path;
 
-    use super::{Answer, Inert, Interaction, MARKETPLACE, redact, wrapped};
-    use crate::{Interactive, Key, Modifiers};
-
-    #[test]
-    fn without_interactive_nodes_every_key_passes() {
-        let node = Interactive {
-            kind: String::from("probe"),
-            id: String::from("p"),
-            focus: true,
-            path: String::from("root"),
-            members: serde_json::Map::new(),
-        };
-        let key = Key {
-            key: String::from("a"),
-            char: None,
-            modifiers: Modifiers::default(),
-        };
-        assert_eq!(Inert.kinds(), &[] as &[&str]);
-        assert_eq!(Inert.offer(&node, &key), Answer::Passed);
-    }
+    use super::{MARKETPLACE, redact, wrapped};
 
     #[test]
     fn the_failure_message_is_wrapped_to_the_screen() {

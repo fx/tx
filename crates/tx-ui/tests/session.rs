@@ -1,17 +1,22 @@
-use std::{cell::RefCell, fs, path::Path, rc::Rc};
+use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Duration};
 
-use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
-    Answer, Appearance, Hue, Inert, Interaction, Interactive, KEYS, Key, Launch, Modifiers,
-    NodeEvent, Pacer, Press, Reserved, Session, Size, Theme, Variable, diagnostic, layout, press,
-    unclaimed, unclaimed_on_the_web,
+    Appearance, Clock, First, Frame, Glyph, Home, Hue, Inbox, KEYS, Launch, Message, Modifier,
+    Modifiers, Pacer, Press, Reserved, Session, Sessions, Size, Start, Steady, Theme, Update,
+    Variable, Waited, Waiting, diagnostic, layout, press, serve, unclaimed, unclaimed_on_the_web,
+    width,
 };
 
 const SIZE: Size = Size {
     columns: 60,
     rows: 8,
+};
+
+const TALL: Size = Size {
+    columns: 60,
+    rows: 16,
 };
 
 struct Market {
@@ -46,17 +51,53 @@ impl Market {
         }
     }
 
-    fn open_with(&self, args: &[&str], interaction: Box<dyn Interaction>) -> Session<Desktop> {
+    fn open_with(&self, args: &[&str], clock: &Manual) -> Session<Desktop> {
         block_on(Session::open(
             Desktop::new("3.0.0-test", Limits::default()),
             self.launch(args),
-            interaction,
+            Rc::new(clock.clone()),
             SIZE,
         ))
     }
 
     fn open(&self) -> Session<Desktop> {
-        self.open_with(&[], Box::new(Inert))
+        self.open_with(&[], &Manual::default())
+    }
+
+    fn sessions_tall(&self, clock: &Manual) -> Sessions<Desktop> {
+        block_on(Sessions::start(
+            Desktop::new("3.0.0-test", Limits::default()),
+            Start {
+                home: Home::Unclaimed,
+                first: First::Plugin(self.launch(&[])),
+            },
+            Rc::new(clock.clone()),
+            TALL,
+        ))
+    }
+
+    fn open_tall(&self, clock: &Manual) -> Session<Desktop> {
+        block_on(Session::open(
+            Desktop::new("3.0.0-test", Limits::default()),
+            self.launch(&[]),
+            Rc::new(clock.clone()),
+            TALL,
+        ))
+    }
+}
+
+#[derive(Clone, Default)]
+struct Manual(Rc<Cell<Duration>>);
+
+impl Manual {
+    fn advance(&self, by: Duration) {
+        self.0.set(self.0.get() + by);
+    }
+}
+
+impl Clock for Manual {
+    fn now(&self) -> Duration {
+        self.0.get()
     }
 }
 
@@ -148,69 +189,14 @@ fn arguments_reach_open_before_the_first_view() {
     let source = "let opened = \"never\";\ntx.mount({\n  view: () => ({ type: \"text\", text: opened }),\n  open: (args: readonly string[]) => { if (args.length === 0) { throw new Error(\"no arguments\"); } opened = args.join(\" \"); },\n});\n";
     let market = Market::new(source);
     assert_eq!(
-        first(&market.open_with(&["a", "b c"], Box::new(Inert))),
+        first(&market.open_with(&["a", "b c"], &Manual::default())),
         "a b c"
     );
     assert_eq!(first(&market.open()), "never");
     let silent = Market::new("tx.mount({ view: () => ({ type: \"text\", text: \"shown\" }) });\n");
     assert_eq!(
-        first(&silent.open_with(&["ignored"], Box::new(Inert))),
+        first(&silent.open_with(&["ignored"], &Manual::default())),
         "shown"
-    );
-}
-
-struct Probe {
-    offered: Rc<RefCell<Vec<String>>>,
-}
-
-impl Interaction for Probe {
-    fn kinds(&self) -> &[&'static str] {
-        &["probe"]
-    }
-
-    fn offer(&mut self, node: &Interactive, key: &Key) -> Answer {
-        self.offered
-            .borrow_mut()
-            .push(format!("{}:{}", node.id, key.key));
-        match key.key.as_str() {
-            "down" => Answer::Consumed,
-            "enter" => Answer::Settled(NodeEvent::Submit {
-                id: node.id.clone(),
-                result: node.members.get("value").cloned().unwrap_or_default(),
-            }),
-            "escape" => Answer::Settled(NodeEvent::Cancel {
-                id: node.id.clone(),
-            }),
-            _ => Answer::Passed,
-        }
-    }
-}
-
-const ROUTED: &str = "const log: string[] = [];\nlet focusOn = \"second\";\ntx.mount({\n  view: () => ({ type: \"col\", children: [\n    { type: \"text\", text: log.join(\" \") },\n    { type: \"probe\", id: \"first\", value: 1, focus: focusOn === \"first\" },\n    { type: \"probe\", id: \"second\", value: 2, focus: focusOn === \"second\" },\n  ] }) as unknown as Node,\n  key: (key: Key) => { log.push(`key:${key.key}`); if (key.key === \"x\") { focusOn = \"none\"; } },\n  event: (event: NodeEvent) => { log.push(`${event.type}:${event.id}:${event.type === \"submit\" ? JSON.stringify(event.result) : \"\"}`); },\n});\n";
-
-#[test]
-fn a_focused_node_takes_its_keys_first() {
-    let offered = Rc::new(RefCell::new(Vec::new()));
-    let probe = Probe {
-        offered: Rc::clone(&offered),
-    };
-    let mut session = Market::new(ROUTED).open_with(&[], Box::new(probe));
-    block_on(session.press(&key("down")));
-    assert_eq!(first(&session), "");
-    block_on(session.press(&key("enter")));
-    assert_eq!(first(&session), "submit:second:2");
-    block_on(session.press(&key("escape")));
-    assert_eq!(first(&session), "submit:second:2 cancel:second:");
-    block_on(session.press(&key("x")));
-    assert_eq!(first(&session), "submit:second:2 cancel:second: key:x");
-    block_on(session.press(&key("down")));
-    assert_eq!(
-        first(&session),
-        "submit:second:2 cancel:second: key:x key:down"
-    );
-    assert_eq!(
-        *offered.borrow(),
-        ["second:down", "second:enter", "second:escape", "second:x"]
     );
 }
 
@@ -265,37 +251,6 @@ fn an_exception_in_view_shows_its_message_and_position_and_reload_retries() {
 }
 
 #[test]
-fn failures_in_key_event_and_open_replace_the_screen() {
-    let throwing = |member: &str| {
-        Market::new(&format!(
-            "tx.mount({{ view: () => ({{ type: \"probe\", id: \"p\", focus: true }}) as unknown as Node, {member}: () => {{ throw new Error(\"{member} broke\"); }} }});\n"
-        ))
-    };
-    let probe = || {
-        Box::new(Probe {
-            offered: Rc::default(),
-        })
-    };
-    let mut keyed = throwing("key").open_with(&[], probe());
-    block_on(keyed.press(&key("a")));
-    assert_eq!(
-        keyed.failure().map(|failure| failure.message.as_str()),
-        Some("Error: key broke")
-    );
-    let mut evented = throwing("event").open_with(&[], probe());
-    block_on(evented.press(&key("enter")));
-    assert_eq!(
-        evented.failure().map(|failure| failure.message.as_str()),
-        Some("Error: event broke")
-    );
-    let opened = throwing("open").open_with(&["a"], probe());
-    assert_eq!(
-        opened.failure().map(|failure| failure.message.as_str()),
-        Some("Error: open broke")
-    );
-}
-
-#[test]
 fn a_view_that_returns_a_pending_promise_fails() {
     let session =
         Market::new("tx.mount({ view: () => new Promise<Node>(() => {}) as unknown as Node });\n")
@@ -314,7 +269,7 @@ fn the_failure_screen_shows_no_host_path() {
     let session = block_on(Session::open(
         Desktop::new("3.0.0-test", Limits::default()),
         launch,
-        Box::new(Inert),
+        Rc::new(Steady::started()),
         Size {
             columns: 200,
             rows: 6,
@@ -377,22 +332,25 @@ fn on_the_web_with_no_plugin_the_host_names_the_address_parameter() {
 }
 
 #[test]
-fn a_node_event_is_delivered_as_plain_data() {
-    assert_eq!(
-        NodeEvent::Submit {
-            id: String::from("a"),
-            result: json!([1])
-        }
-        .to_value(),
-        json!({ "id": "a", "type": "submit", "result": [1] })
-    );
-    assert_eq!(
-        NodeEvent::Cancel {
-            id: String::from("b")
-        }
-        .to_value(),
-        json!({ "id": "b", "type": "cancel" })
-    );
+fn failures_in_key_event_and_open_replace_the_screen() {
+    let throwing = |member: &str, view: &str| {
+        Market::new(&format!(
+            "tx.mount({{ view: () => ({view}) as unknown as Node, {member}: () => {{ throw new Error(\"{member} broke\"); }} }});\n"
+        ))
+    };
+    let text = "{ type: \"text\", text: \"\" }";
+    let mut keyed = throwing("key", text).open();
+    block_on(keyed.press(&key("a")));
+    assert_eq!(failed(&keyed), Some("Error: key broke"));
+    let input = "{ type: \"input\", id: \"p\", focus: true, request: { message: \"Name\" } }";
+    let clock = Manual::default();
+    let mut evented = throwing("event", input).open_with(&[], &clock);
+    block_on(evented.press(&key("enter")));
+    clock.advance(Duration::from_secs(1));
+    block_on(evented.tick());
+    assert_eq!(failed(&evented), Some("Error: event broke"));
+    let opened = throwing("open", text).open_with(&["a"], &Manual::default());
+    assert_eq!(failed(&opened), Some("Error: open broke"));
 }
 
 #[test]
@@ -711,4 +669,856 @@ fn holes_read_as_nothing_and_symbol_keyed_members_are_never_read() {
     .open();
     assert_eq!(session.failure(), None);
     assert_eq!(first(&session), "symbols ignored");
+}
+
+fn typed(text: &str) -> Vec<Press> {
+    text.chars()
+        .map(|typed| {
+            let name = typed.to_string();
+            press(&name, Some(&name), Modifiers::default()).expect("a key the table knows")
+        })
+        .collect()
+}
+
+fn presses(session: &mut Session<Desktop>, presses: &[Press]) {
+    for each in presses {
+        block_on(session.press(each));
+    }
+}
+
+fn keys(session: &mut Session<Desktop>, names: &[&str]) {
+    for name in names {
+        block_on(session.press(&key(name)));
+    }
+}
+
+fn failed(session: &Session<Desktop>) -> Option<&str> {
+    session.failure().map(|failure| failure.message.as_str())
+}
+
+const EMBEDDED: &str = r#"const log: string[] = [];
+let message = "Branch";
+let focusOn = "branch";
+let hints: unknown = true;
+const request = () => ({ message, options: [
+  { label: "main", value: "main" },
+  { label: "dev", value: "dev" },
+  { label: "origin", value: "origin", dialog: { message: "Remote", options: [{ label: "one", value: 1 }] } },
+] });
+tx.mount({
+  view: () => ({ type: "col", children: [
+    { type: "text", text: log.join(" ") },
+    { type: "select", id: "branch", request: request(), focus: focusOn === "branch", keyHints: hints },
+    { type: "input", id: "name", request: { message: "Name" }, focus: focusOn === "name", keyHints: false },
+  ] }) as unknown as Node,
+  key: (key: Key) => {
+    log.push(`key:${key.key}${key.ctrl ? "+ctrl" : ""}`);
+    if (key.key === "n") { focusOn = "name"; }
+    if (key.key === "b") { focusOn = "branch"; }
+    if (key.key === "o") { focusOn = "none"; }
+    if (key.key === "m") { message = "Renamed"; }
+    if (key.key === "h") { hints = "yes"; }
+  },
+  event: (event: NodeEvent) => { log.push(`${event.type}:${event.id}${event.type === "submit" ? `:${JSON.stringify((event.result as { selected: unknown }).selected)}` : ""}`); },
+});
+"#;
+
+#[test]
+fn a_screen_embeds_a_select_and_hears_its_submission_after_the_flash() {
+    let clock = Manual::default();
+    let mut session = Market::new(EMBEDDED).open_tall(&clock);
+    assert_eq!(session.failure(), None);
+    assert_eq!(
+        shown(&session)[..7],
+        [
+            "",
+            "╔═ Branch ═╗",
+            "║ main     ║",
+            "║ dev      ║",
+            "║ origin ▸ ║",
+            "╚══════════╝",
+            " ↑↓ move · Enter select · type to filter · Esc cancel",
+        ]
+    );
+    assert_eq!(shown(&session)[7], "┌─ Name ─┐");
+    assert_eq!(session.due(), None);
+    keys(&mut session, &["down", "enter", "escape"]);
+    assert_eq!(first(&session), "");
+    assert_eq!(session.due(), Some(Duration::from_millis(60)));
+    clock.advance(Duration::from_millis(60));
+    block_on(session.tick());
+    assert_eq!(first(&session), "");
+    assert_eq!(session.due(), Some(Duration::from_millis(120)));
+    clock.advance(Duration::from_millis(60));
+    block_on(session.tick());
+    assert_eq!(first(&session), r#"submit:branch:["dev"]"#);
+    assert_eq!(session.due(), None);
+    keys(&mut session, &["down"]);
+    assert_eq!(first(&session), r#"submit:branch:["dev"] key:down"#);
+}
+
+#[test]
+fn only_the_focused_node_takes_keys_and_focus_moves_nothing() {
+    let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
+    keys(&mut session, &["down", "n"]);
+    assert_eq!(first(&session), "key:n");
+    presses(&mut session, &typed("x"));
+    assert_eq!(first(&session), "key:n");
+    assert_eq!(shown(&session)[8], "│ x█     │");
+    keys(&mut session, &["up", "o"]);
+    assert_eq!(first(&session), "key:n key:up key:o");
+    assert_eq!(shown(&session)[8], "│ x      │");
+    keys(&mut session, &["down", "b", "enter"]);
+    assert_eq!(first(&session), "key:n key:up key:o key:down key:b");
+    let frame = session.frame();
+    assert_eq!(
+        frame.cell(2, 3).map(|cell| cell.ink),
+        Some(Theme::DEFAULT.paint(Variable::Cursor, None))
+    );
+}
+
+#[test]
+fn a_new_description_keeps_state_and_a_changed_request_starts_afresh() {
+    let clock = Manual::default();
+    let mut session = Market::new(EMBEDDED).open_tall(&clock);
+    keys(&mut session, &["down"]);
+    block_on(session.delivered());
+    let cursor = Some(Theme::DEFAULT.paint(Variable::Cursor, None));
+    assert_eq!(session.frame().cell(2, 3).map(|cell| cell.ink), cursor);
+    block_on(session.resize(Size {
+        columns: 50,
+        rows: 12,
+    }));
+    assert_eq!(session.frame().cell(2, 3).map(|cell| cell.ink), cursor);
+    keys(&mut session, &["o", "m", "b"]);
+    assert_eq!(shown(&session)[1], "╔═ Renamed ═╗");
+    assert_eq!(session.frame().cell(2, 2).map(|cell| cell.ink), cursor);
+}
+
+#[test]
+fn cancelling_at_the_root_reports_a_cancel_after_a_column_closes_quietly() {
+    let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
+    keys(&mut session, &["end", "right"]);
+    assert_eq!(shown(&session)[1], "╔═ Branch › Remote ═╗");
+    keys(&mut session, &["escape"]);
+    assert_eq!(first(&session), "");
+    assert_eq!(shown(&session)[1], "╔═ Branch ═╗");
+    keys(&mut session, &["escape"]);
+    assert_eq!(first(&session), "cancel:branch");
+    keys(&mut session, &["escape"]);
+    assert_eq!(first(&session), "cancel:branch key:escape");
+}
+
+#[test]
+fn keys_a_node_does_not_use_reach_the_screen() {
+    let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
+    keys(&mut session, &["tab", "f2"]);
+    block_on(
+        session.press(&Press::Paste {
+            key: press(
+                "v",
+                Some("v"),
+                Modifiers::default().with(Modifier::Ctrl, true),
+            )
+            .and_then(|press| match press {
+                Press::Key(key) => Some(key),
+                _ => None,
+            })
+            .expect("a key"),
+            text: String::from("ma"),
+        }),
+    );
+    assert_eq!(first(&session), "key:tab key:f2");
+    assert_eq!(shown(&session)[3], "╚═ › ma█ ══╝");
+    keys(&mut session, &["o"]);
+    block_on(
+        session.press(&Press::Paste {
+            key: press(
+                "v",
+                Some("v"),
+                Modifiers::default().with(Modifier::Ctrl, true),
+            )
+            .and_then(|press| match press {
+                Press::Key(key) => Some(key),
+                _ => None,
+            })
+            .expect("a key"),
+            text: String::from("ignored"),
+        }),
+    );
+    assert_eq!(first(&session), "key:tab key:f2 key:o key:v+ctrl");
+}
+
+#[test]
+fn key_hints_can_be_switched_off_and_must_be_a_boolean() {
+    let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
+    let text = shown(&session);
+    assert_eq!(text[7..10], ["┌─ Name ─┐", "│        │", "└────────┘"]);
+    assert_eq!(text[10], "");
+    keys(&mut session, &["h"]);
+    assert_eq!(
+        failed(&session),
+        Some(
+            "the plugin described an invalid screen: root.children[1] has keyHints a string, not a boolean"
+        )
+    );
+}
+
+#[test]
+fn an_invalid_node_request_fails_the_description_naming_the_node() {
+    let cases = [
+        (
+            r#"{ type: "select", id: "s", request: { message: "m", options: [] } }"#,
+            "root has an invalid request: request.options is empty: a select needs an option to select",
+        ),
+        (
+            r#"{ type: "input", id: "i" }"#,
+            "root is a input node without request",
+        ),
+        (
+            r#"{ type: "input", id: "i", request: { message: 1 } }"#,
+            "root has an invalid request: request.message is a number, not a string",
+        ),
+    ];
+    for (node, reason) in cases {
+        let session = Market::new(&format!(
+            "tx.mount({{ view: () => ({node}) as unknown as Node }});\n"
+        ))
+        .open_tall(&Manual::default());
+        assert_eq!(
+            session.failure().map(|failure| failure.message.clone()),
+            Some(format!("the plugin described an invalid screen: {reason}")),
+            "{node}"
+        );
+    }
+}
+
+#[test]
+fn a_finished_input_passes_its_keys_and_an_event_failure_fails_the_plugin() {
+    let source = r#"const log: string[] = [];
+tx.mount({
+  view: () => ({ type: "col", children: [
+    { type: "text", text: log.join(" ") },
+    { type: "input", id: "name", request: { message: "Name" }, focus: true },
+  ] }) as unknown as Node,
+  key: (key: Key) => { log.push(key.key); },
+  event: (event: NodeEvent) => { if (event.type === "submit" && event.result === "boom") { throw new Error("event broke"); } log.push(JSON.stringify(event)); },
+});
+"#;
+    let market = Market::new(source);
+    let mut session = market.open_tall(&Manual::default());
+    presses(&mut session, &typed("ab"));
+    keys(&mut session, &["enter", "c"]);
+    assert_eq!(
+        first(&session),
+        r#"{"id":"name","result":"ab","type":"submit"} c"#
+    );
+    let mut broken = market.open_tall(&Manual::default());
+    presses(&mut broken, &typed("boom"));
+    keys(&mut broken, &["enter"]);
+    assert_eq!(failed(&broken), Some("Error: event broke"));
+    assert_eq!(broken.due(), None);
+    block_on(broken.tick());
+    assert_eq!(failed(&broken), Some("Error: event broke"));
+}
+
+#[test]
+fn a_flash_settled_event_that_fails_fails_the_plugin() {
+    let clock = Manual::default();
+    let mut session = Market::new(
+        r#"tx.mount({ view: () => ({ type: "select", id: "s", focus: true, request: { message: "m", options: [{ label: "a", value: 1 }] } }) as unknown as Node, event: () => { throw new Error("late"); } });
+"#,
+    )
+    .open_tall(&clock);
+    keys(&mut session, &["enter"]);
+    assert_eq!(session.failure(), None);
+    clock.advance(Duration::from_millis(120));
+    block_on(session.tick());
+    assert_eq!(failed(&session), Some("Error: late"));
+}
+
+#[test]
+fn the_caret_blinks_on_the_host_clock_without_running_the_plugin() {
+    let clock = Manual::default();
+    let mut session = Market::new(
+        r#"let views = 0;
+tx.mount({ view: () => { views += 1; return { type: "col", children: [{ type: "text", text: String(views) }, { type: "input", id: "i", focus: true, request: { message: "Name" } }] } as unknown as Node; } });
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(shown(&session)[..3], ["1", "┌─ Name ─┐", "│ █      │"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+    clock.advance(Duration::from_millis(500));
+    block_on(session.tick());
+    assert_eq!(shown(&session)[..3], ["1", "┌─ Name ─┐", "│        │"]);
+    presses(&mut session, &typed("x"));
+    assert_eq!(shown(&session)[..3], ["1", "┌─ Name ─┐", "│ x█     │"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(1000)));
+}
+
+const ASKING: &str = r#"let said = "nothing";
+tx.mount({
+  view: () => ({ type: "col", children: [
+    { type: "text", text: `said ${said}` },
+    { type: "text", text: "x".repeat(70) },
+    { type: "text", text: "x".repeat(70) },
+    { type: "text", text: "x".repeat(70) },
+    { type: "text", text: "x".repeat(70) },
+    { type: "text", text: "x".repeat(70) },
+  ] }) as unknown as Node,
+  key: async (key: Key) => {
+    if (key.key === "s") {
+      const chosen = await tx.select({ message: "Pick", options: [{ label: "a", value: "a" }, { label: "b", value: "b" }] });
+      said = chosen === undefined ? "cancelled" : JSON.stringify(chosen.selected);
+    } else if (key.key === "i") {
+      const typed = await tx.input({ message: "Name", initialValue: "n" });
+      said = typed === undefined ? "cancelled" : typed;
+    } else if (key.key === "t") {
+      const first = tx.input({ message: "First" });
+      try { await tx.input({ message: "Second" }); } catch (error) { said = (error as Error).message; }
+      await first;
+    } else if (key.key === "r") {
+      try { await tx.select({ message: "m", options: [] }); } catch (error) { said = (error as Error).message; }
+    } else if (key.key === "l") {
+      const again = async (): Promise<void> => { try { await tx.select({ message: "m", options: [] }); } catch { await again(); } };
+      await again();
+    } else if (key.key === "f") {
+      await tx.input({ message: "Fails" });
+      throw new Error("after the answer");
+    } else {
+      said = `key ${key.key}`;
+    }
+  },
+});
+"#;
+
+#[test]
+fn a_screen_asks_and_waits_and_the_dialog_takes_every_key() {
+    let clock = Manual::default();
+    let mut session = Market::new(ASKING).open_tall(&clock);
+    keys(&mut session, &["s"]);
+    let xs = |count: usize| "x".repeat(count);
+    assert_eq!(
+        shown(&session)[..6],
+        [
+            String::from("╔═ Pick ═╗ng"),
+            format!("║ a      ║{}", xs(50)),
+            format!("║ b      ║{}", xs(50)),
+            format!("╚════════╝{}", xs(50)),
+            format!(
+                " ↑↓ move · Enter select · type to filter · Esc cancel{}",
+                xs(7)
+            ),
+            xs(60),
+        ]
+    );
+    keys(&mut session, &["down", "q", "enter"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(60)));
+    clock.advance(Duration::from_millis(60));
+    block_on(session.tick());
+    clock.advance(Duration::from_millis(60));
+    block_on(session.tick());
+    assert_eq!(session.failure(), None);
+    assert_eq!(first(&session), r#"said ["b"]"#);
+    keys(&mut session, &["s", "escape"]);
+    assert_eq!(first(&session), "said cancelled");
+    keys(&mut session, &["z"]);
+    assert_eq!(first(&session), "said key z");
+}
+
+#[test]
+fn an_input_promise_takes_a_paste_and_covers_only_its_own_cells() {
+    let mut session = Market::new(ASKING).open_tall(&Manual::default());
+    keys(&mut session, &["i"]);
+    let xs = |count: usize| "x".repeat(count);
+    assert_eq!(
+        shown(&session)[..5],
+        [
+            String::from("┌─ Name ─┐ng"),
+            format!("│ n█     │{}", xs(50)),
+            format!("└────────┘{}", xs(50)),
+            format!(" Enter submit · Esc cancel{}", xs(34)),
+            xs(60),
+        ]
+    );
+    let paste = press(
+        "v",
+        Some("v"),
+        Modifiers::default().with(Modifier::Ctrl, true),
+    )
+    .map(|press| tx_ui::pasted(press, || Some(String::from("ab\ncd"))))
+    .expect("a key");
+    block_on(session.press(&paste));
+    keys(&mut session, &["enter"]);
+    assert_eq!(first(&session), "said nabcd");
+}
+
+#[test]
+fn a_second_question_and_an_invalid_request_are_refused() {
+    let mut session = Market::new(ASKING).open_tall(&Manual::default());
+    keys(&mut session, &["t"]);
+    assert_eq!(
+        shown(&session)[0],
+        "┌─ First ─┐ut is refused: a dialog is already open"
+    );
+    keys(&mut session, &["escape"]);
+    assert_eq!(
+        first(&session),
+        "said tx.input is refused: a dialog is already open"
+    );
+    keys(&mut session, &["r"]);
+    block_on(session.resize(Size {
+        columns: 100,
+        rows: 16,
+    }));
+    assert_eq!(
+        first(&session),
+        "said tx.select was refused: request.options is empty: a select needs an option to select"
+    );
+}
+
+#[test]
+fn a_plugin_that_asks_again_after_every_refusal_fails() {
+    let mut session = Market::new(ASKING).open_tall(&Manual::default());
+    keys(&mut session, &["l"]);
+    assert_eq!(
+        failed(&session),
+        Some("the plugin asked for a dialog again each time it was refused, 100 times")
+    );
+}
+
+#[test]
+fn a_failure_after_an_answer_fails_the_plugin_and_reload_drops_the_dialog() {
+    let market = Market::new(ASKING);
+    let mut session = market.open_tall(&Manual::default());
+    keys(&mut session, &["f", "enter"]);
+    assert_eq!(failed(&session), Some("Error: after the answer"));
+    keys(&mut session, &["f8", "i"]);
+    assert_eq!(session.failure(), None);
+    keys(&mut session, &["f8"]);
+    assert_eq!(first(&session), "said nothing");
+    assert_eq!(session.due(), None);
+}
+
+#[test]
+fn the_steady_clock_starts_at_zero_and_moves_forward() {
+    let clock = Steady::started();
+    let earlier = clock.now();
+    assert!(earlier < Duration::from_secs(60));
+    assert!(clock.now() >= earlier);
+}
+
+#[test]
+fn a_width_bounds_an_input_node_frame() {
+    let mut session = Market::new(&format!(
+        "tx.mount({{ view: () => ({{ type: \"row\", children: [{{ type: \"input\", id: \"i\", width: 30, request: {{ message: \"{}\" }} }}, {{ type: \"text\", text: \"beside\" }}] }}) as unknown as Node }});\n",
+        "m".repeat(60)
+    ))
+    .open_tall(&Manual::default());
+    block_on(session.resize(Size {
+        columns: 120,
+        rows: 16,
+    }));
+    let text = shown(&session);
+    assert_eq!(text[0], format!("┌─ {}… ┐beside", "m".repeat(24)));
+    assert_eq!(text[1], format!("│{}│", " ".repeat(28)));
+}
+
+#[test]
+fn an_entry_under_a_promise_select_covers_its_own_width() {
+    let source = r#"tx.mount({
+  view: () => ({ type: "col", children: Array.from({ length: 12 }, () => ({ type: "text", text: "x".repeat(60) })) }) as unknown as Node,
+  key: async (key: Key) => {
+    const message = key.key === "w" ? "a field message far wider than the select" : "X";
+    await tx.select({ message: "A select title", options: [{ label: "Other…", value: 1, fields: [{ type: "text", name: "x", message }] }] });
+  },
+});
+"#;
+    let market = Market::new(source);
+    let xs = |count: usize| "x".repeat(count);
+    for (name, entry, frame) in [("w", 47, 20), ("n", 7, 20)] {
+        let mut session = market.open_tall(&Manual::default());
+        keys(&mut session, &[name, "enter"]);
+        let text = shown(&session);
+        assert_eq!(
+            text[0],
+            format!("╔═ A select title ═╗{}", xs(60 - frame)),
+            "{name}"
+        );
+        assert_eq!(text[3].chars().count(), 60, "{name}");
+        assert_eq!(text[3].chars().take(entry).last(), Some('┐'), "{name}");
+        assert_eq!(
+            text[3].chars().skip(entry).collect::<String>(),
+            xs(60 - entry),
+            "{name}"
+        );
+        assert_eq!(
+            text[6],
+            format!(" Enter submit · Esc cancel{}", xs(34)),
+            "{name}"
+        );
+    }
+}
+
+const REFERENCE: Size = Size {
+    columns: 80,
+    rows: 9,
+};
+
+const REFERENCES: &str = r#"tx.mount({
+  view: () => ({ type: "col", children: [] }),
+  key: async (key: Key) => {
+    if (key.key === "b") {
+      await tx.select({ message: "Which branch?", options: ["main", "release/0.9-with-a-long-name-for-its", "release/1.4", "release/1.5", "release/1.6", "release/2.0-rc", "release/2.1", "release/2.2", "release/3.0", "release/3.1"].map((label) => ({ label, value: label })) });
+    }
+    if (key.key === "h") {
+      await tx.select({ message: "Which hosts?", multiple: true, options: ["alpha", "beta", "gamma", "delta"].map((label) => ({ label, value: label })) });
+    }
+  },
+});
+"#;
+
+fn grid(frame: &Frame) -> Vec<Vec<Glyph>> {
+    frame
+        .rows()
+        .map(<[_]>::to_vec)
+        .map(|row| row.into_iter().map(|cell| cell.glyph).collect())
+        .collect()
+}
+
+fn drawn(lines: &[&str], size: Size) -> Vec<Vec<Glyph>> {
+    (0..usize::from(size.rows))
+        .map(|row| {
+            let line = lines.get(row).copied().unwrap_or("");
+            let mut glyphs: Vec<Glyph> = line
+                .chars()
+                .map(|glyph| Glyph::Narrow(glyph.to_string()))
+                .collect();
+            assert_eq!(
+                usize::try_from(width(line)).ok(),
+                Some(glyphs.len()),
+                "{line}"
+            );
+            glyphs.resize(usize::from(size.columns), Glyph::Blank);
+            glyphs
+        })
+        .collect()
+}
+
+fn inks(
+    frame: &Frame,
+    row: u16,
+    columns: std::ops::RangeInclusive<u16>,
+) -> Vec<Option<tx_ui::Ink>> {
+    columns
+        .map(|column| frame.cell(column, row).map(|cell| cell.ink))
+        .collect()
+}
+
+fn reference_session() -> Session<Desktop> {
+    let market = Market::new(REFERENCES);
+    block_on(Session::open(
+        Desktop::new("3.0.0-test", Limits::default()),
+        market.launch(&[]),
+        Rc::new(Manual::default()),
+        REFERENCE,
+    ))
+}
+
+#[test]
+fn the_reference_select_is_laid_out_cell_for_cell() {
+    let mut session = reference_session();
+    keys(&mut session, &["b"]);
+    presses(&mut session, &typed("rel"));
+    for _ in 0..6 {
+        keys(&mut session, &["down"]);
+    }
+    for _ in 0..5 {
+        keys(&mut session, &["up"]);
+    }
+    let frame = session.frame();
+    assert_eq!(
+        grid(frame),
+        drawn(
+            &[
+                "╔═ Which branch? ═════════════════ ▲ 1 ╗",
+                "║ release/1.4                          ║",
+                "║ release/1.5                          ║",
+                "║ release/1.6                          ║",
+                "║ release/2.0-rc                       ║",
+                "║ release/2.1                          ║",
+                "║ release/2.2                          ║",
+                "╚═ › rel█ ════════════════════════ ▼ 2 ╝",
+                " ↑↓ move · Enter select · type to filter · Esc cancel",
+            ],
+            REFERENCE
+        )
+    );
+    let theme = Theme::DEFAULT;
+    let cursor = Some(theme.paint(Variable::Cursor, None));
+    let content = Some(theme.paint(Variable::Content, None));
+    assert_eq!(inks(frame, 1, 2..=37), vec![cursor; 36]);
+    assert_eq!(inks(frame, 1, 1..=1), vec![content]);
+    assert_eq!(inks(frame, 1, 38..=38), vec![content]);
+    for row in 2..=6 {
+        assert_eq!(inks(frame, row, 2..=37), vec![content; 36], "{row}");
+    }
+}
+
+#[test]
+fn the_reference_multiple_column_is_laid_out_cell_for_cell() {
+    let mut session = reference_session();
+    keys(&mut session, &["h", "space", "down", "down", "space", "up"]);
+    let frame = session.frame();
+    assert_eq!(
+        grid(frame),
+        drawn(
+            &[
+                "╔═ Which hosts? ═╗",
+                "║ ■ alpha        ║",
+                "║ □ beta         ║",
+                "║ ■ gamma        ║",
+                "║ □ delta        ║",
+                "╚════════════════╝",
+                " ↑↓ move · Space tick · Enter select · type to filter · Esc cancel",
+            ],
+            REFERENCE
+        )
+    );
+    let theme = Theme::DEFAULT;
+    let cursor = Some(theme.paint(Variable::Cursor, None));
+    let content = Some(theme.paint(Variable::Content, None));
+    let marker = Some(theme.paint(Variable::Marker, None));
+    assert_eq!(inks(frame, 2, 2..=15), vec![cursor; 14]);
+    for row in [1, 3, 4] {
+        assert_eq!(inks(frame, row, 2..=3), vec![marker; 2], "{row}");
+        assert_eq!(inks(frame, row, 4..=15), vec![content; 12], "{row}");
+    }
+}
+
+struct Scripted {
+    clock: Manual,
+    step: Duration,
+    script: VecDeque<Waited>,
+    timeouts: Vec<Option<Duration>>,
+}
+
+impl Inbox for Scripted {
+    fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+        self.timeouts.push(timeout);
+        self.clock.advance(self.step);
+        Box::pin(std::future::ready(
+            self.script.pop_front().unwrap_or(Waited::Closed),
+        ))
+    }
+}
+
+fn scripted(clock: &Manual, step: Duration, script: Vec<Waited>) -> Scripted {
+    Scripted {
+        clock: clock.clone(),
+        step,
+        script: script.into(),
+        timeouts: Vec::new(),
+    }
+}
+
+#[test]
+fn a_flood_of_messages_does_not_hold_back_the_confirmation_flash() {
+    let clock = Manual::default();
+    let sessions = Market::new(EMBEDDED).sessions_tall(&clock);
+    let mut script = vec![
+        Waited::Message(Message::Press(key("down"))),
+        Waited::Message(Message::Press(key("enter"))),
+    ];
+    for at in 0..60 {
+        script.push(Waited::Message(if at % 2 == 0 {
+            Message::Resize(TALL)
+        } else {
+            Message::ImageArrived
+        }));
+    }
+    let step = Duration::from_millis(10);
+    let mut inbox = scripted(&clock, step, script);
+    let mut seen: Vec<(Duration, String, bool)> = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        let line = update.frame.text().into_iter().next().unwrap_or_default();
+        seen.push((clock.now(), line, update.answered));
+        true
+    }));
+    let entered = Duration::from_millis(20);
+    assert_eq!(seen[2], (entered, String::new(), true));
+    let settled = seen
+        .iter()
+        .find(|(_, line, _)| line.starts_with("submit:branch"))
+        .map(|(at, _, _)| *at)
+        .expect("the selection settles while messages keep arriving");
+    assert_eq!(settled, entered + Duration::from_millis(120));
+    assert_eq!(seen.len(), 63);
+    assert!(seen[3..].iter().all(|(_, _, answered)| !answered));
+}
+
+#[test]
+fn a_host_notice_has_no_deadline_and_a_tick_leaves_it_alone() {
+    let mut sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Home,
+        },
+        Rc::new(Manual::default()),
+        TALL,
+    ));
+    let before = sessions.frame().text();
+    assert_eq!((sessions.until(), sessions.overdue()), (None, false));
+    block_on(sessions.tick());
+    assert_eq!(sessions.frame().text(), before);
+}
+
+#[test]
+fn the_loop_ticks_on_a_timeout_and_stops_when_either_side_closes() {
+    let clock = Manual::default();
+    let source = r#"tx.mount({ view: () => ({ type: "input", id: "i", focus: true, request: { message: "Name" } }) as unknown as Node });
+"#;
+    let market = Market::new(source);
+    let blink = Duration::from_millis(500);
+    let mut inbox = scripted(&clock, blink, vec![Waited::Timeout, Waited::Timeout]);
+    let mut rows = Vec::new();
+    block_on(serve(
+        market.sessions_tall(&clock),
+        &mut inbox,
+        &mut |update: Update| {
+            rows.push(update.frame.text()[1].clone());
+            true
+        },
+    ));
+    assert_eq!(rows, ["│ █      │", "│        │", "│ █      │"]);
+    assert_eq!(inbox.timeouts, [Some(blink), Some(blink), Some(blink)]);
+    let mut sent = 0;
+    let mut never = scripted(&clock, blink, vec![Waited::Timeout]);
+    block_on(serve(
+        market.sessions_tall(&clock),
+        &mut never,
+        &mut |_: Update| {
+            sent += 1;
+            false
+        },
+    ));
+    assert_eq!((sent, never.timeouts.len()), (1, 0));
+    let quiet = Market::new("tx.mount({ view: () => ({ type: \"text\", text: \"still\" }) });\n");
+    let mut idle = scripted(&clock, blink, Vec::new());
+    block_on(serve(
+        quiet.sessions_tall(&clock),
+        &mut idle,
+        &mut |_: Update| true,
+    ));
+    assert_eq!(idle.timeouts, [None]);
+}
+
+#[test]
+fn a_caret_clipped_away_schedules_no_blink_until_it_is_back_in_view() {
+    let clock = Manual::default();
+    let mut fixed = Market::new(
+        r#"tx.mount({ view: () => ({ type: "col", children: [{ type: "input", id: "i", focus: true, height: 1, request: { message: "Name" } }] }) as unknown as Node });
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(shown(&fixed)[..2], ["┌─ Name ─┐", ""]);
+    assert_eq!(fixed.due(), None);
+    block_on(fixed.tick());
+    assert_eq!(fixed.due(), None);
+    let mut moved = Market::new(
+        r#"tx.mount({ view: () => ({ type: "col", children: [{ type: "text", text: "top" }, { type: "input", id: "i", focus: true, request: { message: "Name" } }] }) as unknown as Node });
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(moved.due(), Some(Duration::from_millis(500)));
+    block_on(moved.resize(Size {
+        columns: 60,
+        rows: 2,
+    }));
+    assert_eq!(shown(&moved), ["top", "┌─ Name ─┐"]);
+    assert_eq!(moved.due(), None);
+    clock.advance(Duration::from_millis(700));
+    block_on(moved.resize(TALL));
+    assert_eq!(shown(&moved)[2], "│        │");
+    assert_eq!(moved.due(), Some(Duration::from_millis(1000)));
+}
+
+const OVERFLOWING: &str = r#"const log: string[] = [];
+tx.mount({
+  view: () => ({ type: "col", children: [
+    { type: "text", text: log.join(" ") },
+    ...Array.from({ length: 11 }, () => ({ type: "text", text: "-" })),
+    { type: "select", id: "s", focus: true, width: 20, height: 6, keyHints: false, request: { message: "Pick", options: Array.from({ length: 10 }, (_, at) => ({ label: `o${at}`, value: at })) } },
+  ] }) as unknown as Node,
+  event: (event: NodeEvent) => { log.push(event.type); },
+});
+"#;
+
+#[test]
+fn an_overflow_pulse_clipped_away_schedules_nothing_and_resumes_in_view() {
+    let clock = Manual::default();
+    let mut session = Market::new(OVERFLOWING).open_tall(&clock);
+    assert_eq!(
+        shown(&session)[12..],
+        [
+            "╔═ Pick ═════╗",
+            "║ o0         ║",
+            "║ o1         ║",
+            "║ o2         ║"
+        ]
+    );
+    assert_eq!(session.due(), None);
+    block_on(session.resize(Size {
+        columns: 60,
+        rows: 18,
+    }));
+    assert_eq!(shown(&session)[17], "╚═══════ ▼ 6 ╝");
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+}
+
+#[test]
+fn a_confirmation_flash_clipped_away_still_settles_on_time() {
+    let clock = Manual::default();
+    let mut session = Market::new(OVERFLOWING).open_with(&[], &clock);
+    keys(&mut session, &["enter"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(120)));
+    clock.advance(Duration::from_millis(120));
+    block_on(session.tick());
+    assert_eq!(first(&session), "submit");
+    assert_eq!(session.due(), None);
+}
+
+#[test]
+fn a_promise_caret_clipped_away_schedules_no_blink_until_it_is_back_in_view() {
+    let clock = Manual::default();
+    let mut session = Market::new(ASKING).open_tall(&clock);
+    keys(&mut session, &["i"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+    block_on(session.resize(Size {
+        columns: 60,
+        rows: 1,
+    }));
+    assert_eq!(shown(&session), ["┌─ Name ─┐ng"]);
+    assert_eq!(session.due(), None);
+    block_on(session.resize(TALL));
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+}
+
+#[test]
+fn a_caret_under_a_promise_dialog_leaves_the_timing_to_the_dialog_on_top() {
+    let clock = Manual::default();
+    let mut session = Market::new(
+        r#"tx.mount({
+  view: () => ({ type: "col", children: [{ type: "input", id: "i", focus: true, request: { message: "Name" } }] }) as unknown as Node,
+  key: async () => { await tx.input({ message: "Over" }); },
+});
+"#,
+    )
+    .open_tall(&clock);
+    assert_eq!(session.due(), Some(Duration::from_millis(500)));
+    clock.advance(Duration::from_millis(200));
+    keys(&mut session, &["down"]);
+    assert_eq!(shown(&session)[..2], ["┌─ Over ─┐", "│ █      │"]);
+    assert_eq!(session.due(), Some(Duration::from_millis(700)));
 }

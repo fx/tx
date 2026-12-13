@@ -1,3 +1,5 @@
+import type { Asking, Copier, Requests } from "./requests.ts";
+
 type Offer = "screen" | "command";
 
 interface Offered {
@@ -10,7 +12,7 @@ interface Verdict {
   readonly problem: string | undefined;
 }
 
-interface Host {
+interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly offered: () => Offered;
   readonly problem: () => string | undefined;
   readonly seal: () => void;
@@ -39,6 +41,7 @@ interface Offers {
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
+  readonly requests: Requests;
 }
 
 const intrinsic = Object.freeze({
@@ -47,14 +50,14 @@ const intrinsic = Object.freeze({
   freeze: Object.freeze,
   isArray: Array.isArray,
   isInteger: Number.isInteger,
+  create: Object.create,
+  assign: Object.assign,
 });
 
 const OUT = 1;
 const ERR = 2;
 const LOWEST = 0;
 const HIGHEST = 255;
-
-type Copier = (value: unknown) => unknown;
 
 const refusal = (capability: string): Error =>
   new Error(
@@ -105,6 +108,7 @@ const api = (version: string, offers: Offers): Tx =>
       if (typeof screen !== "object" || screen === null || typeof screen.view !== "function") {
         throw new TypeError("tx.mount expects a screen: an object with a view function");
       }
+      admit(offers, "mount", offers.screen !== undefined);
       offers.screen = screen;
     },
     command: (run: Command): void => {
@@ -114,6 +118,8 @@ const api = (version: string, offers: Offers): Tx =>
       }
       offers.command = run;
     },
+    select: offers.requests.select,
+    input: offers.requests.input,
     ...capabilities,
   });
 
@@ -228,6 +234,7 @@ const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
 
 const call = (offers: Offers, target: Offer, member: string, args: readonly unknown[]): unknown => {
   if (target === "command") {
+    offers.requests.command();
     if (offers.command === undefined) {
       throw new Error("the plugin offers no command");
     }
@@ -253,17 +260,17 @@ const call = (offers: Offers, target: Offer, member: string, args: readonly unkn
   return undefined;
 };
 
-const discard: Emit = (): void => undefined;
-
-export function install(version: string, copied: Copier, emit: Emit = discard): Host {
-  const offers: Offers = {
+export function install(version: string, copied: Copier, ask: Asking, emit: Emit): Host {
+  const offers: Offers = intrinsic.create(null);
+  intrinsic.assign(offers, {
     screen: undefined,
     command: undefined,
     sealed: false,
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
-  };
+    requests: ask(copied, () => offers.screen !== undefined),
+  });
   Object.defineProperty(globalThis, "tx", { value: api(version, offers) });
   return Object.freeze({
     offered: (): Offered => ({
@@ -284,5 +291,8 @@ export function install(version: string, copied: Copier, emit: Emit = discard): 
     },
     opened: (): readonly string[] | undefined => offers.run.opened,
     verdict,
+    taken: offers.requests.taken,
+    settle: offers.requests.settle,
+    show: offers.requests.show,
   });
 }

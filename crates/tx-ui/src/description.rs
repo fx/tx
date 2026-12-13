@@ -152,7 +152,7 @@ impl fmt::Display for Invalid {
 
 impl std::error::Error for Invalid {}
 
-fn kind(value: &Value) -> &'static str {
+pub(crate) fn kind(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -163,7 +163,7 @@ fn kind(value: &Value) -> &'static str {
     }
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut characters = text.chars();
     let kept: String = characters.by_ref().take(QUOTED).collect();
     let marker = if characters.next().is_some() {

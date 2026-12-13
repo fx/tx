@@ -18,7 +18,8 @@ use rquickjs::{
 };
 
 use crate::{
-    Ending, Engine, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply, Streams, Value,
+    Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
+    Settlement, Streams, Value,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized,
         overtime,
@@ -32,6 +33,8 @@ const PRELUDE: &str = include_str!("prelude.ts");
 const PRELUDE_NAME: &str = "tx:prelude";
 const PLAIN: &str = include_str!("plain.ts");
 const PLAIN_NAME: &str = "tx:plain";
+const REQUESTS: &str = include_str!("requests.ts");
+const REQUESTS_NAME: &str = "tx:requests";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const UNFINISHED: &str =
@@ -461,6 +464,7 @@ impl Desktop {
         };
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
+        let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let streams: Slot = Rc::default();
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
@@ -471,10 +475,14 @@ impl Desktop {
                 }
                 let (checks, _) = Module::declare(ctx.clone(), PLAIN_NAME, plain.code)?.eval()?;
                 let copied: Function = checks.get("copied")?;
+                let (asking, _) =
+                    Module::declare(ctx.clone(), REQUESTS_NAME, requests.code)?.eval()?;
+                let ask: Function = asking.get("requests")?;
                 let (module, _) =
                     Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
                 let install: Function = module.get("install")?;
-                install.call((self.version.as_str(), copied, emitter(&ctx, &streams)?))
+                let emit = emitter(&ctx, &streams)?;
+                install.call((self.version.as_str(), copied, ask, emit))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
@@ -533,6 +541,22 @@ impl Isolate for DesktopIsolate {
         arguments: &[Value],
     ) -> impl Future<Output = Result<Reply, Failure>> {
         future::ready(DesktopIsolate::call(self, offer, member, arguments))
+    }
+
+    fn requests(&mut self) -> impl Future<Output = Result<Vec<HostRequest>, Failure>> {
+        future::ready(DesktopIsolate::requests(self))
+    }
+
+    fn settle(
+        &mut self,
+        id: u64,
+        settlement: Settlement,
+    ) -> impl Future<Output = Result<(), Failure>> {
+        future::ready(DesktopIsolate::settle(self, id, settlement))
+    }
+
+    fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>> {
+        future::ready(DesktopIsolate::show(self, shown))
     }
 }
 
@@ -713,13 +737,109 @@ impl DesktopIsolate {
         }
         None
     }
+
+    pub fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        let text = self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                host.get::<_, Function>("taken")?.call::<_, String>(())
+            })
+        });
+        let list: Value = serde_json::from_str(&text?).unwrap_or_default();
+        Ok(HostRequest::listed(&list))
+    }
+
+    pub fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let (fulfilled, outcome) = match settlement {
+            Settlement::Fulfil(value) => (true, value.map(|value| value.to_string())),
+            Settlement::Reject(reason) => (false, Some(Value::from(reason).to_string())),
+        };
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        let settled = self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            let host = sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                let outcome = match outcome {
+                    Some(text) => ctx.json_parse(text)?,
+                    None => JsValue::new_undefined(ctx.clone()),
+                };
+                host.get::<_, Function>("settle")?
+                    .call::<_, ()>((id, fulfilled, outcome))?;
+                Ok(host)
+            })?;
+            offered_by(sandbox, &ctx, &host).map(drop)
+        });
+        if let Err(failure) = &settled {
+            self.failed = Some(failure.clone());
+        }
+        settled
+    }
+
+    pub fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let sandbox = &self.sandbox;
+        let host = &self.host;
+        self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            sandbox.run(&ctx, || {
+                let host = host.clone().restore(&ctx)?;
+                host.get::<_, Function>("show")?.call::<_, ()>((shown,))
+            })
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use rquickjs::Error;
+    use rquickjs::{Context, Error, Function, Module, Runtime};
 
-    use super::{Thrown, thrown};
+    use super::{REQUESTS, Thrown, thrown};
+    use crate::strip::{Language, strip};
+
+    const QUEUE: &str = include_str!("queue.ts");
+
+    fn drained(name: &str, source: &str, export: &str, script: &str) -> String {
+        let runtime = Runtime::new().expect("a runtime");
+        let context = Context::full(&runtime).expect("a context");
+        let stripped = strip(name, source, Language::TypeScript).expect("the module strips");
+        context.with(|ctx| {
+            let (module, _) = Module::declare(ctx.clone(), name, stripped.code)
+                .and_then(Module::eval)
+                .expect("the module evaluates");
+            let made: Function = module.get(export).expect("the export");
+            ctx.globals()
+                .set(export, made)
+                .expect("the export is reachable");
+            ctx.eval::<String, _>(script).expect("the script runs")
+        })
+    }
+
+    #[test]
+    fn a_queue_keeps_nothing_it_has_handed_out_or_cleared() {
+        let script = "const held = Object.create(null);\nconst made = queue(held);\nmade.add(1); made.add(2); made.add(3);\nconst taken = [made.take(), made.take()];\nmade.clear();\nmade.add(4);\ntaken.push(made.take(), made.take());\n`${JSON.stringify(taken)} ${Reflect.ownKeys(held).length}`";
+        assert_eq!(
+            drained("tx:queue", QUEUE, "queue", script),
+            "[1,2,4,null] 0"
+        );
+    }
+
+    #[test]
+    fn a_settled_request_leaves_no_waiter_behind() {
+        let script = "const waiting = Object.create(null);\nconst copied = (value) => ({ problem: undefined, copy: value });\nconst made = requests(copied, () => true, waiting);\nmade.show(true);\nmade.input({ message: \"a\" });\nconst one = Reflect.ownKeys(waiting).length;\nmade.settle(1, true, \"x\");\n`${one} ${Reflect.ownKeys(waiting).length}`";
+        assert_eq!(drained("tx:requests", REQUESTS, "requests", script), "1 0");
+    }
 
     #[test]
     fn an_engine_error_that_threw_nothing_is_described_by_its_text() {

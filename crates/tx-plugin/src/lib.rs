@@ -63,6 +63,33 @@ pub struct Offered {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct HostRequest {
+    pub id: u64,
+    pub member: String,
+    pub argument: Value,
+}
+
+impl HostRequest {
+    pub(crate) fn listed(list: &Value) -> Vec<Self> {
+        list.as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|asked| Self {
+                id: asked["id"].as_u64().unwrap_or_default(),
+                member: asked["member"].as_str().unwrap_or_default().to_owned(),
+                argument: asked["argument"].clone(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Settlement {
+    Fulfil(Option<Value>),
+    Reject(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Value(Value),
     Waiting,
@@ -83,4 +110,14 @@ pub trait Isolate {
         member: &str,
         arguments: &[Value],
     ) -> impl Future<Output = Result<Reply, Failure>>;
+
+    fn requests(&mut self) -> impl Future<Output = Result<Vec<HostRequest>, Failure>>;
+
+    fn settle(
+        &mut self,
+        id: u64,
+        settlement: Settlement,
+    ) -> impl Future<Output = Result<(), Failure>>;
+
+    fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>>;
 }

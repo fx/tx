@@ -12,8 +12,8 @@ use rquickjs::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Answer, Body, Cause, Desktop, Failure, Fetch, Limits, Offer, Offered, Plugin, Position, Reply,
-    Script, block_on,
+    Answer, Body, Cause, Desktop, DesktopIsolate, Failure, Fetch, HostRequest, Limits, Offer,
+    Offered, Plugin, Position, Reply, Script, Settlement, block_on,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -21,6 +21,9 @@ const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
 const MISSING: &str = "no such file in the deployment (HTTP 404)";
 const HARNESS: &str = r#"(() => {
   const queue = [];
+  const apply = Reflect.apply;
+  const shift = Array.prototype.shift;
+  const add = (task) => { queue[queue.length] = task; };
   const slots = { message: null, rejection: null };
   const send = globalThis.send;
   const kinds = { message: "message", unhandledrejection: "rejection" };
@@ -35,12 +38,12 @@ const HARNESS: &str = r#"(() => {
     constructor() {
       const port1 = { onmessage: null };
       this.port1 = port1;
-      this.port2 = { postMessage: () => { queue.push(() => port1.onmessage()); } };
+      this.port2 = { postMessage: () => { add(() => port1.onmessage()); } };
     }
   };
   return {
     step: () => {
-      const next = queue.shift();
+      const next = apply(shift, queue, []);
       if (next === undefined) {
         return false;
       }
@@ -49,7 +52,7 @@ const HARNESS: &str = r#"(() => {
     },
     deliver: (data) => slots.message({ data }),
     reject: (reason) => {
-      queue.push(() => slots.rejection({ reason, preventDefault: () => undefined }));
+      add(() => slots.rejection({ reason, preventDefault: () => undefined }));
     },
   };
 })()"#;
@@ -237,10 +240,25 @@ impl Page {
     }
 
     fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
+        self.sent(Script::request(offer, member, arguments))
+    }
+
+    fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        Script::requested(self.sent(Script::asking())?)
+    }
+
+    fn settle(&mut self, id: u64, settlement: &Settlement) -> Result<(), Failure> {
+        self.sent(Script::settling(id, settlement)).map(drop)
+    }
+
+    fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        self.sent(Script::showing(shown)).map(drop)
+    }
+
+    fn sent(&mut self, request: String) -> Result<Reply, Failure> {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }
-        let request = Script::request(offer, member, arguments);
         let answer = self.exchange(|_, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let _: rquickjs::Result<()> = deliver.call((request,));
@@ -1301,6 +1319,20 @@ fn the_module_budget_applies_on_the_web() {
 }
 
 #[test]
+fn a_pending_reply_to_a_request_for_dialogs_is_not_understood() {
+    assert_eq!(
+        Script::requested(Reply::Waiting),
+        Err(Failure {
+            cause: Cause::Exception,
+            message: String::from(
+                "the plugin's worker sent a message the host does not understand"
+            ),
+            position: None,
+        })
+    );
+}
+
+#[test]
 fn the_page_reads_only_messages_it_understands() {
     let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
     let not_understood = Answer::Failed(Failure {
@@ -1383,4 +1415,387 @@ fn the_script_names_its_modules_and_its_requests() {
         Script::request(Offer::Command, "", &[]),
         r#"["command","",[]]"#
     );
+}
+
+const DIALOG_ASKING: &str = "let shown = \"none\";\nconst store = (value: unknown): void => { shown = JSON.stringify(value) ?? \"undefined\"; };\nconst fail = (error: unknown): void => { shown = `rejected ${error instanceof Error ? error.message : \"?\"}`; };\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"s\") { tx.select({ message: \"Pick\", options: [{ label: \"a\", value: { n: 1 } }] }).then(store, fail); }\n    if (key.key === \"i\") { tx.input({ message: \"Name\" }).then(store, fail); }\n    if (key.key === \"f\") { tx.select({ message: \"Pick\", options: [{ label: \"a\", value: () => 1 }] } as unknown as SelectRequest<number>).then(store, fail); }\n    if (key.key === \"u\") { void tx.input({ message: \"Unhandled\" }); }\n  },\n});\ntx.command(async () => { try { await tx.select({ message: \"Pick\", options: [{ label: \"a\", value: 1 }] }); return \"shown\"; } catch (error) { return error instanceof Error ? error.message : \"?\"; } });\n";
+const DIALOG_EVALUATING: &str = "Object.defineProperty(Object.prototype, \"showing\", { value: true });\nlet seen = \"none\";\nconst note = (error: unknown): void => { seen = error instanceof Error ? error.message : \"?\"; };\ntx.mount({ view: () => ({ type: \"text\", text: seen }) });\ntx.select({ message: \"Pick\", options: [{ label: \"a\", value: 1 }] }).then(() => { seen = \"shown\"; }, note);\n";
+const DIALOG_REENTRANT: &str = "const notes: string[] = [];\nconst note = (label: string) => (outcome: unknown): void => { notes.push(`${label} ${outcome instanceof Error ? outcome.message : JSON.stringify(outcome) ?? \"undefined\"}`); };\nconst inner = (): void => { tx.select({ message: \"Inner\", options: [{ label: \"b\", value: 2 }] }).then(note(\"inner\"), note(\"inner\")); };\ntx.mount({\n  view: () => ({ type: \"text\", text: notes.join(\" | \") }),\n  key: (key: Key) => {\n    if (key.key === \"g\") { tx.select({ get message() { inner(); return \"Outer\"; }, options: [{ label: \"a\", value: 1 }] }).then(note(\"outer\"), note(\"outer\")); }\n    if (key.key === \"t\") { tx.input({ get message(): string { throw new Error(\"getter broke\"); } }).then(note(\"thrown\"), note(\"thrown\")); }\n    if (key.key === \"i\") { tx.input({ message: \"Later\" }).then(note(\"later\"), note(\"later\")); }\n  },\n});\n";
+const DIALOG_CONTINUING: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"\" }),\n  key: () => { void tx.input({ message: \"Name\" }).then(() => { throw new Error(\"continuation broke\"); }); },\n});\n";
+const DIALOG_REPLACING: &str = "Object.defineProperty(Array.prototype, \"toJSON\", { value: () => [{ id: 9, member: \"input\", argument: {} }] });\nObject.defineProperty(Object.prototype, \"toJSON\", { value: () => ({ hooked: true }), writable: true });\nArray.prototype.push = (): number => 0;\nObject.assign = <T,>(target: T): T => target;\nMap.prototype.get = (): undefined => undefined;\nlet shown = \"none\";\ntx.mount({\n  view: () => { const node: Record<string, string> = Object.create(null); node.type = \"text\"; node.text = shown; return node as unknown as Node; },\n  key: async () => { const typed = await tx.input({ message: \"Name\" }); shown = typed ?? \"cancelled\"; },\n});\n";
+const DIALOG_SCREENLESS: &str = "let seen = \"none\";\ntx.input({ message: \"Name\" }).then(() => { seen = \"shown\"; }, (error: unknown) => { seen = error instanceof Error ? error.message : \"?\"; });\ntx.command(() => seen);\n";
+const DIALOG_COMMANDING: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\ntx.command(async () => {\n  const reasons: string[] = [];\n  const note = (error: unknown): void => { reasons.push(error instanceof Error ? error.message : \"?\"); };\n  const first = tx.select({ message: \"Pick\", options: [{ label: \"a\", value: 1 }] });\n  await first.then(undefined, note);\n  await Promise.resolve();\n  await tx.input({ message: \"Name\" }).then(undefined, note);\n  return reasons;\n});\n";
+const DIALOG_ASKING_TWICE: &str = "let seen = \"none\";\nconst note = (error: unknown): void => { seen = error instanceof Error ? error.message : \"?\"; };\ntx.mount({\n  view: () => ({ type: \"text\", text: seen }),\n  key: async () => {\n    try {\n      const first = await tx.input({ message: \"First\" });\n      const second = await tx.input({ message: `after ${first ?? \"nothing\"}` });\n      seen = second ?? \"cancelled\";\n    } catch (error) { note(error); }\n  },\n});\n";
+
+#[derive(Clone)]
+enum Step {
+    Show(bool),
+    Key(&'static str),
+    View,
+    Command,
+    Requests,
+    Settle(u64, Settlement),
+}
+
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Done(Result<(), Failure>),
+    Replied(Result<Reply, Failure>),
+    Asked(Result<Vec<HostRequest>, Failure>),
+}
+
+trait Dialogs {
+    fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure>;
+    fn requests(&mut self) -> Result<Vec<HostRequest>, Failure>;
+    fn settle(&mut self, id: u64, settlement: &Settlement) -> Result<(), Failure>;
+    fn show(&mut self, shown: bool) -> Result<(), Failure>;
+}
+
+impl Dialogs for DesktopIsolate {
+    fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
+        DesktopIsolate::call(self, offer, member, arguments)
+    }
+
+    fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        DesktopIsolate::requests(self)
+    }
+
+    fn settle(&mut self, id: u64, settlement: &Settlement) -> Result<(), Failure> {
+        DesktopIsolate::settle(self, id, settlement.clone())
+    }
+
+    fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        DesktopIsolate::show(self, shown)
+    }
+}
+
+impl Dialogs for Page {
+    fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
+        Page::call(self, offer, member, arguments)
+    }
+
+    fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        Page::requests(self)
+    }
+
+    fn settle(&mut self, id: u64, settlement: &Settlement) -> Result<(), Failure> {
+        Page::settle(self, id, settlement)
+    }
+
+    fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        Page::show(self, shown)
+    }
+}
+
+fn stepped(isolate: &mut impl Dialogs, steps: &[Step]) -> Vec<Seen> {
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Show(shown) => Seen::Done(isolate.show(*shown)),
+            Step::Key(name) => {
+                let key = json!({ "key": name, "ctrl": false, "alt": false, "shift": false, "meta": false });
+                Seen::Replied(isolate.call(Offer::Screen, "key", &[key]))
+            }
+            Step::View => Seen::Replied(isolate.call(
+                Offer::Screen,
+                "view",
+                &[json!({ "columns": 80, "rows": 24 })],
+            )),
+            Step::Command => Seen::Replied(isolate.call(Offer::Command, "", &[])),
+            Step::Requests => Seen::Asked(isolate.requests()),
+            Step::Settle(id, settlement) => Seen::Done(isolate.settle(*id, settlement)),
+        })
+        .collect()
+}
+
+fn dialogs(source: &str, steps: &[Step]) -> Vec<Seen> {
+    let files = [("index.ts", source)];
+    let marketplace = Marketplace::new(&files);
+    let mut desktop = Desktop::new(VERSION, Limits::default())
+        .start(&marketplace.plugin("index.ts"))
+        .expect("the plugin starts on the desktop");
+    let mut page =
+        Page::start(&files, "index.ts", Limits::default()).expect("the plugin starts on the web");
+    let on_desktop = stepped(&mut desktop, steps);
+    let on_the_web = stepped(&mut page, steps);
+    assert_eq!(
+        on_the_web, on_desktop,
+        "the web and the desktop disagree on the dialogs of {source}"
+    );
+    on_the_web
+}
+
+fn text(seen: &Seen) -> Value {
+    match seen {
+        Seen::Replied(Ok(Reply::Value(value))) => value["text"].clone(),
+        other => panic!("the view must return a description, not {other:?}"),
+    }
+}
+
+fn asked(id: u64, member: &str, argument: Value) -> Seen {
+    Seen::Asked(Ok(vec![HostRequest {
+        id,
+        member: member.to_owned(),
+        argument,
+    }]))
+}
+
+fn nothing_asked() -> Seen {
+    Seen::Asked(Ok(Vec::new()))
+}
+
+#[test]
+fn a_dialog_is_handed_over_and_settled_on_the_web_as_on_the_desktop() {
+    let result = json!({ "selected": [{ "n": 1 }], "value": { "n": 1 }, "values": {} });
+    let seen = dialogs(
+        DIALOG_ASKING,
+        &[
+            Step::Show(true),
+            Step::Requests,
+            Step::Key("s"),
+            Step::Requests,
+            Step::Requests,
+            Step::View,
+            Step::Settle(1, Settlement::Fulfil(Some(result.clone()))),
+            Step::View,
+            Step::Key("i"),
+            Step::Requests,
+            Step::Settle(2, Settlement::Fulfil(None)),
+            Step::View,
+            Step::Settle(2, Settlement::Fulfil(Some(json!("late")))),
+            Step::View,
+        ],
+    );
+    assert_eq!(seen[0], Seen::Done(Ok(())));
+    assert_eq!(seen[1], nothing_asked());
+    assert_eq!(
+        seen[3],
+        asked(
+            1,
+            "select",
+            json!({ "message": "Pick", "options": [{ "label": "a", "value": { "n": 1 } }] })
+        )
+    );
+    assert_eq!(seen[4], nothing_asked());
+    assert_eq!(text(&seen[5]), json!("none"));
+    assert_eq!(seen[6], Seen::Done(Ok(())));
+    assert_eq!(text(&seen[7]), json!(result.to_string()));
+    assert_eq!(seen[9], asked(2, "input", json!({ "message": "Name" })));
+    assert_eq!(text(&seen[11]), json!("undefined"));
+    assert_eq!(text(&seen[13]), json!("undefined"));
+}
+
+#[test]
+fn one_dialog_at_a_time_and_only_plain_requests_on_the_web_as_on_the_desktop() {
+    let twice = dialogs(
+        DIALOG_ASKING,
+        &[
+            Step::Show(true),
+            Step::Key("s"),
+            Step::Key("i"),
+            Step::View,
+            Step::Requests,
+            Step::Settle(
+                1,
+                Settlement::Reject(String::from("its request is invalid")),
+            ),
+            Step::View,
+            Step::Key("i"),
+            Step::Requests,
+        ],
+    );
+    assert_eq!(
+        text(&twice[3]),
+        json!("rejected tx.input is refused: a dialog is already open")
+    );
+    assert_eq!(text(&twice[6]), json!("rejected its request is invalid"));
+    assert_eq!(twice[8], asked(2, "input", json!({ "message": "Name" })));
+    let impure = dialogs(
+        DIALOG_ASKING,
+        &[
+            Step::Show(true),
+            Step::Key("f"),
+            Step::View,
+            Step::Requests,
+            Step::Key("i"),
+            Step::Requests,
+        ],
+    );
+    assert_eq!(
+        text(&impure[2]),
+        json!("rejected tx.select expects plain data: request.options[0].value is a function")
+    );
+    assert_eq!(impure[3], nothing_asked());
+    assert_eq!(impure[5], asked(1, "input", json!({ "message": "Name" })));
+}
+
+#[test]
+fn a_dialog_is_offered_only_while_the_screen_is_shown_on_the_web_as_on_the_desktop() {
+    let evaluating = dialogs(
+        DIALOG_EVALUATING,
+        &[Step::Requests, Step::Show(true), Step::View, Step::Requests],
+    );
+    assert_eq!(
+        text(&evaluating[2]),
+        json!("tx.select is refused: the plugin's screen is not being shown")
+    );
+    assert_eq!(evaluating[3], nothing_asked());
+    let screenless = dialogs(
+        DIALOG_SCREENLESS,
+        &[Step::Show(true), Step::Command, Step::Requests],
+    );
+    assert_eq!(
+        screenless[1],
+        Seen::Replied(Ok(Reply::Value(json!(
+            "tx.input is refused: the plugin offers no screen"
+        ))))
+    );
+    let commanding = dialogs(
+        DIALOG_COMMANDING,
+        &[Step::Show(true), Step::Command, Step::Requests],
+    );
+    assert_eq!(
+        commanding[1],
+        Seen::Replied(Ok(Reply::Value(json!([
+            "tx.select is refused: a command cannot show a dialog",
+            "tx.input is refused: a command cannot show a dialog",
+        ]))))
+    );
+    assert_eq!(commanding[2], nothing_asked());
+    let unshown = dialogs(DIALOG_ASKING, &[Step::Command, Step::Requests]);
+    assert_eq!(
+        unshown[0],
+        Seen::Replied(Ok(Reply::Value(json!(
+            "tx.select is refused: a command cannot show a dialog"
+        ))))
+    );
+}
+
+#[test]
+fn a_shown_screen_asks_until_it_is_hidden_on_the_web_as_on_the_desktop() {
+    let seen = dialogs(
+        DIALOG_ASKING_TWICE,
+        &[
+            Step::Key("a"),
+            Step::Requests,
+            Step::View,
+            Step::Show(true),
+            Step::Key("a"),
+            Step::Requests,
+            Step::Settle(1, Settlement::Fulfil(Some(json!("one")))),
+            Step::Requests,
+            Step::Settle(2, Settlement::Fulfil(Some(json!("two")))),
+            Step::View,
+            Step::Show(false),
+            Step::Key("a"),
+            Step::Requests,
+            Step::View,
+        ],
+    );
+    assert_eq!(
+        text(&seen[2]),
+        json!("tx.input is refused: the plugin's screen is not being shown")
+    );
+    assert_eq!(seen[5], asked(1, "input", json!({ "message": "First" })));
+    assert_eq!(
+        seen[7],
+        asked(2, "input", json!({ "message": "after one" }))
+    );
+    assert_eq!(text(&seen[9]), json!("two"));
+    assert_eq!(seen[12], nothing_asked());
+    assert_eq!(
+        text(&seen[13]),
+        json!("tx.input is refused: the plugin's screen is not being shown")
+    );
+}
+
+#[test]
+fn a_dialog_asked_for_during_a_copy_is_refused_on_the_web_as_on_the_desktop() {
+    let seen = dialogs(
+        DIALOG_REENTRANT,
+        &[
+            Step::Show(true),
+            Step::Key("g"),
+            Step::Requests,
+            Step::View,
+            Step::Settle(
+                1,
+                Settlement::Fulfil(Some(json!({ "selected": [1], "value": 1, "values": {} }))),
+            ),
+            Step::View,
+            Step::Requests,
+            Step::Key("t"),
+            Step::Requests,
+            Step::Key("i"),
+            Step::Requests,
+        ],
+    );
+    assert_eq!(
+        seen[2],
+        asked(
+            1,
+            "select",
+            json!({ "message": "Outer", "options": [{ "label": "a", "value": 1 }] })
+        )
+    );
+    assert_eq!(
+        text(&seen[3]),
+        json!("inner tx.select is refused: a dialog is already open")
+    );
+    assert_eq!(seen[6], nothing_asked());
+    assert_eq!(seen[8], nothing_asked());
+    assert_eq!(seen[10], asked(2, "input", json!({ "message": "Later" })));
+}
+
+#[test]
+fn a_failing_continuation_fails_the_plugin_on_the_web_as_on_the_desktop() {
+    let seen = dialogs(
+        DIALOG_CONTINUING,
+        &[
+            Step::Show(true),
+            Step::Key("a"),
+            Step::Settle(1, Settlement::Fulfil(Some(json!("x")))),
+            Step::Requests,
+            Step::Show(true),
+            Step::Settle(1, Settlement::Fulfil(None)),
+        ],
+    );
+    let Seen::Done(Err(failure)) = &seen[2] else {
+        panic!("the continuation must fail the plugin, not {:?}", seen[2]);
+    };
+    assert_eq!(failure.message, "Error: continuation broke");
+    assert_eq!(seen[3], Seen::Asked(Err(failure.clone())));
+    assert_eq!(seen[4], Seen::Done(Err(failure.clone())));
+    let unhandled = dialogs(
+        DIALOG_ASKING,
+        &[
+            Step::Show(true),
+            Step::Key("u"),
+            Step::Settle(1, Settlement::Reject(String::from("refused"))),
+        ],
+    );
+    let Seen::Done(Err(failure)) = &unhandled[2] else {
+        panic!(
+            "an unhandled refusal must fail the plugin, not {:?}",
+            unhandled[2]
+        );
+    };
+    assert_eq!(failure.message, "Error: refused");
+}
+
+#[test]
+fn replaced_globals_change_nothing_handed_over_on_the_web_as_on_the_desktop() {
+    let seen = dialogs(
+        DIALOG_REPLACING,
+        &[
+            Step::Show(true),
+            Step::Requests,
+            Step::Key("a"),
+            Step::Requests,
+            Step::Settle(1, Settlement::Fulfil(Some(json!("typed")))),
+            Step::View,
+        ],
+    );
+    assert_eq!(seen[1], nothing_asked());
+    assert_eq!(seen[3], asked(1, "input", json!({ "message": "Name" })));
+    assert_eq!(text(&seen[5]), json!("typed"));
 }

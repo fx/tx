@@ -1,4 +1,6 @@
-use crate::{Content, Ink, Node, Sizing, Source, Style, Theme, Variable, clusters, width};
+use crate::{
+    Content, Ink, Interactive, Node, Sizing, Source, Style, Theme, Variable, clusters, width,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Size {
@@ -132,6 +134,51 @@ impl Frame {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub variable: Variable,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drawing {
+    pub rows: Vec<Vec<Run>>,
+}
+
+impl Drawing {
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.rows
+            .iter()
+            .map(|row| row.iter().map(|run| width(&run.text)).sum())
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        count(self.rows.len())
+    }
+}
+
+pub trait Nodes {
+    fn measure(&self, node: &Interactive) -> (u32, u32);
+
+    fn draw(&self, node: &Interactive, width: u32, height: u32) -> Drawing;
+}
+
+struct Undrawn;
+
+impl Nodes for Undrawn {
+    fn measure(&self, _: &Interactive) -> (u32, u32) {
+        (0, 0)
+    }
+
+    fn draw(&self, _: &Interactive, _: u32, _: u32) -> Drawing {
+        Drawing::default()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Axis {
     Horizontal,
@@ -212,24 +259,24 @@ fn stacked(children: &[Measured<'_>], gap: u32, axis: Axis) -> (u32, u32) {
     }
 }
 
-fn measure(node: &Node) -> Measured<'_> {
+fn measure<'a>(node: &'a Node, nodes: &dyn Nodes) -> Measured<'a> {
     let (children, natural) = match &node.content {
         Content::Text(text) => {
             let widest = text.split('\n').map(width).max().unwrap_or(0);
             (Vec::new(), (widest, count(text.split('\n').count())))
         }
         Content::Row { gap, children } => {
-            let children: Vec<_> = children.iter().map(measure).collect();
+            let children: Vec<_> = children.iter().map(|child| measure(child, nodes)).collect();
             let natural = stacked(&children, *gap, Axis::Horizontal);
             (children, natural)
         }
         Content::Col { gap, children } => {
-            let children: Vec<_> = children.iter().map(measure).collect();
+            let children: Vec<_> = children.iter().map(|child| measure(child, nodes)).collect();
             let natural = stacked(&children, *gap, Axis::Vertical);
             (children, natural)
         }
         Content::Box { title, children } => {
-            let children: Vec<_> = children.iter().map(measure).collect();
+            let children: Vec<_> = children.iter().map(|child| measure(child, nodes)).collect();
             let (inner_width, inner_height) = stacked(&children, 0, Axis::Vertical);
             let titled = title
                 .as_deref()
@@ -240,7 +287,8 @@ fn measure(node: &Node) -> Measured<'_> {
             );
             (children, natural)
         }
-        Content::Image(_) | Content::Interactive(_) => (Vec::new(), (0, 0)),
+        Content::Image(_) => (Vec::new(), (0, 0)),
+        Content::Interactive(interactive) => (Vec::new(), nodes.measure(interactive)),
     };
     Measured {
         node,
@@ -303,6 +351,7 @@ fn border(rect: Rect, x: u32, y: u32) -> Option<&'static str> {
 
 struct Painter<'a> {
     theme: &'a Theme,
+    nodes: &'a dyn Nodes,
     columns: u32,
     cells: Vec<Cell>,
     images: Vec<Placement>,
@@ -344,6 +393,17 @@ impl Painter<'_> {
                 self.put(x + 1, y, Glyph::Covered, ink);
             }
             x += cells;
+        }
+    }
+
+    fn drawing(&mut self, drawing: &Drawing, rect: Rect, clip: Clip, inherited: Ink) {
+        for (y, row) in (rect.y..clip.bottom).zip(&drawing.rows) {
+            let mut x = rect.x;
+            for run in row {
+                let ink = self.theme.paint(run.variable, inherited.bg);
+                self.line(&run.text, x, y, clip.right, ink);
+                x = x.saturating_add(width(&run.text));
+            }
         }
     }
 
@@ -437,13 +497,27 @@ impl Painter<'_> {
                     });
                 }
             }
-            Content::Interactive(_) => {}
+            Content::Interactive(interactive) => {
+                let drawing = self.nodes.draw(interactive, rect.width, rect.height);
+                self.drawing(&drawing, rect, clip, ink);
+            }
         }
     }
 }
 
 #[must_use]
 pub fn layout(node: &Node, size: Size, theme: &Theme) -> Frame {
+    compose(node, size, theme, &Undrawn, None)
+}
+
+#[must_use]
+pub fn compose(
+    node: &Node,
+    size: Size,
+    theme: &Theme,
+    nodes: &dyn Nodes,
+    cover: Option<&Drawing>,
+) -> Frame {
     let columns = u32::from(size.columns);
     let rows = u32::from(size.rows);
     let canvas = theme.canvas();
@@ -453,11 +527,12 @@ pub fn layout(node: &Node, size: Size, theme: &Theme) -> Frame {
     };
     let mut painter = Painter {
         theme,
+        nodes,
         columns,
         cells: vec![blank; usize::from(size.columns) * usize::from(size.rows)],
         images: Vec::new(),
     };
-    let measured = measure(node);
+    let measured = measure(node, nodes);
     let rect = Rect {
         x: 0,
         y: 0,
@@ -469,9 +544,64 @@ pub fn layout(node: &Node, size: Size, theme: &Theme) -> Frame {
         bottom: rows,
     };
     painter.place(&measured, rect, clip, canvas);
+    if let Some(cover) = cover {
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: columns,
+            height: rows,
+        };
+        painter.drawing(cover, whole, clip, canvas);
+        painter.images = painter
+            .images
+            .iter()
+            .flat_map(|placement| uncovered(placement, cover, columns))
+            .collect();
+    }
     Frame {
         size,
         cells: painter.cells,
         images: painter.images,
     }
+}
+
+fn covered(cover: &Drawing, y: u32, columns: u32) -> u32 {
+    usize::try_from(y)
+        .ok()
+        .and_then(|row| cover.rows.get(row))
+        .map_or(0, |row| {
+            row.iter()
+                .map(|run| width(&run.text))
+                .fold(0, u32::saturating_add)
+                .min(columns)
+        })
+}
+
+fn uncovered(placement: &Placement, cover: &Drawing, columns: u32) -> Vec<Placement> {
+    let visible = placement.visible;
+    let mut pieces: Vec<Placement> = Vec::new();
+    for y in visible.y..visible.bottom() {
+        let x = covered(cover, y, columns).max(visible.x);
+        if x >= visible.right() {
+            continue;
+        }
+        if let Some(last) = pieces.last_mut()
+            && last.visible.x == x
+            && last.visible.bottom() == y
+        {
+            last.visible.height += 1;
+            continue;
+        }
+        pieces.push(Placement {
+            source: placement.source.clone(),
+            area: placement.area,
+            visible: Rect {
+                x,
+                y,
+                width: visible.right() - x,
+                height: 1,
+            },
+        });
+    }
+    pieces
 }

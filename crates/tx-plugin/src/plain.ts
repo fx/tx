@@ -133,8 +133,8 @@ interface Copied {
   copy: unknown;
 }
 
-export const copied = (value: unknown): Copied => {
-  const checked = plain(value, "root", []);
+export const copied = (value: unknown, path = "root"): Copied => {
+  const checked = plain(value, path, []);
   const result: Copied = intrinsic.create(null);
   result.problem = checked[0];
   result.copy = checked[1];

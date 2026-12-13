@@ -1,0 +1,165 @@
+interface Asked {
+  readonly id: number;
+  readonly member: string;
+  readonly argument: unknown;
+}
+
+interface Waiter {
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (reason: Error) => void;
+  readonly dialog: boolean;
+}
+
+interface Copied {
+  readonly problem: string | undefined;
+  readonly copy: unknown;
+}
+
+type Copier = (value: unknown, path?: string) => Copied;
+
+interface State {
+  headless: boolean;
+  showing: boolean;
+  dialog: boolean;
+  next: number;
+  asked: Asked[];
+  readonly waiting: Record<number, Waiter>;
+  readonly copied: Copier;
+  readonly screened: () => boolean;
+}
+
+interface Requests {
+  readonly select: (request: unknown) => Promise<never>;
+  readonly input: (request: unknown) => Promise<never>;
+  readonly command: () => void;
+  readonly taken: () => string;
+  readonly settle: (id: number, fulfilled: boolean, outcome: unknown) => void;
+  readonly show: (showing: boolean) => void;
+}
+
+type Asking = (
+  copied: Copier,
+  screened: () => boolean,
+  waiting?: Record<number, Waiter>,
+) => Requests;
+
+const intrinsic = Object.freeze({
+  freeze: Object.freeze,
+  stringify: JSON.stringify,
+  create: Object.create,
+  assign: Object.assign,
+  orphan: Object.setPrototypeOf,
+  remove: Reflect.deleteProperty,
+  promise: Promise,
+  reject: Promise.reject.bind(Promise) as (reason: unknown) => Promise<never>,
+});
+
+const detached = (): Asked[] => intrinsic.orphan([], null);
+
+const ask = (
+  state: State,
+  member: string,
+  argument: unknown,
+  dialog: boolean,
+): Promise<unknown> => {
+  const id = state.next;
+  state.next += 1;
+  return new intrinsic.promise((resolve, reject) => {
+    const waiter: Waiter = intrinsic.create(null);
+    const asked: Asked = intrinsic.create(null);
+    intrinsic.assign(waiter, { resolve, reject, dialog });
+    intrinsic.assign(asked, { id, member, argument });
+    state.waiting[id] = waiter;
+    state.asked[state.asked.length] = asked;
+  });
+};
+
+const unshown = (state: State): string | undefined => {
+  if (state.headless) {
+    return "a command cannot show a dialog";
+  }
+  if (!state.screened()) {
+    return "the plugin offers no screen";
+  }
+  if (!state.showing) {
+    return "the plugin's screen is not being shown";
+  }
+  if (state.dialog) {
+    return "a dialog is already open";
+  }
+  return undefined;
+};
+
+const shown =
+  (state: State, member: string) =>
+  (request: unknown): Promise<never> => {
+    const reason = unshown(state);
+    if (reason !== undefined) {
+      return intrinsic.reject(new Error(`tx.${member} is refused: ${reason}`));
+    }
+    state.dialog = true;
+    let checked: Copied;
+    try {
+      checked = state.copied(request, "request");
+    } catch (error) {
+      state.dialog = false;
+      return intrinsic.reject(error);
+    }
+    if (checked.problem !== undefined) {
+      state.dialog = false;
+      return intrinsic.reject(new TypeError(`tx.${member} expects plain data: ${checked.problem}`));
+    }
+    return ask(state, member, checked.copy, true) as Promise<never>;
+  };
+
+const settle = (state: State, id: number, fulfilled: boolean, outcome: unknown): void => {
+  const waiter = state.waiting[id];
+  if (waiter === undefined) {
+    return;
+  }
+  intrinsic.remove(state.waiting, id);
+  if (waiter.dialog) {
+    state.dialog = false;
+  }
+  if (fulfilled) {
+    waiter.resolve(outcome);
+  } else {
+    waiter.reject(new Error(String(outcome)));
+  }
+};
+
+const requests: Asking = (copied, screened, waiting = intrinsic.create(null)) => {
+  const state: State = intrinsic.create(null);
+  intrinsic.assign(state, {
+    headless: false,
+    showing: false,
+    dialog: false,
+    next: 1,
+    asked: detached(),
+    waiting,
+    copied,
+    screened,
+  });
+  return intrinsic.freeze({
+    select: shown(state, "select"),
+    input: shown(state, "input"),
+    command: (): void => {
+      state.headless = true;
+    },
+    taken: (): string => {
+      const { asked } = state;
+      state.asked = detached();
+      return intrinsic.stringify(asked);
+    },
+    settle: (id: number, fulfilled: boolean, outcome: unknown): void => {
+      settle(state, id, fulfilled, outcome);
+    },
+    show: (showing: boolean): void => {
+      state.showing = showing === true;
+      state.headless &&= !state.showing;
+    },
+  });
+};
+
+export type { Asking, Copier, Requests };
+export { requests };

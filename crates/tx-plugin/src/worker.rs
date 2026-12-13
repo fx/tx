@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Body, Limits, Offer, Offered, Reply,
+    Body, HostRequest, Limits, Offer, Offered, Reply, Settlement,
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime,
         shortened,
@@ -16,13 +16,15 @@ use crate::{
     strip::{Language, Stripped, strip_for_runner},
 };
 
-const HOSTS: [(&str, &str); 8] = [
+const HOSTS: [(&str, &str); 10] = [
     ("./plain.ts", include_str!("plain.ts")),
+    ("./requests.ts", include_str!("requests.ts")),
     ("./prelude.ts", include_str!("prelude.ts")),
     ("./intrinsic.ts", include_str!("intrinsic.ts")),
     ("./describe.ts", include_str!("describe.ts")),
     ("./lockdown.ts", include_str!("lockdown.ts")),
     ("./runner.ts", include_str!("runner.ts")),
+    ("./queue.ts", include_str!("queue.ts")),
     ("./channel.ts", include_str!("channel.ts")),
     ("./worker.ts", include_str!("worker.ts")),
 ];
@@ -313,6 +315,33 @@ impl Script {
             Offer::Command => "command",
         };
         json!([target, member, arguments]).to_string()
+    }
+
+    #[must_use]
+    pub fn asking() -> String {
+        json!(["requests"]).to_string()
+    }
+
+    #[must_use]
+    pub fn settling(id: u64, settlement: &Settlement) -> String {
+        match settlement {
+            Settlement::Fulfil(None) => json!(["settle", id, true]),
+            Settlement::Fulfil(Some(value)) => json!(["settle", id, true, value]),
+            Settlement::Reject(reason) => json!(["settle", id, false, reason]),
+        }
+        .to_string()
+    }
+
+    #[must_use]
+    pub fn showing(shown: bool) -> String {
+        json!(["show", shown]).to_string()
+    }
+
+    pub fn requested(reply: Reply) -> Result<Vec<HostRequest>, Failure> {
+        match reply {
+            Reply::Value(list) => Ok(HostRequest::listed(&list)),
+            Reply::Waiting => Err(misunderstood()),
+        }
     }
 
     #[must_use]

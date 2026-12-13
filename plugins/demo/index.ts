@@ -1,3 +1,5 @@
+import { dialogsEvent, dialogsView } from "./dialogs.ts";
+
 interface Task {
   readonly label: string;
   done: boolean;
@@ -25,6 +27,7 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
+let screen: "tasks" | "dialogs" = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -95,7 +98,7 @@ const chart = (): string => {
   ].join("");
 };
 
-const view = (size: Size): Node => ({
+const tasksView = (size: Size): Node => ({
   type: "col",
   gap: 1,
   children: [
@@ -125,11 +128,29 @@ const view = (size: Size): Node => ({
         { type: "text", text: `${size.columns}x${size.rows}`, variable: "muted" },
       ],
     },
-    { type: "text", text: "j/k move   space toggle", variable: "chrome" },
+    { type: "text", text: "j/k move   space toggle   Tab dialogs", variable: "chrome" },
   ],
 });
 
+const view = (size: Size): Node => {
+  if (screen === "dialogs") {
+    return { type: "col", gap: 1, children: dialogsView() };
+  }
+  return tasksView(size);
+};
+
 const key = (pressed: Key): void => {
+  if (pressed.key === "tab") {
+    if (screen === "tasks") {
+      screen = "dialogs";
+    } else {
+      screen = "tasks";
+    }
+    return;
+  }
+  if (screen === "dialogs") {
+    return;
+  }
   status = `key: ${pressed.key}`;
   if (pressed.key === "j" || pressed.key === "down") {
     cursor = Math.min(cursor + 1, tasks.length - 1);
@@ -143,4 +164,16 @@ const key = (pressed: Key): void => {
   }
 };
 
-tx.mount({ view, key });
+const event = (happened: NodeEvent): void => {
+  if (!dialogsEvent(happened)) {
+    screen = "tasks";
+  }
+};
+
+const open = (args: readonly string[]): void => {
+  if (args.includes("dialogs")) {
+    screen = "dialogs";
+  }
+};
+
+tx.mount({ view, key, event, open });

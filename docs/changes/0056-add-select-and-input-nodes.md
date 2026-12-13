@@ -5,7 +5,7 @@
 Implement the select and input dialogs as host-owned interactive nodes and promise forms, with their keys, filter, viewport, sub-dialog columns, multi-select and Norton Commander presentation. Implements the [Dialogs](../specs/dialogs/) spec.
 
 **Spec:** [Dialogs](../specs/dialogs/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049, 0055
 
 ## Motivation
@@ -51,6 +51,12 @@ The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, 
 - **Decision**: Test presentation as cell comparisons.
   - **Why**: The spec fixes glyphs, hint wording and windowing in cells, so a test can assert exactly that.
   - **Alternatives considered**: Screenshot tests, which are slow and tied to a font and a GPU.
+- **Decision**: Correct the spec's multiple-column reference rendering from a 40-cell frame to the 18-cell frame its content gives.
+  - **Why**: Its four labels and its title `Which hosts?` need 18 cells, and Presentation requires that "a frame MUST fit its content", so no request can produce the 40-cell frame the illustration showed; the normative rule wins over the illustration. The select reference rendering needs no correction: its 40-cell frame is what a filtered list holding a 36-cell option hidden above the window gives, because fields are measured over every visible option rather than over the rows in the window.
+  - **Alternatives considered**: Padding frames to a minimum width, which the fit-content rule forbids.
+- **Decision**: The host marks a plugin's screen as being shown, through `Isolate::show`, and the promise forms are refused whenever it is not marked: during evaluation, in a plugin that offers no screen, and in any command call and its continuations.
+  - **Why**: Dialog Forms makes a promise form available "only while that screen is the one being shown", and only the host knows when that is. A single host-set state, kept where plugin code cannot reach it, is also the one switch that the provided-capability calls of [0060](./0060-let-plugins-provide-capabilities.md) and the switching between plugins of [0052](./0052-add-the-launch-surface.md) need to clear.
+  - **Alternatives considered**: Inferring it inside the plugin from which call is running, which misses evaluation and continuations and which every later context would have to extend.
 
 ### Non-Goals
 
@@ -60,23 +66,23 @@ The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, 
 
 ## Tasks
 
-- [ ] Select: validation, movement, filter, viewport
-  - [ ] Request validation and plain-data checks
-  - [ ] Movement, taking, cancelling, filter terms, and the bounded viewport with hidden counts
-- [ ] Fields and text input
-  - [ ] Text input and paste
-  - [ ] Field collection and user-provided options
-- [ ] Columns and multi-select
-  - [ ] Sub-dialog columns, the `expand` bindings, back-navigation, and result merging
-  - [ ] Per-column ticks, pre-ticks, and the `selected` list
-- [ ] Presentation
-  - [ ] Frames, titles, cursor bar, edge-set filter and counts, hint line, glyphs, truncation, column dropping
-  - [ ] Caret blink, confirmation flash, overflow pulse
-- [ ] Node and promise forms
-  - [ ] Nodes with `id`, `focus`, `keyHints`, events, and state retention
-  - [ ] Promise forms over the plugin's screen; refusal in headless commands
-- [ ] Demonstration scenarios
-  - [ ] Add the dialog scenarios to the demonstration plugin
+- [x] Select: validation, movement, filter, viewport
+  - [x] Request validation and plain-data checks
+  - [x] Movement, taking, cancelling, filter terms, and the bounded viewport with hidden counts
+- [x] Fields and text input
+  - [x] Text input and paste
+  - [x] Field collection and user-provided options
+- [x] Columns and multi-select
+  - [x] Sub-dialog columns, the `expand` bindings, back-navigation, and result merging
+  - [x] Per-column ticks, pre-ticks, and the `selected` list
+- [x] Presentation
+  - [x] Frames, titles, cursor bar, edge-set filter and counts, hint line, glyphs, truncation, column dropping
+  - [x] Caret blink, confirmation flash, overflow pulse
+- [x] Node and promise forms
+  - [x] Nodes with `id`, `focus`, `keyHints`, events, and state retention
+  - [x] Promise forms over the plugin's screen; refusal in headless commands
+- [x] Demonstration scenarios
+  - [x] Add the dialog scenarios to the demonstration plugin
 
 ## Open Questions
 

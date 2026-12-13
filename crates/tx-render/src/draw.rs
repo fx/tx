@@ -139,9 +139,13 @@ fn image(
     match state? {
         State::Loading => None,
         State::Ready(picture) => {
+            let area = placement.area;
             let inner = div()
-                .w(metrics.left(placement.area.width))
-                .h(metrics.top(placement.area.height))
+                .absolute()
+                .left(-metrics.left(visible.x.saturating_sub(area.x)))
+                .top(-metrics.top(visible.y.saturating_sub(area.y)))
+                .w(metrics.left(area.width))
+                .h(metrics.top(area.height))
                 .child(
                     img(ImageSource::Render(Arc::clone(picture)))
                         .size_full()
