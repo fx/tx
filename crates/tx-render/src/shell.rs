@@ -10,7 +10,9 @@ use gpui::{
     px, rgb, size,
 };
 
-use crate::{Cell, Reserved, Weight, reserved, row, weight};
+use tx_ui::{Modifier, Modifiers, Press, Reserved, press};
+
+use crate::{Cell, Weight, row, weight};
 
 const BACKGROUND: u32 = 0x000b_0f14;
 const FOREGROUND: u32 = 0x00d1_d5db;
@@ -35,9 +37,13 @@ impl Shell {
 
     fn key_down(_: &mut Self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        let modified = modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform;
-        if let Some(Reserved::Quit) = reserved(keystroke.key.as_str(), modified) {
+        let modifiers = Modifiers::default()
+            .with(Modifier::Ctrl, keystroke.modifiers.control)
+            .with(Modifier::Alt, keystroke.modifiers.alt)
+            .with(Modifier::Shift, keystroke.modifiers.shift)
+            .with(Modifier::Meta, keystroke.modifiers.platform);
+        let typed = keystroke.key_char.as_deref();
+        if let Some(Press::Reserved(Reserved::Quit)) = press(&keystroke.key, typed, modifiers) {
             cx.quit();
         }
     }

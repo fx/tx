@@ -75,7 +75,7 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
   - [ ] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
   - [ ] Pass the available size to `view` and arguments to `open`
 - [ ] Keys, focus routing, and reload
-  - [ ] Normalise key names in one table and filter reserved keys
+  - [x] Normalise key names in one table and filter reserved keys
   - [ ] Route keys to a focused node first and deliver its events with its `id`
   - [ ] Reload the plugin on screen without restarting
 - [ ] Images
