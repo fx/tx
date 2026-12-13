@@ -2,6 +2,7 @@ mod add;
 mod approval;
 mod cli;
 mod configured;
+mod diamond;
 mod document;
 mod export;
 mod git;

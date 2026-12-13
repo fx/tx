@@ -1,4 +1,8 @@
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use crate::{
     approval::{
@@ -52,7 +56,7 @@ pub type Identity<'a> = (usize, &'a str);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Need<'a> {
     pub used: &'a Use,
-    pub provider: Result<Assessment<'a>, Unsatisfied>,
+    pub provider: Result<Rc<Assessment<'a>>, Unsatisfied>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,13 +66,15 @@ pub struct Assessment<'a> {
     pub declared: Capabilities,
     pub approved: Result<Option<Approved>, String>,
     pub needs: Vec<Need<'a>>,
+    pending: OnceCell<bool>,
+    problem: OnceCell<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Granted<'a> {
     pub found: Found<'a>,
     pub capabilities: Capabilities,
-    pub uses: Vec<(String, Granted<'a>)>,
+    pub uses: Vec<(String, Rc<Granted<'a>>)>,
 }
 
 impl<'a> Assessment<'a> {
@@ -92,21 +98,40 @@ impl<'a> Assessment<'a> {
 
     #[must_use]
     pub fn reach(&self, overrides: &[Identity<'_>]) -> Capabilities {
-        self.needs
+        self.reached(overrides, &mut BTreeMap::new())
+    }
+
+    fn reached(
+        &self,
+        overrides: &[Identity<'_>],
+        known: &mut BTreeMap<Identity<'a>, Capabilities>,
+    ) -> Capabilities {
+        if let Some(reach) = known.get(&self.identity()) {
+            return reach.clone();
+        }
+        let reach = self
+            .needs
             .iter()
             .filter_map(|need| need.provider.as_ref().ok())
             .fold(self.effective(overrides), |reach, provider| {
-                union(&reach, &provider.reach(overrides))
-            })
+                union(&reach, &provider.reached(overrides, known))
+            });
+        known.insert(self.identity(), reach.clone());
+        reach
     }
 
     fn involves(&self, overrides: &[Identity<'_>]) -> bool {
-        overrides.contains(&self.identity())
-            || self.needs.iter().any(|need| {
-                need.provider
-                    .as_ref()
-                    .is_ok_and(|provider| provider.involves(overrides))
-            })
+        self.touches(overrides, &mut BTreeSet::new())
+    }
+
+    fn touches(&self, overrides: &[Identity<'_>], seen: &mut BTreeSet<Identity<'a>>) -> bool {
+        seen.insert(self.identity())
+            && (overrides.contains(&self.identity())
+                || self.needs.iter().any(|need| {
+                    need.provider
+                        .as_ref()
+                        .is_ok_and(|provider| provider.touches(overrides, seen))
+                }))
     }
 
     fn covered(&self, need: &Need<'_>, provider: &Self) -> bool {
@@ -120,6 +145,10 @@ impl<'a> Assessment<'a> {
 
     #[must_use]
     pub fn pending(&self) -> bool {
+        *self.pending.get_or_init(|| self.withheld())
+    }
+
+    fn withheld(&self) -> bool {
         let Ok(approved) = &self.approved else {
             return false;
         };
@@ -134,6 +163,10 @@ impl<'a> Assessment<'a> {
 
     #[must_use]
     pub fn problem(&self) -> Option<String> {
+        self.problem.get_or_init(|| self.diagnosed()).clone()
+    }
+
+    fn diagnosed(&self) -> Option<String> {
         if let Err(message) = &self.approved {
             return Some(message.clone());
         }
@@ -166,7 +199,14 @@ impl<'a> Assessment<'a> {
 
     #[must_use]
     pub fn granted(&self) -> Granted<'a> {
-        Granted {
+        Rc::unwrap_or_clone(self.granting(&mut BTreeMap::new()))
+    }
+
+    fn granting(&self, known: &mut BTreeMap<Identity<'a>, Rc<Granted<'a>>>) -> Rc<Granted<'a>> {
+        if let Some(granted) = known.get(&self.identity()) {
+            return Rc::clone(granted);
+        }
+        let granted = Rc::new(Granted {
             found: self.found,
             capabilities: self.declared.clone(),
             uses: self
@@ -174,10 +214,12 @@ impl<'a> Assessment<'a> {
                 .iter()
                 .filter_map(|need| {
                     let provider = need.provider.as_ref().ok()?;
-                    Some((need.used.name.clone(), provider.granted()))
+                    Some((need.used.name.clone(), provider.granting(known)))
                 })
                 .collect(),
-        }
+        });
+        known.insert(self.identity(), Rc::clone(&granted));
+        granted
     }
 }
 
@@ -185,6 +227,7 @@ pub struct Graph<'o, 'a> {
     offerings: &'o [Offering<'a>],
     records: Records<'o>,
     read: RefCell<BTreeMap<usize, Result<Record, String>>>,
+    assessed: RefCell<BTreeMap<Identity<'a>, Rc<Assessment<'a>>>>,
 }
 
 impl<'o, 'a> Graph<'o, 'a> {
@@ -194,6 +237,7 @@ impl<'o, 'a> Graph<'o, 'a> {
             offerings,
             records,
             read: RefCell::default(),
+            assessed: RefCell::default(),
         }
     }
 
@@ -265,7 +309,11 @@ impl<'o, 'a> Graph<'o, 'a> {
     }
 
     #[must_use]
-    pub fn assess(&self, found: Found<'a>) -> Assessment<'a> {
+    pub fn assess(&self, found: Found<'a>) -> Rc<Assessment<'a>> {
+        let identity = (found.marketplace, found.plugin.name.as_str());
+        if let Some(assessment) = self.assessed.borrow().get(&identity) {
+            return Rc::clone(assessment);
+        }
         let approved = self
             .record(found.marketplace)
             .map(|record| record.plugins.get(&found.plugin.name).cloned());
@@ -283,13 +331,19 @@ impl<'o, 'a> Graph<'o, 'a> {
                     }),
             })
             .collect();
-        Assessment {
+        let assessment = Rc::new(Assessment {
             found,
             marketplace: self.offerings[found.marketplace].name,
             declared: canonical(&found.plugin.capabilities),
             approved,
             needs,
-        }
+            pending: OnceCell::new(),
+            problem: OnceCell::new(),
+        });
+        self.assessed
+            .borrow_mut()
+            .insert(identity, Rc::clone(&assessment));
+        assessment
     }
 
     #[must_use]
@@ -388,13 +442,16 @@ impl<'o, 'a> Graph<'o, 'a> {
 
     #[must_use]
     pub fn request(&self, marketplace: &str) -> Request {
-        let pending: Vec<Assessment<'a>> = self
+        let pending: Vec<Rc<Assessment<'a>>> = self
             .found(marketplace)
             .into_iter()
             .map(|found| self.assess(found))
-            .filter(Assessment::pending)
+            .filter(|assessment| assessment.pending())
             .collect();
-        let overrides: Vec<Identity<'a>> = pending.iter().map(Assessment::identity).collect();
+        let overrides: Vec<Identity<'a>> = pending
+            .iter()
+            .map(|assessment| assessment.identity())
+            .collect();
         Request {
             marketplace: marketplace.to_owned(),
             plugins: pending

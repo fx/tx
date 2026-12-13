@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     mem,
     rc::Rc,
     sync::{Arc, Condvar, Mutex, PoisonError},
@@ -55,7 +55,7 @@ struct Waiter {
 struct Call {
     caller: Caller,
     request: u64,
-    provider: Plugin,
+    provider: Arc<Plugin>,
     function: String,
     args: Value,
 }
@@ -289,8 +289,13 @@ impl<E: Engine> Pool<E> {
     }
 
     fn retire(&mut self, plugin: &Plugin, reloaded: &str) {
-        for used in plugin.uses.values() {
-            if let Some(caller) = self.live(&used.identity) {
+        let mut seen = BTreeSet::new();
+        let mut used: Vec<Arc<Plugin>> = plugin.uses.values().rev().cloned().collect();
+        while let Some(provider) = used.pop() {
+            if !seen.insert(provider.identity.clone()) {
+                continue;
+            }
+            if let Some(caller) = self.live(&provider.identity) {
                 self.fail(
                     &caller,
                     &Failure::new(
@@ -299,7 +304,7 @@ impl<E: Engine> Pool<E> {
                     ),
                 );
             }
-            self.retire(used, reloaded);
+            used.extend(provider.uses.values().rev().cloned());
         }
     }
 }
@@ -843,7 +848,7 @@ mod tests {
             provides: true,
             uses: uses
                 .iter()
-                .map(|used| (used.identity.plugin.clone(), used.clone()))
+                .map(|used| (used.identity.plugin.clone(), Arc::new(used.clone())))
                 .collect::<BTreeMap<_, _>>(),
             ..Plugin::default()
         }
@@ -1113,6 +1118,30 @@ mod tests {
         );
         let mut again = block_on(routed.reload(&provider)).expect("p starts afresh");
         assert_eq!(block_on(again.settle(1, Settlement::Fulfil(None))), Ok(()));
+    }
+
+    #[test]
+    fn a_reload_starts_afresh_each_provider_it_uses_once_however_often_it_is_reached() {
+        let bottom = plugin("d", "d.ts", &[]);
+        let left = plugin("b", "b.ts", std::slice::from_ref(&bottom));
+        let right = plugin("c", "c.ts", std::slice::from_ref(&bottom));
+        let top = plugin("a", "a.ts", &[left.clone(), right.clone()]);
+        let routed = Routed::new(Fake);
+        let providers: Vec<_> = [&bottom, &left]
+            .into_iter()
+            .map(|provider| block_on(routed.start(provider)).expect("the provider starts"))
+            .collect();
+        block_on(routed.reload(&top)).expect("a starts afresh");
+        for (provider, name) in providers.iter().zip(["d", "b"]) {
+            assert_eq!(
+                provider.standing(),
+                Err(Failure::new(
+                    Cause::Exception,
+                    "it was started afresh because a was reloaded"
+                )),
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ mod strip;
 mod text;
 mod worker;
 
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
@@ -61,7 +61,7 @@ pub struct Plugin {
     pub entry: String,
     pub grant: Grant,
     pub provides: bool,
-    pub uses: BTreeMap<String, Plugin>,
+    pub uses: BTreeMap<String, Arc<Plugin>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

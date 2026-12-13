@@ -148,7 +148,7 @@ impl Market {
         caller.grant.uses = vec![String::from("provider")];
         caller
             .uses
-            .insert(String::from("provider"), self.provider());
+            .insert(String::from("provider"), Arc::new(self.provider()));
         caller
     }
 }
@@ -681,7 +681,9 @@ fn the_demonstration_wordcount_counts_through_words_and_is_greeted_by_name() {
     };
     let mut wordcount = fixture.market.plugin("demo", "wordcount", "wordcount.ts");
     wordcount.grant.uses = vec![String::from("words")];
-    wordcount.uses.insert(String::from("words"), words);
+    wordcount
+        .uses
+        .insert(String::from("words"), Arc::new(words));
     let mut handle = start(&fixture.routed, &wordcount);
     assert_eq!(block_on(handle.requests()), Ok(Vec::new()));
     assert!(screen(&mut handle).contains("words answers wordcount of marketplace demo"));

@@ -78,6 +78,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Approval records, for each used name, the providing marketplace and the union of what the provider reaches through every provider below it. A `uses` that is unsatisfied when approval is given is not recorded. A user of a widened provider is listed, and updated when the widening is approved, only when its record already names that provider's marketplace for the name; "(new)" marks a used plugin only for a plugin that was approved before.
   - **Why**: A user whose record names another marketplace, or nothing, is withheld by its own comparison and must be approved on its own.
   - **Alternatives considered**: Updating every user of the name, which would approve a marketplace takeover silently.
+- **Decision**: Resolution assesses each plugin once and shares the result, and the launched plugin shares each provider it reaches rather than copying it, so resolving, approving and launching take work proportional to the plugins and their `uses`, however the declarations branch and join.
+  - **Why**: Plugins that use the same providers form a graph whose paths multiply with its depth; walking every path lets one crafted marketplace hang adding, listing or launching.
+  - **Alternatives considered**: A limit on how many plugins one plugin may reach, which the spec does not set.
 - **Decision**: `provides` accepts only `version`, and every key of `uses` must be a plugin name.
   - **Why**: The spec makes any other shape invalid; refusing unknown members keeps a later member from being silently ignored.
   - **Alternatives considered**: Ignoring unknown members.

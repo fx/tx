@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use serde_json::Value;
 use tx_market::{
@@ -78,7 +78,13 @@ pub struct Located<'a> {
     pub unknown: String,
 }
 
-fn launched(granted: &Granted<'_>, marketplaces: &[(String, PathBuf)]) -> Plugin {
+type Launched = BTreeMap<(usize, String), Arc<Plugin>>;
+
+fn launched(
+    granted: &Granted<'_>,
+    marketplaces: &[(String, PathBuf)],
+    known: &mut Launched,
+) -> Plugin {
     let (marketplace, path) = &marketplaces[granted.found.marketplace];
     let mut capabilities = grant(
         &granted.capabilities,
@@ -98,9 +104,23 @@ fn launched(granted: &Granted<'_>, marketplaces: &[(String, PathBuf)]) -> Plugin
         uses: granted
             .uses
             .iter()
-            .map(|(name, used)| (name.clone(), launched(used, marketplaces)))
+            .map(|(name, used)| (name.clone(), shared(used, marketplaces, known)))
             .collect(),
     }
+}
+
+fn shared(
+    granted: &Granted<'_>,
+    marketplaces: &[(String, PathBuf)],
+    known: &mut Launched,
+) -> Arc<Plugin> {
+    let key = (granted.found.marketplace, granted.found.plugin.name.clone());
+    if let Some(plugin) = known.get(&key) {
+        return Arc::clone(plugin);
+    }
+    let plugin = Arc::new(launched(granted, marketplaces, known));
+    known.insert(key, Arc::clone(&plugin));
+    plugin
 }
 
 #[must_use]
@@ -108,7 +128,7 @@ pub fn admitted(admission: Admission<'_>, located: &Located<'_>) -> Opening {
     let name = located.name;
     match admission {
         Admission::Granted(granted) => Opening::Launch(Launch {
-            plugin: launched(&granted, located.marketplaces),
+            plugin: launched(&granted, located.marketplaces, &mut BTreeMap::new()),
             name: granted.found.plugin.name.clone(),
             args: Vec::new(),
         }),
