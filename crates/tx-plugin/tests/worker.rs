@@ -3638,3 +3638,63 @@ fn what_tx_use_returns_can_be_awaited_and_then_called_on_the_web_as_on_the_deskt
         ]
     );
 }
+
+const LISTING_PROVIDER: &str = r"tx.provide({
+  listed: async (call: Call) =>
+    `${call.caller.plugin} sees ${(await tx.plugins.list()).map((plugin) => plugin.name).join(' ')}`,
+});
+";
+
+#[test]
+fn on_the_web_a_provider_that_awaits_a_capability_while_it_answers_asks_the_page_and_then_answers()
+{
+    let files = [("index.ts", LISTING_PROVIDER)];
+    let grant = Grant {
+        plugins: true,
+        ..Grant::default()
+    };
+    let mut page = Page::declared(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant, Target::Web),
+        true,
+    )
+    .expect("the provider starts on the web");
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    assert_eq!(
+        page.call(
+            Offer::Provider,
+            "",
+            &[json!(1), caller, json!("listed"), json!([])]
+        ),
+        Ok(Reply::Value(Value::Null))
+    );
+    let asked = page.asked();
+    assert_eq!(
+        asked
+            .iter()
+            .map(|asked| (asked.kind.as_str(), asked.json.as_str()))
+            .collect::<Vec<_>>(),
+        [("list", "null")]
+    );
+    assert_eq!(page.requests(), Ok(Vec::new()));
+    let listed = vec![PluginInfo {
+        name: String::from("notes"),
+        marketplace: String::from("tools"),
+        description: None,
+    }];
+    page.complete(Completion {
+        id: asked[0].id,
+        outcome: Ok(Delivery::value(listing(&listed))),
+    })
+    .expect("the listing is settled");
+    assert_eq!(
+        page.requests(),
+        Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("answer"),
+            argument: json!({ "call": 1, "ok": true, "value": "issues sees notes" }),
+        }])
+    );
+}

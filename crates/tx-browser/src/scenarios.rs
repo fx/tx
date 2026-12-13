@@ -65,7 +65,7 @@ pub const SCENARIOS: [(&str, Scenario); 18] = [
         launched,
     ),
     (
-        "a plugin calls the capability another provides, directly and through a provider that awaits it, which learns who called and is contained when it fails",
+        "a plugin calls the capability another provides, directly, through a provider that awaits it, and to a provider that awaits a host capability, which learns who called and is contained when it fails",
         provided,
     ),
 ];
@@ -1003,6 +1003,12 @@ fn using(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "relayed:",
         "relayed: phrases for wordy after words answers phrases of marketplace provided",
     )?;
+    page.key(&letter("l").down)?;
+    let listed = displays(
+        &mut page,
+        "listed:",
+        "listed: wordy sees phrases words wordy",
+    )?;
     page.key(&letter("s").down)?;
     let spun = displays(
         &mut page,
@@ -1016,7 +1022,7 @@ fn using(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "greeted: words answers wordy of marketplace provided",
     )?;
     page.close()?;
-    Ok(vec![asked, greeted, relayed, spun, again])
+    Ok(vec![asked, greeted, relayed, listed, spun, again])
 }
 
 fn provided(context: &mut Context<'_>) -> Result<Vec<String>, String> {

@@ -36,6 +36,8 @@ const GRANTED_PLUGIN: &str = "const base = \"ORIGIN\";\nlet shown = \"granted re
 
 const WORDS: &str = r"tx.provide({
   greet: (call: Call): string => `words answers ${call.caller.plugin} of marketplace ${call.caller.marketplace}`,
+  listed: async (call: Call): Promise<string> =>
+    `${call.caller.plugin} sees ${(await tx.plugins.list()).map((plugin) => plugin.name).filter((name) => ['phrases', 'words', 'wordy'].includes(name)).sort().join(' ')}`,
   spin: (): string => {
     for (;;) {}
   },
@@ -51,6 +53,7 @@ tx.provide({
 const WORDY: &str = r#"interface Words {
   readonly greet: () => Promise<string>;
   readonly spin: () => Promise<string>;
+  readonly listed: () => Promise<string>;
 }
 
 const words = tx.use<Words>("words");
@@ -71,6 +74,7 @@ tx.mount({
     if (key.key === "g") return report("greeted", words.greet());
     if (key.key === "s") return report("spun", words.spin());
     if (key.key === "p") return report("relayed", phrases.relay());
+    if (key.key === "l") return report("listed", words.listed());
   },
 });
 "#;
@@ -353,7 +357,7 @@ impl Deployment {
         write(&launch.join("counter/index.ts"), COUNTER.as_bytes())?;
         let provided = deployment.marketplace(PROVIDED);
         let declared = json!({ "plugins": [
-            { "name": "words", "entry": "words.ts", "provides": { "version": "1.2.0" } },
+            { "name": "words", "entry": "words.ts", "provides": { "version": "1.2.0" }, "capabilities": { "plugins": true } },
             { "name": "phrases", "entry": "phrases.ts", "provides": { "version": "1.0.0" }, "uses": { "words": "^1.0.0" } },
             { "name": "wordy", "entry": "wordy.ts", "uses": { "words": "^1.0.0", "phrases": "^1.0.0" } },
         ] });
