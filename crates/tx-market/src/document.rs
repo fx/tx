@@ -26,11 +26,18 @@ pub struct Document {
 }
 
 impl Document {
-    #[must_use]
-    pub fn property(&self, name: &str) -> Option<Value> {
+    pub fn property(&self, name: &str) -> Result<Option<Value>, String> {
         self.members
             .get(&Name::of(name))
-            .map(|text| serde_json::from_str(text).unwrap_or_default())
+            .map(|text| {
+                serde_json::from_str(text).map_err(|error| {
+                    format!(
+                        "the `{name}` property of {} cannot be read: {error}",
+                        self.path
+                    )
+                })
+            })
+            .transpose()
     }
 
     pub fn set(&mut self, name: &str, value: &Value) {

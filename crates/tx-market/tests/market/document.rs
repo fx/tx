@@ -40,7 +40,7 @@ fn reading_an_absent_document_creates_nothing_and_a_first_write_creates_it() {
     let path = located(&sandbox);
     assert_eq!(entry(&path, "tools/notes"), Ok(Object::default()));
     assert_eq!(
-        read(&path).map(|document| document.property("plugins")),
+        read(&path).and_then(|document| document.property("plugins")),
         Ok(None)
     );
     assert!(!sandbox.path("data").exists());
@@ -438,4 +438,34 @@ fn removal_fails_and_keeps_the_marketplace_when_its_values_cannot_be_deleted() {
         fs::read_to_string(&path).expect("the document"),
         "{\"plugins\": {\"tools/notes\": "
     );
+}
+
+#[test]
+fn a_configured_list_that_cannot_be_decoded_is_reported_and_never_overwritten() {
+    let sandbox = Sandbox::new();
+    sandbox.directory(
+        "work/tools",
+        &[
+            (MANIFEST, &manifest(&plugin("notes", "notes.ts"))),
+            ("notes.ts", ""),
+        ],
+    );
+    let text = "{\n  \"marketplace\": [{\"source\": \"/srv/\\ud800\", \"name\": \"kept\"}]\n}\n";
+    let path = sandbox.write("data/tx/config.json", text);
+    let expected = format!(
+        "the `marketplace` property of {} cannot be read: unexpected end of hex escape",
+        path.display()
+    );
+    let installed = sandbox.run(&["install"]);
+    assert_eq!(installed.code, 1, "{installed:?}");
+    assert!(installed.err.contains(&expected), "{installed:?}");
+    let added = sandbox.run(&["add", "tools"]);
+    assert_eq!(added.code, 0, "{added:?}");
+    assert!(
+        added.err.contains(&format!(
+            "warning: marketplace tools is installed, but the configured list was not updated: {expected}"
+        )),
+        "{added:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).expect("the document"), text);
 }

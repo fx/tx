@@ -64,12 +64,12 @@ fn entries(value: Option<&Value>, path: &Path) -> Result<Vec<Entry>, String> {
 }
 
 pub fn read(path: &Path) -> Result<Vec<Entry>, String> {
-    entries(document::read(path)?.property(PROPERTY).as_ref(), path)
+    entries(document::read(path)?.property(PROPERTY)?.as_ref(), path)
 }
 
 fn update(path: &Path, change: &dyn Fn(Vec<(Entry, Value)>) -> Vec<Value>) -> Result<(), String> {
     document::update(path, &mut |document| {
-        let values = document.property(PROPERTY);
+        let values = document.property(PROPERTY)?;
         let parsed = entries(values.as_ref(), path)?;
         let values = values
             .and_then(|values| values.as_array().cloned())
