@@ -479,7 +479,7 @@ changes:
     path: changes/0056-add-select-and-input-nodes.md
     description: Implement the select and input dialogs as host-owned nodes and promise forms, with their keys, filter, viewport, columns, multi-select and presentation
     spec: dialogs
-    status: draft
+    status: complete
     depends_on: ["0049", "0055"]
   - id: "0057"
     name: add-grid-nodes-and-printing

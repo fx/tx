@@ -5,7 +5,7 @@
 Implement the select and input dialogs as host-owned interactive nodes and promise forms, with their keys, filter, viewport, sub-dialog columns, multi-select and Norton Commander presentation. Implements the [Dialogs](../specs/dialogs/) spec.
 
 **Spec:** [Dialogs](../specs/dialogs/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049, 0055
 
 ## Motivation
@@ -60,23 +60,23 @@ The [Dialogs](../specs/dialogs/) spec owns the behavior this change implements, 
 
 ## Tasks
 
-- [ ] Select: validation, movement, filter, viewport
-  - [ ] Request validation and plain-data checks
-  - [ ] Movement, taking, cancelling, filter terms, and the bounded viewport with hidden counts
-- [ ] Fields and text input
-  - [ ] Text input and paste
-  - [ ] Field collection and user-provided options
-- [ ] Columns and multi-select
-  - [ ] Sub-dialog columns, the `expand` bindings, back-navigation, and result merging
-  - [ ] Per-column ticks, pre-ticks, and the `selected` list
-- [ ] Presentation
-  - [ ] Frames, titles, cursor bar, edge-set filter and counts, hint line, glyphs, truncation, column dropping
-  - [ ] Caret blink, confirmation flash, overflow pulse
-- [ ] Node and promise forms
-  - [ ] Nodes with `id`, `focus`, `keyHints`, events, and state retention
-  - [ ] Promise forms over the plugin's screen; refusal in headless commands
-- [ ] Demonstration scenarios
-  - [ ] Add the dialog scenarios to the demonstration plugin
+- [x] Select: validation, movement, filter, viewport
+  - [x] Request validation and plain-data checks
+  - [x] Movement, taking, cancelling, filter terms, and the bounded viewport with hidden counts
+- [x] Fields and text input
+  - [x] Text input and paste
+  - [x] Field collection and user-provided options
+- [x] Columns and multi-select
+  - [x] Sub-dialog columns, the `expand` bindings, back-navigation, and result merging
+  - [x] Per-column ticks, pre-ticks, and the `selected` list
+- [x] Presentation
+  - [x] Frames, titles, cursor bar, edge-set filter and counts, hint line, glyphs, truncation, column dropping
+  - [x] Caret blink, confirmation flash, overflow pulse
+- [x] Node and promise forms
+  - [x] Nodes with `id`, `focus`, `keyHints`, events, and state retention
+  - [x] Promise forms over the plugin's screen; refusal in headless commands
+- [x] Demonstration scenarios
+  - [x] Add the dialog scenarios to the demonstration plugin
 
 ## Open Questions
 
