@@ -85,8 +85,8 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 - [x] Failure screen
   - [x] Show name, message, file and position, and the reload and home keys
   - [x] Keep host paths and environment values out of it
-- [ ] Demonstration plugin
-  - [ ] Port the prototype's plugin to the `tx` API, exercising every node in this change
+- [x] Demonstration plugin
+  - [x] Port the prototype's plugin to the `tx` API, exercising every node in this change
 - [x] Character width
   - [x] Decide the cell width of wide, combining and emoji characters and record it in the UI spec
   - [x] One measuring function, with reference cases

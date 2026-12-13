@@ -5,6 +5,7 @@ source = [
   "lint/tests/**/*.rs",
   "plugins/api/*.ts",
   "plugins/api/fixture/*.ts",
+  "plugins/demo/*.ts",
 ]
 rejected-fixture = [
   "lint/fixtures/**",
@@ -31,6 +32,7 @@ configuration = [
   "mise.lock",
   "mise.toml",
   "plugins/api/tsconfig.json",
+  "plugins/demo/tsconfig.json",
   "release-please-config.json",
 ]
 documentation = [
@@ -41,6 +43,7 @@ documentation = [
 asset = [
   "assets/fonts/*/*.ttf",
   "assets/fonts/*/LICENSE",
+  "plugins/demo/assets/*.png",
 ]
 
 [[excluded]]
