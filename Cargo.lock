@@ -5687,6 +5687,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tx-browser"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "image",
+ "serde_json",
+ "tempfile",
+ "tx-plugin",
+ "tx-ui",
+]
+
+[[package]]
+name = "tx-bundle"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "tx-cli"
 version = "0.0.0"
 dependencies = [
@@ -5723,12 +5744,16 @@ dependencies = [
 name = "tx-plugin"
 version = "0.0.0"
 dependencies = [
+ "js-sys",
  "libc",
  "oxc",
  "oxc_sourcemap",
  "rquickjs",
  "serde_json",
  "tempfile",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -5760,6 +5785,20 @@ dependencies = [
 [[package]]
 name = "tx-update"
 version = "0.0.0"
+
+[[package]]
+name = "tx-web"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "serde_json",
+ "tx-plugin",
+ "tx-render",
+ "tx-ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
 
 [[package]]
 name = "typenum"

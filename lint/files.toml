@@ -6,6 +6,8 @@ source = [
   "plugins/api/*.ts",
   "plugins/api/fixture/*.ts",
   "plugins/demo/*.ts",
+  "web/*.css",
+  "web/*.js",
 ]
 rejected-fixture = [
   "lint/fixtures/**",
@@ -34,6 +36,8 @@ configuration = [
   "plugins/api/tsconfig.json",
   "plugins/demo/tsconfig.json",
   "release-please-config.json",
+  "web/size.json",
+  "web/tsconfig.json",
 ]
 documentation = [
   "**/*.md",
