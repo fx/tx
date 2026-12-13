@@ -1,4 +1,4 @@
-import { Channel, type Received, type Scope } from "./channel.ts";
+import { Channel, type Scope } from "./channel.ts";
 import { capped } from "./describe.ts";
 import { intrinsic } from "./intrinsic.ts";
 import { lockdown } from "./lockdown.ts";
@@ -141,11 +141,11 @@ export function boot(units: readonly Unit[], settings: string): void {
   const runner = new Runner(units, configuration);
   const channel = new Channel(scope, runner);
   let host: Host | undefined;
-  scope.onmessage = (event: Received): void => {
+  channel.receive((data: unknown): void => {
     if (host !== undefined) {
-      call(channel, host, event.data, configuration.limit);
+      call(channel, host, data, configuration.limit);
     }
-  };
+  });
   const kept = lockdown();
   if (kept !== undefined) {
     channel.problem("load", `the plugin's worker cannot remove ${kept} before the plugin runs`);

@@ -22,13 +22,17 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 10] = [
+pub const SCENARIOS: [(&str, Scenario); 11] = [
     ("home screen", home),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
     ("each reserved key reaches the application", reserved),
     ("F8 reloads the edited plugin", reload),
     ("failure screens", failures),
+    (
+        "an unhandled rejection fails the plugin as on the desktop",
+        rejections,
+    ),
     ("the time bound ends a runaway plugin and F8 recovers", time),
     ("the worker reaches no browser facility", isolation),
     ("a module or an asset is read only up to its bound", bounded),
@@ -116,13 +120,18 @@ fn native_press(stroke: &Stroke) -> Result<Press, String> {
         .ok_or_else(|| format!("no native press for {}", stroke.framework))
 }
 
-fn native(
+struct Native {
+    screen: Screen,
+    failure: Option<String>,
+}
+
+fn run_natively(
     deployment: &Deployment,
     marketplace: &str,
     entry: &str,
     size: Size,
     strokes: &[Stroke],
-) -> Result<Screen, String> {
+) -> Result<Native, String> {
     let presses = strokes
         .iter()
         .map(native_press)
@@ -136,18 +145,47 @@ fn native(
         args: Vec::new(),
     };
     let engine = Desktop::new(env!("CARGO_PKG_VERSION"), Limits::default());
-    let text = block_on(async {
+    Ok(block_on(async {
         let mut session = Session::open(engine, launch, Box::new(Inert), size).await;
         for press in &presses {
             session.press(press).await;
         }
-        if let Some(failure) = session.failure() {
-            return Err(format!("the desktop run failed: {}", failure.message));
-        }
-        Ok((session.frame().text(), session.frame().inks()))
-    })?;
-    let (text, inks) = text;
-    Ok(Screen { size, text, inks })
+        let failure = session.failure().map(|failure| failure.message.clone());
+        let screen = Screen {
+            size,
+            text: session.frame().text(),
+            inks: session.frame().inks(),
+        };
+        Native { screen, failure }
+    }))
+}
+
+fn native(
+    deployment: &Deployment,
+    marketplace: &str,
+    entry: &str,
+    size: Size,
+    strokes: &[Stroke],
+) -> Result<Screen, String> {
+    let run = run_natively(deployment, marketplace, entry, size, strokes)?;
+    match run.failure {
+        Some(message) => Err(format!("the desktop run failed: {message}")),
+        None => Ok(run.screen),
+    }
+}
+
+fn native_failure(
+    deployment: &Deployment,
+    entry: &str,
+    strokes: &[Stroke],
+) -> Result<String, String> {
+    let size = Size {
+        columns: 80,
+        rows: 24,
+    };
+    run_natively(deployment, fixtures::MARKETPLACE, entry, size, strokes)?
+        .failure
+        .ok_or_else(|| format!("{entry} did not fail on the desktop"))
 }
 
 fn same(web: &Screen, desktop: &Screen) -> Result<(), String> {
@@ -400,6 +438,28 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         page.close()?;
     }
     Ok(Vec::new())
+}
+
+fn rejections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let deployment = context.deployment;
+    let starting = native_failure(deployment, fixtures::REJECT_START, &[])?;
+    let mut page = open(context, "?plugin=rejectstart", HEIGHT)?;
+    page.shows(&starting)?;
+    page.close()?;
+    let strokes = [letter("a")];
+    let pressed = native_failure(deployment, fixtures::REJECT_KEY, &strokes)?;
+    let mut page = open(context, "?plugin=rejectkey", HEIGHT)?;
+    page.shows("reject ready")?;
+    page.click()?;
+    for stroke in &strokes {
+        page.key(&stroke.down)?;
+    }
+    page.shows(&pressed)?;
+    page.close()?;
+    Ok(vec![
+        format!("while starting: {starting}"),
+        format!("in a key handler: {pressed}"),
+    ])
 }
 
 fn time(context: &mut Context<'_>) -> Result<Vec<String>, String> {

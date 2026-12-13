@@ -14,14 +14,23 @@ interface Port {
 
 type Pair = new () => { readonly port1: Port; readonly port2: Port };
 
-export interface Received {
+interface Received {
   readonly data: unknown;
 }
 
+interface Events {
+  message: Received;
+  unhandledrejection: Rejection;
+}
+
+type Listen = <Kind extends keyof Events>(
+  kind: Kind,
+  listener: (event: Events[Kind]) => void,
+) => void;
+
 export interface Scope {
   readonly postMessage: (message: string) => void;
-  onmessage: ((event: Received) => void) | null;
-  onunhandledrejection: ((event: Rejection) => void) | null;
+  readonly addEventListener: Listen;
 }
 
 export class Channel {
@@ -30,24 +39,33 @@ export class Channel {
   readonly #tick: () => void;
   readonly #rejections: unknown[] = [];
   readonly #runner: Runner;
+  readonly #listen: Listen;
 
   constructor(scope: Scope, runner: Runner) {
     this.#post = scope.postMessage.bind(scope);
+    this.#listen = scope.addEventListener.bind(scope) as Listen;
     const pair = intrinsic.read(scope, "MessageChannel") as Pair;
     const { port1, port2 } = new pair();
     port1.onmessage = (): void => {
       this.#waiting.shift()?.();
     };
     this.#tick = (): void => port2.postMessage(null);
-    scope.onunhandledrejection = (event: Rejection): void => {
+    this.#listen("unhandledrejection", (event: Rejection): void => {
       this.#rejections.push(event.reason);
       event.preventDefault();
-    };
+    });
     this.#runner = runner;
   }
 
+  receive(handler: (data: unknown) => void): void {
+    this.#listen("message", (event: Received): void => handler(event.data));
+  }
+
   after(then: () => void): void {
-    this.#waiting.push(then);
+    this.#waiting.push(() => {
+      this.#waiting.push(then);
+      this.#tick();
+    });
     this.#tick();
   }
 

@@ -12,6 +12,12 @@ pub const MARKETPLACE: &str = "fixtures";
 pub const DEMO: &str = "demo";
 pub const RELOAD: &str = "reload/index.ts";
 pub const ELSEWHERE: &str = "elsewhere";
+pub const REJECT_START: &str = "rejectstart/index.ts";
+pub const REJECT_KEY: &str = "rejectkey/index.ts";
+
+const REJECTED_START: &str = "void Promise.reject(new Error(\"rejected while starting\"));\ntx.mount({ view: () => ({ type: \"text\", text: \"started anyway\" }) });\n";
+
+const REJECTED_KEY: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"reject ready\" }),\n  key: () => {\n    void Promise.reject(new Error(\"rejected on a key\"));\n  },\n});\n";
 
 const BOARD: &str = r#"import { label } from "./lib.ts";
 
@@ -181,8 +187,10 @@ impl Deployment {
             { "name": "moved", "entry": "moved/index.ts" },
             { "name": "away", "entry": "away/index.ts" },
             { "name": "astray", "entry": "astray/index.ts" },
+            { "name": "rejectstart", "entry": REJECT_START },
+            { "name": "rejectkey", "entry": REJECT_KEY },
         ] });
-        let files: [(&str, Vec<u8>); 11] = [
+        let files: [(&str, Vec<u8>); 13] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -194,6 +202,8 @@ impl Deployment {
             ("huge/index.ts", HUGE.into()),
             ("away/index.ts", AWAY.into()),
             ("astray/index.ts", ASTRAY.into()),
+            (REJECT_START, REJECTED_START.into()),
+            (REJECT_KEY, REJECTED_KEY.into()),
         ];
         for (name, bytes) in files {
             write(&fixtures.join(name), &bytes)?;

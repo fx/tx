@@ -23,16 +23,13 @@ const HARNESS: &str = r#"(() => {
   const queue = [];
   const slots = { message: null, rejection: null };
   const send = globalThis.send;
-  Object.defineProperty(globalThis, "onmessage", {
-    configurable: true,
-    get: () => slots.message,
-    set: (handler) => { slots.message = handler; },
-  });
-  Object.defineProperty(globalThis, "onunhandledrejection", {
-    configurable: true,
-    get: () => slots.rejection,
-    set: (handler) => { slots.rejection = handler; },
-  });
+  const kinds = { message: "message", unhandledrejection: "rejection" };
+  globalThis.addEventListener = function (kind, listener) {
+    if (this !== globalThis) {
+      throw new TypeError("addEventListener called on another object");
+    }
+    slots[kinds[kind]] = listener;
+  };
   globalThis.postMessage = (text) => send(text);
   globalThis.MessageChannel = class {
     constructor() {
@@ -51,7 +48,9 @@ const HARNESS: &str = r#"(() => {
       return true;
     },
     deliver: (data) => slots.message({ data }),
-    reject: (reason) => slots.rejection({ reason, preventDefault: () => undefined }),
+    reject: (reason) => {
+      queue.push(() => slots.rejection({ reason, preventDefault: () => undefined }));
+    },
   };
 })()"#;
 
