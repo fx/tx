@@ -1,7 +1,9 @@
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
 use tempfile::TempDir;
-use tx_site::{COPIED, PAGE, Summary, USAGE, attribute, build, contained, page, run, summary};
+use tx_site::{
+    COPIED, PAGE, Summary, USAGE, attribute, build, confined, contained, page, run, summary,
+};
 
 const MARKDOWN: &str = "# tx & friends\n\nAn extensible `toolbox`,\ndrawn in cells.\n\n## Install\n\nA second paragraph.\n";
 
@@ -91,67 +93,13 @@ fn the_page_wraps_the_rendered_markdown() {
     assert!(page("no heading").is_err());
 }
 
-#[test]
-fn the_site_is_built_with_its_static_files() {
-    let place = site();
-    let out = place.path().join("out");
-    assert_eq!(
-        build(&place.path().join("site"), &out),
-        Ok(vec![format!("built the site in {}", out.display())])
-    );
-    assert_eq!(
-        fs::read_to_string(out.join(PAGE)).expect("the page"),
-        page(MARKDOWN).expect("a page")
-    );
-    for name in COPIED {
-        assert_eq!(
-            fs::read_to_string(out.join(name)).expect("a copied file"),
-            name
-        );
-    }
+fn out(name: &str) -> &Path {
+    Path::new(name)
 }
 
-#[test]
-fn a_build_that_cannot_complete_fails() {
-    let place = site();
-    let root = place.path().join("site");
-    let out = place.path().join("out");
-    assert!(
-        build(&place.path().join("missing"), &out)
-            .expect_err("no site")
-            .starts_with("cannot read ")
-    );
-    fs::write(place.path().join("blocked"), "a file").expect("a file");
-    assert!(
-        build(&root, &place.path().join("blocked/out"))
-            .expect_err("under a file")
-            .starts_with("cannot create ")
-    );
-    fs::remove_file(root.join("CNAME")).expect("the domain file is removed");
-    assert!(
-        build(&root, &place.path().join("fresh"))
-            .expect_err("missing file")
-            .starts_with("cannot copy ")
-    );
-    fs::write(root.join("index.md"), "no heading\n").expect("the page source");
-    assert!(
-        build(&root, &place.path().join("fresh"))
-            .expect_err("no title")
-            .starts_with("index.md must open")
-    );
-}
-
-#[test]
-fn every_build_replaces_the_previous_one() {
-    let place = site();
-    let root = place.path().join("site");
-    let out = place.path().join("out");
-    fs::create_dir_all(out.join("old")).expect("an earlier build");
-    fs::write(out.join("stale.html"), "stale").expect("a stale file");
-    fs::write(out.join("old/page.html"), "stale").expect("a stale nested file");
-    assert!(build(&root, &out).is_ok());
-    let mut names: Vec<String> = fs::read_dir(&out)
-        .expect("the output")
+fn listed(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .expect("the directory")
         .map(|entry| {
             entry
                 .expect("an entry")
@@ -161,38 +109,116 @@ fn every_build_replaces_the_previous_one() {
         })
         .collect();
     names.sort_unstable();
-    assert_eq!(names, ["CNAME", "favicon.svg", "index.html", "site.css"]);
+    names
 }
 
 #[test]
-fn a_build_replaces_only_a_plain_output_directory() {
+fn the_site_is_built_with_its_static_files() {
+    let place = site();
+    let built = fs::canonicalize(place.path())
+        .expect("the place")
+        .join("target/site");
+    assert_eq!(
+        build(&place.path().join("site"), place.path(), out("target/site")),
+        Ok(vec![format!("built the site in {}", built.display())])
+    );
+    assert_eq!(
+        fs::read_to_string(built.join(PAGE)).expect("the page"),
+        page(MARKDOWN).expect("a page")
+    );
+    for name in COPIED {
+        assert_eq!(
+            fs::read_to_string(built.join(name)).expect("a copied file"),
+            name
+        );
+    }
+}
+
+#[test]
+fn a_build_that_cannot_complete_fails() {
     let place = site();
     let root = place.path().join("site");
-    let elsewhere = place.path().join("elsewhere");
-    fs::create_dir_all(&elsewhere).expect("a directory elsewhere");
-    fs::write(elsewhere.join("kept"), "kept").expect("a file elsewhere");
-    let linked = place.path().join("linked");
-    symlink(&elsewhere, &linked).expect("a link");
-    let refusal = build(&root, &linked).expect_err("a link");
-    assert!(refusal.ends_with(": it is a symbolic link"), "{refusal}");
-    assert!(elsewhere.join("kept").exists());
-    fs::write(place.path().join("file"), "a file").expect("a file");
-    let refusal = build(&root, &place.path().join("file")).expect_err("a file");
-    assert!(refusal.ends_with(": it is not a directory"), "{refusal}");
-    for out in [root.clone(), place.path().to_path_buf()] {
-        let refusal = build(&root, &out).expect_err("the sources");
+    assert!(
+        build(&place.path().join("missing"), place.path(), out("out"))
+            .expect_err("no site")
+            .starts_with("cannot read ")
+    );
+    assert!(
+        build(&root, &place.path().join("missing"), out("out"))
+            .expect_err("no working directory")
+            .starts_with("cannot resolve the working directory ")
+    );
+    fs::remove_file(root.join("CNAME")).expect("the domain file is removed");
+    assert!(
+        build(&root, place.path(), out("fresh"))
+            .expect_err("missing file")
+            .starts_with("cannot copy ")
+    );
+    fs::write(root.join("index.md"), "no heading\n").expect("the page source");
+    assert!(
+        build(&root, place.path(), out("fresh"))
+            .expect_err("no title")
+            .starts_with("index.md must open")
+    );
+}
+
+#[test]
+fn every_build_replaces_the_previous_one() {
+    let place = site();
+    let root = place.path().join("site");
+    let previous = place.path().join("target/site");
+    fs::create_dir_all(previous.join("old")).expect("an earlier build");
+    fs::write(previous.join("stale.html"), "stale").expect("a stale file");
+    fs::write(previous.join("old/page.html"), "stale").expect("a stale nested file");
+    assert!(build(&root, place.path(), out("target/site")).is_ok());
+    assert_eq!(
+        listed(&previous),
+        ["CNAME", "favicon.svg", "index.html", "site.css"]
+    );
+}
+
+#[test]
+fn a_build_replaces_only_a_plain_output_directory_inside_the_working_directory() {
+    let place = site();
+    let root = place.path().join("site");
+    let outside = tempfile::tempdir().expect("a directory outside");
+    fs::create_dir_all(outside.path().join("existing")).expect("a directory to keep");
+    fs::write(outside.path().join("existing/kept"), "kept").expect("a file to keep");
+    symlink(outside.path(), place.path().join("link")).expect("a linked ancestor");
+    fs::create_dir_all(place.path().join("target/deep")).expect("a deeper directory");
+    symlink(outside.path(), place.path().join("target/deep/link")).expect("a deeper link");
+    symlink(outside.path().join("existing"), place.path().join("final")).expect("a final link");
+    for (linked, at) in [
+        ("link/existing", "link"),
+        ("target/deep/link/existing", "target/deep/link"),
+        ("final", "final"),
+    ] {
+        let refusal = build(&root, place.path(), out(linked)).expect_err("a link");
         assert!(
-            refusal.ends_with(": it holds the site sources"),
+            refusal.starts_with(&format!("refusing to replace {linked}: "))
+                && refusal.ends_with(&format!("/{at} is a symbolic link")),
             "{refusal}"
         );
     }
+    assert_eq!(listed(&outside.path().join("existing")), ["kept"]);
+    fs::write(place.path().join("file"), "a file").expect("a file");
+    for name in ["file", "file/out"] {
+        let refusal = build(&root, place.path(), out(name)).expect_err("a file");
+        assert!(refusal.ends_with("/file is not a directory"), "{refusal}");
+    }
+    let refusal = build(&root, place.path(), out("site")).expect_err("the sources");
+    assert_eq!(
+        refusal,
+        "refusing to replace site: it holds the site sources"
+    );
     assert!(root.join("index.md").exists());
+    assert!(build(&root, place.path(), out("target/site")).is_ok());
 }
 
 #[test]
 fn the_output_directory_stays_below_the_working_directory() {
-    assert!(contained("target/site"));
-    assert!(contained("out"));
+    assert!(contained(out("target/site")));
+    assert!(contained(out("out")));
     for refused in [
         "",
         ".",
@@ -202,9 +228,15 @@ fn the_output_directory_stays_below_the_working_directory() {
         "target/../site",
         "/tmp/site",
     ] {
-        assert!(!contained(refused), "{refused}");
+        assert!(!contained(out(refused)), "{refused}");
     }
     let place = site();
+    assert_eq!(
+        confined(place.path(), out("target/site")),
+        Ok(fs::canonicalize(place.path())
+            .expect("the place")
+            .join("target/site"))
+    );
     let (code, lines) = run(&arguments(&["site", "../out"]), place.path());
     assert_eq!(code, 1);
     assert!(
@@ -238,6 +270,6 @@ fn the_binary_runs_the_tool() {
 #[test]
 fn the_repository_site_builds() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site");
-    let out = tempfile::tempdir().expect("a temporary directory");
-    assert!(build(&root, out.path()).is_ok());
+    let place = tempfile::tempdir().expect("a temporary directory");
+    assert!(build(&root, place.path(), out("site")).is_ok());
 }

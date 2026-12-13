@@ -1,6 +1,6 @@
 use std::{
     fmt, fs, io,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
@@ -109,51 +109,82 @@ pub fn page(markdown: &str) -> Result<String, String> {
     ))
 }
 
-fn clear(site: &Path, out: &Path) -> Result<(), String> {
-    let Ok(metadata) = fs::symlink_metadata(out) else {
-        return Ok(());
-    };
-    let refusal = if metadata.file_type().is_symlink() {
-        Some("it is a symbolic link")
-    } else if !metadata.is_dir() {
-        Some("it is not a directory")
-    } else if fs::canonicalize(site)
-        .ok()
-        .zip(fs::canonicalize(out).ok())
-        .is_none_or(|(site, out)| site.starts_with(out))
-    {
-        Some("it holds the site sources")
-    } else {
-        None
-    };
-    if let Some(reason) = refusal {
-        return Err(format!("refusing to replace {}: {reason}", out.display()));
-    }
-    describe(
-        fs::remove_dir_all(out),
-        format_args!("cannot clear {}", out.display()),
-    )
-}
-
 #[must_use]
-pub fn contained(path: &str) -> bool {
-    let path = Path::new(path);
+pub fn contained(path: &Path) -> bool {
     path.components().next().is_some()
         && path
             .components()
             .all(|component| matches!(component, Component::Normal(_)))
 }
 
-pub fn build(site: &Path, out: &Path) -> Result<Vec<String>, String> {
+pub fn confined(root: &Path, out: &Path) -> Result<PathBuf, String> {
+    if !contained(out) {
+        return Err(format!(
+            "the output directory {} must be a relative path below the working directory, because every build replaces it",
+            out.display()
+        ));
+    }
+    let base = describe(
+        fs::canonicalize(root),
+        format_args!("cannot resolve the working directory {}", root.display()),
+    )?;
+    let mut existing = base.clone();
+    let mut problem = None;
+    for component in out.components() {
+        let prefix = existing.join(component);
+        let Ok(metadata) = fs::symlink_metadata(&prefix) else {
+            break;
+        };
+        if metadata.file_type().is_symlink() {
+            problem = Some(format!("{} is a symbolic link", prefix.display()));
+            break;
+        }
+        if !metadata.is_dir() {
+            problem = Some(format!("{} is not a directory", prefix.display()));
+            break;
+        }
+        existing = prefix;
+    }
+    let resolved = fs::canonicalize(&existing).ok();
+    let escaped = (resolved.as_ref() != Some(&existing))
+        .then_some(format!("{} resolves elsewhere", existing.display()));
+    if let Some(problem) = problem.or(escaped) {
+        return Err(format!("refusing to replace {}: {problem}", out.display()));
+    }
+    Ok(base.join(out))
+}
+
+fn clear(site: &Path, root: &Path, out: &Path) -> Result<PathBuf, String> {
+    let target = confined(root, out)?;
+    if fs::symlink_metadata(&target).is_err() {
+        return Ok(target);
+    }
+    if fs::canonicalize(site)
+        .ok()
+        .is_none_or(|site| site.starts_with(&target))
+    {
+        return Err(format!(
+            "refusing to replace {}: it holds the site sources",
+            out.display()
+        ));
+    }
+    describe(
+        fs::remove_dir_all(&target),
+        format_args!("cannot clear {}", target.display()),
+    )?;
+    Ok(target)
+}
+
+pub fn build(site: &Path, root: &Path, out: &Path) -> Result<Vec<String>, String> {
     let source = site.join(SOURCE);
     let markdown = describe(
         fs::read_to_string(&source),
         format_args!("cannot read {}", source.display()),
     )?;
     let page = page(&markdown)?;
-    clear(site, out)?;
+    let out = clear(site, root, out)?;
     describe(
-        fs::create_dir_all(out),
+        fs::create_dir_all(&out),
         format_args!("cannot create {}", out.display()),
     )?;
     describe(
@@ -172,13 +203,7 @@ pub fn build(site: &Path, out: &Path) -> Result<Vec<String>, String> {
 #[must_use]
 pub fn run(arguments: &[String], root: &Path) -> (u8, Vec<String>) {
     match arguments {
-        [_, out] if !contained(out) => (
-            1,
-            vec![format!(
-                "tx-site: the output directory {out} must be a relative path below the working directory, because every build replaces it"
-            )],
-        ),
-        [site, out] => match build(&root.join(site), &root.join(out)) {
+        [site, out] => match build(&root.join(site), root, Path::new(out)) {
             Ok(lines) => (0, lines),
             Err(message) => (1, vec![format!("tx-site: {message}")]),
         },
