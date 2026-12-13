@@ -260,7 +260,14 @@ fn stacked(children: &[Measured<'_>], gap: u32, axis: Axis) -> (u32, u32) {
 }
 
 fn adapts(node: &Node) -> bool {
-    node.sizing.width.is_none() && matches!(&node.content, Content::Grid(grid) if grid.flows())
+    node.sizing.width.is_none()
+        && match &node.content {
+            Content::Grid(grid) => grid.flows(),
+            Content::Row { children, .. }
+            | Content::Col { children, .. }
+            | Content::Box { children, .. } => children.iter().any(adapts),
+            Content::Text(_) | Content::Image(_) | Content::Interactive(_) => false,
+        }
 }
 
 fn across<'a>(
@@ -271,7 +278,7 @@ fn across<'a>(
 ) -> Vec<Measured<'a>> {
     let fixed: Vec<Option<Measured<'a>>> = children
         .iter()
-        .map(|child| (!adapts(child)).then(|| measure(child, nodes, available)))
+        .map(|child| (!adapts(child)).then(|| measure(child, nodes, available, false)))
         .collect();
     let adapting = count(fixed.iter().filter(|child| child.is_none()).count());
     let used = fixed.iter().flatten().map(|child| child.width).fold(
@@ -285,11 +292,37 @@ fn across<'a>(
     children
         .iter()
         .zip(fixed)
-        .map(|(child, measured)| measured.unwrap_or_else(|| measure(child, nodes, share)))
+        .map(|(child, measured)| measured.unwrap_or_else(|| measure(child, nodes, share, false)))
         .collect()
 }
 
-fn measure<'a>(node: &'a Node, nodes: &dyn Nodes, available: u32) -> Measured<'a> {
+fn allot(children: &mut [Measured<'_>], gap: u32, given: u32, nodes: &dyn Nodes) {
+    let axis = Axis::Horizontal;
+    let growing = count(children.iter().filter(|child| child.grows(axis)).count());
+    let fixed = children
+        .iter()
+        .filter(|child| !child.grows(axis))
+        .map(|child| child.width)
+        .fold(
+            gap.saturating_mul(count(children.len().saturating_sub(1))),
+            u32::saturating_add,
+        );
+    let left = given.saturating_sub(fixed);
+    let share = left.checked_div(growing).unwrap_or(0);
+    let extra = left.checked_rem(growing).unwrap_or(0);
+    let mut grown = 0;
+    for child in children.iter_mut().filter(|child| child.grows(axis)) {
+        grown += 1;
+        let allotted = share + u32::from(grown <= extra);
+        *child = Measured {
+            width: allotted,
+            ..measure(child.node, nodes, allotted, true)
+        };
+    }
+}
+
+fn measure<'a>(node: &'a Node, nodes: &dyn Nodes, available: u32, exact: bool) -> Measured<'a> {
+    let exact = exact || node.sizing.width.is_some();
     let available = node.sizing.width.unwrap_or(available);
     let (children, natural) = match &node.content {
         Content::Text(text) => {
@@ -297,14 +330,17 @@ fn measure<'a>(node: &'a Node, nodes: &dyn Nodes, available: u32) -> Measured<'a
             (Vec::new(), (widest, count(text.split('\n').count())))
         }
         Content::Row { gap, children } => {
-            let children = across(children, *gap, available, nodes);
+            let mut children = across(children, *gap, available, nodes);
+            let (natural, _) = stacked(&children, *gap, Axis::Horizontal);
+            let given = if exact { available } else { natural };
+            allot(&mut children, *gap, given, nodes);
             let natural = stacked(&children, *gap, Axis::Horizontal);
             (children, natural)
         }
         Content::Col { gap, children } => {
             let children: Vec<_> = children
                 .iter()
-                .map(|child| measure(child, nodes, available))
+                .map(|child| measure(child, nodes, available, false))
                 .collect();
             let natural = stacked(&children, *gap, Axis::Vertical);
             (children, natural)
@@ -313,7 +349,7 @@ fn measure<'a>(node: &'a Node, nodes: &dyn Nodes, available: u32) -> Measured<'a
             let inner = available.saturating_sub(2);
             let children: Vec<_> = children
                 .iter()
-                .map(|child| measure(child, nodes, inner))
+                .map(|child| measure(child, nodes, inner, false))
                 .collect();
             let (inner_width, inner_height) = stacked(&children, 0, Axis::Vertical);
             let titled = title
@@ -574,7 +610,7 @@ pub fn compose(
         cells: vec![blank; usize::from(size.columns) * usize::from(size.rows)],
         images: Vec::new(),
     };
-    let measured = measure(node, nodes, columns);
+    let measured = measure(node, nodes, columns, true);
     let rect = Rect {
         x: 0,
         y: 0,

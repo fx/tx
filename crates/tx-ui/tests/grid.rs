@@ -129,3 +129,78 @@ fn an_invalid_grid_is_refused_whole_with_its_path() {
         "the plugin described an invalid screen: root.children[0] has an invalid grid: grid.rows[0][1] is a number, not a string or a cell"
     );
 }
+
+#[test]
+fn a_flow_nested_in_a_row_takes_the_width_its_siblings_leave_at_any_depth() {
+    let beside = |inner: Value| json!({ "type": "row", "gap": 1, "children": [{ "type": "text", "text": "list:" }, inner, { "type": "text", "text": "|" }] });
+    let expected = [
+        "list: one    four  |",
+        "      two    five",
+        "      three  six",
+    ];
+    for inner in [
+        json!({ "type": "col", "children": [six()] }),
+        json!({ "type": "col", "children": [{ "type": "row", "children": [six()] }] }),
+        json!({ "type": "col", "children": [{ "type": "col", "children": [six()] }] }),
+    ] {
+        let drawn = drawn(&beside(inner.clone()), 24, 4);
+        assert_eq!(drawn[..3], expected, "{inner}");
+    }
+    assert_eq!(
+        drawn(
+            &beside(json!({ "type": "box", "children": [six()] })),
+            24,
+            5
+        ),
+        [
+            "list: ┌────────────┐ |",
+            "      │one    four │",
+            "      │two    five │",
+            "      │three  six  │",
+            "      └────────────┘",
+        ]
+    );
+}
+
+#[test]
+fn a_growing_flow_is_measured_at_the_width_it_is_drawn_at() {
+    let mut growing = six_members();
+    growing.insert(String::from("grow"), json!(true));
+    let nested = json!({ "type": "col", "children": [
+        { "type": "row", "children": [{ "type": "text", "text": "ab", "grow": true }, growing.clone()] },
+        { "type": "text", "text": "below" },
+    ] });
+    assert_eq!(
+        drawn(&nested, 20, 8),
+        [
+            "ab     one",
+            "       two",
+            "       three",
+            "       four",
+            "       five",
+            "       six",
+            "below",
+            ""
+        ]
+    );
+    let fixed = json!({ "type": "col", "children": [
+        { "type": "row", "width": 16, "children": [{ "type": "text", "text": "ab" }, growing.clone()] },
+        { "type": "text", "text": "below" },
+    ] });
+    let expected = [
+        "abone    four",
+        "  two    five",
+        "  three  six",
+        "below",
+        "",
+    ];
+    assert_eq!(drawn(&fixed, 30, 5), expected);
+    let deeper = json!({ "type": "col", "children": [
+        { "type": "row", "width": 16, "children": [
+            { "type": "text", "text": "ab" },
+            { "type": "row", "grow": true, "children": [growing] },
+        ] },
+        { "type": "text", "text": "below" },
+    ] });
+    assert_eq!(drawn(&deeper, 30, 5), expected);
+}
