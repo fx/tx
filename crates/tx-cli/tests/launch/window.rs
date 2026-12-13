@@ -27,6 +27,13 @@ fn bare_invocation_resolves_the_home_claim_before_the_window_opens() {
         &[("l.ts", "")],
     );
     window_failed(&withheld.run(&[]));
+    let unsupported = Sandbox::new();
+    unsupported.marketplace(
+        "alpha",
+        r#"{"name": "launcher", "entry": "l.ts", "home": true, "provides": {"version": "1.0.0"}}"#,
+        &[("l.ts", "")],
+    );
+    window_failed(&unsupported.run(&[]));
     let overridden = Sandbox::new();
     overridden.raw_marketplace(
         "alpha",

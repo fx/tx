@@ -1,6 +1,6 @@
 use std::{
     fs, io,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     os::unix::fs::symlink,
     path::{Path, PathBuf},
 };
@@ -8,7 +8,7 @@ use std::{
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use tempfile::TempDir;
 
-use crate::{describe, git::Environment, name::is_name};
+use crate::{approval::Record, describe, git::Environment, name::is_name};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Store {
@@ -70,6 +70,57 @@ impl Store {
     #[must_use]
     pub fn path(&self, name: &str) -> PathBuf {
         self.marketplaces().join(name)
+    }
+
+    #[must_use]
+    pub fn approvals(&self) -> PathBuf {
+        self.root.join("approvals")
+    }
+
+    fn approval(&self, name: &str) -> PathBuf {
+        self.approvals().join(format!("{name}.json"))
+    }
+
+    pub fn approved(&self, name: &str) -> Result<Record, String> {
+        let path = self.approval(name);
+        let text = match fs::read(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Record::default()),
+            read => describe(read, format_args!("cannot read {}", path.display()))?,
+        };
+        Record::parse(&text)
+            .map_err(|problem| format!("{} is not an approval record: {problem}", path.display()))
+    }
+
+    pub fn approve(&self, name: &str, record: &Record) -> Result<(), String> {
+        let directory = self.approvals();
+        let path = self.approval(name);
+        let written = fs::create_dir_all(&directory)
+            .and_then(|()| tempfile::NamedTempFile::new_in(&directory))
+            .and_then(|mut file| {
+                file.write_all(record.to_text().as_bytes())?;
+                file.as_file().sync_all()?;
+                file.persist(&path)
+                    .map(drop)
+                    .map_err(|failure| failure.error)
+            });
+        describe(
+            written,
+            format_args!("cannot record the approval in {}", path.display()),
+        )
+    }
+
+    pub fn forget_approvals(&self, name: &str) -> Result<(), String> {
+        let path = self.approval(name);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            removed => describe(
+                removed,
+                format_args!(
+                    "cannot delete the approvals of marketplace {name} in {}",
+                    path.display()
+                ),
+            ),
+        }
     }
 
     #[must_use]

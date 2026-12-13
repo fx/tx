@@ -25,6 +25,7 @@ fn start(marketplace: PathBuf, entry: &str) -> DesktopIsolate {
         .start(&Plugin {
             marketplace,
             entry: entry.to_owned(),
+            grant: tx_plugin::Grant::default(),
         })
         .expect("the plugin starts")
 }

@@ -10,12 +10,15 @@ mod target {
     use std::{
         future::ready,
         rc::Rc,
-        sync::mpsc::{self, RecvTimeoutError},
+        sync::{
+            Arc,
+            mpsc::{self, RecvTimeoutError},
+        },
         time::Duration,
     };
 
-    use tx_plugin::{Engine, block_on};
-    use tx_ui::{Inbox, Message, Sessions, Start, Steady, Update, Waited, Waiting};
+    use tx_plugin::{Engine, Notify, block_on};
+    use tx_ui::{Directory, Inbox, Message, Sessions, Start, Steady, Update, Waited, Waiting};
 
     use super::Window;
 
@@ -30,6 +33,15 @@ mod target {
     pub struct Server {
         messages: mpsc::Receiver<Message>,
         frames: async_channel::Sender<Update>,
+        wake: mpsc::Sender<Message>,
+    }
+
+    impl Server {
+        #[must_use]
+        pub fn waker(&self) -> Notify {
+            let wake = self.wake.clone();
+            Arc::new(move || drop(wake.send(Message::Wake)))
+        }
     }
 
     struct Queue(mpsc::Receiver<Message>);
@@ -55,15 +67,26 @@ mod target {
         let (frames, updates) = async_channel::unbounded();
         (
             Window {
-                link: Link(sender),
+                link: Link(sender.clone()),
                 updates,
             },
-            Server { messages, frames },
+            Server {
+                messages,
+                frames,
+                wake: sender,
+            },
         )
     }
 
-    pub fn serve<E: Engine + Clone>(engine: E, start: Start<E::Isolate>, server: Server) {
-        let Server { messages, frames } = server;
+    pub fn serve<E: Engine + Clone>(
+        engine: E,
+        start: Start<E::Isolate>,
+        directory: Box<dyn Directory>,
+        server: Server,
+    ) {
+        let Server {
+            messages, frames, ..
+        } = server;
         let size = loop {
             match messages.recv() {
                 Ok(Message::Resize(size)) => break size,
@@ -73,7 +96,7 @@ mod target {
         };
         block_on(async {
             let clock = Rc::new(Steady::started());
-            let sessions = Sessions::start(engine, start, clock, size).await;
+            let sessions = Sessions::start(engine, start, clock, directory, size).await;
             tx_ui::serve(sessions, &mut Queue(messages), &mut |update| {
                 frames.send_blocking(update).is_ok()
             })
@@ -92,8 +115,8 @@ mod target {
         time::Duration,
     };
 
-    use tx_plugin::Engine;
-    use tx_ui::{Clock, Inbox, Message, Sessions, Start, Update, Waited, Waiting};
+    use tx_plugin::{Engine, Notify};
+    use tx_ui::{Clock, Directory, Inbox, Message, Sessions, Start, Update, Waited, Waiting};
     use wasm_bindgen_futures::JsFuture;
 
     use super::Window;
@@ -109,6 +132,15 @@ mod target {
     pub struct Server {
         messages: async_channel::Receiver<Message>,
         frames: async_channel::Sender<Update>,
+        wake: async_channel::Sender<Message>,
+    }
+
+    impl Server {
+        #[must_use]
+        pub fn waker(&self) -> Notify {
+            let wake = self.wake.clone();
+            Rc::new(move || drop(wake.try_send(Message::Wake)))
+        }
     }
 
     struct Performance(Option<web_sys::Performance>);
@@ -170,15 +202,26 @@ mod target {
         let (frames, updates) = async_channel::unbounded();
         (
             Window {
-                link: Link(sender),
+                link: Link(sender.clone()),
                 updates,
             },
-            Server { messages, frames },
+            Server {
+                messages,
+                frames,
+                wake: sender,
+            },
         )
     }
 
-    pub async fn serve<E: Engine + Clone>(engine: E, start: Start<E::Isolate>, server: Server) {
-        let Server { messages, frames } = server;
+    pub async fn serve<E: Engine + Clone>(
+        engine: E,
+        start: Start<E::Isolate>,
+        directory: Box<dyn Directory>,
+        server: Server,
+    ) {
+        let Server {
+            messages, frames, ..
+        } = server;
         let size = loop {
             match messages.recv().await {
                 Ok(Message::Resize(size)) => break size,
@@ -188,7 +231,7 @@ mod target {
         };
         let performance = web_sys::window().and_then(|window| window.performance());
         let clock = Rc::new(Performance(performance));
-        let sessions = Sessions::start(engine, start, clock, size).await;
+        let sessions = Sessions::start(engine, start, clock, directory, size).await;
         tx_ui::serve(sessions, &mut Queue(messages), &mut |update| {
             frames.try_send(update).is_ok()
         })

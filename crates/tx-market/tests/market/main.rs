@@ -1,4 +1,5 @@
 mod add;
+mod approval;
 mod cli;
 mod configured;
 mod export;

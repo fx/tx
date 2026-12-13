@@ -1,6 +1,9 @@
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-use tx_market::manifest::{Capabilities, MANIFEST, Manifest, ManifestError};
+use tx_market::{
+    approval::{Record, Standing, standing},
+    manifest::{Capabilities, MANIFEST, Manifest, ManifestError},
+};
 
 use crate::support::{Sandbox, manifest, plugin};
 
@@ -36,7 +39,10 @@ fn a_manifest_names_its_plugins_in_order() {
     assert_eq!(parsed.plugins[1].description.as_deref(), Some("Bee"));
     assert!(parsed.plugins[1].home);
     assert_eq!(parsed.plugins[1].directory(), PathBuf::from("c"));
-    assert!(!parsed.plugins[0].is_withheld());
+    assert_eq!(
+        standing(&parsed.plugins[0], &Record::default()),
+        Standing::Granted(Capabilities::default())
+    );
     assert!(parsed.version.is_none() && parsed.tx.is_none());
 }
 
@@ -143,7 +149,10 @@ fn capabilities_are_validated_for_shape() {
             plugins: true,
         }
     );
-    assert!(parsed.plugins[0].is_withheld());
+    assert_eq!(
+        standing(&parsed.plugins[0], &Record::default()),
+        Standing::Withheld
+    );
     let cases = [
         (r#""yes""#, "plugins[0].capabilities: must be an object"),
         (
@@ -217,13 +226,20 @@ fn capabilities_are_validated_for_shape() {
 fn provides_and_uses_withhold_a_plugin_until_they_can_be_resolved() {
     let provides = Manifest::parse(with_plugin(r#", "provides": {"version": "1.0.0"}"#).as_bytes())
         .expect("a manifest");
-    assert!(provides.plugins[0].provides && provides.plugins[0].is_withheld());
+    assert!(provides.plugins[0].provides);
+    assert_eq!(
+        standing(&provides.plugins[0], &Record::default()),
+        Standing::Unsupported
+    );
     let uses = Manifest::parse(with_plugin(r#", "uses": {"github": "^1.0.0"}"#).as_bytes())
         .expect("a manifest");
     assert_eq!(uses.plugins[0].uses, Some(vec!["github".to_owned()]));
     let malformed = Manifest::parse(with_plugin(r#", "uses": []"#).as_bytes()).expect("a manifest");
     assert_eq!(malformed.plugins[0].uses, Some(Vec::new()));
-    assert!(malformed.plugins[0].is_withheld());
+    assert_eq!(
+        standing(&malformed.plugins[0], &Record::default()),
+        Standing::Unsupported
+    );
 }
 
 #[test]

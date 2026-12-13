@@ -1,0 +1,811 @@
+use std::{
+    cell::RefCell,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    rc::Rc,
+    sync::{Arc, mpsc},
+    thread::{self, JoinHandle},
+};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tx_plugin::{
+    CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation, Isolate,
+    Limits, OUTPUT_BOUND, Offer, Plugin, PluginInfo, RESPONSE_BOUND, Reply, Streams, Terminal,
+    block_on,
+};
+
+const SCREEN: &str = r#"
+let result: unknown = null;
+const act = (order: any): Promise<unknown> => {
+  if (order.fetch) {
+    const request = order.fetch.binary ? { ...order.fetch, body: new Uint8Array(order.fetch.binary) } : order.fetch;
+    return tx.fetch(request).then((response) => ({
+      status: response.status,
+      headers: response.headers,
+      text: response.text.length > 64 ? response.text.length : response.text,
+      bytes: response.bytes.length > 64 ? response.bytes.length : Array.from(response.bytes),
+      frozen: Object.isFrozen(response) && Object.isFrozen(response.headers),
+    }));
+  }
+  if (order.exec) {
+    return tx.exec(order.exec).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
+  }
+  if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
+  if (order.after) return tx.fetch(order.after).then(() => act(order.next));
+  if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
+  if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
+  if (order.storage) return tx.storage.read("key");
+  return Promise.resolve(null);
+};
+const viewing: string[] = [];
+tx.mount({
+  view: () => {
+    for (const attempt of viewing) {
+      try { tx.clipboard.write(attempt); } catch (error) { result = { error: (error as Error).message }; }
+    }
+    viewing.length = 0;
+    return { type: "text", text: JSON.stringify(result) };
+  },
+  key: (key: { key: string }) => {
+    const order = JSON.parse(key.key);
+    if (order.inView !== undefined) { viewing.push(order.inView); return; }
+    if (order.unhandled) { tx.plugins.list().then(() => { throw new Error("after the answer"); }); return; }
+    result = null;
+    return act(order).then(
+      (ok) => { result = { ok }; },
+      (error) => { result = { error: error.message, name: error.name }; },
+    );
+  },
+});
+tx.command(async (invocation) => {
+  const order = JSON.parse(invocation.args[0]);
+  try {
+    const done = await act(order);
+    invocation.out(JSON.stringify({ ok: done }));
+  } catch (error) {
+    invocation.out(JSON.stringify({ error: (error as Error).message }));
+  }
+  return 0;
+});
+"#;
+
+struct Rig {
+    isolate: DesktopIsolate,
+    woken: mpsc::Receiver<()>,
+    _market: TempDir,
+}
+
+fn listing() -> Vec<PluginInfo> {
+    vec![
+        PluginInfo {
+            name: String::from("notes"),
+            marketplace: String::from("tools"),
+            description: Some(String::from("Keeps notes")),
+        },
+        PluginInfo {
+            name: String::from("board"),
+            marketplace: String::from("tools"),
+            description: None,
+        },
+    ]
+}
+
+impl Rig {
+    fn new(grant: Grant) -> Self {
+        let market = tempfile::tempdir().expect("a temporary directory");
+        fs::write(market.path().join("index.ts"), SCREEN).expect("the entry is written");
+        let (wake, woken) = mpsc::channel();
+        let engine = Desktop::new("3.0.0-test", Limits::default()).serving(
+            Some(Arc::new(move || {
+                let _ = wake.send(());
+            })),
+            Arc::new(listing),
+        );
+        let isolate = engine
+            .start(&Plugin {
+                marketplace: market.path().to_path_buf(),
+                entry: String::from("index.ts"),
+                grant,
+            })
+            .expect("the plugin starts");
+        Self {
+            isolate,
+            woken,
+            _market: market,
+        }
+    }
+
+    fn shown(&mut self) -> Value {
+        let Ok(Reply::Value(described)) =
+            self.isolate
+                .call(Offer::Screen, "view", &[json!({"columns": 80, "rows": 24})])
+        else {
+            panic!("the view answers");
+        };
+        let text = described["text"].as_str().expect("a text node").to_owned();
+        serde_json::from_str(&text).expect("JSON")
+    }
+
+    fn act(&mut self, order: &Value) -> Value {
+        let reply = self
+            .isolate
+            .call(Offer::Screen, "key", &[json!({ "key": order.to_string() })])
+            .expect("the key is answered");
+        if reply == Reply::Waiting {
+            self.woken.recv().expect("a capability completes");
+            assert_eq!(self.isolate.resume(), Ok(true));
+        }
+        assert_eq!(self.isolate.resume(), Ok(false));
+        self.shown()
+    }
+
+    fn command(&mut self, order: &Value) -> Vec<String> {
+        let recorded = Recorded::default();
+        let ending = self
+            .isolate
+            .command(
+                &Invocation {
+                    args: vec![order.to_string()],
+                    cwd: String::from("/"),
+                    terminal: Terminal::default(),
+                },
+                Box::new(recorded.clone()),
+            )
+            .expect("the command runs");
+        assert_eq!(ending, Ending::Status(0));
+        recorded.0.borrow().clone()
+    }
+}
+
+#[derive(Clone, Default)]
+struct Recorded(Rc<RefCell<Vec<String>>>);
+
+impl Streams for Recorded {
+    fn out(&mut self, text: &str) {
+        self.0.borrow_mut().push(text.to_owned());
+    }
+
+    fn err(&mut self, text: &str) {
+        self.0.borrow_mut().push(format!("err: {text}"));
+    }
+
+    fn read(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+fn error(message: &str) -> Value {
+    json!({ "error": message, "name": "Error" })
+}
+
+fn type_error(message: &str) -> Value {
+    json!({ "error": message, "name": "TypeError" })
+}
+
+fn refused(capability: &str) -> Value {
+    error(&format!(
+        "tx.{capability} is refused: the plugin has not declared the {capability} capability, or it was not approved"
+    ))
+}
+
+struct Server {
+    origin: String,
+    handle: JoinHandle<Vec<String>>,
+}
+
+fn head(reader: &mut BufReader<&std::net::TcpStream>) -> (String, usize) {
+    let mut head = String::new();
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("a request line");
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().expect("a length");
+        }
+        if line == "\r\n" || line.is_empty() {
+            return (head, length);
+        }
+        head.push_str(&line);
+    }
+}
+
+fn serve(responses: impl FnOnce(&str) -> Vec<Vec<u8>>) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let origin = format!("http://{}", listener.local_addr().expect("an address"));
+    let responses = responses(&origin);
+    let handle = thread::spawn(move || {
+        let mut requests = Vec::new();
+        for response in responses {
+            let (stream, _) = listener.accept().expect("a connection");
+            let mut reader = BufReader::new(&stream);
+            let (head, length) = head(&mut reader);
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).expect("the body");
+            requests.push(format!("{head}\n{}", String::from_utf8_lossy(&body)));
+            drop((&stream).write_all(&response));
+        }
+        requests
+    });
+    Server { origin, handle }
+}
+
+impl Server {
+    fn requests(self) -> Vec<String> {
+        self.handle.join().expect("the server finishes")
+    }
+}
+
+fn response(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
+    let mut text = format!("HTTP/1.1 {status}\r\nconnection: close\r\n");
+    for header in headers {
+        text.push_str(header);
+        text.push_str("\r\n");
+    }
+    text.push_str("content-length: ");
+    text.push_str(&body.len().to_string());
+    text.push_str("\r\n\r\n");
+    let mut bytes = text.into_bytes();
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+fn fetching(origin: &str) -> Grant {
+    Grant {
+        fetch: vec![origin.to_owned()],
+        ..Grant::default()
+    }
+}
+
+#[test]
+fn a_capability_that_is_not_granted_is_refused_by_name() {
+    let mut rig = Rig::new(Grant::default());
+    assert_eq!(rig.act(&json!({ "clip": "text" })), refused("clipboard"));
+    assert_eq!(rig.act(&json!({ "open": "notes" })), refused("plugins"));
+    assert_eq!(rig.act(&json!({ "list": true })), refused("plugins"));
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": "https://api.example.com/" } })),
+        refused("fetch")
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "printf" } })),
+        refused("exec")
+    );
+    assert_eq!(rig.act(&json!({ "storage": true })), refused("storage"));
+    assert_eq!(rig.isolate.effects(), []);
+}
+
+#[test]
+fn the_clipboard_is_written_only_while_a_key_is_answered() {
+    let server = serve(|_| vec![response("200 OK", &[], b"")]);
+    let mut rig = Rig::new(Grant {
+        clipboard: true,
+        fetch: vec![server.origin.clone()],
+        ..Grant::default()
+    });
+    assert_eq!(
+        rig.act(&json!({ "clip": "copied" })),
+        json!({ "ok": "written" })
+    );
+    assert_eq!(
+        rig.isolate.effects(),
+        [Effect::Clipboard(String::from("copied"))]
+    );
+    let later = rig.act(
+        &json!({ "after": { "url": format!("{}/", server.origin) }, "next": { "clip": "later" } }),
+    );
+    assert_eq!(
+        later,
+        error(
+            "tx.clipboard.write is refused: it is honoured only while the plugin's screen answers a key the user pressed"
+        )
+    );
+    assert_eq!(server.requests().len(), 1);
+    rig.act(&json!({ "inView": "viewed" }));
+    assert_eq!(
+        rig.shown(),
+        json!({ "error": "tx.clipboard.write is refused: it is honoured only while the plugin's screen answers a key the user pressed" })
+    );
+    let oversized = "x".repeat(CLIPBOARD_BOUND + 1);
+    assert_eq!(
+        rig.act(&json!({ "clip": oversized })),
+        error(&format!(
+            "tx.clipboard.write is refused: the text is larger than {CLIPBOARD_BOUND} bytes"
+        ))
+    );
+    assert_eq!(
+        rig.act(&json!({ "clip": 1 })),
+        type_error("tx.clipboard.write expects a string")
+    );
+    assert_eq!(rig.isolate.effects(), []);
+    assert_eq!(
+        rig.command(&json!({ "clip": "headless" })),
+        [json!({ "error": "tx.clipboard.write is refused in a headless command" }).to_string()]
+    );
+}
+
+#[test]
+fn plugins_are_listed_and_opened_only_from_a_key_on_screen() {
+    let mut rig = Rig::new(Grant {
+        plugins: true,
+        ..Grant::default()
+    });
+    assert_eq!(
+        rig.act(&json!({ "list": true })),
+        json!({ "ok": { "listed": [
+            { "name": "notes", "marketplace": "tools", "description": "Keeps notes" },
+            { "name": "board", "marketplace": "tools" }
+        ], "frozen": true } })
+    );
+    assert_eq!(
+        rig.act(&json!({ "open": "board" })),
+        json!({ "ok": "opened" })
+    );
+    assert_eq!(rig.isolate.effects(), [Effect::Open(String::from("board"))]);
+    assert_eq!(
+        rig.act(&json!({ "open": "nosuch" })),
+        error("tx.plugins.open is refused: no plugin is named \"nosuch\"")
+    );
+    assert_eq!(
+        rig.act(&json!({ "open": 2 })),
+        type_error("tx.plugins.open expects a plugin name")
+    );
+    assert_eq!(
+        rig.command(&json!({ "open": "board" })),
+        [json!({ "error": "tx.plugins.open is refused in a headless command" }).to_string()]
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&rig.command(&json!({ "list": true }))[0]).expect("JSON"),
+        json!({ "ok": { "listed": [
+            { "name": "notes", "marketplace": "tools", "description": "Keeps notes" },
+            { "name": "board", "marketplace": "tools" }
+        ], "frozen": true } })
+    );
+    assert_eq!(rig.isolate.effects(), []);
+}
+
+#[test]
+fn a_request_sends_only_what_the_plugin_put_in_it() {
+    let server = serve(|_| {
+        vec![
+            response(
+                "404 Not Found",
+                &["x-one: a", "X-One: b", "content-type: text/plain"],
+                "\u{feff}missing é".as_bytes(),
+            ),
+            response("201 Created", &[], &[0, 159, 1]),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(fetching(&origin));
+    let found = rig.act(&json!({ "fetch": {
+        "url": format!("{origin}/path?query=1"),
+        "method": "PUT",
+        "headers": { "x-plugin": "set" },
+        "body": "sent text"
+    } }));
+    assert_eq!(found["ok"]["status"], 404);
+    assert_eq!(found["ok"]["text"], "missing é");
+    assert_eq!(found["ok"]["headers"]["x-one"], "a, b");
+    assert_eq!(found["ok"]["headers"]["content-type"], "text/plain");
+    assert_eq!(found["ok"]["frozen"], true);
+    assert_eq!(
+        found["ok"]["bytes"],
+        json!([
+            239, 187, 191, 109, 105, 115, 115, 105, 110, 103, 32, 195, 169
+        ])
+    );
+    let bytes = rig.isolate_bytes(&origin);
+    assert_eq!(bytes["ok"]["status"], 201);
+    assert_eq!(bytes["ok"]["bytes"], json!([0, 159, 1]));
+    assert_eq!(bytes["ok"]["text"], "\u{0}\u{fffd}\u{1}");
+    let requests = server.requests();
+    let first = requests[0].to_ascii_lowercase();
+    assert!(
+        first.starts_with("put /path?query=1 http/1.1\r\n"),
+        "{first}"
+    );
+    assert!(first.contains("x-plugin: set\r\n"), "{first}");
+    assert!(first.ends_with("\nsent text"), "{first}");
+    for header in ["user-agent", "cookie", "authorization", "referer", "proxy-"] {
+        assert!(!first.contains(header), "{header} in {first}");
+    }
+    assert!(
+        requests[1].ends_with("\n\u{1}\u{2}\u{3}"),
+        "{:?}",
+        requests[1]
+    );
+}
+
+impl Rig {
+    fn isolate_bytes(&mut self, origin: &str) -> Value {
+        self.act(&json!({ "fetch": { "url": format!("{origin}/bytes"), "method": "POST", "binary": [1, 2, 3] } }))
+    }
+}
+
+#[test]
+fn a_request_to_an_undeclared_origin_is_refused_before_anything_is_sent() {
+    let mut rig = Rig::new(fetching("https://api.example.com"));
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": "https://other.example.net/" } })),
+        error(
+            "tx.fetch is refused: https://other.example.net is not an origin the plugin declared"
+        )
+    );
+    for url in [
+        "https://user:secret@api.example.com/",
+        "ftp://api.example.com/",
+        "/relative",
+    ] {
+        assert_eq!(
+            rig.act(&json!({ "fetch": { "url": url } })),
+            error(&format!(
+                "tx.fetch is refused: {url:?} is not an absolute http or https URL without credentials"
+            )),
+            "{url}"
+        );
+    }
+    for (request, message) in [
+        (json!(1), "tx.fetch expects a request object"),
+        (
+            json!({ "url": 1 }),
+            "tx.fetch expects request.url to be a string",
+        ),
+        (
+            json!({ "url": "https://api.example.com", "method": 1 }),
+            "tx.fetch expects request.method to be a string",
+        ),
+        (
+            json!({ "url": "https://api.example.com", "headers": { "a": 1 } }),
+            "tx.fetch expects request.headers to be an object of strings",
+        ),
+        (
+            json!({ "url": "https://api.example.com", "headers": [] }),
+            "tx.fetch expects request.headers to be an object of strings",
+        ),
+        (
+            json!({ "url": "https://api.example.com", "body": 1 }),
+            "tx.fetch expects request.body to be a string or a Uint8Array",
+        ),
+    ] {
+        assert_eq!(rig.act(&json!({ "fetch": request })), type_error(message));
+    }
+}
+
+#[test]
+fn a_redirect_is_followed_only_within_the_declared_origins() {
+    let server = serve(|origin| {
+        vec![
+            response("302 Found", &["location: /moved"], b""),
+            response("200 OK", &[], b"arrived"),
+            response("303 See Other", &[&format!("location: {origin}/seen")], b""),
+            response("200 OK", &[], b"seen"),
+            response(
+                "307 Temporary Redirect",
+                &["location: https://other.example.net/"],
+                b"",
+            ),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(fetching(&origin));
+    let moved = rig.act(&json!({ "fetch": { "url": format!("{origin}/start"), "headers": { "authorization": "kept" } } }));
+    assert_eq!(moved["ok"]["text"], "arrived");
+    let seen = rig.act(
+        &json!({ "fetch": { "url": format!("{origin}/post"), "method": "POST", "body": "once" } }),
+    );
+    assert_eq!(seen["ok"]["text"], "seen");
+    let left = rig.act(&json!({ "fetch": { "url": format!("{origin}/leave") } }));
+    assert_eq!(
+        left,
+        error(
+            "tx.fetch is refused: https://other.example.net is not an origin the plugin declared"
+        )
+    );
+    let requests = server.requests();
+    assert!(
+        requests[1].starts_with("GET /moved HTTP/1.1"),
+        "{requests:?}"
+    );
+    assert!(
+        requests[1]
+            .to_ascii_lowercase()
+            .contains("authorization: kept")
+    );
+    assert!(
+        requests[3].starts_with("GET /seen HTTP/1.1"),
+        "{requests:?}"
+    );
+    assert!(requests[3].ends_with('\n'), "{requests:?}");
+}
+
+#[test]
+fn a_redirect_to_another_declared_origin_drops_credentials_and_hops_are_bounded() {
+    let other = serve(|_| vec![response("200 OK", &[], b"other")]);
+    let other_origin = other.origin.clone();
+    let looping = serve(|origin| {
+        let mut responses = vec![response(
+            "301 Moved Permanently",
+            &[&format!("location: {other_origin}/")],
+            b"",
+        )];
+        for _ in 0..=HOPS {
+            responses.push(response(
+                "308 Permanent Redirect",
+                &[&format!("location: {origin}/again")],
+                b"",
+            ));
+        }
+        responses.push(response("302 Found", &["location: http://[::1"], b""));
+        responses
+    });
+    let origin = looping.origin.clone();
+    let mut rig = Rig::new(Grant {
+        fetch: vec![origin.clone(), other_origin.clone()],
+        ..Grant::default()
+    });
+    let crossed = rig.act(&json!({ "fetch": { "url": format!("{origin}/"), "headers": { "Authorization": "secret", "cookie": "c", "x-kept": "k" } } }));
+    assert_eq!(crossed["ok"]["text"], "other");
+    let url = format!("{origin}/loop");
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": url } })),
+        error(&format!(
+            "tx.fetch failed: the request to {url} was redirected more than {HOPS} times"
+        ))
+    );
+    let broken = format!("{origin}/broken");
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": broken } })),
+        error(&format!(
+            "tx.fetch failed: the request to {broken} redirected to a location that is not a URL: invalid IPv6 address"
+        ))
+    );
+    let crossed = other.requests();
+    let crossed = crossed[0].to_ascii_lowercase();
+    assert!(crossed.contains("x-kept: k"), "{crossed}");
+    assert!(
+        !crossed.contains("secret") && !crossed.contains("cookie"),
+        "{crossed}"
+    );
+    assert_eq!(looping.requests().len(), HOPS + 3);
+}
+
+#[test]
+fn a_response_over_the_bound_or_a_failed_connection_rejects() {
+    let bound = usize::try_from(RESPONSE_BOUND).expect("a bound");
+    let server = serve(|_| {
+        let mut chunked = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n".to_vec();
+        chunked.extend(vec![b'a'; bound + 1]);
+        vec![
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 99999999\r\n\r\n".to_vec(),
+            chunked,
+            response("200 OK", &[], &vec![b'b'; bound]),
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 10\r\n\r\nshort".to_vec(),
+            b"garbage\r\n\r\n".to_vec(),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(fetching(&origin));
+    for path in ["declared", "streamed"] {
+        let url = format!("{origin}/{path}");
+        assert_eq!(
+            rig.act(&json!({ "fetch": { "url": url } })),
+            error(&format!(
+                "tx.fetch failed: the response to {url} is larger than {RESPONSE_BOUND} bytes"
+            ))
+        );
+    }
+    let full = rig.act(&json!({ "fetch": { "url": format!("{origin}/full") } }));
+    assert_eq!(full["ok"]["text"], bound);
+    assert_eq!(full["ok"]["bytes"], bound);
+    let short = format!("{origin}/short");
+    let cut = rig.act(&json!({ "fetch": { "url": short } }));
+    assert!(
+        cut["error"]
+            .as_str()
+            .is_some_and(|message| message.starts_with(&format!(
+                "tx.fetch failed: the response to {short} could not be read: "
+            ))),
+        "{cut}"
+    );
+    let garbage = format!("{origin}/garbage");
+    let failed = rig.act(&json!({ "fetch": { "url": garbage } }));
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|message| message.starts_with(&format!(
+                "tx.fetch failed: the request to {garbage} failed: "
+            ))),
+        "{failed}"
+    );
+    assert_eq!(server.requests().len(), 5);
+    let closed = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let gone = format!("http://{}", closed.local_addr().expect("an address"));
+    drop(closed);
+    let mut rig = Rig::new(fetching(&gone));
+    let url = format!("{gone}/");
+    let refused = rig.act(&json!({ "fetch": { "url": url, "method": "NOT A METHOD" } }));
+    assert_eq!(
+        refused,
+        error("tx.fetch failed: \"NOT A METHOD\" is not an HTTP method: invalid HTTP method")
+    );
+    let unreachable = rig.act(&json!({ "fetch": { "url": url } }));
+    assert!(
+        unreachable["error"].as_str().is_some_and(|message| message
+            .starts_with(&format!("tx.fetch failed: the request to {url} failed: "))),
+        "{unreachable}"
+    );
+}
+
+fn running(programs: &[&str]) -> Rig {
+    Rig::new(Grant {
+        exec: programs
+            .iter()
+            .map(|program| (*program).to_owned())
+            .collect(),
+        ..Grant::default()
+    })
+}
+
+#[test]
+fn a_program_runs_without_a_shell_with_its_arguments_exactly() {
+    let mut rig = running(&["printf", "cat", "pwd", "false"]);
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "printf", "args": ["%s|", "status; rm -rf ~"] } })),
+        json!({ "ok": { "status": 0, "stdout": "status; rm -rf ~|", "stderr": "" } })
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "cat", "stdin": "fed through stdin" } })),
+        json!({ "ok": { "status": 0, "stdout": "fed through stdin", "stderr": "" } })
+    );
+    let directory = tempfile::tempdir().expect("a directory");
+    let real = fs::canonicalize(directory.path()).expect("a real path");
+    let shown = rig.act(&json!({ "exec": { "program": "pwd", "cwd": real.to_string_lossy() } }));
+    assert_eq!(shown["ok"]["stdout"], format!("{}\n", real.display()));
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "false" } })),
+        json!({ "ok": { "status": 1, "stdout": "", "stderr": "" } })
+    );
+    let missing =
+        rig.act(&json!({ "exec": { "program": "cat", "args": ["/nonexistent-tx-path"] } }));
+    assert_eq!(missing["ok"]["status"], 1);
+    assert!(
+        missing["ok"]["stderr"]
+            .as_str()
+            .is_some_and(|text| text.contains("/nonexistent-tx-path")),
+        "{missing}"
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "sh", "args": ["-c", "true"] } })),
+        error("tx.exec is refused: \"sh\" is not a program the plugin declared")
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "printf", "attach": true } })),
+        error("tx.exec is refused: attach is offered only in a headless command")
+    );
+    let gone = rig.act(&json!({ "exec": { "program": "pwd", "cwd": "/nonexistent-tx-path" } }));
+    assert!(
+        gone["error"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("tx.exec could not start \"pwd\": ")),
+        "{gone}"
+    );
+}
+
+#[test]
+fn a_malformed_request_or_an_unknown_program_rejects() {
+    let mut rig = running(&["tx-no-such-program", "printf"]);
+    let missing = rig.act(&json!({ "exec": { "program": "tx-no-such-program" } }));
+    assert!(
+        missing["error"].as_str().is_some_and(
+            |message| message.starts_with("tx.exec could not start \"tx-no-such-program\": ")
+        ),
+        "{missing}"
+    );
+    for (request, message) in [
+        (json!("printf"), "tx.exec expects a request object"),
+        (
+            json!({ "program": 1 }),
+            "tx.exec expects request.program to be a string",
+        ),
+        (
+            json!({ "program": "printf", "args": "x" }),
+            "tx.exec expects request.args to be an array of strings",
+        ),
+        (
+            json!({ "program": "printf", "args": [1] }),
+            "tx.exec expects request.args to be an array of strings",
+        ),
+        (
+            json!({ "program": "printf", "cwd": 1 }),
+            "tx.exec expects request.cwd and request.stdin to be strings",
+        ),
+        (
+            json!({ "program": "printf", "attach": "yes" }),
+            "tx.exec expects request.attach to be a boolean",
+        ),
+    ] {
+        assert_eq!(rig.act(&json!({ "exec": request })), type_error(message));
+    }
+}
+
+#[test]
+fn collected_output_is_bounded_and_the_program_is_stopped() {
+    let mut rig = running(&["head", "yes"]);
+    let limit = (OUTPUT_BOUND + 1).to_string();
+    for request in [
+        json!({ "program": "head", "args": ["-c", limit, "/dev/zero"] }),
+        json!({ "program": "yes" }),
+    ] {
+        let program = request["program"].as_str().expect("a program").to_owned();
+        assert_eq!(
+            rig.act(&json!({ "exec": request })),
+            error(&format!(
+                "tx.exec failed: {program:?} wrote more than {OUTPUT_BOUND} bytes to one stream, and was stopped"
+            ))
+        );
+    }
+    let exact = rig.act(&json!({ "exec": { "program": "head", "args": ["-c", OUTPUT_BOUND.to_string(), "/dev/zero"] } }));
+    assert_eq!(exact["ok"]["stdout"], OUTPUT_BOUND);
+}
+
+#[test]
+fn a_headless_command_waits_for_its_program_and_may_attach_it() {
+    let mut rig = running(&["printf", "true"]);
+    assert_eq!(
+        rig.command(&json!({ "exec": { "program": "printf", "args": ["from a command"] } })),
+        [json!({ "ok": { "status": 0, "stdout": "from a command", "stderr": "" } }).to_string()]
+    );
+    assert_eq!(
+        rig.command(&json!({ "exec": { "program": "true", "attach": true } })),
+        [json!({ "ok": { "status": 0, "stdout": "", "stderr": "" } }).to_string()]
+    );
+    assert_eq!(
+        rig.command(&json!({ "exec": { "program": "true", "attach": true, "stdin": "x" } })),
+        [
+            json!({ "error": "tx.exec is refused: attach cannot be combined with stdin" })
+                .to_string()
+        ]
+    );
+    let gone = rig.command(
+        &json!({ "exec": { "program": "true", "attach": true, "cwd": "/nonexistent-tx-path" } }),
+    );
+    assert!(gone[0].contains("tx.exec could not start"), "{gone:?}");
+}
+
+#[test]
+fn the_isolate_resumes_and_reports_effects_through_its_trait() {
+    let mut rig = Rig::new(Grant {
+        clipboard: true,
+        ..Grant::default()
+    });
+    assert_eq!(block_on(Isolate::resume(&mut rig.isolate)), Ok(false));
+    rig.act(&json!({ "clip": "through the trait" }));
+    assert_eq!(
+        Isolate::effects(&mut rig.isolate),
+        [Effect::Clipboard(String::from("through the trait"))]
+    );
+}
+
+#[test]
+fn a_rejection_left_unhandled_after_a_completion_fails_the_plugin() {
+    let mut rig = Rig::new(Grant {
+        plugins: true,
+        ..Grant::default()
+    });
+    let reply = rig
+        .isolate
+        .call(
+            Offer::Screen,
+            "key",
+            &[json!({ "key": json!({ "unhandled": true }).to_string() })],
+        )
+        .expect("the key is answered");
+    assert_eq!(reply, Reply::Value(Value::Null));
+    rig.woken.recv().expect("the listing completes");
+    let failure = rig.isolate.resume().map_err(|failure| failure.message);
+    assert_eq!(failure, Err(String::from("Error: after the answer")));
+    let again = rig.isolate.resume().map_err(|failure| failure.message);
+    assert_eq!(again, Err(String::from("Error: after the answer")));
+}

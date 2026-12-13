@@ -22,7 +22,6 @@ pub struct Found<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolution<'a> {
     Owned(Found<'a>),
-    Withheld(Found<'a>),
     Incompatible { marketplace: usize, reason: &'a str },
     Unknown,
 }
@@ -53,9 +52,6 @@ pub fn owner<'a>(offerings: &[Offering<'a>], name: &str) -> Option<Found<'a>> {
 #[must_use]
 pub fn resolve<'a>(offerings: &[Offering<'a>], name: &str) -> Resolution<'a> {
     if let Some(found) = owner(offerings, name) {
-        if found.plugin.is_withheld() {
-            return Resolution::Withheld(found);
-        }
         return Resolution::Owned(found);
     }
     offerings

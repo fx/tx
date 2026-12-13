@@ -44,6 +44,7 @@ fn open_on(clock: &Manual, size: Size, args: &[&str]) -> Session<Desktop> {
             plugin: Plugin {
                 marketplace: demo(),
                 entry: String::from("index.ts"),
+                grant: tx_plugin::Grant::default(),
             },
             name: String::from("demo"),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),

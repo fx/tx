@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     future::{Future, poll_fn},
     path::{Component, Path},
@@ -8,18 +8,27 @@ use std::{
     task::{Poll, Waker},
 };
 
-use js_sys::{Array, Function, JsString, Promise, Reflect, Uint8Array};
+use js_sys::{Array, Function, JsString, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    Blob, BlobPropertyBag, ErrorEvent, MessageEvent, ReadableStreamDefaultReader, RequestCache,
-    RequestInit, RequestRedirect, Response, ResponseType, Url, Window, Worker,
+    Blob, BlobPropertyBag, ErrorEvent, Headers, MessageEvent, ReadableStreamDefaultReader,
+    ReferrerPolicy, RequestCache, RequestCredentials, RequestInit, RequestMode, RequestRedirect,
+    Response, ResponseType, Url, Window, Worker,
 };
 
 use crate::{
-    Answer, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer, Offered,
-    Plugin, Reply, Script, Settlement, Value, bounded, worker::misunderstood,
+    Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer,
+    Offered, Plugin, Reply, Script, Settlement, Value, bounded,
+    capability::{
+        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
+        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin,
+    },
+    worker::misunderstood,
 };
+
+pub type Notify = Rc<dyn Fn()>;
+pub type Listing = Rc<dyn Fn() -> Vec<PluginInfo>>;
 
 const NOT_FOUND: u16 = 404;
 
@@ -27,6 +36,8 @@ const NOT_FOUND: u16 = 404;
 pub struct Web {
     version: String,
     limits: Limits,
+    notify: Option<Notify>,
+    listing: Listing,
 }
 
 impl Web {
@@ -35,8 +46,107 @@ impl Web {
         Self {
             version: version.to_owned(),
             limits,
+            notify: None,
+            listing: Rc::new(Vec::new),
         }
     }
+
+    #[must_use]
+    pub fn serving(self, notify: Option<Notify>, listing: Listing) -> Self {
+        Self {
+            notify,
+            listing,
+            ..self
+        }
+    }
+}
+
+fn redirected(url: &str) -> String {
+    format!(
+        "tx.fetch failed: the response to {url} is a redirect, and tx.fetch on the web follows no redirect"
+    )
+}
+
+fn in_transit(url: &str, reason: &str) -> String {
+    format!("tx.fetch failed: the request to {url} failed: {reason}")
+}
+
+fn web_origin(url: &str) -> Option<String> {
+    let parsed = Url::new(url).ok()?;
+    if !parsed.username().is_empty() || !parsed.password().is_empty() {
+        return None;
+    }
+    let port = parsed.port();
+    let port = if port.is_empty() {
+        None
+    } else {
+        Some(port.parse().ok()?)
+    };
+    origin(&parsed.protocol(), &parsed.hostname(), port)
+}
+
+async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
+    let url = request.url.clone();
+    let failed = |error: JsValue| in_transit(&url, &described(&error));
+    let init = RequestInit::new();
+    init.set_method(&request.method);
+    init.set_credentials(RequestCredentials::Omit);
+    init.set_redirect(RequestRedirect::Manual);
+    init.set_cache(RequestCache::NoStore);
+    init.set_mode(RequestMode::Cors);
+    init.set_referrer("");
+    init.set_referrer_policy(ReferrerPolicy::NoReferrer);
+    let headers = Headers::new().map_err(failed)?;
+    for (name, value) in &request.headers {
+        headers.append(name, value).map_err(failed)?;
+    }
+    init.set_headers(&headers);
+    if let Some(body) = &request.body {
+        init.set_body(&Uint8Array::from(body.as_slice()));
+    }
+    let response = JsFuture::from(window()?.fetch_with_str_and_init(&url, &init))
+        .await
+        .map_err(failed)?;
+    let response: Response = response.unchecked_into();
+    if response.type_() == ResponseType::Opaqueredirect || response.redirected() {
+        return Err(redirected(&url));
+    }
+    let status = response.status();
+    let mut fields = Vec::new();
+    if let Ok(Some(entries)) = js_sys::try_iter(&response.headers()) {
+        for entry in entries.flatten() {
+            let pair = Array::from(&entry);
+            fields.push((
+                pair.get(0).as_string().unwrap_or_default(),
+                pair.get(1).as_string().unwrap_or_default(),
+            ));
+        }
+    }
+    let declared = response
+        .headers()
+        .get("content-length")
+        .ok()
+        .flatten()
+        .and_then(|length| length.trim().parse().ok());
+    let bytes = match response.body() {
+        None => Vec::new(),
+        Some(stream) => {
+            let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
+            match bounded(Reader { reader, declared }, RESPONSE_BOUND)
+                .await
+                .map_err(|reason| in_transit(&url, &reason))?
+            {
+                Body::Within(bytes) => bytes,
+                Body::Over => return Err(crate::capability::too_large(&url)),
+            }
+        }
+    };
+    Ok(Fetched {
+        status,
+        headers: joined(fields),
+        bytes,
+    }
+    .delivery())
 }
 
 fn described(value: &JsValue) -> String {
@@ -174,7 +284,94 @@ fn deliver(mailbox: &Shared, message: Result<String, String>) {
     }
 }
 
+type Completions = Rc<RefCell<VecDeque<Completion>>>;
+
+struct Page {
+    gate: Gate,
+    context: Cell<Context>,
+    completions: Completions,
+    effects: RefCell<Vec<Effect>>,
+    notify: Option<Notify>,
+    listing: Listing,
+}
+
+impl Page {
+    fn names(&self) -> Vec<String> {
+        (self.listing)()
+            .into_iter()
+            .map(|plugin| plugin.name)
+            .collect()
+    }
+
+    fn verdicts(&self) -> Value {
+        self.gate.verdicts(self.context.get(), &self.names())
+    }
+
+    fn complete(&self, id: u32, outcome: Result<Delivery, String>) {
+        self.completions
+            .borrow_mut()
+            .push_back(Completion { id, outcome });
+        if let Some(notify) = &self.notify {
+            notify();
+        }
+    }
+
+    fn handle(&self, asked: Asked) {
+        let context = self.context.get();
+        match asked.kind.as_str() {
+            "clipboard" | "open" => {
+                let Ok(text) = serde_json::from_str::<String>(&asked.json) else {
+                    return;
+                };
+                if asked.kind == "clipboard" {
+                    if self.gate.clipboard(context, &text).is_ok() {
+                        self.effects.borrow_mut().push(Effect::Clipboard(text));
+                    }
+                } else if self.gate.open(context).is_ok() && self.names().contains(&text) {
+                    self.effects.borrow_mut().push(Effect::Open(text));
+                }
+            }
+            "list" => {
+                let outcome = self
+                    .gate
+                    .list()
+                    .map(|()| Delivery::value(listing(&(self.listing)())));
+                self.complete(asked.id, outcome);
+            }
+            "fetch" => match FetchRequest::parse(&asked.json, asked.bytes).and_then(|request| {
+                self.gate
+                    .fetch(&request.url, web_origin(&request.url).as_deref())
+                    .map(|()| request)
+            }) {
+                Ok(request) => {
+                    let completions = Rc::clone(&self.completions);
+                    let notify = self.notify.clone();
+                    let id = asked.id;
+                    spawn_local(async move {
+                        let outcome = fetched(request).await;
+                        completions
+                            .borrow_mut()
+                            .push_back(Completion { id, outcome });
+                        if let Some(notify) = notify {
+                            notify();
+                        }
+                    });
+                }
+                Err(refusal) => self.complete(asked.id, Err(refusal)),
+            },
+            "exec" => {
+                let outcome = ExecRequest::parse(&asked.json)
+                    .and_then(|request| self.gate.exec(context, &request))
+                    .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
+            _ => self.complete(asked.id, Err(UNKNOWN.to_owned())),
+        }
+    }
+}
+
 pub struct WebIsolate {
+    page: Page,
     script: Script,
     worker: Worker,
     url: String,
@@ -193,7 +390,7 @@ impl Drop for WebIsolate {
     }
 }
 
-fn spawn(script: Script, limits: Limits) -> Result<WebIsolate, Failure> {
+fn spawn(script: Script, limits: Limits, page: Page) -> Result<WebIsolate, Failure> {
     let crashed = |error: JsValue| Script::crashed(&described(&error));
     let options = BlobPropertyBag::new();
     options.set_type("text/javascript");
@@ -217,6 +414,7 @@ fn spawn(script: Script, limits: Limits) -> Result<WebIsolate, Failure> {
     });
     worker.set_onerror(Some(error.as_ref().unchecked_ref()));
     Ok(WebIsolate {
+        page,
         script,
         worker,
         url,
@@ -240,11 +438,12 @@ fn sleep(window: &Window, milliseconds: i32) -> (Promise, Option<i32>) {
 }
 
 impl WebIsolate {
-    async fn receive(&mut self) -> Answer {
+    async fn receive(&mut self, deadline: f64) -> Answer {
         let Ok(window) = window() else {
             return Answer::Failed(Script::crashed("the page has no window"));
         };
-        let milliseconds = i32::try_from(self.limits.time.as_millis()).unwrap_or(i32::MAX);
+        let remaining = (deadline - js_sys::Date::now()).max(0.0);
+        let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
         let (promise, handle) = sleep(&window, milliseconds);
         let mut timer = pin!(JsFuture::from(promise));
         let mailbox = &self.mailbox;
@@ -270,15 +469,22 @@ impl WebIsolate {
         }
     }
 
-    async fn exchange(&mut self, request: &str) -> Result<Reply, Failure> {
+    fn deadline(&self) -> f64 {
+        js_sys::Date::now() + self.limits.time.as_secs_f64() * 1000.0
+    }
+
+    async fn answered(&mut self, message: &JsValue) -> Result<Answer, Failure> {
         self.mailbox.borrow_mut().messages.clear();
         self.worker
-            .post_message(&JsValue::from_str(request))
+            .post_message(message)
             .map_err(|error| Script::crashed(&described(&error)))?;
-        match self.receive().await {
-            Answer::Reply(reply) => Ok(reply),
-            Answer::Failed(failure) => Err(failure),
-            Answer::Started(_) => Err(misunderstood()),
+        let deadline = self.deadline();
+        loop {
+            match self.receive(deadline).await {
+                Answer::Asked(asked) => self.page.handle(asked),
+                Answer::Failed(failure) => return Err(failure),
+                answer => return Ok(answer),
+            }
         }
     }
 
@@ -287,6 +493,48 @@ impl WebIsolate {
             return Err(failure.clone());
         }
         let outcome = self.exchange(request).await;
+        self.failing(outcome)
+    }
+
+    async fn exchange(&mut self, request: &str) -> Result<Reply, Failure> {
+        match self.answered(&JsValue::from_str(request)).await? {
+            Answer::Reply(reply) => Ok(reply),
+            _ => Err(misunderstood()),
+        }
+    }
+
+    async fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
+        let (settle, bytes) = Script::settlement(completion, &self.page.verdicts());
+        let message = Object::new();
+        let crashed = |error: JsValue| Script::crashed(&described(&error));
+        Reflect::set(&message, &"settle".into(), &settle.into()).map_err(crashed)?;
+        if let Some(bytes) = bytes {
+            Reflect::set(
+                &message,
+                &"bytes".into(),
+                &Uint8Array::from(bytes.as_slice()),
+            )
+            .map_err(crashed)?;
+        }
+        match self.answered(&message).await? {
+            Answer::Settled => Ok(()),
+            _ => Err(misunderstood()),
+        }
+    }
+
+    async fn resumed(&mut self) -> Result<bool, Failure> {
+        let mut resumed = false;
+        loop {
+            let next = self.page.completions.borrow_mut().pop_front();
+            let Some(completion) = next else {
+                return Ok(resumed);
+            };
+            resumed = true;
+            self.complete(completion).await?;
+        }
+    }
+
+    fn failing<T>(&mut self, outcome: Result<T, Failure>) -> Result<T, Failure> {
         if let Err(failure) = &outcome {
             self.failed = Some(failure.clone());
             self.worker.terminate();
@@ -300,16 +548,34 @@ impl Engine for Web {
 
     async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
         let deployment = Deployment::at(&plugin.marketplace);
-        let script =
-            Script::prepare(&deployment, &plugin.entry, &self.version, self.limits).await?;
-        let mut isolate = spawn(script, self.limits)?;
-        match isolate.receive().await {
-            Answer::Started(offered) => {
-                isolate.offered = offered;
-                Ok(isolate)
+        let page = Page {
+            gate: Gate::new(plugin.grant.clone(), Target::Web),
+            context: Cell::new(Context::default()),
+            completions: Completions::default(),
+            effects: RefCell::default(),
+            notify: self.notify.clone(),
+            listing: Rc::clone(&self.listing),
+        };
+        let script = Script::prepare(
+            &deployment,
+            &plugin.entry,
+            &self.version,
+            self.limits,
+            &page.verdicts(),
+        )
+        .await?;
+        let mut isolate = spawn(script, self.limits, page)?;
+        let deadline = isolate.deadline();
+        loop {
+            match isolate.receive(deadline).await {
+                Answer::Asked(asked) => isolate.page.handle(asked),
+                Answer::Started(offered) => {
+                    isolate.offered = offered;
+                    return Ok(isolate);
+                }
+                Answer::Failed(failure) => return Err(failure),
+                _ => return Err(misunderstood()),
             }
-            Answer::Failed(failure) => Err(failure),
-            Answer::Reply(_) => Err(misunderstood()),
         }
     }
 }
@@ -325,7 +591,17 @@ impl Isolate for WebIsolate {
         member: &str,
         arguments: &[Value],
     ) -> Result<Reply, Failure> {
-        self.sent(&Script::request(offer, member, arguments)).await
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        self.page.context.set(Context {
+            headless: false,
+            key: offer == Offer::Screen && matches!(member, "key" | "event"),
+        });
+        let request = Script::request(offer, member, arguments, &self.page.verdicts());
+        let outcome = self.exchange(&request).await;
+        self.page.context.set(Context::default());
+        self.failing(outcome)
     }
 
     async fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
@@ -341,5 +617,17 @@ impl Isolate for WebIsolate {
 
     async fn show(&mut self, shown: bool) -> Result<(), Failure> {
         self.sent(&Script::showing(shown)).await.map(drop)
+    }
+
+    async fn resume(&mut self) -> Result<bool, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let outcome = self.resumed().await;
+        self.failing(outcome)
+    }
+
+    fn effects(&mut self) -> Vec<Effect> {
+        self.page.effects.take()
     }
 }

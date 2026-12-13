@@ -4,12 +4,13 @@ use std::{
     convert::identity,
     future,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use rquickjs::{
     Coerced, Context, Ctx, Error, Exception, Function, Module, Object, Persistent, Promise,
-    Runtime, String as JsString, Value as JsValue,
+    Runtime, String as JsString, TypedArray, Value as JsValue,
     context::intrinsic,
     function::This,
     loader::{ImportAttributes, Loader, Resolver},
@@ -20,11 +21,13 @@ use rquickjs::{
 use crate::{
     Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
     Settlement, Streams, Value,
+    capability::{Completion, Context as Moment, Effect, Gate, Target},
     failure::{
         Cause, Failure, NOTHING, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized,
         overtime,
     },
     marketplace::Marketplace,
+    perform::{Host, Listing, Notify},
     strip::{Language, Stripped, strip},
     text::Utf8,
 };
@@ -32,6 +35,8 @@ use crate::{
 const PRELUDE: &str = include_str!("prelude.ts");
 const PRELUDE_NAME: &str = "tx:prelude";
 const PLAIN: &str = include_str!("plain.ts");
+const CAPABILITIES: &str = include_str!("capabilities.ts");
+const CAPABILITIES_NAME: &str = "tx:capabilities";
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
 const REQUESTS_NAME: &str = "tx:requests";
@@ -61,6 +66,8 @@ type Intrinsics = (
 pub struct Desktop {
     version: String,
     limits: Limits,
+    notify: Option<Notify>,
+    listing: Listing,
 }
 
 impl Desktop {
@@ -69,6 +76,17 @@ impl Desktop {
         Self {
             version: version.to_owned(),
             limits,
+            notify: None,
+            listing: Arc::new(Vec::new),
+        }
+    }
+
+    #[must_use]
+    pub fn serving(self, notify: Option<Notify>, listing: Listing) -> Self {
+        Self {
+            notify,
+            listing,
+            ..self
         }
     }
 }
@@ -385,6 +403,26 @@ fn emitter<'js>(ctx: &Ctx<'js>, slot: &Slot) -> rquickjs::Result<Function<'js>> 
     })
 }
 
+fn exported<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    code: &str,
+    export: &str,
+) -> rquickjs::Result<Function<'js>> {
+    let (module, _) = Module::declare(ctx.clone(), name, code)?.eval()?;
+    module.get(export)
+}
+
+fn requester<'js>(ctx: &Ctx<'js>, capabilities: &Rc<Host>) -> rquickjs::Result<Function<'js>> {
+    let capabilities = Rc::clone(capabilities);
+    Function::new(
+        ctx.clone(),
+        move |id: u32, kind: String, json: String, bytes: Option<Vec<u8>>| {
+            capabilities.request(id, &kind, &json, bytes)
+        },
+    )
+}
+
 #[derive(Default)]
 struct Input {
     text: Utf8,
@@ -403,6 +441,7 @@ pub struct DesktopIsolate {
     offered: Offered,
     failed: Option<Failure>,
     streams: Slot,
+    capabilities: Rc<Host>,
     context: Context,
     _runtime: Runtime,
 }
@@ -465,7 +504,13 @@ impl Desktop {
         let prelude = strip(PRELUDE_NAME, PRELUDE, Language::TypeScript)?;
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
+        let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
         let streams: Slot = Rc::default();
+        let capabilities = Rc::new(Host::new(
+            Gate::new(plugin.grant.clone(), Target::Desktop),
+            self.notify.clone(),
+            Arc::clone(&self.listing),
+        ));
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
             let host: Object = sandbox.run(&ctx, || {
@@ -473,16 +518,16 @@ impl Desktop {
                 for name in AMBIENT {
                     globals.remove(name)?;
                 }
-                let (checks, _) = Module::declare(ctx.clone(), PLAIN_NAME, plain.code)?.eval()?;
-                let copied: Function = checks.get("copied")?;
-                let (asking, _) =
-                    Module::declare(ctx.clone(), REQUESTS_NAME, requests.code)?.eval()?;
-                let ask: Function = asking.get("requests")?;
-                let (module, _) =
-                    Module::declare(ctx.clone(), PRELUDE_NAME, prelude.code)?.eval()?;
-                let install: Function = module.get("install")?;
-                let emit = emitter(&ctx, &streams)?;
-                install.call((self.version.as_str(), copied, ask, emit))
+                let copied = exported(&ctx, PLAIN_NAME, &plain.code, "copied")?;
+                let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
+                let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
+                let connection: Object = connect.call((requester(&ctx, &capabilities)?,))?;
+                let hooks = Object::new(ctx.clone())?;
+                hooks.set("ask", ask)?;
+                hooks.set("connection", connection)?;
+                hooks.set("emit", emitter(&ctx, &streams)?)?;
+                let install = exported(&ctx, PRELUDE_NAME, &prelude.code, "install")?;
+                install.call((self.version.as_str(), copied, hooks))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
@@ -505,6 +550,7 @@ impl Desktop {
             offered,
             failed: None,
             streams,
+            capabilities,
             context,
             _runtime: runtime,
         })
@@ -558,6 +604,14 @@ impl Isolate for DesktopIsolate {
     fn show(&mut self, shown: bool) -> impl Future<Output = Result<(), Failure>> {
         future::ready(DesktopIsolate::show(self, shown))
     }
+
+    fn resume(&mut self) -> impl Future<Output = Result<bool, Failure>> {
+        future::ready(DesktopIsolate::resume(self))
+    }
+
+    fn effects(&mut self) -> Vec<Effect> {
+        self.capabilities.effects()
+    }
 }
 
 impl DesktopIsolate {
@@ -577,6 +631,10 @@ impl DesktopIsolate {
         let arguments = Value::Array(arguments.to_vec()).to_string();
         let sandbox = &self.sandbox;
         let host = &self.host;
+        let _during = self.capabilities.during(Moment {
+            headless: false,
+            key: offer == Offer::Screen && matches!(member, "key" | "event"),
+        });
         let outcome: Result<Reply, Failure> = self.context.with(|ctx| {
             let _armed = sandbox.arm();
             let (host, result) = sandbox.run(&ctx, || {
@@ -644,12 +702,49 @@ impl DesktopIsolate {
             return Err(failure.clone());
         }
         self.streams.replace(Some(streams));
+        let during = self.capabilities.during(Moment {
+            headless: true,
+            key: false,
+        });
         let outcome = self.drive(invocation);
+        drop(during);
         self.streams.replace(None);
         if let Err(failure) = &outcome {
             self.failed = Some(failure.clone());
         }
         outcome
+    }
+
+    pub fn resume(&mut self) -> Result<bool, Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        let mut resumed = false;
+        while let Some(completion) = self.capabilities.ready() {
+            resumed = true;
+            if let Err(failure) = self.complete(completion) {
+                self.failed = Some(failure.clone());
+                return Err(failure);
+            }
+        }
+        Ok(resumed)
+    }
+
+    fn complete(&self, completion: Completion) -> Result<(), Failure> {
+        let sandbox = &self.sandbox;
+        let (ok, text, bytes) = match completion.outcome {
+            Ok(delivery) => (true, delivery.value.to_string(), delivery.bytes),
+            Err(message) => (false, message, None),
+        };
+        self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            sandbox.run(&ctx, || {
+                let host = self.host.clone().restore(&ctx)?;
+                let bytes = bytes.map(|b| TypedArray::new(ctx.clone(), b)).transpose()?;
+                host.get::<_, Function>("complete")?
+                    .call::<_, ()>((completion.id, ok, text, bytes))
+            })
+        })
     }
 
     fn drive(&self, invocation: &Invocation) -> Result<Ending, Failure> {
@@ -668,7 +763,18 @@ impl DesktopIsolate {
         })?;
         let mut input = Input::default();
         loop {
-            match self.step(&result)? {
+            let step = self.step(&result)?;
+            if !matches!(step, Step::Ended(_))
+                && let Some(completion) = self
+                    .capabilities
+                    .outstanding()
+                    .then(|| self.capabilities.wait())
+                    .flatten()
+            {
+                self.complete(completion)?;
+                continue;
+            }
+            match step {
                 Step::Ended(ending) => return Ok(ending),
                 Step::Stuck => return Err(Failure::new(Cause::Exception, UNSETTLED)),
                 Step::Reading => {

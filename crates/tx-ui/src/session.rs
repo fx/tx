@@ -4,7 +4,9 @@ use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
 use std::time::Instant;
 
 use serde_json::Value;
-use tx_plugin::{Cause, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement};
+use tx_plugin::{
+    Cause, Effect, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement,
+};
 
 use crate::{
     Content, Description, Drawing, Frame, Interactive, Key, Node, Press, Reserved, Size, Style,
@@ -55,7 +57,7 @@ fn emphasis(text: String) -> Node {
     Node::text(text).styled(Style::from(Variable::Strong))
 }
 
-fn hint() -> Node {
+pub(crate) fn hint() -> Node {
     Node::text(KEYS).styled(Style::from(Variable::Chrome))
 }
 
@@ -75,7 +77,7 @@ fn redact(message: &str, marketplace: &Path) -> String {
     })
 }
 
-fn wrapped(text: &str, columns: u16) -> Vec<String> {
+pub(crate) fn wrapped(text: &str, columns: u16) -> Vec<String> {
     let columns = u32::from(columns).max(1);
     let mut lines = Vec::new();
     for line in text.split('\n') {
@@ -275,6 +277,33 @@ impl<E: Engine> Session<E> {
 
     pub async fn delivered(&mut self) {
         self.view().await;
+    }
+
+    pub fn effects(&mut self) -> Vec<Effect> {
+        match &mut self.shown {
+            Shown::Running(running) => running.isolate.effects(),
+            Shown::Failed(_) => Vec::new(),
+        }
+    }
+
+    pub async fn resume(&mut self) {
+        let now = self.clock.now();
+        let Shown::Running(running) = &mut self.shown else {
+            return;
+        };
+        match running.isolate.resume().await {
+            Ok(true) => {
+                let outcome = Self::asked(running, now).await;
+                self.after(outcome).await;
+            }
+            Ok(false) => {}
+            Err(failure) => self.fail(failure),
+        }
+    }
+
+    pub async fn reload(&mut self, plugin: Plugin) {
+        self.launch.plugin = plugin;
+        self.start().await;
     }
 
     pub async fn image_arrived(&mut self) {

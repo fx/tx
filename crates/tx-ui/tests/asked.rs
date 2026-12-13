@@ -2,7 +2,8 @@ use std::{cell::RefCell, future, path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
 use tx_plugin::{
-    Engine, Failure, HostRequest, Isolate, Offer, Offered, Plugin, Reply, Settlement, block_on,
+    Effect, Engine, Failure, HostRequest, Isolate, Offer, Offered, Plugin, Reply, Settlement,
+    block_on,
 };
 use tx_ui::{Launch, Session, Size, Steady};
 
@@ -79,6 +80,14 @@ impl Isolate for Asking {
     fn show(&mut self, _: bool) -> impl Future<Output = Result<(), Failure>> {
         future::ready(Ok(()))
     }
+
+    fn resume(&mut self) -> impl Future<Output = Result<bool, Failure>> {
+        future::ready(Ok(false))
+    }
+
+    fn effects(&mut self) -> Vec<Effect> {
+        Vec::new()
+    }
 }
 
 #[test]
@@ -92,6 +101,7 @@ fn a_second_dialog_asked_for_while_one_is_open_is_refused_never_dropped() {
             plugin: Plugin {
                 marketplace: PathBuf::new(),
                 entry: String::from("index.ts"),
+                grant: tx_plugin::Grant::default(),
             },
             name: String::from("twice"),
             args: Vec::new(),

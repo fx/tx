@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 13] = [
+pub const SCENARIOS: [(&str, Scenario); 14] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -47,6 +47,10 @@ pub const SCENARIOS: [(&str, Scenario); 13] = [
     (
         "a deployment redirect is refused, never followed",
         redirected,
+    ),
+    (
+        "an approved plugin fetches without credentials and is refused a redirect and exec",
+        approved,
     ),
 ];
 
@@ -148,6 +152,7 @@ fn run_natively(
         plugin: Plugin {
             marketplace: deployment.marketplace(marketplace),
             entry: entry.to_owned(),
+            grant: tx_plugin::Grant::default(),
         },
         name: entry.split('/').next().unwrap_or(entry).to_owned(),
         args: Vec::new(),
@@ -523,7 +528,7 @@ fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             "?plugin=update",
             "\"update\" is reserved for a command of tx",
         ),
-        ("?plugin=secret", "is withheld"),
+        ("?plugin=secret", "secret needs your approval"),
         ("?plugin=ancient", "requires tx >=99.0.0"),
     ];
     for (query, wanted) in cases {
@@ -746,4 +751,63 @@ fn redirected(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "no redirect target was requested and no redirected asset was drawn",
     ));
     Ok(notes)
+}
+
+fn displays(page: &mut Page<'_>, marker: &str, wanted: &str) -> Result<String, String> {
+    let screen = page.shows(marker)?;
+    let shown = squashed(&screen.text.concat());
+    if shown.contains(&squashed(wanted)) {
+        Ok(screen.flat())
+    } else {
+        Err(format!(
+            "the screen does not show \"{wanted}\"\n{}",
+            screen.text.join("\n")
+        ))
+    }
+}
+
+fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=granted", TALL)?;
+    displays(&mut page, "granted needs your approval", origin)?;
+    page.evaluate("document.cookie = \"tx-session=1; path=/\"")?;
+    let ambient = page.evaluate(&format!(
+        "fetch(\"{}\").then((response) => response.text())",
+        server::ECHO
+    ))?;
+    if ambient.as_str() != Some("cookie sent referer sent") {
+        return Err(format!(
+            "the page's own request did not carry the cookie and referer the control needs: {ambient}"
+        ));
+    }
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("granted ready")?;
+    page.key(&letter("f").down)?;
+    let fetched = displays(
+        &mut page,
+        "fetched:",
+        "fetched: 200 cookie absent referer absent",
+    )?;
+    page.key(&letter("r").down)?;
+    let bounced = displays(
+        &mut page,
+        "bounced:",
+        "tx.fetch on the web follows no redirect",
+    )?;
+    page.key(&letter("x").down)?;
+    let ran = displays(&mut page, "ran:", "a browser cannot run a local program")?;
+    page.close()?;
+    let mut page = open(context, "?plugin=granted", HEIGHT)?;
+    page.shows("granted ready")?;
+    page.close()?;
+    Ok(vec![fetched, bounced, ran])
+}
+
+fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    context.deployment.grant(&origin)?;
+    context.deployment.offer(&[fixtures::GRANTED])?;
+    let outcome = granted(context, &origin);
+    context.deployment.offer(&[])?;
+    outcome
 }

@@ -15,6 +15,7 @@ pub const ELSEWHERE: &str = "elsewhere";
 pub const OLD: &str = "aaa-old";
 pub const BROKEN: &str = "aab-broken";
 pub const LAUNCH: &str = "launch";
+pub const GRANTED: &str = "granted";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
@@ -27,6 +28,8 @@ const REJECTED_THROW: &str = "tx.mount({\n  view: () => ({ type: \"text\", text:
 const REJECTED_START: &str = "void Promise.reject(new Error(\"rejected while starting\"));\ntx.mount({ view: () => ({ type: \"text\", text: \"started anyway\" }) });\n";
 
 const REJECTED_KEY: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"reject ready\" }),\n  key: () => {\n    void Promise.reject(new Error(\"rejected on a key\"));\n  },\n});\n";
+
+const GRANTED_PLUGIN: &str = "const base = \"ORIGIN\";\nlet shown = \"granted ready\";\nconst report = (label: string, work: Promise<string>): Promise<void> =>\n  work.then(\n    (text) => {\n      shown = `${label}: ${text}`;\n    },\n    (error: unknown) => {\n      shown = `${label}: ${String(error)}`;\n    },\n  );\ntx.mount({\n  view: () => ({ type: \"col\", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: \"text\", text })) }),\n  key: (key: { key: string }) => {\n    if (key.key === \"f\") return report(\"fetched\", tx.fetch({ url: `${base}ECHO` }).then((response) => `${response.status} ${response.text}`));\n    if (key.key === \"r\") return report(\"bounced\", tx.fetch({ url: `${base}BOUNCE` }).then((response) => `${response.status}`));\n    if (key.key === \"x\") return report(\"ran\", tx.exec({ program: \"printf\", args: [\"ran\"] }).then((ran) => ran.stdout));\n  },\n});\n";
 
 const BOARD: &str = r#"import { label } from "./lib.ts";
 
@@ -259,8 +262,13 @@ impl Deployment {
             claims.to_string().as_bytes(),
         )?;
         write(&launch.join("counter/index.ts"), COUNTER.as_bytes())?;
-        let demo = deployment.marketplace(DEMO);
-        let source = repository.join("plugins/demo");
+        deployment.demonstrate(&repository.join("plugins/demo"))?;
+        deployment.offer(&[])?;
+        Ok(deployment)
+    }
+
+    fn demonstrate(&self, source: &Path) -> Result<(), String> {
+        let demo = self.marketplace(DEMO);
         write(
             &demo.join(".tx/config.json"),
             json!({ "plugins": [{ "name": "demo", "entry": "index.ts" }] })
@@ -277,8 +285,25 @@ impl Deployment {
             let name = asset.file_name().unwrap_or_default();
             write(&demo.join("assets").join(name), &bytes)?;
         }
-        deployment.offer(&[])?;
-        Ok(deployment)
+        Ok(())
+    }
+
+    pub fn grant(&self, origin: &str) -> Result<(), String> {
+        let granted = self.marketplace(GRANTED);
+        let manifest = json!({ "plugins": [{
+            "name": "granted",
+            "entry": "index.ts",
+            "capabilities": { "fetch": [origin], "exec": ["printf"] },
+        }] });
+        write(
+            &granted.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        let plugin = GRANTED_PLUGIN
+            .replace("ORIGIN", origin)
+            .replace("ECHO", crate::server::ECHO)
+            .replace("BOUNCE", crate::server::BOUNCE);
+        write(&granted.join("index.ts"), plugin.as_bytes())
     }
 
     pub fn offer(&self, added: &[&str]) -> Result<(), String> {

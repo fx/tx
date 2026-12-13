@@ -154,13 +154,37 @@ impl Sandbox {
         directory: &str,
         arguments: &[&str],
     ) -> Outcome {
+        self.converse(git, environment, directory, arguments, None)
+    }
+
+    pub fn answering(&self, answer: &str, arguments: &[&str]) -> Outcome {
+        self.converse(
+            &SystemGit,
+            self.environment(),
+            "work",
+            arguments,
+            Some(answer),
+        )
+    }
+
+    fn converse(
+        &self,
+        git: &dyn Git,
+        environment: Environment,
+        directory: &str,
+        arguments: &[&str],
+        answer: Option<&str>,
+    ) -> Outcome {
         let mut out = Vec::new();
         let mut err = Vec::new();
+        let mut input = answer.unwrap_or_default().as_bytes();
         let mut context = Context {
             directory: self.path(directory),
             environment,
             version: VERSION.to_owned(),
             git,
+            terminal: answer.is_some(),
+            input: &mut input,
             out: &mut out,
             err: &mut err,
         };

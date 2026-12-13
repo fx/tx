@@ -63,6 +63,7 @@ impl Market {
             .start(&Plugin {
                 marketplace: self.0.path().to_path_buf(),
                 entry: String::from("index.ts"),
+                grant: tx_plugin::Grant::default(),
             })
             .expect("the plugin starts")
     }

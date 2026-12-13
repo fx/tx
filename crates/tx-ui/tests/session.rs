@@ -3,10 +3,10 @@ use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Durat
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
-    Appearance, Clock, First, Frame, Glyph, Home, Hue, Inbox, KEYS, Launch, Message, Modifier,
-    Modifiers, Pacer, Press, Reserved, Session, Sessions, Size, Start, Steady, Theme, Update,
-    Variable, Waited, Waiting, diagnostic, layout, press, serve, unclaimed, unclaimed_on_the_web,
-    width,
+    Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, KEYS, Launch,
+    Message, Modifier, Modifiers, Opening, Pacer, Press, Reserved, Session, Sessions, Size, Start,
+    Steady, Theme, Update, Variable, Waited, Waiting, diagnostic, layout, press, serve, unclaimed,
+    unclaimed_on_the_web, width,
 };
 
 const SIZE: Size = Size {
@@ -21,6 +21,18 @@ const TALL: Size = Size {
 
 struct Market {
     directory: TempDir,
+}
+
+struct Served(Launch);
+
+impl Directory for Served {
+    fn open(&self, _: &str) -> Opening {
+        Opening::Launch(self.0.clone())
+    }
+
+    fn approve(&self, _: &Approval) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 impl Market {
@@ -45,6 +57,7 @@ impl Market {
             plugin: Plugin {
                 marketplace: self.root().to_path_buf(),
                 entry: String::from("index.ts"),
+                grant: tx_plugin::Grant::default(),
             },
             name: String::from("sample"),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -72,6 +85,7 @@ impl Market {
                 first: First::Plugin(self.launch(&[])),
             },
             Rc::new(clock.clone()),
+            Box::new(Served(self.launch(&[]))),
             TALL,
         ))
     }
@@ -1357,6 +1371,54 @@ fn a_flood_of_messages_does_not_hold_back_the_confirmation_flash() {
     assert!(seen[3..].iter().all(|(_, _, answered)| !answered));
 }
 
+const COPIER: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"copier\" }),\n  key: () => { tx.clipboard.write(\"copied\"); },\n});\n";
+
+#[test]
+fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_write() {
+    let clock = Manual::default();
+    let market = Market::new(COPIER);
+    let mut launch = market.launch(&[]);
+    launch.plugin.grant.clipboard = true;
+    let approval = Approval {
+        name: String::from("sample"),
+        marketplace: String::from("market"),
+        text: vec![String::from("Marketplace market declares the clipboard.")],
+        request: serde_json::Value::Null,
+    };
+    let sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Approval(approval),
+        },
+        Rc::new(clock.clone()),
+        Box::new(Served(launch)),
+        TALL,
+    ));
+    let script = ["y", "c"]
+        .into_iter()
+        .map(|name| Waited::Message(Message::Press(key(name))))
+        .chain([Waited::Message(Message::Wake)])
+        .collect();
+    let mut inbox = scripted(&clock, Duration::from_millis(10), script);
+    let mut seen = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        let line = update.frame.text().into_iter().next().unwrap_or_default();
+        seen.push((line, update.clipboard));
+        true
+    }));
+    let copied = Some(String::from("copied"));
+    assert_eq!(
+        seen,
+        [
+            (String::from("sample needs your approval"), None),
+            (String::from("copier"), None),
+            (String::from("copier"), copied),
+            (String::from("copier"), None),
+        ]
+    );
+}
+
 #[test]
 fn a_host_notice_has_no_deadline_and_a_tick_leaves_it_alone() {
     let mut sessions = block_on(Sessions::start(
@@ -1366,6 +1428,7 @@ fn a_host_notice_has_no_deadline_and_a_tick_leaves_it_alone() {
             first: First::Home,
         },
         Rc::new(Manual::default()),
+        Box::new(Served(Market::new("").launch(&[]))),
         TALL,
     ));
     let before = sessions.frame().text();

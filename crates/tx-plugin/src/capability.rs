@@ -1,0 +1,412 @@
+use serde_json::{Map, Value, json};
+
+pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
+pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
+pub const OUTPUT_BOUND: usize = 1024 * 1024;
+pub const HOPS: usize = 10;
+pub const UNKNOWN: &str = "the plugin asked for a capability in a form tx does not know";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grant {
+    pub clipboard: bool,
+    pub storage: bool,
+    pub fetch: Vec<String>,
+    pub exec: Vec<String>,
+    pub plugins: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Context {
+    pub headless: bool,
+    pub key: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Desktop,
+    Web,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Clipboard(String),
+    Open(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginInfo {
+    pub name: String,
+    pub marketplace: String,
+    pub description: Option<String>,
+}
+
+impl PluginInfo {
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        let mut info = Map::new();
+        info.insert("name".to_owned(), Value::from(self.name.clone()));
+        info.insert(
+            "marketplace".to_owned(),
+            Value::from(self.marketplace.clone()),
+        );
+        if let Some(description) = &self.description {
+            info.insert("description".to_owned(), Value::from(description.clone()));
+        }
+        Value::Object(info)
+    }
+}
+
+#[must_use]
+pub fn listing(plugins: &[PluginInfo]) -> Value {
+    Value::Array(plugins.iter().map(PluginInfo::to_value).collect())
+}
+
+#[must_use]
+pub fn origin(scheme: &str, host: &str, port: Option<u16>) -> Option<String> {
+    let scheme = scheme.trim_end_matches(':').to_ascii_lowercase();
+    let default = match scheme.as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let host = host.to_ascii_lowercase();
+    Some(match port.filter(|port| *port != default) {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
+}
+
+fn refused(capability: &str) -> String {
+    format!(
+        "tx.{capability} is refused: the plugin has not declared the {capability} capability, or it was not approved"
+    )
+}
+
+fn unanswered(member: &str) -> String {
+    format!(
+        "tx.{member} is refused: it is honoured only while the plugin's screen answers a key the user pressed"
+    )
+}
+
+fn headless(member: &str) -> String {
+    format!("tx.{member} is refused in a headless command")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FetchRequest {
+    pub url: String,
+    pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecRequest {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub stdin: Option<String>,
+    pub attach: bool,
+}
+
+const MALFORMED: &str = "the plugin's request is malformed";
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn optional(value: &Value, key: &str) -> Result<Option<String>, String> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(MALFORMED.to_owned()),
+    }
+}
+
+impl FetchRequest {
+    pub fn parse(json: &str, bytes: Option<Vec<u8>>) -> Result<Self, String> {
+        let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
+        let url = text(&value, "url").ok_or(MALFORMED)?;
+        let method = optional(&value, "method")?.unwrap_or_else(|| "GET".to_owned());
+        let mut headers = Vec::new();
+        if let Some(listed) = value.get("headers").and_then(Value::as_object) {
+            for (name, field) in listed {
+                headers.push((name.clone(), field.as_str().ok_or(MALFORMED)?.to_owned()));
+            }
+        }
+        let body = match optional(&value, "body")? {
+            Some(body) => Some(body.into_bytes()),
+            None => bytes,
+        };
+        Ok(Self {
+            url,
+            method,
+            headers,
+            body,
+        })
+    }
+}
+
+impl ExecRequest {
+    pub fn parse(json: &str) -> Result<Self, String> {
+        let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
+        let program = text(&value, "program").ok_or(MALFORMED)?;
+        let mut args = Vec::new();
+        if let Some(listed) = value.get("args").and_then(Value::as_array) {
+            for arg in listed {
+                args.push(arg.as_str().ok_or(MALFORMED)?.to_owned());
+            }
+        }
+        Ok(Self {
+            program,
+            args,
+            cwd: optional(&value, "cwd")?,
+            stdin: optional(&value, "stdin")?,
+            attach: value
+                .get("attach")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gate {
+    grant: Grant,
+    target: Target,
+}
+
+impl Gate {
+    #[must_use]
+    pub fn new(grant: Grant, target: Target) -> Self {
+        Self { grant, target }
+    }
+
+    pub fn clipboard(&self, context: Context, text: &str) -> Result<(), String> {
+        if !self.grant.clipboard {
+            return Err(refused("clipboard"));
+        }
+        if context.headless {
+            return Err(headless("clipboard.write"));
+        }
+        if !context.key {
+            return Err(unanswered("clipboard.write"));
+        }
+        if text.len() > CLIPBOARD_BOUND {
+            return Err(oversized_clipboard());
+        }
+        Ok(())
+    }
+
+    pub fn open(&self, context: Context) -> Result<(), String> {
+        if !self.grant.plugins {
+            return Err(refused("plugins"));
+        }
+        if context.headless {
+            return Err(headless("plugins.open"));
+        }
+        if !context.key {
+            return Err(unanswered("plugins.open"));
+        }
+        Ok(())
+    }
+
+    pub fn list(&self) -> Result<(), String> {
+        if self.grant.plugins {
+            Ok(())
+        } else {
+            Err(refused("plugins"))
+        }
+    }
+
+    pub fn fetch(&self, url: &str, origin: Option<&str>) -> Result<(), String> {
+        if self.grant.fetch.is_empty() {
+            return Err(refused("fetch"));
+        }
+        let Some(origin) = origin else {
+            return Err(format!(
+                "tx.fetch is refused: {url:?} is not an absolute http or https URL without credentials"
+            ));
+        };
+        if self.grant.fetch.iter().any(|granted| granted == origin) {
+            Ok(())
+        } else {
+            Err(format!(
+                "tx.fetch is refused: {origin} is not an origin the plugin declared"
+            ))
+        }
+    }
+
+    pub fn exec(&self, context: Context, request: &ExecRequest) -> Result<(), String> {
+        if self.target == Target::Web {
+            return Err("tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program".to_owned());
+        }
+        if self.grant.exec.is_empty() {
+            return Err(refused("exec"));
+        }
+        if !self.grant.exec.contains(&request.program) {
+            return Err(format!(
+                "tx.exec is refused: {:?} is not a program the plugin declared",
+                request.program
+            ));
+        }
+        if request.attach && !context.headless {
+            return Err(
+                "tx.exec is refused: attach is offered only in a headless command".to_owned(),
+            );
+        }
+        if request.attach && request.stdin.is_some() {
+            return Err("tx.exec is refused: attach cannot be combined with stdin".to_owned());
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn verdicts(&self, context: Context, names: &[String]) -> Value {
+        let verdict = |outcome: Result<(), String>| outcome.err().map_or(Value::Null, Value::from);
+        json!({
+            "clipboard": verdict(self.clipboard(context, "")),
+            "open": verdict(self.open(context)),
+            "names": if self.grant.plugins { names } else { &[] },
+            "bound": CLIPBOARD_BOUND,
+            "oversized": oversized_clipboard(),
+        })
+    }
+}
+
+#[must_use]
+pub fn oversized_clipboard() -> String {
+    format!("tx.clipboard.write is refused: the text is larger than {CLIPBOARD_BOUND} bytes")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetched {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub bytes: Vec<u8>,
+}
+
+#[must_use]
+pub fn decoded(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[must_use]
+pub fn joined(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut joined: Vec<(String, String)> = Vec::new();
+    for (name, value) in headers {
+        let name = name.to_ascii_lowercase();
+        match joined.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, values)) => {
+                values.push_str(", ");
+                values.push_str(&value);
+            }
+            None => joined.push((name, value)),
+        }
+    }
+    joined
+}
+
+impl Fetched {
+    #[must_use]
+    pub fn delivery(self) -> Delivery {
+        let headers: Map<String, Value> = self
+            .headers
+            .into_iter()
+            .map(|(name, value)| (name, Value::from(value)))
+            .collect();
+        Delivery {
+            value: json!({ "status": self.status, "headers": headers, "text": decoded(&self.bytes) }),
+            bytes: Some(self.bytes),
+        }
+    }
+}
+
+#[must_use]
+pub fn too_large(url: &str) -> String {
+    format!("tx.fetch failed: the response to {url} is larger than {RESPONSE_BOUND} bytes")
+}
+
+#[must_use]
+pub fn unowned(name: &str) -> String {
+    format!(
+        "tx.plugins.open is refused: no plugin is named {}",
+        Value::from(name)
+    )
+}
+
+#[must_use]
+pub fn is_redirect(status: u16, location: bool) -> bool {
+    location && matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delivery {
+    pub value: Value,
+    pub bytes: Option<Vec<u8>>,
+}
+
+impl Delivery {
+    #[must_use]
+    pub fn value(value: Value) -> Self {
+        Self { value, bytes: None }
+    }
+}
+
+pub type Outcome = Result<Delivery, String>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    pub id: u32,
+    pub outcome: Outcome,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExecRequest, FetchRequest, MALFORMED, origin};
+
+    #[test]
+    fn an_origin_needs_a_host_and_an_http_scheme() {
+        assert_eq!(origin("https:", "", None), None);
+        assert_eq!(origin("ftp:", "example.com", None), None);
+        assert_eq!(
+            origin("HTTP:", "Example.com", Some(80)),
+            Some(String::from("http://example.com"))
+        );
+    }
+
+    #[test]
+    fn a_request_tx_did_not_form_is_malformed() {
+        let malformed = Some(MALFORMED.to_owned());
+        for json in [
+            "not json",
+            "{}",
+            r#"{"url": "u", "method": 1}"#,
+            r#"{"url": "u", "headers": {"a": 1}}"#,
+        ] {
+            assert_eq!(FetchRequest::parse(json, None).err(), malformed, "{json}");
+        }
+        for json in [
+            "not json",
+            "{}",
+            r#"{"program": "p", "args": [1]}"#,
+            r#"{"program": "p", "stdin": 1}"#,
+        ] {
+            assert_eq!(ExecRequest::parse(json).err(), malformed, "{json}");
+        }
+        assert_eq!(
+            FetchRequest::parse(r#"{"url": "u", "body": "text"}"#, Some(vec![1]))
+                .map(|request| request.body),
+            Ok(Some(b"text".to_vec()))
+        );
+        assert_eq!(
+            FetchRequest::parse(r#"{"url": "u", "headers": {"a": "b"}}"#, None)
+                .map(|request| request.headers),
+            Ok(vec![(String::from("a"), String::from("b"))])
+        );
+    }
+}

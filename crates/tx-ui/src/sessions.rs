@@ -1,14 +1,16 @@
 use std::{path::Path, rc::Rc, time::Duration};
 
-use tx_plugin::{Engine, Failure, Plugin};
+use tx_plugin::{Effect, Engine, Failure, Plugin};
 
 use crate::{
-    Clock, Frame, Launch, Node, Press, Reserved, Session, Size, Theme, diagnostic, layout,
+    Approval, Clock, Directory, Frame, Launch, Modifiers, Node, Opening, Press, Reserved, Session,
+    Size, Theme, approval, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Home {
     Claimed(Launch),
+    Approval(Approval),
     Refused { name: String, failure: Failure },
     Unclaimed,
 }
@@ -17,6 +19,7 @@ pub enum Home {
 pub enum First<I> {
     Home,
     Plugin(Launch),
+    Approval(Approval),
     Refused { name: String, failure: Failure },
     Running { launch: Launch, isolate: I },
 }
@@ -29,6 +32,7 @@ pub struct Start<I> {
 
 enum Showing {
     Session(usize),
+    Approval(Approval),
     Refused { name: String, failure: Failure },
     Unclaimed,
 }
@@ -46,11 +50,13 @@ fn unclaimed() -> Node {
 pub struct Sessions<E: Engine> {
     engine: E,
     clock: Rc<dyn Clock>,
+    directory: Box<dyn Directory>,
     home: Home,
     opened: Vec<Session<E>>,
     showing: Showing,
     size: Size,
     notice: Frame,
+    clipboard: Option<String>,
 }
 
 impl<E: Engine + Clone> Sessions<E> {
@@ -58,20 +64,24 @@ impl<E: Engine + Clone> Sessions<E> {
         engine: E,
         start: Start<E::Isolate>,
         clock: Rc<dyn Clock>,
+        directory: Box<dyn Directory>,
         size: Size,
     ) -> Self {
         let mut sessions = Self {
             engine,
             clock,
+            directory,
             home: start.home,
             opened: Vec::new(),
             showing: Showing::Unclaimed,
             size,
             notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+            clipboard: None,
         };
         match start.first {
             First::Home => sessions.home().await,
             First::Plugin(launch) => sessions.open(launch).await,
+            First::Approval(approval) => sessions.show(Showing::Approval(approval)).await,
             First::Refused { name, failure } => {
                 sessions.show(Showing::Refused { name, failure }).await;
             }
@@ -102,16 +112,101 @@ impl<E: Engine + Clone> Sessions<E> {
         self.current().map(|session| &session.launch().plugin)
     }
 
+    pub fn clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
+    }
+
     pub async fn press(&mut self, press: &Press) {
         match press {
             Press::Reserved(Reserved::Home) => self.home().await,
             Press::Reserved(Reserved::Quit) => {}
-            other => {
-                if let Some(session) = self.current_mut() {
-                    session.press(other).await;
+            Press::Reserved(Reserved::Reload) => self.reload().await,
+            Press::Key(key) | Press::Paste { key, .. } => {
+                if let Showing::Approval(approval) = &self.showing {
+                    if matches!(press, Press::Key(_))
+                        && key.key == "y"
+                        && key.modifiers == Modifiers::default()
+                        && approval::fits(approval, self.size)
+                    {
+                        let approval = approval.clone();
+                        self.approve(&approval).await;
+                    }
+                    return;
                 }
+                if let Some(session) = self.current_mut() {
+                    session.press(press).await;
+                }
+                self.effects().await;
             }
         }
+    }
+
+    pub async fn wake(&mut self) {
+        for session in &mut self.opened {
+            session.resume().await;
+        }
+        self.effects().await;
+    }
+
+    async fn effects(&mut self) {
+        let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
+        let mut opened = None;
+        for effect in effects {
+            match effect {
+                Effect::Clipboard(text) => self.clipboard = Some(text),
+                Effect::Open(name) => opened = Some(name),
+            }
+        }
+        if let Some(name) = opened {
+            let opening = self.directory.open(&name);
+            self.go(opening).await;
+        }
+    }
+
+    async fn approve(&mut self, approval: &Approval) {
+        let opening = match self.directory.approve(approval) {
+            Ok(()) => self.directory.open(&approval.name),
+            Err(message) => approval::refusal(&approval.name, message),
+        };
+        self.go(opening).await;
+    }
+
+    async fn reload(&mut self) {
+        let name = match &self.showing {
+            Showing::Session(index) => self.opened[*index].launch().name.clone(),
+            Showing::Approval(approval) => approval.name.clone(),
+            Showing::Refused { .. } | Showing::Unclaimed => return,
+        };
+        match self.directory.open(&name) {
+            Opening::Launch(launch) => {
+                let size = self.size;
+                if let Some(index) = self.kept(&name) {
+                    let session = &mut self.opened[index];
+                    session.resize(size).await;
+                    session.reload(launch.plugin).await;
+                    self.show(Showing::Session(index)).await;
+                } else {
+                    self.open(launch).await;
+                }
+            }
+            other => self.go(other).await,
+        }
+    }
+
+    async fn go(&mut self, opening: Opening) {
+        match opening {
+            Opening::Launch(launch) => self.open(launch).await,
+            Opening::Approval(approval) => self.show(Showing::Approval(approval)).await,
+            Opening::Refused { name, failure } => {
+                self.show(Showing::Refused { name, failure }).await;
+            }
+        }
+    }
+
+    fn kept(&self, name: &str) -> Option<usize> {
+        self.opened
+            .iter()
+            .position(|session| session.launch().name == name)
     }
 
     pub async fn resize(&mut self, size: Size) {
@@ -146,11 +241,7 @@ impl<E: Engine + Clone> Sessions<E> {
 
     pub async fn open(&mut self, launch: Launch) {
         let size = self.size;
-        let kept = self
-            .opened
-            .iter()
-            .position(|session| session.launch().name == launch.name);
-        let index = if let Some(index) = kept {
+        let index = if let Some(index) = self.kept(&launch.name) {
             if self.index() != Some(index) {
                 self.opened[index].shown(true).await;
             }
@@ -168,6 +259,10 @@ impl<E: Engine + Clone> Sessions<E> {
     pub async fn home(&mut self) {
         match &self.home {
             Home::Claimed(launch) => self.open(launch.clone()).await,
+            Home::Approval(approval) => {
+                let opening = self.directory.open(&approval.name);
+                self.go(opening).await;
+            }
             Home::Refused { name, failure } => {
                 let showing = Showing::Refused {
                     name: name.clone(),
@@ -211,6 +306,7 @@ impl<E: Engine + Clone> Sessions<E> {
     fn render(&mut self) {
         let shown = match &self.showing {
             Showing::Session(_) => return,
+            Showing::Approval(approval) => approval::screen(approval, self.size),
             Showing::Refused { name, failure } => {
                 diagnostic(name, failure, Path::new(""), self.size)
             }

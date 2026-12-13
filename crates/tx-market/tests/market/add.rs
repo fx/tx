@@ -532,7 +532,10 @@ fn withheld_plugins_and_conflicts_are_reported_on_addition() {
     let owned = marketplace_files(&declaring);
     sandbox.directory("work/beta", &files(&owned));
     let first = sandbox.run(&["add", "beta"]);
-    assert!(first.out.contains("Plugin github is withheld"), "{first:?}");
+    assert!(
+        first.out.contains("Withheld until approved: github."),
+        "{first:?}"
+    );
     assert!(
         first.out.contains("tx marketplace remove beta"),
         "{first:?}"

@@ -61,11 +61,6 @@ pub struct Plugin {
 
 impl Plugin {
     #[must_use]
-    pub fn is_withheld(&self) -> bool {
-        !self.capabilities.is_empty() || self.provides || self.uses.is_some()
-    }
-
-    #[must_use]
     pub fn directory(&self) -> PathBuf {
         let mut directory = PathBuf::new();
         for component in Path::new(&self.entry).components() {
@@ -215,7 +210,7 @@ fn list(value: &Value, field: &str, valid: fn(&str) -> bool, expected: &str) -> 
     Ok(items)
 }
 
-fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
+pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
     let members = value
         .as_object()
         .ok_or_else(|| format!("{field}: must be an object"))?;

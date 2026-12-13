@@ -39,6 +39,7 @@ impl Marketplace {
         Plugin {
             marketplace: self.root().to_path_buf(),
             entry: entry.to_owned(),
+            grant: tx_plugin::Grant::default(),
         }
     }
 
@@ -222,6 +223,7 @@ fn an_import_that_leaves_the_marketplace_is_refused_without_reading_it() {
     let nested = Plugin {
         marketplace: marketplace.root().join("market"),
         entry: "nested/index.ts".to_owned(),
+        grant: tx_plugin::Grant::default(),
     };
     let failure = Desktop::new(VERSION, Limits::default())
         .start(&nested)
@@ -311,6 +313,7 @@ fn the_entry_and_the_marketplace_are_contained_too() {
     let gone = Plugin {
         marketplace: marketplace.root().join("gone"),
         entry: "index.ts".to_owned(),
+        grant: tx_plugin::Grant::default(),
     };
     let failure = Desktop::new(VERSION, Limits::default())
         .start(&gone)

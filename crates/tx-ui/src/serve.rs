@@ -9,6 +9,7 @@ pub enum Message {
     Press(Press),
     Resize(Size),
     ImageArrived,
+    Wake,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub struct Update {
     pub frame: Frame,
     pub answered: bool,
     pub plugin: Option<Plugin>,
+    pub clipboard: Option<String>,
 }
 
 pub async fn serve<E: Engine + Clone>(
@@ -37,11 +39,13 @@ pub async fn serve<E: Engine + Clone>(
     send: &mut dyn FnMut(Update) -> bool,
 ) {
     let mut answered = false;
+    sessions.wake().await;
     loop {
         let update = Update {
             frame: sessions.frame().clone(),
             answered,
             plugin: sessions.plugin().cloned(),
+            clipboard: sessions.clipboard(),
         };
         if !send(update) {
             return;
@@ -52,6 +56,7 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
             Waited::Message(Message::ImageArrived) => sessions.image_arrived().await,
+            Waited::Message(Message::Wake) => sessions.wake().await,
             Waited::Timeout => {}
             Waited::Closed => return,
         }

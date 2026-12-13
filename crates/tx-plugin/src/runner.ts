@@ -69,6 +69,7 @@ export interface Configuration {
   readonly entry: string;
   readonly version: string;
   readonly limit: number;
+  readonly verdicts: unknown;
   readonly resolutions: Readonly<Record<string, Readonly<Record<string, Resolution>>>>;
 }
 

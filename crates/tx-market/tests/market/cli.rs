@@ -31,11 +31,14 @@ fn arguments_must_be_text() {
     let sandbox = Sandbox::new();
     let mut out = Vec::new();
     let mut err = Vec::new();
+    let mut input: &[u8] = &[];
     let mut context = Context {
         directory: sandbox.path("work"),
         environment: sandbox.environment(),
         version: VERSION.to_owned(),
         git: &SystemGit,
+        terminal: false,
+        input: &mut input,
         out: &mut out,
         err: &mut err,
     };
