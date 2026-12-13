@@ -7,18 +7,17 @@ use std::{
     path::Path,
 };
 
-use reqwest::blocking::Client;
 use sha2::{Digest, Sha256};
 use tx_market::git::Environment;
 
 use crate::{
     Outcome,
     programs::Programs,
-    release::{self, Release},
+    release::{self, Release, Transport},
 };
 
 pub struct Replacement<'a> {
-    pub client: &'a Client,
+    pub transport: &'a Transport,
     pub release: &'a Release,
     pub platform: &'a str,
     pub programs: &'a dyn Programs,
@@ -80,7 +79,7 @@ fn failed(message: String) -> Outcome {
 
 fn attempt(replacement: &Replacement<'_>) -> Result<Outcome, Outcome> {
     let Replacement {
-        client,
+        transport,
         release,
         platform,
         programs,
@@ -92,7 +91,7 @@ fn attempt(replacement: &Replacement<'_>) -> Result<Outcome, Outcome> {
     let sums_url = release
         .asset("SHA256SUMS")
         .ok_or(failed(format!("release {tag} publishes no SHA256SUMS")))?;
-    let sums = release::fetch(client, sums_url).map_err(failed)?;
+    let sums = transport.fetch(sums_url).map_err(failed)?;
     let expected = checksum(&sums, &asset)
         .ok_or(failed(format!(
             "the SHA256SUMS of release {tag} lists no {asset}"
@@ -117,7 +116,7 @@ fn attempt(replacement: &Replacement<'_>) -> Result<Outcome, Outcome> {
         file: staged.as_file_mut(),
         hasher: Sha256::new(),
     };
-    release::download(client, url, &mut hashing).map_err(failed)?;
+    transport.download(url, &mut hashing).map_err(failed)?;
     release::reason(hashing.flush(), "cannot write the new executable").map_err(failed)?;
     let actual = hashing
         .hasher

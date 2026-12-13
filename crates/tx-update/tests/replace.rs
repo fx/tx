@@ -15,7 +15,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tx_market::git::{Environment, SystemGit};
-use tx_update::{Build, Context, Programs, SystemPrograms};
+use tx_update::{Build, Context, Programs, Releases, SystemPrograms};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -116,6 +116,28 @@ impl Rig {
             .insert(path.to_owned(), ("200 OK".to_owned(), body.to_vec()));
     }
 
+    fn redirect(&self, path: &str, location: &str) {
+        self.routes.lock().expect("the routes").insert(
+            path.to_owned(),
+            (format!("302 Found\r\nlocation: {location}"), Vec::new()),
+        );
+    }
+
+    fn assets(&self, assets: &[(&str, &str)]) {
+        let assets: Vec<String> = assets
+            .iter()
+            .map(|(name, url)| format!(r#"{{"name": "{name}", "browser_download_url": "{url}"}}"#))
+            .collect();
+        self.serve(
+            "/releases/latest",
+            format!(
+                r#"{{"tag_name": "v3.3.0", "assets": [{}]}}"#,
+                assets.join(", ")
+            )
+            .as_bytes(),
+        );
+    }
+
     fn sums(&self, text: &str) {
         self.serve("/download/SHA256SUMS", text.as_bytes());
     }
@@ -147,7 +169,11 @@ impl Rig {
             environment: Environment::default()
                 .with("XDG_DATA_HOME", self.path("data"))
                 .with("GH_TOKEN", "placeholder-token"),
-            releases: format!("{}/releases/latest", self.origin),
+            releases: Releases {
+                url: format!("{}/releases/latest", self.origin),
+                authenticated: false,
+                loopback: true,
+            },
             git: &SystemGit,
             programs,
             build: Build {
@@ -208,13 +234,8 @@ fn a_verified_download_replaces_the_executable_in_one_step() {
     );
     assert_eq!(rig.leftovers(), Vec::<String>::new());
     let requests = rig.requests.lock().expect("the log").clone();
-    assert!(
-        requests[0]
-            .to_ascii_lowercase()
-            .contains("authorization: bearer placeholder-token")
-    );
     assert_eq!(requests.len(), 3);
-    for download in &requests[1..] {
+    for download in &requests {
         assert!(
             !download.to_ascii_lowercase().contains("authorization"),
             "{download}"
@@ -367,4 +388,35 @@ fn an_unreadable_version_is_never_named() {
     assert_eq!(code, 1);
     assert!(err.contains(" could not be run: refused"), "{err}");
     rig.untouched();
+}
+
+#[test]
+fn a_download_or_a_redirect_over_plain_http_replaces_nothing() {
+    let _serial = serial();
+    let rig = Rig::new();
+    let sums = format!("{}/download/SHA256SUMS", rig.origin);
+    let insecure = "http://192.0.2.1/download/tx-linux-x64";
+    rig.assets(&[("SHA256SUMS", &sums), ("tx-linux-x64", insecure)]);
+    rig.failure(&format!(
+        "refused {insecure}: tx retrieves releases over HTTPS only"
+    ));
+    rig.release(&["SHA256SUMS", "tx-linux-x64"]);
+    rig.redirect(
+        "/download/tx-linux-x64",
+        "http://192.0.2.1/download/tx-linux-x64",
+    );
+    rig.failure(&format!(
+        "cannot reach {}/download/tx-linux-x64",
+        rig.origin
+    ));
+    rig.redirect("/download/SHA256SUMS", "http://192.0.2.1/SHA256SUMS");
+    rig.failure(&format!("cannot reach {sums}"));
+    let requests = rig.requests.lock().expect("the log").clone();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.contains("Host: 127.0.0.1")
+                || request.to_ascii_lowercase().contains("host: 127.0.0.1")),
+        "{requests:?}"
+    );
 }

@@ -1,7 +1,7 @@
 use std::{io, net::TcpListener, path::PathBuf};
 
 use tx_market::git::Environment;
-use tx_update::{Build, RELEASES, RELEASES_OVERRIDE, locate, platform, releases};
+use tx_update::{Build, RELEASES, RELEASES_OVERRIDE, Releases, locate, platform, releases};
 
 use crate::support::{RUNNING, Sandbox, Server, Setup, response};
 
@@ -19,18 +19,127 @@ fn only_a_development_build_reads_the_release_override() {
         release: false,
         platform: "linux-x64".to_owned(),
     };
+    let built_in = Releases {
+        url: RELEASES.to_owned(),
+        authenticated: true,
+        loopback: false,
+    };
     let overridden = Environment::default().with(RELEASES_OVERRIDE, "http://127.0.0.1:1/x");
-    assert_eq!(releases(&build, &overridden), "http://127.0.0.1:1/x");
+    assert_eq!(
+        releases(&build, &overridden),
+        Releases {
+            url: "http://127.0.0.1:1/x".to_owned(),
+            authenticated: false,
+            loopback: true,
+        }
+    );
     assert_eq!(
         releases(&build, &Environment::default().with(RELEASES_OVERRIDE, "")),
-        RELEASES
+        built_in
     );
-    assert_eq!(releases(&build, &Environment::default()), RELEASES);
+    assert_eq!(releases(&build, &Environment::default()), built_in);
     build.release = true;
-    assert_eq!(releases(&build, &overridden), RELEASES);
+    assert_eq!(releases(&build, &overridden), built_in);
     assert_eq!(
         RELEASES,
         "https://api.github.com/repos/fx/tx/releases/latest"
+    );
+}
+
+fn lookup(sandbox: &Sandbox, server: &Server, url: &str, loopback: bool) -> String {
+    let mut setup = Setup::new(sandbox, server);
+    setup.releases = Releases {
+        url: url.to_owned(),
+        authenticated: false,
+        loopback,
+    };
+    let outcome = setup.run(&["--dry-run"]);
+    assert_eq!(outcome.code, 1, "{outcome:?}");
+    outcome
+        .err
+        .strip_prefix("tx: cannot gather the tx executable: ")
+        .expect("a gather failure")
+        .trim_end()
+        .to_owned()
+}
+
+#[test]
+fn plain_http_is_refused_unless_a_development_override_names_a_loopback_host() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    server.release(&format!("v{RUNNING}"), &[]);
+    let latest = server.url("/releases/latest");
+    assert_eq!(
+        lookup(&sandbox, &server, &latest, false),
+        format!("refused {latest}: tx retrieves releases over HTTPS only")
+    );
+    for refused in [
+        "http://example.invalid/releases/latest",
+        "ftp://127.0.0.1/releases/latest",
+        "not a url",
+    ] {
+        assert_eq!(
+            lookup(&sandbox, &server, refused, true),
+            format!("refused {refused}: tx retrieves releases over HTTPS only")
+        );
+    }
+    assert_eq!(server.requests().len(), 0);
+    let port = latest
+        .rsplit_once(':')
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map(|(port, _)| port)
+        .expect("a port");
+    for unreachable in [
+        format!("https://127.0.0.1:{port}/releases/latest"),
+        format!("http://[::1]:{port}/releases/latest"),
+    ] {
+        assert!(
+            lookup(&sandbox, &server, &unreachable, true)
+                .starts_with(&format!("cannot reach {unreachable}")),
+            "{unreachable}"
+        );
+    }
+}
+
+#[test]
+fn a_redirect_is_followed_only_to_a_permitted_address() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    server.release(&format!("v{RUNNING}"), &[]);
+    server.route(
+        "/moved",
+        response("302 Found", &["location: /releases/latest"], b""),
+    );
+    let mut setup = Setup::new(&sandbox, &server);
+    setup.releases.url = server.url("/moved");
+    let followed = setup.run(&["tx", "--dry-run"]);
+    assert_eq!(
+        (followed.code, followed.out.as_str()),
+        (0, "tx 3.2.0 (nothing available)\n")
+    );
+    server.route(
+        "/away",
+        response(
+            "302 Found",
+            &["location: http://192.0.2.1/releases/latest"],
+            b"",
+        ),
+    );
+    server.route("/loop", response("302 Found", &["location: /loop"], b""));
+    for path in ["/away", "/loop"] {
+        let url = server.url(path);
+        assert!(
+            lookup(&sandbox, &server, &url, true).starts_with(&format!("cannot reach {url}")),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|request| request.starts_with("GET /loop "))
+            .count(),
+        10
     );
 }
 
@@ -89,6 +198,7 @@ fn the_lookup_sends_a_token_only_from_the_two_variables() {
     let server = Server::start();
     server.release(&format!("v{RUNNING}"), &[]);
     let mut setup = Setup::new(&sandbox, &server);
+    setup.releases.authenticated = true;
     let authorization = |server: &Server| {
         server
             .requests()
@@ -112,7 +222,12 @@ fn the_lookup_sends_a_token_only_from_the_two_variables() {
     setup.environment = setup.environment.clone().with("GH_TOKEN", "first");
     setup.run(&["tx", "--dry-run"]);
     assert_eq!(authorization(&server).as_deref(), Some("bearer first"));
-    let plain = Setup::new(&sandbox, &server);
+    let mut overridden = Setup::new(&sandbox, &server);
+    overridden.environment = setup.environment.clone();
+    overridden.run(&["tx", "--dry-run"]);
+    assert_eq!(authorization(&server), None);
+    let mut plain = Setup::new(&sandbox, &server);
+    plain.releases.authenticated = true;
     plain.run(&["tx", "--dry-run"]);
     assert_eq!(authorization(&server), None);
     let request = server
@@ -175,7 +290,7 @@ fn a_lookup_that_fails_is_a_gather_failure() {
     );
     drop(closed);
     let mut setup = Setup::new(&sandbox, &server);
-    setup.releases = gone.clone();
+    setup.releases.url = gone.clone();
     let unreachable = setup.run(&["--dry-run"]);
     assert!(
         unreachable.err.starts_with(&format!(
@@ -194,5 +309,41 @@ fn the_running_executable_is_located_or_described() {
     assert_eq!(
         locate(Err(io::Error::other("no such executable"))),
         Err("no such executable".to_owned())
+    );
+}
+
+#[test]
+fn the_authenticated_lookup_follows_no_redirect() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    server.release(&format!("v{RUNNING}"), &[]);
+    server.route(
+        "/moved",
+        response("302 Found", &["location: /releases/latest"], b""),
+    );
+    let mut setup = Setup::new(&sandbox, &server);
+    setup.releases.url = server.url("/moved");
+    setup.releases.authenticated = true;
+    setup.environment = setup.environment.clone().with("GH_TOKEN", "secret");
+    let outcome = setup.run(&["--dry-run"]);
+    assert_eq!(
+        (outcome.code, outcome.err.as_str()),
+        (
+            1,
+            format!(
+                "tx: cannot gather the tx executable: {} answered 302 Found\n",
+                server.url("/moved")
+            )
+            .as_str()
+        )
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(requests[0].starts_with("GET /moved "), "{requests:?}");
+    assert!(
+        requests[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer secret"),
+        "{requests:?}"
     );
 }

@@ -1,12 +1,11 @@
 use std::{ffi::OsStr, path::PathBuf};
 
-use reqwest::blocking::Client;
 use tx_market::{Version, git::Environment};
 
 use crate::{
     Item, Outcome, Report, manager,
     programs::Programs,
-    release::{self, Release},
+    release::{self, Release, Releases, Transport},
     replace,
 };
 
@@ -33,10 +32,18 @@ pub fn platform(os: &str, arch: &str) -> String {
 }
 
 #[must_use]
-pub fn releases(build: &Build, environment: &Environment) -> String {
+pub fn releases(build: &Build, environment: &Environment) -> Releases {
     match environment.get(RELEASES_OVERRIDE).and_then(OsStr::to_str) {
-        Some(url) if !build.release && !url.is_empty() => url.to_owned(),
-        _ => RELEASES.to_owned(),
+        Some(url) if !build.release && !url.is_empty() => Releases {
+            url: url.to_owned(),
+            authenticated: false,
+            loopback: true,
+        },
+        _ => Releases {
+            url: RELEASES.to_owned(),
+            authenticated: true,
+            loopback: false,
+        },
     }
 }
 
@@ -45,7 +52,7 @@ struct Executable<'a> {
     environment: &'a Environment,
     programs: &'a dyn Programs,
     location: &'a Result<PathBuf, String>,
-    client: Client,
+    transport: Transport,
     release: Release,
     newer: bool,
     report: Report,
@@ -57,14 +64,14 @@ fn published(platform: &str) -> bool {
 
 pub fn gather<'a>(
     build: &'a Build,
-    releases: &str,
+    releases: &Releases,
     environment: &'a Environment,
     programs: &'a dyn Programs,
     location: &'a Result<PathBuf, String>,
 ) -> Result<Box<dyn Item + 'a>, String> {
-    let client = release::client(&build.version)?;
+    let transport = Transport::new(&build.version, releases.loopback)?;
     let token = release::token(environment);
-    let release = release::latest(&client, releases, token.as_deref())?;
+    let release = transport.latest(releases, token.as_deref())?;
     let newer = Version::parse(&build.version)
         .is_some_and(|running| release.version.precedence(&running).is_gt());
     let version = release.version.to_string();
@@ -94,7 +101,7 @@ pub fn gather<'a>(
         environment,
         programs,
         location,
-        client,
+        transport,
         release,
         newer,
         report: Report {
@@ -147,7 +154,7 @@ impl Item for Executable<'_> {
             );
         }
         replace::replace(&replace::Replacement {
-            client: &self.client,
+            transport: &self.transport,
             release: &self.release,
             platform: &self.build.platform,
             programs: self.programs,

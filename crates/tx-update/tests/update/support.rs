@@ -15,7 +15,7 @@ use std::{
 
 use tempfile::TempDir;
 use tx_market::git::{Environment, Git, SystemGit};
-use tx_update::{Build, Context, Programs, SystemPrograms};
+use tx_update::{Build, Context, Programs, Releases, SystemPrograms};
 
 pub const RUNNING: &str = "3.2.0";
 pub const MANIFEST: &str = ".tx/config.json";
@@ -226,7 +226,7 @@ pub struct Setup<'a> {
     pub git: &'a dyn Git,
     pub programs: &'a dyn Programs,
     pub build: Build,
-    pub releases: String,
+    pub releases: Releases,
     pub location: Result<PathBuf, String>,
 }
 
@@ -234,7 +234,11 @@ impl Setup<'_> {
     pub fn new(sandbox: &Sandbox, server: &Server) -> Self {
         Self {
             environment: sandbox.environment(),
-            releases: server.url("/releases/latest"),
+            releases: Releases {
+                url: server.url("/releases/latest"),
+                authenticated: false,
+                loopback: true,
+            },
             git: &SystemGit,
             programs: &SystemPrograms,
             build: Build {

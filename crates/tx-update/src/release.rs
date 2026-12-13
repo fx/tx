@@ -1,11 +1,13 @@
 use std::{fmt::Display, io::Write, time::Duration};
 
 use reqwest::{
-    blocking::{Client, Response},
+    blocking::{Client, RequestBuilder, Response},
     header::{ACCEPT, AUTHORIZATION},
+    redirect::Policy,
 };
 use serde_json::Value;
 use tx_market::{Version, git::Environment};
+use url::{Host, Url};
 
 const TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
@@ -42,14 +44,103 @@ pub fn reason<T, E: Display>(result: Result<T, E>, context: impl Display) -> Res
     }
 }
 
-pub fn client(version: &str) -> Result<Client, String> {
-    reason(
-        Client::builder()
-            .user_agent(format!("tx/{version}"))
-            .connect_timeout(Duration::from_secs(30))
-            .build(),
-        "cannot prepare an HTTP client",
-    )
+const REDIRECTS: usize = 10;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Releases {
+    pub url: String,
+    pub authenticated: bool,
+    pub loopback: bool,
+}
+
+#[must_use]
+pub fn permitted(url: &Url, loopback: bool) -> bool {
+    match (url.scheme(), url.host()) {
+        ("https", Some(_)) => true,
+        ("http", Some(Host::Ipv4(address))) => loopback && address.is_loopback(),
+        ("http", Some(Host::Ipv6(address))) => loopback && address.is_loopback(),
+        _ => false,
+    }
+}
+
+fn refusal(url: &str) -> String {
+    format!("refused {url}: tx retrieves releases over HTTPS only")
+}
+
+pub struct Transport {
+    following: Client,
+    direct: Client,
+    loopback: bool,
+}
+
+impl Transport {
+    pub fn new(version: &str, loopback: bool) -> Result<Self, String> {
+        let builder = || {
+            Client::builder()
+                .user_agent(format!("tx/{version}"))
+                .connect_timeout(Duration::from_secs(30))
+                .https_only(!loopback)
+        };
+        let policy = Policy::custom(move |attempt| {
+            if attempt.previous().len() >= REDIRECTS {
+                attempt.error(format!("more than {REDIRECTS} redirects"))
+            } else if permitted(attempt.url(), loopback) {
+                attempt.follow()
+            } else {
+                let refused = refusal(attempt.url().as_str());
+                attempt.error(refused)
+            }
+        });
+        let prepare = "cannot prepare an HTTP client";
+        Ok(Self {
+            following: reason(builder().redirect(policy).build(), prepare)?,
+            direct: reason(builder().redirect(Policy::none()).build(), prepare)?,
+            loopback,
+        })
+    }
+
+    fn get(&self, client: &Client, url: &str) -> Result<RequestBuilder, String> {
+        match Url::parse(url) {
+            Ok(parsed) if permitted(&parsed, self.loopback) => Ok(client.get(parsed)),
+            _ => Err(refusal(url)),
+        }
+    }
+
+    pub fn latest(&self, releases: &Releases, token: Option<&str>) -> Result<Release, String> {
+        let url = releases.url.as_str();
+        let token = token.filter(|_| releases.authenticated);
+        let client = if token.is_some() {
+            &self.direct
+        } else {
+            &self.following
+        };
+        let mut request = self
+            .get(client, url)?
+            .header(ACCEPT, "application/vnd.github+json");
+        if let Some(token) = token {
+            request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let body = text(url, request.send())?;
+        serde_json::from_str::<Value>(&body)
+            .ok()
+            .as_ref()
+            .and_then(parse)
+            .ok_or(format!(
+                "{url} did not describe a release with a semantic version"
+            ))
+    }
+
+    pub fn fetch(&self, url: &str) -> Result<String, String> {
+        text(url, self.get(&self.following, url)?.send())
+    }
+
+    pub fn download(&self, url: &str, into: &mut dyn Write) -> Result<(), String> {
+        reason(
+            checked(self.get(&self.following, url)?.send(), url)?.copy_to(into),
+            format_args!("cannot download {url}"),
+        )
+        .map(drop)
+    }
 }
 
 fn checked(response: reqwest::Result<Response>, url: &str) -> Result<Response, String> {
@@ -83,38 +174,9 @@ fn parse(value: &Value) -> Option<Release> {
     })
 }
 
-pub fn latest(client: &Client, url: &str, token: Option<&str>) -> Result<Release, String> {
-    let mut request = client
-        .get(url)
-        .header(ACCEPT, "application/vnd.github+json");
-    if let Some(token) = token {
-        request = request.header(AUTHORIZATION, format!("Bearer {token}"));
-    }
-    let body = text(url, request.send())?;
-    serde_json::from_str::<Value>(&body)
-        .ok()
-        .as_ref()
-        .and_then(parse)
-        .ok_or(format!(
-            "{url} did not describe a release with a semantic version"
-        ))
-}
-
 fn text(url: &str, sent: reqwest::Result<Response>) -> Result<String, String> {
     reason(
         checked(sent, url)?.text(),
         format_args!("cannot download {url}"),
     )
-}
-
-pub fn fetch(client: &Client, url: &str) -> Result<String, String> {
-    text(url, client.get(url).send())
-}
-
-pub fn download(client: &Client, url: &str, into: &mut dyn Write) -> Result<(), String> {
-    reason(
-        checked(client.get(url).send(), url)?.copy_to(into),
-        format_args!("cannot download {url}"),
-    )
-    .map(drop)
 }

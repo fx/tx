@@ -11,6 +11,7 @@ use tx_market::git::{Environment, Git};
 
 pub use executable::{Build, PUBLISHED, RELEASES, RELEASES_OVERRIDE, platform, releases};
 pub use programs::{Programs, SystemPrograms};
+pub use release::Releases;
 
 pub const USAGE: &str = "usage: tx update [--dry-run] [<name>...]
 
@@ -62,7 +63,7 @@ pub struct Context<'a> {
     pub git: &'a dyn Git,
     pub programs: &'a dyn Programs,
     pub build: Build,
-    pub releases: String,
+    pub releases: Releases,
     pub location: Result<PathBuf, String>,
     pub out: &'a mut dyn Write,
     pub err: &'a mut dyn Write,
