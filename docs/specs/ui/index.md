@@ -130,7 +130,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
   - A cluster occupies the width [Unicode Standard Annex #11](https://www.unicode.org/reports/tr11/) gives it outside an East Asian context, together with the emoji sequence rules of [Unicode Technical Standard #51](https://www.unicode.org/reports/tr51/), and never more than two cells. A cluster of East Asian Wide or Fullwidth characters, an emoji presented as emoji, an emoji modifier sequence, a well-formed emoji ZWJ sequence, and a pair of regional indicators each occupy two cells. An East Asian Ambiguous character, and an emoji in text presentation, occupy one.
   - A combining mark, a zero-width joiner, a variation selector, and any other character of zero width occupy no cell of their own: they belong to the cluster before them. A cluster that measures zero cells, such as a combining mark at the start of a line, is not drawn.
   - A cluster that begins with a control character occupies no cell and is not drawn. A line break in `text` starts a new line instead; a tab is a control character like any other.
-  - A two-cell cluster that does not fit whole before the edge of the space it is drawn in MUST NOT be drawn, and the cell it would have started in stays empty.
+  - A two-cell cluster that does not fit whole before the edge of the space it is drawn in MUST NOT be drawn, not even in part.
 
 #### Scenario: The same layout on both targets
 

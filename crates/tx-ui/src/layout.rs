@@ -1,0 +1,464 @@
+use crate::{Content, Node, Sizing, Source, Style, clusters, width};
+
+pub const CHROME: &str = "chrome";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+impl Size {
+    #[must_use]
+    pub fn to_value(self) -> serde_json::Value {
+        serde_json::json!({ "columns": self.columns, "rows": self.rows })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    fn right(self) -> u32 {
+        self.x.saturating_add(self.width)
+    }
+
+    fn bottom(self) -> u32 {
+        self.y.saturating_add(self.height)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Glyph {
+    #[default]
+    Blank,
+    Narrow(String),
+    Wide(String),
+    Covered,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    pub glyph: Glyph,
+    pub style: Style,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub source: Source,
+    pub area: Rect,
+    pub visible: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    size: Size,
+    cells: Vec<Cell>,
+    images: Vec<Placement>,
+}
+
+impl Frame {
+    #[must_use]
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = &[Cell]> {
+        let columns = usize::from(self.size.columns);
+        (0..usize::from(self.size.rows)).map(move |row| {
+            self.cells
+                .get(row * columns..(row + 1) * columns)
+                .unwrap_or(&[])
+        })
+    }
+
+    #[must_use]
+    pub fn cell(&self, column: u16, row: u16) -> Option<&Cell> {
+        if column >= self.size.columns {
+            return None;
+        }
+        self.cells
+            .get(usize::from(row) * usize::from(self.size.columns) + usize::from(column))
+    }
+
+    #[must_use]
+    pub fn images(&self) -> &[Placement] {
+        &self.images
+    }
+
+    #[must_use]
+    pub fn text(&self) -> Vec<String> {
+        self.rows()
+            .map(|row| {
+                let line: String = row
+                    .iter()
+                    .map(|cell| match &cell.glyph {
+                        Glyph::Blank => " ",
+                        Glyph::Narrow(cluster) | Glyph::Wide(cluster) => cluster,
+                        Glyph::Covered => "",
+                    })
+                    .collect();
+                line.trim_end_matches(' ').to_owned()
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+impl Axis {
+    fn main(self, horizontal: u32, vertical: u32) -> u32 {
+        match self {
+            Self::Horizontal => horizontal,
+            Self::Vertical => vertical,
+        }
+    }
+
+    fn cross(self, horizontal: u32, vertical: u32) -> u32 {
+        match self {
+            Self::Horizontal => vertical,
+            Self::Vertical => horizontal,
+        }
+    }
+
+    fn fixed(self, sizing: Sizing) -> Option<u32> {
+        match self {
+            Self::Horizontal => sizing.width,
+            Self::Vertical => sizing.height,
+        }
+    }
+
+    fn rect(self, main_start: u32, cross_start: u32, main: u32, cross: u32) -> Rect {
+        match self {
+            Self::Horizontal => Rect {
+                x: main_start,
+                y: cross_start,
+                width: main,
+                height: cross,
+            },
+            Self::Vertical => Rect {
+                x: cross_start,
+                y: main_start,
+                width: cross,
+                height: main,
+            },
+        }
+    }
+}
+
+struct Measured<'a> {
+    node: &'a Node,
+    width: u32,
+    height: u32,
+    children: Vec<Measured<'a>>,
+}
+
+impl Measured<'_> {
+    fn grows(&self, axis: Axis) -> bool {
+        self.node.sizing.grow && axis.fixed(self.node.sizing).is_none()
+    }
+}
+
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+fn stacked(children: &[Measured<'_>], gap: u32, axis: Axis) -> (u32, u32) {
+    let gaps = gap.saturating_mul(count(children.len().saturating_sub(1)));
+    let main = children
+        .iter()
+        .map(|child| axis.main(child.width, child.height))
+        .fold(gaps, u32::saturating_add);
+    let cross = children
+        .iter()
+        .map(|child| axis.cross(child.width, child.height))
+        .max()
+        .unwrap_or(0);
+    match axis {
+        Axis::Horizontal => (main, cross),
+        Axis::Vertical => (cross, main),
+    }
+}
+
+fn measure(node: &Node) -> Measured<'_> {
+    let (children, natural) = match &node.content {
+        Content::Text(text) => {
+            let widest = text.split('\n').map(width).max().unwrap_or(0);
+            (Vec::new(), (widest, count(text.split('\n').count())))
+        }
+        Content::Row { gap, children } => {
+            let children: Vec<_> = children.iter().map(measure).collect();
+            let natural = stacked(&children, *gap, Axis::Horizontal);
+            (children, natural)
+        }
+        Content::Col { gap, children } => {
+            let children: Vec<_> = children.iter().map(measure).collect();
+            let natural = stacked(&children, *gap, Axis::Vertical);
+            (children, natural)
+        }
+        Content::Box { title, children } => {
+            let children: Vec<_> = children.iter().map(measure).collect();
+            let (inner_width, inner_height) = stacked(&children, 0, Axis::Vertical);
+            let titled = title
+                .as_deref()
+                .map_or(0, |title| width(title).saturating_add(4));
+            let natural = (
+                inner_width.saturating_add(2).max(titled),
+                inner_height.saturating_add(2),
+            );
+            (children, natural)
+        }
+        Content::Image(_) | Content::Interactive(_) => (Vec::new(), (0, 0)),
+    };
+    Measured {
+        node,
+        width: node.sizing.width.unwrap_or(natural.0),
+        height: node.sizing.height.unwrap_or(natural.1),
+        children,
+    }
+}
+
+fn inherit(parent: &Style, own: &Style) -> Style {
+    Style {
+        variable: own.variable.clone().or_else(|| parent.variable.clone()),
+        fg: own.fg.or(parent.fg),
+        bg: own.bg.or(parent.bg),
+        bold: own.bold.or(parent.bold),
+    }
+}
+
+fn frame_style(own: &Style, effective: &Style) -> Style {
+    Style {
+        variable: Some(own.variable.clone().unwrap_or_else(|| CHROME.to_owned())),
+        fg: own.fg,
+        bg: effective.bg,
+        bold: own.bold,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Clip {
+    right: u32,
+    bottom: u32,
+}
+
+impl Clip {
+    fn within(self, rect: Rect) -> Self {
+        Self {
+            right: self.right.min(rect.right()),
+            bottom: self.bottom.min(rect.bottom()),
+        }
+    }
+
+    fn visible(self, rect: Rect) -> Rect {
+        Rect {
+            x: rect.x,
+            y: rect.y,
+            width: self.right.min(rect.right()).saturating_sub(rect.x),
+            height: self.bottom.min(rect.bottom()).saturating_sub(rect.y),
+        }
+    }
+}
+
+fn border(rect: Rect, x: u32, y: u32) -> Option<&'static str> {
+    let top = y == rect.y;
+    let bottom = y == rect.bottom().saturating_sub(1);
+    let left = x == rect.x;
+    let right = x == rect.right().saturating_sub(1);
+    match (top, bottom, left, right) {
+        (true, _, true, _) => Some("┌"),
+        (true, _, _, true) => Some("┐"),
+        (_, true, true, _) => Some("└"),
+        (_, true, _, true) => Some("┘"),
+        (true, _, _, _) | (_, true, _, _) => Some("─"),
+        (_, _, true, _) | (_, _, _, true) => Some("│"),
+        _ => None,
+    }
+}
+
+struct Painter {
+    columns: u32,
+    cells: Vec<Cell>,
+    images: Vec<Placement>,
+}
+
+impl Painter {
+    fn put(&mut self, x: u32, y: u32, glyph: Glyph, style: &Style) {
+        let index = usize::try_from(u64::from(y) * u64::from(self.columns) + u64::from(x))
+            .unwrap_or(usize::MAX);
+        let replacement = Cell {
+            glyph,
+            style: style.clone(),
+        };
+        drop(
+            self.cells
+                .get_mut(index)
+                .map(|cell| std::mem::replace(cell, replacement)),
+        );
+    }
+
+    fn fill(&mut self, visible: Rect, style: &Style) {
+        for y in visible.y..visible.bottom() {
+            for x in visible.x..visible.right() {
+                self.put(x, y, Glyph::Blank, style);
+            }
+        }
+    }
+
+    fn line(&mut self, line: &str, x: u32, y: u32, right: u32, style: &Style) {
+        let mut x = x;
+        for (cluster, cells) in clusters(line) {
+            if cells == 0 {
+                continue;
+            }
+            if x.saturating_add(cells) > right {
+                break;
+            }
+            if cells == 1 {
+                self.put(x, y, Glyph::Narrow(cluster.to_owned()), style);
+            } else {
+                self.put(x, y, Glyph::Wide(cluster.to_owned()), style);
+                self.put(x + 1, y, Glyph::Covered, style);
+            }
+            x += cells;
+        }
+    }
+
+    fn frame(&mut self, rect: Rect, visible: Rect, title: Option<&str>, style: &Style) {
+        for y in visible.y..visible.bottom() {
+            for x in visible.x..visible.right() {
+                if let Some(glyph) = border(rect, x, y) {
+                    self.put(x, y, Glyph::Narrow(glyph.to_owned()), style);
+                }
+            }
+        }
+        if let Some(title) = title.filter(|_| visible.height > 0) {
+            let right = visible.right().min(rect.right().saturating_sub(2));
+            self.line(title, rect.x.saturating_add(2), rect.y, right, style);
+        }
+    }
+
+    fn stack(
+        &mut self,
+        children: &[Measured<'_>],
+        gap: u32,
+        rect: Rect,
+        clip: Clip,
+        style: &Style,
+        axis: Axis,
+    ) {
+        let growing = count(children.iter().filter(|child| child.grows(axis)).count());
+        let gaps = gap.saturating_mul(count(children.len().saturating_sub(1)));
+        let fixed = children
+            .iter()
+            .filter(|child| !child.grows(axis))
+            .map(|child| axis.main(child.width, child.height))
+            .fold(gaps, u32::saturating_add);
+        let left = axis.main(rect.width, rect.height).saturating_sub(fixed);
+        let share = left.checked_div(growing).unwrap_or(0);
+        let extra = left.checked_rem(growing).unwrap_or(0);
+        let mut cursor = axis.main(rect.x, rect.y);
+        let mut grown = 0;
+        for child in children {
+            let main = if child.grows(axis) {
+                grown += 1;
+                share + u32::from(grown <= extra)
+            } else {
+                axis.main(child.width, child.height)
+            };
+            let cross = axis.cross(child.width, child.height);
+            let placed = axis.rect(cursor, axis.cross(rect.x, rect.y), main, cross);
+            self.place(child, placed, clip, style);
+            cursor = cursor.saturating_add(main).saturating_add(gap);
+        }
+    }
+
+    fn place(&mut self, measured: &Measured<'_>, rect: Rect, clip: Clip, inherited: &Style) {
+        let node = measured.node;
+        let style = inherit(inherited, &node.style);
+        let clip = clip.within(rect);
+        let visible = clip.visible(rect);
+        if node.style.bg.is_some() {
+            self.fill(visible, &style);
+        }
+        match &node.content {
+            Content::Text(text) => {
+                for (y, line) in (rect.y..clip.bottom).zip(text.split('\n')) {
+                    self.line(line, rect.x, y, clip.right, &style);
+                }
+            }
+            Content::Row { gap, .. } => {
+                self.stack(
+                    &measured.children,
+                    *gap,
+                    rect,
+                    clip,
+                    &style,
+                    Axis::Horizontal,
+                );
+            }
+            Content::Col { gap, .. } => {
+                self.stack(&measured.children, *gap, rect, clip, &style, Axis::Vertical);
+            }
+            Content::Box { title, .. } => {
+                let edge = frame_style(&node.style, &style);
+                self.frame(rect, visible, title.as_deref(), &edge);
+                let inner = Rect {
+                    x: rect.x.saturating_add(1),
+                    y: rect.y.saturating_add(1),
+                    width: rect.width.saturating_sub(2),
+                    height: rect.height.saturating_sub(2),
+                };
+                let clip = clip.within(inner);
+                self.stack(&measured.children, 0, inner, clip, &style, Axis::Vertical);
+            }
+            Content::Image(source) => {
+                if visible.width > 0 && visible.height > 0 {
+                    self.images.push(Placement {
+                        source: source.clone(),
+                        area: rect,
+                        visible,
+                    });
+                }
+            }
+            Content::Interactive(_) => {}
+        }
+    }
+}
+
+#[must_use]
+pub fn layout(node: &Node, size: Size) -> Frame {
+    let columns = u32::from(size.columns);
+    let rows = u32::from(size.rows);
+    let mut painter = Painter {
+        columns,
+        cells: vec![Cell::default(); usize::from(size.columns) * usize::from(size.rows)],
+        images: Vec::new(),
+    };
+    let measured = measure(node);
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: node.sizing.width.unwrap_or(columns),
+        height: node.sizing.height.unwrap_or(rows),
+    };
+    let clip = Clip {
+        right: columns,
+        bottom: rows,
+    };
+    painter.place(&measured, rect, clip, &Style::default());
+    Frame {
+        size,
+        cells: painter.cells,
+        images: painter.images,
+    }
+}

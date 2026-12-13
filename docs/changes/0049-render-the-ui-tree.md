@@ -67,9 +67,9 @@ The [UI](../specs/ui/) spec owns the behavior this change implements, in full. T
 
 ## Tasks
 
-- [ ] Description, validation, and layout
+- [x] Description, validation, and layout
   - [x] Node types and whole-description validation with path reporting
-  - [ ] Cell layout for text, rows, columns, boxes, fixed sizes, `grow`, `gap`, and clipping
+  - [x] Cell layout for text, rows, columns, boxes, fixed sizes, `grow`, `gap`, and clipping
 - [ ] Drawing and the description cycle
   - [ ] Draw from the laid-out result
   - [ ] Ask for a new description after keys, events, delivered results, resizes, and image arrivals
