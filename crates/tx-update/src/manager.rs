@@ -1,6 +1,7 @@
 use std::{
     env,
     ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -44,7 +45,11 @@ fn mise_installs(environment: &Environment) -> Vec<PathBuf> {
         .into_iter()
         .flat_map(env::split_paths)
         .filter(|path| path.is_absolute());
-    user.into_iter().chain([system]).chain(shared).collect()
+    user.into_iter()
+        .chain([system])
+        .chain(shared)
+        .filter_map(|store| fs::canonicalize(store).ok())
+        .collect()
 }
 
 #[must_use]
@@ -189,10 +194,11 @@ pub fn delegate(
             ));
         }
     };
-    let Some((tool, entries)) = installed
-        .iter()
-        .find(|(_, entries)| entries.iter().any(|(_, path)| location.starts_with(path)))
-    else {
+    let Some((tool, entries)) = installed.iter().find(|(_, entries)| {
+        entries
+            .iter()
+            .any(|(_, path)| fs::canonicalize(path).is_ok_and(|path| location.starts_with(path)))
+    }) else {
         return Outcome::Failed(format!(
             "{program} reports no tool that owns {}; {refusal}",
             location.display()

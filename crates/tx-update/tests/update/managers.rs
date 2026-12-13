@@ -29,6 +29,7 @@ impl Rig {
         let server = Server::start();
         server.release("v3.3.0", &["SHA256SUMS", "tx-linux-x64"]);
         let installs = sandbox.path("data/mise/installs/github-fx-tx");
+        std::fs::create_dir_all(installs.join("3.2.0")).expect("an installed version");
         Self {
             sandbox,
             server,
@@ -234,6 +235,8 @@ fn a_manager_that_cannot_be_interrogated_is_never_bypassed() {
 fn the_mise_data_directory_is_found_as_mise_finds_it() {
     let rig = Rig::new();
     let custom = rig.sandbox.path("custom");
+    std::fs::create_dir_all(custom.join("installs")).expect("a store");
+    std::fs::create_dir_all(rig.sandbox.path("home/.local/share/mise/installs")).expect("a store");
     let fake = Fake::new(Box::new(|_, _, _| Ok(printed(1, "", ""))));
     let mut setup = Setup::new(&rig.sandbox, &rig.server);
     setup.build.release = true;
@@ -265,6 +268,7 @@ fn an_npm_installation_delegates_to_npm() {
     let rig = Rig::new();
     let prefix = rig.sandbox.path("npm/lib/node_modules");
     let package = prefix.join("@fx/tx");
+    std::fs::create_dir_all(&package).expect("an installed package");
     let location = package.join("node_modules/@fx/tx-linux-x64/tx");
     let listing = |version: &str| {
         format!(
@@ -332,6 +336,16 @@ fn every_mise_install_directory_is_recognized_in_mise_precedence() {
         path("shared-b").display()
     );
     let tool = "github-fx-tx/3.2.0/tx";
+    for store in [
+        installs.clone(),
+        data.join("installs"),
+        system.clone(),
+        system_data.join("installs"),
+        path("shared-a"),
+        path("shared-b"),
+    ] {
+        std::fs::create_dir_all(store).expect("a store");
+    }
     let cases: [Case; 8] = [
         (
             vec![("MISE_INSTALLS_DIR", installs.display().to_string())],
@@ -399,4 +413,74 @@ fn every_mise_install_directory_is_recognized_in_mise_precedence() {
             .any(|command| command.starts_with("mise "));
         assert_eq!(asked, managed, "{variables:?} {location:?} {outcome:?}");
     }
+}
+
+#[test]
+fn symlinked_ancestors_of_a_store_are_resolved_before_comparing() {
+    let rig = Rig::new();
+    let path = |relative: &str| rig.sandbox.path(relative);
+    let tool = "github-fx-tx/3.2.0";
+    for store in [
+        "real/mise/installs",
+        "real/shared",
+        "real/opt",
+        "real/opt-other",
+    ] {
+        std::fs::create_dir_all(path(store).join(tool)).expect("a store");
+    }
+    std::os::unix::fs::symlink(path("real"), path("link")).expect("a link");
+    let link = |relative: &str| path("link").join(relative).display().to_string();
+    let cases: [Case; 3] = [
+        (
+            vec![("MISE_DATA_DIR", link("mise"))],
+            path("real/mise/installs").join(tool).join("tx"),
+            true,
+        ),
+        (
+            vec![("MISE_SHARED_INSTALL_DIRS", link("shared"))],
+            path("real/shared").join(tool).join("tx"),
+            true,
+        ),
+        (
+            vec![("MISE_INSTALLS_DIR", link("opt"))],
+            path("real/opt-other").join(tool).join("tx"),
+            false,
+        ),
+    ];
+    for (variables, location, managed) in cases {
+        let fake = Fake::new(Box::new(|_, _, _| Ok(printed(1, "", ""))));
+        let mut setup = Setup::new(&rig.sandbox, &rig.server);
+        setup.build.release = true;
+        setup.programs = &fake;
+        for (key, value) in &variables {
+            setup.environment = setup.environment.clone().with(key, value);
+        }
+        setup.location = Ok(location.clone());
+        let outcome = setup.run(&["tx"]);
+        let asked = fake
+            .commands()
+            .iter()
+            .any(|command| command.starts_with("mise "));
+        assert_eq!(asked, managed, "{variables:?} {location:?} {outcome:?}");
+    }
+    let reported = mise_listing(&link("mise/installs/github-fx-tx"), &["3.2.0"]);
+    let fake = Fake::new(Box::new(move |_, arguments, _| {
+        Ok(match arguments[0].as_str() {
+            "ls" => printed(0, &reported, ""),
+            _ => printed(0, "upgraded", ""),
+        })
+    }));
+    let mut setup = Setup::new(&rig.sandbox, &rig.server);
+    setup.build.release = true;
+    setup.programs = &fake;
+    setup.environment = setup
+        .environment
+        .clone()
+        .with("MISE_DATA_DIR", path("real/mise"));
+    setup.location = Ok(path("real/mise/installs").join(tool).join("tx"));
+    let outcome = setup.run(&["tx"]);
+    assert!(
+        fake.commands().contains(&format!("mise upgrade {TOOL}")),
+        "{outcome:?}"
+    );
 }
