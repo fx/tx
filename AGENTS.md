@@ -6,9 +6,19 @@
 
 Read `REVIEW.md` at the repository root and apply it in full as the review rules for this repo. It is the canonical review-conventions file.
 
+## Layout
+
+`tx` is a Rust host that runs TypeScript plugins as a desktop window, a command line, and a web page. [Architecture](docs/specs/architecture/index.md) owns the design; the other specs under `docs/specs/` own their parts, and `docs/changes/` holds the change documents.
+
+- `crates/` — the host. `tx-cli` is the executable and command line; `tx-plugin` the isolate and plugin API; `tx-ui` the screen description, layout, dialogs, grids and sessions; `tx-market` marketplaces, manifests, capabilities and approval; `tx-update` `tx update`; `tx-json` shared JSON handling; `tx-render` the renderer and shell, the only crate that uses the UI framework; `tx-web` the web target. Tools: `tx-bundle` assembles and measures the web bundle, `tx-browser` drives it in headless Chromium, `tx-release` builds and checks release assets, `tx-site` builds the description site.
+- `plugins/api/tx.d.ts` — the plugin API declarations; `plugins/demo` — the demonstration marketplace, which exercises every node and capability.
+- `web/` — the page shell and worker bootstrap; `assets/` — the bundled font; `site/` — the description site's text and stylesheet; `lint/` — file classification, lint configuration, and project rules with their fixtures.
+
+Run the demonstration plugin with `mise run demo:desktop` (the window) or `mise run demo:web` (the web bundle on a local address).
+
 ## Linting and Comments
 
-These rules come from [Architecture: Linting and Comments](docs/specs/architecture/index.md#linting-and-comments). They bind every source file of tx 3 — everything `lint/files.toml` classifies as source — in product code, tests, fixtures, build steps and tooling alike. The tx 2 files that `lint/files.toml` lists as excluded are outside them until [0059](docs/changes/0059-release-3-0-0.md) removes them.
+These rules come from [Architecture: Linting and Comments](docs/specs/architecture/index.md#linting-and-comments). They bind every source file — everything `lint/files.toml` classifies as source — in product code, tests, fixtures, build steps and tooling alike. No file is excluded as awaiting removal.
 
 - Source carries no comments: no line, block or documentation comment, and no `doc` attribute. What a name, a type or a test cannot say belongs in a spec, a change document or the manual.
 - Every diagnostic of the compiler, the formatter and the linter fails validation, and none is suppressed by a comment or switched off by an attribute such as `#[allow]`, `#[warn]`, `#[rustfmt::skip]` or `coverage(off)`. The only exception is `#[expect(<lint>, reason = "<why>")]`, written as an outer attribute on one item that contains no other item and no statement-position macro. A pull request that adds an exception, removes a rule or lowers its level says so in its description, with the reason.
@@ -16,6 +26,18 @@ These rules come from [Architecture: Linting and Comments](docs/specs/architectu
 - Every file is classified in `lint/files.toml`; a file that is not fails validation. Write no shell scripts: build and check steps are `mise` tasks or Rust.
 - Run `mise run check` before pushing. CI runs the same task.
 
+## Testing
+
+- New observable behaviour has automated tests; behaviour that differs between the desktop and the web is tested on both. Line and function coverage stay at 100% outside the crates `mise.toml` excludes with a reason.
+- Test a capability's refusal paths, not only its grant: undeclared, unapproved, and unavailable on the target.
+- Committed tests are never focused, skipped, or ignored without a reason the test tool records.
+
+## Host Rules
+
+- Only `tx-render` depends on the UI framework; `mise run check:crates` enforces it.
+- No code path builds a shell command string. A program is run with its arguments as separate values, never through a shell.
+- The plugin API declarations and the host change together: a declaration the host does not implement, or a host behaviour the declarations omit, is a defect.
+
 ## Plugins
 
-Follow the [plugin guide](docs/manual/plugins.md). Place bundled plugins under `plugins/<name>/` and compose ordered defaults only in root `cli.ts`; keep `src/` feature-neutral and keep plugin module graphs out of private `src/` implementation. Import `@fx/tx/plugin` and every published capability contract (`@fx/tx/config`, `@fx/tx/dialogs`, `@fx/tx/theme`, `@fx/tx/theme-override`, `@fx/tx/grid`) type-only — a published specifier is also the only way one bundled plugin may name another's vocabulary — add Bun tests for observable behavior, preserve required coverage, and run `bun run check`.
+Follow the [plugin guide](docs/manual/plugins.md). Plugins in this repository are written against `plugins/api/tx.d.ts` and type-checked by `mise run check:types`; they import only files of their own marketplace by relative path, and a plugin uses another only through `provides` and `uses`.

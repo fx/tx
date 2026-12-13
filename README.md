@@ -1,26 +1,25 @@
 # tx
 
-Extensible command-line toolbox.
+An extensible toolbox that looks and feels like a terminal application and is not one. `tx` draws its own grid of monospace cells, as a desktop window on Linux and as a web page, and everything it shows comes from plugins written in TypeScript that it runs in isolation. On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin may offer a command that reads arguments and standard input and writes standard output.
+
+`tx` 3 is a rewrite. Plugins written for `tx` 2 do not run under it; see [Upgrading from tx 2](#upgrading-from-tx-2).
 
 ## Install
 
-Supported release targets are Linux x64 with glibc and a baseline x86-64 CPU, and Linux arm64 with glibc. The standalone executables do not require Bun or Node.js.
-
-The low-setup installation path uses the public GitHub Release assets, and mise picks the executable for the machine's architecture:
+`tx` 3 supports Linux x64 and arm64 with glibc, under Wayland or X11, and the web. The executable needs no language runtime.
 
 ```sh
 mise use -g github:fx/tx
-```
-
-Verify the installation:
-
-```sh
 tx --version
 ```
 
+mise picks `tx-linux-x64` or `tx-linux-arm64` from the release for the machine's architecture. Every release publishes those two executables, the web bundle `tx-web.tar.gz`, and one `SHA256SUMS` covering all three.
+
+The executable links `libxcb`, `libxkbcommon` and `libxkbcommon-x11` dynamically, so those libraries must be installed even where `tx` is only used for its commands. Every desktop Linux installation has them; a minimal server or container image may not (on Debian and Ubuntu: `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`). Commands that open no window never need a display server.
+
 ### GitHub Packages
 
-`@fx/tx` is also published to `npm.pkg.github.com`, for Linux x64 only. GitHub requires authentication to download npm packages even when the package is public. Create a classic personal access token with `read:packages`, then configure npm without committing the token:
+`@fx/tx` is also published to `npm.pkg.github.com`. It carries the Linux x64 executable and the type declarations of the plugin API, and installs on Linux x64 only. GitHub requires authentication to download npm packages even when the package is public. Create a classic personal access token with `read:packages`, then configure npm without committing the token:
 
 ```sh
 npm config set @fx:registry https://npm.pkg.github.com
@@ -28,66 +27,82 @@ npm config set --location=user //npm.pkg.github.com/:_authToken "$GITHUB_PACKAGE
 npm install -g @fx/tx
 ```
 
-The same authenticated registry configuration supports mise's npm backend:
-
-```sh
-mise use -g npm:@fx/tx
-```
-
 Prefer `mise use -g github:fx/tx` unless GitHub Packages integration is specifically required.
 
-## Update
+### The web
 
-`tx update` updates everything `tx` has installed, including `tx` itself; `tx update --dry-run` reports the same thing and changes nothing.
+Extract `tx-web.tar.gz` and serve its files from any static web server, at the root or under any path; no cross-origin isolation headers are needed. Which plugins a deployment offers is decided by `tx marketplace export`; see [Web deployments](docs/manual/plugins.md#web-deployments).
+
+## Upgrading from tx 2
+
+The executable asset names did not change, so `tx update` on a 2.x installation installs 3.0.0. After that, no `tx` 2 plugin runs: each one ends in a diagnostic saying why, and none runs with any access. `tx` 3 keeps what `tx` 2 left in the data directory — installed marketplaces, the configured marketplace list and pins. Check that the marketplaces you rely on have a `tx` 3 version before you update. Plugin authors: the [migration guide](docs/manual/plugins.md#migrating-from-tx-2) maps every `tx` 2 facility to its replacement.
+
+## Use
 
 ```sh
-tx update
-tx update --dry-run
+tx                         # open the application on the home screen
+tx <plugin> [arguments]    # run a plugin's command, or open its screen
+tx --help                  # host commands, installed plugins and the reserved keys
 ```
 
-The executable is compared against the latest published release as a semantic version, and only a strictly newer one is offered. If a version manager installed `tx`, its own upgrade command is run for the tool that owns the path — `mise upgrade <tool>` or `npm install --global @fx/tx` — so the manager keeps recording what is actually on disk. A delegated `mise upgrade` runs without mise's minimum release age, so a release just published is not withheld from the command sent to install it, and either command counts as applied only when the manager afterwards reports a newer version it had not already installed. Otherwise the published executable is downloaded, verified against its `SHA256SUMS` digest, run once to confirm its version, and moved into place in a single rename; nothing is replaced unless all of that succeeds. Set `GH_TOKEN` or `GITHUB_TOKEN` to raise the rate limit on the release lookup — no token is required, and no other variable is ever sent as one.
-
-Running from a source checkout, or on a platform with no published executable, reports the newer release and applies nothing. `tx` never checks for updates on any other invocation. See the [plugin guide](docs/manual/plugins.md#update-what-is-installed) for the whole command.
+In the application, F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits.
 
 ## Plugins
 
-Extend `tx` by installing a trusted Git marketplace:
+Plugins come from Git marketplaces, or from a directory on disk while you write one:
 
 ```sh
 tx marketplace add owner/repository
 tx marketplace add owner/repository@1.4.0
+tx marketplace add ./my-plugins
 tx marketplace list
 tx marketplace remove repository
 ```
 
-A source may carry a version, `<source>@<ref>`, naming a tag, a branch, or a commit the remote publishes; the marketplace stays there until you `tx marketplace pin` it elsewhere or `tx marketplace unpin` it. The separator is the last `@` outside the source's host, so `git@github.com:owner/repository.git` is an ordinary unpinned source.
+A plugin starts with no access to files, the network, processes or the clipboard. It declares what it needs in its marketplace's manifest, and `tx marketplace add` asks you to approve those declarations; anything undeclared or unapproved is refused. See the [plugin guide](docs/manual/plugins.md) for managing marketplaces, writing plugins, capabilities, and web deployments.
 
-Plugin authors import the public contract as types only:
+## Update
 
-```ts
-import type { Plugin } from "@fx/tx/plugin";
-```
+`tx update` updates every installed marketplace and then `tx` itself; `tx update --dry-run` reports the same thing and changes nothing. `tx` never checks for updates on any other invocation. See [Update what is installed](docs/manual/plugins.md#update-what-is-installed).
 
-Marketplace plugins, dependencies, and install scripts are not sandboxed and run with the same permissions as `tx`. Install only code you trust. See the [plugin guide](docs/manual/plugins.md) for repository setup and plugin authoring.
+## Development
 
-## Demo
-
-`bun run demo` walks through every dialog the bundled dialogs plugin renders and every layout the bundled grid plugin prints, one scenario after another; `bun run demo <scenario>` runs a single one, and `bun run demo --help` lists them.
+Every tool is pinned in `mise.toml`. One task runs the complete validation CI runs:
 
 ```sh
-bun run demo
-bun run demo nested
+mise run check
 ```
 
-The demo runs from a source checkout with dependencies installed. It is not part of the published package's `files` allowlist, because it imports `plugins/dialogs/index.ts`, `plugins/grid/index.ts`, and `src/cli.ts` by relative path and none of them is published. It renders dialogs on standard error and prints results and grids on standard output, so redirecting the results still shows the dialogs.
+It checks formatting, Clippy, the TypeScript and CSS linters, plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, and the web bundle in headless Chromium under WebGPU and WebGL 2 with its size held to `web/size.json`. Read [AGENTS.md](AGENTS.md) before contributing.
+
+The repository:
+
+```text
+crates/     Rust host: runtime, capabilities, marketplaces, command line, renderer, shell, web target, tools
+plugins/    plugin API declarations (plugins/api/tx.d.ts) and the demonstration marketplace (plugins/demo)
+web/        page shell and worker bootstrap for the web target
+assets/     the bundled font and its licence
+lint/       file classification and project lint rules with their fixtures
+site/       the project description site
+docs/       specs, change documents, and the plugin guide
+```
+
+### The demonstration plugin
+
+`plugins/demo` is a marketplace that exercises every node and capability. Each command runs it from a checkout with a data directory of its own under `target/demo`:
+
+```sh
+mise run demo:desktop      # the desktop window, opening on its launcher
+mise run demo:web          # the web bundle, served on a local address it prints
+```
 
 ## Releases
 
-[Release Please](https://github.com/googleapis/release-please-action) maintains the release PR, `package.json` version, tag, GitHub Release, and CHANGELOG from conventional commits. Release PRs are never auto-merged; a maintainer must review required CI and merge each one manually.
+[Release Please](https://github.com/googleapis/release-please-action) maintains the release pull request, the version, the tag, the GitHub Release and `CHANGELOG.md` from conventional commits. It writes one version into `package.json`, the Rust workspace (`Cargo.toml` and `Cargo.lock`), and from there into the executables and the web bundle; the release build stamps it into the packaged plugin API declarations. Release pull requests are never merged automatically.
 
-After the merge's push-to-main CI succeeds, the same release workflow invocation verifies the release SHA and version invariants, builds both executables, and runs the arm64 one natively on a GitHub-hosted arm64 runner, which must report the release version and print root help. Only then does it publish the absent `@fx/tx` version to GitHub Packages and upload `tx-linux-x64`, `tx-linux-arm64`, and a `SHA256SUMS` covering both to the existing GitHub Release; if the arm64 check fails, nothing is published. Retries do not overwrite an existing package version; release assets may be replaced after verification.
+After the merge's push-to-main CI succeeds, one release workflow invocation validates the released commit, builds each executable with `TX_RELEASE=1` on a GitHub-hosted runner of its own architecture and runs it there, where it must report the release version and print root usage, builds the web bundle and draws its opening screen in headless Chromium, packs `@fx/tx` with the x64 executable and the declarations, and writes `SHA256SUMS`. Only when all of that passes does it publish the absent `@fx/tx` version to GitHub Packages and upload `tx-linux-x64`, `tx-linux-arm64`, `tx-web.tar.gz` and `SHA256SUMS` to the GitHub Release. Retries never overwrite a published package version; release assets may be replaced. The build and its checks run without publishing from the `Release build` workflow, by hand or on a pull request that changes the release tooling, and locally with `mise run release:desktop`, `mise run release:web`, `mise run release:package` and `mise run release:sums`.
 
-Repository prerequisites are documented by the workflow permissions: Actions must be allowed to create pull requests, `GITHUB_TOKEN` must have package write access, GitHub-hosted `ubuntu-24.04-arm` runners must be available to the repository, the `CI` check remains required, and a maintainer must make the GitHub Package public after its first publication if public access is desired. The package visibility change and first release are manual operations.
+Repository prerequisites are documented by the workflow permissions: Actions must be allowed to create pull requests, `GITHUB_TOKEN` must have package write access, GitHub-hosted `ubuntu-24.04` and `ubuntu-24.04-arm` runners must be available to the repository, the `CI` check remains required, and a maintainer must make the GitHub Package public after its first publication if public access is desired.
 
 ## License
 
