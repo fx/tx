@@ -9,9 +9,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Change, Desktop, DesktopIsolate, Ending, Entry, Gate, Grant, Invocation, Limits, Offer, Plugin,
-    Reply, STORAGE_BOUND, Shelf, Streams, Target, Terminal, kept, oversized_storage, rewritten,
-    stored, stored_size,
+    Change, Desktop, DesktopIsolate, Ending, Entry, Gate, Grant, Invocation, Limits, Name, Offer,
+    Plugin, Reply, STORAGE_BOUND, Shelf, Streams, Target, Terminal, kept, oversized_storage,
+    rewritten, stored, stored_size,
 };
 
 const SCREEN: &str = r#"
@@ -38,6 +38,20 @@ const act = (order: any): Promise<unknown> => {
   if (order.fill !== undefined) return tx.storage.write("kept", "x".repeat(order.fill)).then(() => "written");
   if (order.remove !== undefined) return tx.storage.remove(order.remove).then((done) => done === undefined ? "removed" : done);
   if (order.badKey !== undefined) return (tx.storage as any)[order.badKey](5, 1);
+  if (order.unpaired !== undefined) {
+    const value = { list: ["\udc00x", { "\ud83d": "z\ud800" }], pair: "\ud83d\ude00" };
+    return tx.storage.write("k\ud800", value)
+      .then(() => Promise.all([tx.storage.read("k\ud800"), tx.storage.read("k\ud801"), tx.storage.read("k")]))
+      .then(([back, other, plain]: any[]) => ({
+        same: JSON.stringify(back) === JSON.stringify(value),
+        unit: back.list[0].charCodeAt(0),
+        named: Object.keys(back.list[1])[0].charCodeAt(0),
+        others: [other, plain].every((read) => read === undefined),
+      }));
+  }
+  if (order.unpairedRead !== undefined) {
+    return tx.storage.read("k\ud800").then((back) => JSON.stringify(back));
+  }
   if (order.mutate !== undefined) {
     return tx.storage.read(order.mutate).then((value: any) => { value.added = true; value.list.push(2); return value; });
   }
@@ -75,14 +89,13 @@ impl Memory {
             .lock()
             .expect("the entries")
             .get(scope)
-            .cloned()
-            .map(Value::Object)
+            .map(|entry| serde_json::from_str(&entry.compact()).expect("JSON"))
     }
 
     fn seed(&self, scope: &str, entry: &Value) {
-        let Value::Object(entry) = entry.clone() else {
-            panic!("an object");
-        };
+        let entry = Entry::parse(&entry.to_string())
+            .expect("JSON")
+            .expect("an object");
         self.entries
             .lock()
             .expect("the entries")
@@ -168,20 +181,19 @@ impl Rig {
     }
 
     fn act(&mut self, order: &Value) -> Value {
-        let reply = self
-            .isolate
+        self.isolate
             .call(Offer::Screen, "key", &[json!({ "key": order.to_string() })])
             .expect("the key is answered");
-        if reply == Reply::Waiting {
+        let mut shown = self.shown();
+        while shown == Value::Null {
             self.woken.recv().expect("storage completes");
-            let mut resumed = self.isolate.resume();
-            while resumed == Ok(false) {
-                self.woken.recv().expect("storage completes");
-                resumed = self.isolate.resume();
-            }
-            assert_eq!(resumed, Ok(true));
+            self.isolate.resume().expect("the isolate resumes");
+            shown = self.shown();
         }
-        assert_eq!(self.isolate.resume(), Ok(false));
+        shown
+    }
+
+    fn shown(&mut self) -> Value {
         let Ok(Reply::Value(described)) = self.isolate.call(Offer::Screen, "view", &[json!({})])
         else {
             panic!("the view answers");
@@ -429,10 +441,9 @@ fn a_value_json_cannot_represent_is_rejected_and_the_stored_value_is_kept() {
 fn a_write_past_the_bound_is_rejected_without_changing_anything() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
-    let framing = stored_size(&serde_json::Map::from_iter([(
-        String::from("kept"),
-        json!(""),
-    )]));
+    let mut empty = Entry::default();
+    empty.set(Name::of("kept"), String::from("\"\""));
+    let framing = stored_size(&empty);
     assert_eq!(
         rig.act(&json!({ "fill": STORAGE_BOUND - framing })),
         ok(&json!("written"))
@@ -533,10 +544,10 @@ fn a_request_tx_did_not_form_is_malformed() {
 
 #[test]
 fn browser_text_is_an_object_or_absent() {
-    assert_eq!(kept(None), Ok(Entry::new()));
+    assert_eq!(kept(None), Ok(Entry::default()));
     assert_eq!(
-        kept(Some(r#"{"k": 1}"#)).map(Value::Object),
-        Ok(json!({ "k": 1 }))
+        kept(Some(r#"{"k": 1, "\ud800": "\udc00"}"#)).map(|entry| entry.compact()),
+        Ok(String::from(r#"{"k":1,"\ud800":"\udc00"}"#))
     );
     for text in ["[]", "1", "not json"] {
         assert_eq!(
@@ -547,7 +558,7 @@ fn browser_text_is_an_object_or_absent() {
         );
     }
     let mut add = |entry: &mut Entry| {
-        entry.insert(String::from("k"), json!(2));
+        entry.set(Name::of("k"), String::from("2"));
         true
     };
     assert_eq!(
@@ -556,4 +567,22 @@ fn browser_text_is_an_object_or_absent() {
     );
     assert_eq!(rewritten(None, &mut |_| false), Ok(None));
     assert!(rewritten(Some("[]"), &mut |_| true).is_err());
+}
+
+#[test]
+fn a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() {
+    let shelf = Arc::new(Memory::default());
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    assert_eq!(
+        rig.act(&json!({ "unpaired": true })),
+        ok(&json!({ "same": true, "unit": 0xdc00, "named": 0xd83d, "others": true }))
+    );
+    drop(rig);
+    let mut later = Rig::new(granted("tools/notes"), Some(&shelf));
+    assert_eq!(
+        later.command(&json!({ "unpairedRead": true })),
+        ok(&json!(
+            r#"{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}"#
+        ))
+    );
 }

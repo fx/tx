@@ -1,4 +1,5 @@
-use serde_json::{Map, Value, json};
+use serde_json::json;
+use tx_json::{Name, Object, minified};
 
 use crate::capability::{Delivery, Gate, Outcome, unprovided};
 
@@ -6,7 +7,7 @@ pub const STORAGE_BOUND: usize = 1024 * 1024;
 
 const MALFORMED: &str = "the plugin's storage request is malformed";
 
-pub type Entry = Map<String, Value>;
+pub type Entry = Object;
 
 pub type Change<'a> = &'a mut dyn FnMut(&mut Entry) -> bool;
 
@@ -18,24 +19,23 @@ pub trait Shelf {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stored {
-    Read(String),
-    Write(String, Value),
-    Remove(String),
+    Read(Name),
+    Write(Name, String),
+    Remove(Name),
 }
 
 fn parse(json: &str) -> Result<Stored, String> {
-    let request: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
+    let request = Object::parse(json).ok().flatten().ok_or(MALFORMED)?;
     let key = request
-        .get("key")
-        .and_then(Value::as_str)
-        .ok_or(MALFORMED)?
-        .to_owned();
-    match (
-        request.get("op").and_then(Value::as_str),
-        request.get("value"),
-    ) {
+        .get(&Name::of("key"))
+        .and_then(Name::literal)
+        .ok_or(MALFORMED)?;
+    let op = request
+        .get(&Name::of("op"))
+        .and_then(|text| serde_json::from_str::<String>(text).ok());
+    match (op.as_deref(), request.get(&Name::of("value"))) {
         (Some("read"), None) => Ok(Stored::Read(key)),
-        (Some("write"), Some(value)) => Ok(Stored::Write(key, value.clone())),
+        (Some("write"), Some(value)) => Ok(Stored::Write(key, minified(value))),
         (Some("remove"), None) => Ok(Stored::Remove(key)),
         _ => Err(MALFORMED.to_owned()),
     }
@@ -54,7 +54,7 @@ fn failed(message: &str) -> String {
 
 #[must_use]
 pub fn stored_size(entry: &Entry) -> usize {
-    serde_json::to_vec(entry).unwrap_or_default().len()
+    entry.compact().len()
 }
 
 pub fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
@@ -65,15 +65,16 @@ pub fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
     match parse(json)? {
         Stored::Read(key) => {
             let entry = shelf.entry(scope).map_err(|message| failed(&message))?;
-            Ok(Delivery::value(entry.get(&key).map_or_else(
-                || json!({}),
-                |value| json!({ "value": value }),
-            )))
+            Ok(Delivery::value(
+                entry
+                    .get(&key)
+                    .map_or_else(|| json!({}), |text| json!({ "text": text })),
+            ))
         }
         Stored::Write(key, value) => {
             let mut over = false;
             let mut write = |entry: &mut Entry| {
-                entry.insert(key.clone(), value.clone());
+                entry.set(key.clone(), value.clone());
                 over = stored_size(entry) > STORAGE_BOUND;
                 !over
             };
@@ -83,22 +84,22 @@ pub fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
             if over {
                 return Err(oversized_storage());
             }
-            Ok(Delivery::value(Value::Null))
+            Ok(Delivery::value(json!({})))
         }
         Stored::Remove(key) => {
-            let mut remove = |entry: &mut Entry| entry.remove(&key).is_some();
+            let mut remove = |entry: &mut Entry| entry.remove(&key);
             shelf
                 .change(scope, &mut remove)
                 .map_err(|message| failed(&message))?;
-            Ok(Delivery::value(Value::Null))
+            Ok(Delivery::value(json!({})))
         }
     }
 }
 
 pub fn kept(text: Option<&str>) -> Result<Entry, String> {
-    match text.map(serde_json::from_str::<Value>) {
-        None => Ok(Entry::new()),
-        Some(Ok(Value::Object(entry))) => Ok(entry),
+    match text.map(Object::parse) {
+        None => Ok(Entry::default()),
+        Some(Ok(Some(entry))) => Ok(entry),
         Some(_) => Err(String::from(
             "the values this browser keeps for the plugin are not a JSON object",
         )),
@@ -107,5 +108,5 @@ pub fn kept(text: Option<&str>) -> Result<Entry, String> {
 
 pub fn rewritten(text: Option<&str>, change: Change<'_>) -> Result<Option<String>, String> {
     let mut entry = kept(text)?;
-    Ok(change(&mut entry).then(|| Value::Object(entry).to_string()))
+    Ok(change(&mut entry).then(|| entry.compact()))
 }

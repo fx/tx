@@ -243,10 +243,11 @@ const frozenEach = (values: unknown): unknown => {
 const delivered = (kind: string, json: string, bytes: Uint8Array | undefined): unknown => {
   const value: unknown = intrinsic.parse(json);
   if (kind === "storage") {
-    if (typeof value !== "object" || value === null) {
+    const text: unknown = intrinsic.descriptor(value as object, "text")?.value;
+    if (typeof text !== "string") {
       return undefined;
     }
-    return intrinsic.descriptor(value, "value")?.value;
+    return intrinsic.parse(text);
   }
   if (kind === "fetch" && typeof value === "object" && value !== null) {
     return intrinsic.freeze({

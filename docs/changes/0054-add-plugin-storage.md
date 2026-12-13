@@ -54,6 +54,9 @@ The document logic lives beside the marketplace code in the host and is the only
 - **Decision**: Bound what one plugin stores at 1 MiB, measured as its entry written as compact JSON.
   - **Why**: It matches the clipboard and program-output bounds, leaves room for real settings and caches, and keeps the document every state-touching command reads whole small.
   - **Alternatives considered**: A bound per value, which a plugin could defeat with many keys; and a smaller bound, which would push plugins with modest caches to work around it.
+- **Decision**: The host never decodes a stored value, and compares keys as UTF-16 code units. Values are kept as the JSON text they arrived as, and names and keys keep the spelling they were written with. The size bound counts the bytes of the entry's compact text: each name as written, each value with only the space between tokens removed. The web keeps exactly that text. The desktop document holds the same text, indented.
+  - **Why**: A JavaScript string may hold an unpaired surrogate. JSON writes one as an escape such as `"\ud800"`, but Rust strings cannot hold it, so decoding would reject the string or alter it. That would break the rules that a key is opaque and that a string is a storable value. Keeping the text also leaves every member the host does not own exactly as the user wrote it.
+  - **Alternatives considered**: Decoding into Rust strings, which rejects these strings; and substituting a placeholder for each unpaired surrogate, which writes into the document something a hand editor would not recognise as the string.
 
 ### Non-Goals
 

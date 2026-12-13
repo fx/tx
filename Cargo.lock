@@ -6219,6 +6219,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tx-json"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "tx-lint"
 version = "0.0.0"
 dependencies = [
@@ -6238,6 +6245,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tx-json",
 ]
 
 [[package]]
@@ -6253,6 +6261,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tx-json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

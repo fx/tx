@@ -4,7 +4,8 @@ use std::{
     thread,
 };
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+use tx_json::{Name, Object, minified};
 use tx_market::{
     document::{change_entry, entry, forget_plugins, read, update},
     manifest::MANIFEST,
@@ -18,9 +19,13 @@ fn located(sandbox: &Sandbox) -> PathBuf {
 
 fn put(path: &Path, scope: &str, key: &str, value: &Value) -> Result<(), String> {
     change_entry(path, scope, &mut |entry| {
-        entry.insert(key.to_owned(), value.clone());
+        entry.set(Name::of(key), value.to_string());
         true
     })
+}
+
+fn held(path: &Path, scope: &str) -> Result<Value, String> {
+    entry(path, scope).map(|entry| serde_json::from_str(&entry.compact()).expect("JSON"))
 }
 
 #[test]
@@ -33,14 +38,14 @@ fn the_document_is_config_json_in_the_data_directory() {
 fn reading_an_absent_document_creates_nothing_and_a_first_write_creates_it() {
     let sandbox = Sandbox::new();
     let path = located(&sandbox);
-    assert_eq!(entry(&path, "tools/notes"), Ok(Map::new()));
+    assert_eq!(entry(&path, "tools/notes"), Ok(Object::default()));
     assert_eq!(
         read(&path).map(|document| document.property("plugins")),
         Ok(None)
     );
     assert!(!sandbox.path("data").exists());
     change_entry(&path, "tools/notes", &mut |entry| {
-        entry.remove("absent").is_some()
+        entry.remove(&Name::of("absent"))
     })
     .expect("nothing to remove");
     assert!(!sandbox.path("data").exists());
@@ -50,7 +55,7 @@ fn reading_an_absent_document_creates_nothing_and_a_first_write_creates_it() {
         json!({"plugins": {"tools/notes": {"settings": {"pageSize": 40}}}})
     );
     assert_eq!(
-        entry(&path, "tools/notes").map(Value::Object),
+        held(&path, "tools/notes"),
         Ok(json!({"settings": {"pageSize": 40}}))
     );
     let leftovers: Vec<_> = fs::read_dir(sandbox.path("data/tx"))
@@ -81,6 +86,69 @@ fn a_corrupt_or_non_object_document_is_rejected_and_left_exactly_as_it_was() {
         assert!(forget_plugins(&path, "tools").is_err());
         assert_eq!(fs::read_to_string(&path).expect("the document"), text);
     }
+}
+
+#[test]
+fn a_document_that_is_not_utf_8_is_rejected_and_left_as_it_was() {
+    let sandbox = Sandbox::new();
+    let path = located(&sandbox);
+    fs::create_dir_all(sandbox.path("data/tx")).expect("the data directory");
+    fs::write(&path, b"{\"k\": \"\xff\"}").expect("the document is written");
+    let read = entry(&path, "tools/notes").expect_err("not UTF-8");
+    assert!(read.contains("is not valid JSON: invalid utf-8"), "{read}");
+    assert_eq!(fs::read(&path).expect("the document"), b"{\"k\": \"\xff\"}");
+}
+
+const UNPAIRED: &str = r#"{
+  "\ud800odd": {"\udc00": [1, "\udfff"]},
+  "plugins": {
+    "tools/\ud800": {"k\ud800": "v\udfff", "n": 1.50e2},
+    "other/notes": {"\udc00": "\ud800"}
+  }
+}
+"#;
+
+#[test]
+fn unpaired_surrogates_anywhere_in_the_document_survive_a_write_and_a_removal() {
+    let sandbox = Sandbox::new();
+    let path = located(&sandbox);
+    sandbox.write("data/tx/config.json", UNPAIRED);
+    assert_eq!(
+        entry(&path, "other/notes").map(|entry| entry
+            .get(&Name::literal(r#""\udc00""#).expect("a name"))
+            .map(str::to_owned)),
+        Ok(Some(String::from(r#""\ud800""#)))
+    );
+    change_entry(&path, "other/notes", &mut |entry| {
+        entry.set(
+            Name::literal(r#""k\udbff""#).expect("a name"),
+            String::from(r#"["\ude00"]"#),
+        );
+        true
+    })
+    .expect("a write");
+    assert_eq!(
+        fs::read_to_string(&path).expect("the document"),
+        r#"{
+  "\ud800odd": {"\udc00": [1, "\udfff"]},
+  "plugins": {
+    "tools/\ud800": {"k\ud800": "v\udfff", "n": 1.50e2},
+    "other/notes": {
+      "\udc00": "\ud800",
+      "k\udbff": [
+        "\ude00"
+      ]
+    }
+  }
+}
+"#
+    );
+    forget_plugins(&path, "other").expect("other forgotten");
+    forget_plugins(&path, "tools").expect("tools forgotten");
+    assert_eq!(
+        fs::read_to_string(&path).expect("the document"),
+        "{\n  \"\\ud800odd\": {\"\\udc00\": [1, \"\\udfff\"]},\n  \"plugins\": {}\n}\n"
+    );
 }
 
 #[test]
@@ -132,7 +200,7 @@ fn every_write_preserves_what_it_does_not_own_exactly() {
     };
     assert_eq!(order, ["theme", "marketplace", "plugins", "zzz"]);
     assert_eq!(
-        entry(&path, "tools/notes").map(Value::Object),
+        held(&path, "tools/notes"),
         Ok(json!({"lastOpened": "inbox"}))
     );
 }
@@ -153,8 +221,8 @@ fn a_value_read_back_is_the_value_written() {
     put(&path, "tools/notes", "kept", &value).expect("a write");
     put(&path, "tools/notes", "other", &json!(1)).expect("another write");
     assert_eq!(
-        entry(&path, "tools/notes").map(|entry| entry.get("kept").cloned()),
-        Ok(Some(value))
+        entry(&path, "tools/notes").map(|entry| entry.get(&Name::of("kept")).map(minified)),
+        Ok(Some(value.to_string()))
     );
 }
 
@@ -191,7 +259,7 @@ fn writes_from_several_threads_in_one_run_lose_nothing() {
         assert_eq!(
             document["plugins"][format!("tools/p{index}")]
                 .as_object()
-                .map(Map::len),
+                .map(serde_json::Map::len),
             Some(10)
         );
     }
@@ -327,7 +395,7 @@ fn removing_a_marketplace_deletes_its_stored_values_first() {
         json!({"marketplace": [], "plugins": {"other/notes": {"settings": 2}}})
     );
     installed(&sandbox);
-    assert_eq!(entry(&path, "tools/notes"), Ok(Map::new()));
+    assert_eq!(entry(&path, "tools/notes"), Ok(Object::default()));
 }
 
 #[test]

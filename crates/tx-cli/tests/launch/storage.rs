@@ -4,7 +4,7 @@ use tx_plugin::Value;
 
 use crate::support::{Ran, Sandbox};
 
-const STORING: &str = "tx.command(async (invocation: Invocation) => {\n  const [op, key, value] = invocation.args;\n  try {\n    const result = op === \"read\" ? await tx.storage.read(key) : op === \"write\" ? await tx.storage.write(key, JSON.parse(value)) : await tx.storage.remove(key);\n    invocation.out(JSON.stringify(result === undefined ? { absent: true } : { value: result }) + \"\\n\");\n  } catch (error) {\n    invocation.out(`error: ${(error as Error).message}\\n`);\n  }\n});\n";
+const STORING: &str = "tx.command(async (invocation: Invocation) => {\n  const [op, given, value] = invocation.args;\n  const key = given.startsWith(\"\\\"\") ? JSON.parse(given) : given;\n  try {\n    const result = op === \"read\" ? await tx.storage.read(key) : op === \"write\" ? await tx.storage.write(key, JSON.parse(value)) : await tx.storage.remove(key);\n    invocation.out(JSON.stringify(result === undefined ? { absent: true } : { value: result }) + \"\\n\");\n  } catch (error) {\n    invocation.out(`error: ${(error as Error).message}\\n`);\n  }\n});\n";
 
 fn installed(declared: bool, approved: bool) -> Sandbox {
     let sandbox = Sandbox::new();
@@ -139,4 +139,56 @@ fn a_plugin_that_did_not_declare_storage_stores_nothing() {
         "error: tx.storage is refused: the plugin has not declared the storage capability, or it was not approved"
     );
     assert!(!sandbox.data().join("tx/config.json").exists());
+}
+
+const UNPAIRED: &str = r#"{
+  "theme": "\udead dark",
+  "\ud800odd": [1, "\udc00"],
+  "plugins": {
+    "other/board": {"k\ud800": "v\udfff", "n": 1.50e2},
+    "tools/notes": {"seed": "\ud800"}
+  }
+}
+"#;
+
+#[test]
+fn an_unpaired_surrogate_round_trips_and_the_rest_of_the_document_is_kept() {
+    let sandbox = installed(true, true);
+    let path = sandbox.data().join("tx/config.json");
+    Sandbox::files(&sandbox.data().join("tx"), &[("config.json", UNPAIRED)]);
+    assert_eq!(
+        said(&sandbox.run(&["notes", "read", "seed"])),
+        r#"{"value":"\ud800"}"#
+    );
+    assert_eq!(
+        said(&sandbox.run(&["notes", "write", r#""k\ud800""#, r#"{"list": ["\udc00x"]}"#])),
+        r#"{"absent":true}"#
+    );
+    assert_eq!(
+        said(&sandbox.run(&["notes", "read", r#""k\ud800""#])),
+        r#"{"value":{"list":["\udc00x"]}}"#
+    );
+    assert_eq!(
+        said(&sandbox.run(&["notes", "read", r#""k\ud801""#])),
+        r#"{"absent":true}"#
+    );
+    assert_eq!(
+        fs::read_to_string(&path).expect("the document"),
+        r#"{
+  "theme": "\udead dark",
+  "\ud800odd": [1, "\udc00"],
+  "plugins": {
+    "other/board": {"k\ud800": "v\udfff", "n": 1.50e2},
+    "tools/notes": {
+      "seed": "\ud800",
+      "k\ud800": {
+        "list": [
+          "\udc00x"
+        ]
+      }
+    }
+  }
+}
+"#
+    );
 }

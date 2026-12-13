@@ -1640,6 +1640,17 @@ const act = (order: any): Promise<unknown> => {
     return tx.storage.write("key", value);
   }
   if (order.lost) return tx.storage.write("key", { lost: undefined });
+  if (order.unpaired) {
+    const value = { list: ["\udc00x", { "\ud83d": "z\ud800" }], pair: "\ud83d\ude00" };
+    return tx.storage.write("k\ud800", value)
+      .then(() => Promise.all([tx.storage.read("k\ud800"), tx.storage.read("k\ud801"), tx.storage.read("k")]))
+      .then(([back, other, plain]: any[]) => ({
+        same: JSON.stringify(back) === JSON.stringify(value),
+        unit: back.list[0].charCodeAt(0),
+        named: Object.keys(back.list[1])[0].charCodeAt(0),
+        others: [other, plain].every((read) => read === undefined),
+      }));
+  }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -2512,6 +2523,28 @@ fn on_the_web_storage_is_asked_of_the_page_in_the_desktop_s_form() {
     assert_eq!(
         page.store(&json!(["read", "key"])),
         json!({ "ok": { "absent": true } })
+    );
+}
+
+#[test]
+fn on_the_web_a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() {
+    let mut page = storing("tools/notes");
+    assert_eq!(page.order(&json!({ "unpaired": true })), Reply::Waiting);
+    let mut asked = page.asked();
+    assert_eq!(
+        asked[0].json,
+        r#"{"op":"write","key":"k\ud800","value":{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}}"#
+    );
+    while !asked.is_empty() {
+        for request in asked {
+            let completion = page.respond(request);
+            page.complete(completion).expect("the storage call settles");
+        }
+        asked = page.asked();
+    }
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "same": true, "unit": 0xdc00, "named": 0xd83d, "others": true } })
     );
 }
 

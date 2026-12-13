@@ -41,6 +41,7 @@ pub use serde_json::Value;
 pub use storage::{
     Change, Entry, STORAGE_BOUND, Shelf, kept, oversized_storage, rewritten, stored, stored_size,
 };
+pub use tx_json::Name;
 pub use worker::{Answer, Asked, Fetch, Script};
 
 pub const UNDEFINED: &str = "tx:undefined";
