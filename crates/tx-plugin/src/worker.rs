@@ -55,6 +55,7 @@ pub enum Answer {
     Reply(Reply),
     Asked(Asked),
     Settled,
+    Loading,
     Failed(Failure),
 }
 
@@ -447,6 +448,7 @@ impl Script {
             "reply" => Some(Answer::Reply(Reply::Value(payload))),
             "waiting" => (payload == Value::Bool(true)).then_some(Answer::Reply(Reply::Waiting)),
             "settled" => (payload == Value::Bool(true)).then_some(Answer::Settled),
+            "loading" => (payload == Value::Bool(true)).then_some(Answer::Loading),
             "request" => asked(&payload).map(Answer::Asked),
             "failure" => self.failure(&payload, source).map(Answer::Failed),
             _ => None,

@@ -15,6 +15,7 @@ interface Verdict {
 
 interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly complete: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
+  readonly waiting: () => boolean;
   readonly offered: () => Offered;
   readonly problem: () => string | undefined;
   readonly seal: () => void;
@@ -255,6 +256,7 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
   Object.defineProperty(globalThis, "tx", { value: api(version, offers, connection) });
   return Object.freeze({
     complete: connection.settle,
+    waiting: connection.waiting,
     offered: (): Offered => ({
       screen: offers.screen !== undefined,
       command: offers.command !== undefined,

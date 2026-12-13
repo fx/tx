@@ -284,7 +284,25 @@ fn deliver(mailbox: &Shared, message: Result<String, String>) {
     }
 }
 
-type Completions = Rc<RefCell<VecDeque<Completion>>>;
+#[derive(Default)]
+struct Queue {
+    completions: VecDeque<Completion>,
+    waker: Option<Waker>,
+}
+
+type Completions = Rc<RefCell<Queue>>;
+
+fn completed(completions: &Completions, completion: Completion, notify: Option<&Notify>) {
+    let mut queue = completions.borrow_mut();
+    queue.completions.push_back(completion);
+    if let Some(waker) = queue.waker.take() {
+        waker.wake();
+    }
+    drop(queue);
+    if let Some(notify) = notify {
+        notify();
+    }
+}
 
 struct Page {
     gate: Gate,
@@ -308,12 +326,22 @@ impl Page {
     }
 
     fn complete(&self, id: u32, outcome: Result<Delivery, String>) {
-        self.completions
-            .borrow_mut()
-            .push_back(Completion { id, outcome });
-        if let Some(notify) = &self.notify {
-            notify();
-        }
+        completed(
+            &self.completions,
+            Completion { id, outcome },
+            self.notify.as_ref(),
+        );
+    }
+
+    fn next(&self) -> impl Future<Output = Completion> + '_ {
+        poll_fn(|context| {
+            let mut queue = self.completions.borrow_mut();
+            if let Some(completion) = queue.completions.pop_front() {
+                return Poll::Ready(completion);
+            }
+            queue.waker = Some(context.waker().clone());
+            Poll::Pending
+        })
     }
 
     fn handle(&self, asked: Asked) {
@@ -349,12 +377,7 @@ impl Page {
                     let id = asked.id;
                     spawn_local(async move {
                         let outcome = fetched(request).await;
-                        completions
-                            .borrow_mut()
-                            .push_back(Completion { id, outcome });
-                        if let Some(notify) = notify {
-                            notify();
-                        }
+                        completed(&completions, Completion { id, outcome }, notify.as_ref());
                     });
                 }
                 Err(refusal) => self.complete(asked.id, Err(refusal)),
@@ -503,7 +526,7 @@ impl WebIsolate {
         }
     }
 
-    async fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
+    fn settlement(&self, completion: Completion) -> Result<JsValue, Failure> {
         let (settle, bytes) = Script::settlement(completion, &self.page.verdicts());
         let message = Object::new();
         let crashed = |error: JsValue| Script::crashed(&described(&error));
@@ -516,6 +539,11 @@ impl WebIsolate {
             )
             .map_err(crashed)?;
         }
+        Ok(message.into())
+    }
+
+    async fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
+        let message = self.settlement(completion)?;
         match self.answered(&message).await? {
             Answer::Settled => Ok(()),
             _ => Err(misunderstood()),
@@ -525,7 +553,7 @@ impl WebIsolate {
     async fn resumed(&mut self) -> Result<bool, Failure> {
         let mut resumed = false;
         loop {
-            let next = self.page.completions.borrow_mut().pop_front();
+            let next = self.page.completions.borrow_mut().completions.pop_front();
             let Some(completion) = next else {
                 return Ok(resumed);
             };
@@ -565,10 +593,19 @@ impl Engine for Web {
         )
         .await?;
         let mut isolate = spawn(script, self.limits, page)?;
-        let deadline = isolate.deadline();
+        let mut deadline = isolate.deadline();
         loop {
             match isolate.receive(deadline).await {
                 Answer::Asked(asked) => isolate.page.handle(asked),
+                Answer::Loading => {
+                    let completion = isolate.page.next().await;
+                    let message = isolate.settlement(completion)?;
+                    isolate
+                        .worker
+                        .post_message(&message)
+                        .map_err(|error| Script::crashed(&described(&error)))?;
+                    deadline = isolate.deadline();
+                }
                 Answer::Started(offered) => {
                     isolate.offered = offered;
                     return Ok(isolate);

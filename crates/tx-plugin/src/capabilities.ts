@@ -229,6 +229,7 @@ export type Ask = (
 export interface Connection {
   readonly api: ReturnType<typeof capabilities>;
   readonly settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
+  readonly waiting: () => boolean;
 }
 
 export const connect = (request: Ask): Connection => {
@@ -238,5 +239,6 @@ export const connect = (request: Ask): Connection => {
     settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined): void => {
       settle(link, { id, ok, json, bytes });
     },
+    waiting: (): boolean => link.pending.size > 0,
   });
 };

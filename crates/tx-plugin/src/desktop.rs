@@ -403,6 +403,42 @@ fn emitter<'js>(ctx: &Ctx<'js>, slot: &Slot) -> rquickjs::Result<Function<'js>> 
     })
 }
 
+fn delivered<'js>(
+    sandbox: &Sandbox,
+    ctx: &Ctx<'js>,
+    host: &Object<'js>,
+    completion: Completion,
+) -> Result<(), Failure> {
+    let (ok, text, bytes) = match completion.outcome {
+        Ok(delivery) => (true, delivery.value.to_string(), delivery.bytes),
+        Err(message) => (false, message, None),
+    };
+    sandbox.run(ctx, || {
+        let bytes = bytes.map(|b| TypedArray::new(ctx.clone(), b)).transpose()?;
+        host.get::<_, Function>("complete")?
+            .call::<_, ()>((completion.id, ok, text, bytes))
+    })
+}
+
+fn evaluated<'js>(
+    sandbox: &Sandbox,
+    ctx: &Ctx<'js>,
+    host: &Object<'js>,
+    capabilities: &Host,
+    evaluation: &Promise<'js>,
+) -> Result<(), Failure> {
+    while sandbox.settle(ctx, evaluation)?.is_none() {
+        let completion = capabilities
+            .outstanding()
+            .then(|| capabilities.wait())
+            .flatten()
+            .ok_or_else(|| Failure::new(Cause::Load, UNFINISHED))?;
+        let _again = sandbox.arm();
+        delivered(sandbox, ctx, host, completion)?;
+    }
+    Ok(())
+}
+
 fn exported<'js>(
     ctx: &Ctx<'js>,
     name: &str,
@@ -534,9 +570,7 @@ impl Desktop {
                 let (_, promise) = Module::declare(ctx.clone(), entry.as_str(), code)?.eval()?;
                 Ok(promise)
             })?;
-            if sandbox.settle(&ctx, &evaluation)?.is_none() {
-                return Err(Failure::new(Cause::Load, UNFINISHED));
-            }
+            evaluated(&sandbox, &ctx, &host, &capabilities, &evaluation)?;
             sandbox.run(&ctx, || host.get::<_, Function>("seal")?.call::<_, ()>(()))?;
             let offered = offered_by(&sandbox, &ctx, &host)?;
             Ok((Persistent::save(&ctx, host), offered))
@@ -732,18 +766,10 @@ impl DesktopIsolate {
 
     fn complete(&self, completion: Completion) -> Result<(), Failure> {
         let sandbox = &self.sandbox;
-        let (ok, text, bytes) = match completion.outcome {
-            Ok(delivery) => (true, delivery.value.to_string(), delivery.bytes),
-            Err(message) => (false, message, None),
-        };
         self.context.with(|ctx| {
             let _armed = sandbox.arm();
-            sandbox.run(&ctx, || {
-                let host = self.host.clone().restore(&ctx)?;
-                let bytes = bytes.map(|b| TypedArray::new(ctx.clone(), b)).transpose()?;
-                host.get::<_, Function>("complete")?
-                    .call::<_, ()>((completion.id, ok, text, bytes))
-            })
+            let host = sandbox.run(&ctx, || self.host.clone().restore(&ctx))?;
+            delivered(sandbox, &ctx, &host, completion)
         })
     }
 

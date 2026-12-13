@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
-    DesktopIsolate, ExecRequest, Failure, Fetch, Fetched, Gate, Grant, HostRequest, Limits, Offer,
-    Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target, block_on, listing,
-    oversized_clipboard,
+    DesktopIsolate, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant, HostRequest,
+    Limits, Offer, Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target,
+    block_on, listing, oversized_clipboard,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -223,12 +223,17 @@ impl Page {
             context,
             _runtime: runtime,
         };
-        let answer = page.exchange(|ctx, script, _| {
+        let mut answer = page.exchange(|ctx, script, _| {
             let mut options = EvalOptions::default();
             options.strict = false;
             options.filename = Some(SOURCE.to_owned());
             let _: rquickjs::Result<()> = ctx.eval_with_options(script.text(), options);
         });
+        while answer == Answer::Loading {
+            let asked = page.asked.remove(0);
+            let completion = page.respond(asked);
+            answer = page.settlement(completion);
+        }
         match answer {
             Answer::Started(offered) => {
                 page.offered = offered;
@@ -267,6 +272,9 @@ impl Page {
             drop(ctx.catch());
         });
         self.deadline.set(None);
+        if self.expired.get() {
+            return Answer::Failed(self.script.overdue());
+        }
         let messages = self.sent.borrow().clone();
         let mut answers: Vec<Answer> = messages
             .iter()
@@ -279,17 +287,54 @@ impl Page {
                 other => panic!("the worker answered {other:?} before it finished"),
             }
         }
-        match last {
-            None if self.expired.get() => Answer::Failed(self.script.overdue()),
-            Some(answer) => answer,
-            None => panic!("the worker answered nothing"),
+        last.expect("the worker answers")
+    }
+
+    fn respond(&self, asked: Asked) -> Completion {
+        let outcome = match asked.kind.as_str() {
+            "list" => self.gate.list().map(|()| {
+                Delivery::value(listing(
+                    &self
+                        .names
+                        .iter()
+                        .map(|name| PluginInfo {
+                            name: name.clone(),
+                            marketplace: String::from("tools"),
+                            description: None,
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+            }),
+            "exec" => ExecRequest::parse(&asked.json)
+                .and_then(|request| self.gate.exec(self.moment, &request))
+                .map(|()| Delivery::value(Value::Null)),
+            _ => FetchRequest::parse(&asked.json, asked.bytes).and_then(|request| {
+                let origin = request
+                    .url
+                    .splitn(4, '/')
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join("/");
+                self.gate.fetch(&request.url, Some(&origin)).map(|()| {
+                    Fetched {
+                        status: 200,
+                        headers: Vec::new(),
+                        bytes: b"fetched".to_vec(),
+                    }
+                    .delivery()
+                })
+            }),
+        };
+        Completion {
+            id: asked.id,
+            outcome,
         }
     }
 
-    fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
+    fn settlement(&mut self, completion: Completion) -> Answer {
         let (settle, bytes) =
             Script::settlement(completion, &self.gate.verdicts(self.moment, &self.names));
-        let answer = self.exchange(|ctx, _, harness| {
+        self.exchange(|ctx, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let message = Object::new(ctx.clone()).expect("a message");
             message
@@ -300,8 +345,11 @@ impl Page {
                 message.set("bytes", bytes).expect("the bytes are set");
             }
             let _: rquickjs::Result<()> = deliver.call((message,));
-        });
-        match answer {
+        })
+    }
+
+    fn complete(&mut self, completion: Completion) -> Result<(), Failure> {
+        match self.settlement(completion) {
             Answer::Settled => Ok(()),
             Answer::Failed(failure) => {
                 self.failed = Some(failure.clone());
@@ -1769,6 +1817,7 @@ fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
         r#"{"request":[-1,"fetch","{}",null]}"#,
         r#"{"request":"no"}"#,
         r#"{"settled":false}"#,
+        r#"{"loading":false}"#,
     ] {
         assert_eq!(
             script.answer(message, SOURCE),
@@ -1794,6 +1843,95 @@ fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
     assert_eq!(
         script.answer(r#"{"settled":true}"#, SOURCE),
         Answer::Settled
+    );
+    assert_eq!(
+        script.answer(r#"{"loading":true}"#, SOURCE),
+        Answer::Loading
+    );
+}
+
+const AWAITED: &str = r#"
+const listed = await tx.plugins.list();
+const ran = await tx.exec({ program: "printf", args: ["ran"] }).then(() => "ran", (error) => error.message);
+const fetched = await tx.fetch({ url: "https://api.example.com/" });
+const refused = await tx.fetch({ url: "https://elsewhere.example/" }).then(() => "fetched", (error) => error.message);
+const shown = JSON.stringify({ listed: listed.map((plugin) => plugin.name), ran, fetched: fetched.text, refused });
+tx.mount({ view: () => ({ type: "text", text: shown }) });
+"#;
+
+fn awaiting(source: &str, grant: Grant) -> Result<Page, Failure> {
+    Page::granted(
+        &[("index.ts", source)],
+        "index.ts",
+        Limits {
+            time: Duration::from_millis(200),
+            ..Limits::default()
+        },
+        Gate::new(grant, Target::Web),
+    )
+}
+
+#[test]
+fn on_the_web_an_entry_module_may_await_each_capability_before_it_offers_a_screen() {
+    let mut page = awaiting(
+        AWAITED,
+        Grant {
+            plugins: true,
+            exec: vec![String::from("printf")],
+            fetch: vec![String::from("https://api.example.com")],
+            ..Grant::default()
+        },
+    )
+    .expect("the plugin starts once its awaited capabilities complete");
+    let Ok(Reply::Value(described)) = page.call(
+        Offer::Screen,
+        "view",
+        &[json!({ "columns": 80, "rows": 24 })],
+    ) else {
+        panic!("the view answers");
+    };
+    let shown: Value =
+        serde_json::from_str(described["text"].as_str().expect("a text node")).expect("JSON");
+    assert_eq!(
+        shown,
+        json!({
+            "listed": ["notes"],
+            "ran": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program",
+            "fetched": "fetched",
+            "refused": "tx.fetch is refused: https://elsewhere.example is not an origin the plugin declared",
+        })
+    );
+}
+
+#[test]
+fn on_the_web_an_entry_module_that_runs_past_the_time_bound_after_an_awaited_capability_is_stopped()
+{
+    let failure = awaiting(
+        "await tx.plugins.list();\nfor (;;) {}\n",
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    )
+    .err()
+    .expect("the plugin is stopped");
+    assert_eq!(failure.cause, Cause::Time, "{failure:?}");
+}
+
+#[test]
+fn on_the_web_an_entry_module_still_waiting_on_nothing_it_asked_for_is_unfinished() {
+    let failure = awaiting(
+        "await tx.plugins.list();\nawait new Promise(() => undefined);\n",
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    )
+    .err()
+    .expect("the load fails");
+    assert_eq!(
+        failure.message,
+        "the entry module did not finish evaluating: it awaits something that never settles"
     );
 }
 

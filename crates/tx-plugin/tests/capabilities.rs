@@ -809,3 +809,89 @@ fn a_rejection_left_unhandled_after_a_completion_fails_the_plugin() {
     let again = rig.isolate.resume().map_err(|failure| failure.message);
     assert_eq!(again, Err(String::from("Error: after the answer")));
 }
+
+fn loaded(grant: Grant, source: &str) -> Result<DesktopIsolate, tx_plugin::Failure> {
+    let market = tempfile::tempdir().expect("a temporary directory");
+    fs::write(market.path().join("index.ts"), source).expect("the entry is written");
+    Desktop::new(
+        "3.0.0-test",
+        Limits {
+            time: std::time::Duration::from_millis(200),
+            ..Limits::default()
+        },
+    )
+    .serving(None, Arc::new(listing))
+    .start(&Plugin {
+        marketplace: market.path().to_path_buf(),
+        entry: String::from("index.ts"),
+        grant,
+    })
+}
+
+const AWAITED: &str = r#"
+const listed = await tx.plugins.list();
+const ran = await tx.exec({ program: "printf", args: ["%s", "ran"] });
+const fetched = await tx.fetch({ url: "ORIGIN/" });
+const refused = await tx.fetch({ url: "https://elsewhere.example/" }).then(() => "fetched", (error) => error.message);
+const shown = JSON.stringify({ listed: listed.map((plugin) => plugin.name), ran: ran.stdout, fetched: fetched.text, refused });
+tx.mount({ view: () => ({ type: "text", text: shown }) });
+"#;
+
+#[test]
+fn an_entry_module_may_await_each_capability_before_it_offers_a_screen() {
+    let server = serve(|_| vec![response("200 OK", &[], b"fetched")]);
+    let source = AWAITED.replace("ORIGIN", &server.origin);
+    let mut isolate = loaded(
+        Grant {
+            plugins: true,
+            exec: vec![String::from("printf")],
+            ..fetching(&server.origin)
+        },
+        &source,
+    )
+    .expect("the plugin starts once its awaited capabilities complete");
+    let Ok(Reply::Value(described)) =
+        isolate.call(Offer::Screen, "view", &[json!({"columns": 80, "rows": 24})])
+    else {
+        panic!("the view answers");
+    };
+    let shown: Value =
+        serde_json::from_str(described["text"].as_str().expect("a text node")).expect("JSON");
+    assert_eq!(
+        shown,
+        json!({
+            "listed": ["notes", "board"],
+            "ran": "ran",
+            "fetched": "fetched",
+            "refused": "tx.fetch is refused: https://elsewhere.example is not an origin the plugin declared",
+        })
+    );
+    server.requests();
+}
+
+#[test]
+fn an_entry_module_that_runs_past_the_time_bound_after_an_awaited_capability_is_stopped() {
+    let failure = loaded(
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+        "await tx.plugins.list();\nfor (;;) {}\n",
+    )
+    .err()
+    .expect("the plugin is stopped");
+    assert_eq!(failure.cause, tx_plugin::Cause::Time, "{failure:?}");
+}
+
+#[test]
+fn a_refused_capability_awaited_by_an_entry_module_fails_the_load_with_its_message() {
+    let failure = loaded(Grant::default(), "await tx.plugins.list();\n")
+        .err()
+        .expect("the load fails");
+    assert!(
+        failure
+            .message
+            .contains("tx.plugins is refused: the plugin has not declared the plugins capability"),
+        "{failure:?}"
+    );
+}

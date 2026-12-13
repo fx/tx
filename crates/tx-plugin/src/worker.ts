@@ -14,6 +14,7 @@ type Host = ReturnType<typeof install>;
 interface State {
   verdicts: Verdicts;
   readonly limit: number;
+  evaluation: (() => Settled) | undefined;
 }
 
 interface Completed {
@@ -150,7 +151,13 @@ const complete = (channel: Channel, host: Host, state: State, data: Completed): 
     channel.fail("exception", error);
     return;
   }
-  channel.after(() => acknowledged(channel, host, "settled", "true"));
+  channel.after(() => {
+    if (state.evaluation === undefined) {
+      acknowledged(channel, host, "settled", "true");
+    } else {
+      started(channel, host, state);
+    }
+  });
 };
 
 const isCompleted = (data: unknown): data is Completed =>
@@ -218,13 +225,18 @@ const exchange = (channel: Channel, host: Host, state: State, data: unknown): vo
   }
 };
 
-const started = (channel: Channel, host: Host, evaluation: () => Settled): void => {
+function started(channel: Channel, host: Host, state: State): void {
   const unhandled = channel.unhandled();
   if (unhandled !== undefined) {
     channel.fail("exception", unhandled.reason);
     return;
   }
-  const outcome = evaluation();
+  const outcome = state.evaluation?.() ?? { state: "pending" };
+  if (outcome.state === "pending" && host.waiting()) {
+    channel.send("loading", "true");
+    return;
+  }
+  state.evaluation = undefined;
   if (outcome.state === "rejected") {
     channel.fail("exception", outcome.reason);
     return;
@@ -246,7 +258,7 @@ const started = (channel: Channel, host: Host, evaluation: () => Settled): void 
   fields.screen = offered.screen;
   fields.command = offered.command;
   channel.send("started", intrinsic.stringify(fields));
-};
+}
 
 export function boot(units: readonly Unit[], settings: string): void {
   const scope = globalThis as unknown as Scope;
@@ -257,6 +269,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   const state: State = {
     verdicts: configuration.verdicts as Verdicts,
     limit: configuration.limit,
+    evaluation: undefined,
   };
   channel.receive((data: unknown): void => {
     if (host !== undefined) {
@@ -274,12 +287,11 @@ export function boot(units: readonly Unit[], settings: string): void {
     emit: discard,
   });
   host = installed;
-  let evaluation: () => Settled;
   try {
-    evaluation = watch(runner.load(configuration.entry));
+    state.evaluation = watch(runner.load(configuration.entry));
   } catch (error) {
     channel.fail("exception", error);
     return;
   }
-  channel.after(() => started(channel, installed, evaluation));
+  channel.after(() => started(channel, installed, state));
 }
