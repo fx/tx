@@ -1,7 +1,9 @@
 source = [
   "crates/**/*.rs",
+  "crates/*/src/*.ts",
   "lint/src/**/*.rs",
   "lint/tests/**/*.rs",
+  "plugins/api/*.ts",
 ]
 rejected-fixture = [
   "lint/fixtures/**",
@@ -15,6 +17,7 @@ configuration = [
   "Cargo.lock",
   "Cargo.toml",
   "crates/*/Cargo.toml",
+  "crates/*/tsconfig.json",
   "deny.toml",
   "lint/Cargo.toml",
   "lint/biome.jsonc",
