@@ -18,7 +18,7 @@
 | # | Change | Spec | Status | Depends On |
 |---|--------|------|--------|------------|
 | 0047 | [Bootstrap the v3 Host](changes/0047-bootstrap-the-v3-host.md) | [Architecture](specs/architecture/) | complete | — |
-| 0048 | [Run Plugins in an Isolate](changes/0048-run-plugins-in-an-isolate.md) | [Plugin System](specs/plugin-system/) | draft | 0047 |
+| 0048 | [Run Plugins in an Isolate](changes/0048-run-plugins-in-an-isolate.md) | [Plugin System](specs/plugin-system/) | complete | 0047 |
 | 0049 | [Render the UI Tree](changes/0049-render-the-ui-tree.md) | [UI](specs/ui/) | draft | 0047, 0048 |
 | 0050 | [Add the Web Target](changes/0050-add-the-web-target.md) | [Architecture](specs/architecture/) | draft | 0049 |
 | 0051 | [Add Marketplaces](changes/0051-add-marketplaces.md) | [Plugin System](specs/plugin-system/) | complete | 0047 |

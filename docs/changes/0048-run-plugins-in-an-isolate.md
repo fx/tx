@@ -5,7 +5,7 @@
 Load a plugin from TypeScript source and run it in its own bounded isolate on the desktop: type stripping, module loading confined to the marketplace, the `tx` object, registration of a screen or command, time and memory bounds, and structured failures. Implements [Plugin System: Plugin Model](../specs/plugin-system/index.md#plugin-model), [Plugin API](../specs/plugin-system/index.md#plugin-api) and [Isolation](../specs/plugin-system/index.md#isolation).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0047
 
 ## Motivation
@@ -78,30 +78,32 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Type stripping and module loading
-  - [ ] Strip types per module, keeping constructs with runtime meaning
-  - [ ] Resolve relative imports inside the marketplace root after symbolic links are resolved; refuse everything else by specifier
-  - [ ] Report syntax errors with file and position
-- [ ] Isolate, `tx` object, and registration
-  - [ ] Create one isolate per plugin and install the `tx` object with `version`, `mount`, `command`, and refusing capability members
-  - [ ] Fail a plugin that registers nothing, or registers a screen or a command twice
-- [ ] Bounds and failures
-  - [ ] Interrupt a synchronous run that exceeds the time bound
-  - [ ] Enforce and test the memory bound
-  - [ ] Report failures with message, original file, and position
-- [ ] Declarations
-  - [ ] Add the declarations file and a fixture plugin, type-checked in strict mode by the validation task
-  - [ ] Add the declarations-to-host parity test
-- [ ] TypeScript lint and comment gates, before the first TypeScript file
-  - [ ] Extend the comment rules and fixtures under `lint/` to TypeScript and JavaScript
-  - [ ] Add the formatter and linter with every finding an error, and the compiler strictness options beyond `strict`
-  - [ ] Add the text check's fixtures for the linter's and the compiler's suppression directives
-  - [ ] Add the negative type fixtures, classified as rejected fixtures and compiled apart from the source
+- [x] Type stripping and module loading
+  - [x] Strip types per module, keeping constructs with runtime meaning
+  - [x] Resolve relative imports inside the marketplace root after symbolic links are resolved; refuse everything else by specifier
+  - [x] Report syntax errors with file and position
+- [x] Isolate, `tx` object, and registration
+  - [x] Create one isolate per plugin and install the `tx` object with `version`, `mount`, `command`, and refusing capability members
+  - [x] Fail a plugin that registers nothing, or registers a screen or a command twice
+- [x] Bounds and failures
+  - [x] Interrupt a synchronous run that exceeds the time bound
+  - [x] Enforce and test the memory bound
+  - [x] Report failures with message, original file, and position
+- [x] Declarations
+  - [x] Add the declarations file and a fixture plugin, type-checked in strict mode by the validation task
+  - [x] Add the declarations-to-host parity test
+- [x] TypeScript lint and comment gates, before the first TypeScript file
+  - [x] Extend the comment rules and fixtures under `lint/` to TypeScript and JavaScript
+  - [x] Add the formatter and linter with every finding an error, and the compiler strictness options beyond `strict`
+  - [x] Add the text check's fixtures for the linter's and the compiler's suppression directives
+  - [x] Add the negative type fixtures, classified as rejected fixtures and compiled apart from the source
 
 ## Open Questions
 
-- [ ] How are positions mapped back to the original source: source maps from the transformer, or stripping that preserves positions?
-- [ ] Is a dynamic `import()` resolved by the same rules as a static one, or refused outright? The spec requires only that it cannot leave the marketplace.
+- [x] How are positions mapped back to the original source: source maps from the transformer, or stripping that preserves positions?
+  - Resolved 2026-12-12: source maps from the transformer. The code generator emits a source map for each stripped module, and a failure's position is looked up through it into the plugin's original source.
+- [x] Is a dynamic `import()` resolved by the same rules as a static one, or refused outright? The spec requires only that it cannot leave the marketplace.
+  - Resolved 2026-12-12: by the same rules. A dynamic `import()` goes through the same resolver and loader as a static import, so it reaches only files of the plugin's own marketplace by a relative path, and anything else is refused by its specifier.
 
 ## References
 
