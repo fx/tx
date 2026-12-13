@@ -7,11 +7,11 @@ use std::{
 };
 
 use tx_market::{
-    approval::{Admission, Record, admit},
+    approval::{Admission, Approved, Record, Used, admit},
     launch::Offering,
-    manifest::Manifest,
+    manifest::{Capabilities, Manifest},
 };
-use tx_plugin::Plugin;
+use tx_plugin::{Grant, Plugin};
 use tx_ui::{Located, Opening, admitted};
 
 const DEEP: usize = 30;
@@ -109,4 +109,90 @@ fn a_deep_diamond_launches_quickly() {
         .expect("the launch finishes in time");
     assert_eq!(uses, ["p0a", "p0b"]);
     assert!(shared);
+}
+
+const SPLIT: &str = r#"{"plugins": [
+  {"name": "partial", "entry": "partial.ts", "capabilities": {"fetch": ["https://a.example", "https://b.example"], "exec": ["x", "y"]}},
+  {"name": "provider", "entry": "provider.ts", "provides": {"version": "1.0.0"}, "capabilities": {"fetch": ["https://a.example", "https://b.example"], "exec": ["x", "y"]}},
+  {"name": "caller", "entry": "caller.ts", "uses": {"provider": "^1.0.0"}}
+]}"#;
+
+fn reach(fetch: &[&str], exec: &[&str]) -> Capabilities {
+    Capabilities {
+        fetch: fetch.iter().map(|origin| (*origin).to_owned()).collect(),
+        exec: exec.iter().map(|program| (*program).to_owned()).collect(),
+        ..Capabilities::default()
+    }
+}
+
+fn split(approved: &Capabilities, name: &str) -> Opening {
+    let parsed = Manifest::parse(SPLIT.as_bytes()).expect("a valid manifest");
+    let offerings = [Offering {
+        name: "split",
+        manifest: Some(&parsed),
+        refusal: None,
+    }];
+    let alone = |capabilities: &Capabilities| Approved {
+        capabilities: capabilities.clone(),
+        ..Approved::default()
+    };
+    let caller = Approved {
+        uses: [(
+            String::from("provider"),
+            Used {
+                marketplace: String::from("split"),
+                reach: approved.clone(),
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..Approved::default()
+    };
+    let record = Record {
+        plugins: [
+            (String::from("partial"), alone(approved)),
+            (String::from("provider"), alone(approved)),
+            (String::from("caller"), caller),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let read = |_: &str| Ok(record.clone());
+    let marketplaces = [(String::from("split"), PathBuf::from("/marketplaces/split"))];
+    let located = Located {
+        name,
+        marketplaces: &marketplaces,
+        unknown: String::from("unknown"),
+    };
+    admitted(admit(&offerings, name, &read), &located)
+}
+
+#[test]
+fn a_plugin_or_provider_approved_for_part_of_what_it_declares_is_not_launched_with_any_of_it() {
+    let part = reach(&["https://a.example"], &["x"]);
+    assert!(matches!(split(&part, "partial"), Opening::Approval(_)));
+    let Opening::Refused { failure, .. } = split(&part, "caller") else {
+        panic!("a caller of a partly approved provider is not launched");
+    };
+    assert!(
+        failure
+            .message
+            .contains("plugin provider of marketplace split is withheld until approved"),
+        "{failure:?}"
+    );
+    let whole = reach(&["https://a.example", "https://b.example"], &["x", "y"]);
+    let granted = Grant {
+        fetch: whole.fetch.clone(),
+        exec: whole.exec.clone(),
+        ..Grant::default()
+    };
+    let Opening::Launch(partial) = split(&whole, "partial") else {
+        panic!("a wholly approved plugin is launched");
+    };
+    assert_eq!(partial.plugin.grant, granted);
+    let Opening::Launch(caller) = split(&whole, "caller") else {
+        panic!("the caller of a wholly approved provider is launched");
+    };
+    assert_eq!(caller.plugin.grant.fetch, Vec::<String>::new());
+    assert_eq!(caller.plugin.uses["provider"].grant, granted);
 }
