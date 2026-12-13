@@ -6,9 +6,16 @@ name: Pages
     branches:
       - main
     paths:
-      - site/**
-      - crates/tx-site/**
+      - .cargo/**
       - .github/workflows/pages.yml
+      - Cargo.lock
+      - Cargo.toml
+      - crates/*/Cargo.toml
+      - crates/tx-site/**
+      - lint/Cargo.toml
+      - mise.lock
+      - mise.toml
+      - site/**
 
 permissions:
   contents: read

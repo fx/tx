@@ -28,6 +28,7 @@ name: Release build
       - README.md
       - assets/**
       - crates/**
+      - lint/Cargo.toml
       - mise.lock
       - mise.toml
       - package.json
