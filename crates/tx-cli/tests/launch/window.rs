@@ -24,7 +24,7 @@ fn bare_invocation_resolves_the_home_claim_before_the_window_opens() {
     withheld.marketplace(
         "alpha",
         r#"{"name": "launcher", "entry": "l.ts", "home": true, "capabilities": {"plugins": true}}"#,
-        &[],
+        &[("l.ts", "")],
     );
     window_failed(&withheld.run(&[]));
     let overridden = Sandbox::new();

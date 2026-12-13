@@ -126,6 +126,7 @@ impl<E: Engine + Clone> Sessions<E> {
             .iter()
             .position(|session| session.launch().name == launch.name);
         let index = if let Some(index) = kept {
+            self.opened[index].resize(size).await;
             index
         } else {
             let session = Session::open(self.engine.clone(), launch, Box::new(Inert), size).await;
@@ -133,9 +134,6 @@ impl<E: Engine + Clone> Sessions<E> {
             self.opened.len() - 1
         };
         self.show(Showing::Session(index));
-        if let Some(session) = self.current_mut() {
-            session.resize(size).await;
-        }
     }
 
     pub async fn home(&mut self) {
