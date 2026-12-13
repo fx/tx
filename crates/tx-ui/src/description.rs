@@ -661,6 +661,10 @@ mod tests {
                 "root has src a number, not a string",
             ),
             (
+                json!({ "type": "grid" }),
+                "root has an invalid grid: grid has no rows",
+            ),
+            (
                 json!({ "type": "x".repeat(50) }),
                 "root has the unknown type \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"",
             ),
@@ -672,6 +676,14 @@ mod tests {
                 "{description}"
             );
         }
+    }
+
+    #[test]
+    fn a_grid_node_keeps_its_sizing_and_is_neither_styled_nor_interactive() {
+        let node = valid(&json!({ "type": "grid", "rows": [["a"]], "grow": true }));
+        assert_eq!(node.style, Style::default());
+        assert!(node.sizing.grow);
+        assert!(matches!(node.content, Content::Grid(_)));
     }
 
     #[test]
