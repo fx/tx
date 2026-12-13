@@ -25,9 +25,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       # The site is built by the tx-site crate, so only the Rust toolchain is needed.
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
           version: 2026.8.11
           install: true
@@ -42,7 +42,7 @@ jobs:
       # No configure-pages step: it exists to hand a base path to a static site
       # generator, and nothing here consumes its outputs. The site links its
       # files relatively, so it works from the custom domain's root.
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
           path: target/site
 
@@ -58,4 +58,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e

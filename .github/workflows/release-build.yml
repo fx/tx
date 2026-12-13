@@ -49,7 +49,7 @@ jobs:
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.ref || github.sha }}
       - name: Install the UI framework's system libraries
@@ -66,16 +66,16 @@ jobs:
             libxkbcommon-x11-dev \
             pkg-config
       # The desktop build needs only the Rust toolchain.
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
           version: 2026.8.11
           install: true
           install_args: rust
           cache: true
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Build and check the executable natively
         run: mise run release:desktop
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tx-linux-${{ matrix.arch }}
           path: target/dist/tx-linux-${{ matrix.arch }}
@@ -88,7 +88,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.ref || github.sha }}
       - name: Install the UI framework's system libraries
@@ -105,15 +105,15 @@ jobs:
             libxkbcommon-x11-dev \
             pkg-config
       # mise installs `npm:` tools with npm.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
           version: 2026.8.11
           install: true
           cache: true
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Install the headless browser and its system libraries
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -124,7 +124,7 @@ jobs:
           sudo apt-get satisfy -y --no-install-recommends "$deps"
       - name: Build the bundle and draw it in a browser engine
         run: env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET mise run release:web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tx-web
           path: target/dist/tx-web.tar.gz
@@ -140,22 +140,22 @@ jobs:
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
           version: 2026.8.11
           install: true
           install_args: rust node
           cache: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: tx-linux-x64
           path: target/dist
       - name: Stage, pack and check the package
         run: mise run release:package
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: package
           path: target/dist/fx-tx-*.tgz
@@ -174,22 +174,22 @@ jobs:
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
           version: 2026.8.11
           install: true
           install_args: rust
           cache: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: target/dist
           merge-multiple: true
       - name: Write SHA256SUMS
         run: mise run release:sums
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-candidates
           path: |

@@ -1,0 +1,14 @@
+id: project-pinned-action
+language: Yaml
+severity: error
+message: A workflow names an action by a full 40-character commit hash, or a local path starting with `./`, so a moved tag cannot change what runs.
+rule:
+  kind: block_mapping_pair
+  all:
+    - has:
+        field: key
+        regex: ^uses$
+    - has:
+        field: value
+        not:
+          regex: ^(\./\S+|[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40})$

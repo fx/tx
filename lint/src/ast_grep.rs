@@ -4,9 +4,23 @@ use crate::{Failure, classification};
 
 pub const COMMENTS: &str = "^comment-";
 pub const PROJECT: &str = "^project-";
+pub const WORKFLOWS: &str = ".github/workflows/";
+
+fn targets(root: &Path, filter: &str) -> Result<Vec<String>, Failure> {
+    let mut files = classification::sources(root)?;
+    if filter == PROJECT {
+        let configuration = classification::configuration(root)?;
+        files.extend(
+            configuration
+                .into_iter()
+                .filter(|file| file.starts_with(WORKFLOWS)),
+        );
+    }
+    Ok(files)
+}
 
 pub fn scan(root: &Path, filter: &str) -> Result<Vec<String>, Failure> {
-    let files = classification::sources(root)?;
+    let files = targets(root, filter)?;
     if files.is_empty() {
         return Ok(files);
     }
