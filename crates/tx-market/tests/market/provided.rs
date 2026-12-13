@@ -700,6 +700,18 @@ fn an_approval_entry_this_tx_cannot_read_counts_as_not_approved_and_the_next_app
 }
 
 #[test]
+fn a_plugin_that_declares_nothing_runs_alike_with_an_unreadable_entry_and_with_none() {
+    let tools = parsed(r#"{"name": "plain", "entry": "p.ts"}"#);
+    let offerings = [offering("tools", &tools)];
+    let unreadable = |_: &str| Record::parse(br#"{"plugins": {"plain": {"exec": ["git"]}}}"#);
+    let none = |_: &str| Ok(Record::default());
+    let with_entry = admit(&offerings, "plain", &unreadable);
+    let without = admit(&offerings, "plain", &none);
+    assert!(matches!(without, Admission::Granted(_)));
+    assert_eq!(format!("{with_entry:?}"), format!("{without:?}"));
+}
+
+#[test]
 fn approving_a_user_of_a_withheld_or_blocked_provider_records_only_what_was_shown_and_runs_nothing_until_the_provider_can()
  {
     let tools = parsed(
