@@ -238,7 +238,10 @@ impl Context<'_> {
                     .description
                     .as_ref()
                     .map_or(String::new(), |description| format!(" - {description}"));
-                let status = match catalog.owner(&plugin.name) {
+                let owner = marketplace
+                    .owning_manifest()
+                    .and_then(|_| catalog.owner(&plugin.name));
+                let status = match owner {
                     Some((owner, _)) if owner.name != marketplace.name => {
                         format!(" (hidden by marketplace {}'s)", owner.name)
                     }

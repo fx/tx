@@ -246,3 +246,60 @@ fn an_unreadable_store_fails_the_listing() {
         "{outcome:?}"
     );
 }
+
+#[test]
+fn a_refused_marketplace_owns_no_name() {
+    let sandbox = Sandbox::new();
+    let refused = format!(
+        r#"{{"tx": ">=4", "plugins": [{}]}}"#,
+        plugin("notes", "plugins/notes/index.ts")
+    );
+    local(&sandbox, "aaa", &refused);
+    sandbox.directory(
+        "work/beta",
+        &[
+            (
+                MANIFEST,
+                manifest(&plugin("notes", "plugins/notes/index.ts")).as_str(),
+            ),
+            ("plugins/notes/index.ts", ""),
+        ],
+    );
+    let added = sandbox.run(&["add", "beta"]);
+    assert_eq!(added.code, 0, "{added:?}");
+    assert!(!added.out.contains("hidden"), "{added:?}");
+    let listing = sandbox.run(&["list"]);
+    let lines: Vec<_> = listing.out.lines().collect();
+    assert!(lines[1].starts_with("  refused: marketplace aaa requires tx >=4"));
+    assert_eq!(lines[2], "  notes");
+    assert_eq!(lines[4], "  notes");
+    assert_eq!(lines.len(), 5, "{listing:?}");
+    let catalog = Catalog::load(
+        &sandbox.store(),
+        &SystemGit,
+        &sandbox.environment(),
+        VERSION,
+    )
+    .expect("a catalog");
+    assert_eq!(catalog.conflicts(), Vec::new());
+    assert_eq!(
+        catalog.owner("notes").map(|(owner, _)| owner.name.as_str()),
+        Some("beta")
+    );
+    let ignoring = sandbox.environment().with("TX_IGNORE_COMPATIBILITY", "1");
+    let catalog =
+        Catalog::load(&sandbox.store(), &SystemGit, &ignoring, VERSION).expect("a catalog");
+    assert_eq!(catalog.conflicts().len(), 1);
+    assert_eq!(
+        catalog.owner("notes").map(|(owner, _)| owner.name.as_str()),
+        Some("aaa")
+    );
+    let overridden = sandbox.run_with(&SystemGit, ignoring, &["list"]);
+    assert!(
+        overridden.out.contains("beta ")
+            && overridden
+                .out
+                .ends_with("  notes (hidden by marketplace aaa's)\n"),
+        "{overridden:?}"
+    );
+}

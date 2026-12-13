@@ -34,6 +34,17 @@ impl Marketplace {
     }
 
     #[must_use]
+    pub fn owning_manifest(&self) -> Option<&Manifest> {
+        match &self.state {
+            State::Ready {
+                compatibility: Compatibility::Refused(_),
+                ..
+            } => None,
+            _ => self.manifest(),
+        }
+    }
+
+    #[must_use]
     pub fn manifest(&self) -> Option<&Manifest> {
         match &self.state {
             State::Ready { manifest, .. } => Some(manifest),
@@ -155,7 +166,7 @@ impl Catalog {
     pub fn owner(&self, plugin: &str) -> Option<(&Marketplace, &Plugin)> {
         self.marketplaces.iter().find_map(|marketplace| {
             marketplace
-                .manifest()?
+                .owning_manifest()?
                 .plugins
                 .iter()
                 .find(|candidate| candidate.name == plugin)
@@ -167,7 +178,7 @@ impl Catalog {
     pub fn conflicts(&self) -> Vec<Conflict> {
         let mut conflicts = Vec::new();
         for marketplace in &self.marketplaces {
-            let Some(manifest) = marketplace.manifest() else {
+            let Some(manifest) = marketplace.owning_manifest() else {
                 continue;
             };
             for plugin in &manifest.plugins {
