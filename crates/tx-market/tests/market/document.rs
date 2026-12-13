@@ -5,9 +5,12 @@ use std::{
 };
 
 use serde_json::{Map, Value, json};
-use tx_market::document::{change_entry, entry, forget_plugins, read, update};
+use tx_market::{
+    document::{change_entry, entry, forget_plugins, read, update},
+    manifest::MANIFEST,
+};
 
-use crate::support::Sandbox;
+use crate::support::{Sandbox, manifest, plugin};
 
 fn located(sandbox: &Sandbox) -> PathBuf {
     sandbox.store().document()
@@ -296,5 +299,59 @@ fn forgetting_names_the_document_when_it_fails() {
             path.display()
         )),
         "{failed}"
+    );
+}
+
+fn installed(sandbox: &Sandbox) {
+    sandbox.directory(
+        "work/tools",
+        &[
+            (MANIFEST, &manifest(&plugin("notes", "notes.ts"))),
+            ("notes.ts", ""),
+        ],
+    );
+    assert_eq!(sandbox.run(&["add", "tools"]).code, 0);
+}
+
+#[test]
+fn removing_a_marketplace_deletes_its_stored_values_first() {
+    let sandbox = Sandbox::new();
+    installed(&sandbox);
+    let path = located(&sandbox);
+    put(&path, "tools/notes", "settings", &json!(1)).expect("a write");
+    put(&path, "other/notes", "settings", &json!(2)).expect("a write");
+    let removed = sandbox.run(&["remove", "tools"]);
+    assert_eq!(removed.code, 0, "{removed:?}");
+    assert_eq!(
+        sandbox.document(),
+        json!({"marketplace": [], "plugins": {"other/notes": {"settings": 2}}})
+    );
+    installed(&sandbox);
+    assert_eq!(entry(&path, "tools/notes"), Ok(Map::new()));
+}
+
+#[test]
+fn removal_fails_and_keeps_the_marketplace_when_its_values_cannot_be_deleted() {
+    let sandbox = Sandbox::new();
+    installed(&sandbox);
+    let path = located(&sandbox);
+    sandbox.write("data/tx/config.json", "{\"plugins\": {\"tools/notes\": ");
+    let stuck = sandbox.run(&["remove", "tools"]);
+    assert_eq!(stuck.code, 1, "{stuck:?}");
+    assert!(
+        stuck.err.starts_with(&format!(
+            "tx: cannot delete the values stored by the plugins of marketplace tools in {}: ",
+            path.display()
+        )),
+        "{stuck:?}"
+    );
+    assert!(
+        stuck.err.ends_with("; marketplace tools was not removed\n"),
+        "{stuck:?}"
+    );
+    assert!(sandbox.store().contains("tools"));
+    assert_eq!(
+        fs::read_to_string(&path).expect("the document"),
+        "{\"plugins\": {\"tools/notes\": "
     );
 }

@@ -8,7 +8,7 @@ use crate::{
     approval::{self, Request as Asking, Standing},
     catalog::{Catalog, State},
     compatibility::{self, Compatibility, OVERRIDE},
-    configured,
+    configured, document,
     export::{self, Request},
     git::{Environment, Git},
     launch::{Claims, Found},
@@ -364,11 +364,12 @@ impl Context<'_> {
         let [name] = arguments else {
             return self.usage();
         };
-        if is_name(name)
-            && store.contains(name)
-            && let Err(message) = store.forget_approvals(name)
-        {
-            return self.fail(&format!("{message}; marketplace {name} was not removed"));
+        if is_name(name) && store.contains(name) {
+            let forgotten = document::forget_plugins(&store.document(), name)
+                .and_then(|()| store.forget_approvals(name));
+            if let Err(message) = forgotten {
+                return self.fail(&format!("{message}; marketplace {name} was not removed"));
+            }
         }
         if let Err(message) = store.remove(name) {
             return self.fail(&message);
