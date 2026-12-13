@@ -15,6 +15,7 @@ struct Classes {
     configuration: Vec<String>,
     documentation: Vec<String>,
     asset: Vec<String>,
+    #[serde(default)]
     excluded: Vec<Exclusion>,
 }
 

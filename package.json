@@ -1,8 +1,7 @@
 {
   "name": "@fx/tx",
-  "version": "2.2.1",
-  "description": "Extensible command-line toolbox",
-  "type": "module",
+  "version": "3.0.0",
+  "description": "Extensible toolbox drawn as a grid of monospace cells, extended by TypeScript plugins. Linux x64 executable and the plugin API declarations; the executable links libxcb, libxkbcommon and libxkbcommon-x11 dynamically.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,39 +12,17 @@
     "url": "https://github.com/fx/tx/issues"
   },
   "bin": {
-    "tx": "./dist/tx"
+    "tx": "bin/tx"
   },
+  "types": "tx.d.ts",
   "exports": {
-    "./plugin": {
-      "types": "./src/plugin.ts"
-    },
-    "./config": {
-      "types": "./plugins/config/contract.ts"
-    },
-    "./dialogs": {
-      "types": "./plugins/dialogs/contract.ts"
-    },
-    "./grid": {
-      "types": "./plugins/grid/contract.ts"
-    },
-    "./theme": {
-      "types": "./plugins/theme/contract.ts"
-    },
-    "./theme-override": {
-      "types": "./plugins/theme/override-contract.ts"
+    ".": {
+      "types": "./tx.d.ts"
     }
   },
   "files": [
-    "dist/tx",
-    "src/plugin.ts",
-    "src/context.ts",
-    "plugins/config/contract.ts",
-    "plugins/dialogs/contract.ts",
-    "plugins/grid/contract.ts",
-    "plugins/theme/contract.ts",
-    "plugins/theme/override-contract.ts",
-    "README.md",
-    "LICENSE"
+    "bin/tx",
+    "tx.d.ts"
   ],
   "os": [
     "linux"
@@ -59,27 +36,5 @@
   "publishConfig": {
     "registry": "https://npm.pkg.github.com",
     "access": "public"
-  },
-  "scripts": {
-    "format": "biome format --write .",
-    "lint": "biome check .",
-    "typecheck": "tsc",
-    "test": "bun test ./test",
-    "build": "bun build.ts",
-    "demo": "bun demo/index.ts",
-    "check": "bun run lint && bun run typecheck && bun run test && bun run build && bun run --cwd site test && bun run --cwd site build"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "^2.6.3",
-    "@types/bun": "^1.4.4",
-    "typescript": "^7.0.2"
-  },
-  "dependencies": {
-    "@types/node": "26.1.2",
-    "@types/react": "19.3.0",
-    "commander": "15.0.0",
-    "ink": "8.0.0",
-    "react": "19.3.1",
-    "react-devtools-core": "8.0.0"
   }
 }

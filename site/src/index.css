@@ -1,6 +1,0 @@
-@import "@fx/ui/styles/globals.css" source(none);
-
-/* Scan the site and the compiled library for Tailwind utilities. */
-@source "./";
-@source "../index.html";
-@source "../node_modules/@fx/ui/dist/index.js";

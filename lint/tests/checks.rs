@@ -136,6 +136,15 @@ fn every_file_is_classified_once() {
 }
 
 #[test]
+fn a_classification_needs_no_exclusions() {
+    let classes = &CLASSES[..CLASSES.find("[[excluded]]").expect("an exclusion")];
+    let repository = Repository::new()
+        .write("lint/files.toml", classes)
+        .write("src/main.rs", "fn main() {}\n");
+    assert_eq!(repository.check("files"), (Verdict::Pass, String::new()));
+}
+
+#[test]
 fn a_file_in_an_unclassified_language_fails() {
     let repository = Repository::new()
         .write("lint/files.toml", CLASSES)

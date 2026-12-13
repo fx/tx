@@ -4,7 +4,6 @@
 ast-grep = "0.51.3"
 biome = "2.6.10"
 rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt,llvm-tools", targets = "wasm32-unknown-unknown" }
-bun = "1.4.4"
 "npm:typescript" = "7.0.2"
 node = "24.24.0"
 "npm:@puppeteer/browsers" = "3.3.2"
