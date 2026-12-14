@@ -164,6 +164,12 @@ pub fn highlight(target: &Target, metrics: Metrics, theme: &Theme) -> AnyElement
     .into_any_element()
 }
 
+pub fn selected(cells: Rect, metrics: Metrics, theme: &Theme) -> AnyElement {
+    placed(metrics, cells)
+        .bg(rgba(theme.highlights.selection.rgba()))
+        .into_any_element()
+}
+
 fn within(rect: Rect, shown: Rect, metrics: Metrics) -> (Pixels, Pixels) {
     (
         -metrics.left(shown.x.saturating_sub(rect.x)),

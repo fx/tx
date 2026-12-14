@@ -10,8 +10,8 @@ use tx_market::manifest::Manifest;
 use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
 use tx_ui::{
     Assets, Button, Clock, Color, Corners, Delivery, Input, Launch, Message, Modifiers, Pointed,
-    Pointer, Pointing, Press, Reach, Rect, Request, Session, Size, Source, Spot, Stroke, Theme,
-    Variable, load, press,
+    Pointer, Pointing, Press, Reach, Rect, Released, Request, Session, Size, Source, Spot, Stroke,
+    Theme, Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -579,7 +579,13 @@ fn pointed(
     assert_eq!(pointer.receive(reach), None);
     let hovered = pointer.moved(at);
     pointer.pressed(pointing);
-    let clicked = pointer.released(session.frame(), pointing);
+    let clicked = match pointer.released(session.frame(), pointing) {
+        Some(Released::Click(aim)) => Some(aim),
+        other => {
+            assert_eq!(other, None);
+            None
+        }
+    };
     let mut sent = Vec::new();
     for aim in [hovered, clicked].into_iter().flatten() {
         let message = pointer.resolve(Some(session.frame()), Input::Pointer(aim));

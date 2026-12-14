@@ -119,7 +119,7 @@ impl<E: Engine + Clone> Sessions<E> {
     pub async fn press(&mut self, press: &Press) {
         match press {
             Press::Reserved(Reserved::Home) => self.home().await,
-            Press::Reserved(Reserved::Quit) => {}
+            Press::Reserved(Reserved::Quit | Reserved::Copy) => {}
             Press::Reserved(Reserved::Reload) => self.reload().await,
             Press::Key(key) | Press::Paste { key, .. } => {
                 if let Showing::Approval(approval) = &self.showing {

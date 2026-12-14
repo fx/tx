@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Frame, Input, Message, Modifiers, Pacer, Spot, Target};
+use crate::{
+    Frame, Input, Message, Modifier, Modifiers, Pacer, Press, Rect, Reserved, Selection, Shape,
+    Size, Spot, Target,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Screen(u64);
@@ -72,10 +75,24 @@ pub enum Aim {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Released {
+    Click(Aim),
+    Copy(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Keyed {
+    Delivered,
+    Copied(Option<String>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pressed {
     at: Spot,
     moved: bool,
+    shape: Shape,
+    clicks: bool,
 }
 
 #[derive(Debug, Default)]
@@ -94,6 +111,7 @@ pub struct Pointer {
     sent: Option<Spot>,
     stale: bool,
     held: bool,
+    selection: Option<Selection>,
 }
 
 fn region(frame: &Frame, at: Option<Spot>) -> Option<String> {
@@ -106,8 +124,8 @@ impl Pointer {
         let elsewhere = reach.screen != self.screen;
         self.screen = reach.screen;
         self.held = reach.held;
-        if reach.held || elsewhere {
-            self.pressed = None;
+        if let Some(pressed) = self.pressed.as_mut().filter(|_| reach.held || elsewhere) {
+            pressed.clicks = false;
         }
         let unsure = reach.held || reach.withheld || elsewhere;
         self.stale |= unsure;
@@ -126,11 +144,7 @@ impl Pointer {
     pub fn moved(&mut self, at: Option<Spot>) -> Option<Aim> {
         let changed = at != self.at;
         self.at = at;
-        if let Some(pressed) = &mut self.pressed
-            && Some(pressed.at) != at
-        {
-            pressed.moved = true;
-        }
+        self.drag(at);
         if self.held || !(changed || self.stale) {
             return None;
         }
@@ -141,6 +155,29 @@ impl Pointer {
         })
     }
 
+    fn drag(&mut self, at: Option<Spot>) {
+        let Some(pressed) = self.pressed.as_mut() else {
+            return;
+        };
+        if !pressed.moved && Some(pressed.at) == at {
+            return;
+        }
+        let started = !pressed.moved;
+        pressed.moved = true;
+        let (anchor, shape) = (pressed.at, pressed.shape);
+        match at {
+            Some(head) => {
+                self.selection = Some(Selection {
+                    anchor,
+                    head,
+                    shape,
+                });
+            }
+            None if started => self.selection = None,
+            None => {}
+        }
+    }
+
     pub fn left(&mut self) -> Option<Aim> {
         self.moved(None)
     }
@@ -149,30 +186,76 @@ impl Pointer {
         if pointing.button != Button::Primary {
             return;
         }
-        self.pressed = pointing
-            .at
-            .filter(|_| !self.held)
-            .map(|at| Pressed { at, moved: false });
+        let shape = if pointing.modifiers.holds(Modifier::Alt) {
+            Shape::Block
+        } else {
+            Shape::Stream
+        };
+        self.pressed = pointing.at.map(|at| Pressed {
+            at,
+            moved: false,
+            shape,
+            clicks: !self.held,
+        });
     }
 
     pub fn lifted(&mut self) {
         self.pressed = None;
     }
 
-    pub fn released(&mut self, frame: &Frame, pointing: Pointing) -> Option<Aim> {
+    pub fn released(&mut self, frame: &Frame, pointing: Pointing) -> Option<Released> {
         if pointing.button != Button::Primary {
             return None;
         }
+        self.drag(pointing.at);
         let pressed = self.pressed.take()?;
-        let at = pointing
-            .at
-            .filter(|at| !pressed.moved && *at == pressed.at)?;
-        frame.target(at).map(|target| Aim::Click {
-            screen: self.screen,
-            at,
-            id: target.id.clone(),
-            count: pointing.count,
-        })
+        if pressed.moved {
+            return self.copied(Some(frame)).map(Released::Copy);
+        }
+        let at = pressed.at;
+        if let Some(target) = frame.target(at).filter(|_| !self.held) {
+            self.selection = None;
+            return pressed.clicks.then(|| {
+                Released::Click(Aim::Click {
+                    screen: self.screen,
+                    at,
+                    id: target.id.clone(),
+                    count: pointing.count,
+                })
+            });
+        }
+        self.selection = match pointing.count {
+            2 => Selection::word(frame, at),
+            3.. => Some(Selection::row(frame, at)),
+            _ => None,
+        };
+        self.copied(Some(frame)).map(Released::Copy)
+    }
+
+    fn copied(&self, frame: Option<&Frame>) -> Option<String> {
+        self.selection
+            .zip(frame)
+            .map(|(selection, frame)| selection.text(frame))
+            .filter(|text| !text.is_empty())
+    }
+
+    pub fn key(&mut self, frame: Option<&Frame>, press: &Press) -> Keyed {
+        if *press == Press::Reserved(Reserved::Copy) {
+            return Keyed::Copied(self.copied(frame));
+        }
+        self.selection = None;
+        Keyed::Delivered
+    }
+
+    #[must_use]
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+
+    #[must_use]
+    pub fn selected(&self, size: Size) -> Vec<Rect> {
+        self.selection
+            .map_or_else(Vec::new, |selection| selection.cells(size))
     }
 
     pub fn resolve(&mut self, frame: Option<&Frame>, input: Input) -> Option<Message> {

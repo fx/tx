@@ -6,8 +6,8 @@ use tx_plugin::{Desktop, Grant, Limits, Plugin, block_on};
 use tx_ui::{
     Aim, Approval, Button, Clock, Color, Corner, Corners, Delivery, Directory, First, Frame, Home,
     Inbox, Input, Launch, Message, Modifier, Modifiers, Node, Opening, Pacer, Pointed, Pointer,
-    Pointing, Reach, Rect, Region, Screen, Session, Sessions, Size, Spot, Start, Target, Theme,
-    Update, Waited, Waiting, layout, press, serve, validate,
+    Pointing, Reach, Rect, Region, Released, Screen, Session, Sessions, Size, Spot, Start, Target,
+    Theme, Update, Waited, Waiting, layout, press, serve, validate,
 };
 
 const SIZE: Size = Size {
@@ -178,6 +178,16 @@ fn message(pointed: Pointed) -> Message {
     Message::Pointer(None, pointed)
 }
 
+fn clicking(released: Option<Released>) -> Option<Aim> {
+    match released {
+        Some(Released::Click(aim)) => Some(aim),
+        other => {
+            assert_eq!(other, None, "a release that is no click");
+            None
+        }
+    }
+}
+
 fn sent(pointer: &mut Pointer, shown: &Frame, aim: Option<Aim>) -> Option<Message> {
     aim.and_then(|aim| pointer.resolve(Some(shown), Input::Pointer(aim)))
 }
@@ -268,9 +278,10 @@ impl Driven {
 
     fn clicked(&mut self, at: Spot, count: u32) -> Option<Aim> {
         self.pointer.pressed(primary(Some(at), count));
-        let aim = self
-            .pointer
-            .released(self.session.frame(), primary(Some(at), count));
+        let aim = clicking(
+            self.pointer
+                .released(self.session.frame(), primary(Some(at), count)),
+        );
         self.send(aim.clone());
         aim
     }
@@ -377,7 +388,7 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     let mut pointer = Pointer::default();
     let mut clicked = |pressed: Pointing, released: Pointing| {
         pointer.pressed(pressed);
-        let aim = pointer.released(&shown, released);
+        let aim = clicking(pointer.released(&shown, released));
         sent(&mut pointer, &shown, aim)
     };
     let at = Some(spot(1, 0));
@@ -394,7 +405,6 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
         ..primary(at, 1)
     };
     assert_eq!(clicked(held, held), Some(message(click("open:3", 1))));
-    assert_eq!(clicked(primary(at, 1), primary(Some(spot(2, 0)), 1)), None);
     assert_eq!(
         clicked(primary(Some(spot(1, 1)), 1), primary(Some(spot(1, 1)), 1)),
         None
@@ -411,12 +421,12 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     assert_eq!(pointer.released(&shown, other), None);
     assert_eq!(
         pointer.released(&shown, primary(at, 1)),
-        Some(Aim::Click {
+        Some(Released::Click(Aim::Click {
             screen: None,
             at: spot(1, 0),
             id: String::from("open:3"),
             count: 1,
-        })
+        }))
     );
 }
 
@@ -439,12 +449,19 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     assert_eq!(pointer.highlight(&shown), None);
     pointer.moved(at);
     assert_eq!(pointer.highlight(&shown), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    let copied = Some(Released::Copy(String::from("p")));
+    assert_eq!(pointer.released(&shown, primary(at, 1)), copied);
     assert!(pointer.highlight(&shown).is_some());
+    pointer.pressed(primary(at, 1));
+    assert_eq!(
+        pointer.released(&shown, primary(Some(spot(3, 0)), 1)),
+        Some(Released::Copy(String::from("pen")))
+    );
     pointer.pressed(primary(at, 1));
     assert!(pointer.left().is_some());
     assert_eq!(pointer.highlight(&shown), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.selection(), None);
+    assert_eq!(pointer.released(&shown, primary(at, 1)), copied);
     assert_eq!(pointer.highlight(&shown), None);
     pointer.pressed(primary(at, 1));
     pointer.moved(Some(spot(2, 0)));
@@ -964,7 +981,7 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
         Some(Message::Pointer(first.screen(), hover(Some("open"))))
     );
     pointer.pressed(primary(at, 1));
-    let clicked = pointer.released(&shown, primary(at, 1));
+    let clicked = clicking(pointer.released(&shown, primary(at, 1)));
     pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(on(&second)), None);
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
@@ -975,7 +992,7 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
         Some(Message::Pointer(second.screen(), hover(Some("open"))))
     );
     pointer.pressed(primary(at, 1));
-    let clicked = pointer.released(&shown, primary(at, 1));
+    let clicked = clicking(pointer.released(&shown, primary(at, 1)));
     assert_eq!(
         sent(&mut pointer, &shown, clicked),
         Some(Message::Pointer(second.screen(), click("open", 1)))
@@ -1035,7 +1052,7 @@ fn a_press_begun_or_held_across_a_hold_is_never_a_click() {
     assert_eq!(pointer.receive(held(false)), None);
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
     pointer.pressed(primary(at, 1));
-    let clicked = pointer.released(&shown, primary(at, 1));
+    let clicked = clicking(pointer.released(&shown, primary(at, 1)));
     assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(sent(&mut pointer, &shown, clicked.clone()), None);
     assert_eq!(pointer.receive(held(false)), None);
@@ -1124,10 +1141,12 @@ fn a_click_queued_behind_a_key_that_removes_its_target_is_dropped() {
         let pressed = press(key, Some(key), Modifiers::default()).expect("a key the table knows");
         let now = driven.pacer.input(Input::Press(pressed));
         driven.pointer.pressed(primary(Some(spot(5, 0)), 1));
-        let clicked = driven
-            .pointer
-            .released(driven.session.frame(), primary(Some(spot(5, 0)), 1))
-            .expect("a click on b");
+        let clicked = clicking(
+            driven
+                .pointer
+                .released(driven.session.frame(), primary(Some(spot(5, 0)), 1)),
+        )
+        .expect("a click on b");
         assert_eq!(driven.pacer.input(Input::Pointer(clicked)), None);
         driven.run(now);
         (driven.seen(), driven.delivered)

@@ -8,7 +8,7 @@ mod desktop {
     };
 
     use gpui::{App, AppContext, WindowingModes};
-    use tx_ui::{Assets, Frame, Picture, Request, Target, load};
+    use tx_ui::{Assets, Frame, Picture, Rect, Request, Target, load};
 
     use crate::{Cell, runtime::Window, shell::open};
 
@@ -16,7 +16,7 @@ mod desktop {
         cx.quit();
     }
 
-    pub fn shown(_: &Frame, _: Cell, _: Option<&Target>) {}
+    pub fn shown(_: &Frame, _: Cell, _: Option<&Target>, _: &[Rect]) {}
 
     pub fn picture(
         assets: Arc<Assets>,
@@ -62,7 +62,8 @@ mod web {
     use gpui::App;
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, Assets, Frame, Picture, Request, Source, Target, inline, oversized, rendered,
+        ASSET_BOUND, Assets, Frame, Picture, Rect, Request, Source, Target, inline, oversized,
+        rendered,
     };
 
     use crate::{Cell, runtime::Window, shell::open};
@@ -71,6 +72,7 @@ mod web {
     pub struct Pointed {
         pub cell: Cell,
         pub highlight: Option<Target>,
+        pub selected: Vec<Rect>,
     }
 
     thread_local! {
@@ -80,11 +82,12 @@ mod web {
 
     pub fn quit(_: &mut App) {}
 
-    pub fn shown(frame: &Frame, cell: Cell, highlight: Option<&Target>) {
+    pub fn shown(frame: &Frame, cell: Cell, highlight: Option<&Target>, selected: &[Rect]) {
         SHOWN.with(|shown| shown.replace(Some(frame.clone())));
         let pointed = Pointed {
             cell,
             highlight: highlight.cloned(),
+            selected: selected.to_vec(),
         };
         POINTED.with(|shown| shown.replace(Some(pointed)));
     }

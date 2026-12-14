@@ -7,6 +7,7 @@ mod keys;
 mod layout;
 mod picture;
 mod pointer;
+mod selection;
 mod serve;
 mod session;
 mod sessions;
@@ -31,7 +32,10 @@ pub use picture::{
     ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, inline,
     oversized, rendered,
 };
-pub use pointer::{Aim, Button, Delivery, Pointed, Pointer, Pointing, Reach, Screen};
+pub use pointer::{
+    Aim, Button, Delivery, Keyed, Pointed, Pointer, Pointing, Reach, Released, Screen,
+};
+pub use selection::{Selection, Shape};
 pub use serve::{Inbox, Message, Update, Waited, Waiting, serve};
 #[cfg(not(target_family = "wasm"))]
 pub use session::Steady;

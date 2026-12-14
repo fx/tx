@@ -146,6 +146,11 @@ fn reserved_keys_never_reach_the_plugin() {
     block_on(session.press(&key("f9")));
     block_on(session.press(&key("f10")));
     block_on(session.press(&Press::Reserved(Reserved::Home)));
+    let copy = Modifiers::default()
+        .with(Modifier::Ctrl, true)
+        .with(Modifier::Shift, true);
+    block_on(session.press(&press("c", Some("C"), copy).expect("a key the table knows")));
+    block_on(session.press(&Press::Reserved(Reserved::Copy)));
     assert_eq!(first(&session), "count 0 keys");
 }
 

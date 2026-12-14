@@ -103,6 +103,7 @@ pub enum Reserved {
     Home,
     Reload,
     Quit,
+    Copy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +189,14 @@ pub fn press(framework: &str, typed: Option<&str>, modifiers: Modifiers) -> Opti
         if let Some(reserved) = reserved {
             return Some(Press::Reserved(reserved));
         }
+    }
+    if key == "c"
+        && modifiers
+            == Modifiers::default()
+                .with(Modifier::Ctrl, true)
+                .with(Modifier::Shift, true)
+    {
+        return Some(Press::Reserved(Reserved::Copy));
     }
     let typed = typed
         .filter(|typed| !typed.is_empty() && !typed.chars().any(char::is_control))
@@ -303,6 +312,43 @@ mod tests {
                 }))
             );
         }
+    }
+
+    #[test]
+    fn ctrl_shift_c_alone_is_reserved_and_ctrl_c_is_an_ordinary_key() {
+        let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
+        let copy = ctrl.with(Modifier::Shift, true);
+        assert_eq!(
+            press("C", None, copy),
+            Some(Press::Reserved(Reserved::Copy))
+        );
+        assert_eq!(
+            press("c", Some("C"), copy),
+            Some(Press::Reserved(Reserved::Copy))
+        );
+        for modifiers in [
+            ctrl,
+            Modifiers::default().with(Modifier::Shift, true),
+            copy.with(Modifier::Alt, true),
+            copy.with(Modifier::Meta, true),
+        ] {
+            assert_eq!(
+                press("c", None, modifiers),
+                Some(Press::Key(Key {
+                    key: String::from("c"),
+                    char: None,
+                    modifiers,
+                }))
+            );
+        }
+        assert_eq!(
+            press("x", None, copy),
+            Some(Press::Key(Key {
+                key: String::from("x"),
+                char: None,
+                modifiers: copy,
+            }))
+        );
     }
 
     #[test]
