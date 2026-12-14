@@ -10,7 +10,7 @@
 | [Grid](specs/grid/) | Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations. | active |
 | [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, headless commands, declared capabilities and approval, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
 | [Theming](specs/theming/) | Named appearance variables, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
-| [UI](specs/ui/) | The screen contract and description vocabulary plugins return, cell layout, keys and focus routing, images, and the failure screen. | active |
+| [UI](specs/ui/) | The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, images, and the failure screen. | active |
 | [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited. | active |
 
 ## Changes
@@ -31,6 +31,7 @@
 | 0058 | [Add Updates](changes/0058-add-updates.md) | [Updates](specs/updates/) | complete | 0051, 0053 |
 | 0059 | [Release 3.0.0](changes/0059-release-3-0-0.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058, 0060 |
 | 0060 | [Let Plugins Provide Capabilities](changes/0060-let-plugins-provide-capabilities.md) | [Plugin System](specs/plugin-system/) | complete | 0052, 0053 |
+| 0061 | [Draw Shapes and Layers](changes/0061-draw-shapes-and-layers.md) | [UI](specs/ui/) | draft | 0049, 0050, 0055 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

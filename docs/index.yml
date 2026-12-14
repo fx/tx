@@ -28,7 +28,7 @@ specs:
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, cell layout, keys and focus routing, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -522,3 +522,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0052", "0053"]
+  - id: "0061"
+    name: draw-shapes-and-layers
+    path: changes/0061-draw-shapes-and-layers.md
+    description: Add the rule and layer nodes, rounding, outlines and padding, draw frames, rules and backgrounds as shapes over line glyphs, and stretch containers across their parent
+    spec: ui
+    status: draft
+    depends_on: ["0049", "0050", "0055"]
