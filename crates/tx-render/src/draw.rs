@@ -5,8 +5,8 @@ use gpui::{
     img, prelude::*, px, rgb, rgba, size,
 };
 use tx_ui::{
-    Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Ornament, Picture, Placement,
-    Rect, Request, State, Stroke, Target, Theme, Variable,
+    AddressLine, Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Ornament, Picture,
+    Placement, Rect, Request, State, Stroke, Target, Theme, Variable,
 };
 
 use crate::Cell;
@@ -164,6 +164,27 @@ pub fn highlight(target: &Target, metrics: Metrics, theme: &Theme) -> AnyElement
         radius(target.area.height, metrics),
     )
     .into_any_element()
+}
+
+pub fn address(line: &AddressLine, metrics: Metrics, theme: &Theme) -> AnyElement {
+    let ink = theme.paint(Variable::Chrome, Some(theme.background));
+    let rect = Rect {
+        x: 0,
+        y: u32::from(line.row),
+        width: tx_ui::width(&line.text),
+        height: 1,
+    };
+    let mut element = placed(metrics, rect)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .bg(rgb(ink.bg.unwrap_or(theme.background).rgb()))
+        .text_color(rgb(ink.fg.rgb()));
+    if ink.bold {
+        element = element.font_weight(FontWeight::BOLD);
+    }
+    element
+        .child(SharedString::from(line.text.clone()))
+        .into_any_element()
 }
 
 pub fn selected(cells: Rect, metrics: Metrics, theme: &Theme) -> AnyElement {

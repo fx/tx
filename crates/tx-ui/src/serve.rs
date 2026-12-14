@@ -33,6 +33,7 @@ pub struct Update {
     pub answered: bool,
     pub plugin: Option<Plugin>,
     pub clipboard: Option<String>,
+    pub open: Vec<String>,
     pub reach: Reach,
     pub paced: Option<u64>,
 }
@@ -43,6 +44,7 @@ impl Update {
         Self {
             answered: self.answered || newer.answered,
             clipboard: newer.clipboard.or(self.clipboard),
+            open: [self.open, newer.open].concat(),
             reach: self.reach.merged(newer.reach),
             ..newer
         }
@@ -64,6 +66,7 @@ pub async fn serve<E: Engine + Clone>(
             answered,
             plugin: sessions.plugin().cloned(),
             clipboard: sessions.clipboard(),
+            open: sessions.opens(),
             reach: Reach {
                 screen: sessions.screen(),
                 held: sessions.holds_pointer(),

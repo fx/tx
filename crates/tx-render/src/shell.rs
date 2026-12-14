@@ -77,6 +77,9 @@ impl Shell {
                     if let Some(text) = update.clipboard.take() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
+                    for address in mem::take(&mut update.open) {
+                        target::follow(&address, cx);
+                    }
                     this.receive(update);
                     cx.notify();
                 });
@@ -203,7 +206,7 @@ impl Shell {
             event.modifiers,
             event.click_count,
         );
-        self.pointer.pressed(pointing);
+        self.pointer.pressed(self.frame.as_ref(), pointing);
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -254,7 +257,8 @@ impl Shell {
             return;
         }
         let typed = keystroke.key_char.as_deref();
-        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers));
+        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers))
+            .map(|pressed| self.pointer.noticed(self.frame.as_ref(), pressed));
         let keyed = self.pointer.key(self.frame.as_ref(), pressed.as_ref());
         cx.notify();
         let Some(pressed) = pressed else {
@@ -397,12 +401,19 @@ impl Render for Shell {
         let mut elements = draw::elements(&frame, &self.images, metrics, &THEME);
         let highlighted = self.pointer.highlight(&frame);
         let selected = self.pointer.selected(frame.size());
-        target::shown(&frame, cell, highlighted, &selected);
+        let destinations = self.pointer.destinations(&frame);
+        target::shown(&frame, cell, highlighted, &selected, &destinations.lines);
         elements.extend(highlighted.map(|target| draw::highlight(target, metrics, &THEME)));
         elements.extend(
             selected
                 .iter()
                 .map(|cells| draw::selected(*cells, metrics, &THEME)),
+        );
+        elements.extend(
+            destinations
+                .lines
+                .iter()
+                .map(|line| draw::address(line, metrics, &THEME)),
         );
         elements.extend(target::pasting(&self.focus, cx.entity()));
         let cursor = if highlighted.is_some() {

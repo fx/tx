@@ -15,8 +15,8 @@ use tx_plugin::{
 };
 
 use crate::{
-    Content, Delivery, Description, Drawing, Frame, Interactive, Node, Pointed, Press, Reserved,
-    Screen, Size, Style, Theme, Variable, clusters, compose,
+    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Modifiers, Node, Pointed,
+    Press, Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout,
     layout::next_step,
@@ -192,6 +192,7 @@ pub struct Session<E: Engine> {
     composed: Duration,
     hidden: bool,
     pacing: Option<u64>,
+    opens: Vec<String>,
 }
 
 fn mark() -> u64 {
@@ -242,6 +243,7 @@ impl<E: Engine> Session<E> {
             composed: Duration::ZERO,
             hidden: false,
             pacing: None,
+            opens: Vec::new(),
         }
     }
 
@@ -281,9 +283,30 @@ impl<E: Engine> Session<E> {
         }
     }
 
+    pub fn opens(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.opens)
+    }
+
+    fn follows(&mut self, key: &Key) -> bool {
+        let answering = matches!(&self.shown, Shown::Running(running) if running.asked.is_none());
+        let Some(link) = self.frame.focus().filter(|_| answering) else {
+            return false;
+        };
+        if key.key != "enter" || key.modifiers != Modifiers::default() {
+            return false;
+        }
+        if key.seen.as_deref() == Some(link) {
+            self.opens.push(link.to_owned());
+        }
+        true
+    }
+
     pub async fn press(&mut self, press: &Press) {
         match press {
             Press::Key(key) => {
+                if self.follows(key) {
+                    return;
+                }
                 self.offer(Act::of(key), Some(("key", key.to_value())))
                     .await;
             }
@@ -301,9 +324,9 @@ impl<E: Engine> Session<E> {
         !matches!(&self.shown, Shown::Running(running) if !self.hidden && running.asked.is_none())
     }
 
-    fn listening(&mut self) -> Option<&mut Running<E::Isolate>> {
-        match &mut self.shown {
-            Shown::Running(running) if !self.hidden && running.asked.is_none() => Some(running),
+    fn listening(shown: &mut Shown<E::Isolate>, hidden: bool) -> Option<&mut Running<E::Isolate>> {
+        match shown {
+            Shown::Running(running) if !hidden && running.asked.is_none() => Some(running),
             _ => None,
         }
     }
@@ -318,17 +341,23 @@ impl<E: Engine> Session<E> {
 
     pub async fn point(&mut self, screen: Option<Screen>, pointed: &Pointed) -> Delivery {
         let now = self.clock.now();
-        let Some(running) = self
-            .listening()
+        let opens = &mut self.opens;
+        let Some(running) = Self::listening(&mut self.shown, self.hidden)
             .filter(|running| screen == Some(running.screen))
         else {
             return Delivery::Withheld;
         };
         let (event, delivery) = match pointed {
-            Pointed::Click { id, count } => (
-                json!({ "id": id, "type": "click", "count": count }),
-                Delivery::Delivered,
-            ),
+            Pointed::Click { id, count, open } => {
+                opens.extend(open.iter().cloned());
+                let Some(id) = id else {
+                    return Delivery::Delivered;
+                };
+                (
+                    json!({ "id": id, "type": "click", "count": count }),
+                    Delivery::Delivered,
+                )
+            }
             Pointed::Hover(region) if running.hovered == *region => return Delivery::Delivered,
             Pointed::Hover(region) => match (running.hovered.take(), region) {
                 (Some(left), next) => (

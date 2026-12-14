@@ -561,7 +561,7 @@ fn the_demonstration_plugin_s_drawing_copies_its_text_without_the_lines_it_drew(
             modifiers: Modifiers::default(),
             count: 1,
         };
-        pointer.pressed(pressing);
+        pointer.pressed(None, pressing);
         pointer.moved(Some(to));
         pointer.released(
             Some(frame),
@@ -681,7 +681,7 @@ fn pointed(
     };
     assert_eq!(pointer.receive(reach), None);
     let hovered = pointer.moved(at);
-    pointer.pressed(pointing);
+    pointer.pressed(None, pointing);
     let clicked = match pointer.released(Some(session.frame()), pointing) {
         Some(Released::Click(aim)) => Some(aim),
         other => {
@@ -728,7 +728,13 @@ fn the_demonstration_plugin_s_pointer_screen_lays_out_its_targets_and_region() {
     let targets: Vec<(&str, Rect, Corners)> = frame
         .targets()
         .iter()
-        .map(|target| (target.id.as_str(), target.area, target.corners))
+        .map(|target| {
+            (
+                target.click.as_deref().unwrap_or_default(),
+                target.area,
+                target.corners,
+            )
+        })
         .collect();
     let row = |y| Rect {
         x: 2,
@@ -889,8 +895,9 @@ fn the_demonstration_plugin_hears_no_pointer_event_off_its_pointer_screen() {
     let before = session.frame().text().clone();
     for event in [
         Pointed::Click {
-            id: String::from("item:1"),
+            id: Some(String::from("item:1")),
             count: 1,
+            open: None,
         },
         Pointed::Hover(Some(String::from("help"))),
         Pointed::Hover(None),

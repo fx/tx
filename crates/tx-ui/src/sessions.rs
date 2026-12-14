@@ -57,6 +57,7 @@ pub struct Sessions<E: Engine> {
     size: Size,
     notice: Frame,
     clipboard: Option<String>,
+    addresses: Vec<String>,
 }
 
 impl<E: Engine + Clone> Sessions<E> {
@@ -77,6 +78,7 @@ impl<E: Engine + Clone> Sessions<E> {
             size,
             notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             clipboard: None,
+            addresses: Vec::new(),
         };
         match start.first {
             First::Home => sessions.home().await,
@@ -114,6 +116,10 @@ impl<E: Engine + Clone> Sessions<E> {
 
     pub fn clipboard(&mut self) -> Option<String> {
         self.clipboard.take()
+    }
+
+    pub fn opens(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.addresses)
     }
 
     pub async fn press(&mut self, press: &Press) {
@@ -184,6 +190,8 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     async fn effects(&mut self) {
+        let opens = self.current_mut().map_or_else(Vec::new, Session::opens);
+        self.addresses.extend(opens);
         let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
         let mut opened = None;
         for effect in effects {

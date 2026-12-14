@@ -49,7 +49,7 @@ fn alt(at: Spot) -> Pointing {
 }
 
 fn drag(pointer: &mut Pointer, shown: &Frame, from: Pointing, to: Spot) -> Option<Released> {
-    pointer.pressed(from);
+    pointer.pressed(None, from);
     pointer.moved(Some(to));
     pointer.released(
         Some(shown),
@@ -61,7 +61,7 @@ fn drag(pointer: &mut Pointer, shown: &Frame, from: Pointing, to: Spot) -> Optio
 }
 
 fn clicks(pointer: &mut Pointer, shown: &Frame, at: Spot, count: u32) -> Option<Released> {
-    pointer.pressed(primary(at, count));
+    pointer.pressed(None, primary(at, count));
     pointer.released(Some(shown), primary(at, count))
 }
 
@@ -343,7 +343,7 @@ fn half_a_wide_character_copies_as_what_the_cells_show() {
         copy(" y")
     );
     for (from, to, copied) in [(3, 3, "文"), (2, 2, "文"), (3, 5, "文"), (1, 2, "y文")] {
-        pointer.pressed(primary(spot(from, 0), 1));
+        pointer.pressed(None, primary(spot(from, 0), 1));
         pointer.moved(Some(spot(9, 0)));
         pointer.moved(Some(spot(to, 0)));
         assert_eq!(
@@ -435,7 +435,7 @@ fn a_click_without_moving_or_a_new_selection_clears_the_last() {
     );
     let mut pointer = Pointer::default();
     drag(&mut pointer, &shown, primary(spot(0, 0), 1), spot(4, 0));
-    pointer.pressed(primary(spot(8, 0), 1));
+    pointer.pressed(None, primary(spot(8, 0), 1));
     assert!(pointer.selection().is_some());
     assert_eq!(pointer.released(Some(&shown), primary(spot(8, 0), 1)), None);
     assert_eq!(pointer.selection(), None);
@@ -445,14 +445,15 @@ fn a_click_without_moving_or_a_new_selection_clears_the_last() {
         Some(Released::Click(Aim::Click {
             screen: None,
             at: spot(1, 1),
-            id: String::from("open"),
+            click: Some(String::from("open")),
             count: 1,
+            seen: None,
         }))
     );
     assert_eq!(pointer.selection(), None);
     drag(&mut pointer, &shown, primary(spot(0, 0), 1), spot(4, 0));
     let first = pointer.selection();
-    pointer.pressed(primary(spot(6, 0), 1));
+    pointer.pressed(None, primary(spot(6, 0), 1));
     assert_eq!(pointer.selection(), first);
     pointer.moved(Some(spot(10, 0)));
     assert_ne!(pointer.selection(), first);
@@ -480,8 +481,9 @@ fn a_double_or_triple_click_over_a_target_is_a_click_with_its_count() {
             Some(Released::Click(Aim::Click {
                 screen: None,
                 at: spot(2, 0),
-                id: String::from("row:3"),
+                click: Some(String::from("row:3")),
                 count,
+                seen: None,
             }))
         );
         assert_eq!(pointer.selection(), None);
@@ -549,7 +551,7 @@ fn the_selection_keeps_its_cells_across_descriptions_and_is_cut_to_a_smaller_scr
 fn a_drag_follows_the_pointer_back_to_the_cell_pressed_and_holds_while_it_is_outside() {
     let shown = boxes();
     let mut pointer = Pointer::default();
-    pointer.pressed(primary(spot(1, 1), 1));
+    pointer.pressed(None, primary(spot(1, 1), 1));
     pointer.moved(Some(spot(4, 1)));
     pointer.moved(None);
     assert_eq!(
@@ -572,7 +574,7 @@ fn a_drag_follows_the_pointer_back_to_the_cell_pressed_and_holds_while_it_is_out
         ),
         copy("l")
     );
-    pointer.pressed(primary(spot(1, 1), 1));
+    pointer.pressed(None, primary(spot(1, 1), 1));
     pointer.moved(Some(spot(4, 1)));
     pointer.lifted();
     assert_eq!(pointer.released(Some(&shown), primary(spot(4, 1), 1)), None);
@@ -584,7 +586,7 @@ fn a_drag_follows_the_pointer_back_to_the_cell_pressed_and_holds_while_it_is_out
         button: Button::Other,
         ..primary(spot(13, 1), 1)
     };
-    pointer.pressed(other);
+    pointer.pressed(None, other);
     pointer.moved(Some(spot(17, 1)));
     assert_eq!(pointer.released(Some(&shown), other), None);
     assert_eq!(
@@ -676,11 +678,11 @@ fn a_target_beneath_a_hold_is_selected_like_any_text() {
         drag(&mut pointer, &shown, primary(spot(0, 0), 1), spot(6, 0)),
         copy("open it")
     );
-    pointer.pressed(primary(spot(1, 0), 2));
+    pointer.pressed(None, primary(spot(1, 0), 2));
     assert_eq!(pointer.receive(Reach::default()), None);
     assert_eq!(pointer.released(Some(&shown), primary(spot(1, 0), 2)), None);
     assert_eq!(pointer.selection(), None);
-    pointer.pressed(primary(spot(1, 0), 1));
+    pointer.pressed(None, primary(spot(1, 0), 1));
     assert_eq!(pointer.receive(held), None);
     pointer.moved(Some(spot(3, 0)));
     assert_eq!(pointer.receive(Reach::default()), None);
@@ -743,10 +745,10 @@ fn the_selection_highlight_is_the_dimmed_colour_at_thirty_percent() {
 fn a_release_with_no_frame_shown_ends_the_press_and_copies_nothing() {
     let shown = boxes();
     let mut pointer = Pointer::default();
-    pointer.pressed(primary(spot(1, 1), 2));
+    pointer.pressed(None, primary(spot(1, 1), 2));
     assert_eq!(pointer.released(None, primary(spot(1, 1), 2)), None);
     assert_eq!(pointer.selection(), None);
-    pointer.pressed(primary(spot(1, 1), 1));
+    pointer.pressed(None, primary(spot(1, 1), 1));
     pointer.moved(Some(spot(4, 1)));
     assert_eq!(pointer.released(None, primary(spot(4, 1), 1)), None);
     assert_eq!(pointer.released(Some(&shown), primary(spot(4, 1), 1)), None);

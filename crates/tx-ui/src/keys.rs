@@ -74,6 +74,7 @@ pub struct Key {
     pub key: String,
     pub char: Option<String>,
     pub modifiers: Modifiers,
+    pub seen: Option<String>,
 }
 
 impl Key {
@@ -243,6 +244,7 @@ pub fn press(framework: &str, typed: Option<&str>, modifiers: Modifiers) -> Opti
         key,
         char: typed,
         modifiers,
+        seen: None,
     }))
 }
 
@@ -259,6 +261,7 @@ mod tests {
             key: key.to_owned(),
             char: typed.map(str::to_owned),
             modifiers: Modifiers::default(),
+            seen: None,
         })
     }
 
@@ -291,6 +294,7 @@ mod tests {
                 key: String::from("a"),
                 char: Some(String::from("A")),
                 modifiers: shift,
+                seen: None,
             }))
         );
         assert_eq!(
@@ -349,6 +353,7 @@ mod tests {
                     key: String::from("f9"),
                     char: None,
                     modifiers,
+                    seen: None,
                 }))
             );
         }
@@ -378,6 +383,7 @@ mod tests {
                     key: String::from("c"),
                     char: None,
                     modifiers,
+                    seen: None,
                 }))
             );
         }
@@ -387,6 +393,7 @@ mod tests {
                 key: String::from("x"),
                 char: None,
                 modifiers: copy,
+                seen: None,
             }))
         );
     }
@@ -401,6 +408,7 @@ mod tests {
                 .with(Modifier::Alt, true)
                 .with(Modifier::Shift, true)
                 .with(Modifier::Meta, false),
+            seen: Some(String::from("https://example.com/")),
         };
         assert_eq!(
             key.to_value(),
@@ -410,6 +418,7 @@ mod tests {
             key: String::from("enter"),
             char: None,
             modifiers: Modifiers::default(),
+            seen: None,
         };
         assert_eq!(
             enter.to_value(),
