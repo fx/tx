@@ -102,14 +102,14 @@ pub fn large_value(length: usize) -> String {
 #[must_use]
 pub fn many_keys() -> String {
     format!(
-        "tx.storage.write is refused: the plugin already holds {KEYS_BOUND} keys, the most it may"
+        "tx.storage.write is refused: the plugin already holds {KEYS_BOUND} keys, the most it may hold"
     )
 }
 
 #[must_use]
 pub fn large_total(total: u64) -> String {
     format!(
-        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than {TOTAL_BOUND}"
+        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than the {TOTAL_BOUND} bytes it may hold"
     )
 }
 
