@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 20] = [
+pub const SCENARIOS: [(&str, Scenario); 21] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -41,6 +41,10 @@ pub const SCENARIOS: [(&str, Scenario); 20] = [
     (
         "the pointer clicks, double-clicks and hovers through the nodes that ask, under the pointing cursor and the highlight, never during approval or a dialog, and never as a key press",
         pointed,
+    ),
+    (
+        "dragging, an Alt-drag, a double and a triple click select on any screen and copy on release and on Ctrl+Shift+C, leaving drawn lines out and a text node's own lines in, and any other key clears the selection and still reaches the plugin",
+        selecting,
     ),
     (
         "a grid draws its table, keeps an undefined action and refuses printing from a screen",
@@ -128,6 +132,20 @@ fn control_x() -> Stroke {
         framework: "x",
         typed: None,
         modifiers: Modifiers::default().with(Modifier::Ctrl, true),
+    }
+}
+
+fn control_shift_c() -> Stroke {
+    Stroke {
+        down: json!({
+            "type": "rawKeyDown", "key": "C", "code": "KeyC",
+            "windowsVirtualKeyCode": 67, "modifiers": 10,
+        }),
+        framework: "c",
+        typed: None,
+        modifiers: Modifiers::default()
+            .with(Modifier::Ctrl, true)
+            .with(Modifier::Shift, true),
     }
 }
 
@@ -766,6 +784,136 @@ fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
+const SELECTION: [u8; 3] = [0x36, 0x36, 0x36];
+const UNCHANGED: &str = "left as it was";
+const ALT: u32 = 1;
+
+fn shaded(page: &mut Page<'_>, graphics: Graphics, pointer: &Pointer) -> Result<String, String> {
+    let session = page.session.clone();
+    let shot = page.browser.screenshot(&session)?;
+    let pixel = |(x, y): (f64, f64)| {
+        let index = |extent: u32, wanted: f64| {
+            (0..extent)
+                .find(|place| f64::from(*place) >= wanted)
+                .unwrap_or(extent.saturating_sub(1))
+        };
+        *shot.get_pixel(index(shot.width(), x), index(shot.height(), y))
+    };
+    let (over, beside) = (pixel(pointer.at(27, 1)), pixel(pointer.at(27, 2)));
+    match (graphics, exactly(beside, BACKGROUND)) {
+        (_, true) if exactly(over, SELECTION) => Ok(format!(
+            "the selected cells are {:02x}{:02x}{:02x} over a background of {:02x}{:02x}{:02x}",
+            over[0], over[1], over[2], beside[0], beside[1], beside[2]
+        )),
+        (_, true) => Err(format!(
+            "a selected cell is {over:?}, not the theme's selection highlight over the background"
+        )),
+        (Graphics::WebGpu, false) => Ok(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; the selection is checked in pixels under WebGL 2",
+        )),
+        (Graphics::WebGl2, false) => {
+            Err(format!("the background beside the selection is {beside:?}"))
+        }
+    }
+}
+
+fn plugin_keys(page: &mut Page<'_>, wanted: &str) -> Result<(), String> {
+    let screen = page.shows(wanted)?;
+    if screen.shows("shift+c") {
+        return Err(format!(
+            "Ctrl+Shift+C reached the plugin\n{}",
+            screen.text.join("\n")
+        ));
+    }
+    Ok(())
+}
+
+fn selections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let graphics = context.browser.graphics;
+    let mut page = open(context, "?plugin=selected", HEIGHT)?;
+    let approval = page.shows("selected needs your approval")?;
+    let pointer = page.pointer("the pointer probe", |_| true)?;
+    let row = approval
+        .text
+        .iter()
+        .position(|line| line.contains("selected needs your approval"))
+        .and_then(|row| u16::try_from(row).ok())
+        .ok_or("the approval screen names no plugin")?;
+    page.put(UNCHANGED)?;
+    for count in 1..=3 {
+        page.clicked(pointer.at(2, row), count)?;
+    }
+    let approved = page.clipboard()?;
+    if !approved.contains("selected needs your approval") {
+        return Err(format!(
+            "a triple click on the approval screen copied {approved:?}"
+        ));
+    }
+    let mut notes = vec![format!(
+        "a triple click on the approval screen copied {approved:?}"
+    )];
+    page.key(&letter("y").down)?;
+    page.shows("keys none")?;
+    page.put(UNCHANGED)?;
+    page.key(&control_shift_c().down)?;
+    plugin_keys(&mut page, "keys none")?;
+    notes.push(page.copied("Ctrl+Shift+C with nothing selected", UNCHANGED)?);
+    page.drag(pointer.at(0, 1), pointer.at(29, 1), 0)?;
+    notes.push(page.copied("a drag across two boxes", " left 中x    right one")?);
+    let shown = page.pointer("the selection across the row", |pointer| {
+        pointer.selected == ["0,1 30x1"]
+    })?;
+    notes.push(format!("the selected cells are {:?}", shown.selected));
+    notes.push(shaded(&mut page, graphics, &pointer)?);
+    page.drag(pointer.at(19, 1), pointer.at(1, 1), 0)?;
+    notes.push(page.copied("a backward drag", "left 中x    right o")?);
+    page.put(UNCHANGED)?;
+    page.drag(pointer.at(1, 1), pointer.at(19, 1), 0)?;
+    notes.push(page.copied("the same drag forward", "left 中x    right o")?);
+    for count in 1..=2 {
+        page.clicked(pointer.at(15, 1), count)?;
+    }
+    notes.push(page.copied("a double click", "right")?);
+    for count in 1..=2 {
+        page.clicked(pointer.at(1, 4), count)?;
+    }
+    notes.push(page.copied("a double click on a text node's own line", "a─b")?);
+    for count in 1..=3 {
+        page.clicked(pointer.at(7, 4), count)?;
+    }
+    notes.push(page.copied("a triple click", " a─b │ c")?);
+    page.drag(pointer.at(4, 2), pointer.at(1, 0), ALT)?;
+    notes.push(page.copied("an Alt-drag up and left", "\nleft\n")?);
+    page.put(UNCHANGED)?;
+    page.key(&control_shift_c().down)?;
+    notes.push(page.copied("Ctrl+Shift+C", "\nleft\n")?);
+    plugin_keys(&mut page, "keys none")?;
+    page.key(&letter("z").down)?;
+    plugin_keys(&mut page, "keys z")?;
+    page.pointer("the selection cleared by a key", |pointer| {
+        pointer.selected.is_empty()
+    })?;
+    page.put(UNCHANGED)?;
+    page.key(&control_shift_c().down)?;
+    page.key(&control_x().down)?;
+    plugin_keys(&mut page, "keys z ctrl+x")?;
+    notes.push(page.copied("Ctrl+Shift+C after a key cleared the selection", UNCHANGED)?);
+    notes.push(String::from(
+        "Ctrl+Shift+C never reached the plugin; z and Ctrl+X did, and z cleared the selection",
+    ));
+    page.close()?;
+    Ok(notes)
+}
+
+fn selecting(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    context.browser.grant_clipboard(&origin)?;
+    context.deployment.offer(&[fixtures::SELECTED])?;
+    let outcome = selections(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
 fn pointed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     context.deployment.offer(&[fixtures::POINTED])?;
     let outcome = pointing(context);
@@ -870,12 +1018,15 @@ fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.click()?;
     page.key(&letter("a").down)?;
     page.shows("a(a)")?;
-    for stroke in [function(10), letter("z")] {
+    for stroke in [function(10), control_shift_c(), letter("z")] {
         page.key(&stroke.down)?;
     }
     let after = page.shows("a(a) z(z)")?;
     if after.shows("f10") {
         return Err(String::from("F10 reached the plugin"));
+    }
+    if after.shows("shift+c") {
+        return Err(String::from("Ctrl+Shift+C reached the plugin"));
     }
     page.key(&function(8).down)?;
     page.shows("none")?;
@@ -884,7 +1035,7 @@ fn reserved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let seen = page.evaluate("JSON.stringify(seen)")?;
     let seen: Vec<(String, bool)> =
         serde_json::from_str(seen.as_str().unwrap_or("[]")).map_err(|error| error.to_string())?;
-    for key in ["F9", "F10", "F8"] {
+    for key in ["F9", "F10", "C", "F8"] {
         match seen.iter().find(|(name, _)| name == key) {
             Some((_, true)) => {}
             Some((_, false)) => {
