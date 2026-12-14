@@ -706,6 +706,7 @@ impl Deployment {
             "drawing.ts",
             "pointer.ts",
             "paste.ts",
+            "timer.ts",
         ] {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
@@ -726,6 +727,7 @@ impl Deployment {
             "drawing.ts",
             "pointer.ts",
             "paste.ts",
+            "timer.ts",
             "words.ts",
             "wordcount.ts",
             "assets/disc.png",
