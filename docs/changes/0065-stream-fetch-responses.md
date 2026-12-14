@@ -6,7 +6,7 @@ Let a `fetch` request ask for its body as a stream: `tx.fetch` resolves once sta
 
 **Spec:** [Plugin System](../specs/plugin-system/)
 **Status:** draft
-**Depends On:** 0050, 0053
+**Depends On:** 0050, 0053, 0066
 
 ## Motivation
 
@@ -110,7 +110,7 @@ The runtime's `tx.fetch` sends `stream` with the request. The host checks the re
 
 ## Shared Sections
 
-This change, [0066](./0066-let-plugins-sleep.md) and [0064](./0064-move-plugin-storage-out-of-the-document.md) each add rows to [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits); this change and 0066 each change the `tx` object in [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api), the plugin API declarations, and the manual's capability sections. This change and [0067](./0067-draw-a-spinner.md) each add a requirement to [UI](../specs/ui/), in different sections. None depends on another; whichever lands second merges its rows and members beside the first's.
+This change, [0066](./0066-let-plugins-sleep.md) and [0064](./0064-move-plugin-storage-out-of-the-document.md) each add rows to [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits); this change and 0066 each change the `tx` object in [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api), the plugin API declarations, and the manual's capability sections. This change and [0067](./0067-draw-a-spinner.md) each add a requirement to [UI](../specs/ui/), in different sections. This change depends on 0066: its silent-server tests time a stream out with `tx.sleep`, and the manual tells a plugin to keep a time bound the same way, so 0066 lands first. 0064 and 0067 depend on neither; whichever of the others lands later merges its rows and members beside the earlier's.
 
 ## References
 

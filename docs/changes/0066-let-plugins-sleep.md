@@ -97,7 +97,7 @@ None.
 
 ## Shared Sections
 
-This change and [0065](./0065-stream-fetch-responses.md) each change the `tx` object in [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api), add rows to [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits) — as [0064](./0064-move-plugin-storage-out-of-the-document.md) also does — and change the plugin API declarations and the manual. None depends on another; whichever lands second merges its rows and members beside the first's.
+This change and [0065](./0065-stream-fetch-responses.md) each change the `tx` object in [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api), add rows to [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits) — as [0064](./0064-move-plugin-storage-out-of-the-document.md) also does — and change the plugin API declarations and the manual. 0065 depends on this change, which lands first, because 0065's tests and manual use `tx.sleep`; 0064 depends on neither, and whichever of it and the others lands later merges its rows and members beside the earlier's.
 
 ## References
 
