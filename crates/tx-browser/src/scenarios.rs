@@ -43,7 +43,7 @@ pub const SCENARIOS: [(&str, Scenario); 21] = [
         pointed,
     ),
     (
-        "dragging, an Alt-drag, a double and a triple click select on any screen and copy on release and on Ctrl+Shift+C, leaving drawn lines out and a text node's own lines in, and any other key clears the selection and still reaches the plugin",
+        "dragging, an Alt-drag, a double and a triple click select on any screen and copy on release and on a Ctrl+Shift+C the page receives, leaving drawn lines out and a text node's own lines in, and any other key clears the selection and still reaches the plugin",
         selecting,
     ),
     (
