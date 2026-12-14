@@ -3,6 +3,7 @@ import { drawingView } from "./drawing.ts";
 import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
 import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
+import { storageKey, storageView } from "./storage.ts";
 import { timerKey, timerView } from "./timer.ts";
 
 interface Task {
@@ -32,7 +33,8 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" | "paste" | "timer" = "tasks";
+let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" | "paste" | "timer" | "storage" =
+  "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -156,6 +158,9 @@ const view = (size: Size): Node => {
   if (screen === "timer") {
     return { type: "col", gap: 1, children: timerView() };
   }
+  if (screen === "storage") {
+    return { type: "col", gap: 1, children: storageView() };
+  }
   return tasksView(size);
 };
 
@@ -166,7 +171,8 @@ const next = {
   drawing: "pointer",
   pointer: "paste",
   paste: "timer",
-  timer: "tasks",
+  timer: "storage",
+  storage: "tasks",
 } as const;
 
 const key = (pressed: Key): void => {
@@ -188,6 +194,10 @@ const key = (pressed: Key): void => {
   }
   if (screen === "timer") {
     timerKey(pressed);
+    return;
+  }
+  if (screen === "storage") {
+    storageKey(pressed);
     return;
   }
   if (screen === "dialogs" || screen === "drawing") {
@@ -245,6 +255,9 @@ const open = (args: readonly string[]): void => {
   }
   if (args.includes("timer")) {
     screen = "timer";
+  }
+  if (args.includes("storage")) {
+    screen = "storage";
   }
 };
 

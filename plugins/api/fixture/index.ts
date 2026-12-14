@@ -13,7 +13,8 @@ tx.mount({
 
 tx.command(async (invocation: Invocation): Promise<number> => {
   const stored = await tx.storage.read("greeting").catch((): undefined => undefined);
-  if (stored === undefined) {
+  const keys: readonly string[] = await tx.storage.list("greet").catch((): string[] => []);
+  if (stored === undefined || keys.length === 0) {
     return greeting(invocation.args).length;
   }
   return 0;

@@ -14,12 +14,15 @@ use rquickjs::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
+    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
+    stored,
+};
+use tx_plugin::{
     Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
     DesktopIsolate, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant, HostRequest,
     Limits, Offer, Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target,
     block_on, listing, oversized_clipboard,
 };
-use tx_plugin::{Change, Entry, Name, Shelf, stored};
 
 const VERSION: &str = "3.0.0-test";
 const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
@@ -106,19 +109,69 @@ impl Fetch for Sent {
 type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
 #[derive(Default)]
-struct Kept(RefCell<HashMap<String, Entry>>);
+struct Kept {
+    values: RefCell<BTreeMap<(String, String), String>>,
+    absent: RefCell<Option<String>>,
+}
 
-impl Shelf for Kept {
-    fn entry(&self, scope: &str) -> Result<Entry, String> {
-        Ok(self.0.borrow().get(scope).cloned().unwrap_or_default())
+impl Kept {
+    fn put(&self, scope: &str, key: &str, text: &str) {
+        self.values
+            .borrow_mut()
+            .insert((scope.to_owned(), key.to_owned()), text.to_owned());
     }
 
-    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
-        let mut entry = self.entry(scope)?;
-        if change(&mut entry) {
-            self.0.borrow_mut().insert(scope.to_owned(), entry);
+    fn is_empty(&self) -> bool {
+        self.values.borrow().is_empty()
+    }
+}
+
+fn kept<T: 'static>(value: T) -> Shelving<T> {
+    Box::pin(future::ready(Ok(value)))
+}
+
+impl Shelf for Kept {
+    fn provided(&self) -> Result<(), String> {
+        self.absent.borrow().clone().map_or(Ok(()), Err)
+    }
+
+    fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
+        kept(
+            self.values
+                .borrow()
+                .get(&(scope.to_owned(), key.to_owned()))
+                .cloned(),
+        )
+    }
+
+    fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
+        let sizes = Sizes {
+            keys: self.values.borrow().len(),
+            ..Sizes::default()
+        };
+        if let Err(reason) = admit(sizes) {
+            return Box::pin(future::ready(Err(reason)));
         }
-        Ok(())
+        self.put(scope, key, value);
+        kept(())
+    }
+
+    fn remove(&self, scope: &str, key: &str) -> Shelving<()> {
+        self.values
+            .borrow_mut()
+            .remove(&(scope.to_owned(), key.to_owned()));
+        kept(())
+    }
+
+    fn keys(&self, scope: &str) -> Shelving<Vec<String>> {
+        kept(
+            self.values
+                .borrow()
+                .keys()
+                .filter(|(held, _)| held == scope)
+                .map(|(_, key)| key.clone())
+                .collect(),
+        )
     }
 }
 
@@ -390,7 +443,7 @@ impl Page {
             "exec" => ExecRequest::parse(&asked.json)
                 .and_then(|request| self.gate.exec(self.moment, &request))
                 .map(|()| Delivery::value(Value::Null)),
-            "storage" => stored(&self.gate, Some(&*self.kept), &asked.json),
+            "storage" => block_on(stored(&self.gate, Some(&*self.kept), &asked.json)),
             _ => FetchRequest::parse(&asked.json, asked.bytes).and_then(|request| {
                 let origin = request
                     .url
@@ -1786,6 +1839,7 @@ const inputs: Record<string, () => unknown> = {
 const probes: Record<string, (input: any) => Promise<unknown>> = {
   read: (input) => tx.storage.read(input),
   remove: (input) => tx.storage.remove(input),
+  list: (input) => tx.storage.list(input),
   key: (input) => tx.storage.write(input, 1),
   write: (input) => tx.storage.write("kept", [input, () => 1]),
   fetch: (input) => tx.fetch(input),
@@ -1839,14 +1893,27 @@ const act = (order: any): Promise<unknown> => {
   if (order.lost) return tx.storage.write("key", { lost: undefined });
   if (order.unpaired) {
     const value = { list: ["\udc00x", { "\ud83d": "z\ud800" }], pair: "\ud83d\ude00" };
-    return tx.storage.write("k\ud800", value)
-      .then(() => Promise.all([tx.storage.read("k\ud800"), tx.storage.read("k\ud801"), tx.storage.read("k")]))
-      .then(([back, other, plain]: any[]) => ({
+    return tx.storage.write("k", value)
+      .then(() => tx.storage.read("k"))
+      .then((back: any) => ({
         same: JSON.stringify(back) === JSON.stringify(value),
         unit: back.list[0].charCodeAt(0),
         named: Object.keys(back.list[1])[0].charCodeAt(0),
-        others: [other, plain].every((read) => read === undefined),
       }));
+  }
+  if (order.lone) {
+    const lone = "a\ud800";
+    const calls: Record<string, () => Promise<unknown>> = {
+      read: () => tx.storage.read(lone),
+      write: () => tx.storage.write(lone, 1),
+      remove: () => tx.storage.remove(lone),
+      list: () => tx.storage.list(lone),
+    };
+    return calls[order.lone]();
+  }
+  if (order.listed !== undefined) {
+    const listing = order.listed === true ? tx.storage.list() : tx.storage.list(order.listed);
+    return listing.then((keys) => ({ keys, frozen: Object.isFrozen(keys) }));
   }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
@@ -2771,13 +2838,67 @@ fn on_the_web_storage_is_asked_of_the_page_in_the_desktop_s_form() {
 }
 
 #[test]
-fn on_the_web_a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() {
+fn on_the_web_keys_are_listed_sorted_by_code_point_and_by_prefix() {
+    let mut page = storing("tools/notes");
+    for key in ["chat/2", "chat/10", "settings", "\u{fffd}", "\u{1f600}"] {
+        page.store(&json!(["write", key, 1]));
+    }
+    page.kept.put("other/notes", "chat/3", "1");
+    assert_eq!(
+        page.store(&json!(["list", "chat/"])),
+        json!({ "ok": { "value": ["chat/10", "chat/2"] } })
+    );
+    assert_eq!(
+        page.store(&json!(["list"])),
+        json!({ "ok": { "value": ["chat/10", "chat/2", "settings", "\u{fffd}", "\u{1f600}"] } })
+    );
+    if page.order(&json!({ "listed": "chat/1" })) == Reply::Waiting {
+        for asked in page.asked() {
+            let completion = page.respond(asked);
+            page.complete(completion).expect("the listing settles");
+        }
+    }
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "keys": ["chat/10"], "frozen": true } })
+    );
+    assert_eq!(
+        page.store(&json!(["list", 5])),
+        json!({ "error": "tx.storage.list expects a string prefix" })
+    );
+}
+
+#[test]
+fn on_the_web_a_key_or_prefix_with_an_unpaired_surrogate_is_refused_before_the_store() {
+    let mut page = storing("tools/notes");
+    for (member, what) in [
+        ("read", "key"),
+        ("write", "key"),
+        ("remove", "key"),
+        ("list", "prefix"),
+    ] {
+        if page.order(&json!({ "lone": member })) == Reply::Waiting {
+            for asked in page.asked() {
+                let completion = page.respond(asked);
+                page.complete(completion).expect("the call settles");
+            }
+        }
+        assert_eq!(
+            page.shown(),
+            json!({ "error": format!("tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate") })
+        );
+    }
+    assert!(page.kept.is_empty());
+}
+
+#[test]
+fn on_the_web_a_value_holding_an_unpaired_surrogate_reads_back_exactly() {
     let mut page = storing("tools/notes");
     assert_eq!(page.order(&json!({ "unpaired": true })), Reply::Waiting);
     let mut asked = page.asked();
     assert_eq!(
         asked[0].json,
-        r#"{"op":"write","key":"k\ud800","value":{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}}"#
+        r#"{"op":"write","key":"k","value":{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}}"#
     );
     while !asked.is_empty() {
         for request in asked {
@@ -2788,23 +2909,19 @@ fn on_the_web_a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() 
     }
     assert_eq!(
         page.shown(),
-        json!({ "ok": { "same": true, "unit": 0xdc00, "named": 0xd83d, "others": true } })
+        json!({ "ok": { "same": true, "unit": 0xdc00, "named": 0xd83d } })
     );
 }
 
 #[test]
 fn on_the_web_a_value_too_deep_for_the_isolate_to_parse_rejects_the_read() {
     let mut page = storing("tools/notes");
-    let mut entry = Entry::default();
-    entry.set(
-        Name::of("deep"),
-        format!("{}{}", "[".repeat(100_000), "]".repeat(100_000)),
+    page.kept.put(
+        "tools/notes",
+        "deep",
+        &format!("{}{}", "[".repeat(100_000), "]".repeat(100_000)),
     );
-    entry.set(Name::of("shallow"), String::from("1"));
-    page.kept
-        .0
-        .borrow_mut()
-        .insert(String::from("tools/notes"), entry);
+    page.kept.put("tools/notes", "shallow", "1");
     assert_eq!(
         page.store(&json!(["read", "deep"])),
         json!({ "error": "Maximum call stack size exceeded" })
@@ -2830,6 +2947,35 @@ fn on_the_web_two_plugins_writing_one_key_each_read_their_own_value() {
         board.store(&json!(["read", "settings"])),
         json!({ "ok": { "value": "board" } })
     );
+    assert_eq!(
+        board.store(&json!(["list"])),
+        json!({ "ok": { "value": ["settings"] } })
+    );
+}
+
+#[test]
+fn on_the_web_a_write_past_a_bound_is_refused_alike() {
+    let mut page = storing("tools/notes");
+    for index in 0..3 {
+        page.kept.put("tools/notes", &format!("k{index}"), "1");
+    }
+    page.kept
+        .values
+        .borrow_mut()
+        .extend((3..KEYS_BOUND).map(|index| {
+            (
+                (String::from("other/notes"), format!("k{index}")),
+                String::from("1"),
+            )
+        }));
+    assert_eq!(
+        page.store(&json!(["write", "more", 1])),
+        json!({ "error": many_keys() })
+    );
+    assert_eq!(
+        page.store(&json!(["write", "k".repeat(81), 1])),
+        json!({ "error": long_key(81) })
+    );
 }
 
 #[test]
@@ -2846,20 +2992,75 @@ fn on_the_web_a_value_json_cannot_represent_never_reaches_the_page() {
         json!({ "error": "tx.storage.write cannot store the value: value.lost is undefined" })
     );
     assert_eq!(page.asked(), []);
-    assert!(page.kept.0.borrow().is_empty());
+    assert!(page.kept.is_empty());
 }
 
-#[test]
-fn on_the_web_an_unapproved_plugin_stores_nothing() {
-    let mut page = asking(Grant::default());
-    for given in [
+fn every_storage_call() -> [Value; 5] {
+    [
         json!(["read", "key"]),
         json!(["write", "key", 1]),
         json!(["remove", "key"]),
-    ] {
+        json!(["list"]),
+        json!(["list", "k"]),
+    ]
+}
+
+#[test]
+fn on_the_web_an_unapproved_plugin_stores_and_lists_nothing() {
+    let mut page = asking(Grant::default());
+    for given in every_storage_call() {
         assert_eq!(page.store(&given), web_refused("storage"));
     }
-    assert!(page.kept.0.borrow().is_empty());
+    assert!(page.kept.is_empty());
+}
+
+#[test]
+fn on_the_web_a_browser_without_indexed_db_refuses_every_storage_call() {
+    let mut page = storing("tools/notes");
+    *page.kept.absent.borrow_mut() = Some(String::from(
+        "this browser offers no IndexedDB to keep values in",
+    ));
+    for given in every_storage_call() {
+        assert_eq!(
+            page.store(&given),
+            json!({ "error": "tx.storage is refused: this target does not provide the storage capability: this browser offers no IndexedDB to keep values in" })
+        );
+    }
+    assert!(page.kept.is_empty());
+}
+
+#[test]
+fn on_the_web_a_bad_key_prefix_or_value_is_refused_before_indexed_db_is_looked_for() {
+    let mut page = storing("tools/notes");
+    *page.kept.absent.borrow_mut() = Some(String::from(
+        "this browser offers no IndexedDB to keep values in",
+    ));
+    for (member, what) in [
+        ("read", "key"),
+        ("write", "key"),
+        ("remove", "key"),
+        ("list", "prefix"),
+    ] {
+        if page.order(&json!({ "lone": member })) == Reply::Waiting {
+            for asked in page.asked() {
+                let completion = page.respond(asked);
+                page.complete(completion).expect("the call settles");
+            }
+        }
+        assert_eq!(
+            page.shown(),
+            json!({ "error": format!("tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate") })
+        );
+    }
+    assert_eq!(
+        page.store(&json!(["write", "k".repeat(81), 1])),
+        json!({ "error": long_key(81) })
+    );
+    assert_eq!(
+        page.store(&json!(["write", "k", "x".repeat(VALUE_BOUND)])),
+        json!({ "error": large_value(VALUE_BOUND + 2) })
+    );
+    assert!(page.kept.is_empty());
 }
 
 fn every_failure_rejected() -> Value {
@@ -2876,7 +3077,7 @@ fn every_failure_rejected() -> Value {
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
-        "read", "remove", "key", "write", "fetch", "headers", "body", "exec", "args",
+        "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

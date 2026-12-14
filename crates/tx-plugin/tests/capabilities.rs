@@ -26,6 +26,7 @@ const inputs: Record<string, () => unknown> = {
 const probes: Record<string, (input: any) => Promise<unknown>> = {
   read: (input) => tx.storage.read(input),
   remove: (input) => tx.storage.remove(input),
+  list: (input) => tx.storage.list(input),
   key: (input) => tx.storage.write(input, 1),
   write: (input) => tx.storage.write("kept", [input, () => 1]),
   fetch: (input) => tx.fetch(input),
@@ -986,7 +987,7 @@ fn every_failure_rejected() -> Value {
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
-        "read", "remove", "key", "write", "fetch", "headers", "body", "exec", "args",
+        "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

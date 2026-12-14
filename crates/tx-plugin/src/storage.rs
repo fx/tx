@@ -1,112 +1,215 @@
+use std::{cell::Cell, future::Future, pin::Pin, rc::Rc};
+
 use serde_json::json;
 use tx_json::{Name, Object, minified};
 
 use crate::capability::{Delivery, Gate, Outcome, unprovided};
 
-pub const STORAGE_BOUND: usize = 1024 * 1024;
+pub const KEY_BOUND: usize = 80;
+pub const VALUE_BOUND: usize = 4 * 1024 * 1024;
+pub const KEYS_BOUND: usize = 10_000;
+pub const TOTAL_BOUND: u64 = 64 * 1024 * 1024;
 
 const MALFORMED: &str = "the plugin's storage request is malformed";
 
-pub type Entry = Object;
-
-pub type Change<'a> = &'a mut dyn FnMut(&mut Entry) -> bool;
-
-pub trait Shelf {
-    fn entry(&self, scope: &str) -> Result<Entry, String>;
-
-    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String>;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sizes {
+    pub keys: usize,
+    pub total: u64,
+    pub replaced: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+pub type Shelving<T> = Pin<Box<dyn Future<Output = Result<T, String>>>>;
+
+pub type Admit = Box<dyn FnOnce(Sizes) -> Result<(), String>>;
+
+pub trait Shelf {
+    fn provided(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>>;
+
+    fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()>;
+
+    fn remove(&self, scope: &str, key: &str) -> Shelving<()>;
+
+    fn keys(&self, scope: &str) -> Shelving<Vec<String>>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Stored {
     Read(Name),
     Write(Name, String),
     Remove(Name),
+    List(Option<Name>),
+}
+
+impl Stored {
+    fn member(&self) -> &'static str {
+        match self {
+            Self::Read(_) => "read",
+            Self::Write(..) => "write",
+            Self::Remove(_) => "remove",
+            Self::List(_) => "list",
+        }
+    }
 }
 
 fn parse(json: &str) -> Result<Stored, String> {
     let request = Object::parse(json).ok().flatten().ok_or(MALFORMED)?;
-    let key = request
-        .get(&Name::of("key"))
-        .and_then(Name::literal)
-        .ok_or(MALFORMED)?;
-    let op = request
-        .get(&Name::of("op"))
-        .and_then(|text| serde_json::from_str::<String>(text).ok());
-    match (op.as_deref(), request.get(&Name::of("value"))) {
-        (Some("read"), None) => Ok(Stored::Read(key)),
-        (Some("write"), Some(value)) => Ok(Stored::Write(key, minified(value))),
-        (Some("remove"), None) => Ok(Stored::Remove(key)),
+    let field = |name: &str| request.get(&Name::of(name));
+    let op = field("op").and_then(|text| serde_json::from_str::<String>(text).ok());
+    let key = field("key").map(|text| Name::literal(text).ok_or(MALFORMED));
+    let prefix = field("prefix").map(|text| Name::literal(text).ok_or(MALFORMED));
+    match (op.as_deref(), key, field("value"), prefix) {
+        (Some("read"), Some(key), None, None) => Ok(Stored::Read(key?)),
+        (Some("write"), Some(key), Some(value), None) => Ok(Stored::Write(key?, minified(value))),
+        (Some("remove"), Some(key), None, None) => Ok(Stored::Remove(key?)),
+        (Some("list"), None, None, prefix) => Ok(Stored::List(prefix.transpose()?)),
         _ => Err(MALFORMED.to_owned()),
     }
 }
 
-#[must_use]
-pub fn oversized_storage() -> String {
-    format!(
-        "tx.storage.write is refused: the plugin's stored values would be larger than {STORAGE_BOUND} bytes"
-    )
+fn whole(member: &str, name: &Name, what: &str) -> Result<String, String> {
+    String::from_utf16(name.units()).map_err(|_| {
+        format!("tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate")
+    })
 }
 
 fn failed(message: &str) -> String {
     format!("tx.storage failed: {message}")
 }
 
-#[must_use]
-pub fn stored_size(entry: &Entry) -> usize {
-    entry.compact().len()
+fn length(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-pub fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
+#[must_use]
+pub fn long_key(length: usize) -> String {
+    format!(
+        "tx.storage.write is refused: a key is at most {KEY_BOUND} bytes of UTF-8, and this one is {length}"
+    )
+}
+
+#[must_use]
+pub fn large_value(length: usize) -> String {
+    format!(
+        "tx.storage.write is refused: a value is at most {VALUE_BOUND} bytes of JSON, and this one is {length}"
+    )
+}
+
+#[must_use]
+pub fn many_keys() -> String {
+    format!(
+        "tx.storage.write is refused: the plugin already holds {KEYS_BOUND} keys, the most it may hold"
+    )
+}
+
+#[must_use]
+pub fn large_total(total: u64) -> String {
+    format!(
+        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than the {TOTAL_BOUND} bytes it may hold"
+    )
+}
+
+pub fn admit(key: usize, value: usize, sizes: Sizes) -> Result<(), String> {
+    let record = length(key).saturating_add(length(value));
+    let total = sizes
+        .total
+        .saturating_sub(sizes.replaced.unwrap_or(0))
+        .saturating_add(record);
+    if sizes.replaced.is_none() && sizes.keys >= KEYS_BOUND {
+        return Err(many_keys());
+    }
+    if total > TOTAL_BOUND {
+        return Err(large_total(total));
+    }
+    Ok(())
+}
+
+fn written(key: &str, value: &str) -> Result<Admit, String> {
+    if key.len() > KEY_BOUND {
+        return Err(long_key(key.len()));
+    }
+    if value.len() > VALUE_BOUND {
+        return Err(large_value(value.len()));
+    }
+    let (key, value) = (key.len(), value.len());
+    Ok(Box::new(move |sizes| admit(key, value, sizes)))
+}
+
+enum Request {
+    Read(String),
+    Write(String, String, Admit),
+    Remove(String),
+    List(String),
+}
+
+fn validated(json: &str) -> Result<Request, String> {
+    let request = parse(json)?;
+    let member = request.member();
+    Ok(match request {
+        Stored::Read(key) => Request::Read(whole(member, &key, "key")?),
+        Stored::Write(key, value) => {
+            let key = whole(member, &key, "key")?;
+            let admit = written(&key, &value)?;
+            Request::Write(key, value, admit)
+        }
+        Stored::Remove(key) => Request::Remove(whole(member, &key, "key")?),
+        Stored::List(prefix) => Request::List(match prefix {
+            Some(prefix) => whole(member, &prefix, "prefix")?,
+            None => String::new(),
+        }),
+    })
+}
+
+pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
     let scope = gate.storage()?;
+    let request = validated(json)?;
     let Some(shelf) = shelf else {
         return Err(unprovided("storage", ""));
     };
-    match parse(json)? {
-        Stored::Read(key) => {
-            let entry = shelf.entry(scope).map_err(|message| failed(&message))?;
+    shelf
+        .provided()
+        .map_err(|reason| unprovided("storage", &format!(": {reason}")))?;
+    match request {
+        Request::Read(key) => {
+            let text = shelf
+                .read(scope, &key)
+                .await
+                .map_err(|message| failed(&message))?;
             Ok(Delivery::value(
-                entry
-                    .get(&key)
-                    .map_or_else(|| json!({}), |text| json!({ "text": text })),
+                text.map_or_else(|| json!({}), |text| json!({ "text": text })),
             ))
         }
-        Stored::Write(key, value) => {
-            let mut over = false;
-            let mut write = |entry: &mut Entry| {
-                entry.set(key.clone(), value.clone());
-                over = stored_size(entry) > STORAGE_BOUND;
-                !over
-            };
-            shelf
-                .change(scope, &mut write)
-                .map_err(|message| failed(&message))?;
-            if over {
-                return Err(oversized_storage());
+        Request::Write(key, value, admit) => {
+            let refusal = Rc::new(Cell::new(None));
+            let noted = Rc::clone(&refusal);
+            let checked: Admit = Box::new(move |sizes| {
+                admit(sizes).inspect_err(|reason| noted.set(Some(reason.clone())))
+            });
+            match shelf.write(scope, &key, &value, checked).await {
+                Ok(()) => Ok(Delivery::value(json!({}))),
+                Err(message) => Err(refusal.take().unwrap_or_else(|| failed(&message))),
             }
-            Ok(Delivery::value(json!({})))
         }
-        Stored::Remove(key) => {
-            let mut remove = |entry: &mut Entry| entry.remove(&key);
+        Request::Remove(key) => {
             shelf
-                .change(scope, &mut remove)
+                .remove(scope, &key)
+                .await
                 .map_err(|message| failed(&message))?;
             Ok(Delivery::value(json!({})))
         }
+        Request::List(prefix) => {
+            let mut keys = shelf
+                .keys(scope)
+                .await
+                .map_err(|message| failed(&message))?;
+            keys.retain(|key| key.starts_with(&prefix));
+            keys.sort_unstable();
+            keys.dedup();
+            Ok(Delivery::value(json!(keys)))
+        }
     }
-}
-
-pub fn kept(text: Option<&str>) -> Result<Entry, String> {
-    match text.map(Object::parse) {
-        None => Ok(Entry::default()),
-        Some(Ok(Some(entry))) => Ok(entry),
-        Some(_) => Err(String::from(
-            "the values this browser keeps for the plugin are not a JSON object",
-        )),
-    }
-}
-
-pub fn rewritten(text: Option<&str>, change: Change<'_>) -> Result<Option<String>, String> {
-    let mut entry = kept(text)?;
-    Ok(change(&mut entry).then(|| entry.compact()))
 }

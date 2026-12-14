@@ -10,7 +10,8 @@
     {
       "name": "demo",
       "entry": "index.ts",
-      "description": "Draws every kind of node a screen can hold"
+      "description": "Draws every kind of node a screen can hold and keeps values between runs",
+      "capabilities": { "storage": true }
     },
     {
       "name": "words",

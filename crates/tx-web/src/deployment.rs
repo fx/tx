@@ -31,8 +31,8 @@ pub fn approvals_key(pathname: &str, marketplace: &str) -> String {
 }
 
 #[must_use]
-pub fn stored_key(pathname: &str, scope: &str) -> String {
-    kept_key(STORED, pathname, scope)
+pub fn storage_database(pathname: &str) -> String {
+    json!([STORED, pathname]).to_string()
 }
 
 fn refused(message: impl Into<String>) -> Failure {

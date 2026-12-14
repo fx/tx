@@ -5,7 +5,7 @@
 Move plugin values out of `config.json` into storage of their own — on the desktop one file per key under `storage/<marketplace>/<plugin>` in the data directory, on the web IndexedDB per deployment instead of `localStorage` — add `tx.storage.list(prefix?)`, replace the 1 MiB bound on a plugin's whole entry with bounds on a key, a value, the number of keys and the total, and drop the rule that storage is no place for a credential. Implements [Config: Storage and Persistence](../specs/config/index.md#storage-and-persistence), [Plugin Storage](../specs/config/index.md#plugin-storage), [Reading and Writing](../specs/config/index.md#reading-and-writing), [Web Storage](../specs/config/index.md#web-storage) and [The Bounds](../specs/config/index.md#the-bounds) as they now stand, and records [Architecture: Trust Posture](../specs/architecture/index.md#trust-posture).
 
 **Spec:** [Config](../specs/config/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0050, 0054
 
 ## Motivation
@@ -106,23 +106,23 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] The desktop store
-  - [ ] Key escaping, unescaping and canonical recognition in `tx-market`, with tests for an ordinary key, `/`, `.`, `..`, `%`, the empty key, a multi-byte key, a lowercase escape, a needless escape, and escapes that are not UTF-8
-  - [ ] The store over `storage/<marketplace>/<plugin>`: read, atomic write, remove and list; a path in the way that is not a directory; a value file that does not parse; files that are not values left alone and uncounted; nothing created by reading or listing; tests in `tx-market`
-  - [ ] Drop the `plugins` property from the document module, preserving one already present; tests that a document holding one keeps it through a host write
-  - [ ] `marketplace remove` moves `storage/<name>`, when it exists, into a new directory under `removed/` whose name no directory there has, choosing another when the first is taken; removes the approvals and the marketplace, then deletes what it moved; succeeds without creating anything under `storage` or `removed/` for a marketplace that stored nothing; moves the values back, or names where they are, when a later step fails; reports a leftover it cannot delete, and deletes earlier leftovers; tests in `tx-market` and `tx-cli` for a failure at every step, for a name already taken under `removed/`, and for a leftover from an earlier failed deletion with the same name reinstalled, storing values and removed again, both when that removal succeeds and when it fails after the move — no collision, nothing lost, the leftovers deleted
-- [ ] The capability on both targets
-  - [ ] `tx-plugin`: the `list` operation with its optional prefix, a prefix that is not a string, and a key or prefix with an unpaired surrogate refused before any store is reached; an asynchronous `Shelf` with listing; the four bounds checked in one place; the removal never refused; tests in `tx-plugin`, including each bound refused without a change and a write that replaces a value measured as replacing it
-  - [ ] `tx.storage.list` in the plugin runtime, in the desktop engine and the web worker
-  - [ ] `tx-cli`: the desktop shelf over the new store; launch tests that a plugin's values survive a run, that two plugins with one key stay apart, that a hand-edited file is read and listed, and that a corrupt `config.json` leaves storage working
-  - [ ] `tx-web`: the shelf over IndexedDB per deployment; refusal when IndexedDB is absent through a store that reports it so
-  - [ ] Refusal tests for all four members on both targets: undeclared, unapproved, a key or prefix with an unpaired surrogate, and IndexedDB absent on the web
-  - [ ] Browser scenarios under WebGPU and WebGL 2: a 3 MiB value and a listing across a reload, two plugins with one key, two deployments on one origin kept apart, a deployment that stops offering a marketplace and offers it again reading its values back, nothing of a plugin's in `localStorage`, and every point of the verification gate
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `list` on `Storage`
-  - [ ] The demonstration's `demo` plugin declares `storage` and gains a screen that writes, reads, lists with and without a prefix, and removes values, each from a key
-  - [ ] `docs/manual/plugins.md`: the data directory and storage sections, the bounds table, the web deployments paragraph and the migration table, as the functional requirements list
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] The desktop store
+  - [x] Key escaping, unescaping and canonical recognition in `tx-market`, with tests for an ordinary key, `/`, `.`, `..`, `%`, the empty key, a multi-byte key, a lowercase escape, a needless escape, and escapes that are not UTF-8
+  - [x] The store over `storage/<marketplace>/<plugin>`: read, atomic write, remove and list; a path in the way that is not a directory; a value file that does not parse; files that are not values left alone and uncounted; nothing created by reading or listing; tests in `tx-market`
+  - [x] Drop the `plugins` property from the document module, preserving one already present; tests that a document holding one keeps it through a host write
+  - [x] `marketplace remove` moves `storage/<name>`, when it exists, into a new directory under `removed/` whose name no directory there has, choosing another when the first is taken; removes the approvals and the marketplace, then deletes what it moved; succeeds without creating anything under `storage` or `removed/` for a marketplace that stored nothing; moves the values back, or names where they are, when a later step fails; reports a leftover it cannot delete, and deletes earlier leftovers; tests in `tx-market` and `tx-cli` for a failure at every step, for a name already taken under `removed/`, and for a leftover from an earlier failed deletion with the same name reinstalled, storing values and removed again, both when that removal succeeds and when it fails after the move — no collision, nothing lost, the leftovers deleted
+- [x] The capability on both targets
+  - [x] `tx-plugin`: the `list` operation with its optional prefix, a prefix that is not a string, and a key or prefix with an unpaired surrogate refused before any store is reached; an asynchronous `Shelf` with listing; the four bounds checked in one place; the removal never refused; tests in `tx-plugin`, including each bound refused without a change and a write that replaces a value measured as replacing it
+  - [x] `tx.storage.list` in the plugin runtime, in the desktop engine and the web worker
+  - [x] `tx-cli`: the desktop shelf over the new store; launch tests that a plugin's values survive a run, that two plugins with one key stay apart, that a hand-edited file is read and listed, and that a corrupt `config.json` leaves storage working
+  - [x] `tx-web`: the shelf over IndexedDB per deployment; refusal when IndexedDB is absent through a store that reports it so
+  - [x] Refusal tests for all four members on both targets: undeclared, unapproved, a key or prefix with an unpaired surrogate, and IndexedDB absent on the web
+  - [x] Browser scenarios under WebGPU and WebGL 2: a 3 MiB value and a listing across a reload, two plugins with one key, two deployments on one origin kept apart, a deployment that stops offering a marketplace and offers it again reading its values back, nothing of a plugin's in `localStorage`, and every point of the verification gate
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `list` on `Storage`
+  - [x] The demonstration's `demo` plugin declares `storage` and gains a screen that writes, reads, lists with and without a prefix, and removes values, each from a key
+  - [x] `docs/manual/plugins.md`: the data directory and storage sections, the bounds table, the web deployments paragraph and the migration table, as the functional requirements list
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

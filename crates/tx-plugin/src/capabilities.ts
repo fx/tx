@@ -181,6 +181,13 @@ const sleeping = (link: Link, ms: unknown): Promise<unknown> => {
   return ask(link, "sleep", intrinsic.stringify(ms));
 };
 
+const listing = (link: Link, prefix: unknown): Promise<unknown> => {
+  if (prefix !== undefined && typeof prefix !== "string") {
+    return invalid("tx.storage.list expects a string prefix");
+  }
+  return ask(link, "storage", intrinsic.stringify({ op: "list", prefix }));
+};
+
 const capabilities = (link: Link) => ({
   clipboard: Object.freeze({
     write: (text: string): void => {
@@ -196,6 +203,7 @@ const capabilities = (link: Link) => ({
       guarded(() => storing(link, "write", key, value)) as Promise<void>,
     remove: (key: string): Promise<void> =>
       guarded(() => storing(link, "remove", key)) as Promise<void>,
+    list: (prefix?: string) => guarded(() => listing(link, prefix)) as Promise<readonly string[]>,
   }),
   fetch: (request: FetchRequest): Promise<FetchResponse> =>
     guarded(() => fetching(link, request)) as Promise<FetchResponse>,
@@ -228,7 +236,7 @@ const delivered = (kind: string, json: string, bytes: Uint8Array | undefined): u
     return undefined;
   }
   const value: unknown = intrinsic.parse(json);
-  if (kind === "storage") {
+  if (kind === "storage" && !intrinsic.isArray(value)) {
     const text: unknown = intrinsic.descriptor(value as object, "text")?.value;
     if (typeof text !== "string") {
       return undefined;

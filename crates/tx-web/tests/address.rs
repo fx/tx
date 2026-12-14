@@ -6,7 +6,7 @@ use tx_market::manifest::Manifest;
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, PluginInfo, block_on};
 use tx_ui::{Directory, First, Home, Launch, Opening, Start};
 use tx_web::{
-    DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested, stored_key,
+    DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested, storage_database,
 };
 
 struct Site(HashMap<String, Vec<u8>>);
@@ -707,22 +707,18 @@ fn each_deployment_address_keeps_its_own_approvals() {
 }
 
 #[test]
-fn each_deployment_address_keeps_its_own_stored_values_apart_from_its_approvals() {
+fn each_deployment_address_keeps_its_stored_values_in_a_database_of_its_own() {
     assert_eq!(
-        stored_key("/tools/tx/", "alpha/notes"),
-        r#"["tx.storage","/tools/tx/","alpha/notes"]"#
+        storage_database("/tools/tx/"),
+        r#"["tx.storage","/tools/tx/"]"#
     );
     assert_ne!(
-        stored_key("/tools/tx/", "alpha/notes"),
-        stored_key("/tools/tx/index.html", "alpha/notes")
+        storage_database("/tools/tx/"),
+        storage_database("/tools/tx/index.html")
     );
     assert_ne!(
-        stored_key("/tools/tx/", "alpha/notes"),
-        stored_key("/tools/tx/", "beta/notes")
-    );
-    assert_ne!(
-        stored_key("/tools/tx/", "alpha"),
-        approvals_key("/tools/tx/", "alpha")
+        storage_database("/tenant-a"),
+        approvals_key("/tenant-a", "alpha")
     );
 }
 

@@ -223,6 +223,7 @@ interface Storage {
   readonly read: (key: string) => Promise<unknown>;
   readonly write: (key: string, value: unknown) => Promise<void>;
   readonly remove: (key: string) => Promise<void>;
+  readonly list: (prefix?: string) => Promise<readonly string[]>;
 }
 
 interface FetchRequest {

@@ -453,8 +453,15 @@ impl Page {
                 self.complete(asked.id, outcome);
             }
             "storage" => {
-                let outcome = stored(&self.gate, self.shelf.as_deref(), &asked.json);
-                self.complete(asked.id, outcome);
+                let gate = self.gate.clone();
+                let store = self.shelf.clone();
+                let completions = Rc::clone(&self.completions);
+                let notify = self.notify.clone();
+                let id = asked.id;
+                spawn_local(async move {
+                    let outcome = stored(&gate, store.as_deref(), &asked.json).await;
+                    completed(&completions, Completion { id, outcome }, notify.as_ref());
+                });
             }
             "sleep" => {
                 let now = self.clock.now();

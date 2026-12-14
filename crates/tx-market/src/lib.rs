@@ -28,6 +28,8 @@ pub mod retrieve;
 pub mod select;
 pub mod source;
 #[cfg(not(target_family = "wasm"))]
+pub mod storage;
+#[cfg(not(target_family = "wasm"))]
 pub mod store;
 
 use std::{fmt, io};

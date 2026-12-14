@@ -1,36 +1,62 @@
-use std::{
-    cell::RefCell,
-    future,
-    path::{Path, PathBuf},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, future, path::PathBuf, rc::Rc, sync::Arc};
 
-use tx_market::{document, git::Environment, store::Store};
+use tx_market::{git::Environment, storage, store::Store};
 use tx_plugin::{
-    Change, Desktop, DesktopIsolate, Engine, Entry, Failure, Limits, Listing, Notify, Plugin,
-    Routed, Shelf, Shelved, Signal,
+    Admit, Desktop, DesktopIsolate, Engine, Failure, Limits, Listing, Notify, Plugin, Routed,
+    Shelf, Shelved, Shelving, Signal, Sizes,
 };
 
-pub struct Document(Result<PathBuf, String>);
+pub struct Storage(Result<Store, String>);
 
-impl Document {
+fn answered<T: 'static>(result: Result<T, String>) -> Shelving<T> {
+    Box::pin(future::ready(result))
+}
+
+impl Storage {
     pub fn locate(environment: &Environment) -> Self {
-        Self(Store::locate(environment).map(|store| store.document()))
+        Self(Store::locate(environment))
     }
 
-    fn path(&self) -> Result<&Path, String> {
-        self.0.as_deref().map_err(String::clone)
+    fn directory(&self, scope: &str) -> Result<PathBuf, String> {
+        self.0
+            .as_ref()
+            .map(|store| store.storage().join(scope))
+            .map_err(String::clone)
     }
 }
 
-impl Shelf for Document {
-    fn entry(&self, scope: &str) -> Result<Entry, String> {
-        document::entry(self.path()?, scope)
+impl Shelf for Storage {
+    fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
+        answered(
+            self.directory(scope)
+                .and_then(|directory| storage::read(&directory, key)),
+        )
     }
 
-    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
-        document::change_entry(self.path()?, scope, change)
+    fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
+        answered(self.directory(scope).and_then(|directory| {
+            let measured = storage::measure(&directory, key)?;
+            admit(Sizes {
+                keys: measured.keys,
+                total: measured.total,
+                replaced: measured.replaced,
+            })?;
+            storage::write(&directory, key, value)
+        }))
+    }
+
+    fn remove(&self, scope: &str, key: &str) -> Shelving<()> {
+        answered(
+            self.directory(scope)
+                .and_then(|directory| storage::remove(&directory, key)),
+        )
+    }
+
+    fn keys(&self, scope: &str) -> Shelving<Vec<String>> {
+        answered(
+            self.directory(scope)
+                .and_then(|directory| storage::keys(&directory)),
+        )
     }
 }
 
@@ -92,20 +118,58 @@ impl Engine for Host {
 
 #[cfg(test)]
 mod tests {
-    use tx_market::git::Environment;
-    use tx_plugin::Shelf;
+    use std::fs;
 
-    use super::Document;
+    use tx_market::git::Environment;
+    use tx_plugin::{Admit, Shelf, block_on};
+
+    use super::Storage;
+
+    fn refused() -> Admit {
+        Box::new(|_| Err(String::from("refused")))
+    }
 
     #[test]
     fn without_a_data_directory_storage_fails_with_the_reason() {
-        let document = Document::locate(&Environment::default());
-        let reason =
-            "cannot locate the data directory: neither XDG_DATA_HOME nor HOME is an absolute path";
-        assert_eq!(document.entry("tools/notes"), Err(reason.to_owned()));
+        let storage = Storage::locate(&Environment::default());
+        let reason = String::from(
+            "cannot locate the data directory: neither XDG_DATA_HOME nor HOME is an absolute path",
+        );
         assert_eq!(
-            document.change("tools/notes", &mut |_| true),
-            Err(reason.to_owned())
+            block_on(storage.read("tools/notes", "k")),
+            Err(reason.clone())
+        );
+        assert_eq!(
+            block_on(storage.write("tools/notes", "k", "1", refused())),
+            Err(reason.clone())
+        );
+        assert_eq!(
+            block_on(storage.remove("tools/notes", "k")),
+            Err(reason.clone())
+        );
+        assert_eq!(block_on(storage.keys("tools/notes")), Err(reason));
+    }
+
+    #[test]
+    fn a_refused_write_and_a_path_in_the_way_change_nothing() {
+        let data = tempfile::tempdir().expect("a data directory");
+        let storage = Storage::locate(
+            &[("XDG_DATA_HOME", data.path().as_os_str())]
+                .into_iter()
+                .collect::<Environment>(),
+        );
+        assert_eq!(
+            block_on(storage.write("tools/notes", "k", "1", refused())),
+            Err(String::from("refused"))
+        );
+        assert_eq!(block_on(storage.keys("tools/notes")), Ok(Vec::new()));
+        let marketplace = data.path().join("tx/storage/tools");
+        fs::create_dir_all(&marketplace).expect("the marketplace's directory");
+        fs::write(marketplace.join("notes"), "in the way").expect("a file in the way");
+        assert!(block_on(storage.write("tools/notes", "k", "1", refused())).is_err());
+        assert_eq!(
+            fs::read_to_string(marketplace.join("notes")).expect("the file in the way"),
+            "in the way"
         );
     }
 }

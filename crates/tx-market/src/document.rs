@@ -10,8 +10,6 @@ use tx_json::{Name, Object};
 
 use crate::describe;
 
-pub const PLUGINS: &str = "plugins";
-
 static WRITING: Mutex<()> = Mutex::new(());
 
 fn rendered(value: &Value) -> String {
@@ -42,49 +40,6 @@ impl Document {
 
     pub fn set(&mut self, name: &str, value: &Value) {
         self.members.set(Name::of(name), rendered(value));
-    }
-
-    fn plugins(&self) -> Result<Object, String> {
-        let Some(text) = self.members.get(&Name::of(PLUGINS)) else {
-            return Ok(Object::default());
-        };
-        match Object::parse(text) {
-            Ok(Some(plugins)) => Ok(plugins),
-            _ => Err(format!(
-                "the `{PLUGINS}` property of {} is not a JSON object",
-                self.path
-            )),
-        }
-    }
-
-    pub fn entry(&self, scope: &str) -> Result<Object, String> {
-        let plugins = self.plugins()?;
-        match plugins.get(&Name::of(scope)).map(Object::parse) {
-            None => Ok(Object::default()),
-            Some(Ok(Some(entry))) => Ok(entry),
-            Some(_) => Err(format!(
-                "the entry {} under `{PLUGINS}` in {} is not a JSON object",
-                Value::from(scope),
-                self.path
-            )),
-        }
-    }
-
-    pub fn set_entry(&mut self, scope: &str, entry: &Object) -> Result<(), String> {
-        let mut plugins = self.plugins()?;
-        plugins.set(Name::of(scope), entry.spread(2));
-        self.members.set(Name::of(PLUGINS), plugins.text(1));
-        Ok(())
-    }
-
-    pub fn forget_plugins(&mut self, marketplace: &str) -> Result<bool, String> {
-        let mut plugins = self.plugins()?;
-        let prefix: Vec<u16> = format!("{marketplace}/").encode_utf16().collect();
-        let forgotten = plugins.retain(|scope| !scope.units().starts_with(&prefix));
-        if forgotten {
-            self.members.set(Name::of(PLUGINS), plugins.text(1));
-        }
-        Ok(forgotten)
     }
 
     fn text(&self) -> String {
@@ -143,32 +98,4 @@ pub fn update(
         write(path, &document)?;
     }
     Ok(())
-}
-
-pub fn entry(path: &Path, scope: &str) -> Result<Object, String> {
-    read(path)?.entry(scope)
-}
-
-pub fn change_entry(
-    path: &Path,
-    scope: &str,
-    change: &mut dyn FnMut(&mut Object) -> bool,
-) -> Result<(), String> {
-    update(path, &mut |document| {
-        let mut entry = document.entry(scope)?;
-        if !change(&mut entry) {
-            return Ok(false);
-        }
-        document.set_entry(scope, &entry)?;
-        Ok(true)
-    })
-}
-
-pub fn forget_plugins(path: &Path, marketplace: &str) -> Result<(), String> {
-    update(path, &mut |document| document.forget_plugins(marketplace)).map_err(|message| {
-        format!(
-            "cannot delete the values stored by the plugins of marketplace {marketplace} in {}: {message}",
-            path.display()
-        )
-    })
 }

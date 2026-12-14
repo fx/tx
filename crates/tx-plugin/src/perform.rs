@@ -26,8 +26,11 @@ use crate::capability::{
     OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, UNKNOWN, is_redirect, joined, listing,
     origin, too_large, unowned,
 };
-use crate::sleep::{Clock, Sleeps};
-use crate::storage::{Shelf, stored};
+use crate::{
+    block::block_on,
+    sleep::{Clock, Sleeps},
+    storage::{Shelf, stored},
+};
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub type Clocked = Arc<dyn Clock + Send + Sync>;
@@ -408,11 +411,11 @@ impl Host {
             }),
             "fetch" => self.fetch(id, json, bytes),
             "exec" => self.exec(id, context, json),
-            "storage" => stored(
+            "storage" => block_on(stored(
                 &self.gate,
                 self.shelf.as_deref().map(|shelf| shelf as &dyn Shelf),
                 json,
-            )
+            ))
             .map(|delivery| self.complete(id, move || Ok(delivery))),
             "sleep" => self.sleeps.borrow_mut().sleep(id, json, self.clock.now()),
             "use" => serde_json::from_str::<String>(json)
@@ -578,7 +581,7 @@ mod tests {
             ..Grant::default()
         });
         assert_eq!(
-            host.request(1, "storage", "null", None),
+            host.request(1, "storage", r#"{"op": "read", "key": "k"}"#, None),
             Some(unprovided("storage", ""))
         );
         assert!(!host.outstanding());

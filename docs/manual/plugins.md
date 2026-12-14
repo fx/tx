@@ -63,7 +63,7 @@ A plugin's name is what you type after `tx`. When two installed marketplaces dec
 
 ### Removing
 
-`remove` deletes the values the marketplace's plugins stored and its approval records first, then the marketplace itself. If the stored values cannot be deleted, nothing is removed and the command fails, naming the document. It also reports plugins of other marketplaces that used something this one provided.
+`remove` first moves the values the marketplace's plugins stored, `storage/<name>`, in one step into a new directory of their own under `removed/`; then it deletes the marketplace's approval records and the marketplace itself; and only then deletes the values it moved. A marketplace whose plugins stored nothing has no `storage/<name>`, and that step is skipped. If the values cannot be moved, nothing is removed and the command fails, naming the directory. If a later step fails, the values are moved back before the command fails, or, when they cannot be, the message names the directory under `removed/` that holds them. If the marketplace is gone but the values cannot be deleted, the removal has succeeded and a warning names the directory left behind; no plugin reads anything under `removed/`, and the next `remove` deletes it. Only what a completed removal left is deleted later: a directory named by a failed move back, or left by an interrupted removal, is kept until you move its values back into `storage/` or delete it; an empty directory there holds nothing and is deleted. It also reports plugins of other marketplaces that used something this one provided.
 
 ### The configured list
 
@@ -86,9 +86,11 @@ Everything `tx` keeps on the desktop lives in one directory: `$XDG_DATA_HOME/tx`
 
 ```text
 ~/.local/share/tx/
-  config.json              the configured marketplace list and the values plugins store
+  config.json              the configured marketplace list
   marketplaces/<name>      a Git checkout, or a link to a local directory
   approvals/<name>.json    what you approved for that marketplace's plugins
+  storage/<name>/<plugin>  the values that plugin stored, one file per key
+  removed/                 values of removed marketplaces, until they are deleted
 ```
 
 A pin is kept in its checkout's Git configuration, so it goes with the marketplace. `tx --help` and `tx --version` create nothing.
@@ -531,7 +533,10 @@ These are the current limits; they may be tuned.
 | A web worker's start-up, before plugin code runs | 30 seconds, not charged to the plugin |
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised; a larger paste is dropped |
-| Values one plugin stores | 1 MiB |
+| One stored key | 80 bytes of UTF-8 |
+| One stored value | 4 MiB, as stored |
+| Keys one plugin stores | 10,000 |
+| Everything one plugin stores | 64 MiB, its keys and its values as stored |
 | One image file | 8 MiB |
 | One `fetch` response | 4 MiB |
 | Output collected from one program | 1 MiB each for standard output and standard error |
@@ -642,25 +647,25 @@ interface Storage {
   readonly read: (key: string) => Promise<unknown>;
   readonly write: (key: string, value: unknown) => Promise<void>;
   readonly remove: (key: string) => Promise<void>;
+  readonly list: (prefix?: string) => Promise<readonly string[]>;
 }
 ```
 
-`read` resolves with the stored value or `undefined`. `write` replaces the value under the key. `remove` deletes it and resolves whether or not it existed. A key is any string, compared exactly. A value must be plain data JSON represents exactly — `null`, booleans, finite numbers, strings, and arrays and plain objects of these — and anything else (`undefined`, a function, a class instance, `NaN`, a structure that contains itself) makes `write` reject without changing anything. One plugin may store 1 MiB in all, measured as its values written as compact JSON; a write past that rejects, and a removal always succeeds.
+`read` resolves with the stored value or `undefined`. `write` replaces the value under the key. `remove` deletes it and resolves whether or not it existed. `list` resolves with every key the plugin has a value under, sorted by Unicode code point, or with only the keys that begin with `prefix` when you give one; an empty prefix lists every key. A key is any string, compared exactly, except that a key or prefix holding an unpaired UTF-16 surrogate makes the call reject without reading, listing or changing anything, since it has no UTF-8 form. A value must be plain data JSON represents exactly — `null`, booleans, finite numbers, strings, and arrays and plain objects of these — and anything else (`undefined`, a function, a class instance, `NaN`, a structure that contains itself) makes `write` reject without changing anything.
 
-Each plugin has its own storage, keyed by its marketplace's name and its own name. It cannot see another plugin's values, in its own marketplace or another, nor anything of `tx`'s. The values are the same for its screen and its command. On the desktop they live in `config.json` in the [data directory](#the-data-directory), under `plugins`, keyed `<marketplace>/<plugin>`, where you may read and edit them:
+One plugin may hold 10,000 keys of at most 80 bytes of UTF-8 each, a value of at most 4 MiB, and 64 MiB in all, measured as the length of every key and every value as stored, added up ([Bounds and failures](#bounds-and-failures)). A write that would pass any of these rejects without changing anything; a removal always succeeds, so a plugin over a bound can always shrink back under it. `tx` stores a value as compact JSON, so a value it wrote counts as its compact JSON and a value you wrote by hand counts as you wrote it. A write is measured as if it had already replaced the value under its key.
 
-```json
-{
-  "plugins": {
-    "tools/notes": {
-      "settings": { "pageSize": 40 },
-      "lastOpened": "inbox"
-    }
-  }
-}
+Each plugin has its own storage, keyed by its marketplace's name and its own name. It cannot see another plugin's values, in its own marketplace or another, nor anything of `tx`'s. The values are the same for its screen and its command. On the desktop they live in the [data directory](#the-data-directory) under `storage/<marketplace>/<plugin>`, one file per key holding that key's value as JSON, where you may read and edit them. A key's file is named by the key escaped, followed by `.json`: every byte of the key's UTF-8 that is not an ASCII letter, an ASCII digit, `-` or `_` is written as `%` and two uppercase hexadecimal digits. So `settings` is `settings.json`, `chat/2026-12-14` is `chat%2F2026-12-14.json`, and the empty key is `.json`:
+
+```text
+~/.local/share/tx/storage/tools/notes/
+  settings.json
+  chat%2F2026-12-14.json
 ```
 
-Because the file can be edited by hand and an older version of your plugin may have written it, check what you read:
+A file whose name is not exactly the escaped form of a key — a character that should have been escaped, a lowercase hexadecimal digit, an escape that need not be one — is not a value: `tx` does not read, list or count it, and leaves it alone. A value file that is not valid JSON makes a read of its key reject and is still listed, so the plugin can find it and write or remove that key. You may seed a plugin's directory before its marketplace is installed.
+
+Because a file can be edited by hand and an older version of your plugin may have written it, check what you read:
 
 ```ts
 interface Settings {
@@ -694,7 +699,9 @@ tx.command(async (invocation: Invocation): Promise<number> => {
 });
 ```
 
-A failure to read or write the document rejects the call with a message you can show; it is not a plugin failure. Writes within one `tx` are applied in order; two `tx` processes writing at once may race, and the last write wins. Storage is not a secret store: never keep a credential in it. On the web, values live in the browser, apart for each deployment. Removing a marketplace deletes its plugins' values; a withheld plugin keeps them.
+A failure to read, write or list rejects the call with a message you can show; it is not a plugin failure. Writes within one `tx` are applied in order; two `tx` processes writing one key at once may race, and the last write wins. On the web, values live in the browser's IndexedDB, apart for each deployment. Removing a marketplace deletes its plugins' values, in the order [`remove`](#install-and-manage-marketplaces) describes; a withheld plugin keeps them, and so does a plugin its marketplace stops declaring.
+
+Values are not encrypted: on the desktop they are plain files any program running as you can read, and on the web they are in the browser's storage for the deployment's origin. A plugin may keep a credential, such as an API key for a service it talks to, among its values. Whether to trust a plugin with one is your decision as the person who installed it; `tx` offers no other place for a secret.
 
 ### fetch
 
@@ -763,7 +770,7 @@ Approving `exec` of a general-purpose program approves whatever that program can
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values and approvals live in the browser, apart for each deployment. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -1102,7 +1109,7 @@ The web target runs the same plugins in a browser that provides WebGPU or WebGL 
 
 The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address cannot give a plugin arguments, because a link is written by whoever sends it. A name that no exported plugin owns is reported as unknown.
 
-The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals and stored values are kept in browser storage, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
+The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
 
 ## The demonstration marketplace
 
@@ -1114,7 +1121,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, shows what you paste beside an input that takes a paste first, and runs a timer with `tx.sleep` that Space starts and stops (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, and writes, reads, lists and removes stored values (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `demo` declares `storage` and `launcher` declares `plugins`, so approve them when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 
@@ -1134,7 +1141,7 @@ tx launcher
 
 The executable asset names did not change, so **`tx update` on a 2.x installation installs 3.0.0**, and from then on no `tx` 2 plugin runs. Check that the marketplaces you depend on have a `tx` 3 version before you update.
 
-`tx` 3 keeps what `tx` 2 left in the data directory. It lists the marketplaces in `marketplaces/`, checkouts and local references alike; it reads the configured list in `config.json`'s `marketplace` property; and it honours the pins `tx` 2 recorded as `tx.pin` in each checkout. Values `tx` 2 plugins wrote through the config capability, which `tx` 2 kept as top-level properties of `config.json`, are preserved untouched but are not visible to any `tx` 3 plugin; to carry one over, move it by hand under `plugins` → `"<marketplace>/<plugin>"`. Dependencies `tx` 2 installed into a checkout are left where they are and never read. Nothing a `tx` 2 marketplace declares needs approval, since `tx` 2 had no capabilities; a rewritten one that declares some is withheld until you approve it.
+`tx` 3 keeps what `tx` 2 left in the data directory. It lists the marketplaces in `marketplaces/`, checkouts and local references alike; it reads the configured list in `config.json`'s `marketplace` property; and it honours the pins `tx` 2 recorded as `tx.pin` in each checkout. Values `tx` 2 plugins wrote through the config capability, which `tx` 2 kept as top-level properties of `config.json`, are preserved untouched but are not visible to any `tx` 3 plugin; to carry one over, write it by hand into its own file, `storage/<marketplace>/<plugin>/<key>.json` with the key escaped as [Storage](#storage) describes. A `plugins` property a development build of `tx` 3 wrote into `config.json` is likewise kept and read by nothing. Dependencies `tx` 2 installed into a checkout are left where they are and never read. Nothing a `tx` 2 marketplace declares needs approval, since `tx` 2 had no capabilities; a rewritten one that declares some is withheld until you approve it.
 
 No `tx` 2 plugin runs under `tx` 3 with any access, and none fails silently. Each ends in a diagnostic by one of these routes:
 
@@ -1224,8 +1231,8 @@ tx.command((invocation: Invocation): number => {
 |---|---|
 | `registrations<Config>("@fx/tx/config")` | `tx.storage`, after declaring `"storage": true` and its approval. |
 | `define(key, isValid)` | None. Validate what you read in your own code. |
-| `read(key)`, `write(key, value)` | `tx.storage.read(key)`, `tx.storage.write(key, value)`, plus `tx.storage.remove(key)`. Values are JSON plain data. |
-| One document shared by every plugin's keys, at the top level | The same `config.json`, but each plugin's values live under `plugins` → `"<marketplace>/<plugin>"`, and a plugin can reach only its own. At most 1 MiB per plugin. |
+| `read(key)`, `write(key, value)` | `tx.storage.read(key)`, `tx.storage.write(key, value)`, plus `tx.storage.remove(key)` and `tx.storage.list(prefix?)`. Values are JSON plain data, one file per key. |
+| One document shared by every plugin's keys, at the top level | One file per key under `storage/<marketplace>/<plugin>` in the data directory, and a plugin can reach only its own; `config.json` holds only what `tx` keeps. At most 64 MiB per plugin. |
 
 ### Theme and theme overrides
 

@@ -121,7 +121,16 @@ fn parsed(value: &Value) -> Option<Screen> {
 
 impl<'a> Page<'a> {
     pub fn open(browser: &'a mut Browser, url: &str, height: u32) -> Result<Self, String> {
-        let session = browser.open(url, height)?;
+        Self::prepared(browser, url, height, &[])
+    }
+
+    pub fn prepared(
+        browser: &'a mut Browser,
+        url: &str,
+        height: u32,
+        scripts: &[&str],
+    ) -> Result<Self, String> {
+        let session = browser.open(url, height, scripts)?;
         let mut page = Self { browser, session };
         let backend = format!(
             "Browser graphics initialized successfully with {}",

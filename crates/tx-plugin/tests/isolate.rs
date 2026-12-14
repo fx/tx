@@ -509,7 +509,7 @@ fn a_screen_may_leave_out_its_optional_members() {
 #[test]
 fn every_capability_member_exists_and_refuses() {
     let messages = command_value(
-        "const refusals: string[] = [];\nconst attempt = (run: () => unknown): void => {\n  try {\n    run();\n  } catch (error: unknown) {\n    refusals.push(String(error));\n  }\n};\nconst pending: Promise<unknown>[] = [\n  tx.storage.read(\"key\"),\n  tx.storage.write(\"key\", 1),\n  tx.storage.remove(\"key\"),\n  tx.fetch({ url: \"https://example.com\" }),\n  tx.exec({ program: \"git\" }),\n  tx.plugins.list(),\n];\nattempt(() => tx.clipboard.write(\"text\"));\nattempt(() => tx.plugins.open(\"other\"));\nconst rejected = await Promise.allSettled(pending);\nfor (const outcome of rejected) {\n  refusals.push(outcome.status === \"rejected\" ? String(outcome.reason) : \"resolved\");\n}\ntx.command(() => refusals);\n",
+        "const refusals: string[] = [];\nconst attempt = (run: () => unknown): void => {\n  try {\n    run();\n  } catch (error: unknown) {\n    refusals.push(String(error));\n  }\n};\nconst pending: Promise<unknown>[] = [\n  tx.storage.read(\"key\"),\n  tx.storage.write(\"key\", 1),\n  tx.storage.remove(\"key\"),\n  tx.storage.list(),\n  tx.storage.list(\"key\"),\n  tx.fetch({ url: \"https://example.com\" }),\n  tx.exec({ program: \"git\" }),\n  tx.plugins.list(),\n];\nattempt(() => tx.clipboard.write(\"text\"));\nattempt(() => tx.plugins.open(\"other\"));\nconst rejected = await Promise.allSettled(pending);\nfor (const outcome of rejected) {\n  refusals.push(outcome.status === \"rejected\" ? String(outcome.reason) : \"resolved\");\n}\ntx.command(() => refusals);\n",
     );
     let refusal = |capability: &str| {
         format!(
@@ -521,6 +521,8 @@ fn every_capability_member_exists_and_refuses() {
         json!([
             refusal("clipboard"),
             refusal("plugins"),
+            refusal("storage"),
+            refusal("storage"),
             refusal("storage"),
             refusal("storage"),
             refusal("storage"),

@@ -194,7 +194,7 @@ impl Browser {
         }
     }
 
-    pub fn open(&mut self, url: &str, height: u32) -> Result<String, String> {
+    pub fn open(&mut self, url: &str, height: u32, prepared: &[&str]) -> Result<String, String> {
         let target = self.call(
             None,
             "Target.createTarget",
@@ -229,6 +229,13 @@ impl Browser {
                 page,
                 "Page.addScriptToEvaluateOnNewDocument",
                 &json!({ "source": WITHOUT_WEBGPU }),
+            )?;
+        }
+        for source in prepared {
+            self.call(
+                page,
+                "Page.addScriptToEvaluateOnNewDocument",
+                &json!({ "source": source }),
             )?;
         }
         self.call(page, "Page.navigate", &json!({ "url": url }))?;

@@ -556,7 +556,7 @@ changes:
     path: changes/0064-move-plugin-storage-out-of-the-document.md
     description: Keep plugin values in one file per key under the data directory and in IndexedDB on the web instead of config.json, add tx.storage.list, bound keys, values, key count and total per plugin, and let a plugin keep a credential among its unencrypted values
     spec: config
-    status: draft
+    status: complete
     depends_on: ["0050", "0054"]
   - id: "0065"
     name: stream-fetch-responses

@@ -73,6 +73,16 @@ impl Store {
     }
 
     #[must_use]
+    pub fn storage(&self) -> PathBuf {
+        self.root.join("storage")
+    }
+
+    #[must_use]
+    pub fn removed(&self) -> PathBuf {
+        self.root.join("removed")
+    }
+
+    #[must_use]
     pub fn approvals(&self) -> PathBuf {
         self.root.join("approvals")
     }

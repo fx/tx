@@ -34,7 +34,7 @@
 | 0061 | [Draw Shapes and Layers](changes/0061-draw-shapes-and-layers.md) | [UI](specs/ui/) | complete | 0049, 0050, 0055 |
 | 0062 | [Deliver Pointer Events](changes/0062-deliver-pointer-events.md) | [UI](specs/ui/) | complete | 0053, 0056, 0061 |
 | 0063 | [Select and Copy Text](changes/0063-select-and-copy-text.md) | [UI](specs/ui/) | complete | 0061, 0062 |
-| 0064 | [Move Plugin Storage Out of the Document](changes/0064-move-plugin-storage-out-of-the-document.md) | [Config](specs/config/) | draft | 0050, 0054 |
+| 0064 | [Move Plugin Storage Out of the Document](changes/0064-move-plugin-storage-out-of-the-document.md) | [Config](specs/config/) | complete | 0050, 0054 |
 | 0065 | [Stream Fetch Responses](changes/0065-stream-fetch-responses.md) | [Plugin System](specs/plugin-system/) | draft | 0050, 0053, 0066 |
 | 0066 | [Let Plugins Sleep](changes/0066-let-plugins-sleep.md) | [Plugin System](specs/plugin-system/) | complete | 0048, 0050 |
 | 0067 | [Draw a Spinner](changes/0067-draw-a-spinner.md) | [UI](specs/ui/) | complete | 0049, 0061, 0063 |

@@ -1,7 +1,7 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
-    fs,
+    collections::{BTreeMap, HashMap},
+    fs, future,
     rc::Rc,
     sync::{Arc, Mutex, mpsc},
 };
@@ -9,9 +9,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Change, Desktop, DesktopIsolate, Ending, Entry, Gate, Grant, Invocation, Limits, Name, Offer,
-    Plugin, Reply, STORAGE_BOUND, Shelf, Streams, Target, Terminal, kept, oversized_storage,
-    rewritten, stored, stored_size,
+    Admit, Desktop, DesktopIsolate, Ending, Gate, Grant, Invocation, KEY_BOUND, KEYS_BOUND, Limits,
+    Offer, Plugin, Reply, Shelf, Shelving, Sizes, Streams, TOTAL_BOUND, Target, Terminal,
+    VALUE_BOUND, admit, block_on, large_total, large_value, long_key, many_keys, stored,
 };
 
 const SCREEN: &str = r#"
@@ -28,6 +28,7 @@ const special: Record<string, () => unknown> = {
   symbol: () => Symbol("s"),
   sum: () => 0.1 + 0.2,
 };
+const unpaired = "a\ud800";
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.read !== undefined) {
@@ -35,22 +36,32 @@ const act = (order: any): Promise<unknown> => {
   }
   if (order.write !== undefined) return tx.storage.write(order.write[0], order.write[1]).then((done) => done === undefined ? "written" : done);
   if (order.special !== undefined) return tx.storage.write("kept", special[order.special]()).then(() => "written");
-  if (order.fill !== undefined) return tx.storage.write("kept", "x".repeat(order.fill)).then(() => "written");
+  if (order.fill !== undefined) return tx.storage.write(order.key ?? "kept", "x".repeat(order.fill)).then(() => "written");
   if (order.remove !== undefined) return tx.storage.remove(order.remove).then((done) => done === undefined ? "removed" : done);
+  if (order.list !== undefined) {
+    const listing = order.list === true ? tx.storage.list() : tx.storage.list(order.list);
+    return listing.then((keys) => ({ keys, frozen: Object.isFrozen(keys) }));
+  }
   if (order.badKey !== undefined) return (tx.storage as any)[order.badKey](5, 1);
+  if (order.badPrefix !== undefined) return (tx.storage as any).list(order.badPrefix);
   if (order.unpaired !== undefined) {
+    const calls: Record<string, () => Promise<unknown>> = {
+      read: () => tx.storage.read(unpaired),
+      write: () => tx.storage.write(unpaired, 1),
+      remove: () => tx.storage.remove(unpaired),
+      list: () => tx.storage.list(unpaired),
+    };
+    return calls[order.unpaired]();
+  }
+  if (order.surrogateValue !== undefined) {
     const value = { list: ["\udc00x", { "\ud83d": "z\ud800" }], pair: "\ud83d\ude00" };
-    return tx.storage.write("k\ud800", value)
-      .then(() => Promise.all([tx.storage.read("k\ud800"), tx.storage.read("k\ud801"), tx.storage.read("k")]))
-      .then(([back, other, plain]: any[]) => ({
+    return tx.storage.write("k", value)
+      .then(() => tx.storage.read("k"))
+      .then((back: any) => ({
         same: JSON.stringify(back) === JSON.stringify(value),
         unit: back.list[0].charCodeAt(0),
         named: Object.keys(back.list[1])[0].charCodeAt(0),
-        others: [other, plain].every((read) => read === undefined),
       }));
-  }
-  if (order.unpairedRead !== undefined) {
-    return tx.storage.read("k\ud800").then((back) => JSON.stringify(back));
   }
   if (order.nested !== undefined) return tx.storage.read(order.nested).then((value) => Array.isArray(value));
   if (order.mutate !== undefined) {
@@ -78,65 +89,110 @@ tx.command(async (invocation) => {
 });
 "#;
 
+type Scopes = HashMap<String, BTreeMap<String, String>>;
+
 #[derive(Default)]
 struct Memory {
-    entries: Mutex<HashMap<String, Entry>>,
+    scopes: Mutex<Scopes>,
     broken: Mutex<Option<String>>,
+    absent: Mutex<Option<String>>,
+    reported: Mutex<Option<Sizes>>,
+    calls: Mutex<usize>,
 }
 
 impl Memory {
-    fn held(&self, scope: &str) -> Option<Value> {
-        self.entries
-            .lock()
-            .expect("the entries")
-            .get(scope)
-            .map(|entry| serde_json::from_str(&entry.compact()).expect("JSON"))
+    fn held(&self, scope: &str) -> Option<BTreeMap<String, String>> {
+        self.scopes.lock().expect("the scopes").get(scope).cloned()
     }
 
-    fn seed(&self, scope: &str, entry: &Value) {
-        let entry = Entry::parse(&entry.to_string())
-            .expect("JSON")
-            .expect("an object");
-        self.entries
+    fn seed(&self, scope: &str, key: &str, text: &str) {
+        self.scopes
             .lock()
-            .expect("the entries")
-            .insert(scope.to_owned(), entry);
+            .expect("the scopes")
+            .entry(scope.to_owned())
+            .or_default()
+            .insert(key.to_owned(), text.to_owned());
     }
 
     fn breaks(&self, reason: Option<&str>) {
         *self.broken.lock().expect("the switch") = reason.map(str::to_owned);
     }
 
+    fn reports(&self, sizes: Option<Sizes>) {
+        *self.reported.lock().expect("the switch") = sizes;
+    }
+
+    fn calls(&self) -> usize {
+        *self.calls.lock().expect("the count")
+    }
+
     fn working(&self) -> Result<(), String> {
+        *self.calls.lock().expect("the count") += 1;
         self.broken
             .lock()
             .expect("the switch")
             .clone()
             .map_or(Ok(()), Err)
     }
+
+    fn sizes(&self, scope: &str, key: &str) -> Sizes {
+        if let Some(sizes) = *self.reported.lock().expect("the switch") {
+            return sizes;
+        }
+        let held = self.held(scope).unwrap_or_default();
+        let size = |(name, text): (&String, &String)| {
+            u64::try_from(name.len() + text.len()).expect("a size")
+        };
+        Sizes {
+            keys: held.len(),
+            total: held.iter().map(size).sum(),
+            replaced: held.get_key_value(key).map(size),
+        }
+    }
+}
+
+fn answered<T: 'static>(result: Result<T, String>) -> Shelving<T> {
+    Box::pin(future::ready(result))
 }
 
 impl Shelf for Memory {
-    fn entry(&self, scope: &str) -> Result<Entry, String> {
-        self.working()?;
-        Ok(self
-            .entries
+    fn provided(&self) -> Result<(), String> {
+        self.absent
             .lock()
-            .expect("the entries")
-            .get(scope)
-            .cloned()
-            .unwrap_or_default())
+            .expect("the switch")
+            .clone()
+            .map_or(Ok(()), Err)
     }
 
-    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
-        let mut entry = self.entry(scope)?;
-        if change(&mut entry) {
-            self.entries
-                .lock()
-                .expect("the entries")
-                .insert(scope.to_owned(), entry);
-        }
-        Ok(())
+    fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
+        answered(
+            self.working()
+                .map(|()| self.held(scope).and_then(|held| held.get(key).cloned())),
+        )
+    }
+
+    fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
+        answered(
+            self.working()
+                .and_then(|()| admit(self.sizes(scope, key)))
+                .map(|()| self.seed(scope, key, value)),
+        )
+    }
+
+    fn remove(&self, scope: &str, key: &str) -> Shelving<()> {
+        answered(self.working().map(|()| {
+            if let Some(held) = self.scopes.lock().expect("the scopes").get_mut(scope) {
+                held.remove(key);
+            }
+        }))
+    }
+
+    fn keys(&self, scope: &str) -> Shelving<Vec<String>> {
+        answered(self.working().map(|()| {
+            let mut keys: Vec<String> = self.held(scope).unwrap_or_default().into_keys().collect();
+            keys.reverse();
+            keys
+        }))
     }
 }
 
@@ -252,14 +308,27 @@ fn ok(value: &Value) -> Value {
     json!({ "ok": value })
 }
 
+fn texts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, text)| ((*key).to_owned(), (*text).to_owned()))
+        .collect()
+}
+
+fn absent() -> Value {
+    ok(&json!({ "absent": true }))
+}
+
+fn keys(listed: &[&str]) -> Value {
+    ok(&json!({ "keys": listed, "frozen": true }))
+}
+
 #[test]
-fn a_value_is_read_written_and_removed_under_its_key() {
+fn a_value_is_read_written_listed_and_removed_under_its_key() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
-    assert_eq!(
-        rig.act(&json!({ "read": "settings" })),
-        ok(&json!({ "absent": true }))
-    );
+    assert_eq!(rig.act(&json!({ "read": "settings" })), absent());
+    assert_eq!(rig.act(&json!({ "list": true })), keys(&[]));
     let settings = json!({ "pageSize": 40, "list": [1, "two", null, true], "nested": {} });
     assert_eq!(
         rig.act(&json!({ "write": ["settings", settings] })),
@@ -269,6 +338,7 @@ fn a_value_is_read_written_and_removed_under_its_key() {
         rig.act(&json!({ "read": "settings" })),
         ok(&json!({ "value": settings }))
     );
+    assert_eq!(rig.act(&json!({ "list": true })), keys(&["settings"]));
     assert_eq!(
         rig.act(&json!({ "write": ["settings", null] })),
         ok(&json!("written"))
@@ -281,15 +351,58 @@ fn a_value_is_read_written_and_removed_under_its_key() {
         rig.act(&json!({ "remove": "settings" })),
         ok(&json!("removed"))
     );
-    assert_eq!(
-        rig.act(&json!({ "read": "settings" })),
-        ok(&json!({ "absent": true }))
-    );
+    assert_eq!(rig.act(&json!({ "read": "settings" })), absent());
     assert_eq!(
         rig.act(&json!({ "remove": "settings" })),
         ok(&json!("removed"))
     );
-    assert_eq!(shelf.held("tools/notes"), Some(json!({})));
+    assert_eq!(rig.act(&json!({ "list": true })), keys(&[]));
+    assert_eq!(shelf.held("tools/notes"), Some(texts(&[])));
+}
+
+#[test]
+fn a_listing_is_sorted_by_code_point_and_filtered_by_prefix() {
+    let shelf = Arc::new(Memory::default());
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    for key in [
+        "chat/2",
+        "chat/10",
+        "settings",
+        "\u{fffd}",
+        "\u{1f600}",
+        "chat",
+    ] {
+        rig.act(&json!({ "write": [key, 1] }));
+    }
+    assert_eq!(
+        rig.act(&json!({ "list": "chat/" })),
+        keys(&["chat/10", "chat/2"])
+    );
+    let every = keys(&[
+        "chat",
+        "chat/10",
+        "chat/2",
+        "settings",
+        "\u{fffd}",
+        "\u{1f600}",
+    ]);
+    assert_eq!(rig.act(&json!({ "list": true })), every);
+    assert_eq!(rig.act(&json!({ "list": "" })), every);
+    assert_eq!(
+        rig.act(&json!({ "list": "\u{1f600}" })),
+        keys(&["\u{1f600}"])
+    );
+    assert_eq!(rig.act(&json!({ "list": "nothing" })), keys(&[]));
+    assert_eq!(
+        rig.command(&json!({ "list": "chat" })),
+        keys(&["chat", "chat/10", "chat/2"])
+    );
+    for prefix in [json!(5), json!(null), json!({})] {
+        assert_eq!(
+            rig.act(&json!({ "badPrefix": prefix })),
+            error("tx.storage.list expects a string prefix", "TypeError")
+        );
+    }
 }
 
 #[test]
@@ -308,20 +421,12 @@ fn keys_are_opaque_and_compared_exactly() {
     ] {
         rig.act(&json!({ "write": [key, key] }));
     }
-    assert_eq!(
-        rig.act(&json!({ "read": "a" })),
-        ok(&json!({ "absent": true }))
-    );
+    assert_eq!(rig.act(&json!({ "read": "a" })), absent());
     assert_eq!(
         rig.act(&json!({ "read": " a" })),
         ok(&json!({ "value": " a" }))
     );
-    assert_eq!(
-        shelf
-            .held("tools/notes")
-            .map(|entry| entry.as_object().map(serde_json::Map::len)),
-        Some(Some(8))
-    );
+    assert_eq!(shelf.held("tools/notes").map(|held| held.len()), Some(8));
     assert_eq!(shelf.held("tools/board"), None);
 }
 
@@ -351,12 +456,13 @@ fn a_later_run_and_a_headless_command_read_what_was_written() {
 }
 
 #[test]
-fn two_plugins_writing_one_key_each_read_their_own_value() {
+fn two_plugins_writing_one_key_each_read_and_list_their_own_value() {
     let shelf = Arc::new(Memory::default());
     let mut notes = Rig::new(granted("tools/notes"), Some(&shelf));
     let mut board = Rig::new(granted("other/notes"), Some(&shelf));
     notes.act(&json!({ "write": ["settings", "notes"] }));
     board.act(&json!({ "write": ["settings", "board"] }));
+    board.act(&json!({ "write": ["layout", "board"] }));
     assert_eq!(
         notes.act(&json!({ "read": "settings" })),
         ok(&json!({ "value": "notes" }))
@@ -365,6 +471,7 @@ fn two_plugins_writing_one_key_each_read_their_own_value() {
         board.act(&json!({ "read": "settings" })),
         ok(&json!({ "value": "board" }))
     );
+    assert_eq!(notes.act(&json!({ "list": true })), keys(&["settings"]));
     board.act(&json!({ "remove": "settings" }));
     assert_eq!(
         notes.act(&json!({ "read": "settings" })),
@@ -375,7 +482,7 @@ fn two_plugins_writing_one_key_each_read_their_own_value() {
 #[test]
 fn a_hand_edited_value_is_what_the_plugin_reads_and_it_is_its_own_copy() {
     let shelf = Arc::new(Memory::default());
-    shelf.seed("tools/notes", &json!({ "seeded": { "list": [1] } }));
+    shelf.seed("tools/notes", "seeded", "{ \"list\": [1] }\n");
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
     assert_eq!(
         rig.act(&json!({ "mutate": "seeded" })),
@@ -385,6 +492,7 @@ fn a_hand_edited_value_is_what_the_plugin_reads_and_it_is_its_own_copy() {
         rig.act(&json!({ "read": "seeded" })),
         ok(&json!({ "value": { "list": [1] } }))
     );
+    assert_eq!(rig.act(&json!({ "list": true })), keys(&["seeded"]));
 }
 
 #[test]
@@ -440,30 +548,116 @@ fn a_value_json_cannot_represent_is_rejected_and_the_stored_value_is_kept() {
 }
 
 #[test]
-fn a_write_past_the_bound_is_rejected_without_changing_anything() {
+fn a_key_or_a_value_past_its_bound_is_refused_without_changing_anything() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
-    let mut empty = Entry::default();
-    empty.set(Name::of("kept"), String::from("\"\""));
-    let framing = stored_size(&empty);
+    rig.act(&json!({ "write": ["history", "before"] }));
+    let longest = "k".repeat(KEY_BOUND);
     assert_eq!(
-        rig.act(&json!({ "fill": STORAGE_BOUND - framing })),
+        rig.act(&json!({ "write": [longest, 1] })),
+        ok(&json!("written"))
+    );
+    let long = "k".repeat(KEY_BOUND + 1);
+    assert_eq!(
+        rig.act(&json!({ "write": [long, 1] })),
+        error(&long_key(KEY_BOUND + 1), "Error")
+    );
+    let wide = "é".repeat(KEY_BOUND / 2 + 1);
+    assert_eq!(
+        rig.act(&json!({ "write": [wide, 1] })),
+        error(&long_key(KEY_BOUND + 2), "Error")
+    );
+    assert_eq!(
+        rig.act(&json!({ "fill": VALUE_BOUND - 2, "key": "history" })),
         ok(&json!("written"))
     );
     let full = shelf.held("tools/notes");
     assert_eq!(
-        rig.act(&json!({ "fill": STORAGE_BOUND - framing + 1 })),
-        error(&oversized_storage(), "Error")
+        rig.act(&json!({ "fill": VALUE_BOUND - 1, "key": "history" })),
+        error(&large_value(VALUE_BOUND + 1), "Error")
     );
     assert_eq!(shelf.held("tools/notes"), full);
+    assert_eq!(shelf.held("tools/notes").map(|held| held.len()), Some(2));
+}
+
+#[test]
+fn the_number_of_keys_and_the_total_are_bounded_and_a_removal_never_refused() {
+    let shelf = Arc::new(Memory::default());
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    shelf.reports(Some(Sizes {
+        keys: KEYS_BOUND,
+        total: 0,
+        replaced: None,
+    }));
     assert_eq!(
         rig.act(&json!({ "write": ["more", 1] })),
-        error(&oversized_storage(), "Error")
+        error(&many_keys(), "Error")
     );
-    assert_eq!(rig.act(&json!({ "remove": "kept" })), ok(&json!("removed")));
+    shelf.reports(Some(Sizes {
+        keys: KEYS_BOUND,
+        total: 100,
+        replaced: Some(10),
+    }));
     assert_eq!(
-        rig.act(&json!({ "write": ["more", 1] })),
+        rig.act(&json!({ "write": ["held", 1] })),
         ok(&json!("written"))
+    );
+    shelf.reports(Some(Sizes {
+        keys: 1,
+        total: TOTAL_BOUND - 5,
+        replaced: None,
+    }));
+    assert_eq!(
+        rig.act(&json!({ "write": ["abcd", 1] })),
+        ok(&json!("written"))
+    );
+    assert_eq!(
+        rig.act(&json!({ "write": ["abcd", 12] })),
+        error(&large_total(TOTAL_BOUND + 1), "Error")
+    );
+    shelf.reports(Some(Sizes {
+        keys: 1,
+        total: TOTAL_BOUND + 50,
+        replaced: Some(55),
+    }));
+    assert_eq!(
+        rig.act(&json!({ "write": ["abcd", 1] })),
+        ok(&json!("written"))
+    );
+    assert_eq!(rig.act(&json!({ "remove": "abcd" })), ok(&json!("removed")));
+    assert_eq!(shelf.held("tools/notes"), Some(texts(&[("held", "1")])));
+}
+
+#[test]
+fn a_write_is_measured_as_replacing_the_value_under_its_key() {
+    assert_eq!(admit(4, 6, Sizes::default()), Ok(()));
+    let full = Sizes {
+        keys: 2,
+        total: TOTAL_BOUND,
+        replaced: Some(10),
+    };
+    assert_eq!(admit(4, 6, full), Ok(()));
+    assert_eq!(admit(4, 7, full), Err(large_total(TOTAL_BOUND + 1)));
+    let crowded = Sizes {
+        keys: KEYS_BOUND,
+        total: 0,
+        replaced: None,
+    };
+    assert_eq!(admit(1, 1, crowded), Err(many_keys()));
+    assert_eq!(
+        admit(
+            1,
+            1,
+            Sizes {
+                keys: KEYS_BOUND - 1,
+                ..crowded
+            }
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        admit(usize::MAX, usize::MAX, Sizes::default()),
+        Err(large_total(u64::MAX))
     );
 }
 
@@ -471,15 +665,16 @@ fn a_write_past_the_bound_is_rejected_without_changing_anything() {
 fn a_failing_store_rejects_the_call_and_later_calls_proceed() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
-    shelf.breaks(Some("the document is not valid JSON"));
+    shelf.breaks(Some("the disk is full"));
     for order in [
         json!({ "read": "k" }),
         json!({ "write": ["k", 1] }),
         json!({ "remove": "k" }),
+        json!({ "list": true }),
     ] {
         assert_eq!(
             rig.act(&order),
-            error("tx.storage failed: the document is not valid JSON", "Error")
+            error("tx.storage failed: the disk is full", "Error")
         );
     }
     shelf.breaks(None);
@@ -490,34 +685,141 @@ fn a_failing_store_rejects_the_call_and_later_calls_proceed() {
     assert_eq!(rig.act(&json!({ "read": "k" })), ok(&json!({ "value": 1 })));
 }
 
+fn every_member() -> [Value; 5] {
+    [
+        json!({ "read": "k" }),
+        json!({ "write": ["k", 1] }),
+        json!({ "remove": "k" }),
+        json!({ "list": true }),
+        json!({ "list": "k" }),
+    ]
+}
+
 #[test]
-fn an_unapproved_plugin_stores_nothing() {
+fn an_unapproved_plugin_stores_and_lists_nothing() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(Grant::default(), Some(&shelf));
     let refused = error(
         "tx.storage is refused: the plugin has not declared the storage capability, or it was not approved",
         "Error",
     );
-    for order in [
-        json!({ "read": "k" }),
-        json!({ "write": ["k", 1] }),
-        json!({ "remove": "k" }),
-    ] {
+    for order in every_member() {
         assert_eq!(rig.act(&order), refused);
         assert_eq!(rig.command(&order)["error"], refused["error"]);
     }
-    assert!(shelf.entries.lock().expect("the entries").is_empty());
+    assert_eq!(shelf.calls(), 0);
+    assert!(shelf.scopes.lock().expect("the scopes").is_empty());
 }
 
 #[test]
 fn an_engine_without_a_store_does_not_provide_storage() {
     let mut rig = Rig::new(granted("tools/notes"), None);
+    for order in every_member() {
+        assert_eq!(
+            rig.act(&order),
+            error(
+                "tx.storage is refused: this target does not provide the storage capability",
+                "Error"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_store_that_reports_itself_absent_refuses_every_member() {
+    let shelf = Arc::new(Memory::default());
+    *shelf.absent.lock().expect("the switch") = Some(String::from(
+        "this browser offers no IndexedDB to keep values in",
+    ));
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    for order in every_member() {
+        assert_eq!(
+            rig.act(&order),
+            error(
+                "tx.storage is refused: this target does not provide the storage capability: this browser offers no IndexedDB to keep values in",
+                "Error"
+            )
+        );
+    }
+    assert_eq!(shelf.calls(), 0);
+}
+
+#[test]
+fn a_key_or_prefix_with_an_unpaired_surrogate_is_refused_before_the_store() {
+    let shelf = Arc::new(Memory::default());
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    for (member, what) in [
+        ("read", "key"),
+        ("write", "key"),
+        ("remove", "key"),
+        ("list", "prefix"),
+    ] {
+        let refused = error(
+            &format!(
+                "tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate"
+            ),
+            "Error",
+        );
+        assert_eq!(rig.act(&json!({ "unpaired": member })), refused);
+        assert_eq!(
+            rig.command(&json!({ "unpaired": member }))["error"],
+            refused["error"]
+        );
+    }
+    assert_eq!(shelf.calls(), 0);
+    assert!(shelf.scopes.lock().expect("the scopes").is_empty());
+}
+
+#[test]
+fn a_bad_key_prefix_or_value_is_refused_before_the_store_is_looked_for() {
+    let shelf = Arc::new(Memory::default());
+    *shelf.absent.lock().expect("the switch") = Some(String::from(
+        "this browser offers no IndexedDB to keep values in",
+    ));
+    for store in [Some(&shelf), None] {
+        let mut rig = Rig::new(granted("tools/notes"), store);
+        for (member, what) in [
+            ("read", "key"),
+            ("write", "key"),
+            ("remove", "key"),
+            ("list", "prefix"),
+        ] {
+            assert_eq!(
+                rig.act(&json!({ "unpaired": member })),
+                error(
+                    &format!(
+                        "tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate"
+                    ),
+                    "Error",
+                )
+            );
+        }
+        assert_eq!(
+            rig.act(&json!({ "write": ["k".repeat(KEY_BOUND + 1), 1] })),
+            error(&long_key(KEY_BOUND + 1), "Error")
+        );
+        assert_eq!(
+            rig.act(&json!({ "fill": VALUE_BOUND - 1, "key": "history" })),
+            error(&large_value(VALUE_BOUND + 1), "Error")
+        );
+    }
+    assert_eq!(shelf.calls(), 0);
+}
+
+#[test]
+fn a_value_holding_an_unpaired_surrogate_reads_back_exactly() {
+    let shelf = Arc::new(Memory::default());
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
     assert_eq!(
-        rig.act(&json!({ "read": "k" })),
-        error(
-            "tx.storage is refused: this target does not provide the storage capability",
-            "Error"
-        )
+        rig.act(&json!({ "surrogateValue": true })),
+        ok(&json!({ "same": true, "unit": 0xdc00, "named": 0xd83d }))
+    );
+    assert_eq!(
+        shelf.held("tools/notes"),
+        Some(texts(&[(
+            "k",
+            r#"{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}"#
+        )]))
     );
 }
 
@@ -531,75 +833,29 @@ fn a_request_tx_did_not_form_is_malformed() {
         r#"{"op": "read"}"#,
         r#"{"op": "read", "key": 1}"#,
         r#"{"op": "read", "key": "k", "value": 1}"#,
+        r#"{"op": "read", "key": "k", "prefix": "p"}"#,
         r#"{"op": "write", "key": "k"}"#,
         r#"{"op": "remove", "key": "k", "value": 1}"#,
         r#"{"op": "list", "key": "k"}"#,
+        r#"{"op": "list", "prefix": 1}"#,
+        r#"{"op": "list", "value": 1}"#,
+        r#"{"op": "move", "key": "k"}"#,
     ] {
         assert_eq!(
-            stored(&gate, Some(&shelf), json),
+            block_on(stored(&gate, Some(&shelf), json)),
             Err(String::from("the plugin's storage request is malformed")),
             "{json}"
         );
     }
-    assert!(shelf.entries.lock().expect("the entries").is_empty());
-}
-
-#[test]
-fn browser_text_is_an_object_or_absent() {
-    assert_eq!(kept(None), Ok(Entry::default()));
-    assert_eq!(
-        kept(Some(r#"{"k": 1, "\ud800": "\udc00"}"#)).map(|entry| entry.compact()),
-        Ok(String::from(r#"{"k":1,"\ud800":"\udc00"}"#))
-    );
-    for text in ["[]", "1", "not json"] {
-        assert_eq!(
-            kept(Some(text)),
-            Err(String::from(
-                "the values this browser keeps for the plugin are not a JSON object"
-            ))
-        );
-    }
-    let mut add = |entry: &mut Entry| {
-        entry.set(Name::of("k"), String::from("2"));
-        true
-    };
-    assert_eq!(
-        rewritten(Some(r#"{"j": 1}"#), &mut add),
-        Ok(Some(String::from(r#"{"j":1,"k":2}"#)))
-    );
-    assert_eq!(rewritten(None, &mut |_| false), Ok(None));
-    assert!(rewritten(Some("[]"), &mut |_| true).is_err());
-}
-
-#[test]
-fn a_key_or_value_holding_an_unpaired_surrogate_reads_back_exactly() {
-    let shelf = Arc::new(Memory::default());
-    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
-    assert_eq!(
-        rig.act(&json!({ "unpaired": true })),
-        ok(&json!({ "same": true, "unit": 0xdc00, "named": 0xd83d, "others": true }))
-    );
-    drop(rig);
-    let mut later = Rig::new(granted("tools/notes"), Some(&shelf));
-    assert_eq!(
-        later.command(&json!({ "unpairedRead": true })),
-        ok(&json!(
-            r#"{"list":["\udc00x",{"\ud83d":"z\ud800"}],"pair":"😀"}"#
-        ))
-    );
+    assert_eq!(shelf.calls(), 0);
 }
 
 #[test]
 fn a_value_too_deep_for_the_isolate_to_parse_rejects_the_read_and_the_plugin_continues() {
     let shelf = Arc::new(Memory::default());
     let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
-    shelf.seed("tools/notes", &json!({ "shallow": [1] }));
-    shelf
-        .change("tools/notes", &mut |entry| {
-            entry.set(Name::of("deep"), deep.clone());
-            true
-        })
-        .expect("the entry is seeded");
+    shelf.seed("tools/notes", "shallow", "[1]");
+    shelf.seed("tools/notes", "deep", &deep);
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
     assert_eq!(
         rig.act(&json!({ "nested": "deep" })),
