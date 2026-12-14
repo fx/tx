@@ -37,6 +37,8 @@ const PRELUDE_NAME: &str = "tx:prelude";
 const PLAIN: &str = include_str!("plain.ts");
 const CAPABILITIES: &str = include_str!("capabilities.ts");
 const CAPABILITIES_NAME: &str = "tx:capabilities";
+const FETCH: &str = include_str!("fetch.ts");
+const FETCH_NAME: &str = "tx:fetch";
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
 const REQUESTS_NAME: &str = "tx:requests";
@@ -611,6 +613,7 @@ impl Desktop {
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
+        let fetch = strip(FETCH_NAME, FETCH, Language::TypeScript)?;
         let provided = strip(PROVIDED_NAME, PROVIDED, Language::TypeScript)?;
         let invocation = strip(INVOCATION_NAME, INVOCATION, Language::TypeScript)?;
         let streams: Slot = Rc::default();
@@ -631,7 +634,9 @@ impl Desktop {
                 let (copied, stored, carried) = copiers(&ctx, &plain.code)?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
-                let connection: Object = connect.call((requester(&ctx, &capabilities)?, stored))?;
+                let fetching = exported(&ctx, FETCH_NAME, &fetch.code, "fetching")?;
+                let connection: Object =
+                    connect.call((requester(&ctx, &capabilities)?, stored, fetching))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;
@@ -730,6 +735,14 @@ impl Isolate for DesktopIsolate {
 
     fn until(&self) -> Option<Duration> {
         DesktopIsolate::until(self)
+    }
+
+    fn hold(&mut self, held: bool) {
+        self.capabilities.hold(held);
+    }
+
+    fn chunked(&mut self) -> bool {
+        self.capabilities.chunked()
     }
 }
 
@@ -863,7 +876,8 @@ impl DesktopIsolate {
             return Err(failure.clone());
         }
         let mut resumed = false;
-        while let Some(completion) = self.capabilities.ready() {
+        self.capabilities.gather();
+        while let Some(completion) = self.capabilities.gathered() {
             resumed = true;
             if let Err(failure) = self.complete(completion) {
                 self.fail(&failure);

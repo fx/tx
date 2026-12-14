@@ -1,6 +1,7 @@
 import { type Ask, connect } from "./capabilities.ts";
 import { Channel, record, type Scope, type Settled, watch } from "./channel.ts";
 import { capped } from "./describe.ts";
+import { fetching } from "./fetch.ts";
 import { intrinsic } from "./intrinsic.ts";
 import { invocations } from "./invocation.ts";
 import { lockdown } from "./lockdown.ts";
@@ -52,7 +53,10 @@ const registered = (channel: Channel, host: Host): boolean => {
 };
 
 const deliver = (channel: Channel, host: Host, value: unknown, limit: number): void => {
-  const checked = host.copied(value) as { problem: string | undefined; copy: unknown };
+  const checked = host.copied(value) as {
+    problem: string | undefined;
+    copy: unknown;
+  };
   if (checked.problem !== undefined) {
     const problem = capped(checked.problem);
     channel.unlessRejected(() =>
@@ -235,7 +239,11 @@ function started(channel: Channel, host: Host, state: State): void {
     return;
   }
   const offered = host.offered();
-  const fields = record<{ screen: unknown; command: unknown; provider: unknown }>();
+  const fields = record<{
+    screen: unknown;
+    command: unknown;
+    provider: unknown;
+  }>();
   fields.screen = offered.screen;
   fields.command = offered.command;
   fields.provider = offered.provider;
@@ -266,7 +274,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   }
   const installed = install(configuration.version, copied, {
     ask: requests,
-    connection: connect(asker(channel, state), stored),
+    connection: connect(asker(channel, state), stored, fetching),
     emit: (): undefined => undefined,
     provision: provision(carried),
     invocations: invocations(),

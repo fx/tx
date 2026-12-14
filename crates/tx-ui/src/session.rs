@@ -1,4 +1,10 @@
-use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
+use std::{
+    cmp::Reverse,
+    path::Path,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -185,6 +191,12 @@ pub struct Session<E: Engine> {
     frame: Frame,
     composed: Duration,
     hidden: bool,
+    pacing: Option<u64>,
+}
+
+fn mark() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 fn opened(busy: bool, request: &HostRequest, now: Duration) -> Result<Dialog, String> {
@@ -229,6 +241,7 @@ impl<E: Engine> Session<E> {
             frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             composed: Duration::ZERO,
             hidden: false,
+            pacing: None,
         }
     }
 
@@ -359,19 +372,54 @@ impl<E: Engine> Session<E> {
         }
     }
 
-    pub async fn resume(&mut self) {
+    pub async fn resume(&mut self) -> bool {
         let now = self.clock.now();
         let Shown::Running(running) = &mut self.shown else {
-            return;
+            return false;
         };
         match running.isolate.resume().await {
             Ok(true) => {
                 let outcome = Self::asked(running, now).await;
                 self.after(outcome).await;
+                self.pace();
+                true
             }
-            Ok(false) => {}
-            Err(failure) => self.fail(failure),
+            Ok(false) => false,
+            Err(failure) => {
+                self.fail(failure);
+                true
+            }
         }
+    }
+
+    fn pace(&mut self) {
+        let Shown::Running(running) = &mut self.shown else {
+            return;
+        };
+        if running.isolate.chunked() && !self.hidden {
+            self.pacing = Some(mark());
+            running.isolate.hold(true);
+        }
+    }
+
+    fn unpaced(&mut self) {
+        self.pacing = None;
+        if let Shown::Running(running) = &mut self.shown {
+            running.isolate.hold(false);
+        }
+    }
+
+    #[must_use]
+    pub fn paced(&self) -> Option<u64> {
+        self.pacing
+    }
+
+    pub async fn drawn(&mut self, mark: u64) -> bool {
+        if self.pacing != Some(mark) {
+            return false;
+        }
+        self.unpaced();
+        self.resume().await
     }
 
     pub async fn reload(&mut self, plugin: Plugin) {
@@ -388,6 +436,7 @@ impl<E: Engine> Session<E> {
             return;
         }
         self.hidden = !shown;
+        self.unpaced();
         if let Shown::Running(running) = &mut self.shown
             && let Err(failure) = running.isolate.show(shown).await
         {
@@ -508,6 +557,7 @@ impl<E: Engine> Session<E> {
 
     async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
         self.dialogs = Dialogs::default();
+        self.pacing = None;
         match Self::opened(&self.launch, started, !self.hidden).await {
             Ok(isolate) => {
                 let mut running = Box::new(Running {
@@ -711,6 +761,7 @@ impl<E: Engine> Session<E> {
         let marketplace = &self.launch.plugin.marketplace;
         let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
         self.shown = Shown::Failed(failure);
+        self.pacing = None;
         self.frame = layout(&shown, self.size, &Theme::DEFAULT);
     }
 }

@@ -26,6 +26,20 @@ pub const REJECT_THROW: &str = "rejectthrow/index.ts";
 pub const UNSET: &str = "unset/index.ts";
 pub const SELECTED: &str = "selected";
 pub const PASTED: &str = "pasted";
+pub const STREAMED: &str = "streamed";
+pub const DEMO_STREAM: &str = "demostream";
+const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
+const DEMO_MODULES: [&str; 9] = [
+    "index.ts",
+    "dialogs.ts",
+    "grid.ts",
+    "drawing.ts",
+    "pointer.ts",
+    "paste.ts",
+    "timer.ts",
+    "storage.ts",
+    "stream.ts",
+];
 
 const PASTED_PLUGIN: &str = r#"const log: string[] = [];
 let focusOn = "none";
@@ -116,6 +130,85 @@ tx.mount({
     if (key.key === "d") return report("removed", tx.storage.remove("key").then(() => "removed"));
     if (key.key === "u") return report("unpaired", tx.storage.read("a\ud800").then(() => "read"));
   },
+});
+"#;
+
+const STREAMER: &str = r#"const base = "ORIGIN";
+const other = "OTHER";
+let shown = "streamer ready";
+let current: FetchStream | undefined;
+const show = (label: string, text: string): void => {
+  shown = `${label}: ${text}`;
+};
+const failed = (label: string) => (error: unknown): void => show(label, String(error));
+const opened = async (path: string): Promise<FetchStream> => {
+  const response = await tx.fetch({ url: `${base}${path}`, stream: true });
+  current = response;
+  show("opened", `${response.status}`);
+  return response;
+};
+const follow = async (label: string, path: string, most: number): Promise<void> => {
+  const response = await opened(path);
+  let text = "";
+  let pieces = 0;
+  for await (const chunk of response.body) {
+    text += chunk.text;
+    pieces += 1;
+    show("text", text);
+    if (pieces === most) break;
+  }
+  show(label, `${text.length} characters`);
+};
+const timed = async (): Promise<void> => {
+  const response = await opened("SILENT");
+  void tx.sleep(1000).then(() => response.close());
+  let pieces = 0;
+  for await (const chunk of response.body) pieces += chunk.bytes.length;
+  response.close();
+  show("timed out", `${pieces} bytes`);
+};
+const drained = async (): Promise<void> => {
+  let taken = 0;
+  for await (const chunk of current?.body ?? []) taken += chunk.bytes.length;
+  show("drained", `${taken} bytes`);
+};
+const seen: number[] = [];
+let taken = 0;
+const bounded = async (): Promise<void> => {
+  const response = await opened("BURST");
+  for await (const _ of response.body) {
+    taken += 1;
+    const end = Date.now() + 400;
+    while (taken === 1 && Date.now() < end) {}
+  }
+  show("bounded", `descriptions saw ${seen.join(" ")} chunks`);
+};
+const refused = (label: string, url: string): Promise<void> =>
+  tx.fetch({ url, stream: true }).then((response) => show(label, `${response.status}`), failed(label));
+tx.mount({
+  view: () => {
+    if (seen[seen.length - 1] !== taken) seen.push(taken);
+    return { type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) };
+  },
+  key: (key: { key: string }) => {
+    if (key.key === "p") return bounded().catch(failed("bounded"));
+    if (key.key === "s") return follow("finished", "SLOW", 0).catch(failed("slow"));
+    if (key.key === "b") return follow("left", "FLOOD", 1).catch(failed("left"));
+    if (key.key === "t") return timed().catch(failed("timed"));
+    if (key.key === "w") return follow("waited", "SILENT", 0).catch(failed("waited"));
+    if (key.key === "h") return opened("FLOOD").then(() => show("holding", "nothing taken")).catch(failed("holding"));
+    if (key.key === "n") return drained().catch(failed("held"));
+    if (key.key === "u") return refused("undeclared", "https://undeclared.example/");
+    if (key.key === "x") return refused("blocked", `${other}ECHO`);
+    if (key.key === "r") return refused("bounced", `${base}BOUNCE`);
+  },
+});
+"#;
+
+const UNSTREAMED: &str = r#"let shown = "unstreamed ready";
+tx.mount({
+  view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
+  key: () => tx.fetch({ url: "ORIGIN", stream: true }).then(() => { shown = "opened"; }, (error: unknown) => { shown = `refused: ${String(error)}`; }),
 });
 "#;
 
@@ -569,6 +662,7 @@ pub fn reload(generation: u32) -> String {
 
 pub struct Deployment {
     directory: TempDir,
+    demo: PathBuf,
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -590,7 +684,10 @@ fn red() -> Result<Vec<u8>, String> {
 impl Deployment {
     pub fn write(repository: &Path) -> Result<Self, String> {
         let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let deployment = Self { directory };
+        let deployment = Self {
+            directory,
+            demo: repository.join("plugins/demo"),
+        };
         let fixtures = deployment.marketplace(MARKETPLACE);
         let manifest = json!({ "plugins": [
             { "name": "board", "entry": "board/index.ts" },
@@ -677,7 +774,7 @@ impl Deployment {
         deployment.point()?;
         deployment.select()?;
         deployment.paste()?;
-        deployment.demonstrate(&repository.join("plugins/demo"))?;
+        deployment.demonstrate(&deployment.demo)?;
         deployment.offer(&[])?;
         Ok(deployment)
     }
@@ -745,16 +842,7 @@ impl Deployment {
                 .to_string()
                 .as_bytes(),
         )?;
-        for module in [
-            "index.ts",
-            "dialogs.ts",
-            "grid.ts",
-            "drawing.ts",
-            "pointer.ts",
-            "paste.ts",
-            "timer.ts",
-            "storage.ts",
-        ] {
+        for module in DEMO_MODULES {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
         }
@@ -776,6 +864,7 @@ impl Deployment {
             "paste.ts",
             "timer.ts",
             "storage.ts",
+            "stream.ts",
             "words.ts",
             "wordcount.ts",
             "assets/disc.png",
@@ -805,6 +894,51 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO)
             .replace("BOUNCE", crate::server::BOUNCE);
         write(&granted.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn stream(&self, origin: &str, other: &str) -> Result<(), String> {
+        let streamed = self.marketplace(STREAMED);
+        let manifest = json!({ "plugins": [
+            { "name": "streamer", "entry": "index.ts", "capabilities": { "fetch": [origin, other] } },
+            { "name": "unstreamed", "entry": "unstreamed.ts" },
+        ] });
+        write(
+            &streamed.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        let base = format!("{origin}/");
+        let plugin = STREAMER
+            .replace("ORIGIN", &base)
+            .replace("OTHER", &format!("{other}/"))
+            .replace("SLOW", crate::server::SLOW.trim_start_matches('/'))
+            .replace("SILENT", crate::server::SILENT.trim_start_matches('/'))
+            .replace("FLOOD", crate::server::FLOOD.trim_start_matches('/'))
+            .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
+            .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'))
+            .replace("BURST", crate::server::BURST.trim_start_matches('/'));
+        write(&streamed.join("index.ts"), plugin.as_bytes())?;
+        write(
+            &streamed.join("unstreamed.ts"),
+            UNSTREAMED.replace("ORIGIN", &base).as_bytes(),
+        )?;
+        let demo = self.marketplace(DEMO_STREAM);
+        let declared = json!({ "plugins": [
+            { "name": "streamdemo", "entry": "index.ts", "capabilities": { "fetch": [origin] } },
+        ] });
+        write(
+            &demo.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        let served = format!("{origin}{}", crate::server::DEMO);
+        for module in DEMO_MODULES {
+            let text =
+                fs::read_to_string(self.demo.join(module)).map_err(|error| error.to_string())?;
+            write(
+                &demo.join(module),
+                text.replace(DEMO_SOURCE, &served).as_bytes(),
+            )?;
+        }
+        Ok(())
     }
 
     pub fn offer_only(&self, offered: &[&str]) -> Result<(), String> {

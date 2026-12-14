@@ -231,6 +231,7 @@ interface FetchRequest {
   method?: string;
   headers?: Record<string, string>;
   body?: string | Uint8Array;
+  stream?: boolean;
 }
 
 interface FetchResponse {
@@ -238,6 +239,24 @@ interface FetchResponse {
   readonly headers: Readonly<Record<string, string>>;
   readonly bytes: Uint8Array;
   readonly text: string;
+}
+
+interface FetchChunk {
+  readonly bytes: Uint8Array;
+  readonly text: string;
+}
+
+interface FetchStream {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterableIterator<FetchChunk>;
+  readonly close: () => void;
+}
+
+interface Fetch {
+  (request: FetchRequest & { stream: true }): Promise<FetchStream>;
+  (request: FetchRequest & { stream?: false }): Promise<FetchResponse>;
+  (request: FetchRequest): Promise<FetchResponse | FetchStream>;
 }
 
 interface ExecRequest {
@@ -291,7 +310,7 @@ interface Tx {
   readonly grid: GridApi;
   readonly clipboard: Clipboard;
   readonly storage: Storage;
-  readonly fetch: (request: FetchRequest) => Promise<FetchResponse>;
+  readonly fetch: Fetch;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
   readonly plugins: Plugins;
   readonly sleep: (ms: number) => Promise<void>;

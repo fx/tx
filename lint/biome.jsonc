@@ -35,6 +35,15 @@
     {
       "includes": ["plugins/api/tx.d.ts"],
       "linter": { "rules": { "suspicious": { "noConfusingVoidType": "off" } } }
+    },
+    // The plugin API ships as one declaration file that plugin projects include and the npm package carries whole, so it is held to a longer file than other source rather than split.
+    {
+      "includes": ["plugins/api/tx.d.ts"],
+      "linter": {
+        "rules": {
+          "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 400 } } }
+        }
+      }
     }
   ]
 }

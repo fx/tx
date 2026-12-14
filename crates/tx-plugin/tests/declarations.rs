@@ -61,6 +61,14 @@ fn kind(annotated: &TSType<'_>, interfaces: &Interfaces<'_>, optional: Optional)
                 "{} must list its members itself",
                 interface.id.name
             );
+            if interface
+                .body
+                .body
+                .iter()
+                .all(|signature| matches!(signature, TSSignature::TSCallSignatureDeclaration(_)))
+            {
+                return json!("function");
+            }
             members(interface, interfaces, optional)
         }
         other => panic!("the parity test does not know the member type {other:?}"),

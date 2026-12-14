@@ -38,6 +38,7 @@ pub(crate) struct Shell {
     images: Cache<Arc<RenderImage>>,
     pacer: Pacer,
     answered: bool,
+    paced: Option<u64>,
     cell: Option<Cell>,
     pointer: Pointer,
 }
@@ -94,6 +95,7 @@ impl Shell {
             images: Cache::default(),
             pacer: Pacer::default(),
             answered: false,
+            paced: None,
             cell: None,
             pointer: Pointer::default(),
         }
@@ -115,6 +117,7 @@ impl Shell {
         let retry = self.pointer.receive(update.reach);
         self.frame = Some(update.frame);
         self.answered |= update.answered;
+        self.paced = update.paced;
         if let Some(aim) = retry {
             let now = self.pacer.again(Input::Pointer(aim));
             self.deliver(now);
@@ -411,6 +414,9 @@ impl Render for Shell {
         if mem::take(&mut self.answered) {
             let next = self.pacer.presented();
             self.deliver(next);
+        }
+        if let Some(mark) = self.paced.take() {
+            self.link.send(Message::Drawn(mark));
         }
 
         div()

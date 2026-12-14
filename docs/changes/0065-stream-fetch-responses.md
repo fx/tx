@@ -5,7 +5,7 @@
 Let a `fetch` request ask for its body as a stream: `tx.fetch` resolves once status and headers arrive, with a body the plugin iterates asynchronously in chunks of bytes and UTF-8 text split only on character boundaries. `close()` on the response closes the connection at once, even while the loop is waiting on a silent server, and leaving the loop between chunks does the same; the origin, redirect and cross-origin rules of `fetch` apply unchanged, what the host holds for a plugin that has not taken it is bounded, and chunks that arrive faster than the screen is drawn are delivered together before one description. Implements [Plugin System: Streamed Responses](../specs/plugin-system/index.md#streamed-responses), the `stream` member of [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities), and the pacing of streamed chunks in [UI: Screens](../specs/ui/index.md#screens).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0050, 0053, 0066
 
 ## Motivation
@@ -87,23 +87,23 @@ The runtime's `tx.fetch` sends `stream` with the request. The host checks the re
 
 ## Tasks
 
-- [ ] The stream on both targets
-  - [ ] The shared splitter in `tx-plugin`: the chunk bound, character boundaries, held trailing bytes, U+FFFD for invalid and unfinished sequences, bytes concatenating to the body exactly; unit tests for `café` split inside `é`, a four-byte character split three ways, a chunk at the bound, and an empty body
-  - [ ] The request that delivers headers and then chunks, and the request that closes a stream, in the protocol, the desktop engine and the web worker
-  - [ ] `tx-plugin` desktop: a read a close interrupts, the held-bytes bound, close on `close()` while a `next` waits and between chunks, close on `return`, close when the plugin fails, is reloaded or exits and when a command ends; failure after headers; tests against a local server for each, including a server that sends the headers and then nothing, seeing its connection closed on `close()` while a `next` waits, on reload and when the command ends, and for `stream` that is not a boolean
-  - [ ] `tx-plugin` web: send the request with an abort signal, read through the response's stream reader, abort in the same cases, the same splitter and bound
-  - [ ] The runtime's async iterator and `close`: `next` waiting for a chunk; `close()` resolving a waiting `next` as finished and every later one too; `close()` twice, and on a settled stream — after `{ done: true }` or a failure was given — doing nothing; `close()`, and leaving the loop, after the server ended the body with chunks held, discarding them and resolving the next `next` as finished; `return` closing as `close()` does; rejection on failure; on both targets
-  - [ ] Refusal tests on both targets: undeclared, unapproved, an undeclared origin, a redirect to one, and on the web a blocked cross-origin request
-- [ ] Pacing in `tx-ui`
-  - [ ] Hold chunk deliveries while the plugin's last description is not drawn, deliver them together, then one description; keys and pointer events never held behind them; session tests with a fake engine
-- [ ] Browser scenarios under WebGPU and WebGL 2
-  - [ ] Text arriving a piece at a time is on screen before the next piece; leaving the loop closes the connection, seen from the test server; a server that sends the headers and then nothing sees its connection closed when a sleep-based timeout calls `close()` while the loop waits, the loop ending without an error, and when the plugin is reloaded; the held-bytes bound fails a stream a plugin does not read; every point of the verification gate
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `stream`, `FetchStream` with `close`, `FetchChunk` and the three signatures of `fetch`
-  - [ ] Type fixtures `mise run check:types` compiles: in `plugins/api/fixture/`, a request with `stream: true` used as a `FetchStream`, one without `stream` and one with `stream: false` used as a `FetchResponse`, and one whose `stream` is a `boolean` narrowed before either is used; in `plugins/api/rejected/`, the last used as a `FetchResponse` without narrowing, and a streamed response's `text` read, each named after the diagnostic it expects
-  - [ ] The demonstration's stream source in `tx-browser`, served by `tx-browser serve` and by a new `mise run demo:stream`; a demonstration screen that declares `fetch` to `http://127.0.0.1:7357`, streams from it, and has keys to start it and to call `close()` on it
-  - [ ] Describe streamed responses in `docs/manual/plugins.md`, including what each of the three `fetch` signatures resolves with, and `mise run demo:stream` in its demonstration section
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] The stream on both targets
+  - [x] The shared splitter in `tx-plugin`: the chunk bound, character boundaries, held trailing bytes, U+FFFD for invalid and unfinished sequences, bytes concatenating to the body exactly; unit tests for `café` split inside `é`, a four-byte character split three ways, a chunk at the bound, and an empty body
+  - [x] The request that delivers headers and then chunks, and the request that closes a stream, in the protocol, the desktop engine and the web worker
+  - [x] `tx-plugin` desktop: a read a close interrupts, the held-bytes bound, close on `close()` while a `next` waits and between chunks, close on `return`, close when the plugin fails, is reloaded or exits and when a command ends; failure after headers; tests against a local server for each, including a server that sends the headers and then nothing, seeing its connection closed on `close()` while a `next` waits, on reload and when the command ends, and for `stream` that is not a boolean
+  - [x] `tx-plugin` web: send the request with an abort signal, read through the response's stream reader, abort in the same cases, the same splitter and bound
+  - [x] The runtime's async iterator and `close`: `next` waiting for a chunk; `close()` resolving a waiting `next` as finished and every later one too; `close()` twice, and on a settled stream — after `{ done: true }` or a failure was given — doing nothing; `close()`, and leaving the loop, after the server ended the body with chunks held, discarding them and resolving the next `next` as finished; `return` closing as `close()` does; rejection on failure; on both targets
+  - [x] Refusal tests on both targets: undeclared, unapproved, an undeclared origin, a redirect to one, and on the web a blocked cross-origin request
+- [x] Pacing in `tx-ui`
+  - [x] Hold chunk deliveries while the plugin's last description is not drawn, deliver them together, then one description; keys and pointer events never held behind them; session tests with a fake engine
+- [x] Browser scenarios under WebGPU and WebGL 2
+  - [x] Text arriving a piece at a time is on screen before the next piece; leaving the loop closes the connection, seen from the test server; a server that sends the headers and then nothing sees its connection closed when a sleep-based timeout calls `close()` while the loop waits, the loop ending without an error, and when the plugin is reloaded; the held-bytes bound fails a stream a plugin does not read; every point of the verification gate
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `stream`, `FetchStream` with `close`, `FetchChunk` and the three signatures of `fetch`
+  - [x] Type fixtures `mise run check:types` compiles: in `plugins/api/fixture/`, a request with `stream: true` used as a `FetchStream`, one without `stream` and one with `stream: false` used as a `FetchResponse`, and one whose `stream` is a `boolean` narrowed before either is used; in `plugins/api/rejected/`, the last used as a `FetchResponse` without narrowing, and a streamed response's `text` read, each named after the diagnostic it expects
+  - [x] The demonstration's stream source in `tx-browser`, served by `tx-browser serve` and by a new `mise run demo:stream`; a demonstration screen that declares `fetch` to `http://127.0.0.1:7357`, streams from it, and has keys to start it and to call `close()` on it
+  - [x] Describe streamed responses in `docs/manual/plugins.md`, including what each of the three `fetch` signatures resolves with, and `mise run demo:stream` in its demonstration section
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

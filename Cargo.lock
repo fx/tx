@@ -6301,6 +6301,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tokio",
  "tx-json",
  "wasm-bindgen",
  "wasm-bindgen-futures",

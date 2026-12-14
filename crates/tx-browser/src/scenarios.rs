@@ -27,7 +27,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 24] = [
+pub const SCENARIOS: [(&str, Scenario); 25] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -92,6 +92,10 @@ pub const SCENARIOS: [(&str, Scenario); 24] = [
     (
         "the demonstration launcher claims the home screen and opens a plugin",
         launched,
+    ),
+    (
+        "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, the held-bytes bound fails a stream nobody reads, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
+        streamed,
     ),
     (
         "a plugin calls the capability another provides, directly, through a provider that awaits it, and to a provider that awaits a host capability, which learns who called and is contained when it fails",
@@ -2104,6 +2108,188 @@ fn using(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 fn provided(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     context.deployment.offer(&[fixtures::PROVIDED])?;
     let outcome = using(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn ended(server: &Server, path: &str) -> Result<server::Stream, String> {
+    let started = Instant::now();
+    loop {
+        let stream = server.stream(path);
+        if stream.ended {
+            return Ok(stream);
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            return Err(format!(
+                "the server never saw {path} closed: {} bytes sent",
+                stream.sent
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn pieces(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
+    page.key(&letter("s").down)?;
+    page.shows("opened: 200")?;
+    if server.stream(server::SLOW).sent != 0 {
+        return Err(String::from(
+            "a piece was written before the headers resolved",
+        ));
+    }
+    for (released, shown) in [
+        "text: caf",
+        "text: café one",
+        "text: café one two",
+        "finished: 18 characters",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        server.release(server::SLOW);
+        let screen = page.shows(shown)?;
+        if screen.shows("\u{fffd}") {
+            return Err(format!(
+                "a character split between writes was decoded wrongly after piece {released}"
+            ));
+        }
+    }
+    Ok(String::from(
+        "the stream resolved before any piece was written, and each of four pieces, the first two splitting é, was on screen before the next was written",
+    ))
+}
+
+fn batched(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
+    page.key(&letter("p").down)?;
+    let shown = displays(page, "bounded:", "descriptions saw 0 1 chunks")?;
+    ended(server, server::BURST)?;
+    Ok(format!(
+        "a chunk that arrived while the plugin was busy with the one before waited for the next resume, so a description followed each: {shown}"
+    ))
+}
+
+fn closing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> {
+    page.key(&letter("b").down)?;
+    page.shows("left: ")?;
+    let left = ended(server, server::FLOOD)?;
+    page.key(&letter("t").down)?;
+    page.shows("timed out: 0 bytes")?;
+    let silent = ended(server, server::SILENT)?;
+    server.reset();
+    page.key(&letter("h").down)?;
+    page.shows("holding: nothing taken")?;
+    let flooded = ended(server, server::FLOOD)?;
+    page.key(&letter("n").down)?;
+    let held = displays(
+        page,
+        "held:",
+        &format!("held more than {} bytes", tx_plugin::HELD_BOUND),
+    )?;
+    Ok(vec![
+        format!(
+            "leaving the loop after one chunk closed an endless body after {} bytes",
+            left.sent
+        ),
+        format!(
+            "a sleep of 1000 ms closed a silent stream; the server saw its connection closed having sent {} bytes of body",
+            silent.sent
+        ),
+        format!(
+            "a stream nobody read was closed after {} bytes: {held}",
+            flooded.sent
+        ),
+    ])
+}
+
+fn refusing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> {
+    page.key(&letter("u").down)?;
+    let undeclared = displays(page, "undeclared:", "is not an origin the plugin declared")?;
+    page.key(&letter("x").down)?;
+    let blocked = displays(page, "blocked:", "tx.fetch failed: the request to")?;
+    page.key(&letter("r").down)?;
+    let bounced = displays(page, "bounced:", "tx.fetch on the web follows no redirect")?;
+    server.reset();
+    page.key(&letter("w").down)?;
+    page.shows("opened: 200")?;
+    page.key(&function(8).down)?;
+    page.shows("streamer ready")?;
+    let reloaded = ended(server, server::SILENT)?;
+    Ok(vec![
+        undeclared,
+        blocked,
+        bounced,
+        format!(
+            "F8 while the loop waited on a silent server closed the connection, the server having sent {} bytes of body",
+            reloaded.sent
+        ),
+    ])
+}
+
+fn followed(context: &mut Context<'_>) -> Result<String, String> {
+    let server = context.server;
+    let mut page = open(context, "?plugin=streamdemo", TALL)?;
+    page.shows("streamdemo needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    for _ in 0..8 {
+        page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    }
+    page.shows("press s to stream")?;
+    page.key(&letter("s").down)?;
+    page.shows("streaming: HTTP 200")?;
+    page.shows("café, über, 漢字 and 🎉")?;
+    page.key(&letter("c").down)?;
+    page.shows("closed: close() dropped the connection")?;
+    let demo = ended(server, server::DEMO)?;
+    page.close()?;
+    if demo.sent >= crate::source::total() {
+        return Err(format!(
+            "the demonstration's source sent all {} bytes before c closed it",
+            demo.sent
+        ));
+    }
+    Ok(format!(
+        "the demonstration showed its split characters whole, and c closed its source after {} of {} bytes",
+        demo.sent,
+        crate::source::total()
+    ))
+}
+
+fn streaming(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let server = context.server;
+    server.reset();
+    let mut page = open(context, "?plugin=streamer", TALL)?;
+    page.shows("streamer needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("streamer ready")?;
+    let mut notes = vec![pieces(&mut page, server)?, batched(&mut page, server)?];
+    notes.extend(closing(&mut page, server)?);
+    notes.extend(refusing(&mut page, server)?);
+    page.close()?;
+    let mut page = open(context, "?plugin=unstreamed", HEIGHT)?;
+    page.shows("unstreamed ready")?;
+    page.click()?;
+    page.key(&letter("s").down)?;
+    notes.push(displays(
+        &mut page,
+        "refused:",
+        "has not declared the fetch capability",
+    )?);
+    page.close()?;
+    notes.push(followed(context)?);
+    Ok(notes)
+}
+
+fn streamed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    let other = format!("http://localhost:{}", context.server.port);
+    context.deployment.stream(&origin, &other)?;
+    context
+        .deployment
+        .offer(&[fixtures::STREAMED, fixtures::DEMO_STREAM])?;
+    let outcome = streaming(context);
     context.deployment.offer(&[])?;
     outcome
 }

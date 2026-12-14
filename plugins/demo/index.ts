@@ -4,6 +4,7 @@ import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
 import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
 import { storageKey, storageView } from "./storage.ts";
+import { streamKey, streamView } from "./stream.ts";
 import { timerKey, timerView } from "./timer.ts";
 
 interface Task {
@@ -33,8 +34,9 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" | "paste" | "timer" | "storage" =
-  "tasks";
+type Shown = keyof typeof next;
+
+let screen: Shown = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -161,6 +163,9 @@ const view = (size: Size): Node => {
   if (screen === "storage") {
     return { type: "col", gap: 1, children: storageView() };
   }
+  if (screen === "stream") {
+    return { type: "col", gap: 1, children: streamView(size) };
+  }
   return tasksView(size);
 };
 
@@ -172,7 +177,8 @@ const next = {
   pointer: "paste",
   paste: "timer",
   timer: "storage",
-  storage: "tasks",
+  storage: "stream",
+  stream: "tasks",
 } as const;
 
 const key = (pressed: Key): void => {
@@ -198,6 +204,10 @@ const key = (pressed: Key): void => {
   }
   if (screen === "storage") {
     storageKey(pressed);
+    return;
+  }
+  if (screen === "stream") {
+    streamKey(pressed);
     return;
   }
   if (screen === "dialogs" || screen === "drawing") {
@@ -238,26 +248,10 @@ const event = (happened: NodeEvent): void => {
 };
 
 const open = (args: readonly string[]): void => {
-  if (args.includes("dialogs")) {
-    screen = "dialogs";
-  }
-  if (args.includes("grid")) {
-    screen = "grid";
-  }
-  if (args.includes("drawing")) {
-    screen = "drawing";
-  }
-  if (args.includes("pointer")) {
-    screen = "pointer";
-  }
-  if (args.includes("paste")) {
-    screen = "paste";
-  }
-  if (args.includes("timer")) {
-    screen = "timer";
-  }
-  if (args.includes("storage")) {
-    screen = "storage";
+  for (const name of Object.keys(next) as Shown[]) {
+    if (name !== "tasks" && args.includes(name)) {
+      screen = name;
+    }
   }
 };
 
