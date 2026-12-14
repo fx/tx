@@ -18,6 +18,7 @@ pub const LAUNCH: &str = "launch";
 pub const GRANTED: &str = "granted";
 pub const SHOWCASE: &str = "showcase";
 pub const PROVIDED: &str = "provided";
+pub const POINTED: &str = "pointed";
 pub const REJECT_START: &str = "rejectstart/index.ts";
 pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
@@ -149,6 +150,55 @@ const DRAWN_PLUGIN: &str = r##"tx.mount({
       { type: "text", text: "drawn", outline: false, round: false },
     ],
   }),
+});
+"##;
+
+const POINTED_PLUGIN: &str = r##"const seen: string[] = [];
+let note = "none";
+let inside = false;
+const attempt = (run: () => void): string => {
+  try {
+    run();
+    return "honoured";
+  } catch (error) {
+    return (error as Error).message.includes("answers a key") ? "refused" : (error as Error).message;
+  }
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      {
+        type: "row",
+        click: "row",
+        children: [
+          { type: "text", text: " inner ", click: "inner", round: true, bg: "#334455" },
+          { type: "text", text: " outer row", grow: true },
+        ],
+      },
+      { type: "text", text: inside ? "inside zone" : "outside zone", hover: "zone", width: 12 },
+      { type: "text", text: `seen ${seen.length} ${seen.slice(-2).join(" ")}` },
+      { type: "text", text: `note ${note}` },
+    ],
+  }),
+  key: (key: Key) => {
+    if (key.key === "s") {
+      void tx.select({ message: "Pick one", options: [{ label: "first", value: 1 }] });
+    }
+  },
+  event: (happened: NodeEvent) => {
+    const count = happened.type === "click" ? `x${happened.count}` : "";
+    seen.push(`${happened.type}:${happened.id}${count}`);
+    if (happened.type === "enter") {
+      inside = true;
+    }
+    if (happened.type === "leave") {
+      inside = false;
+    }
+    const clipboard = attempt(() => tx.clipboard.write(happened.id));
+    const opened = attempt(() => tx.plugins.open("pointed"));
+    note = `${happened.type}: clipboard ${clipboard}, open ${opened}`;
+  },
 });
 "##;
 
@@ -414,9 +464,22 @@ impl Deployment {
         write(&provided.join("words.ts"), WORDS.as_bytes())?;
         write(&provided.join("phrases.ts"), PHRASES.as_bytes())?;
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
+        deployment.point()?;
         deployment.demonstrate(&repository.join("plugins/demo"))?;
         deployment.offer(&[])?;
         Ok(deployment)
+    }
+
+    fn point(&self) -> Result<(), String> {
+        let pointed = self.marketplace(POINTED);
+        let declared = json!({ "plugins": [
+            { "name": "pointed", "entry": "index.ts", "capabilities": { "clipboard": true, "plugins": true } },
+        ] });
+        write(
+            &pointed.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&pointed.join("index.ts"), POINTED_PLUGIN.as_bytes())
     }
 
     fn demonstrate(&self, source: &Path) -> Result<(), String> {

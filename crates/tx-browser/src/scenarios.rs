@@ -7,7 +7,7 @@ use tx_ui::{Launch, Modifier, Modifiers, Press, Session, Size, Steady, press};
 use crate::{
     browser::{Browser, Graphics, HEIGHT},
     fixtures::{self, Deployment},
-    page::{Page, Screen},
+    page::{Page, Pointer, Screen},
     server::{self, Server},
 };
 
@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 19] = [
+pub const SCENARIOS: [(&str, Scenario); 20] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -37,6 +37,10 @@ pub const SCENARIOS: [(&str, Scenario); 19] = [
     (
         "a promise-form dialog takes keys, settles after its flash and refuses a second",
         dialogs,
+    ),
+    (
+        "the pointer clicks, double-clicks and hovers through the nodes that ask, under the pointing cursor and the highlight, never during approval or a dialog, and never as a key press",
+        pointed,
     ),
     (
         "a grid draws its table, keeps an undefined action and refuses printing from a screen",
@@ -592,6 +596,181 @@ fn dialogs(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         format!("answered: {answered}"),
         format!("second dialog: {refused}"),
     ])
+}
+
+const UNGESTURED: &str = "clipboard refused, open refused";
+const BACKGROUND: [u8; 3] = [0x12, 0x12, 0x12];
+const HOVERED: [u8; 3] = [0x24, 0x24, 0x24];
+
+fn exactly(pixel: image::Rgba<u8>, colour: [u8; 3]) -> bool {
+    pixel
+        .0
+        .iter()
+        .zip(colour)
+        .all(|(channel, wanted)| channel.abs_diff(wanted) <= 2)
+}
+
+fn highlighted(
+    page: &mut Page<'_>,
+    graphics: Graphics,
+    pointer: &Pointer,
+) -> Result<String, String> {
+    let session = page.session.clone();
+    let shot = page.browser.screenshot(&session)?;
+    let pixel = |(x, y): (f64, f64)| {
+        let index = |extent: u32, wanted: f64| {
+            (0..extent)
+                .find(|place| f64::from(*place) >= wanted)
+                .unwrap_or(extent.saturating_sub(1))
+        };
+        *shot.get_pixel(index(shot.width(), x), index(shot.height(), y))
+    };
+    let (over, beside) = (pixel(pointer.at(60, 0)), pixel(pointer.at(60, 2)));
+    match (graphics, exactly(beside, BACKGROUND)) {
+        (_, true) if exactly(over, HOVERED) => Ok(format!(
+            "the highlighted row is {:02x}{:02x}{:02x} over a background of {:02x}{:02x}{:02x}",
+            over[0], over[1], over[2], beside[0], beside[1], beside[2]
+        )),
+        (_, true) => Err(format!(
+            "the highlighted row is {over:?}, not the theme's hover highlight over the background"
+        )),
+        (Graphics::WebGpu, false) => Ok(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; the highlight is checked in pixels under WebGL 2",
+        )),
+        (Graphics::WebGl2, false) => {
+            Err(format!("the background beside the highlight is {beside:?}"))
+        }
+    }
+}
+
+fn hovering(page: &mut Page<'_>, at: (f64, f64), id: &str) -> Result<Pointer, String> {
+    page.mouse("mouseMoved", at, 0)?;
+    let pointer = page.pointer(&format!("the highlight over {id}"), |pointer| {
+        pointer
+            .highlight
+            .as_deref()
+            .is_some_and(|highlight| highlight.starts_with(&format!("{id} at")))
+    })?;
+    if pointer.cursor != "pointer" {
+        return Err(format!(
+            "the cursor over {id} is \"{}\", not the pointing cursor",
+            pointer.cursor
+        ));
+    }
+    Ok(pointer)
+}
+
+fn unpointed(page: &mut Page<'_>, what: &str) -> Result<Pointer, String> {
+    page.pointer(what, |pointer| {
+        pointer.highlight.is_none() && pointer.cursor != "pointer"
+    })
+}
+
+fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let graphics = context.browser.graphics;
+    let mut page = open(context, "?plugin=pointed", HEIGHT)?;
+    page.shows("pointed needs your approval")?;
+    page.click()?;
+    let pointer = page.pointer("the pointer probe", |_| true)?;
+    let (inner, row, double, zone, away) = (
+        pointer.at(2, 0),
+        pointer.at(20, 0),
+        pointer.at(40, 0),
+        pointer.at(3, 1),
+        pointer.at(3, 3),
+    );
+    for at in [inner, zone] {
+        page.mouse("mouseMoved", at, 0)?;
+        page.clicked(at, 1)?;
+    }
+    unpointed(&mut page, "no highlight on the approval screen")?;
+    page.mouse("mouseMoved", away, 0)?;
+    page.key(&letter("y").down)?;
+    page.shows("seen 0")?;
+    let mut notes = vec![String::from(
+        "nothing delivered for clicks and hovering on the approval screen",
+    )];
+    let over = hovering(&mut page, inner, "inner")?;
+    notes.push(format!(
+        "{} under the \"{}\" cursor",
+        over.highlight.unwrap_or_default(),
+        over.cursor
+    ));
+    page.clicked(inner, 1)?;
+    page.shows("seen 1 click:innerx1")?;
+    notes.push(displays(
+        &mut page,
+        "note click",
+        &format!("note click: {UNGESTURED}"),
+    )?);
+    let over = hovering(&mut page, row, "row")?;
+    page.clicked(row, 1)?;
+    page.shows("seen 2 click:innerx1 click:rowx1")?;
+    notes.push(String::from(
+        "the inner target took its click alone, and the row beside it took the next",
+    ));
+    hovering(&mut page, double, "row")?;
+    notes.push(highlighted(&mut page, graphics, &over)?);
+    page.clicked(double, 1)?;
+    page.clicked(double, 2)?;
+    let doubled = page.shows("seen 4 click:rowx1 click:rowx2")?;
+    notes.push(format!(
+        "a double click counted: {}",
+        doubled.text[2].trim_end()
+    ));
+    page.mouse("mouseMoved", zone, 0)?;
+    page.shows("seen 5 click:rowx2 enter:zone")?;
+    notes.push(displays(
+        &mut page,
+        "note enter",
+        &format!("note enter: {UNGESTURED}"),
+    )?);
+    unpointed(&mut page, "no highlight over a hover region")?;
+    page.mouse("mouseMoved", away, 0)?;
+    page.shows("seen 6 enter:zone leave:zone")?;
+    notes.push(displays(
+        &mut page,
+        "note leave",
+        &format!("note leave: {UNGESTURED}"),
+    )?);
+    page.mouse("mouseMoved", zone, 0)?;
+    page.shows("seen 7 leave:zone enter:zone")?;
+    page.mouse("mouseMoved", (-20.0, -20.0), 0)?;
+    page.shows("seen 8 enter:zone leave:zone")?;
+    notes.push(String::from("leaving the page left the zone"));
+    page.mouse("mouseMoved", zone, 0)?;
+    page.shows("seen 9 leave:zone enter:zone")?;
+    page.key(&letter("s").down)?;
+    page.shows("Pick one")?;
+    page.mouse("mouseMoved", inner, 0)?;
+    unpointed(&mut page, "no highlight while the dialog is open")?;
+    page.clicked(inner, 1)?;
+    page.mouse("mouseMoved", away, 0)?;
+    page.mouse("mouseMoved", row, 0)?;
+    page.clicked(row, 1)?;
+    unpointed(&mut page, "no highlight while the dialog is open")?;
+    page.key(&named("Escape", "Escape", 27, "escape").down)?;
+    let closed = page.shows("inside zone")?;
+    if !closed.shows("seen 9 leave:zone enter:zone") {
+        return Err(format!(
+            "an event was delivered while the dialog was open\n{}",
+            closed.text.join("\n")
+        ));
+    }
+    page.mouse("mouseMoved", away, 0)?;
+    page.shows("seen 10 enter:zone leave:zone")?;
+    notes.push(String::from(
+        "nothing delivered while tx.select was open, and the first movement after it left the zone",
+    ));
+    page.close()?;
+    Ok(notes)
+}
+
+fn pointed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer(&[fixtures::POINTED])?;
+    let outcome = pointing(context);
+    context.deployment.offer(&[])?;
+    outcome
 }
 
 const GRID_TABLE: [&str; 8] = [
