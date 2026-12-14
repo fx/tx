@@ -4,6 +4,7 @@ interface Size {
 }
 
 type Color = string;
+
 type ThemeVariable =
   | "chrome"
   | "content"
@@ -47,6 +48,7 @@ type BoxNode = Style & Sizing & Padding & { type: "box"; title?: string; childre
 type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
 type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type SpinnerNode = Style & Sizing & { type: "spinner" };
+
 type ImageNode = Sizing &
   Pick<Style, "href" | "focus"> & { type: "image"; width: number; height: number } & (
     | { svg: string }
@@ -123,6 +125,7 @@ interface GridContent {
 }
 
 type GridNode = Sizing & GridContent & { readonly type: "grid" };
+
 type GridRequest = GridContent & { readonly colour?: boolean };
 
 interface GridAction<A> {
