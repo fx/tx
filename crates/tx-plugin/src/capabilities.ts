@@ -33,6 +33,7 @@ const intrinsic = Object.freeze({
   typeError: TypeError,
   bytes: Uint8Array,
   from: Array.from,
+  finite: Number.isFinite,
 });
 
 const invalid = (message: string): Promise<never> =>
@@ -173,6 +174,13 @@ const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise
   return ask(link, "storage", intrinsic.stringify({ op, key, value: checked.copy }));
 };
 
+const sleeping = (link: Link, ms: unknown): Promise<unknown> => {
+  if (!intrinsic.finite(ms)) {
+    return invalid("tx.sleep expects a finite number of milliseconds");
+  }
+  return ask(link, "sleep", intrinsic.stringify(ms));
+};
+
 const capabilities = (link: Link) => ({
   clipboard: Object.freeze({
     write: (text: string): void => {
@@ -193,6 +201,7 @@ const capabilities = (link: Link) => ({
     guarded(() => fetching(link, request)) as Promise<FetchResponse>,
   exec: (request: ExecRequest): Promise<ExecResult> =>
     guarded(() => running(link, request)) as Promise<ExecResult>,
+  sleep: (ms: number): Promise<void> => guarded(() => sleeping(link, ms)) as Promise<void>,
   plugins: Object.freeze({
     list: (): Promise<readonly PluginInfo[]> =>
       guarded(() => ask(link, "list", "null")) as Promise<readonly PluginInfo[]>,
@@ -215,6 +224,9 @@ const frozenEach = (values: unknown): unknown => {
 };
 
 const delivered = (kind: string, json: string, bytes: Uint8Array | undefined): unknown => {
+  if (kind === "sleep") {
+    return undefined;
+  }
   const value: unknown = intrinsic.parse(json);
   if (kind === "storage") {
     const text: unknown = intrinsic.descriptor(value as object, "text")?.value;

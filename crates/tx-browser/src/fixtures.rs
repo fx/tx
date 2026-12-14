@@ -340,6 +340,76 @@ tx.mount({
 });
 "#;
 
+pub const SLEEPER: &str = "sleeper/index.ts";
+const NAPPER: &str = "napper/index.ts";
+
+const SLEEPING: &str = r#"const napper = tx.use<{ readonly nap: (ms: number) => Promise<string> }>("napper");
+let ticks = 0;
+let turns = "none";
+let slept = "none";
+let napped = "none";
+let stored = "unread";
+const tick = async (): Promise<void> => {
+  for (;;) {
+    await tx.sleep(400);
+    ticks += 1;
+  }
+};
+void tick();
+const lines = (): string[] => [`ticks ${ticks}`, `turns ${turns}`, `slept ${slept}`, `napped ${napped}`, `stored ${stored}`];
+tx.mount({
+  view: () => ({ type: "col", children: lines().map((text) => ({ type: "text", text })) }),
+  key: async (key: Key) => {
+    const begun = Date.now();
+    if (key.key === "z") {
+      let count = 0;
+      while (Date.now() - begun < 1000) {
+        await tx.sleep(0);
+        count += 1;
+      }
+      turns = `${count} in ${Date.now() - begun} ms`;
+    }
+    if (key.key === "w") {
+      await tx.sleep(300);
+      slept = `after ${Date.now() - begun} ms`;
+    }
+    if (key.key === "n") {
+      napped = await napper.nap(300);
+    }
+    if (key.key === "l") {
+      await tx.sleep(1500);
+      await tx.storage.write("late", true);
+    }
+    if (key.key === "c") {
+      await tx.storage.remove("late");
+      stored = "cleared";
+    }
+    if (key.key === "s") {
+      const value = await tx.storage.read("late");
+      stored = value === undefined ? "absent" : JSON.stringify(value);
+    }
+  },
+});
+"#;
+
+const NAPPING: &str = r#"let naps = 0;
+const doze = async (): Promise<void> => {
+  for (;;) {
+    await tx.sleep(400);
+    naps += 1;
+  }
+};
+void doze();
+tx.mount({ view: () => ({ type: "text", text: `naps ${naps}` }) });
+tx.provide({
+  nap: async (_call: Call, ms: number): Promise<string> => {
+    const begun = Date.now();
+    await tx.sleep(ms);
+    return `after ${Date.now() - begun} ms`;
+  },
+});
+"#;
+
 const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
 
 const SPIN: &str = r#"let spins = 0;
@@ -495,8 +565,10 @@ impl Deployment {
             { "name": "rejectthrow", "entry": REJECT_THROW },
             { "name": "unset", "entry": UNSET },
             { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
+            { "name": "sleeper", "entry": SLEEPER, "capabilities": { "storage": true }, "uses": { "napper": "^1.0.0" } },
+            { "name": "napper", "entry": NAPPER, "provides": { "version": "1.0.0" } },
         ] });
-        let files: [(&str, Vec<u8>); 20] = [
+        let files: [(&str, Vec<u8>); 22] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -517,6 +589,8 @@ impl Deployment {
             (REJECT_THROW, REJECTED_THROW.into()),
             (UNSET, UNSET_OPTIONS.into()),
             ("secret/index.ts", ANCIENT.into()),
+            (SLEEPER, SLEEPING.into()),
+            (NAPPER, NAPPING.into()),
         ];
         for (name, bytes) in files {
             write(&fixtures.join(name), &bytes)?;
@@ -553,7 +627,17 @@ impl Deployment {
             claims.to_string().as_bytes(),
         )?;
         write(&launch.join("counter/index.ts"), COUNTER.as_bytes())?;
-        let provided = deployment.marketplace(PROVIDED);
+        deployment.provide()?;
+        deployment.point()?;
+        deployment.select()?;
+        deployment.paste()?;
+        deployment.demonstrate(&repository.join("plugins/demo"))?;
+        deployment.offer(&[])?;
+        Ok(deployment)
+    }
+
+    fn provide(&self) -> Result<(), String> {
+        let provided = self.marketplace(PROVIDED);
         let declared = json!({ "plugins": [
             { "name": "words", "entry": "words.ts", "provides": { "version": "1.2.0" }, "capabilities": { "plugins": true } },
             { "name": "phrases", "entry": "phrases.ts", "provides": { "version": "1.0.0" }, "uses": { "words": "^1.0.0" } },
@@ -566,12 +650,7 @@ impl Deployment {
         write(&provided.join("words.ts"), WORDS.as_bytes())?;
         write(&provided.join("phrases.ts"), PHRASES.as_bytes())?;
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
-        deployment.point()?;
-        deployment.select()?;
-        deployment.paste()?;
-        deployment.demonstrate(&repository.join("plugins/demo"))?;
-        deployment.offer(&[])?;
-        Ok(deployment)
+        Ok(())
     }
 
     fn point(&self) -> Result<(), String> {

@@ -6,15 +6,16 @@ use std::{
     pin::pin,
     rc::Rc,
     task::{Poll, Waker},
+    time::Duration,
 };
 
 use js_sys::{Array, Function, JsString, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    Blob, BlobPropertyBag, ErrorEvent, Headers, MessageEvent, ReadableStreamDefaultReader,
-    ReferrerPolicy, RequestCache, RequestCredentials, RequestInit, RequestMode, RequestRedirect,
-    Response, ResponseType, Url, Window, Worker,
+    Blob, BlobPropertyBag, ErrorEvent, Headers, MessageEvent, Performance,
+    ReadableStreamDefaultReader, ReferrerPolicy, RequestCache, RequestCredentials, RequestInit,
+    RequestMode, RequestRedirect, Response, ResponseType, Url, Window, Worker,
 };
 
 use crate::{
@@ -24,6 +25,7 @@ use crate::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
         PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin,
     },
+    sleep::{Clock, Sleeps},
     storage::{Shelf, stored},
     worker::misunderstood,
 };
@@ -34,6 +36,15 @@ pub type Shelved = Rc<dyn Shelf>;
 
 const NOT_FOUND: u16 = 404;
 
+struct Measured(Option<Performance>);
+
+impl Clock for Measured {
+    fn now(&self) -> Duration {
+        let milliseconds = self.0.as_ref().map_or(0.0, Performance::now);
+        Duration::from_secs_f64(milliseconds.max(0.0) / 1000.0)
+    }
+}
+
 #[derive(Clone)]
 pub struct Web {
     version: String,
@@ -41,17 +52,20 @@ pub struct Web {
     notify: Option<Notify>,
     listing: Listing,
     shelf: Option<Shelved>,
+    clock: Rc<dyn Clock>,
 }
 
 impl Web {
     #[must_use]
     pub fn new(version: &str, limits: Limits) -> Self {
+        let performance = web_sys::window().and_then(|window| window.performance());
         Self {
             version: version.to_owned(),
             limits,
             notify: None,
             listing: Rc::new(Vec::new),
             shelf: None,
+            clock: Rc::new(Measured(performance)),
         }
     }
 
@@ -324,6 +338,12 @@ struct Page {
     notify: Option<Notify>,
     listing: Listing,
     shelf: Option<Shelved>,
+    sleeps: RefCell<Sleeps>,
+    clock: Rc<dyn Clock>,
+}
+
+fn milliseconds(until: Duration) -> i32 {
+    i32::try_from(until.as_micros().div_ceil(1000)).unwrap_or(i32::MAX)
 }
 
 impl Page {
@@ -346,15 +366,46 @@ impl Page {
         );
     }
 
-    fn next(&self) -> impl Future<Output = Completion> + '_ {
+    fn until(&self) -> Option<Duration> {
+        self.sleeps.borrow().until(self.clock.now())
+    }
+
+    fn taken(&self) -> Option<Completion> {
+        let next = self.completions.borrow_mut().completions.pop_front();
+        next.or_else(|| self.sleeps.borrow_mut().due(self.clock.now()))
+    }
+
+    async fn next(&self) -> Completion {
+        loop {
+            if let Some(completion) = self.taken() {
+                return completion;
+            }
+            self.arrival(self.until()).await;
+        }
+    }
+
+    async fn arrival(&self, until: Option<Duration>) {
+        let window = window().ok();
+        let armed = until
+            .zip(window.as_ref())
+            .map(|(until, window)| sleep(window, milliseconds(until)));
+        let handle = armed.as_ref().and_then(|(_, handle)| *handle);
+        let mut timer = armed.map(|(promise, _)| Box::pin(JsFuture::from(promise)));
         poll_fn(|context| {
             let mut queue = self.completions.borrow_mut();
-            if let Some(completion) = queue.completions.pop_front() {
-                return Poll::Ready(completion);
+            if !queue.completions.is_empty() {
+                return Poll::Ready(());
             }
             queue.waker = Some(context.waker().clone());
-            Poll::Pending
+            match &mut timer {
+                Some(timer) => timer.as_mut().poll(context).map(drop),
+                None => Poll::Pending,
+            }
         })
+        .await;
+        if let (Some(window), Some(handle)) = (window, handle) {
+            window.clear_timeout_with_handle(handle);
+        }
     }
 
     fn handle(&self, asked: Asked) {
@@ -404,6 +455,13 @@ impl Page {
             "storage" => {
                 let outcome = stored(&self.gate, self.shelf.as_deref(), &asked.json);
                 self.complete(asked.id, outcome);
+            }
+            "sleep" => {
+                let now = self.clock.now();
+                let slept = self.sleeps.borrow_mut().sleep(asked.id, &asked.json, now);
+                if let Err(refusal) = slept {
+                    self.complete(asked.id, Err(refusal));
+                }
             }
             _ => self.complete(asked.id, Err(UNKNOWN.to_owned())),
         }
@@ -579,8 +637,7 @@ impl WebIsolate {
     async fn resumed(&mut self) -> Result<bool, Failure> {
         let mut resumed = false;
         loop {
-            let next = self.page.completions.borrow_mut().completions.pop_front();
-            let Some(completion) = next else {
+            let Some(completion) = self.page.taken() else {
                 return Ok(resumed);
             };
             resumed = true;
@@ -591,6 +648,7 @@ impl WebIsolate {
     fn failing<T>(&mut self, outcome: Result<T, Failure>) -> Result<T, Failure> {
         if let Err(failure) = &outcome {
             self.failed = Some(failure.clone());
+            self.page.sleeps.borrow_mut().clear();
             self.worker.terminate();
         }
         outcome
@@ -610,6 +668,8 @@ impl Engine for Web {
             notify: self.notify.clone(),
             listing: Rc::clone(&self.listing),
             shelf: self.shelf.clone(),
+            sleeps: RefCell::default(),
+            clock: Rc::clone(&self.clock),
         };
         let script = Script::prepare(
             &deployment,
@@ -697,5 +757,12 @@ impl Isolate for WebIsolate {
 
     fn effects(&mut self) -> Vec<Effect> {
         self.page.effects.take()
+    }
+
+    fn until(&self) -> Option<Duration> {
+        if self.failed.is_some() {
+            return None;
+        }
+        self.page.until()
     }
 }

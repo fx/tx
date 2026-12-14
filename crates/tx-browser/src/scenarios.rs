@@ -27,7 +27,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 23] = [
+pub const SCENARIOS: [(&str, Scenario); 24] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -75,6 +75,10 @@ pub const SCENARIOS: [(&str, Scenario); 23] = [
         rejections,
     ),
     ("the time bound ends a runaway plugin and F8 recovers", time),
+    (
+        "a screen and a provider that declare nothing sleep, a screen ticks with tx.sleep, a sleep lasts no less than asked, a loop of empty sleeps turns no faster than the shortest sleep while keys are answered, and F8 drops a pending sleep",
+        sleeping,
+    ),
     ("the worker reaches no browser facility", isolation),
     ("a module or an asset is read only up to its bound", bounded),
     (
@@ -1530,6 +1534,93 @@ fn time(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.shows("spin 0")?;
     page.close()?;
     Ok(vec![format!("ended after {} ms", ended.as_millis())])
+}
+
+fn figures(screen: &Screen, prefix: &str) -> Result<Vec<u128>, String> {
+    let line = screen
+        .text
+        .iter()
+        .find(|line| line.starts_with(prefix))
+        .ok_or_else(|| {
+            format!(
+                "no line starts with \"{prefix}\"\n{}",
+                screen.text.join("\n")
+            )
+        })?;
+    Ok(line
+        .split_whitespace()
+        .filter_map(|word| word.parse().ok())
+        .collect())
+}
+
+fn sleeping(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut napper = open(context, "?plugin=napper", HEIGHT)?;
+    napper.shows("naps 2")?;
+    napper.close()?;
+    let mut notes = vec![String::from(
+        "a plugin that declares nothing ticked to 2 with no approval asked",
+    )];
+    let mut page = open(context, "?plugin=sleeper", HEIGHT)?;
+    page.shows("sleeper needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("ticks 3")?;
+    notes.push(String::from("the screen ticked to 3 with no key pressed"));
+    page.key(&letter("z").down)?;
+    page.key(&letter("w").down)?;
+    let waited = page.shows("slept after")?;
+    let after = figures(&waited, "slept after")?;
+    if after.first().is_none_or(|after| *after < 300) {
+        return Err(format!(
+            "a sleep of 300 ms ended {after:?} ms after it began"
+        ));
+    }
+    notes.push(format!(
+        "a key pressed during the loop slept {after:?} ms for 300"
+    ));
+    page.key(&letter("n").down)?;
+    let provided = figures(&page.shows("napped after")?, "napped after")?;
+    if provided.first().is_none_or(|after| *after < 300) {
+        return Err(format!(
+            "a provider's sleep of 300 ms ended {provided:?} ms after it began"
+        ));
+    }
+    notes.push(format!(
+        "a provider that declares nothing slept {provided:?} ms for 300"
+    ));
+    let looped = page.shows(" in ")?;
+    let shortest = tx_plugin::SHORTEST_SLEEP.as_millis();
+    let [turns, spent] = figures(&looped, "turns")?[..] else {
+        return Err(format!("the loop reported {}", looped.text.join("\n")));
+    };
+    if turns == 0 || turns > spent / shortest + 1 {
+        return Err(format!(
+            "a loop of empty sleeps turned {turns} times in {spent} ms, against a shortest sleep of {shortest} ms"
+        ));
+    }
+    notes.push(format!(
+        "a loop of empty sleeps turned {turns} times in {spent} ms"
+    ));
+    if looped.shows("time bound") {
+        return Err(String::from("the loop of empty sleeps was stopped"));
+    }
+    page.key(&letter("c").down)?;
+    page.shows("stored cleared")?;
+    page.key(&letter("l").down)?;
+    page.key(&function(8).down)?;
+    page.shows("stored unread")?;
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    page.key(&letter("s").down)?;
+    page.shows("stored absent")?;
+    notes.push(String::from("a sleep pending at F8 never wrote its value"));
+    page.key(&letter("l").down)?;
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    page.key(&letter("s").down)?;
+    page.shows("stored true")?;
+    page.key(&letter("c").down)?;
+    page.shows("stored cleared")?;
+    page.close()?;
+    Ok(notes)
 }
 
 fn isolation(context: &mut Context<'_>) -> Result<Vec<String>, String> {

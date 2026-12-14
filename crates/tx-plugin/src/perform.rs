@@ -6,6 +6,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{Arc, mpsc},
     thread,
+    time::Duration,
 };
 
 use reqwest::{
@@ -25,9 +26,11 @@ use crate::capability::{
     OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, UNKNOWN, is_redirect, joined, listing,
     origin, too_large, unowned,
 };
+use crate::sleep::{Clock, Sleeps};
 use crate::storage::{Shelf, stored};
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
+pub type Clocked = Arc<dyn Clock + Send + Sync>;
 pub type Listing = Arc<dyn Fn() -> Vec<PluginInfo> + Send + Sync>;
 pub type Shelved = Arc<dyn Shelf + Send + Sync>;
 
@@ -285,6 +288,8 @@ pub(crate) struct Host {
     listing: Listing,
     shelf: Option<Shelved>,
     client: OnceCell<Result<Client, String>>,
+    sleeps: RefCell<Sleeps>,
+    clock: Clocked,
 }
 
 pub(crate) struct During<'a>(&'a Host, Context);
@@ -301,6 +306,7 @@ impl Host {
         notify: Option<Notify>,
         listing: Listing,
         shelf: Option<Shelved>,
+        clock: Clocked,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
@@ -314,6 +320,8 @@ impl Host {
             listing,
             shelf,
             client: OnceCell::new(),
+            sleeps: RefCell::default(),
+            clock,
         }
     }
 
@@ -327,7 +335,7 @@ impl Host {
     }
 
     pub(crate) fn outstanding(&self) -> bool {
-        self.outstanding.get() > 0
+        self.outstanding.get() > 0 || self.until().is_some()
     }
 
     fn received(&self, completion: Option<Completion>) -> Option<Completion> {
@@ -340,10 +348,33 @@ impl Host {
 
     pub(crate) fn ready(&self) -> Option<Completion> {
         self.received(self.receiver.try_recv().ok())
+            .or_else(|| self.slept())
     }
 
     pub(crate) fn wait(&self) -> Option<Completion> {
-        self.received(self.receiver.recv().ok())
+        loop {
+            if let Some(slept) = self.slept() {
+                return Some(slept);
+            }
+            let Some(until) = self.until() else {
+                return self.received(self.receiver.recv().ok());
+            };
+            if let Ok(completion) = self.receiver.recv_timeout(until) {
+                return self.received(Some(completion));
+            }
+        }
+    }
+
+    fn slept(&self) -> Option<Completion> {
+        self.sleeps.borrow_mut().due(self.clock.now())
+    }
+
+    pub(crate) fn until(&self) -> Option<Duration> {
+        self.sleeps.borrow().until(self.clock.now())
+    }
+
+    pub(crate) fn forget(&self) {
+        self.sleeps.borrow_mut().clear();
     }
 
     fn complete(&self, id: u32, work: impl FnOnce() -> Outcome + Send + 'static) {
@@ -383,6 +414,7 @@ impl Host {
                 json,
             )
             .map(|delivery| self.complete(id, move || Ok(delivery))),
+            "sleep" => self.sleeps.borrow_mut().sleep(id, json, self.clock.now()),
             "use" => serde_json::from_str::<String>(json)
                 .map_err(|_| UNKNOWN.to_owned())
                 .and_then(|provider| self.gate.uses(&provider)),
@@ -429,20 +461,88 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, mpsc};
-
-    use super::{Host, desktop_origin, reason};
-    use crate::capability::{
-        Context, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN, unprovided,
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+            mpsc,
+        },
+        time::Duration,
     };
 
-    fn host(grant: Grant) -> Host {
+    use super::{Clocked, Host, desktop_origin, reason};
+    use crate::{
+        capability::{Context, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN, unprovided},
+        sleep::Clock,
+    };
+
+    #[derive(Default)]
+    struct Ticking {
+        millis: AtomicU64,
+        step: u64,
+    }
+
+    impl Clock for Ticking {
+        fn now(&self) -> Duration {
+            Duration::from_millis(self.millis.fetch_add(self.step, Ordering::SeqCst))
+        }
+    }
+
+    fn still() -> Clocked {
+        Arc::new(Ticking::default())
+    }
+
+    fn timed(grant: Grant, clock: Clocked) -> Host {
         Host::new(
             Gate::new(grant, Target::Desktop),
             None,
             Arc::new(Vec::new),
             None,
+            clock,
         )
+    }
+
+    fn host(grant: Grant) -> Host {
+        timed(grant, still())
+    }
+
+    #[test]
+    fn a_sleep_needs_no_capability_and_comes_due_by_the_clock() {
+        let host = timed(
+            Grant::default(),
+            Arc::new(Ticking {
+                millis: AtomicU64::new(0),
+                step: 10,
+            }),
+        );
+        assert!(!host.outstanding());
+        assert_eq!(host.until(), None);
+        assert_eq!(host.request(1, "sleep", "30", None), None);
+        assert_eq!(
+            host.request(2, "sleep", "\"0\"", None),
+            Some(UNKNOWN.to_owned())
+        );
+        assert!(host.outstanding());
+        assert_eq!(host.wait().map(|completion| completion.id), Some(1));
+        assert!(!host.outstanding());
+        assert_eq!(host.request(3, "sleep", "100", None), None);
+        assert_eq!(host.ready(), None);
+        host.forget();
+        assert!(!host.outstanding());
+        assert_eq!(host.until(), None);
+    }
+
+    #[test]
+    fn a_completion_that_arrives_while_a_sleep_is_pending_is_delivered_first() {
+        let host = host(Grant {
+            plugins: true,
+            ..Grant::default()
+        });
+        assert_eq!(host.request(1, "sleep", "60000", None), None);
+        assert_eq!(host.until(), Some(Duration::from_secs(60)));
+        assert_eq!(host.request(2, "list", "null", None), None);
+        assert_eq!(host.wait().map(|completion| completion.id), Some(2));
+        assert!(host.outstanding());
     }
 
     #[test]
@@ -511,6 +611,7 @@ mod tests {
             })),
             Arc::new(board),
             None,
+            still(),
         );
         let _key = host.during(Context {
             headless: false,

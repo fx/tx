@@ -4,6 +4,7 @@ use std::{
     mem,
     rc::Rc,
     sync::{Arc, Condvar, Mutex, PoisonError},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -33,13 +34,23 @@ impl Signal {
     }
 
     pub fn wait(&self) {
-        let mut raised = self.raised.lock().unwrap_or_else(PoisonError::into_inner);
-        while !*raised {
-            raised = self
+        self.wait_for(None);
+    }
+
+    pub fn wait_for(&self, timeout: Option<Duration>) {
+        let raised = self.raised.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut raised = match timeout {
+            None => self
                 .changed
-                .wait(raised)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
+                .wait_while(raised, |raised| !*raised)
+                .unwrap_or_else(PoisonError::into_inner),
+            Some(timeout) => {
+                self.changed
+                    .wait_timeout_while(raised, timeout, |raised| !*raised)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+        };
         *raised = false;
     }
 }
@@ -549,6 +560,13 @@ impl<E: Engine + Clone> Routed<E> {
 }
 
 impl<E: Engine> Pool<E> {
+    fn until(&self) -> Option<Duration> {
+        self.entries
+            .values()
+            .filter_map(|entry| entry.isolate.as_ref()?.until())
+            .min()
+    }
+
     fn entry_offered(&self, caller: &Caller) -> Option<Offered> {
         self.entries
             .get(&caller.0)
@@ -688,13 +706,15 @@ impl<E: Engine + Clone> Isolate for Handle<E> {
             .and_then(|entry| entry.isolate.as_mut())
             .map_or_else(Vec::new, Isolate::effects)
     }
+
+    fn until(&self) -> Option<Duration> {
+        self.pool.borrow().until()
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
 mod desktop {
-    use std::sync::Arc;
-
-    use std::rc::Rc;
+    use std::{rc::Rc, sync::Arc, time::Duration};
 
     use super::{Caller, Handle, Pool, Routed, Shared, Signal, pump, resumed};
     use crate::{
@@ -745,14 +765,25 @@ mod desktop {
             for (_, request, settlement) in mine {
                 isolate.settle(request, settlement)?;
             }
-            Ok(settled || !quiet || (waiting_on(&self.pool.borrow(), &self.me) && self.wait()))
+            let until = self
+                .pool
+                .borrow()
+                .until()
+                .into_iter()
+                .chain(isolate.until())
+                .min();
+            Ok(
+                settled
+                    || !quiet
+                    || (waiting_on(&self.pool.borrow(), &self.me) && self.wait(until)),
+            )
         }
     }
 
     impl<E: Engine> Hook<'_, E> {
-        fn wait(&self) -> bool {
+        fn wait(&self, until: Option<Duration>) -> bool {
             self.signal.as_ref().is_some_and(|signal| {
-                signal.wait();
+                signal.wait_for(until);
                 true
             })
         }
@@ -909,6 +940,7 @@ mod tests {
     fn an_entry_that_was_replaced_or_taken_is_never_used() {
         let routed = Routed::new(Fake);
         let handle = block_on(routed.start(&plugin("a", "a.ts", &[]))).expect("a starts");
+        assert_eq!(handle.until(), None);
         let me = handle.me();
         let old = (me.0.clone(), 0);
         let mut pool = routed.pool.borrow_mut();
