@@ -612,6 +612,7 @@ fn drawn(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 
 const TURN: [char; 4] = ['◐', '◓', '◑', '◒'];
 const TURNING_FOR: Duration = Duration::from_secs(3);
+const UNAMBIGUOUS: u128 = 375;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
@@ -620,11 +621,11 @@ fn phase(glyph: char) -> Option<usize> {
     TURN.iter().position(|turn| *turn == glyph)
 }
 
-fn forward(from: char, to: char) -> bool {
+fn forward(from: char, to: char, elapsed: u128) -> bool {
     match (phase(from), phase(to)) {
         (Some(from), Some(to)) => {
             let step = (to + TURN.len() - from) % TURN.len();
-            step == 1 || step == 2
+            step == 1 || step == 2 || (step == 3 && elapsed >= UNAMBIGUOUS)
         }
         _ => false,
     }
@@ -674,7 +675,7 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, Str
         ));
     }
     let onward = seen.windows(2).all(|pair| match pair {
-        [(_, from, _), (_, to, _)] => forward(*from, *to),
+        [(before, from, _), (after, to, _)] => forward(*from, *to, after - before),
         _ => false,
     });
     if !onward {
