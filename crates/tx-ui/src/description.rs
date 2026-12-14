@@ -48,12 +48,26 @@ impl Color {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Outline {
+    Chrome,
+    Color(Color),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Style {
     pub variable: Option<String>,
     pub fg: Option<Color>,
     pub bg: Option<Color>,
     pub bold: Option<bool>,
+    pub round: bool,
+    pub outline: Option<Outline>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Padding {
+    pub x: u32,
+    pub y: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +75,7 @@ pub struct Sizing {
     pub grow: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub pad: Padding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +107,12 @@ pub enum Content {
     Box {
         title: Option<String>,
         children: Vec<Node>,
+    },
+    Layer {
+        children: Vec<Node>,
+    },
+    Rule {
+        vertical: bool,
     },
     Image(Source),
     Grid(Grid),
@@ -255,6 +276,24 @@ impl<'a> Members<'a> {
             fg: self.color("fg")?,
             bg: self.color("bg")?,
             bold: self.boolean("bold")?,
+            ..Style::default()
+        })
+    }
+
+    fn outline(&self) -> Result<Option<Outline>, Invalid> {
+        match self.object.get("outline") {
+            None | Some(Value::Bool(false)) => Ok(None),
+            Some(Value::Bool(true)) => Ok(Some(Outline::Chrome)),
+            Some(Value::String(_)) => Ok(self.color("outline")?.map(Outline::Color)),
+            Some(other) => Err(self.wrong("outline", "a boolean or a colour", other)),
+        }
+    }
+
+    fn decorated(&self) -> Result<Style, Invalid> {
+        Ok(Style {
+            round: self.boolean("round")?.unwrap_or(false),
+            outline: self.outline()?,
+            ..self.style()?
         })
     }
 
@@ -263,6 +302,20 @@ impl<'a> Members<'a> {
             grow: self.boolean("grow")?.unwrap_or(false),
             width: self.cells("width")?,
             height: self.cells("height")?,
+            pad: Padding::default(),
+        })
+    }
+
+    fn padded(&self) -> Result<Sizing, Invalid> {
+        let pad = self.cells("pad")?;
+        let x = self.cells("padX")?;
+        let y = self.cells("padY")?;
+        Ok(Sizing {
+            pad: Padding {
+                x: x.or(pad).unwrap_or(0),
+                y: y.or(pad).unwrap_or(0),
+            },
+            ..self.sizing()?
         })
     }
 
@@ -302,13 +355,17 @@ impl Validator<'_> {
         let Some(kind) = members.string("type")? else {
             return Err(members.invalid(String::from("is a node without type")));
         };
-        let sizing = members.sizing()?;
+        let mut sizing = members.sizing()?;
         let content = match kind {
             "text" => {
                 let text = members.string("text")?;
                 Content::Text(members.required("text", text, "a text node")?.to_owned())
             }
+            "rule" => Content::Rule {
+                vertical: members.boolean("vertical")?.unwrap_or(false),
+            },
             "row" | "col" => {
+                sizing = members.padded()?;
                 let what = if kind == "row" {
                     "a row node"
                 } else {
@@ -323,9 +380,15 @@ impl Validator<'_> {
                 }
             }
             "box" => {
+                sizing = members.padded()?;
                 let title = members.string("title")?.map(str::to_owned);
                 let children = self.children(members.children("a box node")?, path)?;
                 Content::Box { title, children }
+            }
+            "layer" => {
+                sizing = members.padded()?;
+                let children = self.children(members.children("a layer node")?, path)?;
+                Content::Layer { children }
             }
             "image" => {
                 return Self::image(&members, sizing);
@@ -347,7 +410,7 @@ impl Validator<'_> {
             }
         };
         Ok(Node {
-            style: members.style()?,
+            style: members.decorated()?,
             sizing,
             content,
         })
@@ -434,7 +497,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
+        Color, Content, Description, Interactive, Invalid, Node, Outline, Padding, Sizing, Source,
+        Style, validate,
     };
 
     fn valid(value: &Value) -> Node {
@@ -481,6 +545,9 @@ mod tests {
                 { "type": "box", "children": [] },
                 { "type": "image", "svg": "<svg/>", "width": 4, "height": 2 },
                 { "type": "image", "src": "a.png", "width": 4, "height": 2 },
+                { "type": "layer", "children": [{ "type": "rule" }], "padX": 2, "pad": 1 },
+                { "type": "rule", "vertical": true, "round": true, "outline": "#0000ff" },
+                { "type": "rule", "vertical": false, "outline": true },
             ],
         }));
         let image = |source| Node {
@@ -489,6 +556,7 @@ mod tests {
                 grow: false,
                 width: Some(4),
                 height: Some(2),
+                ..Sizing::default()
             },
             content: Content::Image(source),
         };
@@ -502,6 +570,7 @@ mod tests {
                         fg: Color::parse("#ff0000"),
                         bg: Color::parse("#00ff00"),
                         bold: Some(true),
+                        ..Style::default()
                     }),
                     Node {
                         style: Style::default(),
@@ -509,6 +578,7 @@ mod tests {
                             grow: true,
                             width: Some(3),
                             height: Some(2),
+                            ..Sizing::default()
                         },
                         content: Content::Row {
                             gap: 0,
@@ -525,8 +595,80 @@ mod tests {
                     }),
                     image(Source::Svg(String::from("<svg/>"))),
                     image(Source::Asset(String::from("a.png"))),
+                    Node {
+                        style: Style::default(),
+                        sizing: Sizing {
+                            pad: Padding { x: 2, y: 1 },
+                            ..Sizing::default()
+                        },
+                        content: Content::Layer {
+                            children: vec![Node::new(Content::Rule { vertical: false })],
+                        },
+                    },
+                    Node::new(Content::Rule { vertical: true }).styled(Style {
+                        round: true,
+                        outline: Some(Outline::Color(Color::new(0, 0, 0xff))),
+                        ..Style::default()
+                    }),
+                    Node::new(Content::Rule { vertical: false }).styled(Style {
+                        outline: Some(Outline::Chrome),
+                        ..Style::default()
+                    }),
                 ],
             })
+        );
+    }
+
+    #[test]
+    fn false_draws_what_an_absent_member_draws() {
+        assert_eq!(
+            valid(&json!({ "type": "text", "text": "a", "outline": false, "round": false })),
+            text("a")
+        );
+        assert_eq!(
+            valid(&json!({ "type": "rule", "vertical": false })),
+            valid(&json!({ "type": "rule" }))
+        );
+    }
+
+    #[test]
+    fn padding_is_read_on_the_four_containers_only() {
+        let padded = |kind: &str| {
+            let mut node = json!({ "type": kind, "children": [], "text": "", "pad": 3, "padY": 1 });
+            if kind == "rule" {
+                node = json!({ "type": kind, "pad": 3, "padY": 1 });
+            }
+            valid(&node).sizing.pad
+        };
+        for kind in ["row", "col", "box", "layer"] {
+            assert_eq!(padded(kind), Padding { x: 3, y: 1 }, "{kind}");
+        }
+        for kind in ["text", "rule"] {
+            assert_eq!(padded(kind), Padding::default(), "{kind}");
+        }
+        assert_eq!(
+            valid(&json!({ "type": "text", "text": "", "pad": -1, "padX": "a" })).sizing,
+            Sizing::default()
+        );
+        assert_eq!(
+            valid(&json!({ "type": "row", "children": [], "padX": 2 }))
+                .sizing
+                .pad,
+            Padding { x: 2, y: 0 }
+        );
+    }
+
+    #[test]
+    fn decoration_is_read_on_styled_nodes_only() {
+        let description = validate(
+            &json!({ "type": "probe", "id": "a", "round": true, "outline": true }),
+            &["probe"],
+        )
+        .expect("the description is valid");
+        assert_eq!(description.root.style, Style::default());
+        assert_eq!(
+            valid(&json!({ "type": "grid", "rows": [["a"]], "outline": 1 })).style,
+            Style::default()
         );
     }
 
@@ -667,6 +809,55 @@ mod tests {
             (
                 json!({ "type": "x".repeat(50) }),
                 "root has the unknown type \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\"",
+            ),
+        ];
+        for (description, reason) in cases {
+            assert_eq!(
+                invalid(&description),
+                format!("the plugin described an invalid screen: {reason}"),
+                "{description}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_kind_of_drawing_mistake_is_named() {
+        let cases = [
+            (
+                json!({ "type": "layer" }),
+                "root is a layer node without children",
+            ),
+            (
+                json!({ "type": "rule", "vertical": "yes" }),
+                "root has vertical a string, not a boolean",
+            ),
+            (
+                json!({ "type": "text", "text": "", "round": 1 }),
+                "root has round a number, not a boolean",
+            ),
+            (
+                json!({ "type": "text", "text": "", "outline": 1 }),
+                "root has outline a number, not a boolean or a colour",
+            ),
+            (
+                json!({ "type": "text", "text": "", "outline": null }),
+                "root has outline null, not a boolean or a colour",
+            ),
+            (
+                json!({ "type": "box", "children": [], "outline": "#12345" }),
+                "root has outline \"#12345\", not a colour written #rrggbb",
+            ),
+            (
+                json!({ "type": "row", "children": [], "pad": -1 }),
+                "root has pad -1, not a whole number of cells, zero or more",
+            ),
+            (
+                json!({ "type": "col", "children": [], "padX": 1.5 }),
+                "root has padX 1.5, not a whole number of cells, zero or more",
+            ),
+            (
+                json!({ "type": "layer", "children": [], "padY": "1" }),
+                "root has padY \"1\", not a whole number of cells, zero or more",
             ),
         ];
         for (description, reason) in cases {

@@ -326,21 +326,32 @@ interface Screen {
 
 ### The description
 
-A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size or gap that is not a whole number of cells, or a colour that is not `#rrggbb` fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define are ignored.
+A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, or an `outline` that is neither a boolean nor a colour fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
 
 | Node | Members | Draws |
 |---|---|---|
 | `text` | `text` | The string, left to right; a line break starts a new line. Never wrapped; cut off at the edge. |
 | `row` | `children`, `gap?` | Children left to right, `gap` cells apart. |
 | `col` | `children`, `gap?` | Children top to bottom, `gap` cells apart. |
-| `box` | `children`, `title?` | A one-cell frame around its children, placed top to bottom, with `title` in the top edge. |
+| `box` | `children`, `title?` | A one-cell frame around its children, placed top to bottom, with `title` in the top edge. The frame is drawn in the `chrome` variable unless the box sets its own, on the box's background when it has one. |
+| `layer` | `children` | Every child at the layer's top-left corner, each drawn over the ones before it. A later child hides an earlier one wherever it draws, and the earlier one shows wherever it draws nothing. |
+| `rule` | `vertical?` | A line through the middle of its space: across, one cell tall, or down, one cell wide, when `vertical` is `true`. Its length is what its parent gives it, so a rule in a column spans the column. Drawn in the `chrome` variable unless it sets its own. |
 | `image` | `width`, `height`, and `svg` or `src` | A picture scaled to fit the cells, proportions kept. |
 | `select`, `input` | `id`, `request`, `focus?`, `keyHints?` | A host-drawn dialog. See [Select and input](#select-and-input). |
 | `grid`, `grid-select` | See [Grids and printing](#grids-and-printing) | Aligned cells, static or driven. |
 
-Every node accepts sizing: `width` and `height` fix its size in cells, cut off if its parent has less, and `grow: true` shares the space left over along its parent's direction equally with the other growing children. A node with neither takes the size of its content. Content that does not fit is cut off; nothing wraps, scrolls or overflows. There is no scrolling container, so a plugin with more than fits shows a window of it, or uses a `select` or `grid-select`, which have viewports of their own.
+Every node accepts sizing: `width` and `height` fix its size in cells, cut off if its parent has less, and `grow: true` shares the space left over along its parent's direction equally with the other growing children. Along its parent's direction, a node with neither takes the size of its content. Across it, a `row`, `col`, `box`, `layer`, `rule` or `grid` takes the whole of the space its parent has, so its frame, background or line reaches the parent's edge, while text, images and dialog nodes keep the size of their content. In a layer, a child that stretches or grows fills the layer. An explicit `width` or `height` always wins on its own axis. Content that does not fit is cut off; nothing wraps, scrolls or overflows. There is no scrolling container, so a plugin with more than fits shows a window of it, or uses a `select` or `grid-select`, which have viewports of their own.
 
-`text`, `row`, `col` and `box` also accept style: a [theme variable](#theming) in `variable`, explicit `fg` and `bg` colours written `#rrggbb`, and `bold`. Explicit members win over the variable, and a container's style is the default for its children.
+`row`, `col`, `box` and `layer` also accept padding: `pad` insets their children by that many cells on every side, and `padX` and `padY` set the left and right, and the top and bottom, insets, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding adds twice its inset to the node's size, unless the node fixes its size.
+
+`text`, `row`, `col`, `box`, `layer` and `rule` also accept style: a [theme variable](#theming) in `variable`, explicit `fg` and `bg` colours written `#rrggbb`, and `bold`. Explicit members win over the variable, and a container's style is the default for its children. Two more style members apply only to the node that sets them:
+
+- `round: true` rounds the corners of what the node draws around itself: a box's frame together with its background, or the background of any other node, which is a pill when it is one row tall.
+- `outline` draws a line along the node's edges that takes no space and changes no cell: `true` draws it in the `chrome` variable's colour, a `#rrggbb` colour in that colour. A node drawn later hides it only where that node draws a background of its own.
+
+`round: false` and `outline: false` draw what leaving the member out draws.
+
+Frames, rules and backgrounds are drawn as continuous shapes, so they join without seams and can be rounded, but the screen is still laid out in cells: every cell a frame or a rule passes through holds its box-drawing character, and that is what tests and the comparison between the desktop and the web read. Images and outlines are drawn above the cells: an image stays over everything beneath it, including text that comes later in the description, and the cells under it keep their content.
 
 Text is measured in cells the way terminals measure it: whole grapheme clusters, two cells for East Asian wide characters and emoji, none for combining marks and control characters. A tab is a control character and draws nothing.
 

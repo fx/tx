@@ -109,6 +109,49 @@ tx.mount({
 
 const LIB: &str = "export const label = \"board\";\n";
 
+pub const DRAWN: &str = "drawn/index.ts";
+
+const DRAWN_PLUGIN: &str = r##"tx.mount({
+  view: () => ({
+    type: "col",
+    gap: 1,
+    children: [
+      {
+        type: "row",
+        gap: 1,
+        children: [
+          { type: "box", title: "round", round: true, pad: 1, bg: "#1e293b", outline: true, children: [{ type: "text", text: "padded" }] },
+          { type: "rule", vertical: true },
+          { type: "box", title: "square", padX: 2, padY: 0, outline: "#38bdf8", children: [{ type: "text", text: "wide 中文" }] },
+          {
+            type: "layer",
+            padY: 1,
+            children: [
+              { type: "image", src: "red.png", width: 4, height: 2 },
+              { type: "box", children: [] },
+              { type: "text", text: "over" },
+            ],
+          },
+        ],
+      },
+      { type: "rule", fg: "#00ff00" },
+      { type: "row", children: [{ type: "text", text: "pill", bg: "#ff00ff", round: true }] },
+      {
+        type: "layer",
+        height: 3,
+        children: [
+          { type: "box", children: [] },
+          { type: "rule" },
+          { type: "col", children: [{ type: "text", text: "note" }, { type: "text", text: "mid" }] },
+        ],
+      },
+      { type: "layer", children: [{ type: "text", text: "中文" }, { type: "row", padX: 1, children: [{ type: "text", text: "y" }] }] },
+      { type: "text", text: "drawn", outline: false, round: false },
+    ],
+  }),
+});
+"##;
+
 const UNSET_OPTIONS: &str = r#"let shown = "none";
 let node = true;
 const written = (value: unknown): string =>
@@ -285,6 +328,7 @@ impl Deployment {
         let fixtures = deployment.marketplace(MARKETPLACE);
         let manifest = json!({ "plugins": [
             { "name": "board", "entry": "board/index.ts" },
+            { "name": "drawn", "entry": DRAWN },
             { "name": "crash", "entry": "crash/index.ts" },
             { "name": "spin", "entry": "spin/index.ts" },
             { "name": "probe", "entry": "probe/index.ts" },
@@ -301,11 +345,13 @@ impl Deployment {
             { "name": "unset", "entry": UNSET },
             { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
         ] });
-        let files: [(&str, Vec<u8>); 17] = [
+        let files: [(&str, Vec<u8>); 19] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
             ("board/red.png", red()?),
+            (DRAWN, DRAWN_PLUGIN.into()),
+            ("drawn/red.png", red()?),
             ("crash/index.ts", CRASH.into()),
             ("spin/index.ts", SPIN.into()),
             ("probe/index.ts", PROBE.into()),
@@ -381,7 +427,7 @@ impl Deployment {
                 .to_string()
                 .as_bytes(),
         )?;
-        for module in ["index.ts", "dialogs.ts", "grid.ts"] {
+        for module in ["index.ts", "dialogs.ts", "grid.ts", "drawing.ts"] {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
         }
@@ -398,6 +444,7 @@ impl Deployment {
             "index.ts",
             "dialogs.ts",
             "grid.ts",
+            "drawing.ts",
             "words.ts",
             "wordcount.ts",
             "assets/disc.png",

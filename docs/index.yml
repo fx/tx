@@ -530,7 +530,7 @@ changes:
     path: changes/0061-draw-shapes-and-layers.md
     description: Add the rule and layer nodes, rounding, outlines and padding, draw frames, rules and backgrounds as shapes over line glyphs, and stretch containers across their parent
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0049", "0050", "0055"]
   - id: "0062"
     name: deliver-pointer-events

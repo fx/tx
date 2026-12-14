@@ -21,6 +21,8 @@ interface Style {
   fg?: Color;
   bg?: Color;
   bold?: boolean;
+  round?: boolean;
+  outline?: boolean | Color;
 }
 
 interface Sizing {
@@ -29,28 +31,18 @@ interface Sizing {
   height?: number;
 }
 
-interface TextNode extends Style, Sizing {
-  type: "text";
-  text: string;
+interface Padding {
+  pad?: number;
+  padX?: number;
+  padY?: number;
 }
 
-interface RowNode extends Style, Sizing {
-  type: "row";
-  gap?: number;
-  children: Node[];
-}
-
-interface ColNode extends Style, Sizing {
-  type: "col";
-  gap?: number;
-  children: Node[];
-}
-
-interface BoxNode extends Style, Sizing {
-  type: "box";
-  title?: string;
-  children: Node[];
-}
+type TextNode = Style & Sizing & { type: "text"; text: string };
+type RowNode = Style & Sizing & Padding & { type: "row"; gap?: number; children: Node[] };
+type ColNode = Style & Sizing & Padding & { type: "col"; gap?: number; children: Node[] };
+type BoxNode = Style & Sizing & Padding & { type: "box"; title?: string; children: Node[] };
+type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
+type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 
 type ImageNode = Sizing & { type: "image"; width: number; height: number } & (
     | { svg: string }
@@ -172,6 +164,8 @@ type Node =
   | RowNode
   | ColNode
   | BoxNode
+  | LayerNode
+  | RuleNode
   | ImageNode
   | SelectNode
   | InputNode

@@ -248,6 +248,7 @@ fn resolution_takes_the_variable_then_the_explicit_members() {
         fg: Color::parse("#030303"),
         bg: Color::parse("#040404"),
         bold: Some(true),
+        ..Style::default()
     };
     assert_eq!(
         THEME.resolve(inherited, &explicit),

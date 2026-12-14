@@ -1,4 +1,5 @@
 import { dialogsEvent, dialogsView } from "./dialogs.ts";
+import { drawingView } from "./drawing.ts";
 import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
 
 interface Task {
@@ -28,7 +29,7 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" | "grid" = "tasks";
+let screen: "tasks" | "dialogs" | "grid" | "drawing" = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -140,10 +141,13 @@ const view = (size: Size): Node => {
   if (screen === "grid") {
     return { type: "col", gap: 1, children: gridView() };
   }
+  if (screen === "drawing") {
+    return { type: "col", gap: 1, children: drawingView() };
+  }
   return tasksView(size);
 };
 
-const next = { tasks: "dialogs", dialogs: "grid", grid: "tasks" } as const;
+const next = { tasks: "dialogs", dialogs: "grid", grid: "drawing", drawing: "tasks" } as const;
 
 const key = (pressed: Key): void => {
   if (pressed.key === "tab") {
@@ -154,7 +158,7 @@ const key = (pressed: Key): void => {
     gridKey(pressed);
     return;
   }
-  if (screen === "dialogs") {
+  if (screen === "dialogs" || screen === "drawing") {
     return;
   }
   status = `key: ${pressed.key}`;
@@ -188,6 +192,9 @@ const open = (args: readonly string[]): void => {
   }
   if (args.includes("grid")) {
     screen = "grid";
+  }
+  if (args.includes("drawing")) {
+    screen = "drawing";
   }
 };
 

@@ -9,8 +9,8 @@ use std::{
 use tx_market::manifest::Manifest;
 use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
 use tx_ui::{
-    Assets, Clock, Launch, Modifiers, Press, Rect, Request, Session, Size, Source, Theme, Variable,
-    load, press,
+    Assets, Clock, Color, Corners, Launch, Modifiers, Press, Rect, Request, Session, Size, Source,
+    Stroke, Theme, Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -69,15 +69,15 @@ fn the_demonstration_plugin_draws_every_kind_of_node() {
     assert_eq!(
         session.frame().text()[..11],
         [
-            "┌─tasks──────────────────────────────────────┐",
-            "│> [x] describe a screen as a tree of nodes  │",
-            "│  [x] lay it out in cells                   │",
-            "│  [x] measure 漢字 and emoji 🎉 as two cells│",
-            "│  [x] reload the plugin on screen           │",
-            "│  [x] draw vector and raster images         │",
-            "│  [x] resolve theme variables               │",
-            "│  [ ] run on the web                        │",
-            "└────────────────────────────────────────────┘",
+            "┌─tasks────────────────────────────────────────────────────┐",
+            "│> [x] describe a screen as a tree of nodes                │",
+            "│  [x] lay it out in cells                                 │",
+            "│  [x] measure 漢字 and emoji 🎉 as two cells              │",
+            "│  [x] reload the plugin on screen                         │",
+            "│  [x] draw vector and raster images                       │",
+            "│  [x] resolve theme variables                             │",
+            "│  [ ] run on the web                                      │",
+            "└──────────────────────────────────────────────────────────┘",
             "",
             "┌─progress (svg)────────────────┐  ┌─asset (png)─┐",
         ]
@@ -128,8 +128,14 @@ fn the_demonstration_plugin_follows_its_keys() {
         block_on(session.press(&press(name, None, Modifiers::default()).expect("a known key")));
     }
     let text = session.frame().text();
-    assert_eq!(text[2], "│> [ ] lay it out in cells                   │");
-    assert_eq!(text[18], "5/7 done  key: space  60x24");
+    assert_eq!(
+        text[2],
+        "│> [ ] lay it out in cells                                 │"
+    );
+    assert_eq!(
+        text[18],
+        "5/7 done  key: space                                   60x24"
+    );
 }
 
 #[test]
@@ -139,8 +145,8 @@ fn the_demonstration_plugin_names_roles_for_the_theme_to_draw() {
     let ink = |column: u16, row: u16| session.frame().cell(column, row).map(|cell| cell.ink);
     assert_eq!(ink(0, 0), Some(theme.paint(Variable::Chrome, None)));
     assert_eq!(ink(1, 1), Some(theme.paint(Variable::Cursor, None)));
-    assert_eq!(ink(42, 1), Some(theme.paint(Variable::Cursor, None)));
-    assert_eq!(ink(43, 1), Some(theme.canvas()));
+    assert_eq!(ink(58, 1), Some(theme.paint(Variable::Cursor, None)));
+    assert_eq!(ink(59, 1), Some(theme.paint(Variable::Chrome, None)));
     assert_eq!(ink(3, 2), Some(theme.paint(Variable::Muted, None)));
     assert_eq!(ink(3, 7), Some(theme.paint(Variable::Content, None)));
     assert_eq!(ink(0, 18), Some(theme.paint(Variable::Strong, None)));
@@ -215,7 +221,7 @@ fn the_demonstration_plugin_lists_a_dialog_scenario_for_each_behaviour() {
     keys(&mut session, &["escape"]);
     assert_eq!(
         session.frame().text()[1],
-        "│> [x] describe a screen as a tree of nodes  │"
+        "│> [x] describe a screen as a tree of nodes                │"
     );
 }
 
@@ -443,7 +449,10 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
         SIZE,
     ));
     assert_eq!(session.failure(), None);
-    assert_eq!(session.frame().text()[1], "│listing the installed plugins│");
+    assert_eq!(
+        session.frame().text()[1],
+        "│listing the installed plugins                             │"
+    );
     woken.recv().expect("the listing completes");
     block_on(session.resume());
     let text = session.frame().text();
@@ -453,4 +462,94 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
         block_on(session.press(&press(name, None, Modifiers::default()).expect("a known key")));
     }
     assert_eq!(session.effects(), [Effect::Open(String::from("demo"))]);
+}
+
+#[test]
+fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
+    let session = open_on(&Manual::default(), SIZE, &["drawing"]);
+    assert_eq!(session.failure(), None);
+    let frame = session.frame();
+    assert_eq!(
+        frame.text()[..14],
+        [
+            "╭─drawing──────────────────────────────────────────────────╮",
+            "│ ╭─round─╮ │ ┌─outline──┐ │                               │",
+            "│ │       │ │ │  padX 2  │ │ padY 1, outlined in a colour  │",
+            "│ │ pad 1 │ │ │          │ │                               │",
+            "│ │       │ │ │          │ │                               │",
+            "│ ╰───────╯ │ └──────────┘ │                               │",
+            "│ ──────────────────────────────────────────────────────── │",
+            "│  ready    3 new                                          │",
+            "│ ┌─under─── over the frame ─────────────────────────────┐ │",
+            "│ │                                                      │ │",
+            "│ └──────────────────────────────────────────────────────┘ │",
+            "╰──────────────────────────────────────────────────────────╯",
+            "",
+            "Tab tasks",
+        ]
+    );
+    let strokes: Vec<Stroke> = frame.lines().iter().map(|line| line.stroke).collect();
+    assert_eq!(
+        strokes,
+        [
+            Stroke::Frame,
+            Stroke::Frame,
+            Stroke::Down,
+            Stroke::Frame,
+            Stroke::Down,
+            Stroke::Across,
+            Stroke::Frame,
+        ]
+    );
+    assert_eq!(frame.lines()[1].corners, Corners::ROUND);
+    let outlines: Vec<Color> = frame.edges().iter().map(|edge| edge.colour).collect();
+    let theme = Theme::DEFAULT;
+    assert_eq!(
+        outlines,
+        [
+            theme.paint(Variable::Chrome, None).fg,
+            Color::new(0x7d, 0xd3, 0xfc)
+        ]
+    );
+    let rounded: Vec<Rect> = frame
+        .areas()
+        .iter()
+        .filter(|area| area.corners == Corners::ROUND)
+        .map(|area| area.rect)
+        .collect();
+    assert_eq!(
+        rounded,
+        [
+            Rect {
+                x: 2,
+                y: 1,
+                width: 9,
+                height: 5,
+            },
+            Rect {
+                x: 2,
+                y: 7,
+                width: 7,
+                height: 1,
+            },
+            Rect {
+                x: 11,
+                y: 7,
+                width: 7,
+                height: 1,
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_reaches_its_drawing_and_returns_to_its_tasks_by_tab() {
+    let mut session = open();
+    keys(&mut session, &["tab", "tab", "tab"]);
+    assert!(session.frame().text()[0].starts_with("╭─drawing"));
+    keys(&mut session, &["j", "tab"]);
+    assert_eq!(
+        session.frame().text()[1],
+        "│> [x] describe a screen as a tree of nodes                │"
+    );
 }

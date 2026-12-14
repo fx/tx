@@ -5,7 +5,7 @@
 Grow the description vocabulary so a plugin can draw an interface rather than text art: the `rule` and `layer` nodes, the `round` and `outline` style members, padding on containers, box frames, rules and backgrounds drawn as continuous shapes while the cells keep a line glyph, a box's frame drawn on its own background, and containers that stretch across their parent. Implements [UI: Description](../specs/ui/index.md#description), [UI: Drawing](../specs/ui/index.md#drawing) and [UI: Cells and Layout](../specs/ui/index.md#cells-and-layout) as they stand after this change.
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049, 0050, 0055
 
 ## Motivation
@@ -95,23 +95,23 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Vocabulary and layout in `tx-ui`
-  - [ ] Validate `rule`, `layer`, `round`, `outline` (a boolean or `#rrggbb`), and `pad`, `padX` and `padY` on the four container types, with a test that `outline: false`, `round: false` and `vertical: false` are accepted and draw what the absent member draws, and a test for each failure: wrong type, negative or fractional padding, a malformed outline colour
-  - [ ] Measure and place: padding added to the content size and inset from the edges and inside a box's frame; the rule's content size; a layer's placement of stretching, growing and content-sized children; the cross-axis stretch, with the existing layout tests updated; an explicit `width` or `height` winning over `grow`, the stretch and a layer's filling on its own axis, tested in a row, a column, a box and a layer
-  - [ ] Line glyphs in the cells of frames, square and rounded, and of rules, recorded as host-drawn apart from the character, with a test that a text node's `─` and `│` are not line glyphs; the frame on the box's background; the title painted as text over the frame, with the line stopping at its edges
-  - [ ] Clear a two-cell character whole when either half is painted over, by text, a line glyph, a background or a dialog, with tests covering its left half and its right half
-  - [ ] Shapes for frame lines, backgrounds, rules and outlines, with rounding at the corners of the whole area, square where a container's edge cuts them, outlines along a cut edge as well as the node's own, and resolved colours, asserted by tests for every node and member
-  - [ ] The cells each line is still shown through and each outline is hidden along, with tests of a layer whose later child draws text over an earlier box's frame and over a rule, a later background over an earlier one and over a line, a later background over an outline, a later text and image that leave an outline shown, an image in a layer before and after a box and a text node, which stays drawn over both while the cells beneath it keep their content, and a dialog over an image and an outline
-- [ ] Drawing in `tx-render`
-  - [ ] Draw the layers in the order [UI: Drawing](../specs/ui/index.md#drawing) lists, each line clipped to its cells, with no colour named in the renderer
-  - [ ] Keep one-cell and two-cell characters in separate runs, with a test
-- [ ] Both targets
-  - [ ] A browser scenario that draws a description using every new node and member, a layer whose later child hides an earlier frame and rule, a layer with an image before a box and a text node, and half a two-cell character painted over, under WebGPU and WebGL 2, and compares its cells and shapes with the desktop's
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `RuleNode`, `LayerNode`, `round`, `outline`, and the padding members on the container types
-  - [ ] Add the drawing region to the demonstration plugin's screen
-  - [ ] Describe the new nodes and members in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Vocabulary and layout in `tx-ui`
+  - [x] Validate `rule`, `layer`, `round`, `outline` (a boolean or `#rrggbb`), and `pad`, `padX` and `padY` on the four container types, with a test that `outline: false`, `round: false` and `vertical: false` are accepted and draw what the absent member draws, and a test for each failure: wrong type, negative or fractional padding, a malformed outline colour
+  - [x] Measure and place: padding added to the content size and inset from the edges and inside a box's frame; the rule's content size; a layer's placement of stretching, growing and content-sized children; the cross-axis stretch, with the existing layout tests updated; an explicit `width` or `height` winning over `grow`, the stretch and a layer's filling on its own axis, tested in a row, a column, a box and a layer
+  - [x] Line glyphs in the cells of frames, square and rounded, and of rules, recorded as host-drawn apart from the character, with a test that a text node's `─` and `│` are not line glyphs; the frame on the box's background; the title painted as text over the frame, with the line stopping at its edges
+  - [x] Clear a two-cell character whole when either half is painted over, by text, a line glyph, a background or a dialog, with tests covering its left half and its right half
+  - [x] Shapes for frame lines, backgrounds, rules and outlines, with rounding at the corners of the whole area, square where a container's edge cuts them, outlines along a cut edge as well as the node's own, and resolved colours, asserted by tests for every node and member
+  - [x] The cells each line is still shown through and each outline is hidden along, with tests of a layer whose later child draws text over an earlier box's frame and over a rule, a later background over an earlier one and over a line, a later background over an outline, a later text and image that leave an outline shown, an image in a layer before and after a box and a text node, which stays drawn over both while the cells beneath it keep their content, and a dialog over an image and an outline
+- [x] Drawing in `tx-render`
+  - [x] Draw the layers in the order [UI: Drawing](../specs/ui/index.md#drawing) lists, each line clipped to its cells, with no colour named in the renderer
+  - [x] Keep one-cell and two-cell characters in separate runs, with a test
+- [x] Both targets
+  - [x] A browser scenario that draws a description using every new node and member, a layer whose later child hides an earlier frame and rule, a layer with an image before a box and a text node, and half a two-cell character painted over, under WebGPU and WebGL 2, and compares its cells and shapes with the desktop's
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `RuleNode`, `LayerNode`, `round`, `outline`, and the padding members on the container types
+  - [x] Add the drawing region to the demonstration plugin's screen
+  - [x] Describe the new nodes and members in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

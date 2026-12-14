@@ -1,14 +1,18 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, FontWeight, ImageSource, ObjectFit, RenderImage, SharedString, div, img,
-    prelude::*, px, rgb, size,
+    AnyElement, Div, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, div,
+    img, prelude::*, px, rgb, size,
 };
-use tx_ui::{Cache, Frame, Glyph, Ink, Picture, Placement, Request, State, Theme, Variable};
+use tx_ui::{
+    Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Picture, Placement, Rect,
+    Request, State, Stroke, Theme, Variable,
+};
 
 use crate::Cell;
 
 const PLACEHOLDER: &str = "░";
+const ROUNDING: f32 = 0.4;
 
 #[derive(Clone, Copy)]
 pub struct Metrics {
@@ -17,11 +21,11 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    fn left(self, cells: u32) -> gpui::Pixels {
+    fn left(self, cells: u32) -> Pixels {
         px(units(cells) * self.cell.width)
     }
 
-    fn top(self, cells: u32) -> gpui::Pixels {
+    fn top(self, cells: u32) -> Pixels {
         px(units(cells) * self.cell.height)
     }
 }
@@ -30,12 +34,15 @@ fn units(cells: u32) -> f32 {
     f32::from(u16::try_from(cells).unwrap_or(u16::MAX))
 }
 
+#[derive(Debug, PartialEq)]
 struct Run {
     x: u32,
     y: u32,
     cells: u32,
     text: String,
-    ink: Ink,
+    fg: Color,
+    bold: bool,
+    wide: bool,
 }
 
 fn count(index: usize) -> u32 {
@@ -51,14 +58,17 @@ fn runs(frame: &Frame) -> Vec<Run> {
             let x = count(x);
             let (text, cells) = match &cell.glyph {
                 Glyph::Covered => continue,
-                Glyph::Blank => (" ", 1),
+                Glyph::Blank | Glyph::Line(_) => (" ", 1),
                 Glyph::Narrow(cluster) => (cluster.as_str(), 1),
                 Glyph::Wide(cluster) => (cluster.as_str(), 2),
             };
             let joins = cells == 1
-                && current
-                    .as_ref()
-                    .is_some_and(|run| run.ink == cell.ink && run.x + run.cells == x);
+                && current.as_ref().is_some_and(|run| {
+                    !run.wide
+                        && run.fg == cell.ink.fg
+                        && run.bold == cell.ink.bold
+                        && run.x + run.cells == x
+                });
             if joins && let Some(run) = current.as_mut() {
                 run.text.push_str(text);
                 run.cells += 1;
@@ -70,34 +80,150 @@ fn runs(frame: &Frame) -> Vec<Run> {
                 y,
                 cells,
                 text: text.to_owned(),
-                ink: cell.ink,
+                fg: cell.ink.fg,
+                bold: cell.ink.bold,
+                wide: cells == 2,
             });
         }
         runs.extend(current);
     }
-    runs.retain(|run| run.ink.bg.is_some() || run.text.chars().any(|part| part != ' '));
+    runs.retain(|run| run.text.chars().any(|part| part != ' '));
     runs
 }
 
 fn text(run: Run, metrics: Metrics) -> AnyElement {
-    let mut element = div()
-        .absolute()
-        .left(metrics.left(run.x))
-        .top(metrics.top(run.y))
-        .w(metrics.left(run.cells))
-        .h(px(metrics.cell.height))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_color(rgb(run.ink.fg.rgb()));
-    if let Some(color) = run.ink.bg {
-        element = element.bg(rgb(color.rgb()));
-    }
-    if run.ink.bold {
+    let mut element = placed(
+        metrics,
+        Rect {
+            x: run.x,
+            y: run.y,
+            width: run.cells,
+            height: 1,
+        },
+    )
+    .overflow_hidden()
+    .whitespace_nowrap()
+    .text_color(rgb(run.fg.rgb()));
+    if run.bold {
         element = element.font_weight(FontWeight::BOLD);
     }
     element
         .child(SharedString::from(run.text))
         .into_any_element()
+}
+
+fn placed(metrics: Metrics, rect: Rect) -> Div {
+    div()
+        .absolute()
+        .left(metrics.left(rect.x))
+        .top(metrics.top(rect.y))
+        .w(metrics.left(rect.width))
+        .h(metrics.top(rect.height))
+}
+
+fn rounded(element: Div, corners: Corners, radius: Pixels) -> Div {
+    let mut element = element;
+    if corners.rounds(Corner::TopLeft) {
+        element = element.rounded_tl(radius);
+    }
+    if corners.rounds(Corner::TopRight) {
+        element = element.rounded_tr(radius);
+    }
+    if corners.rounds(Corner::BottomRight) {
+        element = element.rounded_br(radius);
+    }
+    if corners.rounds(Corner::BottomLeft) {
+        element = element.rounded_bl(radius);
+    }
+    element
+}
+
+fn radius(rows: u32, metrics: Metrics) -> Pixels {
+    if rows == 1 {
+        px(metrics.cell.height / 2.0)
+    } else {
+        px(metrics.cell.height * ROUNDING)
+    }
+}
+
+fn area(area: &Area, metrics: Metrics) -> AnyElement {
+    rounded(
+        placed(metrics, area.rect).bg(rgb(area.colour.rgb())),
+        area.corners,
+        radius(area.rect.height, metrics),
+    )
+    .into_any_element()
+}
+
+fn within(rect: Rect, shown: Rect, metrics: Metrics) -> (Pixels, Pixels) {
+    (
+        -metrics.left(shown.x.saturating_sub(rect.x)),
+        -metrics.top(shown.y.saturating_sub(rect.y)),
+    )
+}
+
+fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
+    let (left, top) = within(line.rect, shown, metrics);
+    let half = px(metrics.cell.width / 2.0);
+    let middle = px(metrics.cell.height / 2.0);
+    let colour = rgb(line.colour.rgb());
+    let drawn = div().absolute();
+    match line.stroke {
+        Stroke::Frame => rounded(
+            drawn
+                .left(left + half)
+                .top(top + middle)
+                .w(metrics.left(line.rect.width.saturating_sub(1)))
+                .h(metrics.top(line.rect.height.saturating_sub(1)))
+                .border_1()
+                .border_color(colour),
+            line.corners,
+            px(metrics.cell.height * ROUNDING),
+        ),
+        Stroke::Across => drawn
+            .left(left)
+            .top(top + middle)
+            .w(metrics.left(line.rect.width))
+            .h(px(1.0))
+            .bg(colour),
+        Stroke::Down => drawn
+            .left(left + half)
+            .top(top)
+            .w(px(1.0))
+            .h(metrics.top(line.rect.height))
+            .bg(colour),
+    }
+}
+
+fn lines(line: &Line, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
+    line.shown.iter().map(move |shown| {
+        placed(metrics, *shown)
+            .overflow_hidden()
+            .child(stroke(line, *shown, metrics))
+            .into_any_element()
+    })
+}
+
+fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
+    edge.shown.iter().map(move |shown| {
+        let (left, top) = within(edge.rect, *shown, metrics);
+        let outline = rounded(
+            div()
+                .absolute()
+                .left(left)
+                .top(top)
+                .w(metrics.left(edge.rect.width))
+                .h(metrics.top(edge.rect.height))
+                .border_1()
+                .border_color(rgb(edge.colour.rgb())),
+            edge.corners,
+            radius(edge.rect.height, metrics),
+        );
+        placed(metrics, *shown)
+            .overflow_hidden()
+            .child(outline)
+            .into_any_element()
+    })
 }
 
 pub fn request(placement: &Placement, metrics: Metrics) -> Request {
@@ -179,10 +305,13 @@ pub fn elements(
     metrics: Metrics,
     theme: &Theme,
 ) -> Vec<AnyElement> {
-    let mut elements: Vec<AnyElement> = runs(frame)
-        .into_iter()
-        .map(|run| text(run, metrics))
+    let mut elements: Vec<AnyElement> = frame
+        .areas()
+        .iter()
+        .map(|shape| area(shape, metrics))
         .collect();
+    elements.extend(frame.lines().iter().flat_map(|line| lines(line, metrics)));
+    elements.extend(runs(frame).into_iter().map(|run| text(run, metrics)));
     elements.extend(frame.images().iter().filter_map(|placement| {
         image(
             placement,
@@ -191,5 +320,65 @@ pub fn elements(
             theme,
         )
     }));
+    elements.extend(frame.edges().iter().flat_map(|edge| edges(edge, metrics)));
     elements
+}
+
+#[cfg(test)]
+mod tests {
+    use tx_ui::{Node, Size, Theme, layout};
+
+    use super::{Run, runs};
+
+    #[test]
+    fn one_cell_and_two_cell_characters_are_kept_in_separate_runs() {
+        let frame = layout(
+            &Node::text("ab中cd文e"),
+            Size {
+                columns: 12,
+                rows: 1,
+            },
+            &Theme::DEFAULT,
+        );
+        let fg = Theme::DEFAULT.foreground;
+        let run = |x: u32, text: &str, wide: bool| Run {
+            x,
+            y: 0,
+            cells: if wide {
+                2
+            } else {
+                u32::try_from(text.len()).unwrap_or(0)
+            },
+            text: text.to_owned(),
+            fg,
+            bold: false,
+            wide,
+        };
+        assert_eq!(
+            runs(&frame),
+            [
+                run(0, "ab", false),
+                run(2, "中", true),
+                run(4, "cd", false),
+                run(6, "文", true),
+                run(8, "e   ", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn line_glyphs_and_blanks_are_not_drawn_as_text() {
+        let frame = layout(
+            &Node::new(tx_ui::Content::Box {
+                title: None,
+                children: Vec::new(),
+            }),
+            Size {
+                columns: 3,
+                rows: 3,
+            },
+            &Theme::DEFAULT,
+        );
+        assert_eq!(runs(&frame), []);
+    }
 }

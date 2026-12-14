@@ -173,7 +173,13 @@ fn boxes_frame_their_children_and_set_the_title_into_the_top_edge() {
     let natural = json!({ "type": "row", "children": [description] });
     assert_eq!(
         drawn(&natural, 12, 5),
-        ["┌─tasks─┐", "│one    │", "│two    │", "└───────┘", ""]
+        [
+            "┌─tasks─┐",
+            "│one    │",
+            "│two    │",
+            "│       │",
+            "└───────┘"
+        ]
     );
     let narrow = json!({ "type": "box", "title": "a long title", "width": 8, "children": [] });
     assert_eq!(drawn(&narrow, 12, 3), ["┌─a lo─┐", "│      │", "└──────┘"]);
@@ -196,7 +202,7 @@ fn degenerate_boxes_draw_what_fits() {
     assert_eq!(sized(2, 2), ["┌┐", "└┘", ""]);
     assert_eq!(sized(3, 0), ["", "", ""]);
     let clipped = json!({ "type": "col", "height": 1, "children": [{ "type": "box", "title": "t", "children": [text("x")] }] });
-    assert_eq!(drawn(&clipped, 6, 3), ["┌─t─┐", "", ""]);
+    assert_eq!(drawn(&clipped, 6, 3), ["┌─t──┐", "", ""]);
 }
 
 #[test]
@@ -515,10 +521,10 @@ fn the_same_description_and_size_lay_out_the_same() {
     assert_eq!(
         drawn(&description, 20, 5),
         [
-            "┌─left─┐ ┌─right─┐",
-            "│1     │ │3      │",
-            "│2     │ └───────┘",
-            "└──────┘",
+            "┌─left─┐ ┌─right───┐",
+            "│1     │ │3        │",
+            "│2     │ │         │",
+            "└──────┘ └─────────┘",
             "status"
         ]
     );
