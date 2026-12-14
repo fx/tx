@@ -519,10 +519,28 @@ fn each_key_is_answered_and_drawn_before_the_next_is_delivered() {
 }
 
 #[test]
+fn an_input_asked_again_goes_ahead_of_the_inputs_already_waiting() {
+    let mut pacer = Pacer::default();
+    let again = Input::Pointer(Aim::Hover {
+        screen: None,
+        at: None,
+    });
+    assert_eq!(pacer.again(again.clone()), Some(again.clone()));
+    assert_eq!(pacer.input(keyed("a")), None);
+    assert_eq!(pacer.again(again.clone()), None);
+    assert_eq!(pacer.presented(), Some(again));
+    assert_eq!(pacer.presented(), Some(keyed("a")));
+    assert_eq!(pacer.presented(), None);
+}
+
+#[test]
 fn reload_waits_for_the_key_being_answered_and_drops_the_keys_behind_it() {
     let mut pacer = Pacer::default();
     let reload = keyed("f8");
-    let click = Input::Pointer(Aim::Hover);
+    let click = Input::Pointer(Aim::Hover {
+        screen: None,
+        at: None,
+    });
     assert_eq!(pacer.input(keyed("a")), Some(keyed("a")));
     assert_eq!(pacer.input(keyed("b")), None);
     assert_eq!(pacer.input(click.clone()), None);

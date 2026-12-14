@@ -110,10 +110,13 @@ impl Shell {
                 plugin,
             });
         }
-        let caught = self.pointer.receive(update.reach);
+        let retry = self.pointer.receive(update.reach);
         self.frame = Some(update.frame);
         self.answered |= update.answered;
-        self.pace(caught);
+        if let Some(aim) = retry {
+            let now = self.pacer.again(Input::Pointer(aim));
+            self.deliver(now);
+        }
     }
 
     fn deliver(&mut self, input: Option<Input>) {
@@ -172,10 +175,7 @@ impl Shell {
         if lifted {
             self.pointer.lifted();
         }
-        let aim = self
-            .frame
-            .as_ref()
-            .and_then(|frame| self.pointer.moved(frame, at));
+        let aim = self.pointer.moved(at);
         self.pace(aim);
         if self.highlighted() != before {
             cx.notify();

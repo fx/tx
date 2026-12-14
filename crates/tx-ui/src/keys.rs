@@ -148,6 +148,15 @@ impl Pacer {
         Some(input)
     }
 
+    pub fn again(&mut self, input: Input) -> Option<Input> {
+        if self.answering {
+            self.pending.push_front(input);
+            return None;
+        }
+        self.answering = true;
+        Some(input)
+    }
+
     pub fn presented(&mut self) -> Option<Input> {
         let next = self.pending.pop_front();
         self.answering = next.is_some();

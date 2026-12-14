@@ -577,7 +577,7 @@ fn pointed(
         ..Reach::default()
     };
     assert_eq!(pointer.receive(reach), None);
-    let hovered = pointer.moved(session.frame(), at);
+    let hovered = pointer.moved(at);
     pointer.pressed(pointing);
     let clicked = pointer.released(session.frame(), pointing);
     let mut sent = Vec::new();

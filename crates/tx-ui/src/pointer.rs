@@ -60,7 +60,10 @@ pub enum Pointed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Aim {
-    Hover,
+    Hover {
+        screen: Option<Screen>,
+        at: Option<Spot>,
+    },
     Click {
         screen: Option<Screen>,
         at: Spot,
@@ -76,14 +79,21 @@ struct Pressed {
 }
 
 #[derive(Debug, Default)]
+enum Delivered {
+    #[default]
+    Unknown,
+    Region(Option<String>),
+}
+
+#[derive(Debug, Default)]
 pub struct Pointer {
     screen: Option<Screen>,
     at: Option<Spot>,
     pressed: Option<Pressed>,
-    region: Option<String>,
+    delivered: Delivered,
+    sent: Option<Spot>,
     stale: bool,
     held: bool,
-    hovering: bool,
 }
 
 fn region(frame: &Frame, at: Option<Spot>) -> Option<String> {
@@ -99,36 +109,40 @@ impl Pointer {
         if reach.held || elsewhere {
             self.pressed = None;
         }
-        self.stale |= reach.held || reach.withheld || reach.behind || elsewhere;
-        if reach.behind && !reach.held {
-            return self.hover();
+        let unsure = reach.held || reach.withheld || elsewhere;
+        self.stale |= unsure;
+        if unsure {
+            self.delivered = Delivered::Unknown;
+        } else if reach.behind {
+            self.delivered = Delivered::Region(None);
+            return Some(Aim::Hover {
+                screen: self.screen,
+                at: self.sent,
+            });
         }
         None
     }
 
-    fn hover(&mut self) -> Option<Aim> {
-        if self.hovering {
-            return None;
-        }
-        self.hovering = true;
-        Some(Aim::Hover)
-    }
-
-    pub fn moved(&mut self, frame: &Frame, at: Option<Spot>) -> Option<Aim> {
+    pub fn moved(&mut self, at: Option<Spot>) -> Option<Aim> {
+        let changed = at != self.at;
         self.at = at;
         if let Some(pressed) = &mut self.pressed
             && Some(pressed.at) != at
         {
             pressed.moved = true;
         }
-        if self.held || (!self.stale && region(frame, at) == self.region) {
+        if self.held || !(changed || self.stale) {
             return None;
         }
-        self.hover()
+        self.stale = false;
+        Some(Aim::Hover {
+            screen: self.screen,
+            at,
+        })
     }
 
-    pub fn left(&mut self, frame: &Frame) -> Option<Aim> {
-        self.moved(frame, None)
+    pub fn left(&mut self) -> Option<Aim> {
+        self.moved(None)
     }
 
     pub fn pressed(&mut self, pointing: Pointing) {
@@ -168,12 +182,20 @@ impl Pointer {
         };
         let frame = frame.filter(|_| !self.held);
         match aim {
-            Aim::Hover => {
-                self.hovering = false;
-                let region = region(frame?, self.at);
-                self.region.clone_from(&region);
-                self.stale = false;
-                Some(Message::Pointer(self.screen, Pointed::Hover(region)))
+            Aim::Hover { screen, at } => {
+                let Some(region) = frame
+                    .filter(|_| screen == self.screen)
+                    .map(|frame| region(frame, at))
+                else {
+                    self.stale = true;
+                    return None;
+                };
+                if matches!(&self.delivered, Delivered::Region(known) if *known == region) {
+                    return None;
+                }
+                self.delivered = Delivered::Region(region.clone());
+                self.sent = at;
+                Some(Message::Pointer(screen, Pointed::Hover(region)))
             }
             Aim::Click {
                 screen,
