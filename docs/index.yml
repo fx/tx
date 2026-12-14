@@ -24,11 +24,11 @@ specs:
     status: active
   - name: theming
     path: specs/theming/
-    description: Named appearance variables, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output.
+    description: Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output.
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, cell layout, keys and focus routing, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, pointer input, selection and copying, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -515,6 +515,9 @@ changes:
       - "0057"
       - "0058"
       - "0060"
+      - "0061"
+      - "0062"
+      - "0063"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -522,3 +525,24 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0052", "0053"]
+  - id: "0061"
+    name: draw-shapes-and-layers
+    path: changes/0061-draw-shapes-and-layers.md
+    description: Add the rule and layer nodes, rounding, outlines and padding, draw frames, rules and backgrounds as shapes over line glyphs, and stretch containers across their parent
+    spec: ui
+    status: draft
+    depends_on: ["0049", "0050", "0055"]
+  - id: "0062"
+    name: deliver-pointer-events
+    path: changes/0062-deliver-pointer-events.md
+    description: Deliver clicks with a count, and entering and leaving, to nodes that ask with click and hover, with a pointing cursor and a themed hover highlight, held while a dialog or approval takes input
+    spec: ui
+    status: draft
+    depends_on: ["0053", "0056", "0061"]
+  - id: "0063"
+    name: select-and-copy-text
+    path: changes/0063-select-and-copy-text.md
+    description: Select cells on any screen with the pointer and copy them as text on release and with Ctrl+Shift+C, a new reserved key, leaving line glyphs out, with a themed selection highlight
+    spec: ui
+    status: draft
+    depends_on: ["0061", "0062"]

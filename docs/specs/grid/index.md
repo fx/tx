@@ -360,7 +360,7 @@ The first thing a plugin will want to do with a chosen row is run something on i
 - A static grid has no viewport. A plugin with more rows than fit shows a driven grid, or supplies only the rows it wants shown.
 - Machine-readable output — JSON, CSV, TSV — is out of scope. A command that offers it writes it itself and never routes it through the grid.
 - Value formatting of every kind is out of scope: durations, dates, relative times, numbers, byte sizes, and truncation policy for a plugin's own text.
-- Pointer input, column reordering, resizable columns, multi-row selection, and in-place editing of a cell are out of scope. Multi-row selection stays out of scope although [Dialogs: Multi-Select](../dialogs/index.md#multi-select) exists: a driven grid never declares a multiple column, and its selection carries no list of rows.
+- Activating a row with the pointer, column reordering, resizable columns, multi-row selection, and in-place editing of a cell are out of scope. Multi-row selection stays out of scope although [Dialogs: Multi-Select](../dialogs/index.md#multi-select) exists: a driven grid never declares a multiple column, and its selection carries no list of rows.
 - Match highlighting within a cell is out of scope, as it is for [Dialogs](../dialogs/).
 - Running, spawning, or supervising a process is out of scope; the grid reports a chosen action and nothing more.
 - Printing exists only in a headless command and so only on the desktop. A driven grid exists only in a screen.
@@ -384,9 +384,11 @@ The first thing a plugin will want to do with a chosen row is run something on i
 - [Dialogs](../dialogs/)
 - [Theming](../theming/)
 - [Change 0057: Add Grid Nodes and Printing](../../changes/0057-add-grid-nodes-and-printing.md)
+- [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 
 ## Changelog
 
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0057-add-grid-nodes-and-printing](../../changes/0057-add-grid-nodes-and-printing.md) |
+| 2026-12-13 | Narrow the pointer exclusion to activating a row | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |

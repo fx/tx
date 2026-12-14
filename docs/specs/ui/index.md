@@ -2,11 +2,11 @@
 
 ## Overview
 
-A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys to the plugin as plain data.
+A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
 
-This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
+This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; and [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -34,10 +34,14 @@ type Screen = {
 
 type Size = { readonly columns: number; readonly rows: number };
 
-/** What an interactive node reports. The node's own spec owns `result`. */
+/** What an interactive node reports, or what the pointer did to a node
+    that asked. The node's own spec owns `result`; Pointer Input owns the rest. */
 type NodeEvent =
   | { readonly id: string; readonly type: "submit"; readonly result: unknown }
-  | { readonly id: string; readonly type: "cancel" };
+  | { readonly id: string; readonly type: "cancel" }
+  | { readonly id: string; readonly type: "click"; readonly count: number }
+  | { readonly id: string; readonly type: "enter" }
+  | { readonly id: string; readonly type: "leave" };
 ```
 
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
@@ -69,7 +73,7 @@ type NodeEvent =
 ### Description
 
 ```ts
-type Node = TextNode | RowNode | ColNode | BoxNode | ImageNode
+type Node = TextNode | RowNode | ColNode | BoxNode | LayerNode | RuleNode | ImageNode
           | SelectNode | InputNode      // owned by Dialogs
           | GridNode | GridSelectNode;  // owned by Grid
 
@@ -83,6 +87,14 @@ type Style = {
   fg?: Color;
   bg?: Color;
   bold?: boolean;
+  /** Round the corners of what the node draws around itself, when true. */
+  round?: boolean;
+  /** A line along the node's edge that takes no space: true, or its colour; false for none. */
+  outline?: boolean | Color;
+  /** Report a click on the node as an event with this id. */
+  click?: string;
+  /** Report the pointer entering and leaving the node as events with this id. */
+  hover?: string;
 };
 
 type Sizing = {
@@ -93,21 +105,35 @@ type Sizing = {
   height?: number;
 };
 
+/** Space between a container's edge and its children, in cells. */
+type Padding = {
+  pad?: number;
+  padX?: number;
+  padY?: number;
+};
+
 type TextNode = Style & Sizing & { type: "text"; text: string };
-type RowNode = Style & Sizing & { type: "row"; gap?: number; children: Node[] };
-type ColNode = Style & Sizing & { type: "col"; gap?: number; children: Node[] };
-type BoxNode = Style & Sizing & { type: "box"; title?: string; children: Node[] };
+type RowNode = Style & Sizing & Padding & { type: "row"; gap?: number; children: Node[] };
+type ColNode = Style & Sizing & Padding & { type: "col"; gap?: number; children: Node[] };
+type BoxNode = Style & Sizing & Padding & { type: "box"; title?: string; children: Node[] };
+type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
+type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type ImageNode = Sizing & { type: "image"; width: number; height: number }
                & ({ svg: string } | { src: string });
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height` or `gap` that is not a whole number of cells, zero or more, or a colour that is not `#rrggbb` MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
-- A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, or a `click` or `hover` that is not a non-empty string MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can. A member is defined only on the node types whose type above includes it: `pad` on a text node is ignored, not validated.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
-- `box` draws a frame one cell thick around its children, placed top to bottom, with `title` set into the top edge when present. The frame is drawn in the `chrome` appearance unless the box sets its own.
-- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children.
+- `box` draws a frame one cell thick around its children, placed top to bottom, with `title` set into the top edge when present; the frame's line MUST NOT run behind the title. The frame is drawn in the `chrome` appearance unless the box sets its own, and on the box's own background when the box has one, so a box with a background is filled to its outer edge.
+- `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it paints, and the earlier one shows wherever the later paints nothing, as [Drawing](#drawing) states. Images and outlines are drawn in layers above the cells, under the same section. A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding, along every axis on which it sets no `width` or `height`; along an axis on which it sets one, that size wins. Any other child takes the size of its content on every axis it does not size itself. A layer's content size is the widest and the tallest of its children's.
+- `rule` draws a straight line through the middle of its space: across it, one cell tall, when `vertical` is absent or `false`, or down it, one cell wide, when `vertical` is `true`. Its content size is one cell across the line and none along it, so its length is what its parent gives it: a rule in a column spans the column's width, and a vertical rule in a row spans the row's height. It is drawn in the `chrome` appearance unless it sets its own, as a box's frame is.
+- `round: true` rounds the corners of what the node draws around itself; `false`, like an absent `round`, rounds nothing. It rounds a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
+- `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour; `false`, like an absent `outline`, draws none.
+- `pad` insets a row's, column's, box's or layer's children from its edges by that many cells on every side. `padX` sets the left and right inset and `padY` the top and bottom, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding MUST add twice its inset to the node's content size along each axis; a node with a fixed `width` or `height` keeps it, and its children are given what is left inside the padding.
+- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover` and the padding members apply only to the node that sets them.
 - The vocabulary MAY grow. Removing a node type or a member, or changing what one means, is a breaking change to the plugin API.
 
 #### Scenario: An invalid description is refused whole
@@ -116,12 +142,84 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - **WHEN** the host receives it
 - **THEN** nothing of it is drawn, and the failure screen names the path to that node and its type
 
+#### Scenario: Padding grows a container
+
+- **GIVEN** a column whose first child is a row holding a box with `pad: 1` around a text node of 5 cells
+- **WHEN** it is laid out
+- **THEN** the box is 9 cells wide and 5 rows tall — the frame, one cell of padding on each side, and the text — and the text starts two cells right of and two rows below the box's top-left corner
+
+#### Scenario: A layer draws one child over another
+
+- **GIVEN** a layer holding a column with a background, then a text node `"badge"`
+- **WHEN** it is laid out in a 20 by 3 space
+- **THEN** the column fills all 20 by 3 cells, and `badge` is drawn over it in the top-left corner on the column's background
+
+#### Scenario: An outline takes no space
+
+- **GIVEN** two descriptions that differ only in that one gives a text node `outline: true`
+- **WHEN** both are laid out in the same space
+- **THEN** every cell is the same in both, and only the first draws a line around the text
+
+### Drawing
+
+- The host MUST draw a box's frame and a rule as continuous lines that run unbroken from cell to cell and meet at a frame's corners, and MUST draw a node's background as one continuous area over the cells it covers. Neither is drawn with characters of the font, so neither depends on the font's box-drawing glyphs or leaves a seam between cells.
+- What is drawn MUST still be laid out in cells. Each cell a frame or a rule passes through MUST hold a line glyph: the box-drawing character for that part of the line — `─`, `│`, a corner, or a rounded corner (`╭`, `╮`, `╰`, `╯`) where the box sets `round`. A title set into a frame holds its own characters, not line glyphs. A cell MUST record whether it holds a line glyph the host drew or a character a text node supplied: a `─` or `│` in a plugin's text is text, never a line glyph, though it is the same character. Tests, the same-layout requirement of [Cells and Layout](#cells-and-layout), and anything else that reads the screen as cells read these glyphs.
+- Nodes MUST be painted into the cells in the order of the description: a container before its children, and children in order. Each cell holds a background and at most one content — a character of text, one of the two cells of a two-cell character, or a line glyph — and keeps whatever was painted into it last:
+  - A node with a background of its own paints that background into every cell of its visible area and clears their content.
+  - Text paints its characters into their cells and leaves their backgrounds. A frame's title is text.
+  - A frame or a rule paints its line glyphs into their cells and leaves their backgrounds.
+  - Painting a cell's content, or clearing it with a background, MUST clear a two-cell character whole when the cell held either half of it: the other cell becomes blank and keeps its background. A two-cell character is never shown in part.
+  - Nothing is painted outside a node's visible area, which ends at the edges of its containers and of the screen. A two-cell character that does not fit whole is not painted, as [Cells and Layout](#cells-and-layout) states.
+- A dialog drawn over a plugin's screen under [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) MUST be painted into the cells after the whole description, and every cell it draws in takes the dialog's background and character.
+- The screen MUST be composed in these layers, each drawn over the ones before it, the same on every target:
+  1. The canvas: the theme's background.
+  2. Backgrounds, in paint order, each as one area over its node's visible area, so a later background covers an earlier one. Outside a rounded corner, what lay beneath the node shows.
+  3. Lines and characters: each line the host drew, shown only through the cells whose content is still its line glyph, and each character in its cell or cells. A later node therefore hides an earlier line wherever it paints a character, a line glyph or a background of its own, and the line stops at the edges of a title set into its frame.
+  4. Images, in paint order, each over the visible part of its area, whatever its place in the description: its picture, or its placeholder, is drawn over every background, line and character beneath it, and those show only where the picture itself is transparent. While an image is still loading, nothing is drawn for it, as [Images](#images) states. An image paints no cell: the cells beneath it keep what was painted into them, and that is what tests and copying read.
+  5. Outlines, in paint order, each along the edges of its node's visible area — along an edge a container cuts as well as along the node's own — except along cells into which a node painted after the outline's node painted a background of its own. Characters, lines and images do not hide an outline.
+  6. A dialog drawn over the screen: its cells, as painted, over everything of the screen beneath them, images and outlines included.
+  7. The hover highlight, under [Pointer Input](#pointer-input), and then the selection highlight, under [Selection and Copying](#selection-and-copying). Each is laid over everything beneath it, characters and images included, as [Theming: Highlights](../theming/index.md#highlights) states, and only over visible cells: the hover highlight over its target's visible area, the selection over the selected cells.
+- Whatever `round` rounds — a frame, a background, an outline or a hover highlight — MUST be rounded at the corners of its node's whole area. A corner that a container's edge cuts off is not drawn, so where a container cuts a rounded node, the cut edge meets the node's own edges square.
+- The approval screen and every diagnostic are whole screens of their own, composed the same way.
+- The lines, areas, rounding, layers and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
+- This section covers the frames of `box` nodes and rules. The frames of dialogs and the presentation of grids are drawn as [Dialogs: Presentation](../dialogs/index.md#presentation) and [Grid](../grid/) fix them.
+
+#### Scenario: A rounded frame
+
+- **GIVEN** a box with `round: true` and the title `logs`, 12 cells wide and 4 rows tall
+- **WHEN** it is drawn
+- **THEN** its corner cells hold `╭`, `╮`, `╰` and `╯`, its other edge cells hold `─` and `│` except where `logs` is set, the frame is drawn as one line with rounded corners, and that line does not run behind `logs`
+
+#### Scenario: A rule spans its column
+
+- **GIVEN** a column, laid out in a 30 by 5 space, holding a text node, a rule, and another text node
+- **WHEN** it is drawn
+- **THEN** the rule's row holds `─` in all 30 cells, and one unbroken line is drawn across them
+
+#### Scenario: An image stays on top
+
+- **GIVEN** a layer, laid out in a 20 by 4 space, holding a box, an image of 6 by 2 cells, and then a text node `over`
+- **WHEN** it is drawn after the image has loaded
+- **THEN** the image is drawn over its 6 by 2 cells — over the box's frame, and over `over` though `over` comes later — and the frame shows outside them; the cells beneath the image hold `over` in the first four cells of the top row, `─` in the next two, `│` in the first cell of the second row, and blanks in the rest
+
+#### Scenario: Half a wide character is never shown
+
+- **GIVEN** two layers, each laid out in a 10 by 1 space and holding a text node `中文` and then something over its left half or its right half: in the first, a text node `x`; in the second, a row with `padX: 1` holding a text node `y`
+- **WHEN** both are drawn, and the user selects the first two cells of each and copies them
+- **THEN** the first shows `x`, a blank, and `文` whole; the second shows a blank, `y`, and `文` whole; `中` is drawn in neither; and the copies hold `x` and ` y`
+
+#### Scenario: A later child hides an earlier line
+
+- **GIVEN** a layer, laid out in a 20 by 3 space, holding a box with no background, then a column holding a text node `note` and a rule
+- **WHEN** it is drawn
+- **THEN** the first four cells of the top row hold `note` and the box's frame is not drawn through them; the middle row holds `─` in all 20 cells, where the box's sides were too, and only the rule's line is drawn there; and the box's frame shows in the rest of the top row and in the bottom row
+
 ### Cells and Layout
 
 - Every size and position in a description MUST be in cells. One cell is the box of one character of the bundled monospace font; a plugin MUST NOT be able to learn or depend on its size in pixels.
-- A node with a `width` or `height` MUST be given exactly that size along that direction, cut off if its parent has less.
-- A node with neither takes the size of its content. A node whose content size depends on the width it is given — a [Grid](../grid/) flow, for instance — is given the width its parent has left, and its own spec states how it uses it.
-- Among the children of a row or column, those with `grow` MUST share equally the space left after the others are measured. Cells that do not divide evenly MUST go one each to the growing children in order, first to last.
+- A node with a `width` or `height` MUST be given exactly that size along that direction, cut off if its parent has less. An explicit size wins on its own axis over everything else that would size the node there: over `grow`, over the cross-axis stretch below, and over a layer's filling. Those apply only on an axis the node does not size itself.
+- Along its parent's direction, a node that sets no size on that axis and does not grow takes the size of its content. Across its parent's direction, a row, column, box, layer, rule or grid node that sets no size on that axis — no `height` in a row, no `width` in a column or a box — MUST be given the whole of the space its parent has across, so its frame, background or line reaches the parent's edge; any other node takes the size of its content. A box places its children top to bottom, so they stretch to its inner width; a layer places its children as [Description](#description) states. A node whose content size depends on the width it is given — a [Grid](../grid/) flow, for instance — is given the width its parent has left, and its own spec states how it uses it.
+- Among the children of a row or column, those with `grow` and no fixed size along the parent's direction MUST share equally the space left after the others are measured. Cells that do not divide evenly MUST go one each to the growing children in order, first to last.
 - Content that does not fit the space it is given MUST be cut off at the edge of that space. It MUST NOT be drawn outside it, wrap, or push other nodes.
 - The root node is given the whole available space.
 - Layout MUST be the same on every target for the same description and size.
@@ -137,6 +235,12 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - **GIVEN** one description of rows, columns and boxes and an available space of 80 by 24 cells
 - **WHEN** it is drawn on the desktop and on the web
 - **THEN** every node occupies the same cells on both
+
+#### Scenario: Containers stretch across their parent
+
+- **GIVEN** a column, laid out in a 40 by 10 space, holding a text node of 10 cells and a box holding a text node of 5 cells
+- **WHEN** it is laid out
+- **THEN** the text node is 10 cells wide, and the box's frame spans all 40 columns
 
 ### Keys
 
@@ -159,12 +263,123 @@ type Key = {
 - An interactive node's `id` MUST be a non-empty string, and no two interactive nodes in one description MAY share one. A description violating either is invalid.
 - While a dialog a plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, it takes the keys, per [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms); a focused node in the description beneath it receives none.
 - Keys MUST be delivered in the order pressed, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
+- Ctrl+Shift+C is one of the reserved keys, on every target and whether or not anything is selected; it copies the selection under [Selection and Copying](#selection-and-copying). Ctrl+C without Shift is an ordinary key and reaches the plugin.
 
 #### Scenario: A focused node takes its keys first
 
 - **GIVEN** a screen with a focused select node and a `key` handler
 - **WHEN** the user presses Down and then a key the select does not use
 - **THEN** the select moves its cursor and `key` is not called for Down, and `key` is called for the second key
+
+### Pointer Input
+
+The pointer reaches a plugin only through nodes that ask for it, with `click` and `hover`, and only as the `NodeEvent` members [Screens](#screens) lists. Only the primary button acts.
+
+- A node with `click` is a click target. A click — pressing and releasing the primary button with the pointer staying in the cell it was pressed in — on a click target MUST be delivered to the screen's `event` as `{ id, type: "click", count }`, where `id` is the target's `click` and `count` is the number of clicks made in quick succession at that place, as the platform counts them: 1 for a single click, 2 for the second click of a double click, 3 for the third.
+- When click targets overlap, a click MUST be delivered only to the topmost target under the pointer: a node drawn later is above one drawn earlier, so a child is above its container and a later child of a layer above an earlier one. One click delivers at most one event.
+- A press that moves to another cell before it is released selects, under [Selection and Copying](#selection-and-copying), and MUST NOT be delivered as a click.
+- A node with `hover` is a hover region. When the topmost region under the pointer changes, the host MUST deliver `{ id, type: "leave" }` for the region the pointer left and then `{ id, type: "enter" }` for the region it entered. Regions are told apart by `id`: moving between two nodes with the same `hover` delivers nothing. The pointer leaving the screen leaves its region.
+- For each id, the host MUST deliver `enter` and `leave` alternately, beginning with `enter`: a plugin never receives a `leave` for a region it was not told it entered, nor two `enter`s without a `leave` between them.
+- A target's or a region's area is the part of its node that is visible on screen. A node cut off entirely is neither.
+- While the pointer is over a click target, the host MUST show the platform's pointing cursor and MUST draw the theme's hover highlight over the topmost target's area, rounded when that node sets `round`. [Theming: Highlights](../theming/index.md#highlights) owns the highlight's appearance. No hover highlight is drawn while a selection is being dragged.
+- A `click` or `hover` id is the plugin's own. Several nodes MAY share one, and one MAY equal an interactive node's `id`; the event's `type` tells them apart.
+- Pointer events MUST NOT be delivered while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, or to a plugin whose screen is not shown or has failed. While they are not delivered, the host MUST show no hover highlight and no pointing cursor, and movement changes no region; the first movement after delivery resumes delivers the `leave` and `enter` that bring the region up to date.
+- Keys and pointer events MUST be delivered in the order the user produced them, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
+- A pointer event is neither a key the user pressed nor an event such a key caused. The capabilities [Plugin System: Capabilities](../plugin-system/index.md#capabilities) honours only while a plugin answers a key — writing to the clipboard and opening a plugin — are therefore refused while it answers a pointer event.
+- A select, input, grid or grid-select node answers no pointer input of its own. A click on one reaches only a target that contains it.
+- Pointer input is additional to the keyboard, which [Architecture: Product Shape](../architecture/index.md#product-shape) requires to operate everything. A plugin SHOULD offer a key for everything a click target or a hover region does; the host cannot know what a click means, so it does not check.
+
+#### Scenario: A double click
+
+- **GIVEN** a screen with a row whose `click` is `"open:3"`
+- **WHEN** the user double-clicks the row
+- **THEN** `event` receives `{ id: "open:3", type: "click", count: 1 }` and then `{ id: "open:3", type: "click", count: 2 }`, and a description is drawn after each
+
+#### Scenario: The topmost target takes the click
+
+- **GIVEN** a row with `click: "row"` holding a text node with `click: "remove"`
+- **WHEN** the user clicks the text node, and then the row beside it
+- **THEN** `event` receives a click for `"remove"` and then one for `"row"`, and nothing else
+
+#### Scenario: Entering and leaving
+
+- **GIVEN** a column with `hover: "menu"` holding a text node with `hover: "help"`
+- **WHEN** the pointer moves into the column, onto the text node, back onto the column, and out of the window
+- **THEN** `event` receives, in order, `enter` for `"menu"`, `leave` for `"menu"`, `enter` for `"help"`, `leave` for `"help"`, `enter` for `"menu"`, and `leave` for `"menu"`
+
+#### Scenario: A dialog holds the pointer
+
+- **GIVEN** a plugin awaiting `tx.select`, whose screen beneath the dialog holds click targets and a hover region the pointer was in when the dialog opened
+- **WHEN** the user clicks a target and moves the pointer out of the region, and then the dialog is answered and the pointer moves
+- **THEN** no event is delivered while the dialog is open, no highlight or pointing cursor is shown, and the first movement after it closes delivers `leave` for the region
+
+#### Scenario: A click is not a key press
+
+- **GIVEN** a plugin approved for `clipboard` that writes to the clipboard in `event`
+- **WHEN** the user clicks one of its click targets
+- **THEN** the write is refused, as it is in a plugin that writes while answering `enter` or `leave`
+
+### Selection and Copying
+
+The user selects with the primary button on any screen — a plugin's, a dialog over it, the approval screen, and every diagnostic — and copies what is selected as text. Selecting and copying belong to the user and the host: no plugin takes part in them or learns of them.
+
+- Pressing and moving the pointer to another cell MUST select a stream of cells between the cell pressed and the cell under the pointer, inclusive. The two cells are put in reading order — by row, then by column — whichever way the pointer moved, and the stream runs from the earlier to the later: the rest of the earlier cell's row, every row between, and the later cell's row up to and including it. Dragging either way between the same two cells selects the same cells. With Alt held at the press, it MUST select instead the rectangle of every row and every column between the two cells, whichever corner the pointer moved to. Once the pointer has moved, the selection follows it, including back to the cell pressed.
+- A double click away from any click target MUST select the word under the pointer: the run of cells on that row that show a character other than a space, bounded by blank cells, line glyphs and the edge of the screen. Only a line glyph the host drew, under [Drawing](#drawing), bounds a word; a box-drawing character a text node supplied is part of the word like any other character. A double click on a blank cell or a line glyph selects nothing. A triple click away from any click target MUST select the whole row.
+- Over a click target, a second and third click are clicks with their count under [Pointer Input](#pointer-input), and select nothing.
+- Selected cells MUST be shown under the theme's selection highlight, which [Theming: Highlights](../theming/index.md#highlights) owns. The selection marks cells, not content: it stays on the same cells when a new description is drawn, and cells that a smaller screen no longer has are not selected.
+- Releasing the button after a press that moved, and after a double or triple click that selected something, MUST copy the selection. Ctrl+Shift+C MUST copy the selection, and does nothing when nothing is selected.
+- The copied text MUST be built from what the selected cells show when it is copied: on each row, the characters of the selected cells from left to right, with a blank cell and a cell holding a line glyph each copied as a space — only a line the host drew, under [Drawing](#drawing); a box-drawing character a text node supplied copies as itself; a two-cell character copied whole when either of its cells is selected; trailing spaces removed from every row; and the rows joined by line feeds. Text that is empty once built MUST NOT be written, leaving the clipboard as it was.
+- Copying MUST NOT need a capability, MUST NOT run any plugin, and MUST NOT tell a plugin what was selected or copied. Where the platform refuses the write, the clipboard is left as it was and nothing fails.
+- The selection stays shown after it is copied, until the user presses any key other than Ctrl+Shift+C, clicks without moving, or starts another selection. A key that clears the selection is still handled as it would be otherwise; a modifier pressed on its own is not a key press. A click without moving that lands on a click target is also delivered as a click.
+- Selecting MUST work while pointer events are held under [Pointer Input](#pointer-input), so text under a dialog, on the approval screen or in a diagnostic can be copied.
+
+#### Scenario: A selection across boxes leaves the frames out
+
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
+- **WHEN** the user drags across the whole of the second row and releases
+- **THEN** the clipboard holds ` left 中x    right one`: each frame's `│` became a space, the wide character came whole, and the trailing spaces were removed
+
+#### Scenario: A backward drag selects what a forward drag does
+
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
+- **WHEN** the user presses on the `o` of `one` and drags up and left to the `l` of `left`, and releases
+- **THEN** the clipboard holds `left 中x    right o`, exactly what a drag from the `l` to the `o` copies
+
+#### Scenario: A rectangle
+
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
+- **WHEN** the user holds Alt and drags from the second column of the first row to the fifth column of the third row
+- **THEN** the clipboard holds an empty line, `left`, and an empty line, joined by line feeds, because the frame's top edge and the blank row below the text copied as spaces and were trimmed
+
+#### Scenario: Box-drawing characters in text are copied
+
+- **GIVEN** a box 20 cells wide at the left edge of the screen, holding a text node `a─b │ c`
+- **WHEN** the user drags across the whole row holding the text and releases, and then double-clicks the `a`
+- **THEN** the first copy holds ` a─b │ c`: the frame's left edge became a space, its right edge was trimmed, and the text's own `─` and `│` came through; the double click selects and copies `a─b`
+
+#### Scenario: A double click takes a word
+
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space, with no click target in it
+- **WHEN** the user double-clicks the `g` of `right`
+- **THEN** `right` is selected and copied
+
+#### Scenario: Ctrl+Shift+C never reaches the plugin
+
+- **GIVEN** a plugin that records every key it receives, with nothing selected
+- **WHEN** the user presses Ctrl+Shift+C, then selects text and presses Ctrl+Shift+C again
+- **THEN** the plugin recorded neither press, the clipboard was unchanged by the first, and the second copied the selection
+
+#### Scenario: A key clears the selection and is still delivered
+
+- **GIVEN** a selection on a plugin's screen
+- **WHEN** the user presses Down
+- **THEN** the selection is no longer shown and the plugin receives Down as usual
+
+#### Scenario: Copying a diagnostic
+
+- **GIVEN** the failure screen of a plugin that threw
+- **WHEN** the user triple-clicks the row holding the exception's message
+- **THEN** that row's text is copied, though the failed plugin cannot run
 
 ### Images
 
@@ -213,6 +428,60 @@ A list with a filter, a cursor, a scrolling window and key hints is a lot of beh
 
 Plugins written for `tx` print through terminals as well as drawing on its own canvas, and [Grid](../grid/) aligns columns in both. The measure above is the one modern terminals and the `wcwidth` family of functions converge on — East Asian Width for wide characters, the emoji sequence rules for emoji, zero for combining marks — applied to whole grapheme clusters, so a character with its accents, or a family emoji, never splits across cells or puts the cursor between its parts. Capping a cluster at two cells keeps every glyph inside the box a terminal would give it. Ambiguous characters take one cell because `tx` draws outside an East Asian context and the bundled font draws them narrow. Controls draw nothing because a plugin cannot move the cursor; a tab has no tab stops to move to.
 
+### Why Frames Are Drawn as Lines but Laid Out as Glyphs
+
+A frame built from the font's box-drawing characters is only as good as the font: the characters leave gaps between cells at some sizes, their corners cannot be rounded, and a background drawn behind each run of text cannot be rounded either. Drawing frames, rules and backgrounds as shapes removes all three and lets a plugin draw an interface that does not look like text art. Keeping a line glyph in every cell a line passes through keeps the screen readable as cells: a test asserts a frame exactly as it asserts text, the two targets are compared cell for cell, and a selection can tell a frame from the text inside it. The cell records that the host drew the line, rather than relying on which character it holds, because a plugin may write the same characters in its own text and that text must copy as written. Showing each line only through the cells that still hold its glyph also makes a node drawn later hide an earlier line exactly as it hides earlier text, and no renderer has to decide it.
+
+### Why the Screen Is Composed in Layers
+
+The cells decide everything a node paints into them: a later node replaces what an earlier one left wherever it paints, the same for characters, lines and backgrounds, so a layer's order means one thing, and a test reads the result as cells. A two-cell character is cleared whole when either half is painted over, because a character cut in half is a glyph no cell can hold.
+
+What is not made of cells sits in layers above them. An image is a picture drawn at the display's resolution and paints no cell of its own; cutting it to the shape of every cell a later node paints would serve an overlay no plugin needs, and drawing images over the cells is what the renderer already does. An outline marks a node, often one that holds a picture, so it sits above images; it is a line along cell edges, so it covers at most a picture's outermost pixels. A dialog over the screen hides everything of the screen beneath it, as the host already cuts images away under one. The two highlights answer the user, so they go over everything, images included; the selection is over the hover highlight because it is what the user chose.
+
+How the rules answer the combinations a reader will ask about:
+
+| Over | Under | Result |
+|------|-------|--------|
+| Later text | Earlier line | The line is hidden in the text's cells and shown in the rest |
+| Later text | Earlier background | The background stays; the text is drawn on it |
+| Later text | Earlier half of a two-cell character | The whole character is cleared; its other cell is blank on its own background |
+| Later background | Earlier text, line or background | All hidden in its area; outside a rounded corner the earlier background shows |
+| Later frame or rule | Earlier text or line | Hidden in the cells of the new line glyphs |
+| A frame's title | Its own frame | The title is text; the frame's line stops at its edges |
+| Later background | Earlier outline | The outline is hidden along those cells |
+| Later text, frame or image | Earlier outline | The outline stays shown |
+| Image, loaded or a placeholder | Anything in the cells, earlier or later | The image is drawn over it, except through transparent pixels |
+| Image, loading | Anything | Nothing is drawn for it; what is beneath shows |
+| Later image | Earlier image | The later is drawn over the earlier, which shows through its transparent pixels |
+| Outline | Image | The outline is drawn over the image |
+| Dialog | Anything of the screen | The dialog hides it in every cell it draws in |
+| Hover or selection highlight | Anything | Laid over it at the highlight's opacity |
+| Container edge | Any node | Nothing is painted or drawn beyond it; an outline runs along it; a rounded corner cut off is not drawn, and the cut edge is square |
+
+### Why Containers Stretch Across Their Parent
+
+A frame, a background or a rule that stops at its content's width rarely means anything; it is almost always meant to reach its parent's edge, and without the stretch every plugin computes that width itself from the size `view` was given. Text, images and interactive nodes keep their content size, because a highlighted word should stay word-sized and the interactive nodes' own specs fix how they fit their content. A node that sets its size across its parent keeps it, so the stretch is a default and never a constraint.
+
+### Why Pointer Input Is Additional
+
+`tx` is driven from the keyboard, and the host's own screens and every interactive node stay keyboard-operable. Pointer input is offered because a menu, a tab or a row is quicker to click than to reach by keys, not as a second way the interface must work. The host asks plugins to keep a key for every click but cannot check it: it does not know what a click does.
+
+### Why Only Nodes That Ask Receive the Pointer
+
+Delivering every press and movement with its cell would hand plugins a stream of coordinates to hit-test against a layout only the host computed. A node that asks with an id moves hit-testing to the host, where the layout is, and keeps the plugin's side to what it already does for interactive nodes: react to an event with an id. The topmost target alone takes a click so that one click is one event; a plugin that nests a button in a clickable row gets the button's click, not both.
+
+### Why Enter and Leave Always Alternate
+
+A plugin that expands a menu on `enter` and collapses it on `leave` breaks if it ever sees one without the other. The host therefore holds the region still while it cannot deliver — under a dialog, under approval — rather than dropping the events it could not send, and brings the plugin up to date with the next movement. It does not re-check the region after every description, because a plugin whose `enter` moves the region away from a still pointer would then be sent `leave` and `enter` without end.
+
+### Why Selection Belongs to the Host
+
+Everything on screen is drawn, so there is no text the platform could select on its own. Selection is the user reading the screen, the same on every screen whoever drew it, so the host owns it: a plugin cannot interfere with it, needs no capability for the user to copy its text, and learns nothing of what the user took. Selecting cells rather than content is what a terminal does and what the cells already are; line glyphs the host drew copy as spaces so that a frame never ends up in copied text while the text beside it keeps its columns, and the same characters written by a plugin copy as themselves.
+
+### Why Ctrl+Shift+C
+
+Ctrl+Shift+C is the copy key of terminals on Linux, which is the look `tx` takes, and it leaves Ctrl+C to plugins, for which it often means "stop". It is reserved whether or not anything is selected, so what it does never depends on something the plugin cannot see. Copying on release is the other terminal convention and needs no key at all.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -220,16 +489,19 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 ## Constraints
 
 - There is no scrolling container, no text wrapping, and no absolute positioning in 3.0.0. A plugin that shows more than fits must window its own content or use a node that has a viewport of its own.
-- Pointer and touch input are not delivered to plugins, and text on screen cannot be selected with a pointer. Copying is by the `clipboard` capability.
+- Touch input is not delivered to plugins, buttons other than the primary one and the scroll wheel do nothing, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input).
 - The interface is drawn on a GPU surface and exposes no accessibility tree. This is a known gap.
 - Animation is not expressible: a description is static until the next one.
+- On a desktop whose window manager takes Alt with a drag for itself, the rectangular selection is not available; nothing replaces it.
 - Text entry is by key events; input methods that compose characters are not specified.
 
 ## Open Questions
 
-- How are pointer and touch input delivered? At minimum, activating a row of an interactive node and pressing a described button; whether plugins receive pointer events at all is undecided. This gates any phone target.
+- How is touch input delivered, and how is a row of a select or grid-select activated, a column opened, or a dialog dismissed with the pointer? This gates any phone target.
+- Should a click count as a key the user pressed for the capabilities that need one — writing to the clipboard and opening a plugin? Today it does not, so a launcher opens a plugin from a key only. A click is as deliberate as a key press; entering and leaving a region are not, and would not count whatever the answer.
+- Should the scroll wheel be delivered, or move a node's viewport? It does nothing today.
 - Should there be a scrolling container, and wrapped text?
-- Should text on screen be selectable with a pointer, on the desktop and on the web?
+- Should a selection on the Linux desktop also become the primary selection, pasted with the middle button, as terminals do?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
 - Should a description be able to request animation, such as a spinner, without the plugin running a timer?
 - Should vector images be drawn at the display's density rather than at the size their own markup states? The prototype needed markup about twice the on-screen size to stay sharp.
@@ -243,6 +515,9 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Grid](../grid/)
 - [Theming](../theming/)
 - [Change 0049: Render the UI Tree](../../changes/0049-render-the-ui-tree.md)
+- [Change 0061: Draw Shapes and Layers](../../changes/0061-draw-shapes-and-layers.md)
+- [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
+- [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 
 ## Changelog
 
@@ -250,3 +525,6 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |
 | 2026-12-12 | Decide how many cells a character occupies | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |
+| 2026-12-13 | Add `rule`, `layer`, `round`, `outline` and padding; draw frames, rules and backgrounds as shapes over line glyphs; stretch containers across their parent | [0061-draw-shapes-and-layers](../../changes/0061-draw-shapes-and-layers.md) |
+| 2026-12-13 | Deliver clicks, entering and leaving to nodes that ask with `click` and `hover`; show a pointing cursor and a hover highlight over click targets; resolve whether plugins receive pointer events | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
+| 2026-12-13 | Select cells with the pointer on every screen and copy them as text, on release and with Ctrl+Shift+C; resolve whether text on screen can be selected | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
