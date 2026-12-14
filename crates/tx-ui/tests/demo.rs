@@ -69,15 +69,15 @@ fn the_demonstration_plugin_draws_every_kind_of_node() {
     assert_eq!(
         session.frame().text()[..11],
         [
-            "┌─tasks──────────────────────────────────────┐",
-            "│> [x] describe a screen as a tree of nodes  │",
-            "│  [x] lay it out in cells                   │",
-            "│  [x] measure 漢字 and emoji 🎉 as two cells│",
-            "│  [x] reload the plugin on screen           │",
-            "│  [x] draw vector and raster images         │",
-            "│  [x] resolve theme variables               │",
-            "│  [ ] run on the web                        │",
-            "└────────────────────────────────────────────┘",
+            "┌─tasks────────────────────────────────────────────────────┐",
+            "│> [x] describe a screen as a tree of nodes                │",
+            "│  [x] lay it out in cells                                 │",
+            "│  [x] measure 漢字 and emoji 🎉 as two cells              │",
+            "│  [x] reload the plugin on screen                         │",
+            "│  [x] draw vector and raster images                       │",
+            "│  [x] resolve theme variables                             │",
+            "│  [ ] run on the web                                      │",
+            "└──────────────────────────────────────────────────────────┘",
             "",
             "┌─progress (svg)────────────────┐  ┌─asset (png)─┐",
         ]
@@ -128,8 +128,14 @@ fn the_demonstration_plugin_follows_its_keys() {
         block_on(session.press(&press(name, None, Modifiers::default()).expect("a known key")));
     }
     let text = session.frame().text();
-    assert_eq!(text[2], "│> [ ] lay it out in cells                   │");
-    assert_eq!(text[18], "5/7 done  key: space  60x24");
+    assert_eq!(
+        text[2],
+        "│> [ ] lay it out in cells                                 │"
+    );
+    assert_eq!(
+        text[18],
+        "5/7 done  key: space                                   60x24"
+    );
 }
 
 #[test]
@@ -139,8 +145,8 @@ fn the_demonstration_plugin_names_roles_for_the_theme_to_draw() {
     let ink = |column: u16, row: u16| session.frame().cell(column, row).map(|cell| cell.ink);
     assert_eq!(ink(0, 0), Some(theme.paint(Variable::Chrome, None)));
     assert_eq!(ink(1, 1), Some(theme.paint(Variable::Cursor, None)));
-    assert_eq!(ink(42, 1), Some(theme.paint(Variable::Cursor, None)));
-    assert_eq!(ink(43, 1), Some(theme.canvas()));
+    assert_eq!(ink(58, 1), Some(theme.paint(Variable::Cursor, None)));
+    assert_eq!(ink(59, 1), Some(theme.paint(Variable::Chrome, None)));
     assert_eq!(ink(3, 2), Some(theme.paint(Variable::Muted, None)));
     assert_eq!(ink(3, 7), Some(theme.paint(Variable::Content, None)));
     assert_eq!(ink(0, 18), Some(theme.paint(Variable::Strong, None)));
@@ -215,7 +221,7 @@ fn the_demonstration_plugin_lists_a_dialog_scenario_for_each_behaviour() {
     keys(&mut session, &["escape"]);
     assert_eq!(
         session.frame().text()[1],
-        "│> [x] describe a screen as a tree of nodes  │"
+        "│> [x] describe a screen as a tree of nodes                │"
     );
 }
 
@@ -443,7 +449,10 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
         SIZE,
     ));
     assert_eq!(session.failure(), None);
-    assert_eq!(session.frame().text()[1], "│listing the installed plugins│");
+    assert_eq!(
+        session.frame().text()[1],
+        "│listing the installed plugins                             │"
+    );
     woken.recv().expect("the listing completes");
     block_on(session.resume());
     let text = session.frame().text();

@@ -15,11 +15,15 @@ mod width;
 pub use approval::{Approval, Directory, Located, Opening, admitted, fits, grant, refusal, screen};
 pub use colour::hues_enabled;
 pub use description::{
-    Color, Content, Description, Interactive, Invalid, Node, Sizing, Source, Style, validate,
+    Color, Content, Description, Interactive, Invalid, Node, Outline, Padding, Sizing, Source,
+    Style, validate,
 };
 pub use grid::{Grid, printed};
 pub use keys::{Key, Modifier, Modifiers, Pacer, Press, Reserved, pasted, press};
-pub use layout::{Cell, Drawing, Frame, Glyph, Nodes, Placement, Rect, Run, Size, compose, layout};
+pub use layout::{
+    Area, Cell, Corner, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Run,
+    Size, Stroke, compose, layout,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use picture::load;
 pub use picture::{

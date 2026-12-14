@@ -173,12 +173,12 @@ fn a_growing_flow_is_measured_at_the_width_it_is_drawn_at() {
     assert_eq!(
         drawn(&nested, 20, 8),
         [
-            "ab     one",
-            "       two",
-            "       three",
-            "       four",
-            "       five",
-            "       six",
+            "ab        one",
+            "          two",
+            "          three",
+            "          four",
+            "          five",
+            "          six",
             "below",
             ""
         ]

@@ -185,7 +185,7 @@ fn the_demonstration_plugin_lists_its_grid_scenarios_and_draws_a_table() {
     keys(&mut session, &["escape", "escape"]);
     assert_eq!(
         session.frame().text()[1],
-        "│> [x] describe a screen as a tree of nodes  │"
+        "│> [x] describe a screen as a tree of nodes                │"
     );
 }
 
