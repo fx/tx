@@ -6,7 +6,7 @@
 
 Each dialog comes in two forms that are one dialog rather than two that could drift apart. A plugin's screen MAY ask a question and wait for the answer, with `tx.select` and `tx.input`; or it MAY place a dialog inside its own screen as a node of its [UI](../ui/) description and be told the answer as an event. Confirm and every other dialog are outside this specification.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0056](../../changes/0056-add-select-and-input-nodes.md) plans the work.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0056](../../changes/0056-add-select-and-input-nodes.md) plans the work; [Change 0068](../../changes/0068-paste-into-screens.md) plans the further paste shortcuts and pasting on the web.
 
 ## Background
 
@@ -341,7 +341,7 @@ The height this section measures against is the height the dialog has: for the p
 - An input MUST show the request message and the current value.
 - An input MUST begin with the request's initial value when one is supplied and MUST begin with an empty value otherwise.
 - Printable input MUST append to the current value in typed order.
-- Pasting with the platform's paste shortcut MUST append the pasted text whole, in order, with control characters — line breaks included — left out, so a pasted line break never submits. Pasting is the host's behavior: it MUST NOT give the plugin any access to the clipboard, and needs no capability.
+- A paste, under [UI: Paste](../ui/index.md#paste), which owns the paste shortcuts and where the pasted text comes from on each target, MUST append the pasted text whole, in order, with control characters — line breaks included — left out, so a pasted line break never submits. Pasting is the host's behavior: it MUST NOT give the plugin any access to the clipboard, and needs no capability.
 - Backspace MUST remove the last character of the current value and MUST do nothing when the value is empty.
 - Any other key MUST leave the value unchanged.
 - Enter MUST resolve with the current value exactly as entered, including the empty string; whether an empty value is acceptable belongs to the plugin.
@@ -664,7 +664,7 @@ A plugin whose screen is more than one question — a browser with a list beside
 
 - A `select` node and an `input` node MUST each carry an `id` and the `request` the promise form would take. [UI: Keys](../ui/index.md#keys) owns the rules an `id` obeys.
 - A dialog node is an interactive node under [UI: Keys](../ui/index.md#keys), which owns routing: at most one node of a description is focused, a key is offered to it first, and a key it consumes does not reach the screen's `key` handler. `focus: true` marks the node as the one answering keys; an absent `focus` means it answers none.
-- The keys a node consumes are decided by which key was pressed, not by whether it did anything where the reader is, so a screen can rely on them. A focused select MUST consume Up, Down, Home, End, Page Up, Page Down, Left, Right, Enter, Escape, Backspace, printable input, the platform's paste shortcut, and — under the Tab binding only — Tab and Shift+Tab. A focused input MUST consume Enter, Escape, Backspace, printable input, and the platform's paste shortcut. A node MUST NOT consume any other key: a key pressed with Ctrl, Alt, or Meta other than the paste shortcut, a function key, Tab under the Enter binding, and the arrow keys at an input all reach the screen's `key` handler.
+- The keys a node consumes are decided by which key was pressed, not by whether it did anything where the reader is, so a screen can rely on them. A focused select MUST consume Up, Down, Home, End, Page Up, Page Down, Left, Right, Enter, Escape, Backspace, printable input, a paste, and — under the Tab binding only — Tab and Shift+Tab. A focused input MUST consume Enter, Escape, Backspace, printable input, and a paste. A node MUST NOT consume any other key: a key pressed with Ctrl, Alt, or Meta other than a paste shortcut, a function key, Tab under the Enter binding, and the arrow keys at an input all reach the screen's `key` handler.
 - The host MUST keep a node's interaction state — active option, filter text, ticks, open columns, entered text, and the window each column is on — for as long as consecutive descriptions carry a node of the same type with the same `id` and a `request` equal in value to the previous one. A node whose `id` was not in the previous description, or whose `request` differs from the one last described under that `id`, MUST be a new dialog starting afresh, as MUST a node described again after a description that left it out. A change to `focus`, to `keyHints`, or to the space the node has MUST NOT restart it.
 - A dialog MUST report at most one event. A `submit` event MUST carry exactly what the promise form would resolve with — a `SelectResult` for a select, the entered string for an input — and a `cancel` event MUST be reported where the promise form would resolve with `undefined`. Each event MUST carry the node's `id` and MUST be delivered through `Screen.event` once the dialog has settled.
 - After its event, a node MUST consume no key, MUST run no animation, and MUST keep showing its last state until it becomes a new dialog. A plugin asks again by describing a new `id` or a different request.
@@ -843,6 +843,7 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 - [Change 0056: Add Select and Input Nodes](../../changes/0056-add-select-and-input-nodes.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
+- [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
 
 ## Changelog
 
@@ -852,3 +853,4 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 | 2026-12-12 | Correct the multiple-column reference rendering to the width a frame fitting its content gives | [0056-add-select-and-input-nodes](../../changes/0056-add-select-and-input-nodes.md) |
 | 2026-12-13 | A dialog answers no pointer input while the rest of the screen may | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Selecting and copying a dialog's text belongs to the screen | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
+| 2026-12-14 | A paste is any of the paste shortcuts, or on the web any paste the page receives, as UI: Paste defines; a focused select or input still takes it first, as before | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |

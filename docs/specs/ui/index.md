@@ -2,11 +2,11 @@
 
 ## Overview
 
-A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
+A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, text the user pastes, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
 
-This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
+This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; and [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; and [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -28,6 +28,8 @@ type Screen = {
   key?(key: Key): void;
   /** Something a node reported, such as a submitted selection. */
   event?(event: NodeEvent): void;
+  /** Text the user pasted that no focused node consumed. Owned by Paste below. */
+  paste?(text: string): void;
   /** Arguments this screen was opened with. Called before the first view. */
   open?(args: readonly string[]): void;
 };
@@ -47,8 +49,8 @@ type NodeEvent =
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
 - `view` MUST return the description of the entire screen. The host MUST NOT keep any part of a previous description: what is on screen is exactly the latest description.
 - `view` MUST be given the space available to the plugin, in cells.
-- The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key or event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available.
-- Chunks of a streamed response, under [Plugin System: Streamed Responses](../plugin-system/index.md#streamed-responses), that arrive for a plugin while the description that followed its previous delivery has not yet been drawn MUST be held, and then delivered together and followed by one description, so a stream asks for at most one description per frame drawn. Holding chunks MUST NOT hold back a key or a pointer event.
+- The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key, a paste or an event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available.
+- Chunks of a streamed response, under [Plugin System: Streamed Responses](../plugin-system/index.md#streamed-responses), that arrive for a plugin while the description that followed its previous delivery has not yet been drawn MUST be held, and then delivered together and followed by one description, so a stream asks for at most one description per frame drawn. Holding chunks MUST NOT hold back a key, a paste or a pointer event.
 - The host MAY ask for a description at any other time, and MAY ask more than once for the same state. `view` MUST therefore be free of side effects the user could observe; a plugin that changes its state in `view` has undefined presentation.
 - When a screen is opened with arguments — from the command line or by its own command — `open` MUST be called with them before the first `view`. A screen with no `open` ignores arguments.
 - A plugin whose screen is not being shown MUST NOT be asked for a description.
@@ -294,7 +296,7 @@ type Key = {
 };
 ```
 
-- Every key the user presses while a plugin's screen is shown MUST be delivered to that plugin, except the keys [Architecture: Application Shell](../architecture/index.md#application-shell) reserves, which MUST NOT be.
+- Every key the user presses while a plugin's screen is shown MUST be delivered to that plugin, except the keys [Architecture: Application Shell](../architecture/index.md#application-shell) reserves, which MUST NOT be, and the paste shortcuts, which are pastes under [Paste](#paste) and are not delivered as keys.
 - Key names and modifier reporting MUST be the same on every target for the same physical key press, so a plugin handles keys once.
 - A description MAY mark one interactive node — a node type whose spec says it answers keys — with `focus: true`. A key MUST be offered first to that node. A key the node consumes MUST NOT also reach the screen's `key` handler; a key it does not consume MUST.
 - More than one focused node in a description MUST be a plugin failure.
@@ -310,6 +312,63 @@ type Key = {
 - **GIVEN** a screen with a focused select node and a `key` handler
 - **WHEN** the user presses Down and then a key the select does not use
 - **THEN** the select moves its cursor and `key` is not called for Down, and `key` is called for the second key
+
+### Paste
+
+The user pastes text into a screen as into any text field: with a paste shortcut, or on the web from the browser's own menu. Pasting belongs to the user and the host, as copying does; a plugin is handed the text the user chose to paste, and nothing else of the clipboard.
+
+- The paste shortcuts MUST be Ctrl+V, Ctrl+Shift+V and Shift+Insert, each with no other modifier, on every target. Pressing one while a plugin's screen is shown MUST be a paste, whether or not the screen offers `paste` and whether or not the clipboard holds text. On the web, every paste the browser raises on the page — from one of those keys or from its own menu — MUST be a paste, and a paste shortcut that raises none pastes nothing.
+- The pasted text MUST be, on the desktop, the plain text the system clipboard holds when the shortcut is pressed, and on the web, the plain text the browser hands the page with its paste event. The host MUST NOT read the clipboard in any other way on the web, so pasting asks for no browser permission.
+- A paste MUST be offered first to the focused node, as a key is, and to a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` while one is open. A node or dialog whose spec says it consumes a paste takes it, and `paste` MUST NOT be called. Otherwise the text MUST be delivered to the screen's `paste` handler. A screen with no `paste` handler receives nothing: the paste is not delivered as a key either.
+- Before the text is delivered to `paste`, each carriage return followed by a line feed, and each carriage return on its own, MUST become one line feed. Line feeds and tabs MUST be kept, and every other control character — the rest of U+0000 to U+001F, U+007F, and U+0080 to U+009F — MUST be removed. Text that is empty once this is done MUST NOT be delivered.
+- Text longer than the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets for one paste, measured in UTF-8 bytes once normalised, MUST NOT be delivered, whole or in part. The user is shown nothing and the plugin is told nothing.
+- Pasting MUST NOT need a capability and MUST NOT give a plugin access to the clipboard: it receives only the text of a paste the user made, when the user made it. Reading the clipboard is not offered, under [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
+- A paste does not count as a key the user pressed, nor as an event such a key caused. The capabilities [Plugin System: Capabilities](../plugin-system/index.md#capabilities) honours only while a plugin answers a key — writing to the clipboard and opening a plugin — are therefore refused while it answers `paste`.
+- A paste MUST be delivered in order with keys and pointer events, and answered — its handler run and the next description drawn — before the next is delivered.
+- Nothing pasted MUST reach a plugin while the approval screen or a diagnostic is shown, or a plugin whose screen is not shown or has failed.
+- A paste clears the selection as a key does, under [Selection and Copying](#selection-and-copying), and is still delivered.
+
+#### Scenario: Pasted text reaches the screen
+
+- **GIVEN** a screen with `paste` and `key` handlers and no focused node, and a clipboard holding `one`, a carriage return and a line feed, `two`, a carriage return, `three`, a tab, `four`, an escape character and `x`
+- **WHEN** the user presses Ctrl+V on the desktop, or pastes in a browser
+- **THEN** `paste` is called once with `one\ntwo\nthree\tfourx`, and `key` is not called
+
+#### Scenario: Every paste shortcut pastes
+
+- **GIVEN** a screen with `paste` and `key` handlers, and a clipboard holding `ab`, on the desktop and in a browser
+- **WHEN** the user presses Ctrl+V, then Ctrl+Shift+V, then Shift+Insert, then V with Ctrl and Alt
+- **THEN** `paste` is called with `ab` three times, and `key` is called only for the last press
+
+#### Scenario: A focused input takes the paste
+
+- **GIVEN** a screen with a `paste` handler and a focused input node, and a clipboard holding `ab`
+- **WHEN** the user presses Ctrl+V
+- **THEN** the input's value ends with `ab`, and `paste` is not called
+
+#### Scenario: A screen without a paste handler gets nothing
+
+- **GIVEN** a screen with a `key` handler and no `paste` handler, and a clipboard holding `ab`
+- **WHEN** the user presses Ctrl+V
+- **THEN** `key` is not called, and nothing else is delivered
+
+#### Scenario: A paste past the bound is dropped
+
+- **GIVEN** a screen with a `paste` handler
+- **WHEN** the user pastes text of exactly the bound, and then text one byte longer
+- **THEN** `paste` is called once, with the first, and the second is delivered in no part
+
+#### Scenario: A paste is not a key press
+
+- **GIVEN** a plugin approved for `clipboard` and `plugins` whose `paste` handler writes to the clipboard and opens another plugin
+- **WHEN** the user pastes
+- **THEN** the write and the opening are both refused
+
+#### Scenario: Nothing is pasted into the approval screen
+
+- **GIVEN** the approval screen for a plugin with a `paste` handler
+- **WHEN** the user presses Ctrl+V
+- **THEN** nothing is approved, and once the user approves, the plugin has received no paste
 
 ### Pointer Input
 
@@ -530,6 +589,12 @@ Everything on screen is drawn, so there is no text the platform could select on 
 
 Ctrl+Shift+C is the copy key of terminals on Linux, which is the look `tx` takes, and it leaves Ctrl+C to plugins, for which it often means "stop". It is reserved whether or not anything is selected, so what it does never depends on something the plugin cannot see. Copying on release is the other terminal convention and needs no key at all, which is why the maintainer kept Ctrl+Shift+C when a browser was found to take it for itself: on the web, where a browser may claim the key, releasing a selection still copies, as [Architecture: Reserved Keys](../architecture/index.md#reserved-keys) records.
 
+### Why a Paste Is the Host's
+
+A dialog's text input already takes a paste as the host's behaviour, with no capability, because the user chose what to paste and when; a screen of the plugin's own is no different. Under [Architecture: Trust Posture](../architecture/index.md#trust-posture) the user decides what to install, and a paste hands a plugin only what the user put in front of it, as typing would, so no capability or approval is asked for. Reading the clipboard on a plugin's own initiative stays not offered, because that would take what the user did not choose to give.
+
+The text arrives through its own handler rather than on a key, so a plugin that ignores pasting never mistakes Ctrl+V for the letter v. Ctrl+Shift+V and Shift+Insert are the paste keys of terminals on Linux, beside Ctrl+V. On the web a page is given the clipboard's text only inside the browser's paste event, so the host takes it from there; reading the clipboard directly would ask the user for a permission. Line breaks are kept, unlike in a dialog's single-line input, because a pasted list or block of text is often what the plugin wants, and every line break arrives as a line feed whatever the source platform wrote. Tabs are kept for pasted tables. Other control characters, such as a terminal's escape sequences, are removed: no node draws them and no plugin should have to strip them. A paste is not counted as a key press for the clipboard and for opening a plugin, because on the web it can come from the browser's menu with no key at all; the narrower rule is the same on every target and may be widened later without breaking a plugin.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -542,6 +607,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - The spinner is the only animation a description can express; everything else on a plugin's screen is static until the next description, which a plugin can time with `tx.sleep`.
 - On a desktop whose window manager takes Alt with a drag for itself, the rectangular selection is not available; nothing replaces it.
 - Text entry is by key events; input methods that compose characters are not specified.
+- Only plain text is pasted. Pasted images, files and formatted text are not delivered.
 
 ## Open Questions
 
@@ -567,6 +633,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 - [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
 - [Change 0067: Draw a Spinner](../../changes/0067-draw-a-spinner.md)
+- [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
 
 ## Changelog
 
@@ -580,3 +647,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-14 | By the maintainer's decision, Ctrl+Shift+C copies wherever the host receives it; on the web a browser may take it first, and releasing a selection is how the user copies there | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
 | 2026-12-14 | Chunks of a streamed response that arrive before the previous description is drawn are delivered together, followed by one description | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add the `spinner` node, which the host turns through four glyphs every 125 milliseconds on its clock without running the plugin; a spinner's glyph copies as a space and bounds a word; resolve whether a description can request animation without a plugin timer | [0067-draw-a-spinner](../../changes/0067-draw-a-spinner.md) |
+| 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |

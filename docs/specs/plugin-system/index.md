@@ -6,7 +6,7 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, and [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, and [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen.
 
 ## Background
 
@@ -269,7 +269,7 @@ type Plugins = {
 - A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), `exec` (a non-empty array of program names), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
-- **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered. The text a plugin may write in one call is bounded.
+- **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered; text the user pastes into a screen reaches it without this capability, under [UI: Paste](../ui/index.md#paste), and is all of the clipboard the plugin is given. The text a plugin may write in one call is bounded.
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
 - **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded, except a streamed one, which [Streamed Responses](#streamed-responses) bounds instead. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
 - **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
@@ -935,6 +935,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | Start-up of a plugin's worker on the web, before any plugin code runs | 30 seconds; a worker that has not reported it is ready by then fails to start with a diagnostic naming start-up. This is host start-up, not plugin code, and is not charged to the bound above |
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
+| One paste delivered to a screen | 1 MiB, in UTF-8 once normalised, per [UI: Paste](../ui/index.md#paste) |
 | Values one plugin stores | A key of 80 bytes, a value of 4 MiB, 10,000 keys and 64 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
@@ -970,7 +971,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - Type declarations for a provider's functions are the provider author's to publish and the caller's to copy; the host does not check that a caller's types match what a provider offers.
 - `exec` gives a plugin whatever the named program can do with the user's permissions. Approving `exec` of a general-purpose program approves a great deal; the host cannot narrow it and only states it. The same holds, at one remove, for every plugin that uses such a provider.
 - Approving `plugins` is trusting a launcher to open what the user picked. The host limits what opening can do — a key press is required, nothing passes to the opened plugin, and the opened plugin has only what the user approved for it — and does not put a confirmation between a launcher and every plugin it opens, because a launcher that needs one is no launcher.
-- Timers other than `tx.sleep`, background work while nothing has asked for the plugin, file access, environment variables, listening sockets, and clipboard reads are not offered.
+- Timers other than `tx.sleep`, background work while nothing has asked for the plugin, file access, environment variables, listening sockets, and clipboard reads are not offered. A paste the user makes reaches a screen under [UI: Paste](../ui/index.md#paste).
 - Reduced retrieval does not reduce how much commit history is retrieved.
 - A marketplace SHOULD declare a `tx` range, so a `tx` that does not understand its manifest refuses it with a clear diagnostic.
 
@@ -1006,6 +1007,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0064: Move Plugin Storage Out of the Document](../../changes/0064-move-plugin-storage-out-of-the-document.md)
 - [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
 - [Change 0066: Let Plugins Sleep](../../changes/0066-let-plugins-sleep.md)
+- [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
 - [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - [npm semver ranges](https://github.com/npm/node-semver#ranges)
@@ -1029,3 +1031,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-14 | The storage bounds in the initial limits follow Config: an 80-byte key, a 4 MiB value, 10,000 keys and 64 MiB per plugin; plugin values are kept under `storage/`; resolve whether there is a secret store | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
 | 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once by `close()` or by leaving the loop, even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add `tx.sleep`, with a shortest sleep of 16 milliseconds and no capability; timers are offered through it alone; resolve whether plugins have timers | [0066-let-plugins-sleep](../../changes/0066-let-plugins-sleep.md) |
+| 2026-12-14 | Text the user pastes reaches a screen with no capability, under UI: Paste, while reading the clipboard stays not offered; one paste delivered to a screen is bounded at 1 MiB | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
