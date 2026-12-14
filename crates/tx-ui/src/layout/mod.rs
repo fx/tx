@@ -114,6 +114,13 @@ pub struct Placement {
     pub visible: Rect,
 }
 
+impl Placement {
+    #[must_use]
+    pub fn covers(&self, spot: Spot) -> bool {
+        self.visible.holds(spot)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Corner {
     TopLeft,
@@ -305,9 +312,16 @@ impl Frame {
 
     #[must_use]
     pub fn spins(&self) -> bool {
-        self.cells
-            .iter()
-            .any(|cell| matches!(cell.glyph, Glyph::Drawn(Ornament::Spinner(_))))
+        self.rows().zip(0..).any(|(row, y)| {
+            row.iter().zip(0..).any(|(cell, x)| {
+                matches!(cell.glyph, Glyph::Drawn(Ornament::Spinner(_)))
+                    && !self.covered(Spot { column: x, row: y })
+            })
+        })
+    }
+
+    fn covered(&self, spot: Spot) -> bool {
+        self.images.iter().any(|placement| placement.covers(spot))
     }
 
     #[must_use]

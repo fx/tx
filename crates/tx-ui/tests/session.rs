@@ -2011,3 +2011,56 @@ fn the_loop_turns_a_spinner_at_each_step_and_waits_without_limit_once_it_is_gone
     );
     assert_eq!(inbox.timeouts, [Some(step), Some(step), Some(step), None]);
 }
+
+const PICTURED: &str = r#"const picture = { type: "image", svg: "<svg xmlns='http://www.w3.org/2000/svg'/>", width: 3, height: 1 };
+let shown = "covered";
+const screens: Record<string, unknown> = {
+  covered: { type: "layer", children: [{ type: "row", padX: 1, children: [{ type: "spinner" }] }, picture] },
+  under: { type: "layer", children: [picture, { type: "spinner" }] },
+  beside: { type: "layer", children: [{ type: "row", padX: 3, children: [{ type: "spinner" }] }, picture] },
+  partly: { type: "layer", children: [{ type: "row", padX: 2, children: [{ type: "spinner" }] }, { ...picture, width: 2 }] },
+  clipped: { type: "layer", children: [{ type: "spinner" }, { type: "row", padX: 1, children: [picture] }] },
+};
+tx.mount({
+  view: () => screens[shown] as Node,
+  key: (key: Key) => { shown = { c: "covered", u: "under", b: "beside", p: "partly", l: "clipped" }[key.key] ?? shown; },
+});
+"#;
+
+#[test]
+fn a_spinner_under_an_image_schedules_nothing_and_one_beside_or_uncovered_turns() {
+    let clock = Manual::default();
+    let mut session = Market::new(PICTURED).open_with(&[], &clock);
+    let mut scheduled = |name: &str| {
+        keys(&mut session, &[name]);
+        assert_eq!(session.failure(), None, "{name}");
+        assert_eq!(session.frame().images().len(), 1, "{name}");
+        assert!(first(&session).contains('◐'), "{name}");
+        session.due()
+    };
+    assert_eq!(scheduled("c"), None);
+    assert_eq!(scheduled("u"), None);
+    assert_eq!(scheduled("b"), Some(millis(125)));
+    assert_eq!(scheduled("p"), Some(millis(125)));
+    assert_eq!(scheduled("l"), Some(millis(125)));
+}
+
+const COVERING: &str = r#"tx.mount({
+  view: () => ({ type: "row", children: [{ type: "spinner" }, { type: "text", text: " waiting" }] }) as unknown as Node,
+  key: () => { void tx.select({ message: "Pick", options: [{ label: "a", value: "a" }] }); },
+});
+"#;
+
+#[test]
+fn a_spinner_under_a_dialog_schedules_no_step_of_its_own() {
+    let clock = Manual::default();
+    let mut session = Market::new(COVERING).open_tall(&clock);
+    assert_eq!(session.due(), Some(millis(125)));
+    keys(&mut session, &["x"]);
+    assert!(!first(&session).contains('◐'));
+    assert!(!session.frame().spins());
+    assert_ne!(session.due(), Some(millis(125)));
+    keys(&mut session, &["escape"]);
+    assert_eq!(first(&session), "◐ waiting");
+    assert_eq!(session.due(), Some(millis(125)));
+}
