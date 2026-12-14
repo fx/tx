@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, streamed responses, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -28,7 +28,7 @@ specs:
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images sized by their proportions and loaded from the network, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -525,6 +525,9 @@ changes:
       - "0068"
       - "0069"
       - "0070"
+      - "0071"
+      - "0072"
+      - "0073"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -602,3 +605,24 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0069"]
+  - id: "0071"
+    name: size-images-by-their-proportions
+    path: changes/0071-size-images-by-their-proportions.md
+    description: Make an image's width and height optional, deriving the missing axis from the picture's proportions and the cell's shape, taking the picture's own size narrowed to the parent when neither is given, counting a picture as a square until its proportions are known, and never telling the plugin its size
+    spec: ui
+    status: draft
+    depends_on: ["0049"]
+  - id: "0072"
+    name: show-remote-images
+    path: changes/0072-show-remote-images.md
+    description: Let an image's src name an https address for a plugin approved for the images capability on its origin, which the host fetches without cookies, credentials or referrer, bounds, decodes, shrinks and keeps in memory for the plugin's run, showing the placeholder for every refusal and failure
+    spec: ui
+    status: draft
+    depends_on: ["0069", "0071", "0073"]
+  - id: "0073"
+    name: let-a-plugin-allow-any-origin
+    path: changes/0073-let-a-plugin-allow-any-origin.md
+    description: Let fetch, streamed requests included, and images be declared as true for any origin a list could name, keeping the list as the default and every other rule unchanged, with an approval that says plainly the plugin can reach any address
+    spec: plugin-system
+    status: draft
+    depends_on: ["0053", "0065"]
