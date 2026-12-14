@@ -67,7 +67,12 @@ mod desktop {
 
 #[cfg(target_family = "wasm")]
 mod web {
-    use std::{cell::RefCell, path::PathBuf, process::ExitCode, sync::Arc};
+    use std::{
+        cell::{Cell as Counter, RefCell},
+        path::PathBuf,
+        process::ExitCode,
+        sync::Arc,
+    };
 
     use gpui::{
         AnyElement, App, ElementInputHandler, Entity, FocusHandle, IntoElement, Styled, canvas,
@@ -94,6 +99,7 @@ mod web {
     thread_local! {
         static SHOWN: RefCell<Option<Frame>> = const { RefCell::new(None) };
         static POINTED: RefCell<Option<Pointed>> = const { RefCell::new(None) };
+        static DRAWN: Counter<u64> = const { Counter::new(0) };
     }
 
     pub fn quit(_: &mut App) {}
@@ -115,6 +121,7 @@ mod web {
 
     pub fn shown(frame: &Frame, cell: Cell, highlight: Option<&Target>, selected: &[Rect]) {
         SHOWN.with(|shown| shown.replace(Some(frame.clone())));
+        DRAWN.with(|drawn| drawn.set(drawn.get().saturating_add(1)));
         let pointed = Pointed {
             cell,
             highlight: highlight.cloned(),
@@ -126,6 +133,11 @@ mod web {
     #[must_use]
     pub fn screen() -> Option<Frame> {
         SHOWN.with(|shown| shown.borrow().clone())
+    }
+
+    #[must_use]
+    pub fn drawn() -> u64 {
+        DRAWN.with(Counter::get)
     }
 
     #[must_use]
@@ -177,5 +189,5 @@ mod web {
 pub use desktop::{WAITS_FOR_PASTE, fail, pasting, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
 pub use web::{
-    Pointed, WAITS_FOR_PASTE, fail, pasting, picture, pointed, quit, run, screen, shown,
+    Pointed, WAITS_FOR_PASTE, drawn, fail, pasting, picture, pointed, quit, run, screen, shown,
 };

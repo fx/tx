@@ -317,6 +317,29 @@ tx.mount({
 });
 "#;
 
+const TURNING: &str = r#"let views = 0;
+let spinning = true;
+
+tx.mount({
+  view: () => {
+    views += 1;
+    const spinner: Node[] = spinning ? [{ type: "spinner" }] : [];
+    return {
+      type: "col",
+      children: [
+        { type: "row", gap: 1, children: [...spinner, { type: "text", text: spinning ? "loading" : "loaded" }] },
+        { type: "text", text: `views ${views}` },
+      ],
+    };
+  },
+  key: (key: Key) => {
+    if (key.key === "s") {
+      spinning = false;
+    }
+  },
+});
+"#;
+
 const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
 
 const SPIN: &str = r#"let spins = 0;
@@ -458,6 +481,7 @@ impl Deployment {
             { "name": "drawn", "entry": DRAWN },
             { "name": "crash", "entry": "crash/index.ts" },
             { "name": "spin", "entry": "spin/index.ts" },
+            { "name": "turning", "entry": "turning/index.ts" },
             { "name": "probe", "entry": "probe/index.ts" },
             { "name": "reload", "entry": RELOAD },
             { "name": "endless", "entry": "endless/index.ts" },
@@ -472,7 +496,7 @@ impl Deployment {
             { "name": "unset", "entry": UNSET },
             { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
         ] });
-        let files: [(&str, Vec<u8>); 19] = [
+        let files: [(&str, Vec<u8>); 20] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -481,6 +505,7 @@ impl Deployment {
             ("drawn/red.png", red()?),
             ("crash/index.ts", CRASH.into()),
             ("spin/index.ts", SPIN.into()),
+            ("turning/index.ts", TURNING.into()),
             ("probe/index.ts", PROBE.into()),
             (RELOAD, reload(1).into_bytes()),
             ("huge/index.ts", HUGE.into()),

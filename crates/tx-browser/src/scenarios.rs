@@ -1,4 +1,9 @@
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::PathBuf,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
@@ -22,7 +27,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 22] = [
+pub const SCENARIOS: [(&str, Scenario); 23] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -33,6 +38,10 @@ pub const SCENARIOS: [(&str, Scenario); 22] = [
     (
         "rules, layers, rounding, outlines and padding draw the cells and shapes the desktop draws",
         drawn,
+    ),
+    (
+        "a spinner turns through its four glyphs with nothing delivered and without running the plugin, and with none on screen the page draws nothing",
+        turning,
     ),
     (
         "a promise-form dialog takes keys, settles after its flash and refuses a second",
@@ -597,6 +606,113 @@ fn drawn(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             return Err(String::from("the rounded background is not on screen"));
         }
     }
+    page.close()?;
+    Ok(notes)
+}
+
+const TURN: [char; 4] = ['◐', '◓', '◑', '◒'];
+const TURNING_FOR: Duration = Duration::from_secs(3);
+const SAMPLED: Duration = Duration::from_millis(20);
+const STILL_FOR: Duration = Duration::from_secs(1);
+const SETTLING: Duration = Duration::from_millis(300);
+
+fn phase(glyph: char) -> Option<usize> {
+    TURN.iter().position(|turn| *turn == glyph)
+}
+
+fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<char>, String> {
+    let started = Instant::now();
+    let mut seen: Vec<char> = Vec::new();
+    while started.elapsed() < TURNING_FOR && !TURN.iter().all(|glyph| seen.contains(glyph)) {
+        let screen = page
+            .screen()?
+            .ok_or("nothing is drawn while the spinner turns")?;
+        if screen.text.get(1).map(String::as_str) != Some(views) {
+            return Err(format!(
+                "the plugin was run while the spinner turned: {:?}",
+                screen.text.get(1)
+            ));
+        }
+        let glyph = screen
+            .text
+            .first()
+            .and_then(|row| row.chars().next())
+            .filter(|glyph| phase(*glyph).is_some())
+            .ok_or_else(|| format!("the spinner's cell holds no spinner: {:?}", screen.text))?;
+        if seen.last() != Some(&glyph) {
+            seen.push(glyph);
+        }
+        thread::sleep(SAMPLED);
+    }
+    if !TURN.iter().all(|glyph| seen.contains(glyph)) {
+        return Err(format!(
+            "the spinner showed only {seen:?} in {} ms",
+            TURNING_FOR.as_millis()
+        ));
+    }
+    let stepped = seen.windows(2).all(|pair| match pair {
+        [from, to] => phase(*from).map(|at| (at + 1) % TURN.len()) == phase(*to),
+        _ => false,
+    });
+    if !stepped {
+        return Err(format!("the spinner turned out of order: {seen:?}"));
+    }
+    Ok(seen)
+}
+
+fn settled_count(page: &mut Page<'_>) -> Result<u64, String> {
+    let started = Instant::now();
+    let mut last = page.drawn()?;
+    loop {
+        thread::sleep(SETTLING);
+        let now = page.drawn()?;
+        if now == last {
+            return Ok(now);
+        }
+        if started.elapsed() > TURNING_FOR {
+            return Err(format!(
+                "the page kept drawing with no spinner on screen: {} frames in the last {} ms",
+                now - last,
+                SETTLING.as_millis()
+            ));
+        }
+        last = now;
+    }
+}
+
+fn turning(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=turning", HEIGHT)?;
+    let shown = page.shows("loading")?;
+    let views = shown.text.get(1).cloned().unwrap_or_default();
+    let started = Instant::now();
+    let seen = turns(&mut page, &views)?;
+    let mut notes = vec![format!(
+        "the spinner showed {} in {} ms with nothing delivered, and {views} throughout",
+        seen.iter().collect::<String>(),
+        started.elapsed().as_millis()
+    )];
+    page.click()?;
+    page.key(&letter("s").down)?;
+    let stopped = page.shows("loaded")?;
+    let before = settled_count(&mut page)?;
+    thread::sleep(STILL_FOR);
+    let after = page.drawn()?;
+    if after != before {
+        return Err(format!(
+            "the page drew {} frames in {} ms with no spinner on screen",
+            after - before,
+            STILL_FOR.as_millis()
+        ));
+    }
+    if page.screen()?.as_ref() != Some(&stopped) {
+        return Err(String::from(
+            "the screen changed with no spinner on it and nothing delivered",
+        ));
+    }
+    notes.push(format!(
+        "with no spinner on screen the page drew no frame in {} ms, after {before} in all",
+        STILL_FOR.as_millis()
+    ));
     page.close()?;
     Ok(notes)
 }
