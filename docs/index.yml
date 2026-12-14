@@ -4,11 +4,11 @@
 specs:
   - name: architecture
     path: specs/architecture/
-    description: Product shape, command line, application shell, platforms and distribution, state ownership, and development and release conventions of tx.
+    description: Product shape, command line, application shell, platforms and distribution, state ownership, trust posture, and development and release conventions of tx.
     status: active
   - name: config
     path: specs/config/
-    description: The per-user persisted document and the storage capability scoped to one plugin, on the desktop and in the browser.
+    description: The per-user settings document, plugin storage kept one file per key, and the storage capability scoped to one plugin, on the desktop and in the browser.
     status: active
   - name: dialogs
     path: specs/dialogs/
@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, headless commands, declared capabilities and approval, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, streamed responses, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -28,7 +28,7 @@ specs:
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, pointer input, selection and copying, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pointer input, selection and copying, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -518,6 +518,10 @@ changes:
       - "0061"
       - "0062"
       - "0063"
+      - "0064"
+      - "0065"
+      - "0066"
+      - "0067"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -546,3 +550,31 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0061", "0062"]
+  - id: "0064"
+    name: move-plugin-storage-out-of-the-document
+    path: changes/0064-move-plugin-storage-out-of-the-document.md
+    description: Keep plugin values in one file per key under the data directory and in IndexedDB on the web instead of config.json, add tx.storage.list, bound keys, values, key count and total per plugin, and let a plugin keep a credential among its unencrypted values
+    spec: config
+    status: draft
+    depends_on: ["0050", "0054"]
+  - id: "0065"
+    name: stream-fetch-responses
+    path: changes/0065-stream-fetch-responses.md
+    description: Let a fetch request ask for its body as a stream of byte and UTF-8 text chunks split on character boundaries, closed by leaving the iteration early, bounded in what is held, and paced by drawing
+    spec: plugin-system
+    status: draft
+    depends_on: ["0050", "0053"]
+  - id: "0066"
+    name: let-plugins-sleep
+    path: changes/0066-let-plugins-sleep.md
+    description: Add tx.sleep, a promise that resolves after at least the time asked and at least 16 milliseconds, needing no capability, delivered as any asynchronous result, and ending with its plugin
+    spec: plugin-system
+    status: draft
+    depends_on: ["0048", "0050"]
+  - id: "0067"
+    name: draw-a-spinner
+    path: changes/0067-draw-a-spinner.md
+    description: Add a spinner node the host turns through four glyphs every 125 milliseconds on its clock without running the plugin, with no timer while none is on screen, copied as a space
+    spec: ui
+    status: draft
+    depends_on: ["0049", "0061", "0063"]
