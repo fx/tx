@@ -87,9 +87,9 @@ type Style = {
   fg?: Color;
   bg?: Color;
   bold?: boolean;
-  /** Round the corners of what the node draws around itself. */
+  /** Round the corners of what the node draws around itself, when true. */
   round?: boolean;
-  /** A line along the node's edge that takes no space: true, or its colour. */
+  /** A line along the node's edge that takes no space: true, or its colour; false for none. */
   outline?: boolean | Color;
   /** Report a click on the node as an event with this id. */
   click?: string;
@@ -123,15 +123,15 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour that is not `#rrggbb` — in `fg`, `bg` or `outline` — or a `click` or `hover` that is not a non-empty string MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour that is not `#rrggbb` — in `fg`, `bg`, or an `outline` that is not a boolean — or a `click` or `hover` that is not a non-empty string MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
 - A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can. A member is defined only on the node types whose type above includes it: `pad` on a text node is ignored, not validated.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
 - `box` draws a frame one cell thick around its children, placed top to bottom, with `title` set into the top edge when present; the frame's line MUST NOT run behind the title. The frame is drawn in the `chrome` appearance unless the box sets its own, and on the box's own background when the box has one, so a box with a background is filled to its outer edge.
-- `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it draws, and the earlier one shows wherever the later draws nothing. A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding, along every axis on which it sets no `width` or `height`; along an axis on which it sets one, that size wins. Any other child takes the size of its content on every axis it does not size itself. A layer's content size is the widest and the tallest of its children's.
-- `rule` draws a straight line through the middle of its space: across it, one cell tall, or down it, one cell wide, when `vertical` is `true`. Its content size is one cell across the line and none along it, so its length is what its parent gives it: a rule in a column spans the column's width, and a vertical rule in a row spans the row's height. It is drawn in the `chrome` appearance unless it sets its own, as a box's frame is.
-- `round` rounds the corners of what the node draws around itself: a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
-- `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour.
+- `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it draws, and the earlier one shows wherever the later draws nothing. Images are the one exception, under [Drawing](#drawing). A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding, along every axis on which it sets no `width` or `height`; along an axis on which it sets one, that size wins. Any other child takes the size of its content on every axis it does not size itself. A layer's content size is the widest and the tallest of its children's.
+- `rule` draws a straight line through the middle of its space: across it, one cell tall, when `vertical` is absent or `false`, or down it, one cell wide, when `vertical` is `true`. Its content size is one cell across the line and none along it, so its length is what its parent gives it: a rule in a column spans the column's width, and a vertical rule in a row spans the row's height. It is drawn in the `chrome` appearance unless it sets its own, as a box's frame is.
+- `round: true` rounds the corners of what the node draws around itself; `false`, like an absent `round`, rounds nothing. It rounds a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
+- `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour; `false`, like an absent `outline`, draws none.
 - `pad` insets a row's, column's, box's or layer's children from its edges by that many cells on every side. `padX` sets the left and right inset and `padY` the top and bottom, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding MUST add twice its inset to the node's content size along each axis; a node with a fixed `width` or `height` keeps it, and its children are given what is left inside the padding.
 - Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover` and the padding members apply only to the node that sets them.
 - The vocabulary MAY grow. Removing a node type or a member, or changing what one means, is a breaking change to the plugin API.
@@ -166,6 +166,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - What is drawn MUST still be laid out in cells. Each cell a frame or a rule passes through MUST hold a line glyph: the box-drawing character for that part of the line — `─`, `│`, a corner, or a rounded corner (`╭`, `╮`, `╰`, `╯`) where the box sets `round`. A title set into a frame holds its own characters, not line glyphs. A cell MUST record whether it holds a line glyph the host drew or a character a text node supplied: a `─` or `│` in a plugin's text is text, never a line glyph, though it is the same character. Tests, the same-layout requirement of [Cells and Layout](#cells-and-layout), and anything else that reads the screen as cells read these glyphs.
 - Nodes are painted in the order of the description: a container before its children, and children in order. Each cell MUST show the background last painted into it and, over that, the content last painted into it — a character of text or a line glyph. A node with a background of its own paints that background into every cell it covers and clears their content; text paints its characters and leaves the background; a frame or a rule paints its line glyphs. A line the host drew MUST be shown only through cells whose content is still its line glyph, and a background only over cells whose background is still its own, so a later node hides an earlier line or background wherever it paints and leaves it wherever it paints nothing.
 - An outline is drawn after everything painted before its node and is hidden wherever a later node paints a background of its own over it; text does not hide it.
+- An image MUST be drawn over everything else in its area, whatever its place in the description: its picture, or its placeholder, hides every line, background and character beneath it, except where the picture itself is transparent, and nothing any other node paints is shown over it. An image paints no cell: the cells beneath it keep what was painted into them, and that is what tests and copying read. While an image is still loading, nothing is drawn for it, as [Images](#images) states, so its area shows what lies beneath.
 - The lines, areas, rounding and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
 - This section covers the frames of `box` nodes and rules. The frames of dialogs and the presentation of grids are drawn as [Dialogs: Presentation](../dialogs/index.md#presentation) and [Grid](../grid/) fix them.
 
@@ -180,6 +181,12 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - **GIVEN** a column, laid out in a 30 by 5 space, holding a text node, a rule, and another text node
 - **WHEN** it is drawn
 - **THEN** the rule's row holds `─` in all 30 cells, and one unbroken line is drawn across them
+
+#### Scenario: An image stays on top
+
+- **GIVEN** a layer, laid out in a 20 by 4 space, holding a text node `under`, an image of 6 by 2 cells, and then a box
+- **WHEN** it is drawn after the image has loaded
+- **THEN** the image covers `under` and the part of the box's frame in its area, though the box comes later in the layer, and the cells beneath the image still hold `under` and the frame's line glyphs
 
 #### Scenario: A later child hides an earlier line
 
@@ -404,6 +411,10 @@ Plugins written for `tx` print through terminals as well as drawing on its own c
 ### Why Frames Are Drawn as Lines but Laid Out as Glyphs
 
 A frame built from the font's box-drawing characters is only as good as the font: the characters leave gaps between cells at some sizes, their corners cannot be rounded, and a background drawn behind each run of text cannot be rounded either. Drawing frames, rules and backgrounds as shapes removes all three and lets a plugin draw an interface that does not look like text art. Keeping a line glyph in every cell a line passes through keeps the screen readable as cells: a test asserts a frame exactly as it asserts text, the two targets are compared cell for cell, and a selection can tell a frame from the text inside it. The cell records that the host drew the line, rather than relying on which character it holds, because a plugin may write the same characters in its own text and that text must copy as written. Showing each line only through the cells that still hold its glyph also makes a node drawn later hide an earlier line exactly as it hides earlier text, so a layer's order means the same for lines, backgrounds and text, and no renderer has to decide it.
+
+### Why Images Are Drawn Over Everything
+
+An image is a picture, not cells: it is drawn at the display's resolution over the grid and paints no cell of its own. Letting a later node hide part of it would mean cutting the picture to the shape of every cell later nodes paint, for an overlay no plugin needs; a plugin that wants something beside a picture places it beside the picture. Drawing images last is what the renderer already does, it is the same on both targets, and it is the one exception to a layer's order.
 
 ### Why Containers Stretch Across Their Parent
 
