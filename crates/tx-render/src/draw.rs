@@ -343,7 +343,7 @@ pub fn elements(
 
 #[cfg(test)]
 mod tests {
-    use tx_ui::{Node, Size, Theme, layout};
+    use tx_ui::{Color, Content, Node, Size, Style, Theme, layout};
 
     use super::{Run, runs};
 
@@ -397,5 +397,66 @@ mod tests {
             &Theme::DEFAULT,
         );
         assert_eq!(runs(&frame), []);
+    }
+
+    #[test]
+    fn a_spinner_is_drawn_as_one_cell_of_its_glyph_beside_text_and_lines() {
+        let green = Color::new(0, 0xff, 0);
+        let frame = layout(
+            &Node::new(Content::Row {
+                gap: 0,
+                children: vec![
+                    Node::text("ab"),
+                    Node::new(Content::Spinner),
+                    Node::new(Content::Rule { vertical: true }),
+                    Node::new(Content::Spinner).styled(Style {
+                        fg: Some(green),
+                        bold: Some(true),
+                        ..Style::default()
+                    }),
+                    Node::new(Content::Rule { vertical: true }),
+                    Node::new(Content::Spinner),
+                ],
+            }),
+            Size {
+                columns: 7,
+                rows: 1,
+            },
+            &Theme::DEFAULT,
+        );
+        assert_eq!(frame.text(), ["ab◐│◐│◐"]);
+        let fg = Theme::DEFAULT.foreground;
+        assert_eq!(
+            runs(&frame),
+            [
+                Run {
+                    x: 0,
+                    y: 0,
+                    cells: 3,
+                    text: String::from("ab◐"),
+                    fg,
+                    bold: false,
+                    wide: false,
+                },
+                Run {
+                    x: 4,
+                    y: 0,
+                    cells: 1,
+                    text: String::from("◐"),
+                    fg: green,
+                    bold: true,
+                    wide: false,
+                },
+                Run {
+                    x: 6,
+                    y: 0,
+                    cells: 1,
+                    text: String::from("◐"),
+                    fg,
+                    bold: false,
+                    wide: false,
+                },
+            ]
+        );
     }
 }
