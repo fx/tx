@@ -5,7 +5,7 @@
 Let the user select what is on any screen with the pointer and copy it as text: a drag selects a stream of cells, an Alt-drag a rectangle, a double click a word and a triple click a row; releasing copies, and so does Ctrl+Shift+C wherever the host receives it, which becomes a reserved key on every target. On the web a browser may take Ctrl+Shift+C for itself first, and there releasing is how the user copies — an exception the maintainer decided after a hand check. Line glyphs the host drew for frames and rules copy as spaces, while the same characters in a plugin's text copy as written, and any other key clears the selection. Implements [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying), the reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell), and the selection highlight of [Theming: Highlights](../specs/theming/index.md#highlights).
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0061, 0062
 
 ## Motivation

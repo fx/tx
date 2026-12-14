@@ -544,5 +544,5 @@ changes:
     path: changes/0063-select-and-copy-text.md
     description: Select cells on any screen with the pointer and copy them as text on release and with Ctrl+Shift+C, a new reserved key, leaving line glyphs out, with a themed selection highlight
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0061", "0062"]
