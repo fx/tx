@@ -176,6 +176,13 @@ impl<'a> Page<'a> {
         .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
     }
 
+    pub fn shows_line(&mut self, text: &str) -> Result<Screen, String> {
+        self.until(&format!("a line to show \"{text}\""), |screen, _| {
+            screen.is_some_and(|screen| screen.text.iter().any(|line| line.contains(text)))
+        })?
+        .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
+    }
+
     pub fn pointer(
         &mut self,
         what: &str,

@@ -1809,3 +1809,69 @@ fn nothing_is_pasted_into_a_failed_plugin() {
     paste(&mut session, "ab");
     assert_eq!(shown(&session), before);
 }
+
+fn shortcuts() -> [Press; 3] {
+    let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
+    [
+        press("v", Some("v"), ctrl),
+        press("v", Some("V"), ctrl.with(Modifier::Shift, true)),
+        press(
+            "insert",
+            None,
+            Modifiers::default().with(Modifier::Shift, true),
+        ),
+    ]
+    .map(|pressed| pressed.expect("a key the table knows"))
+}
+
+fn paste_with(session: &mut Session<Desktop>, shortcut: &Press, text: &str) {
+    block_on(session.press(&tx_ui::pasted(shortcut.clone(), || Some(text.to_owned()))));
+}
+
+#[test]
+fn every_paste_shortcut_pastes_into_a_focused_input_and_into_a_dialog_over_it() {
+    let mut session = pasting();
+    keys(&mut session, &["n"]);
+    for (shortcut, text) in shortcuts().iter().zip(["c\nd", "e", "f"]) {
+        paste_with(&mut session, shortcut, text);
+    }
+    assert_eq!(shown(&session)[3], "│ cdef█  │");
+    keys(&mut session, &["i"]);
+    for (shortcut, text) in shortcuts().iter().zip(["w\r\nx", "y", "z"]) {
+        paste_with(&mut session, shortcut, text);
+    }
+    assert_eq!(shown(&session)[1], "│ wxyz█ │");
+    keys(&mut session, &["enter"]);
+    assert_eq!(first(&session), "key:n key:i asked:wxyz");
+    assert_eq!(shown(&session)[3], "│ cdef█  │");
+}
+
+#[test]
+fn every_paste_shortcut_filters_a_focused_select_and_a_select_dialog() {
+    let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
+    for (shortcut, text) in shortcuts().iter().zip(["d", "\u{1b}e", "v"]) {
+        paste_with(&mut session, shortcut, text);
+    }
+    assert_eq!(
+        shown(&session)[2..5],
+        [
+            "║ dev      ║",
+            "╚═ › dev█ ═╝",
+            " ↑↓ move · Enter select · type to filter · Esc cancel"
+        ]
+    );
+    assert_eq!(first(&session), "");
+    let clock = Manual::default();
+    let mut asked = Market::new(ASKING).open_tall(&clock);
+    keys(&mut asked, &["s"]);
+    for shortcut in &shortcuts() {
+        paste_with(&mut asked, shortcut, "b");
+        assert!(shown(&asked)[2].starts_with("╚═ › b█ ═╝"), "{shortcut:?}");
+        keys(&mut asked, &["backspace"]);
+    }
+    paste_with(&mut asked, &shortcuts()[2], "b");
+    keys(&mut asked, &["enter"]);
+    clock.advance(Duration::from_millis(120));
+    block_on(asked.tick());
+    assert_eq!(first(&asked), r#"said ["b"]"#);
+}

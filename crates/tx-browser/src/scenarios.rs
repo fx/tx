@@ -1011,29 +1011,49 @@ fn focused_and_bounded(page: &mut Page<'_>) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     page.key(&letter("n").down)?;
     page.shows("seen 8")?;
-    page.put("cd\nef")?;
-    page.key(&chord("v", "KeyV", 86, 2))?;
-    page.shows("Name cdef")?;
+    let mut typed = String::new();
+    for ((name, stroke), (text, kept)) in
+        pastes()
+            .into_iter()
+            .zip([("c\nd", "cd"), ("e", "e"), ("f", "f")])
+    {
+        page.put(text)?;
+        page.key(&stroke)?;
+        typed.push_str(kept);
+        page.shows_line(&format!("│ {typed}"))?;
+        notes.push(format!("{name} pasted into the focused input"));
+    }
     page.key(&named("F2", "F2", 113, "f2").down)?;
     page.shows("Ask")?;
-    page.key(&chord("Insert", "Insert", 45, 8))?;
+    let mut asked = String::new();
+    for ((name, stroke), (text, kept)) in
+        pastes()
+            .into_iter()
+            .zip([("w\r\nx", "wx"), ("y", "y"), ("z", "z")])
+    {
+        page.put(text)?;
+        page.key(&stroke)?;
+        asked.push_str(kept);
+        page.shows_line(&format!("│ {asked}"))?;
+        notes.push(format!("{name} pasted into the open input dialog"));
+    }
     page.key(&named("Enter", "Enter", 13, "enter").down)?;
-    let answered = page.shows("seen 10 key:n key:f2 asked:cdef")?;
-    if !answered.shows("Name cdef") || answered.shows("cdefcdef") {
+    let answered = page.shows("seen 10 key:n key:f2 asked:wxyz")?;
+    if !answered.shows("Name cdef") || answered.shows("cdefw") {
         return Err(format!(
             "the dialog's paste reached the focused input beneath it\n{}",
             answered.text.join("\n")
         ));
     }
     notes.push(String::from(
-        "a focused input took Ctrl+V, and an input dialog over it took Shift+Insert alone",
+        "the dialog took its pastes alone, leaving the focused input beneath it as it was, and paste was never called",
     ));
     page.key(&named("F3", "F3", 114, "f3").down)?;
     page.shows("seen 11")?;
     let bound = tx_ui::PASTE_BOUND;
     page.put_made(&format!("\"a\".repeat({bound})"))?;
     page.key(&chord("v", "KeyV", 86, 2))?;
-    page.shows(&format!("seen 12 asked:cdef key:f3 paste:{bound}"))?;
+    page.shows(&format!("seen 12 asked:wxyz key:f3 paste:{bound}"))?;
     page.put_made(&format!("\"a\".repeat({bound}) + \"b\""))?;
     page.key(&chord("v", "KeyV", 86, 2))?;
     page.key(&letter("z").down)?;
