@@ -2,11 +2,11 @@
 
 ## Overview
 
-A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, and what the pointer does to the nodes that ask, to the plugin as plain data.
+A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
 
-This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, pointer input, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
+This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch, and [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; and [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -228,6 +228,7 @@ type Key = {
 - An interactive node's `id` MUST be a non-empty string, and no two interactive nodes in one description MAY share one. A description violating either is invalid.
 - While a dialog a plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, it takes the keys, per [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms); a focused node in the description beneath it receives none.
 - Keys MUST be delivered in the order pressed, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
+- Ctrl+Shift+C is one of the reserved keys, on every target and whether or not anything is selected; it copies the selection under [Selection and Copying](#selection-and-copying). Ctrl+C without Shift is an ordinary key and reaches the plugin.
 
 #### Scenario: A focused node takes its keys first
 
@@ -241,11 +242,11 @@ The pointer reaches a plugin only through nodes that ask for it, with `click` an
 
 - A node with `click` is a click target. A click — pressing and releasing the primary button with the pointer staying in the cell it was pressed in — on a click target MUST be delivered to the screen's `event` as `{ id, type: "click", count }`, where `id` is the target's `click` and `count` is the number of clicks made in quick succession at that place, as the platform counts them: 1 for a single click, 2 for the second click of a double click, 3 for the third.
 - When click targets overlap, a click MUST be delivered only to the topmost target under the pointer: a node drawn later is above one drawn earlier, so a child is above its container and a later child of a layer above an earlier one. One click delivers at most one event.
-- A press that moves to another cell before it is released is not a click, and MUST NOT be delivered as one.
+- A press that moves to another cell before it is released selects, under [Selection and Copying](#selection-and-copying), and MUST NOT be delivered as a click.
 - A node with `hover` is a hover region. When the topmost region under the pointer changes, the host MUST deliver `{ id, type: "leave" }` for the region the pointer left and then `{ id, type: "enter" }` for the region it entered. Regions are told apart by `id`: moving between two nodes with the same `hover` delivers nothing. The pointer leaving the screen leaves its region.
 - For each id, the host MUST deliver `enter` and `leave` alternately, beginning with `enter`: a plugin never receives a `leave` for a region it was not told it entered, nor two `enter`s without a `leave` between them.
 - A target's or a region's area is the part of its node that is visible on screen. A node cut off entirely is neither.
-- While the pointer is over a click target, the host MUST show the platform's pointing cursor and MUST draw the theme's hover highlight over the topmost target's area, rounded when that node sets `round`. [Theming: Highlights](../theming/index.md#highlights) owns the highlight's appearance. No highlight is drawn while a press that has moved to another cell is held.
+- While the pointer is over a click target, the host MUST show the platform's pointing cursor and MUST draw the theme's hover highlight over the topmost target's area, rounded when that node sets `round`. [Theming: Highlights](../theming/index.md#highlights) owns the highlight's appearance. No hover highlight is drawn while a selection is being dragged.
 - A `click` or `hover` id is the plugin's own. Several nodes MAY share one, and one MAY equal an interactive node's `id`; the event's `type` tells them apart.
 - Pointer events MUST NOT be delivered while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, or to a plugin whose screen is not shown or has failed. While they are not delivered, the host MUST show no hover highlight and no pointing cursor, and movement changes no region; the first movement after delivery resumes delivers the `leave` and `enter` that bring the region up to date.
 - Keys and pointer events MUST be delivered in the order the user produced them, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
@@ -282,6 +283,56 @@ The pointer reaches a plugin only through nodes that ask for it, with `click` an
 - **GIVEN** a plugin approved for `clipboard` that writes to the clipboard in `event`
 - **WHEN** the user clicks one of its click targets
 - **THEN** the write is refused, as it is in a plugin that writes while answering `enter` or `leave`
+
+### Selection and Copying
+
+The user selects with the primary button on any screen — a plugin's, a dialog over it, the approval screen, and every diagnostic — and copies what is selected as text. Selecting and copying belong to the user and the host: no plugin takes part in them or learns of them.
+
+- Pressing and moving the pointer to another cell MUST select the cells from the cell pressed to the cell under the pointer, inclusive, in reading order: the rest of the first row, every row between, and the last row up to the pointer. With Alt held at the press, it MUST select instead the rectangle of every row and every column between the two cells. Once the pointer has moved, the selection follows it, including back to the cell pressed.
+- A double click away from any click target MUST select the word under the pointer: the run of cells on that row that show a character other than a space, bounded by blank cells, line glyphs and the edge of the screen. A double click on a blank cell or a line glyph selects nothing. A triple click away from any click target MUST select the whole row.
+- Over a click target, a second and third click are clicks with their count under [Pointer Input](#pointer-input), and select nothing.
+- Selected cells MUST be shown under the theme's selection highlight, which [Theming: Highlights](../theming/index.md#highlights) owns. The selection marks cells, not content: it stays on the same cells when a new description is drawn, and cells that a smaller screen no longer has are not selected.
+- Releasing the button after a press that moved, and after a double or triple click that selected something, MUST copy the selection. Ctrl+Shift+C MUST copy the selection, and does nothing when nothing is selected.
+- The copied text MUST be built from what the selected cells show when it is copied: on each row, the characters of the selected cells from left to right, with a blank cell and a cell holding a line glyph each copied as a space; a two-cell character copied whole when either of its cells is selected; trailing spaces removed from every row; and the rows joined by line feeds. Text that is empty once built MUST NOT be written, leaving the clipboard as it was.
+- Copying MUST NOT need a capability, MUST NOT run any plugin, and MUST NOT tell a plugin what was selected or copied. Where the platform refuses the write, the clipboard is left as it was and nothing fails.
+- The selection stays shown after it is copied, until the user presses any key other than Ctrl+Shift+C, clicks without moving, or starts another selection. A key that clears the selection is still handled as it would be otherwise; a modifier pressed on its own is not a key press. A click without moving that lands on a click target is also delivered as a click.
+- Selecting MUST work while pointer events are held under [Pointer Input](#pointer-input), so text under a dialog, on the approval screen or in a diagnostic can be copied.
+
+#### Scenario: A selection across boxes leaves the frames out
+
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
+- **WHEN** the user drags across the whole of the second row and releases
+- **THEN** the clipboard holds ` left 中x    right one`: each frame's `│` became a space, the wide character came whole, and the trailing spaces were removed
+
+#### Scenario: A rectangle
+
+- **GIVEN** the same screen
+- **WHEN** the user holds Alt and drags from the second column of the first row to the fifth column of the third row
+- **THEN** the clipboard holds an empty line, `left`, and an empty line, joined by line feeds, because the frame's top edge and the blank row below the text copied as spaces and were trimmed
+
+#### Scenario: A double click takes a word
+
+- **GIVEN** the same screen, with no click target in it
+- **WHEN** the user double-clicks the `g` of `right`
+- **THEN** `right` is selected and copied
+
+#### Scenario: Ctrl+Shift+C never reaches the plugin
+
+- **GIVEN** a plugin that records every key it receives, with nothing selected
+- **WHEN** the user presses Ctrl+Shift+C, then selects text and presses Ctrl+Shift+C again
+- **THEN** the plugin recorded neither press, the clipboard was unchanged by the first, and the second copied the selection
+
+#### Scenario: A key clears the selection and is still delivered
+
+- **GIVEN** a selection on a plugin's screen
+- **WHEN** the user presses Down
+- **THEN** the selection is no longer shown and the plugin receives Down as usual
+
+#### Scenario: Copying a diagnostic
+
+- **GIVEN** the failure screen of a plugin that threw
+- **WHEN** the user triple-clicks the row holding the exception's message
+- **THEN** that row's text is copied, though the failed plugin cannot run
 
 ### Images
 
@@ -350,6 +401,14 @@ Delivering every press and movement with its cell would hand plugins a stream of
 
 A plugin that expands a menu on `enter` and collapses it on `leave` breaks if it ever sees one without the other. The host therefore holds the region still while it cannot deliver — under a dialog, under approval — rather than dropping the events it could not send, and brings the plugin up to date with the next movement. It does not re-check the region after every description, because a plugin whose `enter` moves the region away from a still pointer would then be sent `leave` and `enter` without end.
 
+### Why Selection Belongs to the Host
+
+Everything on screen is drawn, so there is no text the platform could select on its own. Selection is the user reading the screen, the same on every screen whoever drew it, so the host owns it: a plugin cannot interfere with it, needs no capability for the user to copy its text, and learns nothing of what the user took. Selecting cells rather than content is what a terminal does and what the cells already are; line glyphs copy as spaces so that a frame never ends up in copied text while the text beside it keeps its columns.
+
+### Why Ctrl+Shift+C
+
+Ctrl+Shift+C is the copy key of terminals on Linux, which is the look `tx` takes, and it leaves Ctrl+C to plugins, for which it often means "stop". It is reserved whether or not anything is selected, so what it does never depends on something the plugin cannot see. Copying on release is the other terminal convention and needs no key at all.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -357,9 +416,10 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 ## Constraints
 
 - There is no scrolling container, no text wrapping, and no absolute positioning in 3.0.0. A plugin that shows more than fits must window its own content or use a node that has a viewport of its own.
-- Touch input is not delivered to plugins, buttons other than the primary one and the scroll wheel do nothing, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input). Text on screen cannot be selected with a pointer; copying is by the `clipboard` capability.
+- Touch input is not delivered to plugins, buttons other than the primary one and the scroll wheel do nothing, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input).
 - The interface is drawn on a GPU surface and exposes no accessibility tree. This is a known gap.
 - Animation is not expressible: a description is static until the next one.
+- On a desktop whose window manager takes Alt with a drag for itself, the rectangular selection is not available; nothing replaces it.
 - Text entry is by key events; input methods that compose characters are not specified.
 
 ## Open Questions
@@ -368,7 +428,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - Should a click count as a key the user pressed for the capabilities that need one — writing to the clipboard and opening a plugin? Today it does not, so a launcher opens a plugin from a key only. A click is as deliberate as a key press; entering and leaving a region are not, and would not count whatever the answer.
 - Should the scroll wheel be delivered, or move a node's viewport? It does nothing today.
 - Should there be a scrolling container, and wrapped text?
-- Should text on screen be selectable with a pointer, on the desktop and on the web?
+- Should a selection on the Linux desktop also become the primary selection, pasted with the middle button, as terminals do?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
 - Should a description be able to request animation, such as a spinner, without the plugin running a timer?
 - Should vector images be drawn at the display's density rather than at the size their own markup states? The prototype needed markup about twice the on-screen size to stay sharp.
@@ -384,6 +444,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0049: Render the UI Tree](../../changes/0049-render-the-ui-tree.md)
 - [Change 0061: Draw Shapes and Layers](../../changes/0061-draw-shapes-and-layers.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
+- [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 
 ## Changelog
 
@@ -393,3 +454,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-12 | Decide how many cells a character occupies | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |
 | 2026-12-13 | Add `rule`, `layer`, `round`, `outline` and padding; draw frames, rules and backgrounds as shapes over line glyphs; stretch containers across their parent | [0061-draw-shapes-and-layers](../../changes/0061-draw-shapes-and-layers.md) |
 | 2026-12-13 | Deliver clicks, entering and leaving to nodes that ask with `click` and `hover`; show a pointing cursor and a hover highlight over click targets; resolve whether plugins receive pointer events | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
+| 2026-12-13 | Select cells with the pointer on every screen and copy them as text, on release and with Ctrl+Shift+C; resolve whether text on screen can be selected | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |

@@ -94,9 +94,9 @@ This section applies to the desktop executable. The web target has no command li
 - The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it whenever it is started without naming a plugin.
 - When no installed plugin claims the home screen, the application MUST show, wherever the home screen would be shown, a diagnostic that says so and says how to open a plugin by name.
 - Opening a plugin MUST replace what is shown with that plugin's screen. Exactly one plugin's screen is shown at a time.
-- The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, and reloading the plugin on screen — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
-- The reserved keys MUST be the same on every target, pressed with no modifier: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits. F10 MUST do nothing on the web, where closing the page belongs to the browser.
-- Root usage and every diagnostic the host shows MUST name the reserved keys.
+- The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, reloading the plugin on screen, and copying the selection — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
+- The reserved keys MUST be the same on every target: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits, each pressed with no modifier; and Ctrl+Shift+C copies the selection, as [UI: Selection and Copying](../ui/index.md#selection-and-copying) defines. F10 MUST do nothing on the web, where closing the page belongs to the browser.
+- Root usage and every diagnostic the host shows MUST name the keys that return to the home screen, reload and quit.
 - Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left.
 - Reloading MUST discard the state of the plugin on screen, read its source again, and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the providers the reloaded plugin uses, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) restarts with it.
 - A plugin that is refused — incompatible, unapproved, invalid, or failing — MUST be shown as a diagnostic screen that states the reason and the remedy, and MUST leave the reserved keys working.
@@ -336,6 +336,8 @@ Linting comes first because a lint rule is the cheapest review there is. It runs
 
 The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers keep both for themselves, along with most other Ctrl combinations: Ctrl+R reloads the page and Ctrl+Q and Ctrl+W close things. Function keys are bound instead, the same on every target, so that documentation, diagnostics and habit carry over, and because a row of function keys is what the Norton Commander look already implies. F8, F9 and F10 were chosen as keys browsers do not act on or let a page take; [Change 0050](../../changes/0050-add-the-web-target.md) confirms that in each tested browser, and a key a browser withholds is rebound here, for every target.
 
+Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins; [UI: Design](../ui/index.md#why-ctrlshiftc) gives the reasons. A browser may bind it to its developer tools, so [Change 0063](../../changes/0063-select-and-copy-text.md) confirms each tested browser lets the page take it before it is relied on there; copying on release needs no key. Root usage and diagnostics name only the keys that reload, return home and quit, because copying is learned from selecting, not from a list of keys.
+
 ## Constraints
 
 - Plugins are untrusted by default: a plugin has no authority beyond rendering its own screen until the user approves a capability it declares. Signing, provenance, rollback, and hosted catalogs are out of scope.
@@ -369,6 +371,7 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 - [Change 0052: Add the Launch Surface](../../changes/0052-add-the-launch-surface.md)
 - [Change 0059: Release 3.0.0](../../changes/0059-release-3-0-0.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
+- [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
 
@@ -381,3 +384,4 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 | 2026-12-12 | Dependency licences are no longer checked; known critical advisories still fail validation | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
 | 2026-12-13 | No arm64 package; the site describes `tx` and hosts no web bundle | [0059-release-3-0-0](../../changes/0059-release-3-0-0.md) |
 | 2026-12-13 | Pointer input is additional to the keyboard | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
+| 2026-12-13 | Reserve Ctrl+Shift+C for copying the selection on every target | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |

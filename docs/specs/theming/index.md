@@ -6,7 +6,7 @@ Theming is the one place `tx` decides what its interface looks like. A theme is 
 
 The default theme is the greyscale Norton Commander palette: a dark canvas, light text, and no hue.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work, and [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight.
 
 ## Background
 
@@ -57,7 +57,7 @@ type Highlight = {
 }
 
 // The highlights the host draws. Not a name a plugin may write anywhere.
-type HighlightName = "hover"
+type HighlightName = "hover" | "selection"
 
 // What a theme holds. This is the host's, not something a plugin can reach.
 // `Color` is defined by UI: Description.
@@ -108,6 +108,7 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 A highlight is what the host lays over part of a screen to answer the pointer. It is not a variable: it has no meaning a plugin could give its own content, and a plugin can neither name one nor draw one.
 
 - The theme's `hover` highlight MUST be what the host lays over the click target under the pointer, under [UI: Pointer Input](../ui/index.md#pointer-input).
+- The theme's `selection` highlight MUST be what the host lays over selected cells, under [UI: Selection and Copying](../ui/index.md#selection-and-copying).
 - A highlight MUST be drawn as its colour laid over its area at its opacity, so the backgrounds, frames and fills beneath show through it. It MUST NOT change the text in its area: every glyph keeps its colour and weight.
 - A highlight MUST appear only where the host lays it. No `variable`, style member or node makes a plugin's own content look highlighted by the theme's highlight, and a plugin cannot read a highlight's colour.
 
@@ -216,8 +217,9 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 | Highlight | Colour | Opacity | Over the background |
 |-----------|--------|---------|---------------------|
 | `hover` | `#8a8a8a` | 0.15 | `#242424` |
+| `selection` | `#8a8a8a` | 0.3 | `#363636` |
 
-Over the background, text in the default foreground keeps a contrast ratio of about 10.5:1 beneath the hover highlight and dimmed text about 4.5:1. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
+Over the background, text in the default foreground keeps a contrast ratio of about 10.5:1 beneath the hover highlight and about 8.2:1 beneath the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and its dimmed text stays above 3:1 while the selection, which the user made and clears with any key, is shown. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
 
 ### Why Roles Rather Than a Palette
 
@@ -266,6 +268,7 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 - [Config](../config/)
 - [Change 0055: Theme the Application](../../changes/0055-theme-the-application.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
+- [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 - [NO_COLOR](https://no-color.org/)
 
 ## Changelog
@@ -275,3 +278,4 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 | 2026-12-12 | Initial spec for `tx` 3 | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |
 | 2026-12-12 | Recorded the default theme's colours | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |
 | 2026-12-13 | Add highlights, and the hover highlight with its default colour | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
+| 2026-12-13 | Add the selection highlight with its default colour | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |

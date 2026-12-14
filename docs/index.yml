@@ -28,7 +28,7 @@ specs:
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, pointer input, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, pointer input, selection and copying, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -536,3 +536,10 @@ changes:
     spec: ui
     status: draft
     depends_on: ["0053", "0056", "0061"]
+  - id: "0063"
+    name: select-and-copy-text
+    path: changes/0063-select-and-copy-text.md
+    description: Select cells on any screen with the pointer and copy them as text on release and with Ctrl+Shift+C, a new reserved key, leaving line glyphs out, with a themed selection highlight
+    spec: ui
+    status: draft
+    depends_on: ["0061", "0062"]
