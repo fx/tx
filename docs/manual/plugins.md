@@ -2,7 +2,7 @@
 
 This guide is for people who install plugins into `tx` 3 and for people who write them. Coming from `tx` 2? Read [Migrating from tx 2](#migrating-from-tx-2) first: no plugin written for `tx` 2 runs under `tx` 3.
 
-A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment, no timers. It reaches the clipboard, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
+A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
 
 Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser.
 
@@ -295,7 +295,7 @@ tx.command((invocation: Invocation): number => {
 
 A relative import must stay inside the marketplace after symbolic links are resolved. A bare package name, a `node:` module, an absolute path or a URL is refused with a diagnostic naming the specifier; a specifier in the `@fx/tx` scope also says the plugin targets an earlier major version of `tx`. To use a library, vendor its source into your marketplace and import it by relative path; to use another plugin's behaviour, [use it as a provider](#provided-capabilities).
 
-Beyond `tx`, a plugin sees only the ECMAScript standard library. There is no `console`, no `setTimeout` or other timer, no `fetch` global, no `process`, and no `Bun` or Node API. Show what a screen needs to say on the screen, and write a command's diagnostics with `invocation.err`.
+Beyond `tx`, a plugin sees only the ECMAScript standard library. There is no `console`, no `setTimeout` or other timer global — wait with [`tx.sleep`](#waiting) — no `fetch` global, no `process`, and no `Bun` or Node API. Show what a screen needs to say on the screen, and write a command's diagnostics with `invocation.err`.
 
 ### What a plugin offers
 
@@ -366,7 +366,7 @@ A description is static until your next one, with one exception: the `spinner`. 
 - While no spinner is on screen — none in the description, or every one cut off by its containers or the edge of the screen — nothing is redrawn on a spinner's account, and a spinner never delays a key or a click: it is answered and drawn in the very next frame.
 - A spinner is `tx`'s decoration: it copies as a space and ends a word, as the lines `tx` draws do, while a `◐` in your text is text.
 
-Any other animation is yours: change the description each time it should move, and `tx` draws each one as it would any other.
+Any other animation is yours: change the description each time it should move, timing it with [`tx.sleep`](#waiting), and `tx` draws each one as it would any other.
 
 ### Images
 
@@ -495,6 +495,30 @@ tx.mount({ view: (): Node => ({ type: "text", text: "Pipe text into tx count to 
 
 When a plugin offers only a screen, `tx <plugin> [arguments]` opens the application on that screen and hands it the arguments. A plugin that offers neither a command nor a screen is reported as an error when you name it.
 
+### Waiting
+
+A plugin has no timer globals. To wait, await `tx.sleep(ms)`: it resolves with `undefined` no sooner than `ms` milliseconds later. A loop of sleeps is an interval, and racing a sleep against a request with `Promise.race` is a timeout.
+
+```ts
+let seconds = 0;
+
+const tick = async (): Promise<void> => {
+  for (;;) {
+    await tx.sleep(1000);
+    seconds += 1;
+  }
+};
+
+tx.mount({ view: (): Node => ({ type: "text", text: `${seconds} seconds` }), open: () => void tick() });
+```
+
+- Sleeping needs no capability and no declaration, and works in a screen and a provider on every target, and in a command on the desktop.
+- No sleep is shorter than 16 milliseconds, about one frame at 60 Hz: `tx.sleep(0)`, a negative value or anything below the floor sleeps 16 milliseconds, so a loop of sleeps never runs the plugin without pause. An `ms` that is not a finite number — `NaN`, `Infinity`, a string — rejects.
+- A resolved sleep is delivered as any other asynchronous result: while the screen is shown, `tx` asks for a new description, so the example above redraws each second by itself.
+- Time asleep does not count against the bound on one synchronous run; the code after the sleep is a run of its own, bounded like any other.
+- Sleeps resolve in the order their deadlines fall, and two with the same deadline in the order they were made.
+- A sleep ends with its plugin: when the plugin fails, is reloaded with F8 or exits, or the command it was made in ends, a pending sleep never resolves and runs nothing.
+
 ### Bounds and failures
 
 These are the current limits; they may be tuned.
@@ -513,6 +537,7 @@ These are the current limits; they may be tuned.
 | Output collected from one program | 1 MiB each for standard output and standard error |
 | Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
+| The shortest sleep | 16 milliseconds |
 
 A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid description — replaces that plugin's screen with a diagnostic showing the plugin's name, the message, and the file and position when known, and how to reload (F8) or go home (F9). A headless command writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Other plugins and `tx` itself are unaffected, and F8 starts the plugin afresh. A diagnostic never shows host paths outside the plugin's marketplace or environment values.
 
@@ -541,7 +566,7 @@ Add the package's types to your project:
 }
 ```
 
-Leave `DOM` out of `lib`, and add no Node or Bun types: a plugin has no timers, no `console` and no browser or runtime APIs, and with those libraries in place the compiler would accept calls that fail when the plugin runs. `moduleDetection: "force"` treats each of your files as the module `tx` runs it as, and `allowImportingTsExtensions` accepts the `./file.ts` imports `tx` requires.
+Leave `DOM` out of `lib`, and add no Node or Bun types: a plugin has no timer globals (it waits with `tx.sleep`), no `console` and no browser or runtime APIs, and with those libraries in place the compiler would accept calls that fail when the plugin runs. `moduleDetection: "force"` treats each of your files as the module `tx` runs it as, and `allowImportingTsExtensions` accepts the `./file.ts` imports `tx` requires.
 
 The package is published to GitHub Packages for Linux x64 only (its `os` and `cpu` fields say so) and needs an authenticated registry, as the [installation guide](../../README.md#github-packages) describes. On any other platform, or without that setup, copy `plugins/api/tx.d.ts` from the release tag of the `tx` you target into your marketplace, and list it in `include` instead of `types`. Either way, the declarations are all you need: `tx` itself does not check types.
 
@@ -1089,7 +1114,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, and shows what you paste beside an input that takes a paste first (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, shows what you paste beside an input that takes a paste first, and runs a timer with `tx.sleep` that Space starts and stops (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 
@@ -1242,7 +1267,7 @@ A `tx` 2 plugin claimed one commander namespace, and `tx` dispatched its subcomm
 | npm dependencies, `bun install`, lifecycle scripts, the manifest `package` member | None. A `package` member makes the manifest invalid with the earlier-major diagnostic. Vendor library source and import it by relative path. |
 | Bare imports resolved through `node_modules` and `exports` maps | Relative imports inside the marketplace only, with the file extension spelled. |
 | `tx.marketplace.json` at the root as a legacy manifest | Not read. Only `.tx/config.json` counts; a marketplace without it fails to add, and an installed one is listed as broken. |
-| Unrestricted files, network, processes, environment and timers through Node and Bun APIs | Nothing ambient. Declare `fetch` origins, `exec` programs, `storage`, `clipboard` or `plugins`, and the user approves them. There is no file access, environment or timer at all. |
+| Unrestricted files, network, processes, environment and timers through Node and Bun APIs | Nothing ambient. Declare `fetch` origins, `exec` programs, `storage`, `clipboard` or `plugins`, and the user approves them. There is no file access or environment at all, and no timer globals: wait with `tx.sleep`, which needs no declaration. |
 | `process.exit` and exit codes from dispatch | A command returns its exit status. See [Exit codes](#exit-codes). |
 
 ### Updates
