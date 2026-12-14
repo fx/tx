@@ -302,8 +302,10 @@ type FetchStream = {
   readonly status: number;
   /** As in FetchResponse. */
   readonly headers: Readonly<Record<string, string>>;
-  /** The body as it arrives. Leaving the iteration early closes the connection. */
+  /** The body as it arrives. Leaving the iteration between chunks closes the connection. */
   readonly body: AsyncIterableIterator<FetchChunk>;
+  /** Close the connection now, even while a step of the iteration is waiting. */
+  close(): void;
 };
 
 type FetchChunk = {
@@ -320,10 +322,11 @@ type FetchChunk = {
 - A chunk MUST end on a character boundary: the bytes of one UTF-8 character that arrive split across reads are held until the rest arrives, so no character is split between chunks. Its `text` MUST be its `bytes` decoded as UTF-8, a sequence that is not valid UTF-8 decoding as U+FFFD as the `text` of a whole response does, and an incomplete sequence at the end of the body decoding as U+FFFD in the last chunk.
 - Bytes that have arrived and that the plugin has not yet taken MUST be held for it, up to the bound [Initial Limits](#initial-limits) sets. A stream MUST NOT be otherwise bounded: not in its total size, not in its duration, and not in how long it may go without delivering anything.
 - The iteration MUST finish when the server ends the body. A failure after the headers arrived — the connection dropping, a body the protocol cannot read, or the held bytes passing their bound — MUST make the iteration's pending or next step reject with a message naming the request and the reason, and MUST close the connection.
-- Leaving the iteration early — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close the connection and discard whatever was held. The iteration then yields nothing more.
+- `close()` MUST close the stream whenever it is called, including while a step of the iteration is waiting for a chunk: it closes the connection and discards whatever was held, a step that was waiting MUST resolve as finished (`{ done: true }`) rather than reject, and every later step MUST resolve as finished. Calling it again, or after the body has ended or failed, MUST do nothing. A `for await` loop waiting on a silent server cannot leave until a step resolves, so `close()` called from elsewhere in the plugin — a sleep that times the stream out, a key that cancels it — is how it is stopped.
+- Leaving the iteration between chunks — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close the stream exactly as `close()` does.
 - Closing a stream MUST drop its connection at once, whatever the server is doing: a close MUST NOT wait for the server to send another byte, so a stream whose server has gone silent is closed as promptly as one that is sending.
 - Chunks MUST be delivered to the plugin as they arrive, except that while its screen is shown they are paced by drawing, as [UI: Screens](../ui/index.md#screens) states.
-- Every open stream MUST be closed, as promptly as leaving its iteration closes it, when its plugin fails, is reloaded, or exits, or, on the desktop, when the command it was opened in ends.
+- Every open stream MUST be closed, as promptly as `close()` closes it, when its plugin fails, is reloaded, or exits, or, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data. A provider cannot return one, or pass one on, under [Provided Capabilities](#provided-capabilities), which stays a matter of calls and their results.
 
 #### Scenario: An answer shown as it arrives
@@ -338,17 +341,17 @@ type FetchChunk = {
 - **WHEN** the plugin iterates it
 - **THEN** the chunk holding `caf` does not hold the first byte of `é`, the next chunk's `text` begins with `é`, and no U+FFFD appears
 
-#### Scenario: Leaving early closes the connection
+#### Scenario: Leaving the loop closes the connection
 
 - **GIVEN** a streamed body the server never ends
-- **WHEN** the plugin leaves its `for await` loop after the first chunk
+- **WHEN** the plugin leaves its `for await` loop with `break` after the first chunk
 - **THEN** the connection is closed, and nothing more is delivered
 
 #### Scenario: A silent server is closed promptly
 
-- **GIVEN** a streamed body whose server sends the headers and then nothing, on the desktop or on the web
-- **WHEN** the plugin leaves its `for await` loop while waiting for the first chunk, and, in a second run, the plugin is reloaded while waiting
-- **THEN** each time the server sees its connection closed without having sent another byte
+- **GIVEN** a streamed body whose server sends the headers and then nothing, on the desktop or on the web, and a plugin whose `for await` loop is waiting for the first chunk while a second task awaits `tx.sleep(1000)` and then calls the stream's `close()`
+- **WHEN** that sleep ends, and, in a second run, when the plugin is reloaded while its loop is waiting
+- **THEN** in the first run the waiting step resolves as finished, the loop ends without an error, and calling `close()` again does nothing; and each time the server sees its connection closed without having sent another byte
 
 #### Scenario: A plugin that stops reading
 
@@ -896,7 +899,7 @@ A promise that resolves later reaches nothing outside the plugin: it reveals not
 
 ### Why a Streamed Body Is Paced by Drawing
 
-A model's answer, a log or an event stream can arrive in hundreds of small pieces a second. Asking for a description after each would draw frames no one sees and keep the plugin running for them. Holding chunks until the previous description has been drawn bounds descriptions to the frames actually drawn, delays no chunk by more than a frame, and needs no timer. What is held is bounded, so a plugin that stops reading cannot make the host keep a body in memory. A stream's length and its pauses are the server's — a model thinking before it answers, an event stream waiting for an event — and `fetch` sets no time bound of its own, so a stream has none either; a plugin that wants one keeps it with `tx.sleep` and leaves the iteration.
+A model's answer, a log or an event stream can arrive in hundreds of small pieces a second. Asking for a description after each would draw frames no one sees and keep the plugin running for them. Holding chunks until the previous description has been drawn bounds descriptions to the frames actually drawn, delays no chunk by more than a frame, and needs no timer. What is held is bounded, so a plugin that stops reading cannot make the host keep a body in memory. A stream's length and its pauses are the server's — a model thinking before it answers, an event stream waiting for an event — and `fetch` sets no time bound of its own, so a stream has none either; a plugin that wants one races `tx.sleep` against the stream and calls its `close()`, which ends a loop even while it waits on a silent server.
 
 ### Why Plugins Call Each Other Through the Host
 
@@ -1016,5 +1019,5 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-13 | A provider that fails starts afresh from its definition as it was last loaded or reloaded | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
 | 2026-12-14 | By the maintainer's decision, the user is responsible for what they install and the host does not second-guess what it approved, under Architecture's trust posture; storage is no longer called no secret store, and no constraint says no host capability is one | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
 | 2026-12-14 | The storage bounds in the initial limits follow Config: an 80-byte key, a 4 MiB value, 10,000 keys and 64 MiB per plugin; plugin values are kept under `storage/`; resolve whether there is a secret store | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
-| 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
+| 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once by `close()` or by leaving the loop, even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add `tx.sleep`, with a shortest sleep of 16 milliseconds and no capability; timers are offered through it alone; resolve whether plugins have timers | [0066-let-plugins-sleep](../../changes/0066-let-plugins-sleep.md) |
