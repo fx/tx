@@ -100,10 +100,10 @@ type Storage = {
 - The `storage` directory, a marketplace's directory under it, or a plugin's directory that exists and is not a directory MUST make that plugin's reads, writes and listings reject, and MUST be left exactly as it is.
 - A value file that does not parse as JSON MUST make a read of that key reject, and MUST be left as it is until the plugin writes or removes that key. It is still listed.
 - One plugin's storage MUST be bounded by the values [The Bounds](#the-bounds) sets: the length of a key, the size of one value, the number of keys, and the size of all values together. A write that would exceed any of them MUST be rejected without changing anything. A removal MUST NOT be refused.
-- Removing a marketplace whose name has an entry under `storage` MUST take that entry, whatever it holds, out of `storage` before the marketplace itself is removed, by moving it in one rename to a directory of its own under `removed/` in the data directory, and MUST delete what it moved only once the marketplace is gone. Without this, a different marketplace later installed under the same name would read what the earlier one stored; with the move first and the deletion last, no failure part-way loses a value. A marketplace whose plugins never stored a value has no such entry: there is nothing to move or delete, and the removal MUST go on without that step.
+- Removing a marketplace whose name has an entry under `storage` MUST take that entry, whatever it holds, out of `storage` before the marketplace itself is removed, by moving it in one rename to a new directory under `removed/` in the data directory, and MUST delete what it moved only once the marketplace is gone. That directory MUST be one this removal creates for itself, under a name no directory under `removed/` has — the marketplace's name with a suffix the host chooses — and when the name chosen is already taken the host MUST choose another, never reusing one, so a move never lands on or merges into what an earlier removal left. Without this, a different marketplace later installed under the same name would read what the earlier one stored; with the move first and the deletion last, no failure part-way loses a value. A marketplace whose plugins never stored a value has no such entry: there is nothing to move or delete, and the removal MUST go on without that step.
 - When that entry exists and the move is attempted and fails, `marketplace remove` MUST fail, MUST leave the marketplace installed and its values where they were, and MUST name the directory.
 - When a move was made and the removal fails at any later step, the values MUST be moved back before the command fails, so the marketplace stays installed with every value it had. When they cannot be moved back, the command MUST name the directory under `removed/` that holds them, so nothing is lost.
-- When the marketplace is gone and what was moved cannot be deleted, the removal has succeeded, and the command MUST report the directory left under `removed/`. No plugin reads anything under `removed/`, and a later `marketplace remove` MUST delete whatever an earlier one left there.
+- When the marketplace is gone and what was moved cannot be deleted, the removal has succeeded, and the command MUST report the directory left under `removed/`. No plugin reads anything under `removed/`, and a later `marketplace remove` MUST delete whatever an earlier one left there, each leftover being a directory of its own.
 - Values belonging to a plugin that its marketplace has stopped declaring MUST be kept until the marketplace is removed, so a plugin that is renamed back, or restored by moving to another version, finds them.
 - Withdrawing or lacking approval MUST NOT delete anything. A plugin that is withheld keeps its values and reads them again once approved.
 - Stored values are kept unencrypted: on the desktop as plain files that any process running as the user can read, and on the web in the browser's storage for the deployment's origin. A plugin MAY keep a credential, such as an API key, among its values; whether to trust a plugin with one is the decision of the user who installed it, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
@@ -143,6 +143,12 @@ type Storage = {
 - **GIVEN** a marketplace `tools` whose stored values, once moved under `removed/`, cannot be deleted
 - **WHEN** the user removes `tools`, adds a different marketplace under the name `tools` that declares a plugin `notes`, and later removes another marketplace once the leftover can be deleted
 - **THEN** the first removal succeeds and names the leftover directory, the new `notes` reads `undefined` for every key and lists nothing, and the later removal deletes the leftover
+
+#### Scenario: A leftover never meets a later removal
+
+- **GIVEN** a directory under `removed/` left by an earlier removal of `tools` that could not delete it, and a marketplace installed again under the name `tools` whose plugin `notes` has stored values
+- **WHEN** the user removes `tools` again, once the leftover can be deleted, and, in a second run, the removal fails after the move because the checkout cannot be deleted
+- **THEN** in the first run the values are moved into a new directory beside the leftover, not into it, the removal succeeds, and both directories are deleted; in the second run the values are moved back, `notes` reads and lists every value it had, and none of them was merged into the leftover
 
 #### Scenario: An unapproved plugin stores nothing
 
@@ -248,7 +254,7 @@ The document holds only what the host keeps, so it stays small enough for every 
 ```text
 <user data directory>/tx/
   config.json                        the host's settings
-  removed/                           values of removed marketplaces, until deleted
+  removed/                           values of removed marketplaces, a new directory per removal, until deleted
   storage/
     tools/                           a marketplace's local name
       notes/                         one of its plugins

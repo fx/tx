@@ -953,7 +953,7 @@ These are starting values, most of them taken from the prototype. They are desig
   config.json              the host's settings (Config)
   storage/<marketplace>/<plugin>/<key>.json
                            a plugin's stored values, one file per key (Config)
-  removed/                 stored values of a marketplace being removed (Config)
+  removed/                 stored values of a marketplace being removed, a new directory per removal (Config)
   marketplaces/<name>      a Git checkout, or a reference to a local directory
   approvals                recorded approvals, per marketplace and plugin
 ```
