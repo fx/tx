@@ -109,20 +109,20 @@ A highlight is what the host lays over part of a screen to answer the pointer. I
 
 - The theme's `hover` highlight MUST be what the host lays over the click target under the pointer, under [UI: Pointer Input](../ui/index.md#pointer-input).
 - The theme's `selection` highlight MUST be what the host lays over selected cells, under [UI: Selection and Copying](../ui/index.md#selection-and-copying).
-- A highlight MUST be drawn as its colour laid over its area at its opacity, so the backgrounds, frames and fills beneath show through it. It MUST NOT change the text in its area: every glyph keeps its colour and weight.
+- A highlight MUST be drawn as its colour laid over its area at its opacity, over everything beneath it — backgrounds, lines, text and images — so all of it shows through, tinted. Where it sits among the layers of a screen is [UI: Drawing](../ui/index.md#drawing)'s.
 - A highlight MUST appear only where the host lays it. No `variable`, style member or node makes a plugin's own content look highlighted by the theme's highlight, and a plugin cannot read a highlight's colour.
 
 #### Scenario: A highlight leaves the plugin's colours showing
 
-- **GIVEN** a click target with its own background colour and text in an explicit foreground colour
+- **GIVEN** a click target with its own background colour, text in an explicit foreground colour, and an image
 - **WHEN** the pointer moves over it
-- **THEN** the target's background shows through the hover highlight, and its text is drawn in the same colour and weight as without the highlight
+- **THEN** the hover highlight is laid over the whole target, and its background, its text and its image all show through it, each tinted by the highlight's colour at its opacity
 
 ### Default Theme
 
 - The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` and `positive` and `caution` and `danger` in the default foreground, `strong` bold, and `cursor` inverted.
 - The default theme MUST resolve no hue for any variable or highlight, so a `tx` that changes nothing draws only its foreground and background, their dimmed and bold forms, their inversion, and those beneath a highlight.
-- Every highlight of the default theme MUST be its dimmed colour, at an opacity that leaves text in the default foreground legible beneath it.
+- Every highlight of the default theme MUST be its dimmed colour, at an opacity that leaves text in the default foreground legible through it.
 - The default theme's canvas MUST be greyscale too: a dark background, a light foreground, and a dimmed colour between them, none carrying a hue. Dimmed text MUST remain legible against the background.
 - The default theme MUST still give every named hue a colour, so a theme or a variable that later uses one has a defined result.
 
@@ -219,7 +219,7 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 | `hover` | `#8a8a8a` | 0.15 | `#242424` |
 | `selection` | `#8a8a8a` | 0.3 | `#363636` |
 
-Over the background, text in the default foreground keeps a contrast ratio of about 10.5:1 beneath the hover highlight and about 8.2:1 beneath the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and its dimmed text stays above 3:1 while the selection, which the user made and clears with any key, is shown. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
+A highlight tints the text beneath it as much as the background, so on the background, text in the default foreground keeps a contrast ratio of about 9.4:1 through the hover highlight and about 6.5:1 through the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and its dimmed text stays above 3:1 while the selection, which the user made and clears with any key, is shown. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
 
 ### Why Roles Rather Than a Palette
 

@@ -128,7 +128,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
 - `box` draws a frame one cell thick around its children, placed top to bottom, with `title` set into the top edge when present; the frame's line MUST NOT run behind the title. The frame is drawn in the `chrome` appearance unless the box sets its own, and on the box's own background when the box has one, so a box with a background is filled to its outer edge.
-- `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it draws, and the earlier one shows wherever the later draws nothing. Images are the one exception, under [Drawing](#drawing). A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding, along every axis on which it sets no `width` or `height`; along an axis on which it sets one, that size wins. Any other child takes the size of its content on every axis it does not size itself. A layer's content size is the widest and the tallest of its children's.
+- `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it paints, and the earlier one shows wherever the later paints nothing, as [Drawing](#drawing) states. Images and outlines are drawn in layers above the cells, under the same section. A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding, along every axis on which it sets no `width` or `height`; along an axis on which it sets one, that size wins. Any other child takes the size of its content on every axis it does not size itself. A layer's content size is the widest and the tallest of its children's.
 - `rule` draws a straight line through the middle of its space: across it, one cell tall, when `vertical` is absent or `false`, or down it, one cell wide, when `vertical` is `true`. Its content size is one cell across the line and none along it, so its length is what its parent gives it: a rule in a column spans the column's width, and a vertical rule in a row spans the row's height. It is drawn in the `chrome` appearance unless it sets its own, as a box's frame is.
 - `round: true` rounds the corners of what the node draws around itself; `false`, like an absent `round`, rounds nothing. It rounds a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
 - `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour; `false`, like an absent `outline`, draws none.
@@ -164,10 +164,24 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 
 - The host MUST draw a box's frame and a rule as continuous lines that run unbroken from cell to cell and meet at a frame's corners, and MUST draw a node's background as one continuous area over the cells it covers. Neither is drawn with characters of the font, so neither depends on the font's box-drawing glyphs or leaves a seam between cells.
 - What is drawn MUST still be laid out in cells. Each cell a frame or a rule passes through MUST hold a line glyph: the box-drawing character for that part of the line — `─`, `│`, a corner, or a rounded corner (`╭`, `╮`, `╰`, `╯`) where the box sets `round`. A title set into a frame holds its own characters, not line glyphs. A cell MUST record whether it holds a line glyph the host drew or a character a text node supplied: a `─` or `│` in a plugin's text is text, never a line glyph, though it is the same character. Tests, the same-layout requirement of [Cells and Layout](#cells-and-layout), and anything else that reads the screen as cells read these glyphs.
-- Nodes are painted in the order of the description: a container before its children, and children in order. Each cell MUST show the background last painted into it and, over that, the content last painted into it — a character of text or a line glyph. A node with a background of its own paints that background into every cell it covers and clears their content; text paints its characters and leaves the background; a frame or a rule paints its line glyphs. A line the host drew MUST be shown only through cells whose content is still its line glyph, and a background only over cells whose background is still its own, so a later node hides an earlier line or background wherever it paints and leaves it wherever it paints nothing.
-- An outline is drawn after everything painted before its node and is hidden wherever a later node paints a background of its own over it; text does not hide it.
-- An image MUST be drawn over everything else in its area, whatever its place in the description: its picture, or its placeholder, hides every line, background and character beneath it, except where the picture itself is transparent, and nothing any other node paints is shown over it. An image paints no cell: the cells beneath it keep what was painted into them, and that is what tests and copying read. While an image is still loading, nothing is drawn for it, as [Images](#images) states, so its area shows what lies beneath.
-- The lines, areas, rounding and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
+- Nodes MUST be painted into the cells in the order of the description: a container before its children, and children in order. Each cell holds a background and at most one content — a character of text, one of the two cells of a two-cell character, or a line glyph — and keeps whatever was painted into it last:
+  - A node with a background of its own paints that background into every cell of its visible area and clears their content.
+  - Text paints its characters into their cells and leaves their backgrounds. A frame's title is text.
+  - A frame or a rule paints its line glyphs into their cells and leaves their backgrounds.
+  - Painting a cell's content, or clearing it with a background, MUST clear a two-cell character whole when the cell held either half of it: the other cell becomes blank and keeps its background. A two-cell character is never shown in part.
+  - Nothing is painted outside a node's visible area, which ends at the edges of its containers and of the screen. A two-cell character that does not fit whole is not painted, as [Cells and Layout](#cells-and-layout) states.
+- A dialog drawn over a plugin's screen under [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) MUST be painted into the cells after the whole description, and every cell it draws in takes the dialog's background and character.
+- The screen MUST be composed in these layers, each drawn over the ones before it, the same on every target:
+  1. The canvas: the theme's background.
+  2. Backgrounds, in paint order, each as one area over its node's visible area, so a later background covers an earlier one. Outside a rounded corner, what lay beneath the node shows.
+  3. Lines and characters: each line the host drew, shown only through the cells whose content is still its line glyph, and each character in its cell or cells. A later node therefore hides an earlier line wherever it paints a character, a line glyph or a background of its own, and the line stops at the edges of a title set into its frame.
+  4. Images, in paint order, each over the visible part of its area, whatever its place in the description: its picture, or its placeholder, is drawn over every background, line and character beneath it, and those show only where the picture itself is transparent. While an image is still loading, nothing is drawn for it, as [Images](#images) states. An image paints no cell: the cells beneath it keep what was painted into them, and that is what tests and copying read.
+  5. Outlines, in paint order, each along the edges of its node's visible area — along an edge a container cuts as well as along the node's own — except along cells into which a node painted after the outline's node painted a background of its own. Characters, lines and images do not hide an outline.
+  6. A dialog drawn over the screen: its cells, as painted, over everything of the screen beneath them, images and outlines included.
+  7. The hover highlight, under [Pointer Input](#pointer-input), and then the selection highlight, under [Selection and Copying](#selection-and-copying). Each is laid over everything beneath it, characters and images included, as [Theming: Highlights](../theming/index.md#highlights) states, and only over visible cells: the hover highlight over its target's visible area, the selection over the selected cells.
+- Whatever `round` rounds — a frame, a background, an outline or a hover highlight — MUST be rounded at the corners of its node's whole area. A corner that a container's edge cuts off is not drawn, so where a container cuts a rounded node, the cut edge meets the node's own edges square.
+- The approval screen and every diagnostic are whole screens of their own, composed the same way.
+- The lines, areas, rounding, layers and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
 - This section covers the frames of `box` nodes and rules. The frames of dialogs and the presentation of grids are drawn as [Dialogs: Presentation](../dialogs/index.md#presentation) and [Grid](../grid/) fix them.
 
 #### Scenario: A rounded frame
@@ -184,9 +198,15 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 
 #### Scenario: An image stays on top
 
-- **GIVEN** a layer, laid out in a 20 by 4 space, holding a text node `under`, an image of 6 by 2 cells, and then a box
+- **GIVEN** a layer, laid out in a 20 by 4 space, holding a box, an image of 6 by 2 cells, and then a text node `over`
 - **WHEN** it is drawn after the image has loaded
-- **THEN** the image covers `under` and the part of the box's frame in its area, though the box comes later in the layer, and the cells beneath the image still hold `under` and the frame's line glyphs
+- **THEN** the image is drawn over its 6 by 2 cells — over the box's frame, and over `over` though `over` comes later — and the frame shows outside them; the cells beneath the image hold `over` in the first four cells of the top row, `─` in the next two, `│` in the first cell of the second row, and blanks in the rest
+
+#### Scenario: Half a wide character is never shown
+
+- **GIVEN** two layers, each laid out in a 10 by 1 space and holding a text node `中文` and then something over its left half or its right half: in the first, a text node `x`; in the second, a row with `padX: 1` holding a text node `y`
+- **WHEN** both are drawn, and the user selects the first two cells of each and copies them
+- **THEN** the first shows `x`, a blank, and `文` whole; the second shows a blank, `y`, and `文` whole; `中` is drawn in neither; and the copies hold `x` and ` y`
 
 #### Scenario: A later child hides an earlier line
 
@@ -410,11 +430,33 @@ Plugins written for `tx` print through terminals as well as drawing on its own c
 
 ### Why Frames Are Drawn as Lines but Laid Out as Glyphs
 
-A frame built from the font's box-drawing characters is only as good as the font: the characters leave gaps between cells at some sizes, their corners cannot be rounded, and a background drawn behind each run of text cannot be rounded either. Drawing frames, rules and backgrounds as shapes removes all three and lets a plugin draw an interface that does not look like text art. Keeping a line glyph in every cell a line passes through keeps the screen readable as cells: a test asserts a frame exactly as it asserts text, the two targets are compared cell for cell, and a selection can tell a frame from the text inside it. The cell records that the host drew the line, rather than relying on which character it holds, because a plugin may write the same characters in its own text and that text must copy as written. Showing each line only through the cells that still hold its glyph also makes a node drawn later hide an earlier line exactly as it hides earlier text, so a layer's order means the same for lines, backgrounds and text, and no renderer has to decide it.
+A frame built from the font's box-drawing characters is only as good as the font: the characters leave gaps between cells at some sizes, their corners cannot be rounded, and a background drawn behind each run of text cannot be rounded either. Drawing frames, rules and backgrounds as shapes removes all three and lets a plugin draw an interface that does not look like text art. Keeping a line glyph in every cell a line passes through keeps the screen readable as cells: a test asserts a frame exactly as it asserts text, the two targets are compared cell for cell, and a selection can tell a frame from the text inside it. The cell records that the host drew the line, rather than relying on which character it holds, because a plugin may write the same characters in its own text and that text must copy as written. Showing each line only through the cells that still hold its glyph also makes a node drawn later hide an earlier line exactly as it hides earlier text, and no renderer has to decide it.
 
-### Why Images Are Drawn Over Everything
+### Why the Screen Is Composed in Layers
 
-An image is a picture, not cells: it is drawn at the display's resolution over the grid and paints no cell of its own. Letting a later node hide part of it would mean cutting the picture to the shape of every cell later nodes paint, for an overlay no plugin needs; a plugin that wants something beside a picture places it beside the picture. Drawing images last is what the renderer already does, it is the same on both targets, and it is the one exception to a layer's order.
+The cells decide everything a node paints into them: a later node replaces what an earlier one left wherever it paints, the same for characters, lines and backgrounds, so a layer's order means one thing, and a test reads the result as cells. A two-cell character is cleared whole when either half is painted over, because a character cut in half is a glyph no cell can hold.
+
+What is not made of cells sits in layers above them. An image is a picture drawn at the display's resolution and paints no cell of its own; cutting it to the shape of every cell a later node paints would serve an overlay no plugin needs, and drawing images over the cells is what the renderer already does. An outline marks a node, often one that holds a picture, so it sits above images; it is a line along cell edges, so it covers at most a picture's outermost pixels. A dialog over the screen hides everything of the screen beneath it, as the host already cuts images away under one. The two highlights answer the user, so they go over everything, images included; the selection is over the hover highlight because it is what the user chose.
+
+How the rules answer the combinations a reader will ask about:
+
+| Over | Under | Result |
+|------|-------|--------|
+| Later text | Earlier line | The line is hidden in the text's cells and shown in the rest |
+| Later text | Earlier background | The background stays; the text is drawn on it |
+| Later text | Earlier half of a two-cell character | The whole character is cleared; its other cell is blank on its own background |
+| Later background | Earlier text, line or background | All hidden in its area; outside a rounded corner the earlier background shows |
+| Later frame or rule | Earlier text or line | Hidden in the cells of the new line glyphs |
+| A frame's title | Its own frame | The title is text; the frame's line stops at its edges |
+| Later background | Earlier outline | The outline is hidden along those cells |
+| Later text, frame or image | Earlier outline | The outline stays shown |
+| Image, loaded or a placeholder | Anything in the cells, earlier or later | The image is drawn over it, except through transparent pixels |
+| Image, loading | Anything | Nothing is drawn for it; what is beneath shows |
+| Later image | Earlier image | The later is drawn over the earlier, which shows through its transparent pixels |
+| Outline | Image | The outline is drawn over the image |
+| Dialog | Anything of the screen | The dialog hides it in every cell it draws in |
+| Hover or selection highlight | Anything | Laid over it at the highlight's opacity |
+| Container edge | Any node | Nothing is painted or drawn beyond it; an outline runs along it; a rounded corner cut off is not drawn, and the cut edge is square |
 
 ### Why Containers Stretch Across Their Parent
 

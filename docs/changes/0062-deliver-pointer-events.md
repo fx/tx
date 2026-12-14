@@ -98,7 +98,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Deliver pointer events through `event` in order with keys and their pacing
   - [ ] Withhold the key-press context from `click`, `enter` and `leave` in both engines, with refusal tests for `tx.clipboard.write` and `tx.plugins.open` on both targets
 - [ ] The shell on both targets
-  - [ ] `tx-render`: pointer input to cells, button, modifiers and count; the pointing cursor over click targets; the hover highlight from the theme, rounded where the target is; neither while delivery is held or a moved press is held
+  - [ ] `tx-render`: pointer input to cells, button, modifiers and count; the pointing cursor over click targets; the hover highlight from the theme, rounded where the target is and laid over every layer beneath it, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; neither while delivery is held or a moved press is held
   - [ ] The theme's `hover` highlight with its default value in `tx-ui`
   - [ ] Browser scenarios under WebGPU and WebGL 2 for every behavior the verification gate names
 - [ ] Declarations, demonstration and manual
