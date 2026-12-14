@@ -38,7 +38,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The queue MUST take its time from a clock tests can set, so the floor, ordering and resolution are tested without waiting on real time. Where the desktop engine has no such clock yet, this change adds one.
 - The queue MUST be dropped when the plugin fails, is reloaded or exits, and when the command it belongs to ends, so nothing pending resolves afterwards.
 - On the web, the timer globals stay removed from plugin code by the worker's lockdown; the host side of the web engine keeps the queue and wakes for its earliest deadline.
-- `tx.sleep` is not a capability. In place of refusal tests it MUST be tested working for a plugin that declares nothing, on both targets, in a screen, a command and a provider; and the existing probe for ambient timer globals MUST still find none.
+- `tx.sleep` is not a capability. In place of refusal tests it MUST be tested working for a plugin that declares nothing, in a screen and in a provider on both targets, and in a command on the desktop, the only target with commands; and the existing probe for ambient timer globals MUST still find none on both targets.
 - `plugins/api/tx.d.ts` MUST gain `sleep`, in the same pull request as the host.
 - The demonstration marketplace MUST use `tx.sleep` on a screen that changes on its own — a clock or a countdown — with a key that starts and stops it.
 - `docs/manual/plugins.md` MUST describe `tx.sleep` and its floor, and MUST drop every statement that a plugin has no timer, replacing it with one that the timer globals are absent and `tx.sleep` is how to wait.
@@ -77,11 +77,11 @@ The runtime adds `tx.sleep`, which checks that `ms` is a finite number and sends
 ## Tasks
 
 - [ ] Sleeping on both targets
-  - [ ] The per-plugin queue with a settable clock in `tx-plugin`: the floor, `ms` that is not finite, ordering by deadline and then by call, dropping on failure, reload, exit and the end of a command; unit tests for each with the clock set
+  - [ ] The per-plugin queue with a settable clock in `tx-plugin`: the floor, `ms` that is not finite, ordering by deadline and then by call, dropping on failure, reload and exit, and on the desktop at the end of a command; unit tests for each with the clock set
   - [ ] The sleep request in the desktop engine and the web worker, and waking for the earliest deadline in both hosts
   - [ ] `tx.sleep` in the plugin runtime
   - [ ] Tests that a sleep does not count against the bound on one synchronous run, and that the code after it does
-  - [ ] Tests on both targets that a plugin declaring nothing can sleep in a screen, a command and a provider, and that the probe for ambient timer globals still finds none
+  - [ ] Tests that a plugin declaring nothing can sleep in a screen and a provider on both targets and in a command on the desktop, and that the probe for ambient timer globals still finds none on both targets
 - [ ] The screen
   - [ ] A `tx-ui` session test that a resolved sleep is followed by a description while the screen is shown, and by none while it is not
   - [ ] Browser scenarios under WebGPU and WebGL 2: a screen that ticks, the floor, a reload dropping a pending sleep, and every point of the verification gate
