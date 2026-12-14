@@ -776,3 +776,52 @@ fn a_request_whose_stream_is_false_resolves_with_the_whole_response() {
         json!({ "ok": "whole" })
     );
 }
+
+#[test]
+fn an_entry_module_reads_its_stream_to_the_end_before_it_finishes_loading() {
+    let source = streaming();
+    source.write(b"held ");
+    source.write(b"then ");
+    source.write(b"ended");
+    source.say(Say::End);
+    let market = tempfile::tempdir().expect("a temporary directory");
+    let entry = format!(
+        "const opened = await tx.fetch({{ url: {:?}, stream: true }});\nlet text = \"\";\nfor await (const chunk of opened.body) text += chunk.text;\ntx.mount({{ view: () => ({{ type: \"text\", text: JSON.stringify({{ text }}) }}) }});\n",
+        source.url()
+    );
+    fs::write(market.path().join("index.ts"), entry).expect("the entry is written");
+    let mut isolate = Desktop::new("3.0.0-test", Limits::default())
+        .start(&Plugin {
+            marketplace: market.path().to_path_buf(),
+            entry: String::from("index.ts"),
+            grant: fetching(&source.origin),
+            ..Plugin::default()
+        })
+        .expect("the plugin loads");
+    let Ok(Reply::Value(described)) =
+        isolate.call(Offer::Screen, "view", &[json!({"columns": 80, "rows": 24})])
+    else {
+        panic!("the view answers");
+    };
+    assert_eq!(described["text"], json!(r#"{"text":"held then ended"}"#));
+}
+
+#[test]
+fn every_chunk_ready_at_a_resume_reaches_the_plugin_in_that_one_resume() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "loop": 3 }));
+    rig.isolate.hold(true);
+    for piece in [b"one", b"two", b"six"] {
+        source.write(piece);
+        rig.woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the piece arrives");
+    }
+    assert_eq!(rig.isolate.resume(), Ok(false));
+    rig.isolate.hold(false);
+    assert_eq!(rig.isolate.resume(), Ok(true));
+    assert_eq!(rig.result("loop"), json!({ "ok": ["one", "two", "six"] }));
+    assert_eq!(rig.isolate.resume(), Ok(false));
+}

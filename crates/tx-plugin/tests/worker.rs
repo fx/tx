@@ -4141,3 +4141,89 @@ fn on_the_web_a_stream_fails_or_ends_as_the_page_settles_it() {
     page.order(&json!({ "open": "https://api.example.com/c", "stream": false }));
     assert_eq!(page.asked()[0].kind, "fetch");
 }
+
+const TOP_LEVEL_STREAM: &str = r#"
+const opened = await tx.fetch({ url: "https://api.example.com/top", stream: true });
+let text = "";
+for await (const chunk of opened.body) text += chunk.text;
+tx.mount({ view: () => ({ type: "text", text: JSON.stringify(text) }) });
+"#;
+
+#[test]
+fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_finishes() {
+    let grant = Grant {
+        fetch: vec![String::from("https://api.example.com")],
+        ..Grant::default()
+    };
+    let files = Files(HashMap::from([(
+        String::from("index.ts"),
+        TOP_LEVEL_STREAM.to_owned(),
+    )]));
+    let gate = Gate::new(grant, Target::Web);
+    let verdicts = gate.verdicts(Moment::default(), &[]);
+    let script = block_on(Script::prepare(
+        &files,
+        "index.ts",
+        VERSION,
+        Limits::default(),
+        &verdicts,
+    ))
+    .expect("the script is prepared");
+    let mut page = Page::spawned(script, Limits::default(), "", gate).expect("the worker is ready");
+    assert_eq!(page.delivered(&Script::beginning()), Answer::Loading);
+    let id = page.asked()[0].id;
+    let headers = Completion {
+        id,
+        outcome: Ok(Delivery::value(json!({ "status": 200, "headers": {} }))),
+    };
+    assert_eq!(page.settlement(headers), Answer::Loading);
+    let part = |text: &str| Completion {
+        id,
+        outcome: Ok(Delivery {
+            value: json!({ "text": text }),
+            bytes: Some(text.as_bytes().to_vec()),
+        }),
+    };
+    let burst = [
+        part("held "),
+        part("then "),
+        part("ended"),
+        Completion {
+            id,
+            outcome: Ok(Delivery::value(json!({ "end": true }))),
+        },
+    ]
+    .map(Script::settlement);
+    let messages = page.run(Some(Limits::default().time), |ctx, _, harness| {
+        let deliver: Function = harness.get("deliver").expect("a deliver function");
+        for (settle, bytes) in burst {
+            let message = Object::new(ctx.clone()).expect("a message");
+            message
+                .set("settle", settle)
+                .expect("the settlement is set");
+            if let Some(bytes) = bytes {
+                let bytes = TypedArray::<u8>::new(ctx.clone(), bytes).expect("the bytes");
+                message.set("bytes", bytes).expect("the bytes are set");
+            }
+            let _: rquickjs::Result<()> = deliver.call((message,));
+        }
+    });
+    let answers: Vec<Answer> = messages
+        .expect("the worker stays within its bound")
+        .iter()
+        .map(|message| page.script.answer(message, SOURCE))
+        .collect();
+    assert!(
+        answers
+            .iter()
+            .any(|answer| matches!(answer, Answer::Started(_))),
+        "{answers:?}"
+    );
+    assert!(
+        !answers
+            .iter()
+            .any(|answer| matches!(answer, Answer::Failed(_))),
+        "{answers:?}"
+    );
+    assert_eq!(page.shown(), json!("held then ended"));
+}
