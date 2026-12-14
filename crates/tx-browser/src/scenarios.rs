@@ -2238,7 +2238,7 @@ fn followed(context: &mut Context<'_>) -> Result<String, String> {
     page.click()?;
     page.key(&letter("y").down)?;
     page.shows("describe a screen as a tree of nodes")?;
-    for _ in 0..8 {
+    for _ in 0..9 {
         page.key(&named("Tab", "Tab", 9, "tab").down)?;
     }
     page.shows("press s to stream")?;
