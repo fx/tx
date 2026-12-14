@@ -12,7 +12,9 @@ use crate::{
     Content, Delivery, Description, Drawing, Frame, Interactive, Node, Pointed, Press, Reserved,
     Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
-    layout, normalised, validate,
+    layout,
+    layout::next_step,
+    normalised, validate,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -209,9 +211,11 @@ fn interactive(node: &Node) -> Vec<&Interactive> {
         | Content::Box { children, .. }
         | Content::Layer { children } => children.iter().flat_map(interactive).collect(),
         Content::Interactive(found) => vec![found],
-        Content::Text(_) | Content::Rule { .. } | Content::Image(_) | Content::Grid(_) => {
-            Vec::new()
-        }
+        Content::Text(_)
+        | Content::Rule { .. }
+        | Content::Spinner
+        | Content::Image(_)
+        | Content::Grid(_) => Vec::new(),
     }
 }
 
@@ -409,10 +413,12 @@ impl<E: Engine> Session<E> {
             .into_iter()
             .chain(self.dialogs.settles())
             .min();
+        let turns = (!self.hidden && self.frame.spins()).then(|| next_step(drawn));
         let mut changes: Vec<Duration> = asked
             .and_then(|dialog| dialog.due(look(drawn)))
             .into_iter()
             .chain(self.dialogs.due(drawn))
+            .chain(turns)
             .collect();
         changes.sort_unstable();
         changes.dedup();

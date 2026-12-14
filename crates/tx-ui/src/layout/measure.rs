@@ -115,6 +115,7 @@ fn adapts(node: &Node) -> bool {
             | Content::Layer { children } => children.iter().any(adapts),
             Content::Text(_)
             | Content::Rule { .. }
+            | Content::Spinner
             | Content::Image(_)
             | Content::Interactive(_) => false,
         }
@@ -237,6 +238,7 @@ fn content(node: &Node, nodes: &dyn Nodes, available: u32, exact: bool) -> Exten
         }
         Content::Rule { vertical: true } => (1, 0),
         Content::Rule { vertical: false } => (0, 1),
+        Content::Spinner => (1, 1),
         Content::Image(_) => (0, 0),
         Content::Grid(grid) => grid::size(grid, available),
         Content::Interactive(interactive) => nodes.measure(interactive),

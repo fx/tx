@@ -116,6 +116,7 @@ pub enum Content {
     Rule {
         vertical: bool,
     },
+    Spinner,
     Image(Source),
     Grid(Grid),
     Interactive(Interactive),
@@ -379,6 +380,7 @@ impl Validator<'_> {
             "rule" => Content::Rule {
                 vertical: members.boolean("vertical")?.unwrap_or(false),
             },
+            "spinner" => Content::Spinner,
             "row" | "col" => {
                 sizing = members.padded()?;
                 let what = if kind == "row" {
@@ -650,7 +652,7 @@ mod tests {
     fn padding_is_read_on_the_four_containers_only() {
         let padded = |kind: &str| {
             let mut node = json!({ "type": kind, "children": [], "text": "", "pad": 3, "padY": 1 });
-            if kind == "rule" {
+            if kind == "rule" || kind == "spinner" {
                 node = json!({ "type": kind, "pad": 3, "padY": 1 });
             }
             valid(&node).sizing.pad
@@ -658,7 +660,7 @@ mod tests {
         for kind in ["row", "col", "box", "layer"] {
             assert_eq!(padded(kind), Padding { x: 3, y: 1 }, "{kind}");
         }
-        for kind in ["text", "rule"] {
+        for kind in ["text", "rule", "spinner"] {
             assert_eq!(padded(kind), Padding::default(), "{kind}");
         }
         assert_eq!(
@@ -736,6 +738,52 @@ mod tests {
                     ..Style::default()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_spinner_takes_the_style_and_sizing_of_every_node() {
+        assert_eq!(
+            valid(&json!({
+                "type": "spinner",
+                "variable": "accent",
+                "fg": "#00ff00",
+                "bold": true,
+                "round": true,
+                "outline": true,
+                "click": "busy",
+                "hover": "busy",
+                "width": 3,
+                "grow": true,
+                "text": "ignored",
+                "children": 1,
+            })),
+            Node {
+                style: Style {
+                    variable: Some(String::from("accent")),
+                    fg: Color::parse("#00ff00"),
+                    bold: Some(true),
+                    round: true,
+                    outline: Some(Outline::Chrome),
+                    click: Some(String::from("busy")),
+                    hover: Some(String::from("busy")),
+                    ..Style::default()
+                },
+                sizing: Sizing {
+                    grow: true,
+                    width: Some(3),
+                    ..Sizing::default()
+                },
+                content: Content::Spinner,
+            }
+        );
+        assert_eq!(
+            invalid(&json!({ "type": "col", "children": [{ "type": "spinner", "height": -1 }] })),
+            "the plugin described an invalid screen: root.children[0] has height -1, not a whole number of cells, zero or more"
+        );
+        assert_eq!(
+            invalid(&json!({ "type": "spinner", "fg": "green" })),
+            "the plugin described an invalid screen: root has fg \"green\", not a colour written #rrggbb"
         );
     }
 

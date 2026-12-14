@@ -17,7 +17,7 @@ fn shows(frame: &Frame, column: u16, row: u16) -> bool {
     match frame.cell(column, row).map(|cell| &cell.glyph) {
         Some(Glyph::Narrow(cluster)) => cluster != " ",
         Some(Glyph::Wide(_) | Glyph::Covered) => true,
-        Some(Glyph::Blank | Glyph::Line(_)) | None => false,
+        Some(Glyph::Blank | Glyph::Drawn(_)) | None => false,
     }
 }
 
@@ -115,7 +115,7 @@ impl Selection {
                     .filter_map(|column| frame.cell(column, row))
                     .map(|cell| match &cell.glyph {
                         Glyph::Narrow(cluster) | Glyph::Wide(cluster) => cluster.as_str(),
-                        Glyph::Blank | Glyph::Line(_) => " ",
+                        Glyph::Blank | Glyph::Drawn(_) => " ",
                         Glyph::Covered => "",
                     })
                     .collect();

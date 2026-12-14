@@ -209,6 +209,38 @@ fn box_drawing_characters_in_text_are_copied_and_belong_to_words() {
 }
 
 #[test]
+fn a_spinner_copies_as_a_space_and_bounds_a_word_but_a_plugin_s_own_glyph_does_not() {
+    let shown = frame(
+        &json!({ "type": "row", "children": [
+            { "type": "text", "text": "load" },
+            { "type": "spinner" },
+            { "type": "text", "text": "ing ◐x" },
+            { "type": "spinner" },
+        ] }),
+        Size {
+            columns: 12,
+            rows: 1,
+        },
+    );
+    assert_eq!(shown.text(), ["load◐ing ◐x◐"]);
+    let mut pointer = Pointer::default();
+    assert_eq!(
+        drag(&mut pointer, &shown, primary(spot(0, 0), 1), spot(11, 0)),
+        copy("load ing ◐x")
+    );
+    assert_eq!(clicks(&mut pointer, &shown, spot(1, 0), 2), copy("load"));
+    assert_eq!(clicks(&mut pointer, &shown, spot(6, 0), 2), copy("ing"));
+    assert_eq!(clicks(&mut pointer, &shown, spot(9, 0), 2), copy("◐x"));
+    assert_eq!(clicks(&mut pointer, &shown, spot(4, 0), 2), None);
+    assert_eq!(pointer.selection(), None);
+    assert_eq!(clicks(&mut pointer, &shown, spot(11, 0), 2), None);
+    assert_eq!(
+        drag(&mut pointer, &shown, primary(spot(4, 0), 1), spot(4, 0)),
+        None
+    );
+}
+
+#[test]
 fn a_double_click_takes_a_word_and_a_triple_click_the_row() {
     let shown = boxes();
     let mut pointer = Pointer::default();

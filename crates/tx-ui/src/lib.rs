@@ -26,8 +26,8 @@ pub use keys::{
     normalised, pasted, press,
 };
 pub use layout::{
-    Area, Cell, Corner, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Region,
-    Run, Size, Spot, Stroke, Target, compose, layout,
+    Area, Cell, Corner, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Ornament, Placement,
+    Rect, Region, Run, Size, Spot, Stroke, Target, compose, layout,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use picture::load;

@@ -5,8 +5,8 @@ use gpui::{
     img, prelude::*, px, rgb, rgba, size,
 };
 use tx_ui::{
-    Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Picture, Placement, Rect,
-    Request, State, Stroke, Target, Theme, Variable,
+    Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Ornament, Picture, Placement,
+    Rect, Request, State, Stroke, Target, Theme, Variable,
 };
 
 use crate::Cell;
@@ -56,9 +56,11 @@ fn runs(frame: &Frame) -> Vec<Run> {
         let mut current: Option<Run> = None;
         for (x, cell) in row.iter().enumerate() {
             let x = count(x);
+            let mut spun = [0; 4];
             let (text, cells) = match &cell.glyph {
                 Glyph::Covered => continue,
-                Glyph::Blank | Glyph::Line(_) => (" ", 1),
+                Glyph::Blank | Glyph::Drawn(Ornament::Line(_)) => (" ", 1),
+                Glyph::Drawn(Ornament::Spinner(glyph)) => (&*glyph.encode_utf8(&mut spun), 1),
                 Glyph::Narrow(cluster) => (cluster.as_str(), 1),
                 Glyph::Wide(cluster) => (cluster.as_str(), 2),
             };

@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 use tx_ui::{
     Area, Color, Corner, Corners, Drawing, Edge, Frame, Glyph, Ink, Interactive, Line, Nodes,
-    Placement, Rect, Run, Size, Source, Stroke, Theme, Variable, compose, layout, validate,
+    Ornament, Placement, Rect, Run, Size, Source, Stroke, Theme, Variable, compose, layout,
+    validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
@@ -52,6 +53,10 @@ fn narrow(text: &str) -> Glyph {
 
 fn wide(text: &str) -> Glyph {
     Glyph::Wide(text.to_owned())
+}
+
+fn drawn(glyph: char) -> Glyph {
+    Glyph::Drawn(Ornament::Line(glyph))
 }
 
 fn row_of(frame: &Frame, row: u16, columns: u16) -> Vec<Glyph> {
@@ -195,7 +200,7 @@ fn a_rounded_frame() {
             "╰──────────╯"
         ]
     );
-    assert_eq!(glyph(&frame, 0, 0), Glyph::Line('╭'));
+    assert_eq!(glyph(&frame, 0, 0), drawn('╭'));
     assert_eq!(glyph(&frame, 2, 0), narrow("l"));
     assert_eq!(
         frame.lines(),
@@ -325,8 +330,8 @@ fn a_line_glyph_or_a_background_clears_a_wide_character_whole() {
             3,
         )
     };
-    assert_eq!(line(false), [Glyph::Line('│'), Glyph::Blank, wide("文")]);
-    assert_eq!(line(true), [Glyph::Blank, Glyph::Line('│'), wide("文")]);
+    assert_eq!(line(false), [drawn('│'), Glyph::Blank, wide("文")]);
+    assert_eq!(line(true), [Glyph::Blank, drawn('│'), wide("文")]);
     let filled = |padded: bool| {
         let fill = json!({ "type": "text", "text": "", "width": 1, "bg": "#0000ff" });
         let over = if padded {
@@ -438,8 +443,8 @@ fn a_line_glyph_is_recorded_apart_from_the_character() {
     let frame = frame(&description, 4, 3);
     assert_eq!(glyph(&frame, 0, 0), narrow("─"));
     assert_eq!(glyph(&frame, 1, 0), narrow("│"));
-    assert_eq!(glyph(&frame, 0, 1), Glyph::Line('┌'));
-    assert_eq!(glyph(&frame, 1, 1), Glyph::Line('─'));
+    assert_eq!(glyph(&frame, 0, 1), drawn('┌'));
+    assert_eq!(glyph(&frame, 1, 1), drawn('─'));
     assert_eq!(frame.text(), ["─│", "┌──┐", "└──┘"]);
 }
 
@@ -623,6 +628,69 @@ fn an_image_stays_drawn_over_earlier_and_later_cells_which_keep_their_content() 
             Source::Asset(String::from("b.png"))
         ]
     );
+}
+
+fn spun(glyph: char) -> Glyph {
+    Glyph::Drawn(Ornament::Spinner(glyph))
+}
+
+#[test]
+fn a_spinner_is_one_cell_the_host_draws_in_the_node_s_style() {
+    let description = json!({ "type": "row", "bg": "#202020", "children": [
+        text("a"),
+        { "type": "spinner", "fg": "#00ff00", "bold": true },
+        text("◐"),
+        { "type": "spinner", "width": 3, "outline": "#ff0000" },
+        text("b"),
+    ] });
+    let frame = frame(&description, 10, 2);
+    assert_eq!(frame.text(), ["a◐◐◐  b", ""]);
+    assert_eq!(
+        row_of(&frame, 0, 7),
+        [
+            narrow("a"),
+            spun('◐'),
+            narrow("◐"),
+            spun('◐'),
+            Glyph::Blank,
+            Glyph::Blank,
+            narrow("b"),
+        ]
+    );
+    assert_eq!(
+        ink(&frame, 1, 0),
+        Ink {
+            fg: color("#00ff00"),
+            bg: Some(color("#202020")),
+            bold: true,
+        }
+    );
+    assert_eq!(ink(&frame, 2, 0).bg, Some(color("#202020")));
+    assert_eq!(frame.areas().len(), 1);
+    assert_eq!(frame.shapes()[1], "outline 3,0 3x1 ff0000 shown 3,0 3x1");
+    assert!(frame.spins());
+}
+
+#[test]
+fn a_spinner_cut_off_or_painted_over_is_not_on_screen() {
+    for description in [
+        json!({ "type": "col", "height": 1, "children": [text("a"), { "type": "spinner" }] }),
+        json!({ "type": "row", "children": [text("abcd"), { "type": "spinner" }] }),
+        json!({ "type": "row", "children": [{ "type": "spinner", "width": 0 }] }),
+        json!({ "type": "layer", "children": [{ "type": "spinner" }, text("x")] }),
+        json!({ "type": "layer", "children": [{ "type": "spinner" }, { "type": "row", "bg": "#000000", "children": [] }] }),
+    ] {
+        let frame = frame(&description, 4, 2);
+        assert!(!frame.spins(), "{description}");
+        assert!(!frame.text().concat().contains('◐'), "{description}");
+    }
+    let over = frame(
+        &json!({ "type": "layer", "children": [text("xyz"), { "type": "spinner" }] }),
+        4,
+        2,
+    );
+    assert_eq!(over.text(), ["◐yz", ""]);
+    assert!(over.spins());
 }
 
 #[test]

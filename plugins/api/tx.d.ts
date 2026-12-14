@@ -45,6 +45,7 @@ type ColNode = Style & Sizing & Padding & { type: "col"; gap?: number; children:
 type BoxNode = Style & Sizing & Padding & { type: "box"; title?: string; children: Node[] };
 type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
 type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
+type SpinnerNode = Style & Sizing & { type: "spinner" };
 
 type ImageNode = Sizing & { type: "image"; width: number; height: number } & (
     | { svg: string }
@@ -168,6 +169,7 @@ type Node =
   | BoxNode
   | LayerNode
   | RuleNode
+  | SpinnerNode
   | ImageNode
   | SelectNode
   | InputNode

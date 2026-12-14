@@ -1,11 +1,27 @@
 mod measure;
 mod paint;
 
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use crate::{Color, Ink, Interactive, Source, Variable, width};
 
 pub use paint::{compose, layout};
+
+pub const SPINNER: [char; 4] = ['◐', '◓', '◑', '◒'];
+pub const STEP: Duration = Duration::from_millis(125);
+
+#[must_use]
+pub fn spinner(now: Duration) -> char {
+    let steps = now.as_millis() / STEP.as_millis();
+    let at = usize::try_from(steps % 4).unwrap_or(0);
+    SPINNER.get(at).copied().unwrap_or('◐')
+}
+
+#[must_use]
+pub fn next_step(now: Duration) -> Duration {
+    let steps = now.as_millis() / STEP.as_millis() + 1;
+    Duration::from_millis(u64::try_from(steps.saturating_mul(STEP.as_millis())).unwrap_or(u64::MAX))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Size {
@@ -67,7 +83,22 @@ pub enum Glyph {
     Narrow(String),
     Wide(String),
     Covered,
+    Drawn(Ornament),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ornament {
     Line(char),
+    Spinner(char),
+}
+
+impl Ornament {
+    #[must_use]
+    pub fn glyph(self) -> char {
+        match self {
+            Self::Line(glyph) | Self::Spinner(glyph) => glyph,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -273,6 +304,13 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn spins(&self) -> bool {
+        self.cells
+            .iter()
+            .any(|cell| matches!(cell.glyph, Glyph::Drawn(Ornament::Spinner(_))))
+    }
+
+    #[must_use]
     pub fn images(&self) -> &[Placement] {
         &self.images
     }
@@ -352,7 +390,7 @@ impl Frame {
                     match &cell.glyph {
                         Glyph::Blank => line.push(' '),
                         Glyph::Narrow(cluster) | Glyph::Wide(cluster) => line.push_str(cluster),
-                        Glyph::Line(glyph) => line.push(*glyph),
+                        Glyph::Drawn(ornament) => line.push(ornament.glyph()),
                         Glyph::Covered => {}
                     }
                 }
@@ -425,6 +463,10 @@ pub trait Nodes {
     fn measure(&self, node: &Interactive) -> (u32, u32);
 
     fn draw(&self, node: &Interactive, width: u32, height: u32) -> Drawing;
+
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
 }
 
 struct Undrawn;
@@ -436,5 +478,33 @@ impl Nodes for Undrawn {
 
     fn draw(&self, _: &Interactive, _: u32, _: u32) -> Drawing {
         Drawing::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{next_step, spinner};
+
+    fn at(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn the_spinner_s_glyph_follows_from_the_clock_alone() {
+        let glyphs: String = [0, 124, 125, 249, 250, 375, 499, 500, 1000, 1125]
+            .into_iter()
+            .map(|millis| spinner(at(millis)))
+            .collect();
+        assert_eq!(glyphs, "◐◐◓◓◑◒◒◐◐◓");
+    }
+
+    #[test]
+    fn the_spinner_s_next_step_is_the_next_multiple_of_its_interval() {
+        assert_eq!(next_step(at(0)), at(125));
+        assert_eq!(next_step(at(124)), at(125));
+        assert_eq!(next_step(at(125)), at(250));
+        assert_eq!(next_step(at(1060)), at(1125));
     }
 }
