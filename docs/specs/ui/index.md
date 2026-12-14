@@ -2,11 +2,11 @@
 
 ## Overview
 
-A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
+A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, text the user pastes, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
 
-This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
+This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; and [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; and [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -28,6 +28,8 @@ type Screen = {
   key?(key: Key): void;
   /** Something a node reported, such as a submitted selection. */
   event?(event: NodeEvent): void;
+  /** Text the user pasted that no open dialog or focused node consumed. Owned by Paste below. */
+  paste?(text: string): void;
   /** Arguments this screen was opened with. Called before the first view. */
   open?(args: readonly string[]): void;
 };
@@ -47,7 +49,8 @@ type NodeEvent =
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
 - `view` MUST return the description of the entire screen. The host MUST NOT keep any part of a previous description: what is on screen is exactly the latest description.
 - `view` MUST be given the space available to the plugin, in cells.
-- The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key or event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available.
+- The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key, a paste or an event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available.
+- Chunks of a streamed response, under [Plugin System: Streamed Responses](../plugin-system/index.md#streamed-responses), that arrive for a plugin while the description that followed its previous delivery has not yet been drawn MUST be held, and then delivered together and followed by one description, so a stream asks for at most one description per frame drawn. Holding chunks MUST NOT hold back a key, a paste or a pointer event.
 - The host MAY ask for a description at any other time, and MAY ask more than once for the same state. `view` MUST therefore be free of side effects the user could observe; a plugin that changes its state in `view` has undefined presentation.
 - When a screen is opened with arguments — from the command line or by its own command — `open` MUST be called with them before the first `view`. A screen with no `open` ignores arguments.
 - A plugin whose screen is not being shown MUST NOT be asked for a description.
@@ -64,6 +67,12 @@ type NodeEvent =
 - **WHEN** the response arrives with no further key pressed
 - **THEN** the screen shows the response
 
+#### Scenario: A fast stream asks for one description per frame
+
+- **GIVEN** a plugin showing a streamed body, fifty chunks of which arrive while one of its descriptions is being drawn
+- **WHEN** that description has been drawn
+- **THEN** the plugin receives all fifty chunks, and one description follows them
+
 #### Scenario: Resizing
 
 - **GIVEN** a plugin that draws a line as wide as the space it is given
@@ -73,7 +82,7 @@ type NodeEvent =
 ### Description
 
 ```ts
-type Node = TextNode | RowNode | ColNode | BoxNode | LayerNode | RuleNode | ImageNode
+type Node = TextNode | RowNode | ColNode | BoxNode | LayerNode | RuleNode | SpinnerNode | ImageNode
           | SelectNode | InputNode      // owned by Dialogs
           | GridNode | GridSelectNode;  // owned by Grid
 
@@ -118,6 +127,7 @@ type ColNode = Style & Sizing & Padding & { type: "col"; gap?: number; children:
 type BoxNode = Style & Sizing & Padding & { type: "box"; title?: string; children: Node[] };
 type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
 type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
+type SpinnerNode = Style & Sizing & { type: "spinner" };
 type ImageNode = Sizing & { type: "image"; width: number; height: number }
                & ({ svg: string } | { src: string });
 ```
@@ -130,6 +140,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - `box` draws a frame one cell thick around its children, placed top to bottom, with `title` set into the top edge when present; the frame's line MUST NOT run behind the title. The frame is drawn in the `chrome` appearance unless the box sets its own, and on the box's own background when the box has one, so a box with a background is filled to its outer edge.
 - `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it paints, and the earlier one shows wherever the later paints nothing, as [Drawing](#drawing) states. Images and outlines are drawn in layers above the cells, under the same section. A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding, along every axis on which it sets no `width` or `height`; along an axis on which it sets one, that size wins. Any other child takes the size of its content on every axis it does not size itself. A layer's content size is the widest and the tallest of its children's.
 - `rule` draws a straight line through the middle of its space: across it, one cell tall, when `vertical` is absent or `false`, or down it, one cell wide, when `vertical` is `true`. Its content size is one cell across the line and none along it, so its length is what its parent gives it: a rule in a column spans the column's width, and a vertical rule in a row spans the row's height. It is drawn in the `chrome` appearance unless it sets its own, as a box's frame is.
+- `spinner` shows the activity indicator in one cell, which the host turns without running the plugin, as [Animation](#animation) states. Its content size is one cell by one, and its glyph is drawn in the appearance its style gives it, as text is.
 - `round: true` rounds the corners of what the node draws around itself; `false`, like an absent `round`, rounds nothing. It rounds a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
 - `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour; `false`, like an absent `outline`, draws none.
 - `pad` insets a row's, column's, box's or layer's children from its edges by that many cells on every side. `padX` sets the left and right inset and `padY` the top and bottom, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding MUST add twice its inset to the node's content size along each axis; a node with a fixed `width` or `height` keeps it, and its children are given what is left inside the padding.
@@ -164,17 +175,18 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 
 - The host MUST draw a box's frame and a rule as continuous lines that run unbroken from cell to cell and meet at a frame's corners, and MUST draw a node's background as one continuous area over the cells it covers. Neither is drawn with characters of the font, so neither depends on the font's box-drawing glyphs or leaves a seam between cells.
 - What is drawn MUST still be laid out in cells. Each cell a frame or a rule passes through MUST hold a line glyph: the box-drawing character for that part of the line — `─`, `│`, a corner, or a rounded corner (`╭`, `╮`, `╰`, `╯`) where the box sets `round`. A title set into a frame holds its own characters, not line glyphs. A cell MUST record whether it holds a line glyph the host drew or a character a text node supplied: a `─` or `│` in a plugin's text is text, never a line glyph, though it is the same character. Tests, the same-layout requirement of [Cells and Layout](#cells-and-layout), and anything else that reads the screen as cells read these glyphs.
-- Nodes MUST be painted into the cells in the order of the description: a container before its children, and children in order. Each cell holds a background and at most one content — a character of text, one of the two cells of a two-cell character, or a line glyph — and keeps whatever was painted into it last:
+- Nodes MUST be painted into the cells in the order of the description: a container before its children, and children in order. Each cell holds a background and at most one content — a character of text, one of the two cells of a two-cell character, a line glyph, or a spinner's glyph — and keeps whatever was painted into it last:
   - A node with a background of its own paints that background into every cell of its visible area and clears their content.
   - Text paints its characters into their cells and leaves their backgrounds. A frame's title is text.
   - A frame or a rule paints its line glyphs into their cells and leaves their backgrounds.
+  - A spinner paints its glyph into its cell and leaves its background.
   - Painting a cell's content, or clearing it with a background, MUST clear a two-cell character whole when the cell held either half of it: the other cell becomes blank and keeps its background. A two-cell character is never shown in part.
   - Nothing is painted outside a node's visible area, which ends at the edges of its containers and of the screen. A two-cell character that does not fit whole is not painted, as [Cells and Layout](#cells-and-layout) states.
 - A dialog drawn over a plugin's screen under [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) MUST be painted into the cells after the whole description, and every cell it draws in takes the dialog's background and character.
 - The screen MUST be composed in these layers, each drawn over the ones before it, the same on every target:
   1. The canvas: the theme's background.
   2. Backgrounds, in paint order, each as one area over its node's visible area, so a later background covers an earlier one. Outside a rounded corner, what lay beneath the node shows.
-  3. Lines and characters: each line the host drew, shown only through the cells whose content is still its line glyph, and each character in its cell or cells. A later node therefore hides an earlier line wherever it paints a character, a line glyph or a background of its own, and the line stops at the edges of a title set into its frame.
+  3. Lines and characters: each line the host drew, shown only through the cells whose content is still its line glyph, each character in its cell or cells, and each spinner's glyph in its cell as it stands at that moment. A later node therefore hides an earlier line wherever it paints a character, a line glyph or a background of its own, and the line stops at the edges of a title set into its frame.
   4. Images, in paint order, each over the visible part of its area, whatever its place in the description: its picture, or its placeholder, is drawn over every background, line and character beneath it, and those show only where the picture itself is transparent. While an image is still loading, nothing is drawn for it, as [Images](#images) states. An image paints no cell: the cells beneath it keep what was painted into them, and that is what tests and copying read.
   5. Outlines, in paint order, each along the edges of its node's visible area — along an edge a container cuts as well as along the node's own — except along cells into which a node painted after the outline's node painted a background of its own. Characters, lines and images do not hide an outline.
   6. A dialog drawn over the screen: its cells, as painted, over everything of the screen beneath them, images and outlines included.
@@ -213,6 +225,36 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - **GIVEN** a layer, laid out in a 20 by 3 space, holding a box with no background, then a column holding a text node `note` and a rule
 - **WHEN** it is drawn
 - **THEN** the first four cells of the top row hold `note` and the box's frame is not drawn through them; the middle row holds `─` in all 20 cells, where the box's sides were too, and only the rule's line is drawn there; and the box's frame shows in the rest of the top row and in the bottom row
+
+### Animation
+
+A description is static until the next one, with one exception: the spinner, which the host animates.
+
+- A spinner MUST show, in its cell, one of the glyphs `◐`, `◓`, `◑` and `◒`, advancing to the next every 125 milliseconds, in that order and then from the first again.
+- Every spinner on screen MUST show the same glyph at the same moment, chosen by the host's clock and not by when its description was drawn, so a spinner keeps turning however often the description that holds it is replaced. Which glyph is shown MUST follow from the clock alone, so a test that sets the clock reads a known glyph, the same on both targets.
+- Turning a spinner MUST NOT run the plugin and MUST NOT ask for a description. Nothing changes on screen but the spinner's glyph.
+- While no spinner is on screen — none in the description, or every one cut off entirely by its containers or the edge of the screen — nothing MUST be redrawn on a timer on a spinner's account.
+- A spinner MUST NOT delay input: a key or pointer event is answered, and its description drawn, in the very next frame, whatever the spinner's phase.
+- A spinner's cell MUST record that the host drew its glyph, as a cell does for a line glyph under [Drawing](#drawing): a `◐` in a plugin's text is text.
+- A spinner is drawn only while its plugin's screen is drawn, and stops with it; on the approval screen and in a diagnostic there is none.
+
+#### Scenario: A spinner turns while the plugin waits
+
+- **GIVEN** a plugin awaiting a network response, whose screen shows a spinner beside the text `loading`
+- **WHEN** 500 milliseconds pass on the host's clock with nothing delivered
+- **THEN** the spinner's cell has held each of `◐`, `◓`, `◑` and `◒`, one after another in that cyclic order, `loading` is unchanged, and the plugin was not run and asked for no description
+
+#### Scenario: A spinner keeps its phase across descriptions
+
+- **GIVEN** a screen holding a spinner, whose plugin answers every key with a new description
+- **WHEN** the user presses a key every 50 milliseconds while 250 milliseconds pass on the host's clock
+- **THEN** the spinner has advanced two glyphs, exactly as one on a screen whose description never changed
+
+#### Scenario: No spinner, no timer
+
+- **GIVEN** a screen whose description held a spinner and is replaced by one that holds none
+- **WHEN** no input arrives for one second
+- **THEN** nothing is redrawn and the plugin is not run
 
 ### Cells and Layout
 
@@ -254,7 +296,7 @@ type Key = {
 };
 ```
 
-- Every key the user presses while a plugin's screen is shown MUST be delivered to that plugin, except the keys [Architecture: Application Shell](../architecture/index.md#application-shell) reserves, which MUST NOT be.
+- Every key the user presses while a plugin's screen is shown MUST be delivered to that plugin, except the keys [Architecture: Application Shell](../architecture/index.md#application-shell) reserves, which MUST NOT be, and the paste shortcuts, which are pastes under [Paste](#paste) and are not delivered as keys.
 - Key names and modifier reporting MUST be the same on every target for the same physical key press, so a plugin handles keys once.
 - A description MAY mark one interactive node — a node type whose spec says it answers keys — with `focus: true`. A key MUST be offered first to that node. A key the node consumes MUST NOT also reach the screen's `key` handler; a key it does not consume MUST.
 - More than one focused node in a description MUST be a plugin failure.
@@ -270,6 +312,69 @@ type Key = {
 - **GIVEN** a screen with a focused select node and a `key` handler
 - **WHEN** the user presses Down and then a key the select does not use
 - **THEN** the select moves its cursor and `key` is not called for Down, and `key` is called for the second key
+
+### Paste
+
+The user pastes text into a screen as into any text field: with a paste shortcut, or on the web from the browser's own menu. Pasting belongs to the user and the host, as copying does; a plugin is handed the text the user chose to paste, and nothing else of the clipboard.
+
+- The paste shortcuts MUST be Ctrl+V, Ctrl+Shift+V and Shift+Insert, each with no other modifier, on every target. Pressing one while a plugin's screen is shown MUST be a paste, whether or not the screen offers `paste` and whether or not the clipboard holds text. On the web, every paste the browser raises on the page — from one of those keys or from its own menu — MUST be a paste, and a paste shortcut that raises none pastes nothing.
+- The pasted text MUST be, on the desktop, the plain text the system clipboard holds when the shortcut is pressed, and on the web, the plain text the browser hands the page with its paste event. The host MUST NOT read the clipboard in any other way on the web, so pasting asks for no browser permission.
+- A paste MUST be routed as a key is, in this order: while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, to that dialog only, and never to a focused node beneath it or to `paste`; otherwise first to the focused node, and when the description has none, or its node's spec says it does not consume a paste, to the screen's `paste` handler. A dialog or node that consumes a paste takes it, and `paste` MUST NOT be called. A screen with no `paste` handler receives nothing: the paste is not delivered as a key either.
+- Before the text is delivered to `paste`, each carriage return followed by a line feed, and each carriage return on its own, MUST become one line feed. Line feeds and tabs MUST be kept, and every other control character — the rest of U+0000 to U+001F, U+007F, and U+0080 to U+009F — MUST be removed. Text that is empty once this is done MUST NOT be delivered.
+- Text longer than the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets for one paste, measured in UTF-8 bytes once normalised, MUST NOT be delivered, whole or in part. The user is shown nothing and the plugin is told nothing.
+- Pasting MUST NOT need a capability and MUST NOT give a plugin access to the clipboard: it receives only the text of a paste the user made, when the user made it. Reading the clipboard is not offered, under [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
+- A paste does not count as a key the user pressed, nor as an event such a key caused. The capabilities [Plugin System: Capabilities](../plugin-system/index.md#capabilities) honours only while a plugin answers a key — writing to the clipboard and opening a plugin — are therefore refused while it answers `paste`.
+- A paste MUST be delivered in order with keys and pointer events, and answered — its handler run and the next description drawn — before the next is delivered.
+- Nothing pasted MUST reach a plugin while the approval screen or a diagnostic is shown, or a plugin whose screen is not shown or has failed.
+- A paste clears the selection as a key does, under [Selection and Copying](#selection-and-copying), and is still delivered.
+
+#### Scenario: Pasted text reaches the screen
+
+- **GIVEN** a screen with `paste` and `key` handlers and no focused node, and a clipboard holding `one`, a carriage return and a line feed, `two`, a carriage return, `three`, a tab, `four`, an escape character and `x`
+- **WHEN** the user presses Ctrl+V on the desktop, or pastes in a browser
+- **THEN** `paste` is called once with `one\ntwo\nthree\tfourx`, and `key` is not called
+
+#### Scenario: Every paste shortcut pastes
+
+- **GIVEN** a screen with `paste` and `key` handlers, and a clipboard holding `ab`, on the desktop and in a browser
+- **WHEN** the user presses Ctrl+V, then Ctrl+Shift+V, then Shift+Insert, then V with Ctrl and Alt
+- **THEN** `paste` is called with `ab` three times, and `key` is called only for the last press
+
+#### Scenario: A focused input takes the paste
+
+- **GIVEN** a screen with a `paste` handler and a focused input node, and a clipboard holding `ab`
+- **WHEN** the user presses Ctrl+V
+- **THEN** the input's value ends with `ab`, and `paste` is not called
+
+#### Scenario: A dialog over a focused input takes the paste
+
+- **GIVEN** a screen with a `paste` handler and a focused input node, over which the plugin has opened an input dialog with `tx.input`, and a clipboard holding `ab`
+- **WHEN** the user presses Ctrl+V
+- **THEN** the dialog's value ends with `ab`, the focused input's value is unchanged, and `paste` is not called
+
+#### Scenario: A screen without a paste handler gets nothing
+
+- **GIVEN** a screen with a `key` handler and no `paste` handler, and a clipboard holding `ab`
+- **WHEN** the user presses Ctrl+V
+- **THEN** `key` is not called, and nothing else is delivered
+
+#### Scenario: A paste past the bound is dropped
+
+- **GIVEN** a screen with a `paste` handler
+- **WHEN** the user pastes text of exactly the bound, and then text one byte longer
+- **THEN** `paste` is called once, with the first, and the second is delivered in no part
+
+#### Scenario: A paste is not a key press
+
+- **GIVEN** a plugin approved for `clipboard` and `plugins` whose `paste` handler writes to the clipboard and opens another plugin
+- **WHEN** the user pastes
+- **THEN** the write and the opening are both refused
+
+#### Scenario: Nothing is pasted into the approval screen
+
+- **GIVEN** the approval screen for a plugin with a `paste` handler
+- **WHEN** the user presses Ctrl+V
+- **THEN** nothing is approved, and once the user approves, the plugin has received no paste
 
 ### Pointer Input
 
@@ -324,11 +429,11 @@ The pointer reaches a plugin only through nodes that ask for it, with `click` an
 The user selects with the primary button on any screen — a plugin's, a dialog over it, the approval screen, and every diagnostic — and copies what is selected as text. Selecting and copying belong to the user and the host: no plugin takes part in them or learns of them.
 
 - Pressing and moving the pointer to another cell MUST select a stream of cells between the cell pressed and the cell under the pointer, inclusive. The two cells are put in reading order — by row, then by column — whichever way the pointer moved, and the stream runs from the earlier to the later: the rest of the earlier cell's row, every row between, and the later cell's row up to and including it. Dragging either way between the same two cells selects the same cells. With Alt held at the press, it MUST select instead the rectangle of every row and every column between the two cells, whichever corner the pointer moved to. Once the pointer has moved, the selection follows it, including back to the cell pressed.
-- A double click away from any click target MUST select the word under the pointer: the run of cells on that row that show a character other than a space, bounded by blank cells, line glyphs and the edge of the screen. Only a line glyph the host drew, under [Drawing](#drawing), bounds a word; a box-drawing character a text node supplied is part of the word like any other character. A double click on a blank cell or a line glyph selects nothing. A triple click away from any click target MUST select the whole row.
+- A double click away from any click target MUST select the word under the pointer: the run of cells on that row that show a character other than a space, bounded by blank cells, line glyphs, spinners and the edge of the screen. Only a line glyph or a spinner's glyph the host drew, under [Drawing](#drawing) and [Animation](#animation), bounds a word; the same character a text node supplied is part of the word like any other character. A double click on a blank cell, a line glyph or a spinner selects nothing. A triple click away from any click target MUST select the whole row.
 - Over a click target, a second and third click are clicks with their count under [Pointer Input](#pointer-input), and select nothing.
 - Selected cells MUST be shown under the theme's selection highlight, which [Theming: Highlights](../theming/index.md#highlights) owns. The selection marks cells, not content: it stays on the same cells when a new description is drawn, and cells that a smaller screen no longer has are not selected.
 - Releasing the button after a press that moved, and after a double or triple click that selected something, MUST copy the selection. Ctrl+Shift+C MUST copy the selection wherever the host receives it, and does nothing when nothing is selected. On the web a browser may take Ctrl+Shift+C before the page receives it, and then neither copies the selection nor clears it; there, releasing the button is how the user copies.
-- The copied text MUST be built from what the selected cells show when it is copied: on each row, the characters of the selected cells from left to right, with a blank cell and a cell holding a line glyph each copied as a space — only a line the host drew, under [Drawing](#drawing); a box-drawing character a text node supplied copies as itself; a two-cell character copied whole when either of its cells is selected; trailing spaces removed from every row; and the rows joined by line feeds. Text that is empty once built MUST NOT be written, leaving the clipboard as it was.
+- The copied text MUST be built from what the selected cells show when it is copied: on each row, the characters of the selected cells from left to right, with a blank cell, a cell holding a line glyph, and a spinner's cell each copied as a space — only a glyph the host drew, under [Drawing](#drawing) and [Animation](#animation); the same character a text node supplied copies as itself; a two-cell character copied whole when either of its cells is selected; trailing spaces removed from every row; and the rows joined by line feeds. Text that is empty once built MUST NOT be written, leaving the clipboard as it was.
 - Copying MUST NOT need a capability, MUST NOT run any plugin, and MUST NOT tell a plugin what was selected or copied. Where the platform refuses the write, the clipboard is left as it was and nothing fails.
 - The selection stays shown after it is copied, until the user presses any key other than Ctrl+Shift+C, clicks without moving, or starts another selection. A key that clears the selection is still handled as it would be otherwise; a modifier pressed on its own is not a key press. A click without moving that lands on a click target is also delivered as a click.
 - Selecting MUST work while pointer events are held under [Pointer Input](#pointer-input), so text under a dialog, on the approval screen or in a diagnostic can be copied.
@@ -458,6 +563,14 @@ How the rules answer the combinations a reader will ask about:
 | Hover or selection highlight | Anything | Laid over it at the highlight's opacity |
 | Container edge | Any node | Nothing is painted or drawn beyond it; an outline runs along it; a rounded corner cut off is not drawn, and the cut edge is square |
 
+### Why a Spinner Is the Host's
+
+A plugin that is waiting — on a network response, on a program, on another plugin — has nothing to do, and should not have to run to show that it is waiting. A spinner the host turns costs the plugin nothing, never makes the host ask for a description, and moves however busy or idle the plugin is, as the dialogs' caret and indicator already do under [Dialogs: Presentation](../dialogs/index.md#presentation). It follows their discipline: no timer while none is on screen, never in the way of input, and a clock tests can set.
+
+The phase comes from the host's clock rather than from each spinner, because a description is replaced whole and a spinner in it has no identity to keep a phase with; one clock keeps every spinner turning steadily however often the plugin redraws, and keeps several in step. The four half-filled circles are in the bundled font and read as rotation in one cell. At 125 milliseconds a step, a spinner turns once every half second — once per blink of a dialog's caret, so the two share their redraws — and redraws one cell eight times a second. The interval is a design value and may be tuned. Anything else a plugin wants to animate it animates itself, with `tx.sleep` and a new description, under [Plugin System: Waiting](../plugin-system/index.md#waiting).
+
+A spinner's glyph copies as a space, as a frame's line does, because it is the host's decoration and changes from one moment to the next; text the user selects beside it keeps its columns.
+
 ### Why Containers Stretch Across Their Parent
 
 A frame, a background or a rule that stops at its content's width rarely means anything; it is almost always meant to reach its parent's edge, and without the stretch every plugin computes that width itself from the size `view` was given. Text, images and interactive nodes keep their content size, because a highlighted word should stay word-sized and the interactive nodes' own specs fix how they fit their content. A node that sets its size across its parent keeps it, so the stretch is a default and never a constraint.
@@ -482,6 +595,12 @@ Everything on screen is drawn, so there is no text the platform could select on 
 
 Ctrl+Shift+C is the copy key of terminals on Linux, which is the look `tx` takes, and it leaves Ctrl+C to plugins, for which it often means "stop". It is reserved whether or not anything is selected, so what it does never depends on something the plugin cannot see. Copying on release is the other terminal convention and needs no key at all, which is why the maintainer kept Ctrl+Shift+C when a browser was found to take it for itself: on the web, where a browser may claim the key, releasing a selection still copies, as [Architecture: Reserved Keys](../architecture/index.md#reserved-keys) records.
 
+### Why a Paste Is the Host's
+
+A dialog's text input already takes a paste as the host's behaviour, with no capability, because the user chose what to paste and when; a screen of the plugin's own is no different. Under [Architecture: Trust Posture](../architecture/index.md#trust-posture) the user decides what to install, and a paste hands a plugin only what the user put in front of it, as typing would, so no capability or approval is asked for. Reading the clipboard on a plugin's own initiative stays not offered, because that would take what the user did not choose to give.
+
+The text arrives through its own handler rather than on a key, so a plugin that ignores pasting never mistakes Ctrl+V for the letter v. Ctrl+Shift+V and Shift+Insert are the paste keys of terminals on Linux, beside Ctrl+V. On the web a page is given the clipboard's text only inside the browser's paste event, so the host takes it from there; reading the clipboard directly would ask the user for a permission. Line breaks are kept, unlike in a dialog's single-line input, because a pasted list or block of text is often what the plugin wants, and every line break arrives as a line feed whatever the source platform wrote. Tabs are kept for pasted tables. Other control characters, such as a terminal's escape sequences, are removed: no node draws them and no plugin should have to strip them. A paste is not counted as a key press for the clipboard and for opening a plugin, because on the web it can come from the browser's menu with no key at all; the narrower rule is the same on every target and may be widened later without breaking a plugin.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -491,9 +610,10 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - There is no scrolling container, no text wrapping, and no absolute positioning in 3.0.0. A plugin that shows more than fits must window its own content or use a node that has a viewport of its own.
 - Touch input is not delivered to plugins, buttons other than the primary one and the scroll wheel do nothing, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input).
 - The interface is drawn on a GPU surface and exposes no accessibility tree. This is a known gap.
-- Animation is not expressible: a description is static until the next one.
+- The spinner is the only animation a description can express; everything else on a plugin's screen is static until the next description, which a plugin can time with `tx.sleep`.
 - On a desktop whose window manager takes Alt with a drag for itself, the rectangular selection is not available; nothing replaces it.
 - Text entry is by key events; input methods that compose characters are not specified.
+- Only plain text is pasted. Pasted images, files and formatted text are not delivered.
 
 ## Open Questions
 
@@ -503,7 +623,6 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - Should there be a scrolling container, and wrapped text?
 - Should a selection on the Linux desktop also become the primary selection, pasted with the middle button, as terminals do?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
-- Should a description be able to request animation, such as a spinner, without the plugin running a timer?
 - Should vector images be drawn at the display's density rather than at the size their own markup states? The prototype needed markup about twice the on-screen size to stay sharp.
 - Should a plugin be able to draw over the whole window, including where the host would show its own hints?
 
@@ -518,6 +637,9 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0061: Draw Shapes and Layers](../../changes/0061-draw-shapes-and-layers.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
+- [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
+- [Change 0067: Draw a Spinner](../../changes/0067-draw-a-spinner.md)
+- [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
 
 ## Changelog
 
@@ -529,3 +651,6 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-13 | Deliver clicks, entering and leaving to nodes that ask with `click` and `hover`; show a pointing cursor and a hover highlight over click targets; resolve whether plugins receive pointer events | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Select cells with the pointer on every screen and copy them as text, on release and with Ctrl+Shift+C; resolve whether text on screen can be selected | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
 | 2026-12-14 | By the maintainer's decision, Ctrl+Shift+C copies wherever the host receives it; on the web a browser may take it first, and releasing a selection is how the user copies there | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
+| 2026-12-14 | Chunks of a streamed response that arrive before the previous description is drawn are delivered together, followed by one description | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
+| 2026-12-14 | Add the `spinner` node, which the host turns through four glyphs every 125 milliseconds on its clock without running the plugin; a spinner's glyph copies as a space and bounds a word; resolve whether a description can request animation without a plugin timer | [0067-draw-a-spinner](../../changes/0067-draw-a-spinner.md) |
+| 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no open dialog or focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |

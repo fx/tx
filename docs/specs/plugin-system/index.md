@@ -6,11 +6,11 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, and [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen.
 
 ## Background
 
-A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program. The host therefore treats it as untrusted: a plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, a local program, or another plugin is declared in the manifest, shown to the user, and refused unless approved.
+A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. A plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, a local program, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
 
 The same rule is what lets a plugin run unchanged in a desktop window, in a headless command, and in a browser: a plugin never touches a platform facility directly, so there is nothing platform-specific for it to depend on.
 
@@ -63,9 +63,14 @@ declare const tx: {
   /** Host capabilities. Each is refused unless declared and approved. */
   readonly clipboard: { write(text: string): void };
   readonly storage: Storage;                              // owned by Config
-  fetch(request: FetchRequest): Promise<FetchResponse>;
+  fetch(request: FetchRequest & { stream: true }): Promise<FetchStream>;
+  fetch(request: FetchRequest & { stream?: false }): Promise<FetchResponse>;
+  fetch(request: FetchRequest): Promise<FetchResponse | FetchStream>;
   exec(request: ExecRequest): Promise<ExecResult>;
   readonly plugins: Plugins;
+
+  /** Wait. Owned by Waiting below; needs no capability. */
+  sleep(ms: number): Promise<void>;
 
   /** Interactive requests and tabular output. Owned by Dialogs and Grid. */
   select<T>(request: SelectRequest<T>): Promise<SelectResult<T> | undefined>;
@@ -88,7 +93,7 @@ declare const tx: {
 ### Isolation
 
 - Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another is a call under [Provided Capabilities](#provided-capabilities). Opening another plugin's screen under the `plugins` capability passes nothing.
-- A plugin MUST have no ambient authority: no file access, no network access, no process access, no environment variables, no clipboard, no timers, and no way to load code from outside its marketplace. The only route to any of these is a capability.
+- A plugin MUST have no ambient authority: no file access, no network access, no process access, no environment variables, no clipboard, no timers, and no way to load code from outside its marketplace. The only route to any of these is a capability, except waiting, which is `tx.sleep` under [Waiting](#waiting) and needs none.
 - A single synchronous run of plugin code — evaluating its modules, describing its screen, answering a key, an event or a call, or continuing after an asynchronous result — MUST be bounded in time. A plugin that exceeds the bound MUST be stopped and reported as a plugin failure, and the application MUST remain responsive throughout.
 - A plugin's memory MUST be bounded wherever the target can enforce a bound. Exceeding it MUST be a plugin failure and MUST NOT terminate the host.
 - A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid screen description — MUST be reported with its message and, where known, its source position, MUST be shown in place of that plugin's screen or written to standard error for a headless command, and MUST leave every other plugin and the host unaffected.
@@ -106,6 +111,45 @@ declare const tx: {
 - **GIVEN** a plugin that declares nothing and probes for file, network, process, timer and storage facilities by every global name it can enumerate
 - **WHEN** it runs on the desktop and on the web
 - **THEN** it finds none, and every `tx` capability it calls is refused
+
+### Waiting
+
+```ts
+/** Resolve after at least ms milliseconds. */
+sleep(ms: number): Promise<void>;
+```
+
+- `tx.sleep(ms)` MUST return a promise that resolves with `undefined` no sooner than `ms` milliseconds after the call. When `ms` is less than the shortest sleep [Initial Limits](#initial-limits) sets — zero and negative values included — it MUST resolve no sooner than that shortest sleep instead, so that a loop of sleeps cannot keep a plugin running without pause.
+- An `ms` that is not a finite number MUST make the call reject.
+- Sleeping MUST need no capability and no declaration, and MUST be offered on every target, to a screen and a provider alike, and on the desktop, where commands exist, to a command.
+- A resolved sleep is an asynchronous result the plugin was waiting on: the plugin continues as after any other, and while its screen is shown the host asks for a new description, under [UI: Screens](../ui/index.md#screens).
+- Time spent sleeping MUST NOT count against the bound on one synchronous run that [Isolation](#isolation) sets. The code that runs once a sleep resolves is a run of its own, bounded like any other.
+- Sleeps MUST resolve in the order their deadlines fall, and two sleeps with the same deadline in the order they were made.
+- A pending sleep MUST end with the plugin: when the plugin fails, is reloaded, or exits, or the command it was made in ends, a sleep still pending MUST NOT resolve and MUST run nothing.
+
+#### Scenario: A screen that ticks
+
+- **GIVEN** a plugin whose `open` starts a loop that increments a counter after each `await tx.sleep(1000)`, and whose screen shows the counter
+- **WHEN** three seconds pass with no key pressed
+- **THEN** the screen has shown 1, 2 and 3 in turn, each drawn without the plugin asking for a redraw
+
+#### Scenario: A loop of empty sleeps is slowed
+
+- **GIVEN** a plugin whose key handler starts a loop of `await tx.sleep(0)` that counts its turns
+- **WHEN** one second passes
+- **THEN** the loop has turned no more often than once per shortest sleep, the plugin was not stopped, and every key pressed meanwhile was answered
+
+#### Scenario: Sleeping is not running
+
+- **GIVEN** a plugin whose key handler awaits `tx.sleep(5000)` and then changes what it shows
+- **WHEN** the user presses the key
+- **THEN** the plugin is not stopped by the bound on one synchronous run, and the change is shown after five seconds
+
+#### Scenario: A sleep ends with its plugin
+
+- **GIVEN** a plugin approved for `storage` that awaits `tx.sleep(10000)` and then writes a value
+- **WHEN** the plugin is reloaded after one second
+- **THEN** the value is never written, and the reloaded plugin starts afresh
 
 ### Plugin Commands
 
@@ -174,6 +218,8 @@ type FetchRequest = {
   method?: string;
   headers?: Record<string, string>;
   body?: string | Uint8Array;
+  /** Resolve once status and headers arrive, with the body as a stream. Owned by Streamed Responses below. */
+  stream?: boolean;
 };
 
 type FetchResponse = {
@@ -223,9 +269,9 @@ type Plugins = {
 - A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), `exec` (a non-empty array of program names), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
-- **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered. The text a plugin may write in one call is bounded.
+- **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered; text the user pastes into a screen reaches it without this capability, under [UI: Paste](../ui/index.md#paste), and is all of the clipboard the plugin is given. The text a plugin may write in one call is bounded.
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
-- **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
+- **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded, except a streamed one, which [Streamed Responses](#streamed-responses) bounds instead. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
 - **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
 - **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
@@ -247,6 +293,85 @@ type Plugins = {
 - **GIVEN** a plugin approved for `exec` of `git`
 - **WHEN** it runs `git` with the argument `status; rm -rf ~`
 - **THEN** `git` receives that text as one argument, no shell interprets it, and running any program other than `git` is refused
+
+### Streamed Responses
+
+A `fetch` request MAY ask for its body as a stream, for a body that is worth showing before it has all arrived — a chat plugin streaming a model's answer, a log, an event stream.
+
+```ts
+type FetchStream = {
+  readonly status: number;
+  /** As in FetchResponse. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** The body as it arrives. Leaving the iteration between chunks closes the connection. */
+  readonly body: AsyncIterableIterator<FetchChunk>;
+  /** Close the stream now, even while a step of the iteration is waiting; nothing once it is settled. */
+  close(): void;
+};
+
+type FetchChunk = {
+  /** The next bytes of the body, ending on a character boundary. */
+  readonly bytes: Uint8Array;
+  /** Those bytes decoded as UTF-8. */
+  readonly text: string;
+};
+```
+
+- A `fetch` request whose `stream` is `true` MUST resolve as soon as the response's status and headers have arrived, without waiting for its body, with a `FetchStream` whose `body` yields the body in chunks as it arrives. A request whose `stream` is absent or `false` MUST behave as [Capabilities](#capabilities) states. A `stream` that is not a boolean MUST make the call reject.
+- A streamed request MUST need the `fetch` capability exactly as any other request, with no further declaration, and everything [Capabilities](#capabilities) requires of `fetch` MUST apply to it unchanged: the declared origins, the redirect rules, sending only what the plugin put in the request, the browser's cross-origin rules on the web, resolving whatever the status, and rejecting a request that was refused, blocked, or failed before its headers arrived.
+- The bytes of all chunks, taken in order, MUST be the body exactly as received. Each chunk MUST hold at least one byte and at most the bound [Initial Limits](#initial-limits) sets for one chunk.
+- A chunk MUST end on a character boundary: the bytes of one UTF-8 character that arrive split across reads are held until the rest arrives, so no character is split between chunks. Its `text` MUST be its `bytes` decoded as UTF-8, a sequence that is not valid UTF-8 decoding as U+FFFD as the `text` of a whole response does, and an incomplete sequence at the end of the body decoding as U+FFFD in the last chunk.
+- Bytes that have arrived and that the plugin has not yet taken MUST be held for it, up to the bound [Initial Limits](#initial-limits) sets. A stream MUST NOT be otherwise bounded: not in its total size, not in its duration, and not in how long it may go without delivering anything.
+- The iteration MUST finish, a step resolving `{ done: true }`, once the server has ended the body and the plugin has taken every chunk held for it. A failure after the headers arrived — the connection dropping, a body the protocol cannot read, or the held bytes passing their bound — MUST make the iteration's pending or next step reject with a message naming the request and the reason, and MUST close the connection.
+- A stream is *settled* once the plugin has been given its end, a step resolving `{ done: true }`, or its failure, a step rejecting. The server ending the body does not settle it: until the plugin has been given the end, the chunks still held are the plugin's to take or to discard by closing.
+- `close()` MUST close a stream that is not settled whenever it is called, including while a step of the iteration is waiting for a chunk and after the server has ended the body with chunks still held: it drops the connection if one is still open and discards whatever is held, so no held chunk is delivered; a step that was waiting MUST resolve as finished (`{ done: true }`) rather than reject, and every later step MUST resolve as finished. On a settled stream, and when called again, it MUST do nothing. A `for await` loop waiting on a silent server cannot leave until a step resolves, so `close()` called from elsewhere in the plugin — a sleep that times the stream out, a key that cancels it — is how it is stopped.
+- Leaving the iteration between chunks — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close a stream that is not settled exactly as `close()` does, held chunks included.
+- Closing a stream whose connection is still open MUST drop the connection at once, whatever the server is doing: a close MUST NOT wait for the server to send another byte, so a stream whose server has gone silent is closed as promptly as one that is sending.
+- Chunks MUST be delivered to the plugin as they arrive, except that while its screen is shown they are paced by drawing, as [UI: Screens](../ui/index.md#screens) states.
+- Every open stream MUST be closed, as promptly as `close()` closes it, when its plugin fails, is reloaded, or exits, or, on the desktop, when the command it was opened in ends.
+- A `FetchStream` is not plain data. A provider cannot return one, or pass one on, under [Provided Capabilities](#provided-capabilities), which stays a matter of calls and their results.
+
+#### Scenario: An answer shown as it arrives
+
+- **GIVEN** a plugin approved for `fetch` to one origin, whose server sends the headers and then three pieces of text a second apart
+- **WHEN** the plugin requests it with `stream: true` and appends each chunk's `text` to what its screen shows
+- **THEN** `tx.fetch` resolves before the first piece arrives, each piece is on screen before the next arrives, and the iteration finishes after the third
+
+#### Scenario: A character split between reads
+
+- **GIVEN** a streamed body `café` whose last character, `é`, arrives with its first byte in one read and its second byte in the next
+- **WHEN** the plugin iterates it
+- **THEN** the chunk holding `caf` does not hold the first byte of `é`, the next chunk's `text` begins with `é`, and no U+FFFD appears
+
+#### Scenario: Leaving the loop closes the connection
+
+- **GIVEN** a streamed body the server never ends
+- **WHEN** the plugin leaves its `for await` loop with `break` after the first chunk
+- **THEN** the connection is closed, and nothing more is delivered
+
+#### Scenario: Closing after the server has ended discards what is held
+
+- **GIVEN** a streamed body the server has ended after sending three chunks, with the plugin having taken the first and the other two still held for it
+- **WHEN** the plugin calls `close()` and then asks for the next step, and, in a second run, leaves its `for await` loop with `break` after the first chunk and then calls the iterator's `next`
+- **THEN** each time the step resolves as finished, neither held chunk is delivered, and a further `close()` does nothing
+
+#### Scenario: A silent server is closed promptly
+
+- **GIVEN** a streamed body whose server sends the headers and then nothing, on the desktop or on the web, and a plugin whose `for await` loop is waiting for the first chunk while a second task awaits `tx.sleep(1000)` and then calls the stream's `close()`
+- **WHEN** that sleep ends, and, in a second run, when the plugin is reloaded while its loop is waiting
+- **THEN** in the first run the waiting step resolves as finished, the loop ends without an error, and calling `close()` again does nothing; and each time the server sees its connection closed without having sent another byte
+
+#### Scenario: A plugin that stops reading
+
+- **GIVEN** a streamed body the server keeps sending, and a plugin that never iterates it
+- **WHEN** the bytes held for the plugin pass their bound
+- **THEN** the connection is closed, and the next step of the iteration rejects naming the bound
+
+#### Scenario: A stream is held to the declared origins
+
+- **GIVEN** a plugin approved for `fetch` to `https://api.example.com`
+- **WHEN** it streams `https://other.example.net/`, or a URL on the approved origin that redirects there
+- **THEN** the call fails with an error naming the capability, and nothing is sent to the undeclared origin
 
 ### Provided Capabilities
 
@@ -455,7 +580,7 @@ The host has no home screen of its own. A plugin claims it.
 - The host MUST own marketplace storage, local names, discovery, ordering, Git operations, diagnostics, and the commands `tx marketplace add`, `list`, `remove`, `install`, `approve`, `pin`, `unpin` and `export`. `install` is owned by [Configured Marketplaces](#configured-marketplaces), `approve` by [Approval](#approval), `pin` and `unpin` by [Updates: Marketplace Versions and Pins](../updates/index.md#marketplace-versions-and-pins), and `export` by [Web Deployments](#web-deployments).
 - An installed marketplace MUST have a local name. `--name` sets it; otherwise it MUST be derived from the last component of the source — with a `.git` suffix removed for a Git source — and a name that cannot be derived safely MUST be reported as requiring `--name`. A name already installed MUST be rejected.
 - Installed marketplaces MUST live under the per-user data directory, one entry per name, per [Architecture: State Ownership](../architecture/index.md#state-ownership).
-- What `marketplace remove` deletes before the marketplace itself, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
+- What `marketplace remove` does with approval records and with stored values, in which order, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
 - `marketplace add` MUST accept Git clone sources and expand bare GitHub `owner/repository` shorthand to its HTTPS clone source.
 - A Git source that is HTTP(S), whether typed as such or produced by shorthand expansion, MUST be attempted over HTTP(S) first.
 - When that attempt fails, for any reason, `marketplace add` MUST retry the clone exactly once against the SSH source derived from it, under the same requested name and the same target path. A Git source that is not HTTP(S) MUST be attempted exactly once.
@@ -770,11 +895,19 @@ The host owns everything in this document: loading and isolating plugins, the `t
 
 ### Why Isolation Is the Default
 
-A plugin with the user's permissions is as dangerous as any program the user might run, and nothing about installing one tells the user so. With isolation the question "what can this plugin do?" has an answer the host can show — what the manifest declares — and enforce. It is also the only model that works unchanged in a browser, where there is no process or file system to hand over.
+A plugin with the user's permissions is as dangerous as any program the user might run, and nothing about installing one tells the user so. With isolation the question "what can this plugin do?" has an answer the host can show — what the manifest declares — and enforce. It is also the only model that works unchanged in a browser, where there is no process or file system to hand over. Isolation makes the answer visible; it does not promise that an approved plugin is safe, which stays the user's judgement under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 
 ### Why Declarations Live in the Manifest
 
 Access requested at run time can be requested at a moment chosen to be approved without thought. A declaration in the manifest is visible before any code runs, can be reviewed in the repository, shows up in a diff when it changes, and lets the host decide ownership, dependencies, approval and withholding without loading a plugin.
+
+### Why Waiting Needs No Capability
+
+A promise that resolves later reaches nothing outside the plugin: it reveals nothing and sends nothing, so there is nothing for the user to approve. What a timer could cost — a plugin running without pause — is bounded by the shortest sleep and by the bound on each synchronous run. The engines' own timer globals stay absent because they differ between engines and targets; one member of `tx` behaves the same everywhere, and its results reach the screen through the delivery every other result uses.
+
+### Why a Streamed Body Is Paced by Drawing
+
+A model's answer, a log or an event stream can arrive in hundreds of small pieces a second. Asking for a description after each would draw frames no one sees and keep the plugin running for them. Holding chunks until the previous description has been drawn bounds descriptions to the frames actually drawn, delays no chunk by more than a frame, and needs no timer. What is held is bounded, so a plugin that stops reading cannot make the host keep a body in memory. A stream's length and its pauses are the server's — a model thinking before it answers, an event stream waiting for an event — and `fetch` sets no time bound of its own, so a stream has none either; a plugin that wants one races `tx.sleep` against the stream and calls its `close()`, which ends a loop even while it waits on a silent server.
 
 ### Why Plugins Call Each Other Through the Host
 
@@ -794,7 +927,7 @@ Installing packages runs their lifecycle scripts with the user's permissions, wh
 
 ### Initial Limits
 
-These are starting values, taken from the prototype. They are design values, not contract, and may be tuned.
+These are starting values, most of them taken from the prototype. They are design values, not contract, and may be tuned.
 
 | Limit | Value |
 |---|---|
@@ -802,9 +935,13 @@ These are starting values, taken from the prototype. They are design values, not
 | Start-up of a plugin's worker on the web, before any plugin code runs | 30 seconds; a worker that has not reported it is ready by then fails to start with a diagnostic naming start-up. This is host start-up, not plugin code, and is not charged to the bound above |
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
-| Values one plugin stores | 1 MiB, per [Config: The Size Bound](../config/index.md#the-size-bound) |
+| One paste delivered to a screen | 1 MiB, in UTF-8 once normalised, per [UI: Paste](../ui/index.md#paste) |
+| Values one plugin stores | A key of 80 bytes, a value of 4 MiB, 10,000 keys and 64 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
+| One chunk of a streamed response | 64 KiB |
+| Bytes of a streamed response held for a plugin that has not taken them | 4 MiB |
+| The shortest sleep | 16 milliseconds |
 | Collected output of one program | 1 MiB for each of standard output and standard error |
 | Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
 | Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
@@ -813,7 +950,10 @@ These are starting values, taken from the prototype. They are design values, not
 
 ```text
 <user data directory>/tx/
-  config.json              persisted document (Config)
+  config.json              the host's settings (Config)
+  storage/<marketplace>/<plugin>/<key>.json
+                           a plugin's stored values, one file per key (Config)
+  removed/                 stored values of a marketplace being removed, a new directory per removal (Config)
   marketplaces/<name>      a Git checkout, or a reference to a local directory
   approvals                recorded approvals, per marketplace and plugin
 ```
@@ -831,15 +971,13 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - Type declarations for a provider's functions are the provider author's to publish and the caller's to copy; the host does not check that a caller's types match what a provider offers.
 - `exec` gives a plugin whatever the named program can do with the user's permissions. Approving `exec` of a general-purpose program approves a great deal; the host cannot narrow it and only states it. The same holds, at one remove, for every plugin that uses such a provider.
 - Approving `plugins` is trusting a launcher to open what the user picked. The host limits what opening can do — a key press is required, nothing passes to the opened plugin, and the opened plugin has only what the user approved for it — and does not put a confirmation between a launcher and every plugin it opens, because a launcher that needs one is no launcher.
-- `storage` is not a secret store, and no host capability is. A plugin that needs a credential must obtain it through a program the user already trusts with it.
-- Timers, background work while nothing has asked for the plugin, file access, environment variables, listening sockets, and clipboard reads are not offered.
+- Timers other than `tx.sleep`, background work while nothing has asked for the plugin, file access, environment variables, listening sockets, and clipboard reads are not offered. A paste the user makes reaches a screen under [UI: Paste](../ui/index.md#paste).
 - Reduced retrieval does not reduce how much commit history is retrieved.
 - A marketplace SHOULD declare a `tx` range, so a `tx` that does not understand its manifest refuses it with a clear diagnostic.
 
 ## Open Questions
 
-- Should plugins have timers, and if so with what budget? Without them a plugin cannot animate or poll.
-- Which further host capabilities are needed first: reading named environment variables, access to named directories, a secret store backed by the operating system, streaming output from a running program, binary request and response bodies?
+- Which further host capabilities are needed first: reading named environment variables, access to named directories, streaming output from a running program, binary request and response bodies?
 - Should a `uses` be allowed to be optional, so a plugin runs with reduced function when a provider is missing?
 - Should a provider be able to restrict which plugins may use it, by marketplace or by name?
 - Should a provider be able to notify its callers, or stream a result, rather than only answer calls?
@@ -866,6 +1004,11 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0052: Add the Launch Surface](../../changes/0052-add-the-launch-surface.md)
 - [Change 0053: Grant Declared Capabilities](../../changes/0053-grant-declared-capabilities.md)
 - [Change 0060: Let Plugins Provide Capabilities](../../changes/0060-let-plugins-provide-capabilities.md)
+- [Change 0064: Move Plugin Storage Out of the Document](../../changes/0064-move-plugin-storage-out-of-the-document.md)
+- [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
+- [Change 0066: Let Plugins Sleep](../../changes/0066-let-plugins-sleep.md)
+- [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
+- [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - [npm semver ranges](https://github.com/npm/node-semver#ranges)
 
@@ -884,3 +1027,8 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-13 | `then` reserved on what `tx.use` returns, so that it can be awaited | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
 | 2026-12-13 | An approval entry that cannot be read approves nothing and leaves the rest of the record readable | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
 | 2026-12-13 | A provider that fails starts afresh from its definition as it was last loaded or reloaded | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
+| 2026-12-14 | By the maintainer's decision, the user is responsible for what they install and the host does not second-guess what it approved, under Architecture's trust posture; storage is no longer called no secret store, and no constraint says no host capability is one | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
+| 2026-12-14 | The storage bounds in the initial limits follow Config: an 80-byte key, a 4 MiB value, 10,000 keys and 64 MiB per plugin; plugin values are kept under `storage/`; resolve whether there is a secret store | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
+| 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once by `close()` or by leaving the loop, even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
+| 2026-12-14 | Add `tx.sleep`, with a shortest sleep of 16 milliseconds and no capability; timers are offered through it alone; resolve whether plugins have timers | [0066-let-plugins-sleep](../../changes/0066-let-plugins-sleep.md) |
+| 2026-12-14 | Text the user pastes reaches a screen with no capability, under UI: Paste, while reading the clipboard stays not offered; one paste delivered to a screen is bounded at 1 MiB | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
