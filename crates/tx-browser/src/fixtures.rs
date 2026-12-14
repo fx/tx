@@ -172,11 +172,26 @@ const drained = async (): Promise<void> => {
   for await (const chunk of current?.body ?? []) taken += chunk.bytes.length;
   show("drained", `${taken} bytes`);
 };
+const seen: number[] = [];
+let taken = 0;
+const bounded = async (): Promise<void> => {
+  const response = await opened("BURST");
+  for await (const _ of response.body) {
+    taken += 1;
+    const end = Date.now() + 400;
+    while (taken === 1 && Date.now() < end) {}
+  }
+  show("bounded", `descriptions saw ${seen.join(" ")} chunks`);
+};
 const refused = (label: string, url: string): Promise<void> =>
   tx.fetch({ url, stream: true }).then((response) => show(label, `${response.status}`), failed(label));
 tx.mount({
-  view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
+  view: () => {
+    if (seen[seen.length - 1] !== taken) seen.push(taken);
+    return { type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) };
+  },
   key: (key: { key: string }) => {
+    if (key.key === "p") return bounded().catch(failed("bounded"));
     if (key.key === "s") return follow("finished", "SLOW", 0).catch(failed("slow"));
     if (key.key === "b") return follow("left", "FLOOD", 1).catch(failed("left"));
     if (key.key === "t") return timed().catch(failed("timed"));
@@ -899,7 +914,8 @@ impl Deployment {
             .replace("SILENT", crate::server::SILENT.trim_start_matches('/'))
             .replace("FLOOD", crate::server::FLOOD.trim_start_matches('/'))
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
-            .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'));
+            .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'))
+            .replace("BURST", crate::server::BURST.trim_start_matches('/'));
         write(&streamed.join("index.ts"), plugin.as_bytes())?;
         write(
             &streamed.join("unstreamed.ts"),

@@ -94,7 +94,7 @@ pub const SCENARIOS: [(&str, Scenario); 25] = [
         launched,
     ),
     (
-        "a streamed response resolves at its headers and shows each piece before the next is written, leaving the loop, a sleep-based close and F8 close the connection the server sees, the held-bytes bound fails a stream nobody reads, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
+        "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, the held-bytes bound fails a stream nobody reads, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
         streamed,
     ),
     (
@@ -2159,6 +2159,15 @@ fn pieces(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
     ))
 }
 
+fn batched(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
+    page.key(&letter("p").down)?;
+    let shown = displays(page, "bounded:", "descriptions saw 0 1 chunks")?;
+    ended(server, server::BURST)?;
+    Ok(format!(
+        "a chunk that arrived while the plugin was busy with the one before waited for the next resume, so a description followed each: {shown}"
+    ))
+}
+
 fn closing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> {
     page.key(&letter("b").down)?;
     page.shows("left: ")?;
@@ -2255,7 +2264,7 @@ fn streaming(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.click()?;
     page.key(&letter("y").down)?;
     page.shows("streamer ready")?;
-    let mut notes = vec![pieces(&mut page, server)?];
+    let mut notes = vec![pieces(&mut page, server)?, batched(&mut page, server)?];
     notes.extend(closing(&mut page, server)?);
     notes.extend(refusing(&mut page, server)?);
     page.close()?;

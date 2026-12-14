@@ -42,6 +42,8 @@ pub const SLOW: &str = "/tools/tx/capability/slow";
 pub const SILENT: &str = "/tools/tx/capability/silent";
 pub const FLOOD: &str = "/tools/tx/capability/endless";
 pub const DEMO: &str = "/tools/tx/capability/demo";
+pub const BURST: &str = "/tools/tx/capability/burst";
+const BURST_GAP: Duration = Duration::from_millis(100);
 pub const PIECES: [&[u8]; 4] = [b"caf\xc3", b"\xa9 one ", b"two ", b"three"];
 const CHUNK: usize = 64 * 1024;
 const STREAMED: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -193,6 +195,18 @@ fn silent(stream: &mut TcpStream, streams: &Streams) {
     record(streams, SILENT, |silent| silent.ended = true);
 }
 
+fn burst(stream: &mut TcpStream, streams: &Streams) {
+    let first = stream.write_all(STREAMED.as_bytes()).is_ok()
+        && stream.write_all(&framed(b"first ")).is_ok();
+    thread::sleep(BURST_GAP);
+    if first
+        && stream.write_all(&framed(b"second")).is_ok()
+        && stream.write_all(b"0\r\n\r\n").is_ok()
+    {
+        record(streams, BURST, |burst| burst.ended = true);
+    }
+}
+
 fn demonstrated(stream: &mut TcpStream, streams: &Streams) {
     source::speak(stream, &|sent| {
         record(streams, DEMO, |demo| demo.sent += sent);
@@ -234,6 +248,7 @@ fn serve(
         SLOW => return slow(&mut stream, streams),
         SILENT => return silent(&mut stream, streams),
         DEMO => return demonstrated(&mut stream, streams),
+        BURST => return burst(&mut stream, streams),
         _ => {}
     }
     if let Some((_, location)) = REDIRECTS.iter().find(|(source, _)| *source == path) {
