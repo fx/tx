@@ -86,7 +86,7 @@ pub const SCENARIOS: [(&str, Scenario); 24] = [
         redirected,
     ),
     (
-        "an approved plugin fetches without credentials, is refused a redirect and exec, keeps values in browser storage per deployment, and is approved only at its own address",
+        "an approved plugin fetches without credentials, is refused a redirect and exec, keeps and lists values in IndexedDB per plugin and per deployment across a reload and a marketplace offered again, is refused storage without IndexedDB, and is approved only at its own address",
         approved,
     ),
     (
@@ -1887,6 +1887,12 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     let before = server.requests().len();
     page.key(&letter("w").down)?;
     let wrote = displays(&mut page, "wrote:", "wrote: written")?;
+    page.key(&letter("b").down)?;
+    displays(&mut page, "wrote: big", "wrote: big")?;
+    page.key(&letter("l").down)?;
+    displays(&mut page, "listed:", "listed: big,key")?;
+    page.key(&letter("p").down)?;
+    displays(&mut page, "prefixed:", "prefixed: big")?;
     let sent = server.requests().split_off(before);
     if !sent.is_empty() {
         return Err(format!("storing a value sent requests: {sent:?}"));
@@ -1896,14 +1902,13 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     page.shows("granted ready")?;
     page.key(&letter("s").down)?;
     let reloaded = displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
-    let keys = page.evaluate("JSON.stringify(Object.keys(localStorage).sort())")?;
-    let kept = r#"[\"tx.storage\",\"/tools/tx/\",\"granted/granted\"]"#;
-    if !keys.as_str().is_some_and(|keys| keys.contains(kept)) {
-        return Err(format!(
-            "the value is not kept under its deployment: {keys}"
-        ));
-    }
+    page.key(&letter("g").down)?;
+    let big = displays(&mut page, "big:", "big: 3145728 characters")?;
+    page.key(&letter("l").down)?;
+    let listed = displays(&mut page, "listed:", "listed: big,key")?;
+    let kept = kept(&mut page)?;
     page.close()?;
+    let twin = twinned(context)?;
     let mut page = open(context, "index.html?plugin=granted", TALL)?;
     let apart = displays(&mut page, "granted needs your approval", origin)?;
     page.key(&letter("y").down)?;
@@ -1912,22 +1917,97 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     let separate = displays(&mut page, "stored:", "stored: absent")?;
     page.close()?;
     Ok(vec![
-        fetched,
-        bounced,
-        ran,
-        wrote,
-        reloaded,
-        format!("browser storage keys {keys}"),
-        apart,
-        separate,
+        fetched, bounced, ran, wrote, reloaded, big, listed, kept, twin, apart, separate,
     ])
+}
+
+fn kept(page: &mut Page<'_>) -> Result<String, String> {
+    let local = page.evaluate(
+        "JSON.stringify(Object.keys(localStorage).filter((key) => !key.startsWith('[\"tx.approvals\"')).sort())",
+    )?;
+    if local.as_str() != Some("[]") {
+        return Err(format!(
+            "something other than approvals is kept in localStorage: {local}"
+        ));
+    }
+    let databases = page.evaluate(
+        "indexedDB.databases().then((found) => JSON.stringify(found.map((database) => database.name).sort()))",
+    )?;
+    let named = r#"[\"tx.storage\",\"/tools/tx/\"]"#;
+    if !databases
+        .as_str()
+        .is_some_and(|names| names.contains(named))
+    {
+        return Err(format!(
+            "the values are not kept in an IndexedDB database of their deployment: {databases}"
+        ));
+    }
+    Ok(format!(
+        "localStorage holds approvals only; IndexedDB databases {databases}"
+    ))
+}
+
+fn twinned(context: &mut Context<'_>) -> Result<String, String> {
+    let mut page = open(context, "?plugin=twin", TALL)?;
+    page.shows("granted ready")?;
+    page.key(&letter("s").down)?;
+    displays(&mut page, "stored:", "stored: absent")?;
+    page.key(&letter("v").down)?;
+    displays(&mut page, "wrote:", "wrote: twin")?;
+    page.key(&letter("s").down)?;
+    let twin = displays(&mut page, "stored:", r#"stored: "twin""#)?;
+    page.close()?;
+    let mut page = open(context, "?plugin=granted", HEIGHT)?;
+    page.shows("granted ready")?;
+    page.key(&letter("s").down)?;
+    displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
+    page.close()?;
+    Ok(twin)
+}
+
+fn offered_again(context: &mut Context<'_>) -> Result<String, String> {
+    context.deployment.offer(&[])?;
+    let mut page = open(context, "?plugin=granted", HEIGHT)?;
+    page.shows("unknown plugin")?;
+    page.close()?;
+    context.deployment.offer(&[fixtures::GRANTED])?;
+    let mut page = open(context, "?plugin=granted", HEIGHT)?;
+    page.shows("granted ready")?;
+    page.key(&letter("s").down)?;
+    let back = displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
+    page.close()?;
+    Ok(back)
+}
+
+const WITHOUT_INDEXED_DB: &str =
+    "Object.defineProperty(window, \"indexedDB\", { value: undefined, configurable: true });";
+
+fn without_indexed_db(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let url = context.server.address("?plugin=granted");
+    let mut page = Page::prepared(context.browser, &url, TALL, &[WITHOUT_INDEXED_DB])?;
+    page.shows("granted ready")?;
+    let mut refused = Vec::new();
+    for (key, label) in [("s", "stored:"), ("w", "wrote:"), ("l", "listed:")] {
+        page.key(&letter(key).down)?;
+        refused.push(displays(
+            &mut page,
+            label,
+            &format!("{label} Error: tx.storage is refused: this target does not provide the storage capability: this browser offers no IndexedDB to keep values in"),
+        )?);
+    }
+    page.close()?;
+    Ok(refused)
 }
 
 fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let origin = format!("http://127.0.0.1:{}", context.server.port);
     context.deployment.grant(&origin)?;
     context.deployment.offer(&[fixtures::GRANTED])?;
-    let outcome = granted(context, &origin);
+    let outcome = granted(context, &origin).and_then(|mut notes| {
+        notes.push(offered_again(context)?);
+        notes.extend(without_indexed_db(context)?);
+        Ok(notes)
+    });
     context.deployment.offer(&[])?;
     outcome
 }

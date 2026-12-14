@@ -88,7 +88,34 @@ const REJECTED_START: &str = "void Promise.reject(new Error(\"rejected while sta
 
 const REJECTED_KEY: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"reject ready\" }),\n  key: () => {\n    void Promise.reject(new Error(\"rejected on a key\"));\n  },\n});\n";
 
-const GRANTED_PLUGIN: &str = "const base = \"ORIGIN\";\nlet shown = \"granted ready\";\nconst report = (label: string, work: Promise<string>): Promise<void> =>\n  work.then(\n    (text) => {\n      shown = `${label}: ${text}`;\n    },\n    (error: unknown) => {\n      shown = `${label}: ${String(error)}`;\n    },\n  );\ntx.mount({\n  view: () => ({ type: \"col\", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: \"text\", text })) }),\n  key: (key: { key: string }) => {\n    if (key.key === \"f\") return report(\"fetched\", tx.fetch({ url: `${base}ECHO` }).then((response) => `${response.status} ${response.text}`));\n    if (key.key === \"r\") return report(\"bounced\", tx.fetch({ url: `${base}BOUNCE` }).then((response) => `${response.status}`));\n    if (key.key === \"x\") return report(\"ran\", tx.exec({ program: \"printf\", args: [\"ran\"] }).then((ran) => ran.stdout));\n    if (key.key === \"s\") return report(\"stored\", tx.storage.read(\"key\").then((value) => value === undefined ? \"absent\" : JSON.stringify(value)));\n    if (key.key === \"w\") return report(\"wrote\", tx.storage.write(\"key\", { kept: \"value\" }).then(() => \"written\"));\n  },\n});\n";
+const GRANTED_PLUGIN: &str = r#"const base = "ORIGIN";
+let shown = "granted ready";
+const report = (label: string, work: Promise<string>): Promise<void> =>
+  work.then(
+    (text) => {
+      shown = `${label}: ${text}`;
+    },
+    (error: unknown) => {
+      shown = `${label}: ${String(error)}`;
+    },
+  );
+const keys = (listed: readonly string[]): string => (listed.length === 0 ? "none" : listed.join(","));
+tx.mount({
+  view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
+  key: (key: { key: string }) => {
+    if (key.key === "f") return report("fetched", tx.fetch({ url: `${base}ECHO` }).then((response) => `${response.status} ${response.text}`));
+    if (key.key === "r") return report("bounced", tx.fetch({ url: `${base}BOUNCE` }).then((response) => `${response.status}`));
+    if (key.key === "x") return report("ran", tx.exec({ program: "printf", args: ["ran"] }).then((ran) => ran.stdout));
+    if (key.key === "s") return report("stored", tx.storage.read("key").then((value) => value === undefined ? "absent" : JSON.stringify(value)));
+    if (key.key === "w") return report("wrote", tx.storage.write("key", { kept: "value" }).then(() => "written"));
+    if (key.key === "v") return report("wrote", tx.storage.write("key", "twin").then(() => "twin"));
+    if (key.key === "b") return report("wrote", tx.storage.write("big", "x".repeat(3 * 1024 * 1024)).then(() => "big"));
+    if (key.key === "g") return report("big", tx.storage.read("big").then((value) => typeof value === "string" ? `${value.length} characters` : "absent"));
+    if (key.key === "l") return report("listed", tx.storage.list().then(keys));
+    if (key.key === "p") return report("prefixed", tx.storage.list("b").then(keys));
+  },
+});
+"#;
 
 const WORDS: &str = r"tx.provide({
   greet: (call: Call): string => `words answers ${call.caller.plugin} of marketplace ${call.caller.marketplace}`,
@@ -724,6 +751,7 @@ impl Deployment {
             "pointer.ts",
             "paste.ts",
             "timer.ts",
+            "storage.ts",
         ] {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
@@ -745,6 +773,7 @@ impl Deployment {
             "pointer.ts",
             "paste.ts",
             "timer.ts",
+            "storage.ts",
             "words.ts",
             "wordcount.ts",
             "assets/disc.png",
@@ -757,11 +786,14 @@ impl Deployment {
 
     pub fn grant(&self, origin: &str) -> Result<(), String> {
         let granted = self.marketplace(GRANTED);
-        let manifest = json!({ "plugins": [{
-            "name": "granted",
-            "entry": "index.ts",
-            "capabilities": { "fetch": [origin], "exec": ["printf"], "storage": true },
-        }] });
+        let manifest = json!({ "plugins": [
+            {
+                "name": "granted",
+                "entry": "index.ts",
+                "capabilities": { "fetch": [origin], "exec": ["printf"], "storage": true },
+            },
+            { "name": "twin", "entry": "index.ts", "capabilities": { "storage": true } },
+        ] });
         write(
             &granted.join(".tx/config.json"),
             manifest.to_string().as_bytes(),
