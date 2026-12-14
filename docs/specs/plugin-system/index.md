@@ -6,7 +6,7 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, and [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, and [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address.
 
 ## Background
 
@@ -936,6 +936,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised, per [UI: Paste](../ui/index.md#paste) |
+| One link address | 2,048 characters of its serialisation, per [UI: Links](../ui/index.md#links) |
 | Values one plugin stores | A key of 80 bytes, a value of 4 MiB, 10,000 keys and 64 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
@@ -1008,6 +1009,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
 - [Change 0066: Let Plugins Sleep](../../changes/0066-let-plugins-sleep.md)
 - [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
+- [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - [npm semver ranges](https://github.com/npm/node-semver#ranges)
@@ -1032,3 +1034,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once by `close()` or by leaving the loop, even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add `tx.sleep`, with a shortest sleep of 16 milliseconds and no capability; timers are offered through it alone; resolve whether plugins have timers | [0066-let-plugins-sleep](../../changes/0066-let-plugins-sleep.md) |
 | 2026-12-14 | Text the user pastes reaches a screen with no capability, under UI: Paste, while reading the clipboard stays not offered; one paste delivered to a screen is bounded at 1 MiB | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
+| 2026-12-14 | The address of a link a description names is bounded at 2,048 characters of its serialisation | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |

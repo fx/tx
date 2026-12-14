@@ -2,11 +2,11 @@
 
 ## Overview
 
-A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, text the user pastes, and what the pointer does to the nodes that ask, to the plugin as plain data. The user can select and copy whatever is on screen.
+A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, text the user pastes, and what the pointer does to the nodes that ask, to the plugin as plain data. A node can be a link, which the host opens in the user's browser without running the plugin. The user can select and copy whatever is on screen.
 
-This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
+This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, links, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; and [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; and [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -104,6 +104,10 @@ type Style = {
   click?: string;
   /** Report the pointer entering and leaving the node as events with this id. */
   hover?: string;
+  /** Make the node a link to this address, which the host opens. Owned by Links below. */
+  href?: string;
+  /** Take keys first, as a focused link. Only with href; owned by Links below. */
+  focus?: boolean;
 };
 
 type Sizing = {
@@ -133,7 +137,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, or a `click` or `hover` that is not a non-empty string MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, a `click` or `hover` that is not a non-empty string, an `href` that is not an address the host accepts under [Links](#links), or a `focus` that is not a boolean, or is `true` on a node without an `href`, MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
 - A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can. A member is defined only on the node types whose type above includes it: `pad` on a text node is ignored, not validated.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
@@ -144,7 +148,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - `round: true` rounds the corners of what the node draws around itself; `false`, like an absent `round`, rounds nothing. It rounds a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
 - `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour; `false`, like an absent `outline`, draws none.
 - `pad` insets a row's, column's, box's or layer's children from its edges by that many cells on every side. `padX` sets the left and right inset and `padY` the top and bottom, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding MUST add twice its inset to the node's content size along each axis; a node with a fixed `width` or `height` keeps it, and its children are given what is left inside the padding.
-- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover` and the padding members apply only to the node that sets them.
+- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover`, `href`, `focus` and the padding members apply only to the node that sets them.
 - The vocabulary MAY grow. Removing a node type or a member, or changing what one means, is a breaking change to the plugin API.
 
 #### Scenario: An invalid description is refused whole
@@ -191,6 +195,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
   5. Outlines, in paint order, each along the edges of its node's visible area — along an edge a container cuts as well as along the node's own — except along cells into which a node painted after the outline's node painted a background of its own. Characters, lines and images do not hide an outline.
   6. A dialog drawn over the screen: its cells, as painted, over everything of the screen beneath them, images and outlines included.
   7. The hover highlight, under [Pointer Input](#pointer-input), and then the selection highlight, under [Selection and Copying](#selection-and-copying). Each is laid over everything beneath it, characters and images included, as [Theming: Highlights](../theming/index.md#highlights) states, and only over visible cells: the hover highlight over its target's visible area, the selection over the selected cells.
+  8. The address line, under [Links](#links): its characters on the theme's background, over everything beneath it, the highlights included. It paints no cell.
 - Whatever `round` rounds — a frame, a background, an outline or a hover highlight — MUST be rounded at the corners of its node's whole area. A corner that a container's edge cuts off is not drawn, so where a container cuts a rounded node, the cut edge meets the node's own edges square.
 - The approval screen and every diagnostic are whole screens of their own, composed the same way.
 - The lines, areas, rounding, layers and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
@@ -298,7 +303,7 @@ type Key = {
 
 - Every key the user presses while a plugin's screen is shown MUST be delivered to that plugin, except the keys [Architecture: Application Shell](../architecture/index.md#application-shell) reserves, which MUST NOT be, and the paste shortcuts, which are pastes under [Paste](#paste) and are not delivered as keys.
 - Key names and modifier reporting MUST be the same on every target for the same physical key press, so a plugin handles keys once.
-- A description MAY mark one interactive node — a node type whose spec says it answers keys — with `focus: true`. A key MUST be offered first to that node. A key the node consumes MUST NOT also reach the screen's `key` handler; a key it does not consume MUST.
+- A description MAY mark one interactive node — a node type whose spec says it answers keys — or one link under [Links](#links) with `focus: true`. A key MUST be offered first to that node. A key the node consumes MUST NOT also reach the screen's `key` handler; a key it does not consume MUST.
 - More than one focused node in a description MUST be a plugin failure.
 - With no focused node, every delivered key reaches `key`.
 - Which keys an interactive node consumes, and what it reports through `event`, are owned by that node's spec. Every event MUST carry the `id` the plugin gave the node, so a screen with several can tell them apart.
@@ -380,8 +385,8 @@ The user pastes text into a screen as into any text field: with a paste shortcut
 
 The pointer reaches a plugin only through nodes that ask for it, with `click` and `hover`, and only as the `NodeEvent` members [Screens](#screens) lists. Only the primary button acts.
 
-- A node with `click` is a click target. A click — pressing and releasing the primary button with the pointer staying in the cell it was pressed in — on a click target MUST be delivered to the screen's `event` as `{ id, type: "click", count }`, where `id` is the target's `click` and `count` is the number of clicks made in quick succession at that place, as the platform counts them: 1 for a single click, 2 for the second click of a double click, 3 for the third.
-- When click targets overlap, a click MUST be delivered only to the topmost target under the pointer: a node drawn later is above one drawn earlier, so a child is above its container and a later child of a layer above an earlier one. One click delivers at most one event.
+- A node with `click` is a click target, and so is a link under [Links](#links). A click — pressing and releasing the primary button with the pointer staying in the cell it was pressed in — on a click target that sets `click` MUST be delivered to the screen's `event` as `{ id, type: "click", count }`, where `id` is the target's `click` and `count` is the number of clicks made in quick succession at that place, as the platform counts them: 1 for a single click, 2 for the second click of a double click, 3 for the third.
+- When click targets overlap, a click MUST be delivered only to the topmost target under the pointer: a node drawn later is above one drawn earlier, so a child is above its container and a later child of a layer above an earlier one. One click delivers at most one event, and opens at most one link.
 - A press that moves to another cell before it is released selects, under [Selection and Copying](#selection-and-copying), and MUST NOT be delivered as a click.
 - A node with `hover` is a hover region. When the topmost region under the pointer changes, the host MUST deliver `{ id, type: "leave" }` for the region the pointer left and then `{ id, type: "enter" }` for the region it entered. Regions are told apart by `id`: moving between two nodes with the same `hover` delivers nothing. The pointer leaving the screen leaves its region.
 - For each id, the host MUST deliver `enter` and `leave` alternately, beginning with `enter`: a plugin never receives a `leave` for a region it was not told it entered, nor two `enter`s without a `leave` between them.
@@ -423,6 +428,91 @@ The pointer reaches a plugin only through nodes that ask for it, with `click` an
 - **GIVEN** a plugin approved for `clipboard` that writes to the clipboard in `event`
 - **WHEN** the user clicks one of its click targets
 - **THEN** the write is refused, as it is in a plugin that writes while answering `enter` or `leave`
+
+### Links
+
+A node with `href` is a link. The host opens its address in the user's browser when the user clicks the link, or presses Enter while it is focused, without running the plugin, and shows the address before the user chooses to open it.
+
+- The host MUST accept as an address only a string that the [WHATWG URL Standard](https://url.spec.whatwg.org/) parses as an absolute URL whose scheme is `http`, `https` or `mailto`, that carries no username and no password, and whose serialisation is no longer than the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets for one address. Any other `href` makes the description invalid under [Description](#description). The check MUST accept and refuse the same strings on every target.
+- What the host shows and opens MUST be the address's serialisation under that standard, not the string the plugin wrote, so that the address shown is exactly the address opened.
+- A link is a click target under [Pointer Input](#pointer-input): the pointing cursor and the hover highlight are shown over it, and a click is taken only by the topmost target under the pointer, whether that target is a link, a node with `click`, or both.
+- The first click of a run on a link that is the topmost target MUST open its address; a second or third click in quick succession opens nothing more. When the link also sets `click`, each click is also delivered as Pointer Input states, and the address is opened whatever the plugin does in answer.
+- A click on a link is answered in order with keys, pastes and other pointer events, as Pointer Input requires. When it is answered, the host MUST open the address of the topmost link at the cell clicked, and MUST open nothing when that cell then holds no topmost link with the address the user clicked.
+- Opening a link MUST NOT run the plugin, ask it for a description, or tell it anything; only the `click` event of a link that also sets `click` reaches it. On the web the plugin's worker takes no part: the page opens the address.
+- No link opens while pointer events are held under Pointer Input: while a dialog the plugin asked for is open, while the approval screen is shown, or when the plugin's screen is not shown or has failed.
+- A link MAY be marked `focus: true`, under [Keys](#keys). A focused link MUST consume Enter pressed with no modifier and open its address, and MUST consume no other key, so every other key reaches the screen's `key` handler. Enter is answered in order with every other input, and opens the address of the link focused in the description on screen when it is answered. An open dialog takes Enter first, as it takes every key.
+- While the pointer is over a link that is the topmost click target, the host MUST show that link's address on the address line. While the pointer is over no link and the description has a focused link, the host MUST show the focused link's address there instead. The address line is the screen's bottom row, or its top row while the pointer is on the bottom row. The address is drawn from the row's first cell, in the `chrome` appearance on the theme's background, as wide as the address and never wider than the screen; an address wider than the screen is cut off at its edge, with `…` in its last visible cell. Nothing is shown on the address line while pointer events are held or while a selection is being dragged.
+- The address line MUST paint no cell: the cells, what a test reads as the screen, and what a selection copies are as if it were absent. It is the last of the layers [Drawing](#drawing) lists.
+- On the desktop the host MUST hand the address to the platform's handler for its scheme — the default browser for `http` and `https`, the mail client for `mailto`. Where the platform cannot open it, nothing fails and nothing is shown.
+- On the web the page MUST open the address in a new browsing context with no opener and no referrer, within the user activation the click or the key press gave the page. When the page holds no user activation as it comes to open an address — because the browser did not count the key as one, or because the activation lapsed while earlier input was being answered — it MUST open nothing and MUST NOT ask the browser to open anything. Nothing fails, nothing is shown, and the plugin is told nothing. A browser that refuses an address the page did ask it to open, for a reason of its own such as a pop-up blocker the user set, shows whatever it shows.
+- A link MUST NOT need a capability or an approval.
+- A description that holds nodes another plugin returned to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities), holds their links as it holds any other member: each `href` is checked with the rest of the description of the plugin whose screen it is, and opens as above.
+
+#### Scenario: A click opens a link without running the plugin
+
+- **GIVEN** a screen holding a text node `docs` with `href: "https://example.com/docs"` and no `click`
+- **WHEN** the user clicks it
+- **THEN** `https://example.com/docs` is opened once, and the plugin is not called and is asked for no description
+
+#### Scenario: The address shown is the address opened
+
+- **GIVEN** a text node with `href: "HTTPS://Example.COM/a b"`
+- **WHEN** the pointer moves over it, and the user clicks it
+- **THEN** the address line shows `https://example.com/a%20b`, and that address is what opens
+
+#### Scenario: An address the host does not accept
+
+- **GIVEN** four descriptions, each holding one text node whose `href` is, in turn, `javascript:alert(1)`, `file:///etc/passwd`, `https://user:secret@example.com/`, and `https://example.com/` followed by a path that makes it one character longer than the bound
+- **WHEN** the host receives each
+- **THEN** nothing of it is drawn, and the failure screen names the path to the node and its `href`
+
+#### Scenario: A link that also reports clicks
+
+- **GIVEN** a row with `href: "https://example.org/"` and `click: "visit"`
+- **WHEN** the user double-clicks it
+- **THEN** `https://example.org/` is opened once, and `event` receives `{ id: "visit", type: "click", count: 1 }` and then `{ id: "visit", type: "click", count: 2 }`
+
+#### Scenario: The topmost target decides
+
+- **GIVEN** a row with `click: "row"` holding a text node with `href: "https://example.com/"`
+- **WHEN** the user clicks the text node, and then the row beside it
+- **THEN** the first click opens `https://example.com/` and delivers nothing, and the second delivers a click for `"row"` and opens nothing
+
+#### Scenario: The address line moves out of the pointer's way
+
+- **GIVEN** a screen 40 cells wide whose top row and bottom row each hold a link, the bottom one to an address 60 characters long
+- **WHEN** the pointer moves over the top row's link, and then over the bottom row's
+- **THEN** the bottom row shows the first address while the pointer is on the top row; the top row shows the first 39 characters of the second address followed by `…` while the pointer is on the bottom row; and the cells the screen holds, and what copying them gives, are unchanged throughout
+
+#### Scenario: Enter opens the focused link
+
+- **GIVEN** a screen with a `key` handler, holding a text node with `href: "https://example.com/"` and `focus: true`, with the pointer over no link
+- **WHEN** the user presses Enter, and then Down
+- **THEN** the address line shows `https://example.com/` before either press; Enter opens it and is not delivered to `key`; and Down is delivered to `key`
+
+#### Scenario: Focus without a link
+
+- **GIVEN** a description holding a text node with `focus: true` and no `href`
+- **WHEN** the host receives it
+- **THEN** nothing of it is drawn, and the failure screen names the path to the node
+
+#### Scenario: A link drawn by another plugin
+
+- **GIVEN** a plugin whose screen holds nodes returned by a plugin it uses through `provides` and `uses`, one of them a text node with `href: "https://example.org/report"`
+- **WHEN** the user clicks that text node
+- **THEN** `https://example.org/report` is opened, and neither plugin is called
+
+#### Scenario: A dialog holds links
+
+- **GIVEN** a plugin awaiting `tx.select`, whose screen beneath the dialog holds a link and a focused link
+- **WHEN** the user clicks the link, and presses Enter
+- **THEN** nothing is opened, the address line shows nothing, and the dialog takes Enter
+
+#### Scenario: No activation, no open
+
+- **GIVEN** a screen holding a link, in a browser page that holds no user activation when the page comes to open the link's address
+- **WHEN** the user's click on the link is answered
+- **THEN** nothing is opened, the page asks the browser to open nothing, and nothing fails
 
 ### Selection and Copying
 
@@ -561,6 +651,7 @@ How the rules answer the combinations a reader will ask about:
 | Outline | Image | The outline is drawn over the image |
 | Dialog | Anything of the screen | The dialog hides it in every cell it draws in |
 | Hover or selection highlight | Anything | Laid over it at the highlight's opacity |
+| Address line | Anything, the highlights included | Drawn over it on the theme's background; no cell changes |
 | Container edge | Any node | Nothing is painted or drawn beyond it; an outline runs along it; a rounded corner cut off is not drawn, and the cut edge is square |
 
 ### Why a Spinner Is the Host's
@@ -586,6 +677,20 @@ Delivering every press and movement with its cell would hand plugins a stream of
 ### Why Enter and Leave Always Alternate
 
 A plugin that expands a menu on `enter` and collapses it on `leave` breaks if it ever sees one without the other. The host therefore holds the region still while it cannot deliver — under a dialog, under approval — rather than dropping the events it could not send, and brings the plugin up to date with the next movement. It does not re-check the region after every description, because a plugin whose `enter` moves the region away from a still pointer would then be sent `leave` and `enter` without end.
+
+### Why Links Are the Host's
+
+A link is the user asking to go somewhere, at the moment they ask. If a click had to reach the plugin and the plugin had to ask the host to open the address, the opening would wait on plugin code, could be made by a plugin at any other moment, and on the web would arrive at the page from the plugin's worker rather than inside the click the browser saw. The host already knows which node was clicked and what it names, so it opens the address itself: no plugin code runs, the plugin cannot open anything a link did not show, and on the web the page opens it while the user's click or key press still counts as an activation, which a browser requires before it opens a new browsing context.
+
+A link needs no capability. The user sees the address before choosing it and chooses it themselves, so an approval would ask them to agree in advance to what they decide at the click; and a plugin that wanted to send data somewhere could already do so through `fetch`, under [Architecture: Trust Posture](../architecture/index.md#trust-posture). What the host guards against is the extremely stupid: a link that runs script, reads a local file, hands the platform a custom scheme that some other program answers, or hides its real host behind a username. Only `http`, `https` and `mailto` are opened, an address with credentials is refused, and the address shown is the serialisation the host opens, so a plugin cannot show one address and open another by spelling it oddly.
+
+A link takes part in pointer input as a click target, so the cursor, the highlight and the topmost-target rule mean the same thing on a link as on any node that answers a click. A node may be a link and report its clicks too, for a plugin that marks a link as visited; the address opens whatever the plugin does with the click. Only the first click of a run opens it, so a double click opens one browser tab, not two.
+
+Links are reached from the keyboard because [Architecture: Product Shape](../architecture/index.md#product-shape) requires everything to be. The focus a description already gives one node serves: a plugin moves focus between its links as it moves it between its interactive nodes, by describing a different node as focused, and the host answers Enter on the focused one as it would a click. Enter alone, because that is what follows a link in a browser; every other key still reaches the plugin, so the keys it uses to move between links keep working. Marking a node focused that has no `href` is refused rather than ignored, because it marks a node that answers no key; allowing it later breaks no plugin.
+
+### Why the Address Line Is at the Bottom
+
+The user should see where a link goes before following it, and the host has no row of its own on a plugin's screen: the whole space belongs to the plugin, and taking a row away from it to show addresses would shrink every screen for the moments a link is pointed at. So the address is laid over the screen only while it is wanted, where browsers show it — at the bottom-left — and moves to the top row while the pointer is on the bottom row, so it never covers the link being pointed at. A focused link's address is shown the same way while the pointer is elsewhere, because a keyboard user needs to see it before pressing Enter as much as a pointer user does before clicking. The line paints no cell: it is the host's decoration, like a highlight, so it changes neither what a test reads nor what the user copies. It is cut off at the screen's edge rather than shortened in the middle, because the start of an address — its scheme and host — is what tells the user where it goes.
 
 ### Why Selection Belongs to the Host
 
@@ -614,6 +719,8 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - On a desktop whose window manager takes Alt with a drag for itself, the rectangular selection is not available; nothing replaces it.
 - Text entry is by key events; input methods that compose characters are not specified.
 - Only plain text is pasted. Pasted images, files and formatted text are not delivered.
+- A link is a whole node. Part of a run of text cannot be a link; an inline link is a text node of its own in a row. Only `http`, `https` and `mailto` addresses are opened.
+- The address of a link cannot be copied from the address line, which paints no cell; it can be copied where the plugin also writes it as text.
 
 ## Open Questions
 
@@ -625,6 +732,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
 - Should vector images be drawn at the display's density rather than at the size their own markup states? The prototype needed markup about twice the on-screen size to stay sharp.
 - Should a plugin be able to draw over the whole window, including where the host would show its own hints?
+- Should the user be able to copy a link's address, for instance from a menu the pointer opens over a link?
 
 ## References
 
@@ -640,6 +748,9 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
 - [Change 0067: Draw a Spinner](../../changes/0067-draw-a-spinner.md)
 - [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
+- [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
+- [WHATWG URL Standard](https://url.spec.whatwg.org/)
+- [HTML: User activation](https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation)
 
 ## Changelog
 
@@ -654,3 +765,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-14 | Chunks of a streamed response that arrive before the previous description is drawn are delivered together, followed by one description | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add the `spinner` node, which the host turns through four glyphs every 125 milliseconds on its clock without running the plugin; a spinner's glyph copies as a space and bounds a word; resolve whether a description can request animation without a plugin timer | [0067-draw-a-spinner](../../changes/0067-draw-a-spinner.md) |
 | 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no open dialog or focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
+| 2026-12-14 | Add `href`, which makes a node a link the host opens in the user's browser on a click or on Enter while it is focused, without running the plugin and with no capability; only `http`, `https` and `mailto` addresses without credentials and within a bound are accepted, shown and opened as their serialisation; the address of the link under the pointer, or of the focused link, is shown on the bottom row, or the top row while the pointer is on the bottom row, painting no cell; on the web the page opens nothing when it holds no user activation | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |

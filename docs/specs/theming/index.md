@@ -6,7 +6,7 @@ Theming is the one place `tx` decides what its interface looks like. A theme is 
 
 The default theme is the greyscale Norton Commander palette: a dark canvas, light text, and no hue.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the address line's appearance.
 
 ## Background
 
@@ -89,7 +89,7 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 
 - An appearance MUST assert only what it carries: an absent `dim`, `bold`, or `inverse` MUST mean that attribute is not applied, and an absent `hue` MUST mean the text is drawn in the default foreground. An absent field is never an unresolved or inherited value, which is what lets the default theme resolve every variable while using no hue at all.
 - In the application, an appearance MUST be drawn from the theme's canvas: text with no hue in the default foreground colour and text with a hue in the colour the theme gives that hue; `dim` in the theme's dimmed colour; `bold` in the bold face of the bundled font; `inverse` with foreground and background exchanged.
-- `chrome` MUST name every part a surface draws around its content: frame edges, corners, titles, dividers, key hints, prompts, and overflow counts.
+- `chrome` MUST name every part a surface draws around its content: frame edges, corners, titles, dividers, key hints, prompts, overflow counts, and the address line the host shows for a link under [UI: Links](../ui/index.md#links).
 - `content` MUST name a surface's own text: an option label, a grid cell, and text the user has entered.
 - `cursor` MUST name the bar marking the active row.
 - `marker` MUST name a glyph that annotates a row rather than belonging to it, such as the one saying a row leads somewhere.
@@ -269,6 +269,7 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 - [Change 0055: Theme the Application](../../changes/0055-theme-the-application.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
+- [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [NO_COLOR](https://no-color.org/)
 
 ## Changelog
@@ -279,3 +280,4 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 | 2026-12-12 | Recorded the default theme's colours | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |
 | 2026-12-13 | Add highlights, and the hover highlight with its default colour | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Add the selection highlight with its default colour | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
+| 2026-12-14 | `chrome` names the address line the host shows for a link | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
