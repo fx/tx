@@ -539,6 +539,8 @@ These are the current limits; they may be tuned.
 | Everything one plugin stores | 64 MiB, its keys and its values as stored |
 | One image file | 8 MiB |
 | One `fetch` response | 4 MiB |
+| One chunk of a streamed response | 64 KiB |
+| Bytes of a streamed response the plugin has not taken | 4 MiB |
 | Output collected from one program | 1 MiB each for standard output and standard error |
 | Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
@@ -711,10 +713,60 @@ interface FetchRequest {
   method?: string;
   headers?: Record<string, string>;
   body?: string | Uint8Array;
+  stream?: boolean;
 }
 ```
 
 `tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over 4 MiB, rejects.
+
+#### Streamed responses
+
+A body worth showing before it has all arrived — a model's answer, a log, an event stream — can be asked for as a stream with `stream: true`. It needs nothing beyond the `fetch` declaration, and every rule above applies to it unchanged: the declared origins, the redirects, what is sent, the browser's cross-origin rules, resolving whatever the status, and rejecting a request that is refused, blocked or fails before its headers arrive.
+
+```ts
+interface FetchStream {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterableIterator<FetchChunk>;
+  readonly close: () => void;
+}
+
+interface FetchChunk {
+  readonly bytes: Uint8Array;
+  readonly text: string;
+}
+```
+
+What `tx.fetch` resolves with follows from `stream`, and the declarations say so to the type checker:
+
+| `stream` | Resolves with |
+|---|---|
+| `true` | a `FetchStream`, as soon as the status and headers arrive |
+| absent or `false` | a `FetchResponse`, once the whole body has arrived |
+| only known to be a `boolean` | either; narrow it, with `"body" in response` for instance, before using it |
+
+A `stream` that is not a boolean rejects.
+
+```ts
+let answer = "";
+
+const ask = async (question: string): Promise<void> => {
+  const response = await tx.fetch({ url: "https://api.example.com/answer", method: "POST", body: question, stream: true });
+  void tx.sleep(30_000).then(() => response.close());
+  for await (const chunk of response.body) {
+    answer += chunk.text;
+  }
+};
+```
+
+- Iterate `body` with `for await`. Each chunk holds between one byte and 64 KiB, and the bytes of all chunks, in order, are the body exactly as received. A chunk ends on a character boundary — a character split between network reads is held until the rest arrives — so `text`, its bytes decoded as UTF-8, never shows half a character; bytes that are not UTF-8, and an unfinished character at the end of the body, decode as U+FFFD.
+- The loop ends once the server has ended the body and you have taken every chunk. A failure after the headers — the connection dropping, a body that cannot be read, or the held bytes passing their bound — rejects the waiting or the next step with a message naming the request.
+- `close()` closes the stream at once, whatever the server is doing: it drops the connection if one is open and discards every chunk not yet taken, even after the server has ended the body, and a step that was waiting, and every later one, finishes as if the body had ended. Leaving the loop between chunks — `break`, `return` or an exception — does the same. Once the loop has been given its end or a failure, `close()` does nothing, and calling it twice is harmless.
+- A stream has no time bound: not on its length, its duration, or how long the server may go without sending. A loop waiting on a silent server cannot `break`, so to keep a time bound race a sleep against it and call `close()`, as above; a key that cancels does the same from `key`.
+- What has arrived and you have not taken is held for you up to 4 MiB; past that the stream fails and its connection closes. A plugin that reads its stream never comes near it.
+- While the screen is shown, chunks are paced by drawing: chunks that arrive before the description that followed the previous delivery has been drawn are held and delivered together, followed by one description, so a fast stream asks for at most one description per frame.
+- An open stream is closed when its plugin fails, is reloaded or exits, and, on the desktop, when the command it was opened in ends.
+- A `FetchStream` is not plain data, so a provider cannot return one or pass one on; [provided capabilities](#provided-capabilities) stay calls and their results.
 
 ### exec
 
@@ -1121,7 +1173,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, and writes, reads, lists and removes stored values (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `demo` declares `storage` and `launcher` declares `plugins`, so approve them when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 

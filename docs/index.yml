@@ -563,7 +563,7 @@ changes:
     path: changes/0065-stream-fetch-responses.md
     description: Let a fetch request ask for its body as a stream of byte and UTF-8 text chunks split on character boundaries, closed by close() or by leaving the loop, bounded in what is held, and paced by drawing
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0050", "0053", "0066"]
   - id: "0066"
     name: let-plugins-sleep
