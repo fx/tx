@@ -295,6 +295,41 @@ impl Browser {
         .map(drop)
     }
 
+    pub fn drag(
+        &mut self,
+        session: &str,
+        (from, to): ((f64, f64), (f64, f64)),
+        modifiers: u32,
+    ) -> Result<(), String> {
+        for (kind, (x, y), buttons) in [
+            ("mousePressed", from, 1),
+            ("mouseMoved", to, 1),
+            ("mouseReleased", to, 0),
+        ] {
+            self.call(
+                Some(session),
+                "Input.dispatchMouseEvent",
+                &json!({
+                    "type": kind, "x": x, "y": y, "button": "left", "buttons": buttons,
+                    "clickCount": 1, "modifiers": modifiers,
+                }),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn grant_clipboard(&mut self, origin: &str) -> Result<(), String> {
+        self.call(
+            None,
+            "Browser.grantPermissions",
+            &json!({
+                "origin": origin,
+                "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"],
+            }),
+        )
+        .map(drop)
+    }
+
     pub fn key(&mut self, session: &str, down: &Value) -> Result<(), String> {
         let mut up = down.clone();
         up["type"] = Value::from("keyUp");

@@ -24,6 +24,7 @@ pub const REJECT_KEY: &str = "rejectkey/index.ts";
 pub const REJECT_VIEW: &str = "rejectview/index.ts";
 pub const REJECT_THROW: &str = "rejectthrow/index.ts";
 pub const UNSET: &str = "unset/index.ts";
+pub const SELECTED: &str = "selected";
 
 const REJECTED_VIEW: &str = "tx.mount({ view: () => ({ type: \"text\", get text() { void Promise.reject(new Error(\"rejected while copying a view\")); return \"shown anyway\"; } }) });\n";
 
@@ -236,6 +237,28 @@ tx.mount({
   event: (happened: { id: string; type: string; result?: unknown }) => {
     node = false;
     shown = `${happened.id} ${members(happened.result)}`;
+  },
+});
+"#;
+
+const SELECTED_PLUGIN: &str = r#"const keys: string[] = [];
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      {
+        type: "row",
+        children: [
+          { type: "box", width: 12, children: [{ type: "text", text: "left 中x" }] },
+          { type: "box", width: 12, children: [{ type: "text", text: "right one" }] },
+        ],
+      },
+      { type: "box", width: 20, children: [{ type: "text", text: "a─b │ c" }] },
+      { type: "text", text: `keys ${keys.join(" ") || "none"}` },
+    ],
+  }),
+  key: (key: Key) => {
+    keys.push(`${key.ctrl ? "ctrl+" : ""}${key.shift ? "shift+" : ""}${key.key}`);
   },
 });
 "#;
@@ -465,6 +488,7 @@ impl Deployment {
         write(&provided.join("phrases.ts"), PHRASES.as_bytes())?;
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
         deployment.point()?;
+        deployment.select()?;
         deployment.demonstrate(&repository.join("plugins/demo"))?;
         deployment.offer(&[])?;
         Ok(deployment)
@@ -480,6 +504,18 @@ impl Deployment {
             declared.to_string().as_bytes(),
         )?;
         write(&pointed.join("index.ts"), POINTED_PLUGIN.as_bytes())
+    }
+
+    fn select(&self) -> Result<(), String> {
+        let selected = self.marketplace(SELECTED);
+        let declared = json!({ "plugins": [
+            { "name": "selected", "entry": "index.ts", "capabilities": { "clipboard": true } },
+        ] });
+        write(
+            &selected.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&selected.join("index.ts"), SELECTED_PLUGIN.as_bytes())
     }
 
     fn demonstrate(&self, source: &Path) -> Result<(), String> {

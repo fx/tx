@@ -33,7 +33,7 @@
 | 0060 | [Let Plugins Provide Capabilities](changes/0060-let-plugins-provide-capabilities.md) | [Plugin System](specs/plugin-system/) | complete | 0052, 0053 |
 | 0061 | [Draw Shapes and Layers](changes/0061-draw-shapes-and-layers.md) | [UI](specs/ui/) | complete | 0049, 0050, 0055 |
 | 0062 | [Deliver Pointer Events](changes/0062-deliver-pointer-events.md) | [UI](specs/ui/) | complete | 0053, 0056, 0061 |
-| 0063 | [Select and Copy Text](changes/0063-select-and-copy-text.md) | [UI](specs/ui/) | draft | 0061, 0062 |
+| 0063 | [Select and Copy Text](changes/0063-select-and-copy-text.md) | [UI](specs/ui/) | complete | 0061, 0062 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

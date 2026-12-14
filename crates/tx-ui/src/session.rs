@@ -271,7 +271,7 @@ impl<E: Engine> Session<E> {
             Press::Key(key) => self.key(key, None).await,
             Press::Paste { key, text } => self.key(key, Some(text)).await,
             Press::Reserved(Reserved::Reload) => self.start(true).await,
-            Press::Reserved(Reserved::Home | Reserved::Quit) => {}
+            Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
         }
     }
 

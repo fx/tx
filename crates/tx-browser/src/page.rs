@@ -17,6 +17,7 @@ const POINTER: &str = "JSON.stringify({ pointer: typeof globalThis.txPointer ===
 pub struct Pointer {
     pub cell: (f64, f64),
     pub highlight: Option<String>,
+    pub selected: Vec<String>,
     pub cursor: String,
 }
 
@@ -43,6 +44,11 @@ fn pointed(value: &Value) -> Option<Pointer> {
                 highlight["corners"].as_str().unwrap_or_default()
             )
         }),
+        selected: value["pointer"]["selected"]
+            .as_array()?
+            .iter()
+            .map(|cells| cells.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?,
         cursor: value["cursor"].as_str()?.to_owned(),
     })
 }
@@ -197,6 +203,39 @@ impl<'a> Page<'a> {
             self.mouse(kind, at, count)?;
         }
         Ok(())
+    }
+
+    pub fn drag(&mut self, from: (f64, f64), to: (f64, f64), modifiers: u32) -> Result<(), String> {
+        self.browser.drag(&self.session, (from, to), modifiers)
+    }
+
+    pub fn clipboard(&mut self) -> Result<String, String> {
+        let text = self.evaluate("navigator.clipboard.readText()")?;
+        text.as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("the clipboard could not be read: {text}"))
+    }
+
+    pub fn copied(&mut self, what: &str, wanted: &str) -> Result<String, String> {
+        let started = Instant::now();
+        loop {
+            let copied = self.clipboard()?;
+            if copied == wanted {
+                return Ok(format!("{what} copied {copied:?}"));
+            }
+            if started.elapsed() > PATIENCE {
+                return Err(format!(
+                    "{what} left {copied:?} on the clipboard, not {wanted:?}"
+                ));
+            }
+            thread::sleep(STEP);
+        }
+    }
+
+    pub fn put(&mut self, text: &str) -> Result<(), String> {
+        let written = serde_json::to_string(text).map_err(|error| error.to_string())?;
+        self.evaluate(&format!("navigator.clipboard.writeText({written})"))
+            .map(drop)
     }
 
     pub fn click(&mut self) -> Result<(), String> {

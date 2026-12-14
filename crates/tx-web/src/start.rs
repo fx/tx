@@ -107,6 +107,7 @@ fn pointer() -> JsValue {
                 "area": target.area.to_string(),
                 "corners": target.corners.to_string(),
             })),
+            "selected": pointed.selected.iter().map(ToString::to_string).collect::<Vec<_>>(),
         });
         JsValue::from_str(&shown.to_string())
     })

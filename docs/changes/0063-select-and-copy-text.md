@@ -2,10 +2,10 @@
 
 ## Summary
 
-Let the user select what is on any screen with the pointer and copy it as text: a drag selects a stream of cells, an Alt-drag a rectangle, a double click a word and a triple click a row; releasing copies, and so does Ctrl+Shift+C, which becomes a reserved key on every target. Line glyphs the host drew for frames and rules copy as spaces, while the same characters in a plugin's text copy as written, and any other key clears the selection. Implements [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying), the reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell), and the selection highlight of [Theming: Highlights](../specs/theming/index.md#highlights).
+Let the user select what is on any screen with the pointer and copy it as text: a drag selects a stream of cells, an Alt-drag a rectangle, a double click a word and a triple click a row; releasing copies, and so does Ctrl+Shift+C wherever the host receives it, which becomes a reserved key on every target. On the web a browser may take Ctrl+Shift+C for itself first, and there releasing is how the user copies — an exception the maintainer decided after a hand check. Line glyphs the host drew for frames and rules copy as spaces, while the same characters in a plugin's text copy as written, and any other key clears the selection. Implements [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying), the reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell), and the selection highlight of [Theming: Highlights](../specs/theming/index.md#highlights).
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0061, 0062
 
 ## Motivation
@@ -35,13 +35,13 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying), the Ctrl+Shift+C reservation in [Architecture: Application Shell](../specs/architecture/index.md#application-shell) and [UI: Keys](../specs/ui/index.md#keys), and the selection highlight of [Theming: Highlights](../specs/theming/index.md#highlights) own the behavior this change implements. Those requirements and their scenarios are this change's acceptance criteria and are NOT restated here. What implementing them requires of this change:
 
 - The selection — its anchor and head, its stream and block shapes, the word and the row, what is shown, the copied text built from the frame's cells, and what clears it — MUST live in `tx-ui`, with no dependency on the UI framework, so it meets the coverage bar and behaves the same on both targets. It MUST extend the pointer state machine of [0062](./0062-deliver-pointer-events.md) rather than run beside it, so a press is decided once: a click, a moved press that selects, or a double or triple click that selects or is delivered.
-- Ctrl+Shift+C MUST become a reserved key where the host maps key presses, beside F8, F9 and F10, on both targets, so it never reaches a plugin whichever renderer received it. The existing tests that reserved keys never reach a plugin MUST cover it, on both targets.
+- Ctrl+Shift+C MUST become a reserved key where the host maps key presses, beside F8, F9 and F10, on both targets, so it never reaches a plugin whichever renderer received it, and copies wherever the host receives it; where a browser takes it before the page does, the host has nothing to handle, as the maintainer's exception in [Architecture: Reserved Keys](../specs/architecture/index.md#reserved-keys) records. The existing tests that reserved keys never reach a plugin MUST cover it, on both targets.
 - The clipboard write MUST be the host's own, in `tx-render`, outside the `clipboard` capability's gate. On the web it MUST happen while the page is still handling the release or the key press that asked for it, because a browser honours a clipboard write only during the user's action.
 - The selection highlight MUST be drawn from the theme's `selection` highlight; the renderer MUST NOT name its colour or opacity. The default value is the one [Theming: Default Theme Colours](../specs/theming/index.md#default-theme-colours) records.
 - Root usage and the diagnostics MUST keep naming only F8, F9 and F10, as [Architecture: Application Shell](../specs/architecture/index.md#application-shell) now says.
 - Whether a cell is a line the host drew MUST be read from the record [0061](./0061-draw-shapes-and-layers.md) keeps, never from the character the cell shows, for copying and for word boundaries alike.
-- The demonstration plugin MUST show text inside boxes and beside rules, so selecting across them shows the line glyphs left out, and a text node holding its own `─`, which copies as written; its key hint MUST mention dragging to select and Ctrl+Shift+C.
-- `docs/manual/plugins.md` MUST describe selecting and copying, that it needs no capability and tells the plugin nothing, and Ctrl+Shift+C beside the other reserved keys.
+- The demonstration plugin MUST show text inside boxes and beside rules, so selecting across them shows the line glyphs left out, and a text node holding its own `─`, which copies as written; its key hint MUST mention dragging to select and releasing to copy, which hold on both targets.
+- `docs/manual/plugins.md` MUST describe selecting and copying, that it needs no capability and tells the plugin nothing, and Ctrl+Shift+C beside the other reserved keys, with the web exception.
 
 ## Design
 
@@ -57,6 +57,9 @@ The pointer state machine from [0062](./0062-deliver-pointer-events.md) gains a 
 - **Decision**: Copy on release and on Ctrl+Shift+C, which is reserved even with nothing selected.
   - **Why**: Both are what terminals on Linux do. A key reserved only while something is selected would reach a plugin or not depending on state the plugin cannot see.
   - **Alternatives considered**: Ctrl+C while a selection exists, which takes a key plugins use and makes its meaning depend on a selection.
+- **Decision (2026-12-14, the maintainer)**: Keep Ctrl+Shift+C after a browser was found to take it, with a documented exception on the web; the code needs no change.
+  - **Why**: In the hand check under [Verification Gates](#verification-gates), a Chromium-based browser took Ctrl+Shift+C for its own copy-link command. The key stays reserved on both targets, so it never reaches a plugin, and copies wherever the host receives it; where a browser claims it first, releasing a selection copies, and that needs no key.
+  - **Alternatives considered**: Another copy key on every target, which gives up the terminal convention on the desktop for one browser's binding.
 - **Decision**: Line glyphs the host drew and blank cells copy as spaces, and trailing spaces are removed from every row. A box-drawing character a text node supplied copies as itself.
   - **Why**: A frame never ends up in copied text, and text beside a frame keeps its column, as the prototype's tests showed. Deciding by the cell's record rather than its character keeps a plugin's own `─` or `│` in what the user copies.
   - **Alternatives considered**: Removing line glyphs outright, which joins the text on either side of a frame. Treating every box-drawing character as a line, which loses plugin text.
@@ -72,7 +75,7 @@ The pointer state machine from [0062](./0062-deliver-pointer-events.md) gains a 
 
 ### Verification Gates
 
-- The browser test harness dispatches key presses below the browser's own shortcuts, so it cannot show that a browser lets the page take Ctrl+Shift+C; a browser may bind it to its developer tools. The maintainer confirms by hand, in each browser [Change 0050](./0050-add-the-web-target.md) tested, that the page receives it. A browser that withholds it fails the requirement that Ctrl+Shift+C is reserved and copies on every target, and this change cannot be completed in that state: stop and report to the maintainer. Only a maintainer's decision, recorded as an amendment to [Architecture: Application Shell](../specs/architecture/index.md#application-shell) and [UI: Keys](../specs/ui/index.md#keys) — another key, or a documented exception on the web — can change the requirement. Copying on release does not depend on the key and is unaffected, but it does not satisfy the requirement in the key's place.
+- The browser test harness dispatches key presses below the browser's own shortcuts, so it cannot show that a browser lets the page take Ctrl+Shift+C; a browser may bind it to a command of its own. The maintainer was to confirm by hand, in each browser [Change 0050](./0050-add-the-web-target.md) tested, that the page receives it, and a browser that withheld it would stop this change until the maintainer decided, as an amendment to [Architecture: Application Shell](../specs/architecture/index.md#application-shell) and [UI: Keys](../specs/ui/index.md#keys), on another key or a documented exception on the web. On 2026-12-14 the maintainer pressed Ctrl+Shift+C in a Chromium-based browser on the hand-check page; the browser took it for its own copy-link command and showed "Link Copied", so the page's copy was not what reached the clipboard. The maintainer decided on the documented exception: Ctrl+Shift+C stays reserved on both targets, never reaches a plugin, and copies the selection wherever the host receives it; on the web a browser may claim it first, and there releasing a selection is how the user copies. The amendment is recorded in [Architecture: Application Shell](../specs/architecture/index.md#application-shell), [Architecture: Reserved Keys](../specs/architecture/index.md#reserved-keys), [UI: Keys](../specs/ui/index.md#keys) and [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying). The code needed no change.
 - Copying on the web goes through the browser's asynchronous clipboard, which needs a secure context and the user's action. The harness serves the bundle from a local address, which browsers treat as secure; the implementer MUST read the clipboard back in the harness — granting the page clipboard access there — after a drag, a double click, a triple click, an Alt-drag and Ctrl+Shift+C, under WebGPU and under WebGL 2. If the write does not arrive, stop and report to the maintainer before working around it outside the framework.
 
 ### Non-Goals
@@ -86,20 +89,20 @@ The pointer state machine from [0062](./0062-deliver-pointer-events.md) gains a 
 
 ## Tasks
 
-- [ ] Selection in `tx-ui`
-  - [ ] Stream and block selection from a moved press, the same cells for a drag either way between two cells and for a rectangle to any corner; word and row from a double and a triple click away from click targets; nothing for a double click on a blank or a line glyph; a text node's own box-drawing characters inside a word; clicks delivered with their count over a target
-  - [ ] The copied text: spaces for blanks and host-drawn line glyphs, a text node's `─` and `│` copied as themselves, whole two-cell characters, a space for either remaining cell of a two-cell character a later node painted half over, trailing spaces removed, rows joined by line feeds, nothing written when empty
-  - [ ] What clears the selection — any other key, a click without moving, a new selection — with the key still delivered; the selection kept on its cells across descriptions and cut to a smaller screen
-  - [ ] Ctrl+Shift+C as a reserved key on both targets, with the reserved-key tests extended
-- [ ] The shell on both targets
-  - [ ] `tx-render`: the selection highlight from the theme, over the hover highlight and every other layer, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; the clipboard write on release and on Ctrl+Shift+C, inside the user's action on the web
-  - [ ] The theme's `selection` highlight with its default value in `tx-ui`
-  - [ ] Browser scenarios under WebGPU and WebGL 2 that read the clipboard back after each way of selecting, including a backward drag and an Alt-drag up and left, and across a text node holding `─` and `│` that come back as written, and that check Ctrl+Shift+C never reaches a plugin
-  - [ ] Record the maintainer's confirmation that each tested browser lets the page take Ctrl+Shift+C, in the pull request
-- [ ] Demonstration and manual
-  - [ ] Text inside boxes and beside rules on the demonstration plugin's screen, and the key hint
-  - [ ] Describe selecting, copying and Ctrl+Shift+C in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Selection in `tx-ui`
+  - [x] Stream and block selection from a moved press, the same cells for a drag either way between two cells and for a rectangle to any corner; word and row from a double and a triple click away from click targets; nothing for a double click on a blank or a line glyph; a text node's own box-drawing characters inside a word; clicks delivered with their count over a target
+  - [x] The copied text: spaces for blanks and host-drawn line glyphs, a text node's `─` and `│` copied as themselves, whole two-cell characters, a space for either remaining cell of a two-cell character a later node painted half over, trailing spaces removed, rows joined by line feeds, nothing written when empty
+  - [x] What clears the selection — any other key, a click without moving, a new selection — with the key still delivered; the selection kept on its cells across descriptions and cut to a smaller screen
+  - [x] Ctrl+Shift+C as a reserved key on both targets, with the reserved-key tests extended
+- [x] The shell on both targets
+  - [x] `tx-render`: the selection highlight from the theme, over the hover highlight and every other layer, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; the clipboard write on release and on Ctrl+Shift+C, inside the user's action on the web
+  - [x] The theme's `selection` highlight with its default value in `tx-ui`
+  - [x] Browser scenarios under WebGPU and WebGL 2 that read the clipboard back after each way of selecting, including a backward drag and an Alt-drag up and left, and across a text node holding `─` and `│` that come back as written, and that check Ctrl+Shift+C never reaches a plugin
+  - [x] The maintainer's hand check of Ctrl+Shift+C in a browser: a Chromium-based browser took the key for its own copy-link command, and the maintainer decided on a documented exception on the web, amended into [Architecture](../specs/architecture/) and [UI](../specs/ui/) and the manual, with releasing a selection as how the user copies there
+- [x] Demonstration and manual
+  - [x] Text inside boxes and beside rules on the demonstration plugin's screen, and the key hint
+  - [x] Describe selecting, copying and Ctrl+Shift+C, with the web exception, in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

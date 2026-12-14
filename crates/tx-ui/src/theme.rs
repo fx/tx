@@ -198,6 +198,7 @@ impl Highlight {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Highlights {
     pub hover: Highlight,
+    pub selection: Highlight,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,6 +242,10 @@ impl Theme {
             hover: Highlight {
                 colour: Color::grey(0x8a),
                 percent: 15,
+            },
+            selection: Highlight {
+                colour: Color::grey(0x8a),
+                percent: 30,
             },
         },
     };

@@ -7,8 +7,9 @@ use gpui::{
 };
 use tx_plugin::Plugin;
 use tx_ui::{
-    Aim, Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Modifier, Modifiers, Node, Pacer,
-    Pointer, Pointing, Press, Request, Reserved, Size, Spot, Target, Theme, layout, pasted, press,
+    Aim, Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Keyed, Modifier, Modifiers, Node,
+    Pacer, Pointer, Pointing, Press, Released, Request, Reserved, Size, Spot, Target, Theme,
+    layout, lone_modifier, pasted, press,
 };
 
 use crate::{
@@ -171,13 +172,13 @@ impl Shell {
     }
 
     fn moved(&mut self, at: Option<Spot>, lifted: bool, cx: &mut Context<Self>) {
-        let before = self.highlighted();
+        let before = (self.highlighted(), self.pointer.selection());
         if lifted {
             self.pointer.lifted();
         }
         let aim = self.pointer.moved(at);
         self.pace(aim);
-        if self.highlighted() != before {
+        if (self.highlighted(), self.pointer.selection()) != before {
             cx.notify();
         }
     }
@@ -208,11 +209,12 @@ impl Shell {
             event.modifiers,
             event.click_count,
         );
-        let clicked = self
-            .frame
-            .as_ref()
-            .and_then(|frame| self.pointer.released(frame, pointing));
-        self.pace(clicked);
+        let released = self.pointer.released(self.frame.as_ref(), pointing);
+        match released {
+            Some(Released::Click(aim)) => self.pace(Some(aim)),
+            Some(Released::Copy(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            None => {}
+        }
         cx.notify();
     }
 
@@ -244,11 +246,23 @@ impl Shell {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if lone_modifier(&keystroke.key) {
+            return;
+        }
         let typed = keystroke.key_char.as_deref();
-        let Some(pressed) = press(&keystroke.key, typed, modifiers(keystroke.modifiers)) else {
+        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers));
+        let keyed = self.pointer.key(self.frame.as_ref(), pressed.as_ref());
+        cx.notify();
+        let Some(pressed) = pressed else {
             return;
         };
         cx.stop_propagation();
+        if let Keyed::Copied(copied) = keyed {
+            if let Some(text) = copied {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            return;
+        }
         if pressed == Press::Reserved(Reserved::Quit) {
             target::quit(cx);
             return;
@@ -296,8 +310,14 @@ impl Render for Shell {
         self.cell = Some(cell);
         let mut elements = draw::elements(&frame, &self.images, metrics, &THEME);
         let highlighted = self.pointer.highlight(&frame);
-        target::shown(&frame, cell, highlighted);
+        let selected = self.pointer.selected(frame.size());
+        target::shown(&frame, cell, highlighted, &selected);
         elements.extend(highlighted.map(|target| draw::highlight(target, metrics, &THEME)));
+        elements.extend(
+            selected
+                .iter()
+                .map(|cells| draw::selected(*cells, metrics, &THEME)),
+        );
         let cursor = if highlighted.is_some() {
             CursorStyle::PointingHand
         } else {

@@ -186,6 +186,10 @@ fn reserved_keys_never_reach_the_plugin_on_screen() {
         block_on(sessions.press(&key(reserved)));
     }
     block_on(sessions.press(&Press::Reserved(Reserved::Quit)));
+    let copy = Modifiers::default()
+        .with(Modifier::Ctrl, true)
+        .with(Modifier::Shift, true);
+    block_on(sessions.press(&press("c", None, copy).expect("a key the table knows")));
     block_on(sessions.open(market.launch("board", &[])));
     assert_eq!(shown(&sessions), "board 0 sprint-12 60x6");
 }
