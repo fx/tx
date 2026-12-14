@@ -33,7 +33,8 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" | "paste" | "timer" | "storage" = "tasks";
+let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" | "paste" | "timer" | "storage" =
+  "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
