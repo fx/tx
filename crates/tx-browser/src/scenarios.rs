@@ -1247,7 +1247,7 @@ fn demonstrated(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 fn demonstrating(page: &mut Page<'_>) -> Result<Vec<String>, String> {
     page.shows("describe a screen as a tree of nodes")?;
     page.click()?;
-    for _ in 0..5 {
+    for _ in 0..6 {
         page.key(&named("Tab", "Tab", 9, "tab").down)?;
     }
     page.shows("the input takes a paste")?;
