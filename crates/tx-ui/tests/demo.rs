@@ -582,12 +582,14 @@ fn the_demonstration_plugin_s_drawing_copies_its_text_without_the_lines_it_drew(
 }
 
 #[test]
-fn the_demonstration_plugin_reaches_its_drawing_and_pointer_screens_and_returns_by_tab() {
+fn the_demonstration_plugin_reaches_its_drawing_pointer_and_paste_screens_and_returns_by_tab() {
     let mut session = open();
     keys(&mut session, &["tab", "tab", "tab"]);
     assert!(session.frame().text()[0].starts_with("╭─drawing"));
     keys(&mut session, &["j", "tab"]);
     assert!(session.frame().text()[0].starts_with("╭─pointer"));
+    keys(&mut session, &["tab"]);
+    assert!(session.frame().text()[0].starts_with("┌─pasted"));
     keys(&mut session, &["tab"]);
     assert_eq!(
         session.frame().text()[1],
@@ -843,4 +845,63 @@ fn the_demonstration_plugin_hears_no_pointer_event_off_its_pointer_screen() {
     let left = block_on(session.point(screen, &Pointed::Hover(None)));
     assert_eq!(left, Delivery::Delivered);
     assert_eq!(session.frame().text(), dialogs);
+}
+
+#[test]
+fn the_demonstration_plugin_s_paste_screen_shows_what_the_input_leaves_to_it() {
+    let mut session = open_on(&Manual::default(), SIZE, &["paste"]);
+    let pasted = |session: &mut Session<Desktop>, text: &str| {
+        block_on(session.press(&Press::Paste(text.to_owned())));
+    };
+    let screen = |session: &Session<Desktop>| session.frame().text()[..8].to_vec();
+    assert_eq!(
+        screen(&session),
+        [
+            "┌─pasted─────────────────────┐  ┌─ Input ─┐",
+            "│characters 0, lines 0       │  │ █       │",
+            "│nothing pasted yet          │  └─────────┘",
+            "└────────────────────────────┘   Enter submit · Esc cancel",
+            "",
+            "the input takes a paste",
+            "",
+            "Ctrl+V paste   F2 move focus   Tab tasks",
+        ]
+    );
+    pasted(&mut session, "ab\r\ncd");
+    assert_eq!(
+        screen(&session)[..3],
+        [
+            "┌─pasted─────────────────────┐  ┌─ Input ─┐",
+            "│characters 0, lines 0       │  │ abcd█   │",
+            "│nothing pasted yet          │  └─────────┘",
+        ]
+    );
+    keys(&mut session, &["f2"]);
+    pasted(&mut session, "one\r\ntwo\tthree\r漢字\u{1b}");
+    assert_eq!(
+        screen(&session),
+        [
+            "┌─pasted─────────────────────┐  ┌─ Input ─┐",
+            "│characters 16, lines 3      │  │ abcd    │",
+            "│one                         │  └─────────┘",
+            "│two  three                  │   Enter submit · Esc cancel",
+            "│漢字                        │",
+            "└────────────────────────────┘",
+            "",
+            "the screen takes a paste",
+        ]
+    );
+    keys(&mut session, &["f2"]);
+    pasted(&mut session, "x");
+    assert_eq!(
+        screen(&session)[1],
+        "│characters 16, lines 3      │  │ abcdx█  │"
+    );
+    keys(&mut session, &["enter", "f2"]);
+    pasted(&mut session, "y");
+    assert_eq!(
+        screen(&session)[1],
+        "│characters 1, lines 1       │  │ abcdx   │"
+    );
+    assert_eq!(session.failure(), None);
 }
