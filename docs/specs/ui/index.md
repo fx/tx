@@ -658,11 +658,13 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
   - Given one of them, it occupies that many cells along that axis and, along the other, the number of cells that keeps its picture's proportions, to the nearest whole cell, a half rounding up, and at least one cell unless the given axis is zero.
   - Given neither, it occupies its picture's own size in cells, to the nearest whole cell and at least one cell along each axis. When that is wider than the width its parent has for it, it occupies that width instead, and as many rows as keep the proportions, as when only `width` is given.
 - A picture's size in cells MUST be its size in pixels measured against a cell's, one pixel of the picture counting as one of the device-independent pixels the host draws cells in, so that it is the same on every display and every target. A raster picture's size is the width and height its file states, which are those it decodes to.
-- A vector picture's size MUST be resolved from its outermost element as follows, a length in another unit converted to pixels as CSS converts it, at 96 pixels to the inch:
-  - With a `width` and a `height` that are both lengths, not percentages, that is its size.
-  - With a `viewBox`, a `width` or `height` that is absent counts as 100%, and a percentage is that share of the `viewBox`'s width or height; when exactly one of them is given, and is a length, the other is derived from it with the `viewBox`'s proportions.
-  - With no `viewBox`, and a `width` or `height` that is absent or a percentage, its size is the extent of what it draws, from its origin to the furthest right and the furthest down it draws; when it draws nothing, a percentage or an absent length is that share of 100 pixels.
-  - Markup whose size resolves to zero or less along either axis cannot be drawn, and shows the placeholder.
+- A vector picture's size MUST be resolved from the `width`, `height` and `viewBox` of its outermost element as follows. A length in another unit is converted to pixels as CSS converts it, at 96 pixels to the inch; a `width` or `height` that is not a length or a percentage counts as absent; and a `viewBox` whose width or height is zero or less counts as absent.
+  - With a `viewBox`, and neither `width` nor `height`, its size is the `viewBox`'s width and height.
+  - With a `viewBox` and exactly one of them, that one is its length, or, as a percentage, that share of the `viewBox`'s length on the same axis; the other is derived from it with the `viewBox`'s proportions.
+  - With a `viewBox` and both, each is its length, or, as a percentage, that share of the `viewBox`'s length on its axis.
+  - With no `viewBox`, and both a length, its size is those lengths.
+  - With no `viewBox`, and either absent or a percentage, a provisional size is taken first — a length as given, a percentage as that share of 100 pixels, an absent one as 100 pixels. Its size is then the extent of what it draws, from its origin to the furthest it draws to the right and downward, on both axes, a given length included; when that extent is zero or less on either axis, the provisional size stands.
+  - A size that is zero or less on either axis — a resolved size, or the provisional size before what is drawn is measured — cannot be drawn, and shows the placeholder.
 - A size the host derives, or takes from a picture, MUST be no more cells along either axis than 8,192 device-independent pixels measure, the picture being fitted inside it as always; a `width` or `height` the plugin gives is not limited by this.
 - Until a picture's proportions are known, while it is loading, and when they never will be, while it shows the placeholder, it MUST count as a square whose side is one cell's height. When they become known, the host asks for a new description under [Screens](#screens), and the image is laid out with them.
 - Once known, a source's proportions MUST be kept for as long as the plugin runs, up to the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets, so that an image that leaves the screen and comes back is laid out with them at once.
@@ -703,9 +705,26 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 
 #### Scenario: A vector picture's size
 
-- **GIVEN** images with no `width` or `height` whose `svg` is, in turn, markup with `width="84"` and `height="40"`; markup with only `viewBox="0 0 84 40"`; markup with `width="42"` and `viewBox="0 0 84 40"`; markup with `width="50%"` and `height="50%"` and `viewBox="0 0 168 80"`; markup with no size and no `viewBox` that draws a rectangle from 0,0 to 84,40; and markup with `width="0"` and `height="40"`, where a cell is drawn 8.4 pixels wide and 20 tall
+- **GIVEN** images with no `width` or `height`, where a cell is drawn 8.4 pixels wide and 20 tall, each holding in `svg` the markup of one row of the table below, the markup without a `viewBox` drawing a rectangle from 0,0 to 84,40 unless the row says otherwise
 - **WHEN** each is drawn
-- **THEN** the first four, and the fifth, each occupy 10 by 2 cells, except the third, which occupies 5 by 1; and the last shows the placeholder over the size of a square
+- **THEN** each occupies the cells its row gives
+
+| Outermost element | Resolved size | Cells |
+|---|---|---|
+| `width="84" height="40"` | 84 by 40 | 10 by 2 |
+| `viewBox="0 0 84 40"` | 84 by 40 | 10 by 2 |
+| `width="42" viewBox="0 0 84 40"` | 42 by 20 | 5 by 1 |
+| `width="50%" viewBox="0 0 168 80"` | 84 by 40 | 10 by 2 |
+| `width="50%" height="50%" viewBox="0 0 168 80"` | 84 by 40 | 10 by 2 |
+| `width="84" height="50%" viewBox="0 0 100 80"` | 84 by 40 | 10 by 2 |
+| `width="auto" height="40" viewBox="0 0 84 40"` | 84 by 40 | 10 by 2 |
+| no `width`, `height` or `viewBox` | 84 by 40, what it draws | 10 by 2 |
+| `width="200"`, no `viewBox` | 84 by 40, what it draws | 10 by 2 |
+| `viewBox="0 0 0 40"` only | 84 by 40, what it draws | 10 by 2 |
+| no `width`, `height` or `viewBox`, drawing nothing | 100 by 100 | 12 by 5 |
+| `width="50%"`, no `viewBox`, drawing nothing | 50 by 100 | 6 by 5 |
+| `width="0" height="40"` | none | the placeholder, over a square |
+| `width="-42" viewBox="0 0 84 40"` | none | the placeholder, over a square |
 
 #### Scenario: A derived size is bounded
 
