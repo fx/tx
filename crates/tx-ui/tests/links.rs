@@ -390,6 +390,23 @@ fn enter_opens_a_focused_image() {
 }
 
 #[test]
+fn an_image_link_cut_off_by_its_container_is_a_link_only_where_it_is_visible() {
+    let view = format!(
+        r#"{{ type: "col", children: [{{ type: "col", height: 2, children: [{{ type: "image", src: "thumbs/harbour.png", width: 8, height: 4, href: "{HARBOUR}" }}] }}, status()] }}"#
+    );
+    let mut driven = Driven::new(&view, SIZE);
+    driven.moved(spot(3, 1));
+    assert_eq!(driven.lines(), line(9, HARBOUR));
+    driven.moved(spot(3, 3));
+    assert_eq!(driven.lines(), []);
+    driven.click(spot(3, 3), 1);
+    assert_eq!(driven.opened, Vec::<String>::new());
+    driven.moved(spot(3, 0));
+    driven.click(spot(3, 0), 1);
+    assert_eq!(driven.opened, [HARBOUR]);
+}
+
+#[test]
 fn a_later_target_over_an_image_link_takes_the_cells_it_shares() {
     let view = format!(
         r#"{{ type: "col", children: [{{ type: "layer", children: [{{ type: "image", src: "thumbs/harbour.png", width: 8, height: 4, href: "{HARBOUR}" }}, {{ type: "text", text: "x", click: "close" }}] }}, status()] }}"#
