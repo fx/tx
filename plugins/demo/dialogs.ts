@@ -221,7 +221,7 @@ let active: Scenario | undefined;
 let outcome = "choose a scenario";
 
 const said = (happened: NodeEvent): string => {
-  if (happened.type === "cancel") {
+  if (happened.type !== "submit") {
     return `${happened.id}: cancelled`;
   }
   return `${happened.id}: ${JSON.stringify(happened.result)}`;
@@ -243,7 +243,7 @@ export const dialogsEvent = (happened: NodeEvent): boolean => {
     active = undefined;
     return true;
   }
-  if (happened.type === "cancel") {
+  if (happened.type !== "submit") {
     return false;
   }
   const chosen = scenarios.find(
