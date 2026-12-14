@@ -205,6 +205,7 @@ fn a_plugin_that_did_not_declare_storage_stores_and_lists_nothing() {
         vec!["notes", "read", "k"],
         vec!["notes", "remove", "k"],
         vec!["notes", "list"],
+        vec!["notes", "list", "k"],
     ] {
         assert_eq!(
             said(&sandbox.run(&args)),

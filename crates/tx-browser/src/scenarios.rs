@@ -1975,6 +1975,10 @@ fn offered_again(context: &mut Context<'_>) -> Result<String, String> {
     page.shows("granted ready")?;
     page.key(&letter("s").down)?;
     let back = displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
+    page.key(&letter("d").down)?;
+    displays(&mut page, "removed:", "removed: removed")?;
+    page.key(&letter("s").down)?;
+    displays(&mut page, "stored:", "stored: absent")?;
     page.close()?;
     Ok(back)
 }
@@ -1987,7 +1991,13 @@ fn without_indexed_db(context: &mut Context<'_>) -> Result<Vec<String>, String> 
     let mut page = Page::prepared(context.browser, &url, TALL, &[WITHOUT_INDEXED_DB])?;
     page.shows("granted ready")?;
     let mut refused = Vec::new();
-    for (key, label) in [("s", "stored:"), ("w", "wrote:"), ("l", "listed:")] {
+    for (key, label) in [
+        ("s", "stored:"),
+        ("w", "wrote:"),
+        ("l", "listed:"),
+        ("p", "prefixed:"),
+        ("d", "removed:"),
+    ] {
         page.key(&letter(key).down)?;
         refused.push(displays(
             &mut page,

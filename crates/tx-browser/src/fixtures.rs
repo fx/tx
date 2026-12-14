@@ -113,6 +113,7 @@ tx.mount({
     if (key.key === "g") return report("big", tx.storage.read("big").then((value) => typeof value === "string" ? `${value.length} characters` : "absent"));
     if (key.key === "l") return report("listed", tx.storage.list().then(keys));
     if (key.key === "p") return report("prefixed", tx.storage.list("b").then(keys));
+    if (key.key === "d") return report("removed", tx.storage.remove("key").then(() => "removed"));
   },
 });
 "#;
