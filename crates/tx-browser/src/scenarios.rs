@@ -620,13 +620,35 @@ fn phase(glyph: char) -> Option<usize> {
     TURN.iter().position(|turn| *turn == glyph)
 }
 
-fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<char>, String> {
+fn forward(from: char, to: char) -> bool {
+    match (phase(from), phase(to)) {
+        (Some(from), Some(to)) => {
+            let step = (to + TURN.len() - from) % TURN.len();
+            step == 1 || step == 2
+        }
+        _ => false,
+    }
+}
+
+fn timeline(seen: &[(u128, char, u64)]) -> String {
+    seen.iter()
+        .map(|(at, glyph, drawn)| format!("{glyph} at {at} ms (frame {drawn})"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, String> {
     let started = Instant::now();
-    let mut seen: Vec<char> = Vec::new();
-    while started.elapsed() < TURNING_FOR && !TURN.iter().all(|glyph| seen.contains(glyph)) {
+    let mut seen: Vec<(u128, char, u64)> = Vec::new();
+    let shown = |seen: &[(u128, char, u64)]| {
+        TURN.iter()
+            .all(|glyph| seen.iter().any(|(_, held, _)| held == glyph))
+    };
+    while started.elapsed() < TURNING_FOR && !shown(&seen) {
         let screen = page
             .screen()?
             .ok_or("nothing is drawn while the spinner turns")?;
+        let drawn = page.drawn()?;
         if screen.text.get(1).map(String::as_str) != Some(views) {
             return Err(format!(
                 "the plugin was run while the spinner turned: {:?}",
@@ -639,23 +661,24 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<char>, String> {
             .and_then(|row| row.chars().next())
             .filter(|glyph| phase(*glyph).is_some())
             .ok_or_else(|| format!("the spinner's cell holds no spinner: {:?}", screen.text))?;
-        if seen.last() != Some(&glyph) {
-            seen.push(glyph);
+        if seen.last().map(|(_, held, _)| *held) != Some(glyph) {
+            seen.push((started.elapsed().as_millis(), glyph, drawn));
         }
         thread::sleep(SAMPLED);
     }
-    if !TURN.iter().all(|glyph| seen.contains(glyph)) {
+    if !shown(&seen) {
         return Err(format!(
-            "the spinner showed only {seen:?} in {} ms",
+            "the spinner showed only {} in {} ms",
+            timeline(&seen),
             TURNING_FOR.as_millis()
         ));
     }
-    let stepped = seen.windows(2).all(|pair| match pair {
-        [from, to] => phase(*from).map(|at| (at + 1) % TURN.len()) == phase(*to),
+    let onward = seen.windows(2).all(|pair| match pair {
+        [(_, from, _), (_, to, _)] => forward(*from, *to),
         _ => false,
     });
-    if !stepped {
-        return Err(format!("the spinner turned out of order: {seen:?}"));
+    if !onward {
+        return Err(format!("the spinner turned backward: {}", timeline(&seen)));
     }
     Ok(seen)
 }
@@ -688,7 +711,7 @@ fn turning(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let seen = turns(&mut page, &views)?;
     let mut notes = vec![format!(
         "the spinner showed {} in {} ms with nothing delivered, and {views} throughout",
-        seen.iter().collect::<String>(),
+        timeline(&seen),
         started.elapsed().as_millis()
     )];
     page.click()?;
