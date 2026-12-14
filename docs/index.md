@@ -38,7 +38,7 @@
 | 0065 | [Stream Fetch Responses](changes/0065-stream-fetch-responses.md) | [Plugin System](specs/plugin-system/) | draft | 0050, 0053, 0066 |
 | 0066 | [Let Plugins Sleep](changes/0066-let-plugins-sleep.md) | [Plugin System](specs/plugin-system/) | draft | 0048, 0050 |
 | 0067 | [Draw a Spinner](changes/0067-draw-a-spinner.md) | [UI](specs/ui/) | draft | 0049, 0061, 0063 |
-| 0068 | [Paste Into Screens](changes/0068-paste-into-screens.md) | [UI](specs/ui/) | draft | 0050, 0056, 0063 |
+| 0068 | [Paste Into Screens](changes/0068-paste-into-screens.md) | [UI](specs/ui/) | complete | 0050, 0056, 0063 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

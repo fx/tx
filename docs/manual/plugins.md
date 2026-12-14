@@ -317,12 +317,13 @@ interface Screen {
   key?: (key: Key) => void;
   event?: (event: NodeEvent) => void;
   open?: (args: readonly string[]) => void;
+  paste?: (text: string) => void;
 }
 ```
 
-`view` returns a description of the whole screen for the space the plugin has, in cells. `tx` asks for a new description after the screen opens, after each key or event, after an asynchronous result the plugin was waiting on arrives, after another plugin's call is delivered to it, when the space changes, and when an image arrives. You never ask for a redraw; you change your state and `tx` looks again. `tx` may also ask at other times and more than once for the same state, so `view` must not change anything.
+`view` returns a description of the whole screen for the space the plugin has, in cells. `tx` asks for a new description after the screen opens, after each key, paste or event, after an asynchronous result the plugin was waiting on arrives, after another plugin's call is delivered to it, when the space changes, and when an image arrives. You never ask for a redraw; you change your state and `tx` looks again. `tx` may also ask at other times and more than once for the same state, so `view` must not change anything.
 
-`open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, or from its command's `invocation.open` — before the first `view`. `key` receives each key no focused node consumed, and `event` what an interactive node reports and what the pointer does to the nodes that ask for it ([Pointer](#pointer)). A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
+`open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, or from its command's `invocation.open` — before the first `view`. `key` receives each key no focused node consumed, `paste` the text you paste that no dialog or focused node took ([Paste](#paste)), and `event` what an interactive node reports and what the pointer does to the nodes that ask for it ([Pointer](#pointer)). A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
 
 ### The description
 
@@ -374,7 +375,7 @@ interface Key {
 
 `key` is the key's name: the character for a printable key, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f24`. `char` is the character the key types, when it types one. Names and modifiers are the same on every target. Keys arrive in the order pressed, each answered and drawn before the next.
 
-Four keys belong to `tx` and never reach a plugin. Pressed with no modifier, **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses. **Ctrl+Shift+C** copies what you have [selected](#selecting-and-copying), and is kept from the plugin whether or not anything is selected; on the web a browser may take it for a command of its own before `tx` sees it, and there releasing the button after selecting is how you copy. Ctrl+C without Shift is an ordinary key and reaches the plugin.
+Four keys belong to `tx` and never reach a plugin. Pressed with no modifier, **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses. **Ctrl+Shift+C** copies what you have [selected](#selecting-and-copying), and is kept from the plugin whether or not anything is selected; on the web a browser may take it for a command of its own before `tx` sees it, and there releasing the button after selecting is how you copy. Ctrl+C without Shift is an ordinary key and reaches the plugin. The paste shortcuts, Ctrl+V, Ctrl+Shift+V and Shift+Insert, are not keys either: they paste ([Paste](#paste)).
 
 At most one interactive node in a description may carry `focus: true`. Each key is offered to it first; a key it consumes does not reach `key`.
 
@@ -400,6 +401,28 @@ type NodeEvent =
 
 The keyboard must still operate everything, so give every click target and hover region a key that does the same thing; `tx` cannot know what a click means and does not check. `plugins/demo/pointer.ts` pairs each target and its region with a key.
 
+### Paste
+
+You paste text into a screen as into any text field, and the screen receives it through `paste`, not as keys. Pasting belongs to you and `tx`, like copying: it needs no capability, and the plugin is given the text you pasted and nothing else of the clipboard.
+
+- **How you paste.** Ctrl+V, Ctrl+Shift+V and Shift+Insert, each with no other modifier, paste on every target. V with Ctrl and Alt, Insert with Ctrl, and every other combination are ordinary keys. On the web, `tx` takes the text from the browser's paste event and never reads the clipboard itself, so pasting asks for no browser permission; a paste from the browser's own menu pastes too, and a shortcut the browser raises no paste event for pastes nothing. On the desktop, `tx` reads the system clipboard's plain text when you press the shortcut.
+- **Where it goes.** As a key does: while a dialog from `tx.select`, `tx.input` or `tx.grid.select` is open, to that dialog only; otherwise to the focused `select` or `input`, which always consumes it; otherwise to `paste`. A screen without `paste` receives nothing, and the shortcut does not reach `key` either.
+- **What arrives.** Each carriage return followed by a line feed, and each carriage return on its own, becomes a line feed; line feeds and tabs are kept; every other control character (U+0000 to U+001F, U+007F and U+0080 to U+009F) is removed. A paste that is empty once that is done is not delivered. Text longer than 1 MiB in UTF-8, once normalised, is dropped silently and whole: you are shown nothing and the plugin is told nothing. Only plain text is pasted; images, files and formatting are not.
+- **When nothing is delivered.** While the approval screen or a diagnostic is shown, and to a screen that is not shown or has failed.
+- **Order and selection.** A paste arrives in order with keys and pointer events, answered and drawn before the next, and clears the [selection](#selecting-and-copying) as a key does.
+- **Not a key press.** A paste is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write` and `tx.plugins.open` are refused while `paste` runs, whichever way you pasted.
+
+```ts
+let pasted = "";
+
+tx.mount({
+  view: () => ({ type: "text", text: pasted || "paste something" }),
+  paste: (text: string) => {
+    pasted = text;
+  },
+});
+```
+
 ### Selecting and copying
 
 You can select what any screen shows and copy it as text: a plugin's screen, a dialog over it, the approval screen and every diagnostic. Selecting and copying belong to you and `tx`; they need no capability, run no plugin, and tell no plugin what was selected or copied.
@@ -407,7 +430,7 @@ You can select what any screen shows and copy it as text: a plugin's screen, a d
 - **Selecting.** Press the primary button and drag to another cell to select a stream of cells from the cell pressed to the cell under the pointer, in reading order whichever way you drag. Hold Alt as you press to select the rectangle between the two cells instead; a window manager that takes Alt with a drag for itself leaves the rectangle unavailable. A double click selects the word under the pointer — the run of cells showing something other than a space, bounded by blank cells and the lines `tx` drew — and a triple click selects the whole row. Over a click target a double or triple click stays a click with its `count` and selects nothing; drag to select text inside a target.
 - **Copying.** Releasing the button after a drag, or after a double or triple click that selected something, copies the selection, and so does **Ctrl+Shift+C** wherever `tx` receives it. On the web a browser may take Ctrl+Shift+C for itself — at least one Chromium-based browser copies a link to the page instead — so there, selecting copies on release. The copied text is what the selected cells show: the frames of boxes and rules `tx` drew, and blank cells, copy as spaces, while a `─` or `│` your text node supplies copies as itself; a two-cell character comes whole; trailing spaces are removed from every row, and rows are joined by line feeds. Nothing is written when the text is empty.
 - **What is shown.** The selected cells lie under the theme's selection highlight, over everything else on screen. The selection marks cells, not content: it stays on the same cells when your next description is drawn.
-- **Clearing.** The selection stays after it is copied until you press any key other than Ctrl+Shift+C, click without moving, or start another selection. The key that clears it is still delivered as usual, and a click that clears it on a click target is still a click.
+- **Clearing.** The selection stays after it is copied until you press any key other than Ctrl+Shift+C, paste, click without moving, or start another selection. The key or paste that clears it is still delivered as usual, and a click that clears it on a click target is still a click.
 
 ### Commands
 
@@ -466,11 +489,12 @@ These are the current limits; they may be tuned.
 
 | Limit | Value |
 |---|---|
-| One synchronous run of plugin code (evaluating modules, `view`, a key, an event, a call, a continuation) | 1 second |
+| One synchronous run of plugin code (evaluating modules, `view`, a key, a paste, an event, a call, a continuation) | 1 second |
 | Plugin memory | 64 MiB on the desktop; not enforced on the web |
 | One module; all modules of a plugin together | 4 MiB; 64 MiB |
 | A web worker's start-up, before plugin code runs | 30 seconds, not charged to the plugin |
 | One clipboard write | 1 MiB |
+| One paste delivered to a screen | 1 MiB, in UTF-8 once normalised; a larger paste is dropped |
 | Values one plugin stores | 1 MiB |
 | One image file | 8 MiB |
 | One `fetch` response | 4 MiB |
@@ -556,7 +580,7 @@ Calling a capability the plugin has not declared fails with an error naming it �
 
 ### Clipboard
 
-`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command, or while answering a [pointer](#pointer) event — is refused. Reading the clipboard is not offered. Pasting into a `select` or `input`, and copying what the user [selected](#selecting-and-copying), are the host's and need no capability.
+`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command, or while answering a [pointer](#pointer) event — is refused. Reading the clipboard is not offered: what you [paste](#paste) into a screen reaches it without this capability, and is all of the clipboard the plugin is given. Pasting into a `select` or `input`, and copying what the user [selected](#selecting-and-copying), are the host's and need no capability.
 
 ```ts
 let copied = "";
@@ -702,7 +726,7 @@ Approving `exec` of a general-purpose program approves whatever that program can
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values and approvals live in the browser, apart for each deployment. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values and approvals live in the browser, apart for each deployment. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -743,7 +767,7 @@ An option carries a `value` of your own and exactly one of a `label` or a list o
 
 The result carries the completing option's `value`, the collected `values` keyed by field name, and `selected`: every ticked value across the columns opened, or the completing value alone when nothing is ticked. `tx.select` resolves `undefined` when cancelled; `tx.input` resolves with the text exactly as entered, the empty string included, or `undefined` when cancelled.
 
-The keys: Up, Down, Home, End, Page Up and Page Down move; Enter takes an option, or opens its sub-dialog; Right opens a sub-dialog and Left closes one (with `expand: "tab"`, Tab and Shift+Tab open and Enter always takes); typing always filters, by case-insensitive terms matched against labels or individual cells, and `filter: "always"` shows the filter before anything is typed; Backspace edits; the platform's paste shortcut pastes; Escape closes a sub-dialog or cancels, and is the only cancel key. A request with no options, an option with both or neither of `label` and `cells`, mixed shapes in a column, mismatched cell or header counts, an empty or repeating field list, `selected` outside a `multiple` column, or anything that is not plain data is rejected before anything is drawn. Option values cross as copies, so a result's values are equal to yours, not the same objects.
+The keys: Up, Down, Home, End, Page Up and Page Down move; Enter takes an option, or opens its sub-dialog; Right opens a sub-dialog and Left closes one (with `expand: "tab"`, Tab and Shift+Tab open and Enter always takes); typing always filters, by case-insensitive terms matched against labels or individual cells, and `filter: "always"` shows the filter before anything is typed; Backspace edits; Ctrl+V, Ctrl+Shift+V and Shift+Insert, or on the web any paste the page receives, paste ([Paste](#paste)), with control characters, line breaks included, left out; Escape closes a sub-dialog or cancels, and is the only cancel key. A request with no options, an option with both or neither of `label` and `cells`, mixed shapes in a column, mismatched cell or header counts, an empty or repeating field list, `selected` outside a `multiple` column, or anything that is not plain data is rejected before anything is drawn. Option values cross as copies, so a result's values are equal to yours, not the same objects.
 
 ### Asking and waiting
 
@@ -794,7 +818,7 @@ tx.mount({
 
 ### Dialog nodes
 
-A screen that is more than one question places the dialog in its description instead, as a `select` or `input` node with an `id` and the same `request`. Mark it `focus: true` to give it the keys; an unfocused node draws the same rows and answers nothing. It reports once, through `event`, as `{ id, type: "submit", result }` with exactly what the promise would resolve with, or `{ id, type: "cancel" }`. `tx` keeps a node's state (filter, cursor, ticks, open columns, entered text) for as long as descriptions carry a node of the same type and `id` with an equal request; a new `id` or a different request starts a fresh dialog, which is how you ask again. `keyHints: false` drops the hint line, and `width` and `height` bound the node. A focused select consumes Up, Down, Home, End, Page Up, Page Down, Left, Right, Enter, Escape, Backspace, printable input and paste (and Tab and Shift+Tab under the Tab binding); a focused input consumes Enter, Escape, Backspace, printable input and paste. Everything else, function keys and Ctrl combinations included, reaches `key`.
+A screen that is more than one question places the dialog in its description instead, as a `select` or `input` node with an `id` and the same `request`. Mark it `focus: true` to give it the keys; an unfocused node draws the same rows and answers nothing. It reports once, through `event`, as `{ id, type: "submit", result }` with exactly what the promise would resolve with, or `{ id, type: "cancel" }`. `tx` keeps a node's state (filter, cursor, ticks, open columns, entered text) for as long as descriptions carry a node of the same type and `id` with an equal request; a new `id` or a different request starts a fresh dialog, which is how you ask again. `keyHints: false` drops the hint line, and `width` and `height` bound the node. A focused select consumes Up, Down, Home, End, Page Up, Page Down, Left, Right, Enter, Escape, Backspace, printable input and paste (and Tab and Shift+Tab under the Tab binding); a focused input consumes Enter, Escape, Backspace, printable input and paste. Everything else, function keys and Ctrl combinations other than the paste shortcuts included, reaches `key`.
 
 ```ts
 const request: SelectRequest<string> = {
@@ -1053,7 +1077,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, and answers the pointer (Tab moves between its screens) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, and shows what you paste beside an input that takes a paste first (Tab moves between its screens, and F2 moves focus off the paste screen's input) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 

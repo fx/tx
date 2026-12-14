@@ -25,6 +25,60 @@ pub const REJECT_VIEW: &str = "rejectview/index.ts";
 pub const REJECT_THROW: &str = "rejectthrow/index.ts";
 pub const UNSET: &str = "unset/index.ts";
 pub const SELECTED: &str = "selected";
+pub const PASTED: &str = "pasted";
+
+const PASTED_PLUGIN: &str = r#"const log: string[] = [];
+let focusOn = "none";
+let note = "none";
+const attempt = (work: () => void): string => {
+  try {
+    work();
+    return "granted";
+  } catch {
+    return "refused";
+  }
+};
+const shown = (text: string): string => (text.length > 40 ? `${text.length}` : JSON.stringify(text));
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "text", text: `seen ${log.length} ${log.slice(-3).join(" ")}` },
+      { type: "text", text: `note ${note}` },
+      { type: "input", id: "name", request: { message: "Name" }, focus: focusOn === "name", keyHints: false },
+    ],
+  }),
+  key: async (key: Key) => {
+    const held = `${key.ctrl ? "+ctrl" : ""}${key.alt ? "+alt" : ""}${key.shift ? "+shift" : ""}`;
+    log.push(`key:${key.key}${held}`);
+    if (key.key === "n") {
+      focusOn = "name";
+    }
+    if (key.key === "f3") {
+      focusOn = "none";
+    }
+    if (key.key === "f2") {
+      const typed = await tx.input({ message: "Ask" });
+      log.push(`asked:${typed}`);
+    }
+  },
+  paste: (text: string) => {
+    log.push(`paste:${shown(text)}`);
+    const clipboard = attempt(() => tx.clipboard.write(text));
+    const opened = attempt(() => tx.plugins.open("pasted"));
+    note = `clipboard ${clipboard}, open ${opened}`;
+  },
+});
+"#;
+
+const UNPASTED_PLUGIN: &str = r#"const keys: string[] = [];
+tx.mount({
+  view: () => ({ type: "text", text: `unpasted keys ${keys.join(" ") || "none"}` }),
+  key: (key: Key) => {
+    keys.push(key.key);
+  },
+});
+"#;
 
 const REJECTED_VIEW: &str = "tx.mount({ view: () => ({ type: \"text\", get text() { void Promise.reject(new Error(\"rejected while copying a view\")); return \"shown anyway\"; } }) });\n";
 
@@ -489,6 +543,7 @@ impl Deployment {
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
         deployment.point()?;
         deployment.select()?;
+        deployment.paste()?;
         deployment.demonstrate(&repository.join("plugins/demo"))?;
         deployment.offer(&[])?;
         Ok(deployment)
@@ -518,6 +573,20 @@ impl Deployment {
         write(&selected.join("index.ts"), SELECTED_PLUGIN.as_bytes())
     }
 
+    fn paste(&self) -> Result<(), String> {
+        let pasted = self.marketplace(PASTED);
+        let declared = json!({ "plugins": [
+            { "name": "pasted", "entry": "index.ts", "capabilities": { "clipboard": true, "plugins": true } },
+            { "name": "unpasted", "entry": "unpasted.ts" },
+        ] });
+        write(
+            &pasted.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&pasted.join("index.ts"), PASTED_PLUGIN.as_bytes())?;
+        write(&pasted.join("unpasted.ts"), UNPASTED_PLUGIN.as_bytes())
+    }
+
     fn demonstrate(&self, source: &Path) -> Result<(), String> {
         let demo = self.marketplace(DEMO);
         write(
@@ -532,6 +601,7 @@ impl Deployment {
             "grid.ts",
             "drawing.ts",
             "pointer.ts",
+            "paste.ts",
         ] {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
@@ -551,6 +621,7 @@ impl Deployment {
             "grid.ts",
             "drawing.ts",
             "pointer.ts",
+            "paste.ts",
             "words.ts",
             "wordcount.ts",
             "assets/disc.png",

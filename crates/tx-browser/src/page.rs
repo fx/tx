@@ -234,7 +234,11 @@ impl<'a> Page<'a> {
 
     pub fn put(&mut self, text: &str) -> Result<(), String> {
         let written = serde_json::to_string(text).map_err(|error| error.to_string())?;
-        self.evaluate(&format!("navigator.clipboard.writeText({written})"))
+        self.put_made(&written)
+    }
+
+    pub fn put_made(&mut self, expression: &str) -> Result<(), String> {
+        self.evaluate(&format!("navigator.clipboard.writeText({expression})"))
             .map(drop)
     }
 

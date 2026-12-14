@@ -1,9 +1,10 @@
-use std::{borrow::Cow, mem, process::ExitCode, sync::Arc};
+use std::{borrow::Cow, mem, ops::Range, process::ExitCode, sync::Arc};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, RenderImage, TitlebarOptions, UTF16Selection, Window, WindowBounds,
+    WindowOptions, div, font, prelude::*, px, rgb, size,
 };
 use tx_plugin::Plugin;
 use tx_ui::{
@@ -28,7 +29,7 @@ struct Shown {
     assets: Arc<Assets>,
 }
 
-struct Shell {
+pub(crate) struct Shell {
     focus: FocusHandle,
     link: Link,
     shown: Option<Shown>,
@@ -256,6 +257,9 @@ impl Shell {
         let Some(pressed) = pressed else {
             return;
         };
+        if target::WAITS_FOR_PASTE && pressed == Press::Pasting {
+            return;
+        }
         cx.stop_propagation();
         if let Keyed::Copied(copied) = keyed {
             if let Some(text) = copied {
@@ -272,6 +276,85 @@ impl Shell {
         });
         let now = self.pacer.input(Input::Press(pressed));
         self.deliver(now);
+    }
+
+    fn paste(&mut self, text: String, cx: &mut Context<Self>) {
+        let pasted = Press::Paste(text);
+        self.pointer.key(self.frame.as_ref(), Some(&pasted));
+        cx.notify();
+        let now = self.pacer.input(Input::Press(pasted));
+        self.deliver(now);
+    }
+}
+
+impl EntityInputHandler for Shell {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        None
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        None
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = item.text() {
+            Self::paste(self, text, cx);
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        _: &str,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        _: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        None
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
     }
 }
 
@@ -318,6 +401,7 @@ impl Render for Shell {
                 .iter()
                 .map(|cells| draw::selected(*cells, metrics, &THEME)),
         );
+        elements.extend(target::pasting(&self.focus, cx.entity()));
         let cursor = if highlighted.is_some() {
             CursorStyle::PointingHand
         } else {
