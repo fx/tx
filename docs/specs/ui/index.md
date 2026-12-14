@@ -306,7 +306,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 
 #### Scenario: A rectangle
 
-- **GIVEN** the same screen
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
 - **WHEN** the user holds Alt and drags from the second column of the first row to the fifth column of the third row
 - **THEN** the clipboard holds an empty line, `left`, and an empty line, joined by line feeds, because the frame's top edge and the blank row below the text copied as spaces and were trimmed
 
@@ -318,7 +318,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 
 #### Scenario: A double click takes a word
 
-- **GIVEN** the same screen, with no click target in it
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space, with no click target in it
 - **WHEN** the user double-clicks the `g` of `right`
 - **THEN** `right` is selected and copied
 
