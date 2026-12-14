@@ -56,7 +56,13 @@ export const drawingView = (): Node[] => [
     title: "drawing",
     round: true,
     padX: 1,
-    children: [panels(), { type: "rule" }, badges(), layered()],
+    children: [
+      panels(),
+      { type: "rule" },
+      badges(),
+      { type: "text", text: "a─b │ c: text keeps its own lines when copied" },
+      layered(),
+    ],
   },
-  { type: "text", text: "Tab pointer", variable: "chrome" },
+  { type: "text", text: "drag to select, Ctrl+Shift+C copies   Tab pointer", variable: "chrome" },
 ];

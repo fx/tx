@@ -471,7 +471,7 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
     assert_eq!(session.failure(), None);
     let frame = session.frame();
     assert_eq!(
-        frame.text()[..14],
+        frame.text()[..15],
         [
             "╭─drawing──────────────────────────────────────────────────╮",
             "│ ╭─round─╮ │ ┌─outline──┐ │                               │",
@@ -481,12 +481,13 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
             "│ ╰───────╯ │ └──────────┘ │                               │",
             "│ ──────────────────────────────────────────────────────── │",
             "│  ready    3 new                                          │",
+            "│ a─b │ c: text keeps its own lines when copied            │",
             "│ ┌─under─── over the frame ─────────────────────────────┐ │",
             "│ │                                                      │ │",
             "│ └──────────────────────────────────────────────────────┘ │",
             "╰──────────────────────────────────────────────────────────╯",
             "",
-            "Tab pointer",
+            "drag to select, Ctrl+Shift+C copies   Tab pointer",
         ]
     );
     let strokes: Vec<Stroke> = frame.lines().iter().map(|line| line.stroke).collect();
@@ -540,6 +541,43 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
                 height: 1,
             },
         ]
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_s_drawing_copies_its_text_without_the_lines_it_drew() {
+    let session = open_on(&Manual::default(), SIZE, &["drawing"]);
+    let frame = session.frame();
+    let mut pointer = Pointer::default();
+    let mut dragged = |from: Spot, to: Spot| {
+        let pressing = Pointing {
+            at: Some(from),
+            button: Button::Primary,
+            modifiers: Modifiers::default(),
+            count: 1,
+        };
+        pointer.pressed(pressing);
+        pointer.moved(Some(to));
+        pointer.released(
+            frame,
+            Pointing {
+                at: Some(to),
+                ..pressing
+            },
+        )
+    };
+    let copied = |text: &str| Some(Released::Copy(text.to_owned()));
+    assert_eq!(
+        dragged(Spot { column: 0, row: 2 }, Spot { column: 59, row: 2 }),
+        copied("                 padX 2      padY 1, outlined in a colour")
+    );
+    assert_eq!(
+        dragged(Spot { column: 59, row: 8 }, Spot { column: 0, row: 8 }),
+        copied("  a─b │ c: text keeps its own lines when copied")
+    );
+    assert_eq!(
+        dragged(Spot { column: 0, row: 9 }, Spot { column: 59, row: 9 }),
+        copied("    under    over the frame")
     );
 }
 
