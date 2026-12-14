@@ -100,9 +100,9 @@ type Storage = {
 - The `storage` directory, a marketplace's directory under it, or a plugin's directory that exists and is not a directory MUST make that plugin's reads, writes and listings reject, and MUST be left exactly as it is.
 - A value file that does not parse as JSON MUST make a read of that key reject, and MUST be left as it is until the plugin writes or removes that key. It is still listed.
 - One plugin's storage MUST be bounded by the values [The Bounds](#the-bounds) sets: the length of a key, the size of one value, the number of keys, and the size of all values together. A write that would exceed any of them MUST be rejected without changing anything. A removal MUST NOT be refused.
-- Removing a marketplace MUST take its directory under `storage`, whatever it holds, out of `storage` before the marketplace itself is removed, by moving it in one rename to a directory of its own under `removed/` in the data directory, and MUST delete what it moved only once the marketplace is gone. Without this, a different marketplace later installed under the same name would read what the earlier one stored; with the move first and the deletion last, no failure part-way loses a value.
-- When that directory cannot be moved, `marketplace remove` MUST fail, MUST leave the marketplace installed and its values where they were, and MUST name the directory.
-- When the removal fails at any step after the move, the values MUST be moved back before the command fails, so the marketplace stays installed with every value it had. When they cannot be moved back, the command MUST name the directory under `removed/` that holds them, so nothing is lost.
+- Removing a marketplace whose name has an entry under `storage` MUST take that entry, whatever it holds, out of `storage` before the marketplace itself is removed, by moving it in one rename to a directory of its own under `removed/` in the data directory, and MUST delete what it moved only once the marketplace is gone. Without this, a different marketplace later installed under the same name would read what the earlier one stored; with the move first and the deletion last, no failure part-way loses a value. A marketplace whose plugins never stored a value has no such entry: there is nothing to move or delete, and the removal MUST go on without that step.
+- When that entry exists and the move is attempted and fails, `marketplace remove` MUST fail, MUST leave the marketplace installed and its values where they were, and MUST name the directory.
+- When a move was made and the removal fails at any later step, the values MUST be moved back before the command fails, so the marketplace stays installed with every value it had. When they cannot be moved back, the command MUST name the directory under `removed/` that holds them, so nothing is lost.
 - When the marketplace is gone and what was moved cannot be deleted, the removal has succeeded, and the command MUST report the directory left under `removed/`. No plugin reads anything under `removed/`, and a later `marketplace remove` MUST delete whatever an earlier one left there.
 - Values belonging to a plugin that its marketplace has stopped declaring MUST be kept until the marketplace is removed, so a plugin that is renamed back, or restored by moving to another version, finds them.
 - Withdrawing or lacking approval MUST NOT delete anything. A plugin that is withheld keeps its values and reads them again once approved.
@@ -125,6 +125,12 @@ type Storage = {
 - **GIVEN** a marketplace `tools` whose plugin `notes` has stored values
 - **WHEN** the user removes `tools`, adds a different marketplace under the name `tools` that also declares a plugin `notes`, and that plugin reads its keys and lists them
 - **THEN** every read resolves with `undefined` and the listing is empty
+
+#### Scenario: A marketplace that stored nothing is removed
+
+- **GIVEN** a marketplace `tools` none of whose plugins has stored a value, so `storage/tools` does not exist
+- **WHEN** the user runs `tx marketplace remove tools`
+- **THEN** the command succeeds, `tools` is no longer installed, and nothing is created under `storage` or `removed/`
 
 #### Scenario: A failed removal loses no value
 
