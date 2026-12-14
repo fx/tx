@@ -100,8 +100,10 @@ type Storage = {
 - The `storage` directory, a marketplace's directory under it, or a plugin's directory that exists and is not a directory MUST make that plugin's reads, writes and listings reject, and MUST be left exactly as it is.
 - A value file that does not parse as JSON MUST make a read of that key reject, and MUST be left as it is until the plugin writes or removes that key. It is still listed.
 - One plugin's storage MUST be bounded by the values [The Bounds](#the-bounds) sets: the length of a key, the size of one value, the number of keys, and the size of all values together. A write that would exceed any of them MUST be rejected without changing anything. A removal MUST NOT be refused.
-- Removing a marketplace MUST delete its directory under `storage`, whatever it holds, and MUST do so before the marketplace itself is removed. Without this, a different marketplace later installed under the same name would read what the earlier one stored.
-- When that directory cannot be deleted, `marketplace remove` MUST fail, MUST leave the marketplace installed, and MUST name the directory. A marketplace MUST NOT be left removed while values stored under its name remain.
+- Removing a marketplace MUST take its directory under `storage`, whatever it holds, out of `storage` before the marketplace itself is removed, by moving it in one rename to a directory of its own under `removed/` in the data directory, and MUST delete what it moved only once the marketplace is gone. Without this, a different marketplace later installed under the same name would read what the earlier one stored; with the move first and the deletion last, no failure part-way loses a value.
+- When that directory cannot be moved, `marketplace remove` MUST fail, MUST leave the marketplace installed and its values where they were, and MUST name the directory.
+- When the removal fails at any step after the move, the values MUST be moved back before the command fails, so the marketplace stays installed with every value it had. When they cannot be moved back, the command MUST name the directory under `removed/` that holds them, so nothing is lost.
+- When the marketplace is gone and what was moved cannot be deleted, the removal has succeeded, and the command MUST report the directory left under `removed/`. No plugin reads anything under `removed/`, and a later `marketplace remove` MUST delete whatever an earlier one left there.
 - Values belonging to a plugin that its marketplace has stopped declaring MUST be kept until the marketplace is removed, so a plugin that is renamed back, or restored by moving to another version, finds them.
 - Withdrawing or lacking approval MUST NOT delete anything. A plugin that is withheld keeps its values and reads them again once approved.
 - Stored values are kept unencrypted: on the desktop as plain files that any process running as the user can read, and on the web in the browser's storage for the deployment's origin. A plugin MAY keep a credential, such as an API key, among its values; whether to trust a plugin with one is the decision of the user who installed it, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
@@ -124,6 +126,18 @@ type Storage = {
 - **WHEN** the user removes `tools`, adds a different marketplace under the name `tools` that also declares a plugin `notes`, and that plugin reads its keys and lists them
 - **THEN** every read resolves with `undefined` and the listing is empty
 
+#### Scenario: A failed removal loses no value
+
+- **GIVEN** a marketplace `tools` whose plugin `notes` has stored values, and a checkout of `tools` that cannot be deleted
+- **WHEN** the user runs `tx marketplace remove tools`
+- **THEN** the command fails, `tools` stays installed, and `notes` reads and lists every value it had
+
+#### Scenario: A leftover after removal is harmless
+
+- **GIVEN** a marketplace `tools` whose stored values, once moved under `removed/`, cannot be deleted
+- **WHEN** the user removes `tools`, adds a different marketplace under the name `tools` that declares a plugin `notes`, and later removes another marketplace once the leftover can be deleted
+- **THEN** the first removal succeeds and names the leftover directory, the new `notes` reads `undefined` for every key and lists nothing, and the later removal deletes the leftover
+
 #### Scenario: An unapproved plugin stores nothing
 
 - **GIVEN** a plugin that calls `tx.storage.write` without declaring `storage`
@@ -142,8 +156,9 @@ type Storage = {
 - `write` MUST store the value so that a later `read` of that key, in the same run or a later one, resolves with a value equivalent to what was written.
 - A value MUST be plain data that JSON represents exactly: `null`, booleans, finite numbers, strings, and arrays and plain objects of these. Anything else — `undefined`, a function, a symbol, a non-finite number, a structure that refers to itself — MUST make `write` reject without touching anything, rather than being stored as something else.
 - `remove` MUST delete the key and its value, and MUST resolve whether or not the key existed. A `read` after it resolves with `undefined`.
-- `list` MUST resolve with every key the plugin has a value under, each once, sorted by Unicode code point, the same on every target. Given a `prefix`, it MUST resolve with only the keys that begin with it, code point for code point; an empty `prefix` lists every key. A `prefix` that is not a string MUST make `list` reject.
+- `list` MUST resolve with every key the plugin has a value under, each once, sorted by Unicode code point, the same on every target. Given a `prefix`, it MUST resolve with only the keys that begin with it, code point for code point; an empty `prefix` lists every key. A `prefix` that is not a string, or that contains an unpaired UTF-16 surrogate, MUST make `list` reject.
 - A key MUST be an opaque string compared by exact equality. The host MUST NOT normalize, parse, trim, or otherwise interpret it.
+- A key that contains an unpaired UTF-16 surrogate MUST make the call it is passed to reject, without reading, listing or changing anything, the same on every target. Such a string has no UTF-8 form, so it can name no file and cannot be measured or compared alike on both targets.
 - The host MUST NOT validate what a plugin stores beyond the rules above, and MUST NOT validate what a plugin reads. A plugin is responsible for checking that a value it reads has the shape it expects, since a value can be hand-edited and an older version of the plugin may have written it.
 - A failure to read, write, or list stored values MUST reject the call that needed it, with a message a plugin can show, and MUST NOT be a plugin failure by itself.
 
@@ -177,6 +192,12 @@ type Storage = {
 - **WHEN** it lists with the prefix `chat/`, and then with no prefix
 - **THEN** the first listing resolves with `["chat/10", "chat/2"]` and the second with `["chat/10", "chat/2", "settings"]`
 
+#### Scenario: A key with an unpaired surrogate is refused
+
+- **GIVEN** a plugin approved for `storage`, on the desktop or on the web
+- **WHEN** it writes, reads and removes under the key `"a\uD800"`, and lists with that string as the prefix
+- **THEN** every call rejects, and nothing is created or changed
+
 #### Scenario: Values beyond a bound are refused
 
 - **GIVEN** a plugin holding a value under `history`
@@ -190,6 +211,7 @@ type Storage = {
 - Storage on the web is per browser. It MUST NOT be assumed to be shared with the desktop or with another browser.
 - [Storage and Persistence](#storage-and-persistence) governs the desktop only. Its guarantee that a stored value survives an interrupted write MUST hold on the web as well.
 - A browser that offers no IndexedDB, or refuses to keep a value, MUST make the call that needed it reject with a message a plugin can show.
+- The web target removes no marketplace, under [Plugin System: Web Deployments](../plugin-system/index.md#web-deployments), so it MUST delete no stored value on a marketplace's account: a deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again.
 
 #### Scenario: The same plugin on the web
 
@@ -220,6 +242,7 @@ The document holds only what the host keeps, so it stays small enough for every 
 ```text
 <user data directory>/tx/
   config.json                        the host's settings
+  removed/                           values of removed marketplaces, until deleted
   storage/
     tools/                           a marketplace's local name
       notes/                         one of its plugins
@@ -246,7 +269,7 @@ A plugin that talks to a service needs somewhere to keep the key the service gav
 
 | Bound | Value | Why |
 |---|---|---|
-| One key | 80 bytes of UTF-8 | Escaped, a byte becomes at most three, so the longest file name is 240 bytes and `.json`, inside the 255-byte limit common Linux file systems put on one name |
+| One key | 80 bytes of UTF-8, a key with an unpaired surrogate having no UTF-8 form and being refused | Escaped, a byte becomes at most three, so the longest file name is 240 bytes and `.json`, inside the 255-byte limit common Linux file systems put on one name |
 | One value | 4 MiB | The size of the largest `fetch` response, so a plugin can keep what it fetched; a value is read into the plugin whole, and even parsed it stays well inside the 64 MiB of plugin memory |
 | Keys of one plugin | 10,000 | A listing of every key is then at most 800,000 bytes, inside the 1 MiB that bounds the other results crossing into a plugin, and a directory that size is quick to read |
 | All values of one plugin | 64 MiB | Sixty-four times the earlier bound and room for thousands of values of ordinary size, while a runaway plugin still cannot fill a disk or exhaust a browser's quota for the origin |
@@ -290,4 +313,4 @@ A key is measured as its length in UTF-8 bytes, and a value as its length as sto
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-13 | Set the per-plugin size bound to 1 MiB | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
-| 2026-12-14 | Plugin values move out of `config.json` into a storage directory of one file per key on the desktop and into IndexedDB on the web; add `list`; bound a key to 80 bytes, a value to 4 MiB, a plugin to 10,000 keys and 64 MiB; values are unencrypted and a plugin may keep a credential among them; resolve whether a plugin can list its keys and whether there is a capability for secrets | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
+| 2026-12-14 | Plugin values move out of `config.json` into a storage directory of one file per key on the desktop and into IndexedDB on the web; add `list`; bound a key to 80 bytes, a value to 4 MiB, a plugin to 10,000 keys and 64 MiB; values are unencrypted and a plugin may keep a credential among them; removing a marketplace moves its values aside first and deletes them last; a key with an unpaired surrogate is refused; resolve whether a plugin can list its keys and whether there is a capability for secrets | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |

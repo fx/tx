@@ -41,12 +41,14 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The desktop store MUST write a value atomically — a temporary file in the plugin's directory, flushed and then renamed over the key's file — as approvals are written today, and the temporary file's name MUST NOT be the escaped form of any key.
 - The bounds MUST be checked in one place shared by both targets, from the sizes the store reports, so the two targets refuse the same writes.
 - The `Shelf` the plugin runtime calls MUST gain listing, and MUST become asynchronous, since IndexedDB answers only asynchronously. The desktop store MAY answer at once.
-- `marketplace remove` MUST delete `storage/<name>` where it deletes the marketplace's `plugins` entry today: before the marketplace itself, failing the removal and naming the directory when it cannot.
+- `marketplace remove` MUST, where it deletes the marketplace's `plugins` entry today, instead move `storage/<name>` under `removed/` in one rename; then delete the approval records and the marketplace; and only then delete what it moved. A failure before the marketplace is gone moves the values back, or names where they are; a failure to delete them afterwards is reported and leaves a directory the next removal deletes. Every step's failure MUST be tested, with every value still readable after each failure that leaves the marketplace installed.
+- On the web no marketplace is removed, so nothing is deleted there; a browser test MUST show a deployment that stops offering a marketplace and offers it again reading its plugins' values back.
 - On the web, plugin values MUST be kept in IndexedDB, apart per deployment; approvals stay where they are, in `localStorage`. The existing browser scenario that reads `localStorage` keys MUST be changed to assert that no plugin value is kept there.
+- A key, or a `list` prefix, with an unpaired UTF-16 surrogate MUST be refused in the code both targets share, before any store is reached, and MUST be tested refused for all four members on both targets.
 - Storage MUST be tested refused to a plugin that did not declare it and to one whose declaration was not approved, for `list` as for the other three members, on both targets. Storage is provided on both targets; a browser without IndexedDB is the one target that cannot provide it, and MUST be tested refusing through a store that reports IndexedDB absent.
 - `plugins/api/tx.d.ts` MUST gain `list` on `Storage`, in the same pull request as the host.
 - The demonstration marketplace MUST exercise `tx.storage` in full — `read`, `write`, `remove` and `list` with and without a prefix — which it does not today; its `demo` plugin MUST declare `storage`.
-- `docs/manual/plugins.md` MUST describe the new locations and layout, escaping, `list`, the bounds, that values are unencrypted, and that a plugin may keep a credential there, and MUST drop "Storage is not a secret store: never keep a credential in it".
+- `docs/manual/plugins.md` MUST describe the new locations and layout, escaping, that a key or prefix with an unpaired surrogate is refused, `list`, the bounds, the order in which removing a marketplace moves aside and then deletes its values, that values are unencrypted, and that a plugin may keep a credential there, and MUST drop "Storage is not a secret store: never keep a credential in it".
 
 ## Design
 
@@ -59,6 +61,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: One file per key, named by the key escaped with `%XX` for every byte outside `[A-Za-z0-9_-]`, followed by `.json`.
   - **Why**: A write then touches one value and nothing reads a plugin's values whole. An ordinary key reads as its own file name, so hand-editing still works, while `/`, `.`, `..` and the empty key each map to exactly one name that stays inside the plugin's directory. Only the canonical form counts, so two names never mean one key.
   - **Alternatives considered**: One document per plugin, which keeps the whole-read cost and the 1 MiB problem for one plugin; hashing keys to file names, which makes the files unreadable and `list` read every file; SQLite, which the architecture rules out ("the host MUST NOT require a database").
+- **Decision**: Removing a marketplace moves its values aside under `removed/` first, and deletes them only once the marketplace is gone.
+  - **Why**: A rename is atomic, so before the marketplace is gone a failure leaves every value either where it was or moved back, and after it a failure leaves only a directory no plugin reads, which the next removal deletes. Deleting first would lose some values when the deletion, or the removal after it, fails part-way.
+  - **Alternatives considered**: Deleting values after the marketplace, in place, which leaves them under `storage/` for a different marketplace installed under the same name to read; having `marketplace add` delete what it finds there, which would break seeding values before a marketplace is installed.
+- **Decision**: A key or prefix with an unpaired UTF-16 surrogate is refused on both targets.
+  - **Why**: It has no UTF-8 form, so it cannot name a file, be measured against the key bound, or sort alike on both targets; IndexedDB could store it, which would let the web accept keys the desktop cannot.
+  - **Alternatives considered**: Replacing the surrogate with U+FFFD, which would let two keys name one value.
 - **Decision**: A key is at most 80 bytes of UTF-8.
   - **Why**: Escaped, a byte becomes at most three, so the longest file name is 240 bytes plus `.json`, inside the 255-byte name limit of common Linux file systems whatever the key holds.
   - **Alternatives considered**: Bounding the escaped name instead, which makes the bound depend on which characters a key uses and is hard to explain to an author.
@@ -102,14 +110,14 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Key escaping, unescaping and canonical recognition in `tx-market`, with tests for an ordinary key, `/`, `.`, `..`, `%`, the empty key, a multi-byte key, a lowercase escape, a needless escape, and escapes that are not UTF-8
   - [ ] The store over `storage/<marketplace>/<plugin>`: read, atomic write, remove and list; a path in the way that is not a directory; a value file that does not parse; files that are not values left alone and uncounted; nothing created by reading or listing; tests in `tx-market`
   - [ ] Drop the `plugins` property from the document module, preserving one already present; tests that a document holding one keeps it through a host write
-  - [ ] `marketplace remove` deletes `storage/<name>` before the marketplace, and fails naming the directory when it cannot; tests in `tx-market` and `tx-cli`
+  - [ ] `marketplace remove` moves `storage/<name>` under `removed/`, removes the approvals and the marketplace, then deletes what it moved; moves the values back, or names where they are, when a later step fails; reports a leftover it cannot delete, and deletes earlier leftovers; tests in `tx-market` and `tx-cli` for a failure at every step
 - [ ] The capability on both targets
-  - [ ] `tx-plugin`: the `list` operation with its optional prefix and a prefix that is not a string; an asynchronous `Shelf` with listing; the four bounds checked in one place; the removal never refused; tests in `tx-plugin`, including each bound refused without a change and a write that replaces a value measured as replacing it
+  - [ ] `tx-plugin`: the `list` operation with its optional prefix, a prefix that is not a string, and a key or prefix with an unpaired surrogate refused before any store is reached; an asynchronous `Shelf` with listing; the four bounds checked in one place; the removal never refused; tests in `tx-plugin`, including each bound refused without a change and a write that replaces a value measured as replacing it
   - [ ] `tx.storage.list` in the plugin runtime, in the desktop engine and the web worker
   - [ ] `tx-cli`: the desktop shelf over the new store; launch tests that a plugin's values survive a run, that two plugins with one key stay apart, that a hand-edited file is read and listed, and that a corrupt `config.json` leaves storage working
   - [ ] `tx-web`: the shelf over IndexedDB per deployment; refusal when IndexedDB is absent through a store that reports it so
-  - [ ] Refusal tests for all four members on both targets: undeclared, unapproved, and IndexedDB absent on the web
-  - [ ] Browser scenarios under WebGPU and WebGL 2: a 3 MiB value and a listing across a reload, two plugins with one key, two deployments on one origin kept apart, nothing of a plugin's in `localStorage`, and every point of the verification gate
+  - [ ] Refusal tests for all four members on both targets: undeclared, unapproved, a key or prefix with an unpaired surrogate, and IndexedDB absent on the web
+  - [ ] Browser scenarios under WebGPU and WebGL 2: a 3 MiB value and a listing across a reload, two plugins with one key, two deployments on one origin kept apart, a deployment that stops offering a marketplace and offers it again reading its values back, nothing of a plugin's in `localStorage`, and every point of the verification gate
 - [ ] Declarations, demonstration and manual
   - [ ] `plugins/api/tx.d.ts`: `list` on `Storage`
   - [ ] The demonstration's `demo` plugin declares `storage` and gains a screen that writes, reads, lists with and without a prefix, and removes values, each from a key

@@ -120,7 +120,7 @@ sleep(ms: number): Promise<void>;
 
 - `tx.sleep(ms)` MUST return a promise that resolves with `undefined` no sooner than `ms` milliseconds after the call. When `ms` is less than the shortest sleep [Initial Limits](#initial-limits) sets — zero and negative values included — it MUST resolve no sooner than that shortest sleep instead, so that a loop of sleeps cannot keep a plugin running without pause.
 - An `ms` that is not a finite number MUST make the call reject.
-- Sleeping MUST need no capability and no declaration, and MUST be offered on every target, to a screen, a command and a provider alike.
+- Sleeping MUST need no capability and no declaration, and MUST be offered on every target, to a screen and a provider alike, and on the desktop, where commands exist, to a command.
 - A resolved sleep is an asynchronous result the plugin was waiting on: the plugin continues as after any other, and while its screen is shown the host asks for a new description, under [UI: Screens](../ui/index.md#screens).
 - Time spent sleeping MUST NOT count against the bound on one synchronous run that [Isolation](#isolation) sets. The code that runs once a sleep resolves is a run of its own, bounded like any other.
 - Sleeps MUST resolve in the order their deadlines fall, and two sleeps with the same deadline in the order they were made.
@@ -321,8 +321,9 @@ type FetchChunk = {
 - Bytes that have arrived and that the plugin has not yet taken MUST be held for it, up to the bound [Initial Limits](#initial-limits) sets. A stream MUST NOT be otherwise bounded: not in its total size, not in its duration, and not in how long it may go without delivering anything.
 - The iteration MUST finish when the server ends the body. A failure after the headers arrived — the connection dropping, a body the protocol cannot read, or the held bytes passing their bound — MUST make the iteration's pending or next step reject with a message naming the request and the reason, and MUST close the connection.
 - Leaving the iteration early — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close the connection and discard whatever was held. The iteration then yields nothing more.
+- Closing a stream MUST drop its connection at once, whatever the server is doing: a close MUST NOT wait for the server to send another byte, so a stream whose server has gone silent is closed as promptly as one that is sending.
 - Chunks MUST be delivered to the plugin as they arrive, except that while its screen is shown they are paced by drawing, as [UI: Screens](../ui/index.md#screens) states.
-- Every open stream MUST be closed when its plugin fails, is reloaded, or exits, or when the command it was opened in ends.
+- Every open stream MUST be closed, as promptly as leaving its iteration closes it, when its plugin fails, is reloaded, or exits, or, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data. A provider cannot return one, or pass one on, under [Provided Capabilities](#provided-capabilities), which stays a matter of calls and their results.
 
 #### Scenario: An answer shown as it arrives
@@ -342,6 +343,12 @@ type FetchChunk = {
 - **GIVEN** a streamed body the server never ends
 - **WHEN** the plugin leaves its `for await` loop after the first chunk
 - **THEN** the connection is closed, and nothing more is delivered
+
+#### Scenario: A silent server is closed promptly
+
+- **GIVEN** a streamed body whose server sends the headers and then nothing, on the desktop or on the web
+- **WHEN** the plugin leaves its `for await` loop while waiting for the first chunk, and, in a second run, the plugin is reloaded while waiting
+- **THEN** each time the server sees its connection closed without having sent another byte
 
 #### Scenario: A plugin that stops reading
 
@@ -562,7 +569,7 @@ The host has no home screen of its own. A plugin claims it.
 - The host MUST own marketplace storage, local names, discovery, ordering, Git operations, diagnostics, and the commands `tx marketplace add`, `list`, `remove`, `install`, `approve`, `pin`, `unpin` and `export`. `install` is owned by [Configured Marketplaces](#configured-marketplaces), `approve` by [Approval](#approval), `pin` and `unpin` by [Updates: Marketplace Versions and Pins](../updates/index.md#marketplace-versions-and-pins), and `export` by [Web Deployments](#web-deployments).
 - An installed marketplace MUST have a local name. `--name` sets it; otherwise it MUST be derived from the last component of the source — with a `.git` suffix removed for a Git source — and a name that cannot be derived safely MUST be reported as requiring `--name`. A name already installed MUST be rejected.
 - Installed marketplaces MUST live under the per-user data directory, one entry per name, per [Architecture: State Ownership](../architecture/index.md#state-ownership).
-- What `marketplace remove` deletes before the marketplace itself, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
+- What `marketplace remove` does with approval records and with stored values, in which order, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
 - `marketplace add` MUST accept Git clone sources and expand bare GitHub `owner/repository` shorthand to its HTTPS clone source.
 - A Git source that is HTTP(S), whether typed as such or produced by shorthand expansion, MUST be attempted over HTTP(S) first.
 - When that attempt fails, for any reason, `marketplace add` MUST retry the clone exactly once against the SSH source derived from it, under the same requested name and the same target path. A Git source that is not HTTP(S) MUST be attempted exactly once.
@@ -934,6 +941,7 @@ These are starting values, most of them taken from the prototype. They are desig
   config.json              the host's settings (Config)
   storage/<marketplace>/<plugin>/<key>.json
                            a plugin's stored values, one file per key (Config)
+  removed/                 stored values of a marketplace being removed (Config)
   marketplaces/<name>      a Git checkout, or a reference to a local directory
   approvals                recorded approvals, per marketplace and plugin
 ```
@@ -1008,5 +1016,5 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-13 | A provider that fails starts afresh from its definition as it was last loaded or reloaded | [0060-let-plugins-provide-capabilities](../../changes/0060-let-plugins-provide-capabilities.md) |
 | 2026-12-14 | By the maintainer's decision, the user is responsible for what they install and the host does not second-guess what it approved, under Architecture's trust posture; storage is no longer called no secret store, and no constraint says no host capability is one | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
 | 2026-12-14 | The storage bounds in the initial limits follow Config: an 80-byte key, a 4 MiB value, 10,000 keys and 64 MiB per plugin; plugin values are kept under `storage/`; resolve whether there is a secret store | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
-| 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
+| 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add `tx.sleep`, with a shortest sleep of 16 milliseconds and no capability; timers are offered through it alone; resolve whether plugins have timers | [0066-let-plugins-sleep](../../changes/0066-let-plugins-sleep.md) |
