@@ -28,7 +28,7 @@ specs:
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, selection and copying, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -523,6 +523,8 @@ changes:
       - "0066"
       - "0067"
       - "0068"
+      - "0069"
+      - "0070"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -586,3 +588,17 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0050", "0056", "0063"]
+  - id: "0069"
+    name: open-links-on-nodes
+    path: changes/0069-open-links-on-nodes.md
+    description: Let a node's href name an http, https or mailto address the host opens on a click or on Enter while the link is focused, without running the plugin and with no capability, showing the address first on the bottom row and opening nothing on the web without a user activation
+    spec: ui
+    status: draft
+    depends_on: ["0062"]
+  - id: "0070"
+    name: let-plugins-open-addresses
+    path: changes/0070-let-plugins-open-addresses.md
+    description: Add tx.browse, a declared and approved browse capability that opens an address a link could name from the plugin's own code, only while it answers a key and once for each key, refused in a headless command, returning nothing
+    spec: plugin-system
+    status: draft
+    depends_on: ["0069"]
