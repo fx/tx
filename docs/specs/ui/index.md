@@ -106,7 +106,7 @@ type Style = {
   hover?: string;
   /** Make the node a link to this address, which the host opens. Owned by Links below. */
   href?: string;
-  /** Take keys first, as a focused link. Only with href; owned by Links below. */
+  /** Take keys first, as the focused link. Only with href; owned by Links below. */
   focus?: boolean;
 };
 
@@ -137,7 +137,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, a `click` or `hover` that is not a non-empty string, an `href` that is not an address the host accepts under [Links](#links), or a `focus` that is not a boolean, or is `true` on a node without an `href`, MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, a `click` or `hover` that is not a non-empty string, an `href` that is not an address the host accepts under [Links](#links), or, on a node whose type takes `Style`, a `focus` that is not a boolean or that is `true` without an `href`, MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
 - A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can. A member is defined only on the node types whose type above includes it: `pad` on a text node is ignored, not validated.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
@@ -195,7 +195,7 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
   5. Outlines, in paint order, each along the edges of its node's visible area — along an edge a container cuts as well as along the node's own — except along cells into which a node painted after the outline's node painted a background of its own. Characters, lines and images do not hide an outline.
   6. A dialog drawn over the screen: its cells, as painted, over everything of the screen beneath them, images and outlines included.
   7. The hover highlight, under [Pointer Input](#pointer-input), and then the selection highlight, under [Selection and Copying](#selection-and-copying). Each is laid over everything beneath it, characters and images included, as [Theming: Highlights](../theming/index.md#highlights) states, and only over visible cells: the hover highlight over its target's visible area, the selection over the selected cells.
-  8. The address line, under [Links](#links): its characters on the theme's background, over everything beneath it, the highlights included. It paints no cell.
+  8. The address lines, under [Links](#links): their characters on the theme's background, over everything beneath them, the highlights included. They paint no cell.
 - Whatever `round` rounds — a frame, a background, an outline or a hover highlight — MUST be rounded at the corners of its node's whole area. A corner that a container's edge cuts off is not drawn, so where a container cuts a rounded node, the cut edge meets the node's own edges square.
 - The approval screen and every diagnostic are whole screens of their own, composed the same way.
 - The lines, areas, rounding, layers and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
@@ -440,9 +440,14 @@ A node with `href` is a link. The host opens its address in the user's browser w
 - A click on a link is answered in order with keys, pastes and other pointer events, as Pointer Input requires. When it is answered, the host MUST open the address of the topmost link at the cell clicked, and MUST open nothing when that cell then holds no topmost link with the address the user clicked.
 - Opening a link MUST NOT run the plugin, ask it for a description, or tell it anything; only the `click` event of a link that also sets `click` reaches it. On the web the plugin's worker takes no part: the page opens the address.
 - No link opens while pointer events are held under Pointer Input: while a dialog the plugin asked for is open, while the approval screen is shown, or when the plugin's screen is not shown or has failed.
-- A link MAY be marked `focus: true`, under [Keys](#keys). A focused link MUST consume Enter pressed with no modifier and open its address, and MUST consume no other key, so every other key reaches the screen's `key` handler. Enter is answered in order with every other input, and opens the address of the link focused in the description on screen when it is answered. An open dialog takes Enter first, as it takes every key.
-- While the pointer is over a link that is the topmost click target, the host MUST show that link's address on the address line. While the pointer is over no link and the description has a focused link, the host MUST show the focused link's address there instead. The address line is the screen's bottom row, or its top row while the pointer is on the bottom row. The address is drawn from the row's first cell, in the `chrome` appearance on the theme's background, as wide as the address and never wider than the screen; an address wider than the screen is cut off at its edge, with `…` in its last visible cell. Nothing is shown on the address line while pointer events are held or while a selection is being dragged.
-- The address line MUST paint no cell: the cells, what a test reads as the screen, and what a selection copies are as if it were absent. It is the last of the layers [Drawing](#drawing) lists.
+- A link MAY be marked `focus: true`, under [Keys](#keys). A focused link MUST consume Enter pressed with no modifier, and MUST consume no other key, so every other key reaches the screen's `key` handler. Enter is answered in order with every other input. When it is answered, it MUST open the address of the link then focused if, and only if, the focus line below showed that address as Enter was pressed; otherwise it opens nothing. An open dialog takes Enter first, as it takes every key.
+- `href` and the `focus` of a link are members of `Style`, which only text, row, column, box, layer, rule and spinner nodes take. A select, input or grid-select node defines a `focus` of its own and no `href`, and a grid or image node defines neither: an `href` on one of them is ignored, as every member its type does not define is, and the node is not a link. A focused select, input or grid-select therefore takes Enter as its own spec says, whatever `href` it carries.
+- The host MUST show where each way of following a link leads, on up to two address lines. While the pointer is over a link that is the topmost click target, the pointer line MUST show that link's address. While the description has a focused link, the focus line MUST show `Enter ` followed by that link's address. Both lines are shown when both apply, even when they show the same address. Neither is shown while pointer events are held or while a selection is being dragged.
+- The address lines MUST take the screen's bottom rows — the pointer line on the bottom row and the focus line on the row above it when both are shown, or the one shown on the bottom row — and, while the pointer is on a row they would take there, the top rows instead, the pointer line on the top row and the focus line on the row below it. A screen too short for both shows only the pointer line. Each line is drawn from its row's first cell, in the `chrome` appearance on the theme's background, as wide as what it shows.
+- An address that does not fit the width its line has — the screen's, less the six cells of `Enter ` on the focus line — MUST be shortened so that no part of a host is ever shown as though it were the whole of it:
+  - Its leading part is shown whole: for `http` and `https`, the scheme, `://`, the host and the port when there is one; for `mailto`, `mailto:` and everything before the first `?`. As much of the rest as fits follows, and then `…` in the line's last cell.
+  - When the leading part does not fit with the `…` after it, the line MUST show `…` followed by as many characters from the end of the leading part as fit, and nothing of the rest: the end of a host is the part that says whose it is.
+- The address lines MUST paint no cell: the cells, what a test reads as the screen, and what a selection copies are as if they were absent. They are the last of the layers [Drawing](#drawing) lists.
 - On the desktop the host MUST hand the address to the platform's handler for its scheme — the default browser for `http` and `https`, the mail client for `mailto`. Where the platform cannot open it, nothing fails and nothing is shown.
 - On the web the page MUST open the address in a new browsing context with no opener and no referrer, within the user activation the click or the key press gave the page. When the page holds no user activation as it comes to open an address — because the browser did not count the key as one, or because the activation lapsed while earlier input was being answered — it MUST open nothing and MUST NOT ask the browser to open anything. Nothing fails, nothing is shown, and the plugin is told nothing. A browser that refuses an address the page did ask it to open, for a reason of its own such as a pop-up blocker the user set, shows whatever it shows.
 - A link MUST NOT need a capability or an approval. A plugin approved for `browse` can also open an address from its own code with `tx.browse`, under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), which applies the same check and opens the address the same way.
@@ -458,7 +463,7 @@ A node with `href` is a link. The host opens its address in the user's browser w
 
 - **GIVEN** a text node with `href: "HTTPS://Example.COM/a b"`
 - **WHEN** the pointer moves over it, and the user clicks it
-- **THEN** the address line shows `https://example.com/a%20b`, and that address is what opens
+- **THEN** the pointer line shows `https://example.com/a%20b`, and that address is what opens
 
 #### Scenario: An address the host does not accept
 
@@ -478,23 +483,47 @@ A node with `href` is a link. The host opens its address in the user's browser w
 - **WHEN** the user clicks the text node, and then the row beside it
 - **THEN** the first click opens `https://example.com/` and delivers nothing, and the second delivers a click for `"row"` and opens nothing
 
-#### Scenario: The address line moves out of the pointer's way
+#### Scenario: The address lines move out of the pointer's way
 
-- **GIVEN** a screen 40 cells wide whose top row and bottom row each hold a link, the bottom one to an address 60 characters long
+- **GIVEN** a screen 40 cells wide and 10 rows tall, with no focused link, whose top row holds a link to `https://example.com/top` and whose bottom row holds a link to `https://example.org/bottom`
 - **WHEN** the pointer moves over the top row's link, and then over the bottom row's
-- **THEN** the bottom row shows the first address while the pointer is on the top row; the top row shows the first 39 characters of the second address followed by `…` while the pointer is on the bottom row; and the cells the screen holds, and what copying them gives, are unchanged throughout
+- **THEN** the bottom row shows `https://example.com/top` while the pointer is on the top row, and the top row shows `https://example.org/bottom` while the pointer is on the bottom row; the cells the screen holds, and what copying them gives, are unchanged throughout
 
 #### Scenario: Enter opens the focused link
 
 - **GIVEN** a screen with a `key` handler, holding a text node with `href: "https://example.com/"` and `focus: true`, with the pointer over no link
 - **WHEN** the user presses Enter, and then Down
-- **THEN** the address line shows `https://example.com/` before either press; Enter opens it and is not delivered to `key`; and Down is delivered to `key`
+- **THEN** the bottom row shows `Enter https://example.com/` before either press; Enter opens that address and is not delivered to `key`; and Down is delivered to `key`
+
+#### Scenario: Both destinations are shown
+
+- **GIVEN** a screen 40 cells wide and 10 rows tall, holding in its middle rows a focused link to `https://example.com/a` and a link to `https://example.org/b`, with the pointer resting on the second
+- **WHEN** the user presses Enter, and then clicks where the pointer rests
+- **THEN** before either, the bottom row shows `https://example.org/b` and the row above it shows `Enter https://example.com/a`; Enter opens `https://example.com/a`, and the click opens `https://example.org/b`
+
+#### Scenario: Enter typed ahead opens nothing it did not show
+
+- **GIVEN** a screen whose focused link goes to `https://example.com/a`, and whose `key` handler moves focus to a link to `https://example.org/b` when Down is pressed
+- **WHEN** the user presses Down and then Enter before Down is answered, and once the focus line shows `Enter https://example.org/b`, presses Enter again
+- **THEN** the first Enter opens nothing, because the focus line showed `Enter https://example.com/a` as it was pressed, and the second opens `https://example.org/b`
+
+#### Scenario: A long address keeps its host
+
+- **GIVEN** a link to `https://docs.example.com/guides/getting-started` on a screen 30 cells wide, and a link to `https://example.com.attacker.example/login` on a screen 20 cells wide
+- **WHEN** the pointer moves over each
+- **THEN** the first screen's pointer line shows `https://docs.example.com/guid…`, and the second's shows `…om.attacker.example`
 
 #### Scenario: Focus without a link
 
 - **GIVEN** a description holding a text node with `focus: true` and no `href`
 - **WHEN** the host receives it
 - **THEN** nothing of it is drawn, and the failure screen names the path to the node
+
+#### Scenario: A focused select is not a link
+
+- **GIVEN** a screen with a focused select node that also carries `href: "https://example.com/"`
+- **WHEN** the user presses Enter
+- **THEN** the description is valid, the select answers Enter as [Dialogs](../dialogs/) says it does, nothing is opened, and no address line is shown
 
 #### Scenario: A link drawn by another plugin
 
@@ -506,7 +535,7 @@ A node with `href` is a link. The host opens its address in the user's browser w
 
 - **GIVEN** a plugin awaiting `tx.select`, whose screen beneath the dialog holds a link and a focused link
 - **WHEN** the user clicks the link, and presses Enter
-- **THEN** nothing is opened, the address line shows nothing, and the dialog takes Enter
+- **THEN** nothing is opened, no address line is shown, and the dialog takes Enter
 
 #### Scenario: No activation, no open
 
@@ -651,7 +680,7 @@ How the rules answer the combinations a reader will ask about:
 | Outline | Image | The outline is drawn over the image |
 | Dialog | Anything of the screen | The dialog hides it in every cell it draws in |
 | Hover or selection highlight | Anything | Laid over it at the highlight's opacity |
-| Address line | Anything, the highlights included | Drawn over it on the theme's background; no cell changes |
+| Address lines | Anything, the highlights included | Drawn over it on the theme's background; no cell changes |
 | Container edge | Any node | Nothing is painted or drawn beyond it; an outline runs along it; a rounded corner cut off is not drawn, and the cut edge is square |
 
 ### Why a Spinner Is the Host's
@@ -686,11 +715,15 @@ A link needs no capability. The user sees the address before choosing it and cho
 
 A link takes part in pointer input as a click target, so the cursor, the highlight and the topmost-target rule mean the same thing on a link as on any node that answers a click. A node may be a link and report its clicks too, for a plugin that marks a link as visited; the address opens whatever the plugin does with the click. Only the first click of a run opens it, so a double click opens one browser tab, not two.
 
-Links are reached from the keyboard because [Architecture: Product Shape](../architecture/index.md#product-shape) requires everything to be. The focus a description already gives one node serves: a plugin moves focus between its links as it moves it between its interactive nodes, by describing a different node as focused, and the host answers Enter on the focused one as it would a click. Enter alone, because that is what follows a link in a browser; every other key still reaches the plugin, so the keys it uses to move between links keep working. Marking a node focused that has no `href` is refused rather than ignored, because it marks a node that answers no key; allowing it later breaks no plugin.
+Links are reached from the keyboard because [Architecture: Product Shape](../architecture/index.md#product-shape) requires everything to be. The focus a description already gives one node serves: a plugin moves focus between its links as it moves it between its interactive nodes, by describing a different node as focused, and the host answers Enter on the focused one as it would a click. Enter alone, because that is what follows a link in a browser; every other key still reaches the plugin, so the keys it uses to move between links keep working. Marking a styled node focused that has no `href` is refused rather than ignored, because it marks a node that answers no key; allowing it later breaks no plugin. The rule is confined to the node types that take `Style`, because the interactive nodes have always taken focus and define it themselves; an `href` on one of those is ignored like any member its type does not define, rather than refused, so that Enter keeps the one meaning its spec gives it and a description that carries a stray `href` there still works.
 
-### Why the Address Line Is at the Bottom
+### Why There Are Two Address Lines
 
-The user should see where a link goes before following it, and the host has no row of its own on a plugin's screen: the whole space belongs to the plugin, and taking a row away from it to show addresses would shrink every screen for the moments a link is pointed at. So the address is laid over the screen only while it is wanted, where browsers show it — at the bottom-left — and moves to the top row while the pointer is on the bottom row, so it never covers the link being pointed at. A focused link's address is shown the same way while the pointer is elsewhere, because a keyboard user needs to see it before pressing Enter as much as a pointer user does before clicking. The line paints no cell: it is the host's decoration, like a highlight, so it changes neither what a test reads nor what the user copies. It is cut off at the screen's edge rather than shortened in the middle, because the start of an address — its scheme and host — is what tells the user where it goes.
+The user should see where a link goes before following it, and there are two ways to follow one: a click, on the link under the pointer, and Enter, on the focused link. They are often different links. One line showing whichever was pointed at last would, at some moment, show the destination of one while the user acts on the other, so the host shows both: the pointer line for a click and the focus line for Enter, marked `Enter` so that the user can tell them apart. What each shows depends only on where the pointer is and which link is focused, so there is no hidden state to remember. Enter typed before the focus line caught up with the keys before it opens nothing, because the user could not have seen where it led; pressing it again, now that the line shows the destination, opens it. A click needs no such rule, because the pointer line shows the link under the pointer whenever a click on it could open anything.
+
+The host has no row of its own on a plugin's screen: the whole space belongs to the plugin, and taking rows away from it to show addresses would shrink every screen for the moments a link is pointed at or focused. So the lines are laid over the screen only while they are wanted, where browsers show an address — at the bottom-left — and move to the top while the pointer is on a row they would cover, so that they never cover the link being pointed at. They paint no cell: they are the host's decoration, like a highlight, so they change neither what a test reads nor what the user copies.
+
+An address too long for its line keeps its scheme and its whole host and loses the end of its path, because the host says where the address goes and the path says only what is asked of it there. Cutting at the screen's edge alone would show `https://example.com.attacker.example/` as `https://example.com…` on a narrow screen. When even the host does not fit, the line keeps the end of the host, which names whose it is, and marks what was left out at the start; it never shows the start of a host that could be read as a whole one.
 
 ### Why Selection Belongs to the Host
 
@@ -720,7 +753,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - Text entry is by key events; input methods that compose characters are not specified.
 - Only plain text is pasted. Pasted images, files and formatted text are not delivered.
 - A link is a whole node. Part of a run of text cannot be a link; an inline link is a text node of its own in a row. Only `http`, `https` and `mailto` addresses are opened.
-- The address of a link cannot be copied from the address line, which paints no cell; it can be copied where the plugin also writes it as text.
+- The address of a link cannot be copied from an address line, which paints no cell; it can be copied where the plugin also writes it as text.
 
 ## Open Questions
 
@@ -766,5 +799,5 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-14 | Chunks of a streamed response that arrive before the previous description is drawn are delivered together, followed by one description | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add the `spinner` node, which the host turns through four glyphs every 125 milliseconds on its clock without running the plugin; a spinner's glyph copies as a space and bounds a word; resolve whether a description can request animation without a plugin timer | [0067-draw-a-spinner](../../changes/0067-draw-a-spinner.md) |
 | 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no open dialog or focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
-| 2026-12-14 | Add `href`, which makes a node a link the host opens in the user's browser on a click or on Enter while it is focused, without running the plugin and with no capability; only `http`, `https` and `mailto` addresses without credentials and within a bound are accepted, shown and opened as their serialisation; the address of the link under the pointer, or of the focused link, is shown on the bottom row, or the top row while the pointer is on the bottom row, painting no cell; on the web the page opens nothing when it holds no user activation | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
+| 2026-12-14 | Add `href`, which makes a node a link the host opens in the user's browser on a click or on Enter while it is focused, without running the plugin and with no capability; only `http`, `https` and `mailto` addresses without credentials and within a bound are accepted, shown and opened as their serialisation; the address of the link under the pointer and, marked `Enter`, of the focused link are shown on the bottom rows, or the top rows while the pointer is on one of them, with the scheme and host always whole, painting no cell; Enter opens only an address the focus line showed as it was pressed; an `href` on an interactive node is ignored; on the web the page opens nothing when it holds no user activation | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
 | 2026-12-14 | `tx.browse` applies the check links do and opens an address as a link is opened; opening an address joins the capabilities a paste and a pointer event do not count as a key press for | [0070-let-plugins-open-addresses](../../changes/0070-let-plugins-open-addresses.md) |
