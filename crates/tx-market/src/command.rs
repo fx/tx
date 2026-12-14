@@ -11,7 +11,7 @@ use crate::{
     approval::{self, Record, Request as Asking, Standing},
     catalog::{Catalog, Marketplace, State},
     compatibility::{self, Compatibility, OVERRIDE},
-    configured, document,
+    configured,
     export::{self, Request},
     git::{self, Environment, Git},
     launch::{Claims, Found},
@@ -20,6 +20,7 @@ use crate::{
     provided::{Graph, dependents},
     retrieve::Retrieval,
     source::{Source, classify_requested, credential_free},
+    storage,
     store::{Store, discard},
 };
 
@@ -419,11 +420,19 @@ impl Context<'_> {
         let [name] = arguments else {
             return self.usage();
         };
+        let mut aside = None;
         if is_name(name) && store.contains(name) {
-            let forgotten = document::forget_plugins(&store.document(), name)
-                .and_then(|()| store.forget_approvals(name));
-            if let Err(message) = forgotten {
-                return self.fail(&format!("{message}; marketplace {name} was not removed"));
+            aside = match storage::set_aside(store, name) {
+                Ok(aside) => aside,
+                Err(message) => {
+                    return self.fail(&format!("{message}; marketplace {name} was not removed"));
+                }
+            };
+            if let Err(message) = store.forget_approvals(name) {
+                return self.fail(&format!(
+                    "{message}; marketplace {name} was not removed{}",
+                    storage::undo(aside)
+                ));
             }
         }
         let dependents = Catalog::read(store, &self.environment, &self.version)
@@ -437,9 +446,12 @@ impl Context<'_> {
             })
             .unwrap_or_default();
         if let Err(message) = store.remove(name) {
-            return self.fail(&message);
+            return self.fail(&format!("{message}{}", storage::undo(aside)));
         }
         self.say(&format!("Removed marketplace {name}."));
+        for left in storage::sweep(store) {
+            self.warn(&format!("warning: {left}"));
+        }
         for dependent in dependents {
             self.say(&format!(
                 "Plugin {} of marketplace {} uses {}, which marketplace {name} provided; it cannot run until another marketplace provides it.",
