@@ -305,7 +305,7 @@ type FetchStream = {
   readonly headers: Readonly<Record<string, string>>;
   /** The body as it arrives. Leaving the iteration between chunks closes the connection. */
   readonly body: AsyncIterableIterator<FetchChunk>;
-  /** Close the connection now, even while a step of the iteration is waiting. */
+  /** Close the stream now, even while a step of the iteration is waiting; nothing once it is settled. */
   close(): void;
 };
 
@@ -322,10 +322,11 @@ type FetchChunk = {
 - The bytes of all chunks, taken in order, MUST be the body exactly as received. Each chunk MUST hold at least one byte and at most the bound [Initial Limits](#initial-limits) sets for one chunk.
 - A chunk MUST end on a character boundary: the bytes of one UTF-8 character that arrive split across reads are held until the rest arrives, so no character is split between chunks. Its `text` MUST be its `bytes` decoded as UTF-8, a sequence that is not valid UTF-8 decoding as U+FFFD as the `text` of a whole response does, and an incomplete sequence at the end of the body decoding as U+FFFD in the last chunk.
 - Bytes that have arrived and that the plugin has not yet taken MUST be held for it, up to the bound [Initial Limits](#initial-limits) sets. A stream MUST NOT be otherwise bounded: not in its total size, not in its duration, and not in how long it may go without delivering anything.
-- The iteration MUST finish when the server ends the body. A failure after the headers arrived — the connection dropping, a body the protocol cannot read, or the held bytes passing their bound — MUST make the iteration's pending or next step reject with a message naming the request and the reason, and MUST close the connection.
-- `close()` MUST close the stream whenever it is called, including while a step of the iteration is waiting for a chunk: it closes the connection and discards whatever was held, a step that was waiting MUST resolve as finished (`{ done: true }`) rather than reject, and every later step MUST resolve as finished. Calling it again, or after the body has ended or failed, MUST do nothing. A `for await` loop waiting on a silent server cannot leave until a step resolves, so `close()` called from elsewhere in the plugin — a sleep that times the stream out, a key that cancels it — is how it is stopped.
-- Leaving the iteration between chunks — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close the stream exactly as `close()` does.
-- Closing a stream MUST drop its connection at once, whatever the server is doing: a close MUST NOT wait for the server to send another byte, so a stream whose server has gone silent is closed as promptly as one that is sending.
+- The iteration MUST finish, a step resolving `{ done: true }`, once the server has ended the body and the plugin has taken every chunk held for it. A failure after the headers arrived — the connection dropping, a body the protocol cannot read, or the held bytes passing their bound — MUST make the iteration's pending or next step reject with a message naming the request and the reason, and MUST close the connection.
+- A stream is *settled* once the plugin has been given its end, a step resolving `{ done: true }`, or its failure, a step rejecting. The server ending the body does not settle it: until the plugin has been given the end, the chunks still held are the plugin's to take or to discard by closing.
+- `close()` MUST close a stream that is not settled whenever it is called, including while a step of the iteration is waiting for a chunk and after the server has ended the body with chunks still held: it drops the connection if one is still open and discards whatever is held, so no held chunk is delivered; a step that was waiting MUST resolve as finished (`{ done: true }`) rather than reject, and every later step MUST resolve as finished. On a settled stream, and when called again, it MUST do nothing. A `for await` loop waiting on a silent server cannot leave until a step resolves, so `close()` called from elsewhere in the plugin — a sleep that times the stream out, a key that cancels it — is how it is stopped.
+- Leaving the iteration between chunks — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close a stream that is not settled exactly as `close()` does, held chunks included.
+- Closing a stream whose connection is still open MUST drop the connection at once, whatever the server is doing: a close MUST NOT wait for the server to send another byte, so a stream whose server has gone silent is closed as promptly as one that is sending.
 - Chunks MUST be delivered to the plugin as they arrive, except that while its screen is shown they are paced by drawing, as [UI: Screens](../ui/index.md#screens) states.
 - Every open stream MUST be closed, as promptly as `close()` closes it, when its plugin fails, is reloaded, or exits, or, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data. A provider cannot return one, or pass one on, under [Provided Capabilities](#provided-capabilities), which stays a matter of calls and their results.
@@ -347,6 +348,12 @@ type FetchChunk = {
 - **GIVEN** a streamed body the server never ends
 - **WHEN** the plugin leaves its `for await` loop with `break` after the first chunk
 - **THEN** the connection is closed, and nothing more is delivered
+
+#### Scenario: Closing after the server has ended discards what is held
+
+- **GIVEN** a streamed body the server has ended after sending three chunks, with the plugin having taken the first and the other two still held for it
+- **WHEN** the plugin calls `close()` and then asks for the next step, and, in a second run, leaves its `for await` loop with `break` after the first chunk and then calls the iterator's `next`
+- **THEN** each time the step resolves as finished, neither held chunk is delivered, and a further `close()` does nothing
 
 #### Scenario: A silent server is closed promptly
 
