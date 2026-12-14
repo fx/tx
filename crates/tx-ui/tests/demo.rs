@@ -487,7 +487,7 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
             "│ └──────────────────────────────────────────────────────┘ │",
             "╰──────────────────────────────────────────────────────────╯",
             "",
-            "drag to select, Ctrl+Shift+C copies   Tab pointer",
+            "drag to select, release to copy   Tab pointer",
         ]
     );
     let strokes: Vec<Stroke> = frame.lines().iter().map(|line| line.stroke).collect();

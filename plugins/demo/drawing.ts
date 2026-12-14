@@ -64,5 +64,5 @@ export const drawingView = (): Node[] => [
       layered(),
     ],
   },
-  { type: "text", text: "drag to select, Ctrl+Shift+C copies   Tab pointer", variable: "chrome" },
+  { type: "text", text: "drag to select, release to copy   Tab pointer", variable: "chrome" },
 ];
