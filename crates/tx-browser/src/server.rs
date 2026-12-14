@@ -1,18 +1,22 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
+    time::{Duration, Instant},
 };
+
+use crate::source;
 
 pub const PREFIX: &str = "/tools/tx/";
 const DEPLOYMENT: &str = "marketplaces/";
-const ENDLESS: [&str; 2] = [
+const ENDLESS: [&str; 3] = [
     "/tools/tx/marketplaces/fixtures/endless/index.ts",
     "/tools/tx/marketplaces/fixtures/huge/big.png",
+    FLOOD,
 ];
 pub const REDIRECTS: [(&str, &str); 4] = [
     (
@@ -34,12 +38,21 @@ pub const REDIRECTS: [(&str, &str); 4] = [
 ];
 pub const ECHO: &str = "/tools/tx/capability/echo";
 pub const BOUNCE: &str = "/tools/tx/capability/redirect";
+pub const SLOW: &str = "/tools/tx/capability/slow";
+pub const SILENT: &str = "/tools/tx/capability/silent";
+pub const FLOOD: &str = "/tools/tx/capability/endless";
+pub const DEMO: &str = "/tools/tx/capability/demo";
+pub const PIECES: [&[u8]; 4] = [b"caf\xc3", b"\xa9 one ", b"two ", b"three"];
 const CHUNK: usize = 64 * 1024;
+const STREAMED: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+const RELEASE_WAIT: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stream {
     pub sent: u64,
     pub ended: bool,
+    pub released: usize,
 }
 
 type Streams = Mutex<HashMap<String, Stream>>;
@@ -121,6 +134,72 @@ fn endless(stream: &mut TcpStream, path: &str, streams: &Streams) {
     }
 }
 
+fn record(streams: &Streams, path: &str, change: impl FnOnce(&mut Stream)) {
+    if let Ok(mut streams) = streams.lock() {
+        change(streams.entry(path.to_owned()).or_default());
+    }
+}
+
+fn released(streams: &Streams, path: &str) -> usize {
+    streams
+        .lock()
+        .ok()
+        .and_then(|streams| streams.get(path).map(|stream| stream.released))
+        .unwrap_or_default()
+}
+
+fn framed(bytes: &[u8]) -> Vec<u8> {
+    let mut framed = format!("{:x}\r\n", bytes.len()).into_bytes();
+    framed.extend_from_slice(bytes);
+    framed.extend_from_slice(b"\r\n");
+    framed
+}
+
+fn piece(stream: &mut TcpStream, streams: &Streams, index: usize, bytes: &[u8]) -> bool {
+    let started = Instant::now();
+    while released(streams, SLOW) <= index {
+        if started.elapsed() > RELEASE_WAIT {
+            return false;
+        }
+        thread::sleep(POLL);
+    }
+    let written = stream.write_all(&framed(bytes)).is_ok();
+    if written {
+        record(streams, SLOW, |slow| slow.sent += bytes.len() as u64);
+    }
+    written
+}
+
+fn slow(stream: &mut TcpStream, streams: &Streams) {
+    if stream.write_all(STREAMED.as_bytes()).is_err() {
+        return;
+    }
+    for (index, bytes) in PIECES.iter().enumerate() {
+        if !piece(stream, streams, index, bytes) {
+            return;
+        }
+    }
+    if stream.write_all(b"0\r\n\r\n").is_ok() {
+        record(streams, SLOW, |slow| slow.ended = true);
+    }
+}
+
+fn silent(stream: &mut TcpStream, streams: &Streams) {
+    if stream.write_all(STREAMED.as_bytes()).is_err() {
+        return;
+    }
+    let mut byte = [0];
+    while stream.read(&mut byte).is_ok_and(|read| read > 0) {}
+    record(streams, SILENT, |silent| silent.ended = true);
+}
+
+fn demonstrated(stream: &mut TcpStream, streams: &Streams) {
+    source::speak(stream, &|sent| {
+        record(streams, DEMO, |demo| demo.sent += sent);
+    });
+    record(streams, DEMO, |demo| demo.ended = true);
+}
+
 fn serve(
     mut stream: TcpStream,
     port: u16,
@@ -150,6 +229,12 @@ fn serve(
     if ENDLESS.contains(&path.as_str()) {
         endless(&mut stream, &path, streams);
         return;
+    }
+    match path.as_str() {
+        SLOW => return slow(&mut stream, streams),
+        SILENT => return silent(&mut stream, streams),
+        DEMO => return demonstrated(&mut stream, streams),
+        _ => {}
     }
     if let Some((_, location)) = REDIRECTS.iter().find(|(source, _)| *source == path) {
         let location = location.replace("{port}", &port.to_string());
@@ -253,6 +338,10 @@ impl Server {
             .ok()
             .and_then(|streams| streams.get(path).copied())
             .unwrap_or_default()
+    }
+
+    pub fn release(&self, path: &str) {
+        record(&self.streams, path, |stream| stream.released += 1);
     }
 
     pub fn reset(&self) {
