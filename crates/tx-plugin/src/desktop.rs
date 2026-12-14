@@ -26,7 +26,8 @@ use crate::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
     },
     marketplace::Marketplace,
-    perform::{Host, Listing, Notify, Shelved},
+    perform::{Clocked, Host, Listing, Notify, Shelved},
+    sleep::Clock,
     strip::{Language, Stripped, strip},
     text::Utf8,
 };
@@ -66,6 +67,14 @@ type Intrinsics = (
     intrinsic::WeakRef,
 );
 
+struct Started(Instant);
+
+impl Clock for Started {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
 #[derive(Clone)]
 pub struct Desktop {
     version: String,
@@ -73,6 +82,7 @@ pub struct Desktop {
     notify: Option<Notify>,
     listing: Listing,
     shelf: Option<Shelved>,
+    clock: Clocked,
 }
 
 impl Desktop {
@@ -84,7 +94,13 @@ impl Desktop {
             notify: None,
             listing: Arc::new(Vec::new),
             shelf: None,
+            clock: Arc::new(Started(Instant::now())),
         }
+    }
+
+    #[must_use]
+    pub fn timing(self, clock: Clocked) -> Self {
+        Self { clock, ..self }
     }
 
     #[must_use]
@@ -603,6 +619,7 @@ impl Desktop {
             self.notify.clone(),
             Arc::clone(&self.listing),
             self.shelf.clone(),
+            Arc::clone(&self.clock),
         ));
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
@@ -710,9 +727,26 @@ impl Isolate for DesktopIsolate {
     fn effects(&mut self) -> Vec<Effect> {
         self.capabilities.effects()
     }
+
+    fn until(&self) -> Option<Duration> {
+        DesktopIsolate::until(self)
+    }
 }
 
 impl DesktopIsolate {
+    #[must_use]
+    pub fn until(&self) -> Option<Duration> {
+        if self.failed.is_some() {
+            return None;
+        }
+        self.capabilities.until()
+    }
+
+    fn fail(&mut self, failure: &Failure) {
+        self.failed = Some(failure.clone());
+        self.capabilities.forget();
+    }
+
     pub fn call(
         &mut self,
         offer: Offer,
@@ -731,7 +765,7 @@ impl DesktopIsolate {
         let arguments = Value::Array(arguments.to_vec()).to_string();
         let sandbox = &self.sandbox;
         let host = &self.host;
-        let _during = self.capabilities.during(moment);
+        let during = self.capabilities.during(moment);
         let outcome: Result<Reply, Failure> = self.context.with(|ctx| {
             let _armed = sandbox.arm();
             let (host, result) = sandbox.run(&ctx, || {
@@ -784,8 +818,9 @@ impl DesktopIsolate {
                     )
                 })
         });
+        drop(during);
         if let Err(failure) = &outcome {
-            self.failed = Some(failure.clone());
+            self.fail(failure);
         }
         outcome
     }
@@ -815,9 +850,10 @@ impl DesktopIsolate {
         });
         let outcome = self.drive(invocation, router);
         drop(during);
+        capabilities.forget();
         self.streams.replace(None);
         if let Err(failure) = &outcome {
-            self.failed = Some(failure.clone());
+            self.fail(failure);
         }
         outcome
     }
@@ -830,7 +866,7 @@ impl DesktopIsolate {
         while let Some(completion) = self.capabilities.ready() {
             resumed = true;
             if let Err(failure) = self.complete(completion) {
-                self.failed = Some(failure.clone());
+                self.fail(&failure);
                 return Err(failure);
             }
         }
@@ -979,7 +1015,7 @@ impl DesktopIsolate {
             )
         });
         if let Err(failure) = &list {
-            self.failed = Some(failure.clone());
+            self.fail(failure);
         }
         Ok(HostRequest::listed(&list?))
     }
@@ -1009,7 +1045,7 @@ impl DesktopIsolate {
             offered_by(sandbox, &ctx, &host).map(drop)
         });
         if let Err(failure) = &settled {
-            self.failed = Some(failure.clone());
+            self.fail(failure);
         }
         settled
     }

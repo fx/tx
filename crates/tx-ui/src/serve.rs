@@ -88,6 +88,9 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Timeout => {}
             Waited::Closed => return,
         }
+        if sessions.woken() {
+            sessions.wake().await;
+        }
         if sessions.overdue() {
             sessions.tick().await;
         }

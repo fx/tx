@@ -5,7 +5,7 @@
 Add `tx.sleep(ms)`: a promise that resolves no sooner than `ms` milliseconds later, and no sooner than a shortest sleep of 16 milliseconds, so a loop of sleeps cannot become a busy loop. It needs no capability, is delivered as any other asynchronous result — a resolved sleep on a shown screen is followed by a new description — does not count against the bound on a synchronous run, and ends with its plugin. Implements [Plugin System: Waiting](../specs/plugin-system/index.md#waiting) and the shortest sleep in [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0048, 0050
 
 ## Motivation
@@ -76,20 +76,20 @@ The runtime adds `tx.sleep`, which checks that `ms` is a finite number and sends
 
 ## Tasks
 
-- [ ] Sleeping on both targets
-  - [ ] The per-plugin queue with a settable clock in `tx-plugin`: the floor, `ms` that is not finite, ordering by deadline and then by call, dropping on failure, reload and exit, and on the desktop at the end of a command; unit tests for each with the clock set
-  - [ ] The sleep request in the desktop engine and the web worker, and waking for the earliest deadline in both hosts
-  - [ ] `tx.sleep` in the plugin runtime
-  - [ ] Tests that a sleep does not count against the bound on one synchronous run, and that the code after it does
-  - [ ] Tests that a plugin declaring nothing can sleep in a screen and a provider on both targets and in a command on the desktop, and that the probe for ambient timer globals still finds none on both targets
-- [ ] The screen
-  - [ ] A `tx-ui` session test that a resolved sleep is followed by a description while the screen is shown, and by none while it is not
-  - [ ] Browser scenarios under WebGPU and WebGL 2: a screen that ticks, the floor, a reload dropping a pending sleep, and every point of the verification gate
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `sleep`
-  - [ ] A demonstration screen that changes on its own with `tx.sleep`, with a key that starts and stops it
-  - [ ] Describe `tx.sleep` in `docs/manual/plugins.md`, and replace its statements that a plugin has no timer
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Sleeping on both targets
+  - [x] The per-plugin queue with a settable clock in `tx-plugin`: the floor, `ms` that is not finite, ordering by deadline and then by call, dropping on failure, reload and exit, and on the desktop at the end of a command; unit tests for each with the clock set
+  - [x] The sleep request in the desktop engine and the web worker, and waking for the earliest deadline in both hosts
+  - [x] `tx.sleep` in the plugin runtime
+  - [x] Tests that a sleep does not count against the bound on one synchronous run, and that the code after it does
+  - [x] Tests that a plugin declaring nothing can sleep in a screen and a provider on both targets and in a command on the desktop, and that the probe for ambient timer globals still finds none on both targets
+- [x] The screen
+  - [x] A `tx-ui` session test that a resolved sleep is followed by a description while the screen is shown, and by none while it is not
+  - [x] Browser scenarios under WebGPU and WebGL 2: a screen that ticks, the floor, a reload dropping a pending sleep, and every point of the verification gate
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `sleep`
+  - [x] A demonstration screen that changes on its own with `tx.sleep`, with a key that starts and stops it
+  - [x] Describe `tx.sleep` in `docs/manual/plugins.md`, and replace its statements that a plugin has no timer
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

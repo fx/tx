@@ -111,7 +111,7 @@ export const pasteView = (size: Size): Node[] => [
   { type: "text", text: target(), variable: "muted" },
   {
     type: "text",
-    text: "Ctrl+V paste   Up/Down scroll   F2 move focus   Tab tasks",
+    text: "Ctrl+V paste   Up/Down scroll   F2 move focus   Tab timer",
     variable: "chrome",
   },
 ];

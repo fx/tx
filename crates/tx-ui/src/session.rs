@@ -25,9 +25,7 @@ const MARKETPLACE: &str = "<marketplace>";
 const NOT_STARTED: &str = "the plugin has not started";
 const REFUSALS: usize = 100;
 
-pub trait Clock {
-    fn now(&self) -> Duration;
-}
+pub use tx_plugin::Clock;
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug)]
@@ -426,6 +424,14 @@ impl<E: Engine> Session<E> {
             .into_iter()
             .find(|due| Self::composed(running, self.size, &self.dialogs, *due) != self.frame);
         settles.into_iter().chain(shown).min()
+    }
+
+    #[must_use]
+    pub fn slept(&self) -> Option<Duration> {
+        match &self.shown {
+            Shown::Running(running) => running.isolate.until(),
+            Shown::Failed(_) => None,
+        }
     }
 
     #[must_use]

@@ -14,6 +14,7 @@ mod module;
 #[cfg(not(target_family = "wasm"))]
 mod perform;
 mod router;
+mod sleep;
 mod storage;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
@@ -37,9 +38,10 @@ pub use command::{Ending, Invocation, Streams, Terminal};
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 #[cfg(not(target_family = "wasm"))]
-pub use perform::{Listing, Notify, Shelved};
+pub use perform::{Clocked, Listing, Notify, Shelved};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
+pub use sleep::{Clock, SHORTEST_SLEEP};
 pub use storage::{
     Change, Entry, STORAGE_BOUND, Shelf, kept, oversized_storage, rewritten, stored, stored_size,
 };
@@ -174,4 +176,8 @@ pub trait Isolate {
     fn resume(&mut self) -> impl Future<Output = Result<bool, Failure>>;
 
     fn effects(&mut self) -> Vec<Effect>;
+
+    fn until(&self) -> Option<Duration> {
+        None
+    }
 }

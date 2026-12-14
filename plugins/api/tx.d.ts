@@ -293,6 +293,7 @@ interface Tx {
   readonly fetch: (request: FetchRequest) => Promise<FetchResponse>;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
   readonly plugins: Plugins;
+  readonly sleep: (ms: number) => Promise<void>;
 }
 
 declare const tx: Tx;

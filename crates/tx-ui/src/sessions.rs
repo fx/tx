@@ -244,7 +244,19 @@ impl<E: Engine + Clone> Sessions<E> {
 
     #[must_use]
     pub fn until(&self) -> Option<Duration> {
-        self.current().and_then(Session::until)
+        self.current()
+            .and_then(Session::until)
+            .into_iter()
+            .chain(self.opened.iter().filter_map(Session::slept))
+            .min()
+    }
+
+    #[must_use]
+    pub fn woken(&self) -> bool {
+        self.opened
+            .iter()
+            .filter_map(Session::slept)
+            .any(|until| until.is_zero())
     }
 
     #[must_use]

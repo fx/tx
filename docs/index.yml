@@ -570,7 +570,7 @@ changes:
     path: changes/0066-let-plugins-sleep.md
     description: Add tx.sleep, a promise that resolves after at least the time asked and at least 16 milliseconds, needing no capability, delivered as any asynchronous result, and ending with its plugin
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0048", "0050"]
   - id: "0067"
     name: draw-a-spinner

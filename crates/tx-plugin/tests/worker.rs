@@ -3741,3 +3741,49 @@ fn on_the_web_a_provider_that_awaits_a_capability_while_it_answers_asks_the_page
         }])
     );
 }
+
+const SLEEPER: &str = "let shown = \"awake\";\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: async () => {\n    const value = await tx.sleep(250);\n    shown = `slept ${String(value)}`;\n  },\n});\ntx.command(() => Promise.all([Number.NaN, Number.NEGATIVE_INFINITY, \"10\"].map((ms) => tx.sleep(ms as number).then(() => \"slept\", (error: unknown) => String(error)))));\n";
+
+#[test]
+fn on_the_web_a_sleep_is_asked_of_the_page_and_settled_as_any_result() {
+    let mut page =
+        Page::start(&[("index.ts", SLEEPER)], "index.ts", Limits::default()).expect("it starts");
+    assert_eq!(
+        page.call(Offer::Screen, "key", &[json!({ "key": "s" })]),
+        Ok(Reply::Waiting)
+    );
+    let asked = page.asked();
+    assert_eq!(
+        asked,
+        [Asked {
+            id: 1,
+            kind: String::from("sleep"),
+            json: String::from("250"),
+            bytes: None,
+        }]
+    );
+    page.complete(Completion {
+        id: 1,
+        outcome: Ok(Delivery::value(Value::Null)),
+    })
+    .expect("the sleep is settled");
+    assert_eq!(
+        page.call(
+            Offer::Screen,
+            "view",
+            &[json!({ "columns": 80, "rows": 24 })]
+        ),
+        Ok(Reply::Value(
+            json!({ "type": "text", "text": "slept undefined" })
+        ))
+    );
+}
+
+#[test]
+fn a_sleep_that_is_not_a_finite_number_rejects_as_on_the_desktop() {
+    let refused = "TypeError: tx.sleep expects a finite number of milliseconds";
+    assert_eq!(
+        command(&[("index.ts", SLEEPER)]),
+        Ok(Reply::Value(json!([refused, refused, refused])))
+    );
+}

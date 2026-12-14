@@ -631,7 +631,8 @@ fn the_demonstration_plugin_s_drawing_turns_its_spinners_without_running_the_plu
 }
 
 #[test]
-fn the_demonstration_plugin_reaches_its_drawing_pointer_and_paste_screens_and_returns_by_tab() {
+fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_and_timer_screens_and_returns_by_tab()
+{
     let mut session = open();
     keys(&mut session, &["tab", "tab", "tab"]);
     assert!(session.frame().text()[0].starts_with("╭─drawing"));
@@ -639,6 +640,8 @@ fn the_demonstration_plugin_reaches_its_drawing_pointer_and_paste_screens_and_re
     assert!(session.frame().text()[0].starts_with("╭─pointer"));
     keys(&mut session, &["tab"]);
     assert!(session.frame().text()[0].starts_with("┌─pasted"));
+    keys(&mut session, &["tab"]);
+    assert!(session.frame().text()[0].starts_with("╭─timer"));
     keys(&mut session, &["tab"]);
     assert_eq!(
         session.frame().text()[1],
@@ -708,7 +711,7 @@ fn the_demonstration_plugin_s_pointer_screen_lays_out_its_targets_and_region() {
             "│ heard -                                                  │",
             "╰──────────────────────────────────────────────────────────╯",
             "",
-            "j/k choose  enter open  p pin  c clear  h help  Tab tasks",
+            "j/k choose  enter open  p pin  c clear  h help  Tab paste",
         ]
     );
     let targets: Vec<(&str, Rect, Corners)> = frame
@@ -913,7 +916,7 @@ fn the_demonstration_plugin_s_paste_screen_shows_what_the_input_leaves_to_it() {
             "",
             "the input takes a paste",
             "",
-            "Ctrl+V paste   Up/Down scroll   F2 move focus   Tab tasks",
+            "Ctrl+V paste   Up/Down scroll   F2 move focus   Tab timer",
         ]
     );
     pasted(&mut session, "ab\r\ncd");
@@ -1019,4 +1022,90 @@ fn the_demonstration_plugin_s_paste_screen_shows_every_line_and_scrolls_to_those
         "│0 above, 0 below            │  └─────────┘"
     );
     assert_eq!(session.failure(), None);
+}
+
+#[derive(Clone, Default)]
+struct Ticking(Arc<std::sync::atomic::AtomicU64>);
+
+impl Ticking {
+    fn advance(&self, milliseconds: u64) {
+        self.0
+            .fetch_add(milliseconds, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Clock for Ticking {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+#[test]
+fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops_it() {
+    let clock = Ticking::default();
+    let mut session = block_on(Session::open(
+        Desktop::new("3.0.0-test", Limits::default()).timing(Arc::new(clock.clone())),
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: String::from("index.ts"),
+                ..Plugin::default()
+            },
+            name: String::from("demo"),
+            args: vec![String::from("timer")],
+        },
+        Rc::new(clock.clone()),
+        SIZE,
+    ));
+    let lines = |session: &Session<Desktop>| session.frame().text()[..5].to_vec();
+    assert_eq!(
+        lines(&session),
+        [
+            "╭─timer────────────────────────────────────────────────────╮",
+            "│ 00:00                                                    │",
+            "│ stopped                                                  │",
+            "╰──────────────────────────────────────────────────────────╯",
+            "",
+        ]
+    );
+    assert_eq!(
+        session.frame().text()[5],
+        "space start or stop   r reset   Tab tasks"
+    );
+    assert_eq!(session.slept(), None);
+    keys(&mut session, &["space"]);
+    assert_eq!(
+        session.frame().text()[2],
+        "│ running: tx.sleep wakes the plugin each second           │"
+    );
+    assert_eq!(session.slept(), Some(Duration::from_secs(1)));
+    for second in 1..=61 {
+        clock.advance(1000);
+        block_on(session.resume());
+        assert_eq!(session.slept(), Some(Duration::from_secs(1)), "{second}");
+    }
+    assert_eq!(
+        session.frame().text()[1],
+        "│ 01:01                                                    │"
+    );
+    keys(&mut session, &["space", "space"]);
+    clock.advance(1000);
+    block_on(session.resume());
+    assert_eq!(
+        session.frame().text()[1],
+        "│ 01:02                                                    │"
+    );
+    keys(&mut session, &["space"]);
+    assert_eq!(
+        session.frame().text()[2],
+        "│ stopped                                                  │"
+    );
+    clock.advance(1000);
+    block_on(session.resume());
+    assert_eq!(session.slept(), None);
+    keys(&mut session, &["r"]);
+    assert_eq!(
+        session.frame().text()[1],
+        "│ 00:00                                                    │"
+    );
 }

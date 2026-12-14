@@ -1,7 +1,18 @@
-use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    fs,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use tempfile::TempDir;
-use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
+use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, SHORTEST_SLEEP, block_on};
 use tx_ui::{
     Aim, Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, Input,
     KEYS, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Press, Reserved, Session,
@@ -1377,6 +1388,59 @@ fn a_flood_of_messages_does_not_hold_back_the_confirmation_flash() {
     assert_eq!(settled, entered + Duration::from_millis(120));
     assert_eq!(seen.len(), 63);
     assert!(seen[3..].iter().all(|(_, _, answered)| !answered));
+}
+
+const WAKER: &str = "let shown = \"asleep\";\nvoid tx.sleep(0).then(() => {\n  shown = \"awake\";\n});\ntx.mount({ view: () => ({ type: \"text\", text: shown }) });\n";
+
+#[derive(Clone, Default)]
+struct Atomic(Arc<AtomicU64>);
+
+impl Clock for Atomic {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct Dozing {
+    clock: Atomic,
+    script: VecDeque<Waited>,
+}
+
+impl Inbox for Dozing {
+    fn wait(&mut self, _: Option<Duration>) -> Waiting<'_> {
+        let step = u64::try_from(SHORTEST_SLEEP.as_millis()).unwrap_or(u64::MAX);
+        self.clock.0.fetch_add(step, Ordering::SeqCst);
+        Box::pin(std::future::ready(
+            self.script.pop_front().unwrap_or(Waited::Closed),
+        ))
+    }
+}
+
+#[test]
+fn the_loop_wakes_a_plugin_whose_sleep_has_ended_and_draws_it() {
+    let clock = Manual::default();
+    let engine = Atomic::default();
+    let market = Market::new(WAKER);
+    let sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()).timing(Arc::new(engine.clone())),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Plugin(market.launch(&[])),
+        },
+        Rc::new(clock.clone()),
+        Box::new(Served(market.launch(&[]))),
+        TALL,
+    ));
+    let mut inbox = Dozing {
+        clock: engine,
+        script: VecDeque::from([Waited::Timeout]),
+    };
+    let mut seen = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        seen.push(update.frame.text().into_iter().next().unwrap_or_default());
+        true
+    }));
+    assert_eq!(seen, ["asleep", "awake"]);
 }
 
 const COPIER: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"copier\" }),\n  key: () => { tx.clipboard.write(\"copied\"); },\n});\n";
