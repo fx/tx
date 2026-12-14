@@ -1,0 +1,778 @@
+use std::{
+    cell::RefCell,
+    fs,
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    net::{TcpListener, TcpStream},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tx_plugin::{
+    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Grant, HELD_BOUND, HOPS, Invocation,
+    Isolate, Limits, Offer, Plugin, Reply, Streams, Terminal, block_on,
+};
+
+const SOURCE: &str = r#"
+let current: any;
+const results: Record<string, unknown> = {};
+const step = (s: any): unknown => s.done ? { done: true } : { text: s.value.text, bytes: Array.from(s.value.bytes) };
+const orders: Record<string, (order: any) => unknown> = {
+  open: (order) => tx.fetch({ url: order.open, method: order.method, headers: order.headers, body: order.body, stream: true }).then((s: any) => {
+    current = s;
+    return { status: s.status, headers: s.headers, frozen: Object.isFrozen(s) && Object.isFrozen(s.headers) && Object.isFrozen(s.body) };
+  }),
+  plain: (order) => tx.fetch({ url: order.plain, stream: false }).then((r: any) => r.text),
+  odd: (order) => tx.fetch({ url: order.odd, stream: order.stream }),
+  next: () => current.body.next().then(step),
+  close: () => { current.close(); return "closed"; },
+  return: () => current.body.return().then(step),
+  same: () => current.body[Symbol.asyncIterator]() === current.body,
+  loop: async (order) => {
+    const texts: string[] = [];
+    for await (const chunk of current.body) {
+      texts.push(chunk.text);
+      if (texts.length === order.loop) break;
+    }
+    return texts;
+  },
+  count: async () => {
+    let total = 0;
+    for await (const chunk of current.body) {
+      total += chunk.bytes.length;
+      results.counted = total;
+    }
+    return total;
+  },
+  timed: async (order) => {
+    const s: any = await tx.fetch({ url: order.timed, stream: true });
+    current = s;
+    tx.sleep(order.ms).then(() => s.close());
+    const texts: string[] = [];
+    for await (const chunk of s.body) texts.push(chunk.text);
+    s.close();
+    return texts;
+  },
+  drain: async (order) => {
+    const s: any = await tx.fetch({ url: order.drain, stream: true });
+    let text = "";
+    for await (const chunk of s.body) text += chunk.text;
+    return text;
+  },
+};
+const run = (order: any): Promise<unknown> => {
+  const name = Object.keys(order).find((key) => key in orders) ?? "";
+  delete results[name];
+  return new Promise((resolve) => resolve(orders[name](order))).then(
+    (ok) => { results[name] = { ok }; },
+    (error) => { results[name] = { error: error.message, name: error.name }; },
+  );
+};
+tx.mount({
+  view: () => ({ type: "text", text: JSON.stringify(results) }),
+  key: (key: { key: string }) => {
+    const order = JSON.parse(key.key);
+    if (order.fail) throw new Error("failed on purpose");
+    return run(order);
+  },
+});
+tx.command(async (invocation) => {
+  const order = JSON.parse(invocation.args[0]);
+  await run(order);
+  invocation.out(JSON.stringify(results));
+  return 0;
+});
+"#;
+
+const PARAMETERS: [&str; 5] = ["body", "headers", "method", "ms", "stream"];
+
+#[derive(Clone, Default)]
+struct Manual(Arc<AtomicU64>);
+
+impl Clock for Manual {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct Rig {
+    isolate: DesktopIsolate,
+    woken: mpsc::Receiver<()>,
+    clock: Manual,
+    _market: TempDir,
+}
+
+impl Rig {
+    fn new(grant: Grant) -> Self {
+        let market = tempfile::tempdir().expect("a temporary directory");
+        fs::write(market.path().join("index.ts"), SOURCE).expect("the entry is written");
+        let (wake, woken) = mpsc::channel();
+        let clock = Manual::default();
+        let engine = Desktop::new("3.0.0-test", Limits::default())
+            .timing(Arc::new(clock.clone()))
+            .serving(
+                Some(Arc::new(move || {
+                    let _ = wake.send(());
+                })),
+                Arc::new(Vec::new),
+            );
+        let isolate = engine
+            .start(&Plugin {
+                marketplace: market.path().to_path_buf(),
+                entry: String::from("index.ts"),
+                grant,
+                ..Plugin::default()
+            })
+            .expect("the plugin starts");
+        Self {
+            isolate,
+            woken,
+            clock,
+            _market: market,
+        }
+    }
+
+    fn shown(&mut self) -> Value {
+        let Ok(Reply::Value(described)) =
+            self.isolate
+                .call(Offer::Screen, "view", &[json!({"columns": 80, "rows": 24})])
+        else {
+            panic!("the view answers");
+        };
+        let text = described["text"].as_str().expect("a text node").to_owned();
+        serde_json::from_str(&text).expect("JSON")
+    }
+
+    fn press(&mut self, order: &Value) {
+        self.isolate
+            .call(Offer::Screen, "key", &[json!({ "key": order.to_string() })])
+            .expect("the key is answered");
+    }
+
+    fn result(&mut self, name: &str) -> Value {
+        self.shown()[name].clone()
+    }
+
+    fn awaited(&mut self, name: &str) -> Value {
+        loop {
+            self.isolate.resume().expect("the deliveries are taken");
+            let result = self.result(name);
+            if result != Value::Null {
+                return result;
+            }
+            self.woken
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a delivery arrives");
+        }
+    }
+
+    fn act(&mut self, order: &Value) -> Value {
+        let name = order
+            .as_object()
+            .and_then(|order| order.keys().find(|key| !PARAMETERS.contains(&key.as_str())))
+            .expect("an order")
+            .clone();
+        self.press(order);
+        self.awaited(&name)
+    }
+
+    fn delivered(&mut self) {
+        self.woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a delivery arrives");
+        self.isolate.resume().expect("the delivery is taken");
+    }
+
+    fn command(&mut self, order: &Value) -> Value {
+        let recorded = Recorded::default();
+        let ending = self
+            .isolate
+            .command(
+                &Invocation {
+                    args: vec![order.to_string()],
+                    cwd: String::from("/"),
+                    terminal: Terminal::default(),
+                },
+                Box::new(recorded.clone()),
+            )
+            .expect("the command runs");
+        assert_eq!(ending, Ending::Status(0));
+        let out = recorded.0.borrow();
+        serde_json::from_str(&out[0]).expect("JSON")
+    }
+}
+
+#[derive(Clone, Default)]
+struct Recorded(Rc<RefCell<Vec<String>>>);
+
+impl Streams for Recorded {
+    fn out(&mut self, text: &str) {
+        self.0.borrow_mut().push(text.to_owned());
+    }
+
+    fn err(&mut self, text: &str) {
+        self.0.borrow_mut().push(format!("err: {text}"));
+    }
+
+    fn print(&mut self, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn read(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+enum Say {
+    Write(Vec<u8>),
+    Raw(Vec<u8>),
+    End,
+    Hang,
+    Flood,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    Request(String),
+    Closed,
+    Flooded,
+}
+
+struct Source {
+    origin: String,
+    say: mpsc::Sender<Say>,
+    heard: mpsc::Receiver<Heard>,
+}
+
+const STREAMED: &str = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nx-kind: stream\r\n\r\n";
+
+fn request(stream: &TcpStream) -> String {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            return head;
+        }
+        head.push_str(&line);
+    }
+}
+
+fn chunk(bytes: &[u8]) -> Vec<u8> {
+    let mut framed = format!("{:x}\r\n", bytes.len()).into_bytes();
+    framed.extend_from_slice(bytes);
+    framed.extend_from_slice(b"\r\n");
+    framed
+}
+
+fn flood(mut stream: &TcpStream) {
+    let block = chunk(&vec![b'x'; CHUNK_BOUND]);
+    while stream.write_all(&block).is_ok() {}
+}
+
+fn closed(mut stream: &TcpStream) -> bool {
+    let mut byte = [0];
+    match stream.read(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(error) => !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+    }
+}
+
+fn speak(stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<Heard>) {
+    let mut writer = stream;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(5)))
+        .expect("a read timeout");
+    loop {
+        let written = match said.try_recv() {
+            Ok(Say::Write(bytes)) => writer.write_all(&chunk(&bytes)),
+            Ok(Say::Raw(bytes)) => writer.write_all(&bytes),
+            Ok(Say::End) => writer.write_all(b"0\r\n\r\n"),
+            Ok(Say::Hang) | Err(mpsc::TryRecvError::Disconnected) => return,
+            Ok(Say::Flood) => {
+                flood(stream);
+                drop(hear.send(Heard::Flooded));
+                return;
+            }
+            Err(mpsc::TryRecvError::Empty) => Ok(()),
+        };
+        if written.is_err() || closed(stream) {
+            drop(hear.send(Heard::Closed));
+            return;
+        }
+    }
+}
+
+fn serve(heads: impl FnOnce(&str) -> Vec<String>) -> Source {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let origin = format!("http://{}", listener.local_addr().expect("an address"));
+    let heads = heads(&origin);
+    let (say, said) = mpsc::channel();
+    let (hear, heard) = mpsc::channel();
+    thread::spawn(move || {
+        let last = heads.len() - 1;
+        for (index, head) in heads.into_iter().enumerate() {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            drop(hear.send(Heard::Request(request(&stream))));
+            drop(stream.write_all(head.as_bytes()));
+            if index == last {
+                speak(&stream, &said, &hear);
+            }
+        }
+    });
+    Source { origin, say, heard }
+}
+
+fn streaming() -> Source {
+    serve(|_| vec![STREAMED.to_owned()])
+}
+
+impl Source {
+    fn url(&self) -> String {
+        format!("{}/stream", self.origin)
+    }
+
+    fn say(&self, say: Say) {
+        self.say.send(say).expect("the source listens");
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        self.say(Say::Write(bytes.to_vec()));
+    }
+
+    fn heard(&self) -> Heard {
+        self.heard
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the source hears something")
+    }
+
+    fn requested(&self) -> String {
+        let Heard::Request(head) = self.heard() else {
+            panic!("a request first");
+        };
+        head
+    }
+
+    fn closed(&self) {
+        assert_eq!(self.heard(), Heard::Closed);
+    }
+}
+
+fn fetching(origin: &str) -> Grant {
+    Grant {
+        fetch: vec![origin.to_owned()],
+        ..Grant::default()
+    }
+}
+
+fn piece(text: &str) -> Value {
+    json!({ "ok": { "text": text, "bytes": text.as_bytes() } })
+}
+
+fn finished() -> Value {
+    json!({ "ok": { "done": true } })
+}
+
+fn opened(rig: &mut Rig, source: &Source) {
+    let opened = rig.act(&json!({ "open": source.url() }));
+    assert_eq!(
+        opened,
+        json!({ "ok": {
+            "status": 200,
+            "headers": { "transfer-encoding": "chunked", "x-kind": "stream" },
+            "frozen": true,
+        } })
+    );
+    assert!(source.requested().starts_with("GET /stream HTTP/1.1"));
+}
+
+#[test]
+fn a_streamed_request_carries_its_method_headers_and_body() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    let order = json!({
+        "open": source.url(),
+        "method": "POST",
+        "headers": { "x-probe": "yes" },
+        "body": "hello",
+    });
+    assert_eq!(rig.act(&order)["ok"]["status"], json!(200));
+    let head = source.requested();
+    assert!(head.starts_with("POST /stream HTTP/1.1"));
+    assert!(head.contains("x-probe: yes\r\n"));
+    assert!(head.contains("content-length: 5\r\n"));
+    source.say(Say::End);
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+}
+
+#[test]
+fn a_stream_resolves_at_its_headers_and_yields_each_piece_as_it_arrives() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    assert_eq!(rig.act(&json!({ "same": true })), json!({ "ok": true }));
+    rig.press(&json!({ "next": true }));
+    assert_eq!(rig.result("next"), Value::Null);
+    source.write(b"caf\xc3");
+    assert_eq!(rig.awaited("next"), piece("caf"));
+    rig.press(&json!({ "next": true }));
+    source.write(b"\xa9 au lait");
+    assert_eq!(rig.awaited("next"), piece("é au lait"));
+    source.write(b"\xf0\x9f");
+    source.write(b"\x98");
+    source.write(b"\x80!");
+    assert_eq!(rig.act(&json!({ "next": true })), piece("\u{1f600}!"));
+    source.write(b"a\xc3");
+    source.say(Say::End);
+    assert_eq!(rig.act(&json!({ "next": true })), piece("a"));
+    assert_eq!(
+        rig.act(&json!({ "next": true })),
+        json!({ "ok": { "text": "\u{fffd}", "bytes": [0xc3] } })
+    );
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+    assert_eq!(
+        rig.act(&json!({ "close": true })),
+        json!({ "ok": "closed" })
+    );
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+}
+
+#[test]
+fn closing_while_a_step_waits_on_a_silent_server_drops_the_connection_at_once() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "next": true }));
+    assert_eq!(rig.result("next"), Value::Null);
+    assert_eq!(
+        rig.act(&json!({ "close": true })),
+        json!({ "ok": "closed" })
+    );
+    assert_eq!(rig.result("next"), finished());
+    source.closed();
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+    assert_eq!(
+        rig.act(&json!({ "close": true })),
+        json!({ "ok": "closed" })
+    );
+    assert_eq!(rig.isolate.resume(), Ok(false));
+}
+
+#[test]
+fn leaving_the_loop_or_returning_closes_the_connection() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "loop": 2 }));
+    source.write(b"one");
+    rig.delivered();
+    source.write(b"two");
+    assert_eq!(rig.awaited("loop"), json!({ "ok": ["one", "two"] }));
+    source.closed();
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    assert_eq!(rig.act(&json!({ "return": true })), finished());
+    source.closed();
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+}
+
+#[test]
+fn closing_after_the_server_ended_discards_the_chunks_still_held() {
+    for leaving in [json!({ "close": true }), json!({ "loop": 1 })] {
+        let source = streaming();
+        let mut rig = Rig::new(fetching(&source.origin));
+        opened(&mut rig, &source);
+        source.write(b"first");
+        rig.delivered();
+        source.write(b"second");
+        rig.delivered();
+        source.write(b"third");
+        rig.delivered();
+        source.say(Say::End);
+        rig.delivered();
+        let left = rig.act(&leaving);
+        assert_ne!(left, Value::Null);
+        assert_eq!(rig.act(&json!({ "next": true })), finished());
+        assert_eq!(
+            rig.act(&json!({ "close": true })),
+            json!({ "ok": "closed" })
+        );
+        assert_eq!(rig.act(&json!({ "next": true })), finished());
+    }
+}
+
+#[test]
+fn a_sleep_that_times_a_silent_stream_out_ends_its_loop_without_an_error() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    rig.press(&json!({ "timed": source.url(), "ms": 1000 }));
+    source.requested();
+    while rig.isolate.until().is_none() {
+        rig.delivered();
+    }
+    source.write(b"early");
+    rig.delivered();
+    assert_eq!(rig.result("timed"), Value::Null);
+    rig.clock.0.store(1000, Ordering::SeqCst);
+    assert_eq!(rig.isolate.resume(), Ok(true));
+    assert_eq!(rig.result("timed"), json!({ "ok": ["early"] }));
+    source.closed();
+}
+
+#[test]
+fn a_failure_after_the_headers_rejects_the_next_step_naming_the_request() {
+    let source = serve(|_| {
+        vec![String::from(
+            "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\n",
+        )]
+    });
+    let mut rig = Rig::new(fetching(&source.origin));
+    rig.act(&json!({ "open": source.url() }));
+    source.requested();
+    rig.press(&json!({ "count": true }));
+    source.say(Say::Raw(b"abc".to_vec()));
+    while rig.result("counted") != json!(3) {
+        rig.delivered();
+    }
+    source.say(Say::Hang);
+    let failed = rig.awaited("count");
+    let message = failed["error"].as_str().expect("a message");
+    assert!(
+        message.starts_with(&format!(
+            "tx.fetch failed: the response to {} could not be read",
+            source.origin.clone() + "/stream"
+        )),
+        "{message}"
+    );
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+    assert_eq!(
+        rig.act(&json!({ "close": true })),
+        json!({ "ok": "closed" })
+    );
+}
+
+#[test]
+fn a_plugin_that_never_reads_fails_its_stream_past_the_held_bound() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    source.say(Say::Flood);
+    assert_eq!(source.heard(), Heard::Flooded);
+    rig.isolate.resume().expect("the deliveries are taken");
+    let failed = rig.act(&json!({ "next": true }));
+    assert_eq!(
+        failed,
+        json!({
+            "error": format!(
+                "tx.fetch failed: the stream from {} held more than {HELD_BOUND} bytes the plugin had not taken",
+                source.url()
+            ),
+            "name": "Error",
+        })
+    );
+    assert_eq!(
+        rig.act(&json!({ "close": true })),
+        json!({ "ok": "closed" })
+    );
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+}
+
+#[test]
+fn a_plugin_that_reads_its_stream_takes_more_than_the_held_bound() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "count": true }));
+    let block = vec![b'y'; CHUNK_BOUND];
+    let blocks = usize::try_from(HELD_BOUND).expect("a size") / CHUNK_BOUND / 4;
+    let mut total = 0;
+    for _ in 0..6 {
+        for _ in 0..blocks {
+            source.write(&block);
+        }
+        total += blocks * CHUNK_BOUND;
+        while rig.result("counted") != json!(total) {
+            rig.delivered();
+        }
+    }
+    source.say(Say::End);
+    assert_eq!(rig.awaited("count"), json!({ "ok": total }));
+}
+
+#[test]
+fn a_stream_is_closed_when_its_plugin_fails_is_dropped_or_its_command_ends() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "next": true }));
+    assert!(
+        rig.isolate
+            .call(
+                Offer::Screen,
+                "key",
+                &[json!({ "key": "{\"fail\": true}" })]
+            )
+            .is_err()
+    );
+    source.closed();
+
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "next": true }));
+    drop(rig);
+    source.closed();
+
+    let silent = serve(|_| vec![String::new()]);
+    let mut rig = Rig::new(fetching(&silent.origin));
+    rig.press(&json!({ "open": silent.url() }));
+    silent.requested();
+    drop(rig);
+    silent.closed();
+
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    let out = rig.command(&json!({ "open": source.url() }));
+    assert_eq!(out["open"]["ok"]["status"], json!(200));
+    source.requested();
+    source.closed();
+}
+
+#[test]
+fn a_command_drains_a_stream_while_it_waits() {
+    let source = streaming();
+    source.write(b"one ");
+    source.write(b"two");
+    source.say(Say::End);
+    let mut rig = Rig::new(fetching(&source.origin));
+    let out = rig.command(&json!({ "drain": source.url() }));
+    assert_eq!(out, json!({ "drain": { "ok": "one two" } }));
+}
+
+#[test]
+fn held_chunks_wait_for_the_screen_to_be_drawn() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    assert!(!rig.isolate.chunked());
+    rig.press(&json!({ "next": true }));
+    rig.isolate.hold(true);
+    source.write(b"held");
+    rig.woken
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the piece arrives");
+    assert_eq!(rig.isolate.resume(), Ok(false));
+    assert_eq!(rig.result("next"), Value::Null);
+    assert!(!rig.isolate.chunked());
+    rig.isolate.hold(false);
+    assert_eq!(block_on(Isolate::resume(&mut rig.isolate)), Ok(true));
+    assert_eq!(rig.result("next"), piece("held"));
+    assert!(rig.isolate.chunked());
+    assert!(!rig.isolate.chunked());
+}
+
+#[test]
+fn a_stream_is_held_to_the_declared_origins_and_their_redirects() {
+    let undeclared = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    undeclared
+        .set_nonblocking(true)
+        .expect("a nonblocking listener");
+    let elsewhere = format!("http://{}/", undeclared.local_addr().expect("an address"));
+    let redirecting = serve(|_| {
+        vec![format!(
+            "HTTP/1.1 302 Found\r\nlocation: {elsewhere}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )]
+    });
+    let mut rig = Rig::new(fetching(&redirecting.origin));
+    let outside = json!({
+        "error": format!(
+            "tx.fetch is refused: {} is not an origin the plugin declared",
+            elsewhere.trim_end_matches('/')
+        ),
+        "name": "Error",
+    });
+    assert_eq!(rig.act(&json!({ "open": redirecting.url() })), outside);
+    assert_eq!(rig.act(&json!({ "open": elsewhere })), outside);
+    redirecting.requested();
+    assert!(undeclared.accept().is_err());
+
+    let looping = serve(|origin| {
+        vec![
+            format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: {origin}/again\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            HOPS + 1
+        ]
+    });
+    let mut rig = Rig::new(fetching(&looping.origin));
+    assert_eq!(
+        rig.act(&json!({ "open": looping.url() })),
+        json!({
+            "error": format!(
+                "tx.fetch failed: the request to {} was redirected more than {HOPS} times",
+                looping.url()
+            ),
+            "name": "Error",
+        })
+    );
+
+    let mut rig = Rig::new(Grant::default());
+    assert_eq!(
+        rig.act(&json!({ "open": "http://127.0.0.1:9/" })),
+        json!({
+            "error": "tx.fetch is refused: the plugin has not declared the fetch capability, or it was not approved",
+            "name": "Error",
+        })
+    );
+}
+
+#[test]
+fn a_stream_request_tx_cannot_send_rejects() {
+    let source = streaming();
+    let mut rig = Rig::new(Grant {
+        fetch: vec![source.origin.clone(), String::from("http://127.0.0.1:1")],
+        ..Grant::default()
+    });
+    assert_eq!(
+        rig.act(&json!({ "odd": source.url(), "stream": "yes" })),
+        json!({ "error": "tx.fetch expects request.stream to be a boolean", "name": "TypeError" })
+    );
+    assert_eq!(
+        rig.act(&json!({ "open": source.url(), "method": "BAD METHOD" })),
+        json!({ "error": "tx.fetch failed: \"BAD METHOD\" is not an HTTP method: invalid HTTP method", "name": "Error" })
+    );
+    let unreached = rig.act(&json!({ "open": "http://127.0.0.1:1/" }));
+    assert!(
+        unreached["error"].as_str().is_some_and(|message| message
+            .starts_with("tx.fetch failed: the request to http://127.0.0.1:1/ failed")),
+        "{unreached}"
+    );
+}
+
+#[test]
+fn a_request_whose_stream_is_false_resolves_with_the_whole_response() {
+    let source = serve(|_| {
+        vec![String::from(
+            "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nwhole",
+        )]
+    });
+    let mut rig = Rig::new(fetching(&source.origin));
+    assert_eq!(
+        rig.act(&json!({ "plain": source.url() })),
+        json!({ "ok": "whole" })
+    );
+}

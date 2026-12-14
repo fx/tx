@@ -4,10 +4,12 @@ mod body;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod capability;
+mod chunk;
 mod command;
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
 mod failure;
+mod flow;
 #[cfg(not(target_family = "wasm"))]
 mod marketplace;
 mod module;
@@ -31,8 +33,9 @@ pub use browser::{Deployment, Listing, Notify, Shelved, Web, WebIsolate};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, Target, is_redirect,
-    joined, listing, origin, oversized_clipboard, undeclared, unowned, unprovided,
+    joined, listing, origin, overheld, oversized_clipboard, undeclared, unowned, unprovided,
 };
+pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};
@@ -180,5 +183,11 @@ pub trait Isolate {
 
     fn until(&self) -> Option<Duration> {
         None
+    }
+
+    fn hold(&mut self, _held: bool) {}
+
+    fn chunked(&mut self) -> bool {
+        false
     }
 }

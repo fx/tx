@@ -3988,3 +3988,156 @@ fn a_sleep_that_is_not_a_finite_number_rejects_as_on_the_desktop() {
         Ok(Reply::Value(json!([refused, refused, refused])))
     );
 }
+
+const STREAMING: &str = r#"
+let current: any;
+let shown: unknown = null;
+tx.mount({
+  view: () => ({ type: "text", text: JSON.stringify(shown) }),
+  key: (key: { key: string }) => {
+    const order = JSON.parse(key.key);
+    const done = (value: unknown): void => { shown = { ok: value }; };
+    const failed = (error: Error): void => { shown = { error: error.message, name: error.name }; };
+    if (order.open) {
+      return tx.fetch({ url: order.open, stream: order.stream }).then((opened: any) => {
+        current = opened;
+        done({ status: opened.status, headers: opened.headers });
+      }, failed);
+    }
+    if (order.next) {
+      return current.body.next().then((step: any) => done(step.done ? "done" : step.value.text), failed);
+    }
+    current.close();
+    done("closed");
+  },
+});
+"#;
+
+fn streaming() -> Page {
+    Page::granted(
+        &[("index.ts", STREAMING)],
+        "index.ts",
+        Limits::default(),
+        Gate::new(
+            Grant {
+                fetch: vec![String::from("https://api.example.com")],
+                ..Grant::default()
+            },
+            Target::Web,
+        ),
+    )
+    .expect("the plugin starts")
+}
+
+fn told(asked: &[Asked]) -> Vec<(u32, &str, &str)> {
+    asked
+        .iter()
+        .map(|asked| (asked.id, asked.kind.as_str(), asked.json.as_str()))
+        .collect()
+}
+
+#[test]
+fn on_the_web_a_stream_is_opened_by_the_page_fed_in_chunks_and_closed_by_the_worker() {
+    let mut page = streaming();
+    let url = "https://api.example.com/answer";
+    assert_eq!(
+        page.order(&json!({ "open": url, "stream": true })),
+        Reply::Waiting
+    );
+    let asked = page.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].kind, "stream");
+    assert_eq!(
+        serde_json::from_str::<Value>(&asked[0].json).expect("JSON"),
+        json!({ "url": url, "headers": {} })
+    );
+    let id = asked[0].id;
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery::value(
+            json!({ "status": 200, "headers": { "x-kind": "stream" } }),
+        )),
+    })
+    .expect("the headers are settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "ok": { "status": 200, "headers": { "x-kind": "stream" } } })
+    );
+    assert_eq!(page.order(&json!({ "next": true })), Reply::Waiting);
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery {
+            value: json!({ "text": "café" }),
+            bytes: Some("café".as_bytes().to_vec()),
+        }),
+    })
+    .expect("a chunk is settled");
+    assert_eq!(page.shown(), json!({ "ok": "café" }));
+    let taken = format!("[{id},5]");
+    assert_eq!(told(&page.asked()), [(0, "taken", taken.as_str())]);
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery {
+            value: json!({ "text": "held" }),
+            bytes: Some(b"held".to_vec()),
+        }),
+    })
+    .expect("a chunk is held");
+    assert_eq!(
+        page.order(&json!({ "close": true })),
+        Reply::Value(Value::Null)
+    );
+    let closed = id.to_string();
+    assert_eq!(told(&page.asked()), [(0, "close", closed.as_str())]);
+    page.order(&json!({ "next": true }));
+    assert_eq!(page.shown(), json!({ "ok": "done" }));
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery::value(json!({ "end": true }))),
+    })
+    .expect("a late end is ignored");
+    page.order(&json!({ "close": true }));
+    assert_eq!(page.asked(), []);
+}
+
+#[test]
+fn on_the_web_a_stream_fails_or_ends_as_the_page_settles_it() {
+    let mut page = streaming();
+    page.order(&json!({ "open": "https://api.example.com/a", "stream": "yes" }));
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.fetch expects request.stream to be a boolean", "name": "TypeError" })
+    );
+    page.order(&json!({ "open": "https://api.example.com/a", "stream": true }));
+    let id = page.asked()[0].id;
+    page.complete(Completion {
+        id,
+        outcome: Err(String::from("tx.fetch failed: blocked")),
+    })
+    .expect("a failure before the headers is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.fetch failed: blocked", "name": "Error" })
+    );
+    page.order(&json!({ "open": "https://api.example.com/b", "stream": true }));
+    let id = page.asked()[0].id;
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery::value(json!({ "status": 200, "headers": {} }))),
+    })
+    .expect("the headers are settled");
+    page.order(&json!({ "next": true }));
+    page.complete(Completion {
+        id,
+        outcome: Err(String::from("tx.fetch failed: the connection dropped")),
+    })
+    .expect("a failure after the headers is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.fetch failed: the connection dropped", "name": "Error" })
+    );
+    page.order(&json!({ "next": true }));
+    assert_eq!(page.shown(), json!({ "ok": "done" }));
+    page.order(&json!({ "open": "https://api.example.com/c", "stream": false }));
+    assert_eq!(page.asked()[0].kind, "fetch");
+}

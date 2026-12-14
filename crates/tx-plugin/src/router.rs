@@ -710,6 +710,27 @@ impl<E: Engine + Clone> Isolate for Handle<E> {
     fn until(&self) -> Option<Duration> {
         self.pool.borrow().until()
     }
+
+    fn hold(&mut self, held: bool) {
+        let me = self.me();
+        if let Some(isolate) = self
+            .pool
+            .borrow_mut()
+            .entry(&me)
+            .and_then(|entry| entry.isolate.as_mut())
+        {
+            isolate.hold(held);
+        }
+    }
+
+    fn chunked(&mut self) -> bool {
+        let me = self.me();
+        self.pool
+            .borrow_mut()
+            .entry(&me)
+            .and_then(|entry| entry.isolate.as_mut())
+            .is_some_and(Isolate::chunked)
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -934,6 +955,23 @@ mod tests {
         Scripted {
             entry: entry.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_handle_passes_holding_to_its_isolate_and_reports_whether_it_was_fed_in_chunks() {
+        let routed = Routed::new(Fake);
+        let mut handle = block_on(routed.start(&plugin("a", "a.ts", &[]))).expect("a starts");
+        handle.hold(true);
+        assert!(!handle.chunked());
+        let me = handle.me();
+        let taken = routed
+            .pool
+            .borrow_mut()
+            .take(&me)
+            .expect("the isolate is there");
+        handle.hold(false);
+        assert!(!handle.chunked());
+        assert_eq!(routed.pool.borrow_mut().restore(&me, taken, Ok(())), Ok(()));
     }
 
     #[test]

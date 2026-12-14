@@ -1,0 +1,266 @@
+use std::collections::{BTreeMap, VecDeque};
+
+use serde_json::{Map, Value, json};
+
+use crate::capability::{Completion, Delivery, Outcome};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Flow {
+    Once,
+    Opened,
+    Shut,
+    Part,
+    Ended,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Arrival {
+    pub(crate) completion: Completion,
+    pub(crate) flow: Flow,
+}
+
+impl Arrival {
+    pub(crate) fn new(id: u32, flow: Flow, outcome: Outcome) -> Self {
+        Self {
+            completion: Completion { id, outcome },
+            flow,
+        }
+    }
+}
+
+pub(crate) fn opened(status: u16, headers: Vec<(String, String)>) -> Delivery {
+    let headers: Map<String, Value> = headers
+        .into_iter()
+        .map(|(name, value)| (name, Value::from(value)))
+        .collect();
+    Delivery::value(json!({ "status": status, "headers": headers }))
+}
+
+pub(crate) fn ended() -> Delivery {
+    Delivery::value(json!({ "end": true }))
+}
+
+pub(crate) struct Arrivals<T> {
+    holding: bool,
+    chunked: bool,
+    held: VecDeque<Arrival>,
+    open: BTreeMap<u32, T>,
+}
+
+impl<T> Default for Arrivals<T> {
+    fn default() -> Self {
+        Self {
+            holding: false,
+            chunked: false,
+            held: VecDeque::new(),
+            open: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> Arrivals<T> {
+    pub(crate) fn open(&mut self, id: u32, tap: T) {
+        self.open.insert(id, tap);
+    }
+
+    pub(crate) fn tap(&self, id: u32) -> Option<&T> {
+        self.open.get(&id)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn streaming(&self) -> bool {
+        !self.open.is_empty()
+    }
+
+    pub(crate) fn close(&mut self, id: u32) -> Option<T> {
+        self.held.retain(|arrival| arrival.completion.id != id);
+        self.open.remove(&id)
+    }
+
+    pub(crate) fn clear(&mut self) -> Vec<T> {
+        self.held.clear();
+        std::mem::take(&mut self.open).into_values().collect()
+    }
+
+    pub(crate) fn hold(&mut self, holding: bool) {
+        self.holding = holding;
+    }
+
+    pub(crate) fn chunked(&mut self) -> bool {
+        std::mem::take(&mut self.chunked)
+    }
+
+    fn admitted(&mut self, arrival: Arrival) -> Option<Arrival> {
+        let id = arrival.completion.id;
+        match arrival.flow {
+            Flow::Once => return Some(arrival),
+            Flow::Opened | Flow::Part => {
+                self.open.contains_key(&id).then_some(())?;
+            }
+            Flow::Shut | Flow::Ended => {
+                self.open.remove(&id)?;
+            }
+        }
+        self.chunked |= arrival.flow == Flow::Part;
+        Some(arrival)
+    }
+
+    pub(crate) fn next(&mut self, fresh: &mut dyn FnMut() -> Option<Arrival>) -> Option<Arrival> {
+        if !self.holding {
+            while let Some(arrival) = self.held.pop_front() {
+                if let Some(admitted) = self.admitted(arrival) {
+                    return Some(admitted);
+                }
+            }
+        }
+        while let Some(arrival) = fresh() {
+            let later = matches!(arrival.flow, Flow::Part | Flow::Ended);
+            if later && !self.open.contains_key(&arrival.completion.id) {
+                continue;
+            }
+            if later && (self.holding || !self.held.is_empty()) {
+                self.held.push_back(arrival);
+                continue;
+            }
+            if let Some(admitted) = self.admitted(arrival) {
+                return Some(admitted);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use serde_json::json;
+
+    use super::{Arrival, Arrivals, Flow, ended, opened};
+    use crate::capability::Delivery;
+
+    fn arrival(id: u32, flow: Flow) -> Arrival {
+        Arrival::new(id, flow, Ok(Delivery::value(json!(id))))
+    }
+
+    fn drained<T>(arrivals: &mut Arrivals<T>, fresh: Vec<Arrival>) -> Vec<(u32, Flow)> {
+        let mut fresh: VecDeque<Arrival> = fresh.into();
+        let mut taken = Vec::new();
+        while let Some(arrival) = arrivals.next(&mut || fresh.pop_front()) {
+            taken.push((arrival.completion.id, arrival.flow));
+        }
+        taken
+    }
+
+    #[test]
+    fn chunks_are_held_while_holding_and_delivered_in_order_after() {
+        let mut arrivals = Arrivals::default();
+        arrivals.open(1, ());
+        arrivals.hold(true);
+        let taken = drained(
+            &mut arrivals,
+            vec![
+                arrival(1, Flow::Opened),
+                arrival(1, Flow::Part),
+                arrival(2, Flow::Once),
+                arrival(1, Flow::Ended),
+            ],
+        );
+        assert_eq!(taken, [(1, Flow::Opened), (2, Flow::Once)]);
+        assert!(!arrivals.chunked());
+        assert!(arrivals.streaming());
+        arrivals.hold(false);
+        let taken = drained(&mut arrivals, vec![arrival(3, Flow::Once)]);
+        assert_eq!(taken, [(1, Flow::Part), (1, Flow::Ended), (3, Flow::Once)]);
+        assert!(arrivals.chunked());
+        assert!(!arrivals.chunked());
+        assert!(!arrivals.streaming());
+    }
+
+    #[test]
+    fn a_chunk_that_arrives_behind_held_ones_waits_its_turn() {
+        let mut arrivals = Arrivals::default();
+        arrivals.open(1, ());
+        arrivals.hold(true);
+        assert_eq!(
+            drained(&mut arrivals, vec![arrival(1, Flow::Part)]),
+            [] as [(u32, Flow); 0]
+        );
+        arrivals.hold(false);
+        let mut fresh: VecDeque<Arrival> = vec![arrival(1, Flow::Ended)].into();
+        let first = arrivals.next(&mut || None);
+        assert_eq!(first.map(|arrival| arrival.flow), Some(Flow::Part));
+        arrivals.hold(true);
+        assert_eq!(arrivals.next(&mut || fresh.pop_front()), None);
+        arrivals.hold(false);
+        let last = arrivals.next(&mut || None).map(|arrival| arrival.flow);
+        assert_eq!(last, Some(Flow::Ended));
+    }
+
+    #[test]
+    fn a_held_chunk_behind_the_end_of_its_stream_is_dropped() {
+        let mut arrivals = Arrivals::default();
+        arrivals.open(1, ());
+        arrivals.hold(true);
+        let held = vec![
+            arrival(1, Flow::Part),
+            arrival(1, Flow::Ended),
+            arrival(1, Flow::Part),
+        ];
+        assert_eq!(drained(&mut arrivals, held), [] as [(u32, Flow); 0]);
+        arrivals.hold(false);
+        let fresh = vec![
+            arrival(1, Flow::Part),
+            arrival(1, Flow::Opened),
+            arrival(2, Flow::Once),
+        ];
+        let taken = drained(&mut arrivals, fresh);
+        assert_eq!(taken, [(1, Flow::Part), (1, Flow::Ended), (2, Flow::Once)]);
+    }
+
+    #[test]
+    fn a_closed_stream_delivers_nothing_more() {
+        let mut arrivals = Arrivals::default();
+        arrivals.open(1, "tap");
+        arrivals.open(2, "other");
+        assert_eq!(arrivals.tap(1), Some(&"tap"));
+        arrivals.hold(true);
+        assert_eq!(
+            drained(&mut arrivals, vec![arrival(1, Flow::Part)]),
+            [] as [(u32, Flow); 0]
+        );
+        assert_eq!(arrivals.close(1), Some("tap"));
+        assert_eq!(arrivals.close(1), None);
+        assert_eq!(arrivals.tap(1), None);
+        arrivals.hold(false);
+        let taken = drained(
+            &mut arrivals,
+            vec![
+                arrival(1, Flow::Part),
+                arrival(1, Flow::Ended),
+                arrival(1, Flow::Opened),
+                arrival(2, Flow::Shut),
+                arrival(2, Flow::Shut),
+            ],
+        );
+        assert_eq!(taken, [(2, Flow::Shut)]);
+        arrivals.open(3, "third");
+        arrivals.hold(true);
+        assert_eq!(
+            drained(&mut arrivals, vec![arrival(3, Flow::Part)]),
+            [] as [(u32, Flow); 0]
+        );
+        assert_eq!(arrivals.clear(), ["third"]);
+        arrivals.hold(false);
+        assert_eq!(drained(&mut arrivals, Vec::new()), [] as [(u32, Flow); 0]);
+    }
+
+    #[test]
+    fn the_headers_and_the_end_are_plain_values() {
+        assert_eq!(
+            opened(200, vec![(String::from("a"), String::from("b"))]),
+            Delivery::value(json!({ "status": 200, "headers": { "a": "b" } }))
+        );
+        assert_eq!(ended(), Delivery::value(json!({ "end": true })));
+    }
+}

@@ -13,7 +13,7 @@ use js_sys::{Array, Function, JsString, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    Blob, BlobPropertyBag, ErrorEvent, Headers, MessageEvent, Performance,
+    AbortController, Blob, BlobPropertyBag, ErrorEvent, Headers, MessageEvent, Performance,
     ReadableStreamDefaultReader, ReferrerPolicy, RequestCache, RequestCredentials, RequestInit,
     RequestMode, RequestRedirect, Response, ResponseType, Url, Window, Worker,
 };
@@ -23,8 +23,10 @@ use crate::{
     Offered, Plugin, Reply, Script, Settlement, Value, bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
-        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin,
+        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin, overheld,
     },
+    chunk::{HELD_BOUND, Splitter},
+    flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
     storage::{Shelf, stored},
     worker::misunderstood,
@@ -111,9 +113,7 @@ fn web_origin(url: &str) -> Option<String> {
     origin(&parsed.protocol(), &parsed.hostname(), port)
 }
 
-async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
-    let url = request.url.clone();
-    let failed = |error: JsValue| in_transit(&url, &described(&error));
+fn prepared(request: &FetchRequest) -> Result<RequestInit, JsValue> {
     let init = RequestInit::new();
     init.set_method(&request.method);
     init.set_credentials(RequestCredentials::Omit);
@@ -122,22 +122,30 @@ async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
     init.set_mode(RequestMode::Cors);
     init.set_referrer("");
     init.set_referrer_policy(ReferrerPolicy::NoReferrer);
-    let headers = Headers::new().map_err(failed)?;
+    let headers = Headers::new()?;
     for (name, value) in &request.headers {
-        headers.append(name, value).map_err(failed)?;
+        headers.append(name, value)?;
     }
     init.set_headers(&headers);
     if let Some(body) = &request.body {
         init.set_body(&Uint8Array::from(body.as_slice()));
     }
-    let response = JsFuture::from(window()?.fetch_with_str_and_init(&url, &init))
+    Ok(init)
+}
+
+async fn answered(request: &FetchRequest, init: &RequestInit) -> Result<Response, String> {
+    let url = &request.url;
+    let response = JsFuture::from(window()?.fetch_with_str_and_init(url, init))
         .await
-        .map_err(failed)?;
+        .map_err(|error| in_transit(url, &described(&error)))?;
     let response: Response = response.unchecked_into();
     if response.type_() == ResponseType::Opaqueredirect || response.redirected() {
-        return Err(redirected(&url));
+        return Err(redirected(url));
     }
-    let status = response.status();
+    Ok(response)
+}
+
+fn fields(response: &Response) -> Vec<(String, String)> {
     let mut fields = Vec::new();
     if let Ok(Some(entries)) = js_sys::try_iter(&response.headers()) {
         for entry in entries.flatten() {
@@ -148,6 +156,15 @@ async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
             ));
         }
     }
+    joined(fields)
+}
+
+async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
+    let url = request.url.clone();
+    let init = prepared(&request).map_err(|error| in_transit(&url, &described(&error)))?;
+    let response = answered(&request, &init).await?;
+    let status = response.status();
+    let headers = fields(&response);
     let declared = response
         .headers()
         .get("content-length")
@@ -169,10 +186,99 @@ async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
     };
     Ok(Fetched {
         status,
-        headers: joined(fields),
+        headers,
         bytes,
     }
     .delivery())
+}
+
+struct Tap {
+    controller: AbortController,
+    held: Cell<u64>,
+}
+
+impl Tap {
+    fn cancel(&self) {
+        self.controller.abort();
+    }
+
+    fn taken(&self, bytes: u64) {
+        self.held.set(self.held.get().saturating_sub(bytes));
+    }
+
+    fn arrived(&self, bytes: u32) -> u64 {
+        let held = self.held.get().saturating_add(u64::from(bytes));
+        self.held.set(held);
+        held
+    }
+}
+
+struct Stream {
+    id: u32,
+    tap: Rc<Tap>,
+    completions: Completions,
+    notify: Option<Notify>,
+}
+
+impl Stream {
+    fn part(&self, flow: Flow, outcome: Result<Delivery, String>) {
+        arrived(
+            &self.completions,
+            Arrival::new(self.id, flow, outcome),
+            self.notify.as_ref(),
+        );
+    }
+
+    async fn opened(&self, request: &FetchRequest) -> Result<Response, String> {
+        let init =
+            prepared(request).map_err(|error| in_transit(&request.url, &described(&error)))?;
+        init.set_signal(Some(&self.tap.controller.signal()));
+        answered(request, &init).await
+    }
+
+    async fn read(&self, reader: &ReadableStreamDefaultReader, url: &str) -> Result<(), String> {
+        let mut splitter = Splitter::default();
+        loop {
+            let read = JsFuture::from(reader.read())
+                .await
+                .map_err(|error| in_transit(url, &described(&error)))?;
+            let field =
+                |name: &str| Reflect::get(&read, &JsValue::from_str(name)).unwrap_or_default();
+            if field("done").as_bool().unwrap_or(true) {
+                if let Some(piece) = splitter.finish() {
+                    self.part(Flow::Part, Ok(piece.delivery()));
+                }
+                self.part(Flow::Ended, Ok(ended()));
+                return Ok(());
+            }
+            let chunk = Uint8Array::new(&field("value"));
+            if self.tap.arrived(chunk.length()) > HELD_BOUND {
+                self.tap.cancel();
+                return Err(overheld(url));
+            }
+            for piece in splitter.push(&chunk.to_vec()) {
+                self.part(Flow::Part, Ok(piece.delivery()));
+            }
+        }
+    }
+
+    async fn streamed(self, request: FetchRequest) {
+        let response = match self.opened(&request).await {
+            Ok(response) => response,
+            Err(message) => return self.part(Flow::Shut, Err(message)),
+        };
+        self.part(
+            Flow::Opened,
+            Ok(opened(response.status(), fields(&response))),
+        );
+        let Some(body) = response.body() else {
+            return self.part(Flow::Ended, Ok(ended()));
+        };
+        let reader: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
+        if let Err(message) = self.read(&reader, &request.url).await {
+            self.part(Flow::Ended, Err(message));
+        }
+    }
 }
 
 fn described(value: &JsValue) -> String {
@@ -312,15 +418,26 @@ fn deliver(mailbox: &Shared, message: Result<String, String>) {
 
 #[derive(Default)]
 struct Queue {
-    completions: VecDeque<Completion>,
+    completions: VecDeque<Arrival>,
     waker: Option<Waker>,
 }
 
 type Completions = Rc<RefCell<Queue>>;
 
 fn completed(completions: &Completions, completion: Completion, notify: Option<&Notify>) {
+    arrived(
+        completions,
+        Arrival {
+            completion,
+            flow: Flow::Once,
+        },
+        notify,
+    );
+}
+
+fn arrived(completions: &Completions, arrival: Arrival, notify: Option<&Notify>) {
     let mut queue = completions.borrow_mut();
-    queue.completions.push_back(completion);
+    queue.completions.push_back(arrival);
     if let Some(waker) = queue.waker.take() {
         waker.wake();
     }
@@ -334,6 +451,7 @@ struct Page {
     gate: Gate,
     context: Cell<Context>,
     completions: Completions,
+    arrivals: RefCell<Arrivals<Rc<Tap>>>,
     effects: RefCell<Vec<Effect>>,
     notify: Option<Notify>,
     listing: Listing,
@@ -371,8 +489,85 @@ impl Page {
     }
 
     fn taken(&self) -> Option<Completion> {
-        let next = self.completions.borrow_mut().completions.pop_front();
-        next.or_else(|| self.sleeps.borrow_mut().due(self.clock.now()))
+        let next = self
+            .arrivals
+            .borrow_mut()
+            .next(&mut || self.completions.borrow_mut().completions.pop_front());
+        next.map(|arrival| arrival.completion)
+            .or_else(|| self.sleeps.borrow_mut().due(self.clock.now()))
+    }
+
+    fn forget(&self) {
+        self.sleeps.borrow_mut().clear();
+        for tap in self.arrivals.borrow_mut().clear() {
+            tap.cancel();
+        }
+    }
+
+    fn requested(&self, json: &str, bytes: Option<Vec<u8>>) -> Result<FetchRequest, String> {
+        let request = FetchRequest::parse(json, bytes)?;
+        self.gate
+            .fetch(&request.url, web_origin(&request.url).as_deref())?;
+        Ok(request)
+    }
+
+    fn fetch(&self, asked: Asked) {
+        match self.requested(&asked.json, asked.bytes) {
+            Ok(request) => {
+                let completions = Rc::clone(&self.completions);
+                let notify = self.notify.clone();
+                let id = asked.id;
+                spawn_local(async move {
+                    let outcome = fetched(request).await;
+                    completed(&completions, Completion { id, outcome }, notify.as_ref());
+                });
+            }
+            Err(refusal) => self.complete(asked.id, Err(refusal)),
+        }
+    }
+
+    fn stream(&self, asked: Asked) {
+        let request = self
+            .requested(&asked.json, asked.bytes)
+            .and_then(|request| {
+                AbortController::new()
+                    .map(|controller| (request, controller))
+                    .map_err(|error| described(&error))
+            });
+        let (request, controller) = match request {
+            Ok(opened) => opened,
+            Err(refusal) => return self.complete(asked.id, Err(refusal)),
+        };
+        let tap = Rc::new(Tap {
+            controller,
+            held: Cell::new(0),
+        });
+        self.arrivals.borrow_mut().open(asked.id, Rc::clone(&tap));
+        let stream = Stream {
+            id: asked.id,
+            tap,
+            completions: Rc::clone(&self.completions),
+            notify: self.notify.clone(),
+        };
+        spawn_local(stream.streamed(request));
+    }
+
+    fn close(&self, json: &str) {
+        let Ok(id) = serde_json::from_str::<u32>(json) else {
+            return;
+        };
+        if let Some(tap) = self.arrivals.borrow_mut().close(id) {
+            tap.cancel();
+        }
+    }
+
+    fn taken_by(&self, json: &str) {
+        let Ok((id, bytes)) = serde_json::from_str::<(u32, u64)>(json) else {
+            return;
+        };
+        if let Some(tap) = self.arrivals.borrow().tap(id) {
+            tap.taken(bytes);
+        }
     }
 
     async fn next(&self) -> Completion {
@@ -430,22 +625,10 @@ impl Page {
                     .map(|()| Delivery::value(listing(&(self.listing)())));
                 self.complete(asked.id, outcome);
             }
-            "fetch" => match FetchRequest::parse(&asked.json, asked.bytes).and_then(|request| {
-                self.gate
-                    .fetch(&request.url, web_origin(&request.url).as_deref())
-                    .map(|()| request)
-            }) {
-                Ok(request) => {
-                    let completions = Rc::clone(&self.completions);
-                    let notify = self.notify.clone();
-                    let id = asked.id;
-                    spawn_local(async move {
-                        let outcome = fetched(request).await;
-                        completed(&completions, Completion { id, outcome }, notify.as_ref());
-                    });
-                }
-                Err(refusal) => self.complete(asked.id, Err(refusal)),
-            },
+            "fetch" => self.fetch(asked),
+            "stream" => self.stream(asked),
+            "close" => self.close(&asked.json),
+            "taken" => self.taken_by(&asked.json),
             "exec" => {
                 let outcome = ExecRequest::parse(&asked.json)
                     .and_then(|request| self.gate.exec(context, &request))
@@ -490,6 +673,7 @@ pub struct WebIsolate {
 
 impl Drop for WebIsolate {
     fn drop(&mut self) {
+        self.page.forget();
         self.worker.terminate();
         let _ = Url::revoke_object_url(&self.url);
     }
@@ -655,7 +839,7 @@ impl WebIsolate {
     fn failing<T>(&mut self, outcome: Result<T, Failure>) -> Result<T, Failure> {
         if let Err(failure) = &outcome {
             self.failed = Some(failure.clone());
-            self.page.sleeps.borrow_mut().clear();
+            self.page.forget();
             self.worker.terminate();
         }
         outcome
@@ -671,6 +855,7 @@ impl Engine for Web {
             gate: Gate::new(plugin.grant.clone(), Target::Web),
             context: Cell::new(Context::default()),
             completions: Completions::default(),
+            arrivals: RefCell::default(),
             effects: RefCell::default(),
             notify: self.notify.clone(),
             listing: Rc::clone(&self.listing),
@@ -771,5 +956,13 @@ impl Isolate for WebIsolate {
             return None;
         }
         self.page.until()
+    }
+
+    fn hold(&mut self, held: bool) {
+        self.page.arrivals.borrow_mut().hold(held);
+    }
+
+    fn chunked(&mut self) -> bool {
+        self.page.arrivals.borrow_mut().chunked()
     }
 }

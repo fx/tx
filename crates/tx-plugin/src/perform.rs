@@ -1,10 +1,17 @@
 use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
+    future::{Future, poll_fn},
     io::{self, Read, Write},
     os::unix::process::CommandExt,
+    pin::pin,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    task::{Poll, Waker},
     thread,
     time::Duration,
 };
@@ -12,7 +19,7 @@ use std::{
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
-    header::LOCATION,
+    header::{HeaderMap, LOCATION},
     redirect::Policy,
 };
 use rustix::{
@@ -24,10 +31,12 @@ use serde_json::json;
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
     OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, UNKNOWN, is_redirect, joined, listing,
-    origin, too_large, unowned,
+    origin, overheld, too_large, unowned,
 };
 use crate::{
     block::block_on,
+    chunk::{HELD_BOUND, Splitter},
+    flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
     storage::{Shelf, stored},
 };
@@ -58,13 +67,15 @@ fn client() -> Result<Client, String> {
             .redirect(Policy::none())
             .no_proxy()
             .build(),
-        "tx.fetch failed: no HTTP client could be made",
+        UNMADE,
     )
 }
 
 fn too_many(url: &str) -> String {
     format!("tx.fetch failed: the request to {url} was redirected more than {HOPS} times")
 }
+
+const UNMADE: &str = "tx.fetch failed: no HTTP client could be made";
 
 fn ran(status: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Delivery {
     Delivery::value(json!({
@@ -121,17 +132,9 @@ fn next(
     Ok(hop)
 }
 
-fn received(response: Response, first: &str) -> Outcome {
-    let status = response.status().as_u16();
-    if response
-        .content_length()
-        .is_some_and(|length| length > RESPONSE_BOUND)
-    {
-        return Err(too_large(first));
-    }
-    let headers = joined(
-        response
-            .headers()
+fn fields(headers: &HeaderMap) -> Vec<(String, String)> {
+    joined(
+        headers
             .iter()
             .map(|(name, value)| {
                 (
@@ -140,7 +143,25 @@ fn received(response: Response, first: &str) -> Outcome {
                 )
             })
             .collect(),
-    );
+    )
+}
+
+fn located(status: u16, headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(LOCATION)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .filter(|_| is_redirect(status, true))
+}
+
+fn received(response: Response, first: &str) -> Outcome {
+    let status = response.status().as_u16();
+    if response
+        .content_length()
+        .is_some_and(|length| length > RESPONSE_BOUND)
+    {
+        return Err(too_large(first));
+    }
+    let headers = fields(response.headers());
     let mut bytes = Vec::new();
     reason(
         response.take(RESPONSE_BOUND + 1).read_to_end(&mut bytes),
@@ -157,12 +178,12 @@ fn received(response: Response, first: &str) -> Outcome {
     .delivery())
 }
 
-fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
+fn begin(request: FetchRequest) -> Result<(String, Hop), String> {
     let first = request.url;
     let parsed = Url::parse(&first);
     let unparsed = format!("tx.fetch failed: {first:?} is not a URL");
     let url = reason(parsed, &unparsed)?;
-    let mut hop = Hop {
+    let hop = Hop {
         url,
         method: reason(
             Method::from_bytes(request.method.as_bytes()),
@@ -174,22 +195,187 @@ fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
         headers: request.headers,
         body: request.body,
     };
+    Ok((first, hop))
+}
+
+fn failed(first: &str) -> String {
+    format!("tx.fetch failed: the request to {first} failed")
+}
+
+fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
+    let (first, mut hop) = begin(request)?;
     for _ in 0..=HOPS {
-        let response = reason(
-            send(client, &hop),
-            &format!("tx.fetch failed: the request to {first} failed"),
-        )?;
+        let response = reason(send(client, &hop), &failed(&first))?;
         let status = response.status().as_u16();
-        let location = response
-            .headers()
-            .get(LOCATION)
-            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
-        match location.filter(|_| is_redirect(status, true)) {
+        match located(status, response.headers()) {
             Some(location) => hop = next(gate, hop, status, &location, &first)?,
             None => return received(response, &first),
         }
     }
     Err(too_many(&first))
+}
+
+#[derive(Default)]
+struct Cut {
+    cancelled: bool,
+    waker: Option<Waker>,
+}
+
+#[derive(Default)]
+pub(crate) struct Tap {
+    cut: Mutex<Cut>,
+    held: AtomicU64,
+}
+
+impl Tap {
+    fn cut(&self) -> std::sync::MutexGuard<'_, Cut> {
+        self.cut.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cancel(&self) {
+        let mut cut = self.cut();
+        cut.cancelled = true;
+        cut.waker.take().into_iter().for_each(Waker::wake);
+    }
+
+    fn arrived(&self, bytes: usize) -> u64 {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.held
+            .fetch_add(bytes, Ordering::SeqCst)
+            .saturating_add(bytes)
+    }
+
+    fn taken(&self, bytes: u64) {
+        self.held
+            .update(Ordering::SeqCst, Ordering::SeqCst, |held| {
+                held.saturating_sub(bytes)
+            });
+    }
+
+    async fn until<F: Future>(&self, future: F) -> Option<F::Output> {
+        let mut future = pin!(future);
+        poll_fn(|context| {
+            {
+                let mut cut = self.cut();
+                if cut.cancelled {
+                    return Poll::Ready(None);
+                }
+                cut.waker = Some(context.waker().clone());
+            }
+            future.as_mut().poll(context).map(Some)
+        })
+        .await
+    }
+}
+
+type Sent = (Flow, String);
+
+fn shut(message: String) -> Sent {
+    (Flow::Shut, message)
+}
+
+fn broken(message: String) -> Sent {
+    (Flow::Ended, message)
+}
+
+async fn sent(client: &reqwest::Client, hop: &Hop) -> reqwest::Result<reqwest::Response> {
+    let mut builder = client.request(hop.method.clone(), hop.url.clone());
+    for (name, value) in &hop.headers {
+        builder = builder.header(name, value);
+    }
+    if let Some(body) = &hop.body {
+        builder = builder.body(body.clone());
+    }
+    builder.send().await
+}
+
+async fn reached(
+    client: &reqwest::Client,
+    gate: &Gate,
+    first: &str,
+    mut hop: Hop,
+) -> Result<reqwest::Response, String> {
+    for _ in 0..=HOPS {
+        let response = reason(sent(client, &hop).await, &failed(first))?;
+        let status = response.status().as_u16();
+        match located(status, response.headers()) {
+            Some(location) => hop = next(gate, hop, status, &location, first)?,
+            None => return Ok(response),
+        }
+    }
+    Err(too_many(first))
+}
+
+struct Stream<'a> {
+    id: u32,
+    gate: &'a Gate,
+    tap: &'a Tap,
+    send: &'a dyn Fn(Arrival),
+}
+
+impl Stream<'_> {
+    fn part(&self, flow: Flow, outcome: Outcome) {
+        (self.send)(Arrival::new(self.id, flow, outcome));
+    }
+
+    async fn flow(&self, client: &reqwest::Client, request: FetchRequest) -> Result<(), Sent> {
+        let (first, hop) = begin(request).map_err(shut)?;
+        let Some(reached) = self
+            .tap
+            .until(reached(client, self.gate, &first, hop))
+            .await
+        else {
+            return Ok(());
+        };
+        let mut response = reached.map_err(shut)?;
+        let status = response.status().as_u16();
+        self.part(Flow::Opened, Ok(opened(status, fields(response.headers()))));
+        let unread = format!("tx.fetch failed: the response to {first} could not be read");
+        let mut splitter = Splitter::default();
+        while let Some(read) = self.tap.until(response.chunk()).await {
+            let Some(bytes) = reason(read, &unread).map_err(broken)? else {
+                if let Some(piece) = splitter.finish() {
+                    self.part(Flow::Part, Ok(piece.delivery()));
+                }
+                self.part(Flow::Ended, Ok(ended()));
+                return Ok(());
+            };
+            if self.tap.arrived(bytes.len()) > HELD_BOUND {
+                self.part(Flow::Ended, Err(overheld(&first)));
+                return Ok(());
+            }
+            for piece in splitter.push(&bytes) {
+                self.part(Flow::Part, Ok(piece.delivery()));
+            }
+        }
+        Ok(())
+    }
+
+    fn run(&self, request: FetchRequest) -> Result<(), Sent> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        let runtime = reason(runtime, UNMADE).map_err(shut)?;
+        let client = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .no_proxy()
+            .build();
+        let client = reason(client, UNMADE).map_err(shut)?;
+        runtime.block_on(self.flow(&client, request))
+    }
+
+    fn streamed(&self, request: FetchRequest) {
+        if let Err((flow, message)) = self.run(request) {
+            self.part(flow, Err(message));
+        }
+    }
+}
+
+fn posted(sender: &mpsc::Sender<Arrival>, notify: Option<&Notify>, arrival: Arrival) {
+    drop(sender.send(arrival));
+    if let Some(notify) = notify {
+        notify();
+    }
 }
 
 fn empty() -> Box<dyn Read + Send> {
@@ -284,8 +470,9 @@ pub(crate) struct Host {
     gate: Gate,
     context: Cell<Context>,
     outstanding: Cell<usize>,
-    sender: mpsc::Sender<Completion>,
-    receiver: mpsc::Receiver<Completion>,
+    sender: mpsc::Sender<Arrival>,
+    receiver: mpsc::Receiver<Arrival>,
+    arrivals: RefCell<Arrivals<Arc<Tap>>>,
     effects: RefCell<Vec<Effect>>,
     notify: Option<Notify>,
     listing: Listing,
@@ -296,6 +483,12 @@ pub(crate) struct Host {
 }
 
 pub(crate) struct During<'a>(&'a Host, Context);
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.forget();
+    }
+}
 
 impl Drop for During<'_> {
     fn drop(&mut self) {
@@ -318,6 +511,7 @@ impl Host {
             outstanding: Cell::new(0),
             sender,
             receiver,
+            arrivals: RefCell::default(),
             effects: RefCell::default(),
             notify,
             listing,
@@ -338,34 +532,49 @@ impl Host {
     }
 
     pub(crate) fn outstanding(&self) -> bool {
-        self.outstanding.get() > 0 || self.until().is_some()
+        self.outstanding.get() > 0 || self.until().is_some() || self.arrivals.borrow().streaming()
     }
 
-    fn received(&self, completion: Option<Completion>) -> Option<Completion> {
-        if completion.is_some() {
+    fn deliverable(&self, fresh: &mut dyn FnMut() -> Option<Arrival>) -> Option<Completion> {
+        let arrival = self.arrivals.borrow_mut().next(fresh)?;
+        if arrival.flow == Flow::Once {
             self.outstanding
                 .set(self.outstanding.get().saturating_sub(1));
         }
-        completion
+        Some(arrival.completion)
     }
 
     pub(crate) fn ready(&self) -> Option<Completion> {
-        self.received(self.receiver.try_recv().ok())
+        self.arrived(&mut None)
+    }
+
+    fn arrived(&self, early: &mut Option<Arrival>) -> Option<Completion> {
+        self.deliverable(&mut || early.take().or_else(|| self.receiver.try_recv().ok()))
             .or_else(|| self.slept())
     }
 
     pub(crate) fn wait(&self) -> Option<Completion> {
+        let mut early = None;
         loop {
-            if let Some(slept) = self.slept() {
-                return Some(slept);
+            if let Some(ready) = self.arrived(&mut early) {
+                return Some(ready);
             }
-            let Some(until) = self.until() else {
-                return self.received(self.receiver.recv().ok());
-            };
-            if let Ok(completion) = self.receiver.recv_timeout(until) {
-                return self.received(Some(completion));
-            }
+            early = Some(match self.until() {
+                None => self.receiver.recv().ok()?,
+                Some(until) => match self.receiver.recv_timeout(until) {
+                    Ok(arrival) => arrival,
+                    Err(_) => continue,
+                },
+            });
         }
+    }
+
+    pub(crate) fn hold(&self, held: bool) {
+        self.arrivals.borrow_mut().hold(held);
+    }
+
+    pub(crate) fn chunked(&self) -> bool {
+        self.arrivals.borrow_mut().chunked()
     }
 
     fn slept(&self) -> Option<Completion> {
@@ -378,6 +587,9 @@ impl Host {
 
     pub(crate) fn forget(&self) {
         self.sleeps.borrow_mut().clear();
+        for tap in self.arrivals.borrow_mut().clear() {
+            tap.cancel();
+        }
     }
 
     fn complete(&self, id: u32, work: impl FnOnce() -> Outcome + Send + 'static) {
@@ -385,14 +597,44 @@ impl Host {
         let sender = self.sender.clone();
         let notify = self.notify.clone();
         thread::spawn(move || {
-            drop(sender.send(Completion {
-                id,
-                outcome: work(),
-            }));
-            if let Some(notify) = notify {
-                notify();
-            }
+            let arrival = Arrival::new(id, Flow::Once, work());
+            posted(&sender, notify.as_ref(), arrival);
         });
+    }
+
+    fn stream(&self, id: u32, request: FetchRequest) {
+        let tap = Arc::new(Tap::default());
+        self.arrivals.borrow_mut().open(id, Arc::clone(&tap));
+        let sender = self.sender.clone();
+        let notify = self.notify.clone();
+        let gate = self.gate.clone();
+        thread::spawn(move || {
+            let send = |arrival: Arrival| posted(&sender, notify.as_ref(), arrival);
+            let stream = Stream {
+                id,
+                gate: &gate,
+                tap: &tap,
+                send: &send,
+            };
+            stream.streamed(request);
+        });
+    }
+
+    fn close(&self, json: &str) -> Result<(), String> {
+        let id = serde_json::from_str::<u32>(json).map_err(|_| UNKNOWN.to_owned())?;
+        if let Some(tap) = self.arrivals.borrow_mut().close(id) {
+            tap.cancel();
+        }
+        Ok(())
+    }
+
+    fn taken(&self, json: &str) -> Result<(), String> {
+        let (id, bytes) =
+            serde_json::from_str::<(u32, u64)>(json).map_err(|_| UNKNOWN.to_owned())?;
+        if let Some(tap) = self.arrivals.borrow().tap(id) {
+            tap.taken(bytes);
+        }
+        Ok(())
     }
 
     pub(crate) fn request(
@@ -409,7 +651,10 @@ impl Host {
                 let value = listing(&(self.listing)());
                 self.complete(id, move || Ok(Delivery::value(value)));
             }),
-            "fetch" => self.fetch(id, json, bytes),
+            "fetch" => self.fetch(id, json, bytes, false),
+            "stream" => self.fetch(id, json, bytes, true),
+            "close" => self.close(json),
+            "taken" => self.taken(json),
             "exec" => self.exec(id, context, json),
             "storage" => block_on(stored(
                 &self.gate,
@@ -451,10 +696,20 @@ impl Host {
         Ok(())
     }
 
-    fn fetch(&self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
+    fn fetch(
+        &self,
+        id: u32,
+        json: &str,
+        bytes: Option<Vec<u8>>,
+        streamed: bool,
+    ) -> Result<(), String> {
         let request = FetchRequest::parse(json, bytes)?;
         self.gate
             .fetch(&request.url, desktop_origin(&request.url).as_deref())?;
+        if streamed {
+            self.stream(id, request);
+            return Ok(());
+        }
         let client = self.client.get_or_init(client).clone()?;
         let gate = self.gate.clone();
         self.complete(id, move || fetch(&client, &gate, request));
@@ -603,7 +858,10 @@ mod tests {
                 Grant {
                     clipboard: true,
                     plugins: true,
-                    fetch: vec![String::from("https://api.example.com")],
+                    fetch: vec![
+                        String::from("https://api.example.com"),
+                        String::from("http://127.0.0.1:1"),
+                    ],
                     exec: vec![String::from("printf")],
                     ..Grant::default()
                 },
@@ -625,6 +883,14 @@ mod tests {
         assert!(host.request(3, "open", "\"nosuch\"", None).is_some());
         assert!(host.request(4, "fetch", "not json", None).is_some());
         assert!(host.request(5, "exec", "not json", None).is_some());
+        assert!(host.request(0, "close", "not json", None).is_some());
+        assert!(host.request(0, "taken", "not json", None).is_some());
+        assert_eq!(host.request(0, "close", "9", None), None);
+        assert_eq!(host.request(0, "taken", "[9, 3]", None), None);
+        let refused = r#"{"url":"http://127.0.0.1:1/"}"#;
+        assert_eq!(host.request(7, "stream", refused, None), None);
+        assert_eq!(host.request(0, "taken", "[7, 3]", None), None);
+        assert_eq!(host.request(0, "close", "7", None), None);
         assert_eq!(
             host.effects(),
             [
