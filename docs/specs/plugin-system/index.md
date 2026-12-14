@@ -64,7 +64,8 @@ declare const tx: {
   readonly clipboard: { write(text: string): void };
   readonly storage: Storage;                              // owned by Config
   fetch(request: FetchRequest & { stream: true }): Promise<FetchStream>;
-  fetch(request: FetchRequest): Promise<FetchResponse>;
+  fetch(request: FetchRequest & { stream?: false }): Promise<FetchResponse>;
+  fetch(request: FetchRequest): Promise<FetchResponse | FetchStream>;
   exec(request: ExecRequest): Promise<ExecResult>;
   readonly plugins: Plugins;
 
