@@ -371,10 +371,20 @@ impl Stream<'_> {
     }
 }
 
-fn posted(sender: &mpsc::Sender<Arrival>, notify: Option<&Notify>, arrival: Arrival) {
-    drop(sender.send(arrival));
-    if let Some(notify) = notify {
-        notify();
+#[derive(Clone)]
+struct Post {
+    sender: mpsc::Sender<Arrival>,
+    sent: Arc<AtomicU64>,
+    notify: Option<Notify>,
+}
+
+impl Post {
+    fn post(&self, arrival: Arrival) {
+        drop(self.sender.send(arrival));
+        self.sent.fetch_add(1, Ordering::SeqCst);
+        if let Some(notify) = &self.notify {
+            notify();
+        }
     }
 }
 
@@ -470,11 +480,11 @@ pub(crate) struct Host {
     gate: Gate,
     context: Cell<Context>,
     outstanding: Cell<usize>,
-    sender: mpsc::Sender<Arrival>,
+    post: Post,
     receiver: mpsc::Receiver<Arrival>,
+    received: Cell<u64>,
     arrivals: RefCell<Arrivals<Arc<Tap>>>,
     effects: RefCell<Vec<Effect>>,
-    notify: Option<Notify>,
     listing: Listing,
     shelf: Option<Shelved>,
     client: OnceCell<Result<Client, String>>,
@@ -509,11 +519,15 @@ impl Host {
             gate,
             context: Cell::new(Context::default()),
             outstanding: Cell::new(0),
-            sender,
+            post: Post {
+                sender,
+                sent: Arc::default(),
+                notify,
+            },
             receiver,
+            received: Cell::new(0),
             arrivals: RefCell::default(),
             effects: RefCell::default(),
-            notify,
             listing,
             shelf,
             client: OnceCell::new(),
@@ -548,10 +562,24 @@ impl Host {
         self.arrived(&mut None)
     }
 
+    fn polled(&self) -> Option<Arrival> {
+        let arrival = self.receiver.try_recv().ok()?;
+        self.counted();
+        Some(arrival)
+    }
+
+    fn counted(&self) {
+        self.received.set(self.received.get() + 1);
+    }
+
     pub(crate) fn gather(&self) {
-        self.arrivals
-            .borrow_mut()
-            .gather(&mut || self.receiver.try_recv().ok());
+        let sent = self.post.sent.load(Ordering::SeqCst);
+        let mut queued = sent.saturating_sub(self.received.get());
+        let polled = std::iter::from_fn(|| {
+            queued = queued.checked_sub(1)?;
+            self.polled()
+        });
+        self.arrivals.borrow_mut().gather(polled);
     }
 
     pub(crate) fn gathered(&self) -> Option<Completion> {
@@ -559,7 +587,7 @@ impl Host {
     }
 
     fn arrived(&self, early: &mut Option<Arrival>) -> Option<Completion> {
-        self.deliverable(&mut || early.take().or_else(|| self.receiver.try_recv().ok()))
+        self.deliverable(&mut || early.take().or_else(|| self.polled()))
             .or_else(|| self.slept())
     }
 
@@ -576,6 +604,7 @@ impl Host {
                     Err(_) => continue,
                 },
             });
+            self.counted();
         }
     }
 
@@ -604,22 +633,17 @@ impl Host {
 
     fn complete(&self, id: u32, work: impl FnOnce() -> Outcome + Send + 'static) {
         self.outstanding.set(self.outstanding.get() + 1);
-        let sender = self.sender.clone();
-        let notify = self.notify.clone();
-        thread::spawn(move || {
-            let arrival = Arrival::new(id, Flow::Once, work());
-            posted(&sender, notify.as_ref(), arrival);
-        });
+        let post = self.post.clone();
+        thread::spawn(move || post.post(Arrival::new(id, Flow::Once, work())));
     }
 
     fn stream(&self, id: u32, request: FetchRequest) {
         let tap = Arc::new(Tap::default());
         self.arrivals.borrow_mut().open(id, Arc::clone(&tap));
-        let sender = self.sender.clone();
-        let notify = self.notify.clone();
+        let post = self.post.clone();
         let gate = self.gate.clone();
         thread::spawn(move || {
-            let send = |arrival: Arrival| posted(&sender, notify.as_ref(), arrival);
+            let send = |arrival: Arrival| post.post(arrival);
             let stream = Stream {
                 id,
                 gate: &gate,
@@ -732,7 +756,7 @@ mod tests {
     use std::{
         sync::{
             Arc,
-            atomic::{AtomicU64, Ordering},
+            atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc,
         },
         time::Duration,
@@ -740,7 +764,10 @@ mod tests {
 
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
-        capability::{Context, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN, unprovided},
+        capability::{
+            Context, Delivery, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN, unprovided,
+        },
+        flow::{Arrival, Flow},
         sleep::Clock,
     };
 
@@ -953,5 +980,69 @@ mod tests {
         assert_eq!(reason(failed, "cannot"), Err("cannot: gone".to_owned()));
         let kept: Result<(), &str> = Ok(());
         assert_eq!(reason(kept, "cannot"), Ok(()));
+    }
+
+    fn once(id: u32) -> Arrival {
+        Arrival::new(id, Flow::Once, Ok(Delivery::value(serde_json::json!(id))))
+    }
+
+    #[test]
+    fn a_gather_takes_only_the_arrivals_counted_as_sent_before_it_began() {
+        let host = host(Grant::default());
+        host.post.post(once(1));
+        host.post.post(once(2));
+        for id in 3..=5 {
+            host.post.sender.send(once(id)).expect("the host receives");
+        }
+        host.gather();
+        let gathered: Vec<u32> = std::iter::from_fn(|| host.gathered())
+            .map(|completion| completion.id)
+            .collect();
+        assert_eq!(gathered, [1, 2]);
+        let later: Vec<u32> = std::iter::from_fn(|| host.ready())
+            .map(|completion| completion.id)
+            .collect();
+        assert_eq!(later, [3, 4, 5]);
+    }
+
+    #[test]
+    fn a_gather_ends_while_a_sender_keeps_sending_and_leaves_the_rest_for_later() {
+        let host = host(Grant::default());
+        for id in 1..=3 {
+            host.post.post(once(id));
+        }
+        let post = host.post.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let sender = std::thread::spawn(move || {
+            let mut id = 4;
+            while !stopping.load(Ordering::SeqCst) {
+                post.post(once(id));
+                id += 1;
+            }
+            id - 1
+        });
+        while host.post.sent.load(Ordering::SeqCst) < 1000 {
+            std::thread::yield_now();
+        }
+        host.gather();
+        let gathered: Vec<u32> = std::iter::from_fn(|| host.gathered())
+            .map(|completion| completion.id)
+            .collect();
+        stop.store(true, Ordering::SeqCst);
+        let last = sender.join().expect("the sender stops");
+        assert!(gathered.len() >= 1000, "{}", gathered.len());
+        assert!(
+            gathered
+                .iter()
+                .copied()
+                .eq(1..=u32::try_from(gathered.len()).expect("a count"))
+        );
+        let mut next = gathered.len();
+        while let Some(completion) = host.ready() {
+            next += 1;
+            assert_eq!(completion.id, u32::try_from(next).expect("a count"));
+        }
+        assert_eq!(next, usize::try_from(last).expect("a count"));
     }
 }

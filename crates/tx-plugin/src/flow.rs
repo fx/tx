@@ -85,8 +85,8 @@ impl<T> Arrivals<T> {
         std::mem::take(&mut self.open).into_values().collect()
     }
 
-    pub(crate) fn gather(&mut self, fresh: &mut dyn FnMut() -> Option<Arrival>) {
-        self.gathered.extend(std::iter::from_fn(fresh));
+    pub(crate) fn gather(&mut self, queued: impl IntoIterator<Item = Arrival>) {
+        self.gathered.extend(queued);
     }
 
     pub(crate) fn hold(&mut self, holding: bool) {
@@ -210,19 +210,19 @@ mod tests {
         arrivals.open(1, "tap");
         let mut queued: VecDeque<Arrival> =
             vec![arrival(1, Flow::Part), arrival(2, Flow::Once)].into();
-        arrivals.gather(&mut || queued.pop_front());
+        arrivals.gather(queued.drain(..));
         queued.push_back(arrival(3, Flow::Once));
         assert_eq!(
             drained(&mut arrivals, Vec::new()),
             [(1, Flow::Part), (2, Flow::Once)]
         );
-        arrivals.gather(&mut || queued.pop_front());
+        arrivals.gather(queued.drain(..));
         assert_eq!(
             drained(&mut arrivals, vec![arrival(4, Flow::Once)]),
             [(3, Flow::Once), (4, Flow::Once)]
         );
         queued.push_back(arrival(1, Flow::Part));
-        arrivals.gather(&mut || queued.pop_front());
+        arrivals.gather(queued.drain(..));
         assert_eq!(arrivals.clear(), ["tap"]);
         assert_eq!(drained(&mut arrivals, Vec::new()), [] as [(u32, Flow); 0]);
     }

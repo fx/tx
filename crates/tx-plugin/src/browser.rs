@@ -493,9 +493,8 @@ impl Page {
     }
 
     fn gather(&self) {
-        self.arrivals
-            .borrow_mut()
-            .gather(&mut || self.completions.borrow_mut().completions.pop_front());
+        let queued = std::mem::take(&mut self.completions.borrow_mut().completions);
+        self.arrivals.borrow_mut().gather(queued);
     }
 
     fn gathered(&self) -> Option<Completion> {
