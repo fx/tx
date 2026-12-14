@@ -280,7 +280,7 @@ impl Driven {
         self.pointer.pressed(primary(Some(at), count));
         let aim = clicking(
             self.pointer
-                .released(self.session.frame(), primary(Some(at), count)),
+                .released(Some(self.session.frame()), primary(Some(at), count)),
         );
         self.send(aim.clone());
         aim
@@ -388,7 +388,7 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     let mut pointer = Pointer::default();
     let mut clicked = |pressed: Pointing, released: Pointing| {
         pointer.pressed(pressed);
-        let aim = clicking(pointer.released(&shown, released));
+        let aim = clicking(pointer.released(Some(&shown), released));
         sent(&mut pointer, &shown, aim)
     };
     let at = Some(spot(1, 0));
@@ -415,12 +415,12 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
         ..primary(at, 1)
     };
     assert_eq!(clicked(other, other), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     pointer.pressed(primary(at, 1));
     pointer.pressed(other);
-    assert_eq!(pointer.released(&shown, other), None);
+    assert_eq!(pointer.released(Some(&shown), other), None);
     assert_eq!(
-        pointer.released(&shown, primary(at, 1)),
+        pointer.released(Some(&shown), primary(at, 1)),
         Some(Released::Click(Aim::Click {
             screen: None,
             at: spot(1, 0),
@@ -450,18 +450,18 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     pointer.moved(at);
     assert_eq!(pointer.highlight(&shown), None);
     let copied = Some(Released::Copy(String::from("p")));
-    assert_eq!(pointer.released(&shown, primary(at, 1)), copied);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), copied);
     assert!(pointer.highlight(&shown).is_some());
     pointer.pressed(primary(at, 1));
     assert_eq!(
-        pointer.released(&shown, primary(Some(spot(3, 0)), 1)),
+        pointer.released(Some(&shown), primary(Some(spot(3, 0)), 1)),
         Some(Released::Copy(String::from("pen")))
     );
     pointer.pressed(primary(at, 1));
     assert!(pointer.left().is_some());
     assert_eq!(pointer.highlight(&shown), None);
     assert_eq!(pointer.selection(), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), copied);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), copied);
     assert_eq!(pointer.highlight(&shown), None);
     pointer.pressed(primary(at, 1));
     pointer.moved(Some(spot(2, 0)));
@@ -469,7 +469,7 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     assert_eq!(pointer.highlight(&shown), None);
     pointer.lifted();
     assert!(pointer.highlight(&shown).is_some());
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
 }
 
 #[test]
@@ -551,7 +551,7 @@ fn while_delivery_is_held_nothing_is_reported_and_the_first_movement_after_catch
     assert_eq!(pointer.highlight(&shown), None);
     assert_eq!(pointer.moved(Some(spot(1, 3))), None);
     pointer.pressed(primary(at, 1));
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     assert_eq!(pointer.moved(at), None);
     assert_eq!(pointer.receive(held(false)), None);
     assert!(pointer.highlight(&shown).is_some());
@@ -981,10 +981,10 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
         Some(Message::Pointer(first.screen(), hover(Some("open"))))
     );
     pointer.pressed(primary(at, 1));
-    let clicked = clicking(pointer.released(&shown, primary(at, 1)));
+    let clicked = clicking(pointer.released(Some(&shown), primary(at, 1)));
     pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(on(&second)), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     assert_eq!(sent(&mut pointer, &shown, clicked), None);
     let aim = pointer.moved(at);
     assert_eq!(
@@ -992,7 +992,7 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
         Some(Message::Pointer(second.screen(), hover(Some("open"))))
     );
     pointer.pressed(primary(at, 1));
-    let clicked = clicking(pointer.released(&shown, primary(at, 1)));
+    let clicked = clicking(pointer.released(Some(&shown), primary(at, 1)));
     assert_eq!(
         sent(&mut pointer, &shown, clicked),
         Some(Message::Pointer(second.screen(), click("open", 1)))
@@ -1046,13 +1046,13 @@ fn a_press_begun_or_held_across_a_hold_is_never_a_click() {
     assert_eq!(pointer.receive(held(true)), None);
     pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(held(false)), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(pointer.receive(held(false)), None);
-    assert_eq!(pointer.released(&shown, primary(at, 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     pointer.pressed(primary(at, 1));
-    let clicked = clicking(pointer.released(&shown, primary(at, 1)));
+    let clicked = clicking(pointer.released(Some(&shown), primary(at, 1)));
     assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(sent(&mut pointer, &shown, clicked.clone()), None);
     assert_eq!(pointer.receive(held(false)), None);
@@ -1071,7 +1071,7 @@ fn a_dialog_dismissed_by_key_before_the_release_leaves_no_click() {
     assert!(!driven.session.holds_pointer());
     let released = driven
         .pointer
-        .released(driven.session.frame(), primary(Some(spot(20, 0)), 1));
+        .released(Some(driven.session.frame()), primary(Some(spot(20, 0)), 1));
     assert_eq!(released, None);
     assert_eq!(driven.seen(), "0");
 }
@@ -1144,7 +1144,7 @@ fn a_click_queued_behind_a_key_that_removes_its_target_is_dropped() {
         let clicked = clicking(
             driven
                 .pointer
-                .released(driven.session.frame(), primary(Some(spot(5, 0)), 1)),
+                .released(Some(driven.session.frame()), primary(Some(spot(5, 0)), 1)),
         )
         .expect("a click on b");
         assert_eq!(driven.pacer.input(Input::Pointer(clicked)), None);

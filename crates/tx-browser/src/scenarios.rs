@@ -888,6 +888,22 @@ fn selections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.key(&control_shift_c().down)?;
     notes.push(page.copied("Ctrl+Shift+C", "\nleft\n")?);
     plugin_keys(&mut page, "keys none")?;
+    page.key(&named("Shift", "ShiftLeft", 16, "shift").down)?;
+    page.pointer(
+        "the selection kept through Shift pressed alone",
+        |pointer| pointer.selected.len() == 3,
+    )?;
+    page.key(&named("ScrollLock", "ScrollLock", 145, "scrolllock").down)?;
+    page.pointer(
+        "the selection cleared by a key tx does not deliver",
+        |pointer| pointer.selected.is_empty(),
+    )?;
+    plugin_keys(&mut page, "keys none")?;
+    notes.push(String::from(
+        "Shift alone kept the selection, and Scroll Lock, which no plugin receives, cleared it",
+    ));
+    page.drag(pointer.at(13, 1), pointer.at(17, 1), 0)?;
+    notes.push(page.copied("a drag over a word", "right")?);
     page.key(&letter("z").down)?;
     plugin_keys(&mut page, "keys z")?;
     page.pointer("the selection cleared by a key", |pointer| {

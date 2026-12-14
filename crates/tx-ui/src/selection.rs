@@ -15,11 +15,9 @@ pub struct Selection {
 
 fn shows(frame: &Frame, column: u16, row: u16) -> bool {
     match frame.cell(column, row).map(|cell| &cell.glyph) {
-        Some(Glyph::Narrow(cluster) | Glyph::Wide(cluster)) => !cluster.trim().is_empty(),
-        Some(Glyph::Covered) => column
-            .checked_sub(1)
-            .is_some_and(|left| shows(frame, left, row)),
-        _ => false,
+        Some(Glyph::Narrow(cluster)) => cluster != " ",
+        Some(Glyph::Wide(_) | Glyph::Covered) => true,
+        Some(Glyph::Blank | Glyph::Line(_)) | None => false,
     }
 }
 

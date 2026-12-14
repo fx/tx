@@ -165,6 +165,15 @@ impl Pacer {
     }
 }
 
+const MODIFIERS: [&str; 8] = [
+    "shift", "control", "alt", "platform", "function", "capslock", "compose", "process",
+];
+
+#[must_use]
+pub fn lone_modifier(framework: &str) -> bool {
+    MODIFIERS.contains(&framework)
+}
+
 fn name(framework: &str) -> Option<String> {
     let mut characters = framework.chars();
     if let (Some(only), None) = (characters.next(), characters.next()) {

@@ -9,7 +9,7 @@ use tx_plugin::Plugin;
 use tx_ui::{
     Aim, Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Keyed, Modifier, Modifiers, Node,
     Pacer, Pointer, Pointing, Press, Released, Request, Reserved, Size, Spot, Target, Theme,
-    layout, pasted, press,
+    layout, lone_modifier, pasted, press,
 };
 
 use crate::{
@@ -209,10 +209,7 @@ impl Shell {
             event.modifiers,
             event.click_count,
         );
-        let released = self
-            .frame
-            .as_ref()
-            .and_then(|frame| self.pointer.released(frame, pointing));
+        let released = self.pointer.released(self.frame.as_ref(), pointing);
         match released {
             Some(Released::Click(aim)) => self.pace(Some(aim)),
             Some(Released::Copy(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -249,13 +246,18 @@ impl Shell {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if lone_modifier(&keystroke.key) {
+            return;
+        }
         let typed = keystroke.key_char.as_deref();
-        let Some(pressed) = press(&keystroke.key, typed, modifiers(keystroke.modifiers)) else {
+        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers));
+        let keyed = self.pointer.key(self.frame.as_ref(), pressed.as_ref());
+        cx.notify();
+        let Some(pressed) = pressed else {
             return;
         };
         cx.stop_propagation();
-        cx.notify();
-        if let Keyed::Copied(copied) = self.pointer.key(self.frame.as_ref(), &pressed) {
+        if let Keyed::Copied(copied) = keyed {
             if let Some(text) = copied {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }

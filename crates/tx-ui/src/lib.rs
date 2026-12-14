@@ -21,7 +21,9 @@ pub use description::{
     Style, validate,
 };
 pub use grid::{Grid, printed};
-pub use keys::{Input, Key, Modifier, Modifiers, Pacer, Press, Reserved, pasted, press};
+pub use keys::{
+    Input, Key, Modifier, Modifiers, Pacer, Press, Reserved, lone_modifier, pasted, press,
+};
 pub use layout::{
     Area, Cell, Corner, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Region,
     Run, Size, Spot, Stroke, Target, compose, layout,

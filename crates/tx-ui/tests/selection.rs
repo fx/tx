@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
     Aim, Button, Clock, Color, Frame, Keyed, Launch, Modifier, Modifiers, Pointer, Pointing, Press,
-    Reach, Rect, Released, Reserved, Selection, Session, Shape, Size, Spot, Theme, layout, press,
-    validate,
+    Reach, Rect, Released, Reserved, Selection, Session, Shape, Size, Spot, Theme, layout,
+    lone_modifier, press, validate,
 };
 
 const BOXES: Size = Size {
@@ -52,7 +52,7 @@ fn drag(pointer: &mut Pointer, shown: &Frame, from: Pointing, to: Spot) -> Optio
     pointer.pressed(from);
     pointer.moved(Some(to));
     pointer.released(
-        shown,
+        Some(shown),
         Pointing {
             at: Some(to),
             ..from
@@ -62,7 +62,7 @@ fn drag(pointer: &mut Pointer, shown: &Frame, from: Pointing, to: Spot) -> Optio
 
 fn clicks(pointer: &mut Pointer, shown: &Frame, at: Spot, count: u32) -> Option<Released> {
     pointer.pressed(primary(at, count));
-    pointer.released(shown, primary(at, count))
+    pointer.released(Some(shown), primary(at, count))
 }
 
 fn copy(text: &str) -> Option<Released> {
@@ -246,21 +246,38 @@ fn a_double_click_takes_a_word_and_a_triple_click_the_row() {
 }
 
 #[test]
-fn a_wide_space_bounds_a_word_as_a_space_does() {
+fn only_an_ordinary_space_bounds_a_word_or_is_trimmed() {
     let shown = frame(
-        &json!({ "type": "text", "text": "ab\u{3000}cd" }),
+        &json!({ "type": "col", "children": [
+            { "type": "text", "text": "ab\u{3000}cd ef" },
+            { "type": "text", "text": "no\u{a0}break\u{2003}em x\u{a0}" },
+        ] }),
         Size {
-            columns: 10,
-            rows: 1,
+            columns: 20,
+            rows: 2,
         },
     );
     let mut pointer = Pointer::default();
-    assert_eq!(clicks(&mut pointer, &shown, spot(1, 0), 2), copy("ab"));
-    assert_eq!(clicks(&mut pointer, &shown, spot(4, 0), 2), copy("cd"));
-    assert_eq!(clicks(&mut pointer, &shown, spot(3, 0), 2), None);
+    for column in [1, 2, 3, 4] {
+        assert_eq!(
+            clicks(&mut pointer, &shown, spot(column, 0), 2),
+            copy("ab\u{3000}cd"),
+            "{column}"
+        );
+    }
+    assert_eq!(clicks(&mut pointer, &shown, spot(6, 0), 2), None);
+    assert_eq!(clicks(&mut pointer, &shown, spot(7, 0), 2), copy("ef"));
     assert_eq!(
-        drag(&mut pointer, &shown, primary(spot(3, 0), 1), spot(5, 0)),
-        copy("\u{3000}cd")
+        clicks(&mut pointer, &shown, spot(2, 1), 2),
+        copy("no\u{a0}break\u{2003}em")
+    );
+    assert_eq!(
+        drag(&mut pointer, &shown, primary(spot(12, 1), 1), spot(19, 1)),
+        copy("x\u{a0}")
+    );
+    assert_eq!(
+        clicks(&mut pointer, &shown, spot(13, 1), 3),
+        copy("no\u{a0}break\u{2003}em x\u{a0}")
     );
 }
 
@@ -298,7 +315,7 @@ fn half_a_wide_character_copies_as_what_the_cells_show() {
         pointer.moved(Some(spot(9, 0)));
         pointer.moved(Some(spot(to, 0)));
         assert_eq!(
-            pointer.released(&beside, primary(spot(to, 0), 1)),
+            pointer.released(Some(&beside), primary(spot(to, 0), 1)),
             copy(copied),
             "{from} to {to}"
         );
@@ -310,27 +327,33 @@ fn ctrl_shift_c_copies_the_selection_and_any_other_key_clears_it() {
     let shown = boxes();
     let mut pointer = Pointer::default();
     assert_eq!(
-        pointer.key(Some(&shown), &ctrl_shift_c()),
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
         Keyed::Copied(None)
     );
     drag(&mut pointer, &shown, primary(spot(13, 1), 1), spot(17, 1));
     assert_eq!(
-        pointer.key(Some(&shown), &ctrl_shift_c()),
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
         Keyed::Copied(Some(String::from("right")))
     );
-    assert_eq!(pointer.key(None, &ctrl_shift_c()), Keyed::Copied(None));
+    assert_eq!(
+        pointer.key(None, Some(&ctrl_shift_c())),
+        Keyed::Copied(None)
+    );
     assert!(pointer.selection().is_some());
-    assert_eq!(pointer.key(Some(&shown), &key("down")), Keyed::Delivered);
+    assert_eq!(
+        pointer.key(Some(&shown), Some(&key("down"))),
+        Keyed::Delivered
+    );
     assert_eq!(pointer.selection(), None);
     assert_eq!(pointer.selected(BOXES), []);
     assert_eq!(
-        pointer.key(Some(&shown), &ctrl_shift_c()),
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
         Keyed::Copied(None)
     );
     for reserved in [Reserved::Home, Reserved::Reload, Reserved::Quit] {
         drag(&mut pointer, &shown, primary(spot(13, 1), 1), spot(17, 1));
         assert_eq!(
-            pointer.key(Some(&shown), &Press::Reserved(reserved)),
+            pointer.key(Some(&shown), Some(&Press::Reserved(reserved))),
             Keyed::Delivered
         );
         assert_eq!(pointer.selection(), None);
@@ -338,7 +361,30 @@ fn ctrl_shift_c_copies_the_selection_and_any_other_key_clears_it() {
     drag(&mut pointer, &shown, primary(spot(0, 2), 1), spot(29, 2));
     assert!(pointer.selection().is_some());
     assert_eq!(
-        pointer.key(Some(&shown), &ctrl_shift_c()),
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
+        Keyed::Copied(None)
+    );
+}
+
+#[test]
+fn a_key_the_table_does_not_know_clears_the_selection_and_a_modifier_alone_is_no_key() {
+    let shown = boxes();
+    let mut pointer = Pointer::default();
+    for name in [
+        "shift", "control", "alt", "platform", "function", "capslock", "compose", "process",
+    ] {
+        assert!(lone_modifier(name), "{name}");
+        assert_eq!(press(name, None, Modifiers::default()), None);
+    }
+    for name in ["printscreen", "c", "f25", "", "shiftlock"] {
+        assert!(!lone_modifier(name), "{name}");
+    }
+    drag(&mut pointer, &shown, primary(spot(13, 1), 1), spot(17, 1));
+    assert_eq!(press("printscreen", None, Modifiers::default()), None);
+    assert_eq!(pointer.key(Some(&shown), None), Keyed::Delivered);
+    assert_eq!(pointer.selection(), None);
+    assert_eq!(
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
         Keyed::Copied(None)
     );
 }
@@ -359,7 +405,7 @@ fn a_click_without_moving_or_a_new_selection_clears_the_last() {
     drag(&mut pointer, &shown, primary(spot(0, 0), 1), spot(4, 0));
     pointer.pressed(primary(spot(8, 0), 1));
     assert!(pointer.selection().is_some());
-    assert_eq!(pointer.released(&shown, primary(spot(8, 0), 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(spot(8, 0), 1)), None);
     assert_eq!(pointer.selection(), None);
     drag(&mut pointer, &shown, primary(spot(0, 0), 1), spot(4, 0));
     assert_eq!(
@@ -379,7 +425,7 @@ fn a_click_without_moving_or_a_new_selection_clears_the_last() {
     pointer.moved(Some(spot(10, 0)));
     assert_ne!(pointer.selection(), first);
     assert_eq!(
-        pointer.released(&shown, primary(spot(10, 0), 1)),
+        pointer.released(Some(&shown), primary(spot(10, 0), 1)),
         copy("words")
     );
 }
@@ -435,7 +481,7 @@ fn the_selection_keeps_its_cells_across_descriptions_and_is_cut_to_a_smaller_scr
     );
     let after = text(&["one two three", "four", "five"], size);
     assert_eq!(
-        pointer.key(Some(&after), &ctrl_shift_c()),
+        pointer.key(Some(&after), Some(&ctrl_shift_c())),
         Keyed::Copied(Some(String::from("o three\nfour\nfive\n")))
     );
     let smaller = Size {
@@ -453,7 +499,7 @@ fn the_selection_keeps_its_cells_across_descriptions_and_is_cut_to_a_smaller_scr
         }]
     );
     assert_eq!(
-        pointer.key(Some(&cut), &ctrl_shift_c()),
+        pointer.key(Some(&cut), Some(&ctrl_shift_c())),
         Keyed::Copied(Some(String::from("four")))
     );
     let empty = Size {
@@ -462,7 +508,7 @@ fn the_selection_keeps_its_cells_across_descriptions_and_is_cut_to_a_smaller_scr
     };
     assert_eq!(pointer.selected(empty), []);
     assert_eq!(
-        pointer.key(Some(&text(&[], empty)), &ctrl_shift_c()),
+        pointer.key(Some(&text(&[], empty)), Some(&ctrl_shift_c())),
         Keyed::Copied(None)
     );
 }
@@ -486,7 +532,7 @@ fn a_drag_follows_the_pointer_back_to_the_cell_pressed_and_holds_while_it_is_out
     pointer.moved(Some(spot(1, 1)));
     assert_eq!(
         pointer.released(
-            &shown,
+            Some(&shown),
             Pointing {
                 at: None,
                 ..primary(spot(1, 1), 1)
@@ -497,9 +543,9 @@ fn a_drag_follows_the_pointer_back_to_the_cell_pressed_and_holds_while_it_is_out
     pointer.pressed(primary(spot(1, 1), 1));
     pointer.moved(Some(spot(4, 1)));
     pointer.lifted();
-    assert_eq!(pointer.released(&shown, primary(spot(4, 1), 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(spot(4, 1), 1)), None);
     assert_eq!(
-        pointer.key(Some(&shown), &ctrl_shift_c()),
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
         Keyed::Copied(Some(String::from("left")))
     );
     let other = Pointing {
@@ -508,9 +554,9 @@ fn a_drag_follows_the_pointer_back_to_the_cell_pressed_and_holds_while_it_is_out
     };
     pointer.pressed(other);
     pointer.moved(Some(spot(17, 1)));
-    assert_eq!(pointer.released(&shown, other), None);
+    assert_eq!(pointer.released(Some(&shown), other), None);
     assert_eq!(
-        pointer.key(Some(&shown), &ctrl_shift_c()),
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
         Keyed::Copied(Some(String::from("left")))
     );
 }
@@ -600,14 +646,14 @@ fn a_target_beneath_a_hold_is_selected_like_any_text() {
     );
     pointer.pressed(primary(spot(1, 0), 2));
     assert_eq!(pointer.receive(Reach::default()), None);
-    assert_eq!(pointer.released(&shown, primary(spot(1, 0), 2)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(spot(1, 0), 2)), None);
     assert_eq!(pointer.selection(), None);
     pointer.pressed(primary(spot(1, 0), 1));
     assert_eq!(pointer.receive(held), None);
     pointer.moved(Some(spot(3, 0)));
     assert_eq!(pointer.receive(Reach::default()), None);
     assert_eq!(
-        pointer.released(&shown, primary(spot(3, 0), 1)),
+        pointer.released(Some(&shown), primary(spot(3, 0), 1)),
         copy("pen")
     );
 }
@@ -639,7 +685,7 @@ fn ctrl_shift_c_never_reaches_a_plugin_whatever_would_receive_it() {
     ));
     let mut pointer = Pointer::default();
     for pressed in [ctrl_shift_c(), key("a"), ctrl_shift_c()] {
-        if pointer.key(Some(session.frame()), &pressed) == Keyed::Delivered {
+        if pointer.key(Some(session.frame()), Some(&pressed)) == Keyed::Delivered {
             block_on(session.press(&pressed));
         }
     }
@@ -659,4 +705,21 @@ fn the_selection_highlight_is_the_dimmed_colour_at_thirty_percent() {
     let beneath = f64::from(Theme::DEFAULT.background.red);
     let blended = beneath + (f64::from(selection.colour.red) - beneath) * alpha;
     assert!((blended.round() - f64::from(0x36_u8)).abs() < 1.0);
+}
+
+#[test]
+fn a_release_with_no_frame_shown_ends_the_press_and_copies_nothing() {
+    let shown = boxes();
+    let mut pointer = Pointer::default();
+    pointer.pressed(primary(spot(1, 1), 2));
+    assert_eq!(pointer.released(None, primary(spot(1, 1), 2)), None);
+    assert_eq!(pointer.selection(), None);
+    pointer.pressed(primary(spot(1, 1), 1));
+    pointer.moved(Some(spot(4, 1)));
+    assert_eq!(pointer.released(None, primary(spot(4, 1), 1)), None);
+    assert_eq!(pointer.released(Some(&shown), primary(spot(4, 1), 1)), None);
+    assert_eq!(
+        pointer.key(Some(&shown), Some(&ctrl_shift_c())),
+        Keyed::Copied(Some(String::from("left")))
+    );
 }

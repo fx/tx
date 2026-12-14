@@ -559,7 +559,7 @@ fn the_demonstration_plugin_s_drawing_copies_its_text_without_the_lines_it_drew(
         pointer.pressed(pressing);
         pointer.moved(Some(to));
         pointer.released(
-            frame,
+            Some(frame),
             Pointing {
                 at: Some(to),
                 ..pressing
@@ -617,7 +617,7 @@ fn pointed(
     assert_eq!(pointer.receive(reach), None);
     let hovered = pointer.moved(at);
     pointer.pressed(pointing);
-    let clicked = match pointer.released(session.frame(), pointing) {
+    let clicked = match pointer.released(Some(session.frame()), pointing) {
         Some(Released::Click(aim)) => Some(aim),
         other => {
             assert_eq!(other, None);

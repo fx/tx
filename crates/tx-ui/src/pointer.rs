@@ -203,17 +203,20 @@ impl Pointer {
         self.pressed = None;
     }
 
-    pub fn released(&mut self, frame: &Frame, pointing: Pointing) -> Option<Released> {
+    pub fn released(&mut self, frame: Option<&Frame>, pointing: Pointing) -> Option<Released> {
         if pointing.button != Button::Primary {
             return None;
         }
         self.drag(pointing.at);
         let pressed = self.pressed.take()?;
         if pressed.moved {
-            return self.copied(Some(frame)).map(Released::Copy);
+            return self.copied(frame).map(Released::Copy);
         }
         let at = pressed.at;
-        if let Some(target) = frame.target(at).filter(|_| !self.held) {
+        let target = frame
+            .and_then(|frame| frame.target(at))
+            .filter(|_| !self.held);
+        if let Some(target) = target {
             self.selection = None;
             return pressed.clicks.then(|| {
                 Released::Click(Aim::Click {
@@ -224,12 +227,12 @@ impl Pointer {
                 })
             });
         }
-        self.selection = match pointing.count {
+        self.selection = frame.and_then(|frame| match pointing.count {
             2 => Selection::word(frame, at),
             3.. => Some(Selection::row(frame, at)),
             _ => None,
-        };
-        self.copied(Some(frame)).map(Released::Copy)
+        });
+        self.copied(frame).map(Released::Copy)
     }
 
     fn copied(&self, frame: Option<&Frame>) -> Option<String> {
@@ -239,8 +242,8 @@ impl Pointer {
             .filter(|text| !text.is_empty())
     }
 
-    pub fn key(&mut self, frame: Option<&Frame>, press: &Press) -> Keyed {
-        if *press == Press::Reserved(Reserved::Copy) {
+    pub fn key(&mut self, frame: Option<&Frame>, press: Option<&Press>) -> Keyed {
+        if press == Some(&Press::Reserved(Reserved::Copy)) {
             return Keyed::Copied(self.copied(frame));
         }
         self.selection = None;
