@@ -1,4 +1,42 @@
-use crate::{Frame, Modifiers, Spot, Target};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::{Frame, Input, Modifiers, Spot, Target};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Screen(u64);
+
+impl Screen {
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Delivered,
+    Withheld,
+    Behind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub screen: Option<Screen>,
+    pub held: bool,
+    pub withheld: bool,
+    pub behind: bool,
+}
+
+impl Reach {
+    #[must_use]
+    pub fn merged(self, newer: Self) -> Self {
+        Self {
+            withheld: self.withheld || newer.withheld,
+            behind: self.behind || newer.behind,
+            ..newer
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -28,6 +66,7 @@ struct Pressed {
 
 #[derive(Debug, Default)]
 pub struct Pointer {
+    screen: Option<Screen>,
     at: Option<Spot>,
     pressed: Option<Pressed>,
     region: Option<String>,
@@ -36,9 +75,23 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    pub fn receive(&mut self, held: bool, withheld: bool) {
-        self.held = held;
-        self.stale |= held || withheld;
+    pub fn receive(&mut self, frame: &Frame, reach: Reach) -> Vec<Pointed> {
+        let elsewhere = reach.screen != self.screen;
+        self.screen = reach.screen;
+        self.held = reach.held;
+        if reach.held || elsewhere {
+            self.pressed = None;
+        }
+        self.stale |= reach.held || reach.withheld || reach.behind || elsewhere;
+        if reach.behind {
+            return self.moved(frame, self.at);
+        }
+        Vec::new()
+    }
+
+    #[must_use]
+    pub fn aimed(&self, pointed: Pointed) -> Input {
+        Input::Pointer(self.screen, pointed)
     }
 
     pub fn moved(&mut self, frame: &Frame, at: Option<Spot>) -> Vec<Pointed> {
@@ -73,7 +126,10 @@ impl Pointer {
         if pointing.button != Button::Primary {
             return;
         }
-        self.pressed = pointing.at.map(|at| Pressed { at, moved: false });
+        self.pressed = pointing
+            .at
+            .filter(|_| !self.held)
+            .map(|at| Pressed { at, moved: false });
     }
 
     pub fn lifted(&mut self) {
@@ -88,9 +144,6 @@ impl Pointer {
         let at = pointing
             .at
             .filter(|at| !pressed.moved && *at == pressed.at)?;
-        if self.held {
-            return None;
-        }
         frame.target(at).map(|target| Pointed::Click {
             id: target.id.clone(),
             count: pointing.count,

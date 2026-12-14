@@ -9,8 +9,8 @@ use tx_plugin::{
 };
 
 use crate::{
-    Content, Description, Drawing, Frame, Interactive, Key, Node, Pointed, Press, Reserved, Size,
-    Style, Theme, Variable, clusters, compose,
+    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Node, Pointed, Press,
+    Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout, validate,
 };
@@ -167,6 +167,7 @@ struct Running<I> {
     focused: Option<Interactive>,
     asked: Option<Asked>,
     hovered: Option<String>,
+    screen: Screen,
 }
 
 enum Shown<I> {
@@ -286,46 +287,50 @@ impl<E: Engine> Session<E> {
         }
     }
 
-    pub async fn point(&mut self, pointed: &Pointed) -> bool {
-        let (left, entered) = match pointed {
-            Pointed::Click { id, count } => {
-                return self
-                    .deliver(json!({ "id": id, "type": "click", "count": count }))
-                    .await;
-            }
-            Pointed::Hover(region) => {
-                let Some(running) = self.listening() else {
-                    return false;
-                };
-                if running.hovered == *region {
-                    return true;
-                }
-                (running.hovered.take(), region.clone())
-            }
-        };
-        if let Some(left) = left {
-            self.deliver(json!({ "id": left, "type": "leave" })).await;
+    #[must_use]
+    pub fn screen(&self) -> Option<Screen> {
+        match &self.shown {
+            Shown::Running(running) if !self.hidden => Some(running.screen),
+            _ => None,
         }
-        let Some(entered) = entered else {
-            return true;
-        };
-        let Some(running) = self.listening() else {
-            return false;
-        };
-        running.hovered = Some(entered.clone());
-        self.deliver(json!({ "id": entered, "type": "enter" }))
-            .await
     }
 
-    async fn deliver(&mut self, event: Value) -> bool {
+    pub async fn point(&mut self, screen: Option<Screen>, pointed: &Pointed) -> Delivery {
         let now = self.clock.now();
-        let Some(running) = self.listening() else {
-            return false;
+        let Some(running) = self
+            .listening()
+            .filter(|running| screen == Some(running.screen))
+        else {
+            return Delivery::Withheld;
+        };
+        let (event, delivery) = match pointed {
+            Pointed::Click { id, count } => (
+                json!({ "id": id, "type": "click", "count": count }),
+                Delivery::Delivered,
+            ),
+            Pointed::Hover(region) if running.hovered == *region => return Delivery::Delivered,
+            Pointed::Hover(region) => match (running.hovered.take(), region) {
+                (Some(left), next) => (
+                    json!({ "id": left, "type": "leave" }),
+                    if next.is_some() {
+                        Delivery::Behind
+                    } else {
+                        Delivery::Delivered
+                    },
+                ),
+                (None, entered) => {
+                    running.hovered.clone_from(entered);
+                    (
+                        json!({ "id": entered, "type": "enter" }),
+                        Delivery::Delivered,
+                    )
+                }
+            },
         };
         let outcome = running.isolate.call(Offer::Screen, "event", &[event]).await;
         let outcome = Self::replied(running, outcome, now).await;
         self.after(outcome).await;
-        true
+        delivery
     }
 
     pub async fn resize(&mut self, size: Size) {
@@ -493,6 +498,7 @@ impl<E: Engine> Session<E> {
                     focused: None,
                     asked: None,
                     hovered: None,
+                    screen: Screen::next(),
                 });
                 let outcome = Self::asked(&mut running, self.clock.now()).await;
                 self.shown = Shown::Running(running);

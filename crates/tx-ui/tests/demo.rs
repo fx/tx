@@ -9,8 +9,8 @@ use std::{
 use tx_market::manifest::Manifest;
 use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
 use tx_ui::{
-    Assets, Button, Clock, Color, Corners, Launch, Modifiers, Pointed, Pointer, Pointing, Press,
-    Rect, Request, Session, Size, Source, Spot, Stroke, Theme, Variable, load, press,
+    Assets, Button, Clock, Color, Corners, Delivery, Launch, Modifiers, Pointed, Pointer, Pointing,
+    Press, Rect, Request, Session, Size, Source, Spot, Stroke, Theme, Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -574,7 +574,12 @@ fn pointed(
     pointer.pressed(pointing);
     events.extend(pointer.released(session.frame(), pointing));
     for event in events {
-        assert!(block_on(session.point(&event)), "{event:?} was delivered");
+        let screen = session.screen();
+        assert_eq!(
+            block_on(session.point(screen, &event)),
+            Delivery::Delivered,
+            "{event:?}"
+        );
     }
 }
 
@@ -772,15 +777,17 @@ fn the_demonstration_plugin_hears_no_pointer_event_off_its_pointer_screen() {
         Pointed::Hover(Some(String::from("help"))),
         Pointed::Hover(None),
     ] {
-        assert!(block_on(session.point(&event)));
+        let screen = session.screen();
+        assert_eq!(block_on(session.point(screen, &event)), Delivery::Delivered);
     }
     assert_eq!(session.frame().text(), before);
     keys(&mut session, &["tab"]);
-    assert!(block_on(
-        session.point(&Pointed::Hover(Some(String::from("help"))))
-    ));
+    let screen = session.screen();
+    let help = Pointed::Hover(Some(String::from("help")));
+    assert_eq!(block_on(session.point(screen, &help)), Delivery::Delivered);
     let dialogs = session.frame().text().clone();
     assert!(dialogs[0].starts_with("╔═ Dialogs"), "{dialogs:?}");
-    assert!(block_on(session.point(&Pointed::Hover(None))));
+    let left = block_on(session.point(screen, &Pointed::Hover(None)));
+    assert_eq!(left, Delivery::Delivered);
     assert_eq!(session.frame().text(), dialogs);
 }

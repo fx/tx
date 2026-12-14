@@ -2,12 +2,12 @@ use std::{future::Future, pin::Pin, time::Duration};
 
 use tx_plugin::{Engine, Plugin};
 
-use crate::{Frame, Input, Pointed, Press, Sessions, Size};
+use crate::{Delivery, Frame, Input, Pointed, Press, Reach, Screen, Sessions, Size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     Press(Press),
-    Pointer(Pointed),
+    Pointer(Option<Screen>, Pointed),
     Resize(Size),
     ImageArrived,
     Wake,
@@ -17,7 +17,7 @@ impl From<Input> for Message {
     fn from(input: Input) -> Self {
         match input {
             Input::Press(press) => Self::Press(press),
-            Input::Pointer(pointed) => Self::Pointer(pointed),
+            Input::Pointer(screen, pointed) => Self::Pointer(screen, pointed),
         }
     }
 }
@@ -41,8 +41,7 @@ pub struct Update {
     pub answered: bool,
     pub plugin: Option<Plugin>,
     pub clipboard: Option<String>,
-    pub held: bool,
-    pub withheld: bool,
+    pub reach: Reach,
 }
 
 impl Update {
@@ -51,7 +50,7 @@ impl Update {
         Self {
             answered: self.answered || newer.answered,
             clipboard: newer.clipboard.or(self.clipboard),
-            withheld: self.withheld || newer.withheld,
+            reach: self.reach.merged(newer.reach),
             ..newer
         }
     }
@@ -63,7 +62,7 @@ pub async fn serve<E: Engine + Clone>(
     send: &mut dyn FnMut(Update) -> bool,
 ) {
     let mut answered = false;
-    let mut withheld = false;
+    let mut delivery = Delivery::Delivered;
     sessions.wake().await;
     loop {
         let update = Update {
@@ -71,8 +70,12 @@ pub async fn serve<E: Engine + Clone>(
             answered,
             plugin: sessions.plugin().cloned(),
             clipboard: sessions.clipboard(),
-            held: sessions.holds_pointer(),
-            withheld,
+            reach: Reach {
+                screen: sessions.screen(),
+                held: sessions.holds_pointer(),
+                withheld: delivery == Delivery::Withheld,
+                behind: delivery == Delivery::Behind,
+            },
         };
         if !send(update) {
             return;
@@ -80,13 +83,13 @@ pub async fn serve<E: Engine + Clone>(
         let waited = inbox.wait(sessions.until()).await;
         answered = matches!(
             waited,
-            Waited::Message(Message::Press(_) | Message::Pointer(_))
+            Waited::Message(Message::Press(_) | Message::Pointer(..))
         );
-        withheld = false;
+        delivery = Delivery::Delivered;
         match waited {
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
-            Waited::Message(Message::Pointer(pointed)) => {
-                withheld = !sessions.point(&pointed).await;
+            Waited::Message(Message::Pointer(screen, pointed)) => {
+                delivery = sessions.point(screen, &pointed).await;
             }
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
             Waited::Message(Message::ImageArrived) => sessions.image_arrived().await,

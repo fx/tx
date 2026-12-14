@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use serde_json::{Value, json};
 
-use crate::Pointed;
+use crate::{Pointed, Screen};
 
 const NAMES: [(&str, &str); 39] = [
     ("enter", "enter"),
@@ -126,7 +126,7 @@ pub fn pasted(press: Press, clipboard: impl FnOnce() -> Option<String>) -> Press
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     Press(Press),
-    Pointer(Pointed),
+    Pointer(Option<Screen>, Pointed),
 }
 
 #[derive(Debug, Default)]

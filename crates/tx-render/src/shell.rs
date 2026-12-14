@@ -111,9 +111,10 @@ impl Shell {
                 plugin,
             });
         }
+        let caught = self.pointer.receive(&update.frame, update.reach);
         self.frame = Some(update.frame);
         self.answered |= update.answered;
-        self.pointer.receive(update.held, update.withheld);
+        self.pace(caught);
     }
 
     fn deliver(&mut self, input: Option<Input>) {
@@ -128,7 +129,7 @@ impl Shell {
 
     fn pace(&mut self, pointed: impl IntoIterator<Item = Pointed>) {
         for pointed in pointed {
-            let now = self.pacer.input(Input::Pointer(pointed));
+            let now = self.pacer.input(self.pointer.aimed(pointed));
             self.deliver(now);
         }
     }

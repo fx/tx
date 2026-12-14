@@ -522,10 +522,13 @@ fn each_key_is_answered_and_drawn_before_the_next_is_delivered() {
 fn reload_waits_for_the_key_being_answered_and_drops_the_keys_behind_it() {
     let mut pacer = Pacer::default();
     let reload = keyed("f8");
-    let click = Input::Pointer(Pointed::Click {
-        id: String::from("row"),
-        count: 1,
-    });
+    let click = Input::Pointer(
+        None,
+        Pointed::Click {
+            id: String::from("row"),
+            count: 1,
+        },
+    );
     assert_eq!(pacer.input(keyed("a")), Some(keyed("a")));
     assert_eq!(pacer.input(keyed("b")), None);
     assert_eq!(pacer.input(click.clone()), None);
@@ -1411,7 +1414,7 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
         .into_iter()
         .map(|name| Waited::Message(Message::Press(key(name))))
         .chain([
-            Waited::Message(Message::Pointer(Pointed::Hover(None))),
+            Waited::Message(Message::Pointer(None, Pointed::Hover(None))),
             Waited::Message(Message::Wake),
         ])
         .collect();
