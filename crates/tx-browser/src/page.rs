@@ -17,6 +17,7 @@ pub struct Screen {
     pub size: Size,
     pub text: Vec<String>,
     pub inks: Vec<String>,
+    pub shapes: Vec<String>,
 }
 
 impl Screen {
@@ -64,7 +65,7 @@ fn parsed(value: &Value) -> Option<Screen> {
             .map(|line| line.as_str().map(str::to_owned))
             .collect::<Option<Vec<_>>>()
     };
-    let (text, inks) = (lines("text")?, lines("inks")?);
+    let (text, inks, shapes) = (lines("text")?, lines("inks")?, lines("shapes")?);
     Some(Screen {
         size: Size {
             columns: number("columns")?,
@@ -72,6 +73,7 @@ fn parsed(value: &Value) -> Option<Screen> {
         },
         text,
         inks,
+        shapes,
     })
 }
 

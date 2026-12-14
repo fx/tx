@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 18] = [
+pub const SCENARIOS: [(&str, Scenario); 19] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -30,6 +30,10 @@ pub const SCENARIOS: [(&str, Scenario); 18] = [
     ),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
+    (
+        "rules, layers, rounding, outlines and padding draw the cells and shapes the desktop draws",
+        drawn,
+    ),
     (
         "a promise-form dialog takes keys, settles after its flash and refuses a second",
         dialogs,
@@ -185,6 +189,7 @@ fn run_natively(
             size,
             text: session.frame().text(),
             inks: session.frame().inks(),
+            shapes: session.frame().shapes(),
         };
         Native { screen, failure }
     }))
@@ -223,13 +228,15 @@ fn same(web: &Screen, desktop: &Screen) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "the web and the desktop differ at {}x{}\n--- web ---\n{}\n{}\n--- desktop ---\n{}\n{}",
+        "the web and the desktop differ at {}x{}\n--- web ---\n{}\n{}\n{}\n--- desktop ---\n{}\n{}\n{}",
         web.size.columns,
         web.size.rows,
         web.text.join("\n"),
         web.inks.join("\n"),
+        web.shapes.join("\n"),
         desktop.text.join("\n"),
-        desktop.inks.join("\n")
+        desktop.inks.join("\n"),
+        desktop.shapes.join("\n")
     ))
 }
 
@@ -438,6 +445,115 @@ fn demo(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         )),
         (Graphics::WebGl2, false) => {
             return Err(format!("only {lit} pixels of the cursor row's background on screen"));
+        }
+    }
+    page.close()?;
+    Ok(notes)
+}
+
+const PILL: [u8; 3] = [0xff, 0x00, 0xff];
+const RULE: [u8; 3] = [0x00, 0xff, 0x00];
+
+fn near(pixel: image::Rgba<u8>, colour: [u8; 3]) -> bool {
+    pixel
+        .0
+        .iter()
+        .zip(colour)
+        .all(|(channel, wanted)| channel.abs_diff(wanted) < 48)
+}
+
+fn bounds(shot: &image::RgbaImage, colour: [u8; 3]) -> Option<(u32, u32, u32, u32)> {
+    shot.enumerate_pixels()
+        .filter(|(_, _, pixel)| near(**pixel, colour))
+        .fold(None, |found, (x, y, _)| {
+            Some(found.map_or((x, y, x, y), |(left, top, right, bottom)| {
+                (left.min(x), top.min(y), right.max(x), bottom.max(y))
+            }))
+        })
+}
+
+fn rounded(shot: &image::RgbaImage) -> Result<String, String> {
+    let (left, top, right, bottom) =
+        bounds(shot, PILL).ok_or_else(|| String::from("the rounded background was not drawn"))?;
+    let middle = u32::midpoint(top, bottom);
+    let centre = u32::midpoint(left, right);
+    let at = |x: u32, y: u32| *shot.get_pixel(x, y);
+    let corners = [(left, top), (right, top), (left, bottom), (right, bottom)];
+    if corners.iter().any(|&(x, y)| near(at(x, y), PILL)) {
+        return Err(format!(
+            "the background from {left},{top} to {right},{bottom} has a square corner"
+        ));
+    }
+    if !near(at(left, middle), PILL) || !near(at(centre, top), PILL) {
+        return Err(format!(
+            "the background from {left},{top} to {right},{bottom} is not filled along its edges"
+        ));
+    }
+    Ok(format!(
+        "a rounded background {}x{} pixels with its corners cut",
+        right - left + 1,
+        bottom - top + 1
+    ))
+}
+
+fn thin(shot: &image::RgbaImage, ratio: f64) -> Result<String, String> {
+    let (left, top, right, bottom) =
+        bounds(shot, RULE).ok_or_else(|| String::from("the rule was not drawn"))?;
+    let thickness = bottom - top + 1;
+    if f64::from(thickness) > ratio.ceil() {
+        return Err(format!(
+            "the rule from {left},{top} to {right},{bottom} is {thickness} pixels thick"
+        ));
+    }
+    Ok(format!(
+        "a rule {} pixels long and {thickness} pixel thick",
+        right - left + 1
+    ))
+}
+
+fn drawn(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let deployment = context.deployment;
+    let graphics = context.browser.graphics;
+    let mut page = open(context, "?plugin=drawn", HEIGHT)?;
+    let screen = page.shows("drawn")?;
+    same(
+        &screen,
+        &native(
+            deployment,
+            fixtures::MARKETPLACE,
+            fixtures::DRAWN,
+            screen.size,
+            &[],
+        )?,
+    )?;
+    let failed: Vec<String> = page
+        .messages()
+        .into_iter()
+        .filter(|message| message.contains("panicked") || message.starts_with("tx:"))
+        .collect();
+    if !failed.is_empty() {
+        return Err(format!("drawing reported\n{}", failed.join("\n")));
+    }
+    let mut notes = vec![format!(
+        "{} shapes drawn without error, as on the desktop",
+        screen.shapes.len()
+    )];
+    let ratio = page
+        .evaluate("window.devicePixelRatio")?
+        .as_f64()
+        .unwrap_or(1.0);
+    let session = page.session.clone();
+    let shot = page.browser.screenshot(&session)?;
+    match (graphics, bounds(&shot, PILL).is_some()) {
+        (_, true) => {
+            notes.push(rounded(&shot)?);
+            notes.push(thin(&shot, ratio)?);
+        }
+        (Graphics::WebGpu, false) => notes.push(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; rounding and line width are checked in pixels under WebGL 2",
+        )),
+        (Graphics::WebGl2, false) => {
+            return Err(String::from("the rounded background is not on screen"));
         }
     }
     page.close()?;

@@ -91,6 +91,7 @@ fn screen() -> JsValue {
             "rows": size.rows,
             "text": frame.text(),
             "inks": frame.inks(),
+            "shapes": frame.shapes(),
         });
         JsValue::from_str(&shown.to_string())
     })
