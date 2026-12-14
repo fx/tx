@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     rc::Rc,
     sync::{
@@ -13,9 +13,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Cause, Change, Clock, Desktop, DesktopIsolate, Ending, Engine, Entry, Grant, Handle, Identity,
-    Invocation, Isolate, Limits, Offer, Plugin, Reply, Routed, SHORTEST_SLEEP, Shelf, Signal,
-    Streams, block_on, stored_size,
+    Admit, Cause, Clock, Desktop, DesktopIsolate, Ending, Engine, Grant, Handle, Identity,
+    Invocation, Isolate, Limits, Offer, Plugin, Reply, Routed, SHORTEST_SLEEP, Shelf, Shelving,
+    Signal, Sizes, Streams, block_on,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -37,7 +37,7 @@ impl Clock for Manual {
 }
 
 #[derive(Clone, Default)]
-struct Kept(Arc<Mutex<HashMap<String, Entry>>>);
+struct Kept(Arc<Mutex<HashMap<String, BTreeMap<String, String>>>>);
 
 impl Kept {
     fn written(&self) -> usize {
@@ -45,26 +45,52 @@ impl Kept {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
-            .filter(|entry| stored_size(entry) > 2)
+            .filter(|values| !values.is_empty())
             .count()
     }
 }
 
+fn answered<T: 'static>(value: T) -> Shelving<T> {
+    Box::pin(std::future::ready(Ok(value)))
+}
+
 impl Shelf for Kept {
-    fn entry(&self, scope: &str) -> Result<Entry, String> {
+    fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
         let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(held.get(scope).cloned().unwrap_or_default())
+        answered(held.get(scope).and_then(|values| values.get(key)).cloned())
     }
 
-    fn change(&self, scope: &str, change: Change<'_>) -> Result<(), String> {
-        let mut entry = self.entry(scope)?;
-        if change(&mut entry) {
+    fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
+        let admitted = admit(Sizes::default());
+        if admitted.is_ok() {
             self.0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(scope.to_owned(), entry);
+                .entry(scope.to_owned())
+                .or_default()
+                .insert(key.to_owned(), value.to_owned());
         }
-        Ok(())
+        Box::pin(std::future::ready(admitted))
+    }
+
+    fn remove(&self, scope: &str, key: &str) -> Shelving<()> {
+        if let Some(values) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(scope)
+        {
+            values.remove(key);
+        }
+        answered(())
+    }
+
+    fn keys(&self, scope: &str) -> Shelving<Vec<String>> {
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        answered(
+            held.get(scope)
+                .map_or_else(Vec::new, |values| values.keys().cloned().collect()),
+        )
     }
 }
 
