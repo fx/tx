@@ -244,8 +244,16 @@ fn deleted(path: &Path) -> io::Result<()> {
     }
 }
 
-fn remains(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+fn holds_values(path: &Path) -> bool {
+    match fs::read_dir(path) {
+        Ok(entries) => entries.flatten().any(|entry| entry.file_name() != COMPLETE),
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    }
+}
+
+fn empty(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+        && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 fn completed(path: &Path) -> bool {
@@ -280,11 +288,15 @@ pub fn sweep(store: &Store) -> Vec<String> {
     let mut left = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
+        if empty(&path) {
+            drop(fs::remove_dir(&path));
+            continue;
+        }
         if !completed(&path) {
             continue;
         }
         if let Err(error) = emptied(&path)
-            && remains(&path)
+            && holds_values(&path)
         {
             left.push(format!(
                 "the values stored by a removed marketplace are left in {}, which could not be deleted: {error}",
@@ -305,7 +317,8 @@ pub fn finish(store: &Store, aside: Option<Aside>) -> Vec<String> {
     });
     let mut left = sweep(store);
     if let Some((holder, error)) = unmarked
-        && remains(&holder)
+        && !completed(&holder)
+        && holds_values(&holder)
     {
         left.insert(
             0,

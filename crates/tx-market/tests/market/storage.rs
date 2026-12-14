@@ -486,3 +486,80 @@ fn a_marker_already_in_place_is_swept_without_a_warning() {
     assert_eq!(finish(&store, Some(aside)), Vec::<String>::new());
     assert_eq!(listed(&store.removed()), Vec::<String>::new());
 }
+
+fn leftover(sandbox: &Sandbox, holder: &str) -> PathBuf {
+    let store = sandbox.store();
+    write(&store.removed().join(holder).join("tools/notes"), "k", "1").expect("a leftover");
+    finished(sandbox, holder);
+    store.removed().join(holder)
+}
+
+#[test]
+fn a_completed_leftover_in_a_read_only_removed_directory_is_emptied_and_deleted_later() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    let holder = leftover(&sandbox, "tools.1");
+    let first = locked(&store.removed(), || sweep(&store));
+    assert_eq!(first, Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), ["tools.1"]);
+    assert_eq!(listed(&holder), Vec::<String>::new());
+    let again = locked(&store.removed(), || sweep(&store));
+    assert_eq!(again, Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), ["tools.1"]);
+    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), Vec::<String>::new());
+}
+
+#[test]
+fn a_marker_that_cannot_be_deleted_keeps_its_directory_marked_until_a_later_sweep() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    finished(&sandbox, "tools.1");
+    let holder = store.removed().join("tools.1");
+    let first = locked(&holder, || sweep(&store));
+    assert_eq!(first, Vec::<String>::new());
+    assert_eq!(listed(&holder), [".removed"]);
+    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), Vec::<String>::new());
+}
+
+#[test]
+fn an_unreadable_completed_leftover_is_reported_and_deleted_later() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    let holder = leftover(&sandbox, "tools.1");
+    fs::set_permissions(&holder, fs::Permissions::from_mode(0o300)).expect("unreadable");
+    let left = sweep(&store);
+    fs::set_permissions(&holder, fs::Permissions::from_mode(0o700)).expect("readable");
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(
+        left[0].starts_with(&format!(
+            "the values stored by a removed marketplace are left in {}, which could not be deleted: ",
+            holder.display()
+        )),
+        "{left:?}"
+    );
+    assert_eq!(listed(&holder), [".removed", "tools"]);
+    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), Vec::<String>::new());
+}
+
+#[test]
+fn values_moved_back_past_a_read_only_removed_directory_leave_an_empty_directory_a_sweep_deletes() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    write(&notes(&sandbox), "k", "1").expect("a write");
+    let aside = set_aside(&store, "tools")
+        .expect("moved aside")
+        .expect("there was something to move");
+    assert_eq!(locked(&store.removed(), || undo(Some(aside))), "");
+    assert_eq!(read(&notes(&sandbox), "k"), Ok(Some(String::from("1"))));
+    assert_eq!(listed(&store.removed()), ["tools.1"]);
+    assert_eq!(
+        listed(&store.removed().join("tools.1")),
+        Vec::<String>::new()
+    );
+    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), Vec::<String>::new());
+    assert_eq!(read(&notes(&sandbox), "k"), Ok(Some(String::from("1"))));
+}
