@@ -115,7 +115,7 @@ An image's `src` is judged in `tx-ui` when the description is laid out: a local 
 ## Tasks
 
 - [ ] The capability in `tx-market`
-  - [ ] Read `images` as a non-empty array of `https` origins or `true`, refusing an `http` origin and every other shape; record it; show its approval lines, marked new when it widens; manifest, approval and record tests, including a provider's reach shown with its `images`
+  - [ ] Read `images` as a non-empty array of `https` origins or `true`, refusing an `http` origin and every other shape; record it; show its approval lines, marked new when it widens; manifest, approval and record tests, including a provider's reach shown with its `images`, and each capability's own line when one of `fetch` and `images` is a list and the other `true`
 - [ ] The check and the transfer in `tx-plugin`
   - [ ] Carry `images` in the grant; one function deciding whether a `src` is a remote image the grant allows, with the URL implementation [0069](./0069-open-links-on-nodes.md) pins; a table of addresses: `https` on an approved origin, another origin, `http`, credentials, exactly the length bound and one past it, upper-case scheme and host, a relative path, and an origin declared as `true`
   - [ ] The desktop transfer through `fetch`'s client and redirect handling, each hop checked against the `images` origins; the web transfer through the page's request with credentials omitted, no referrer, redirects not followed and the cache mode `no-store`; stopping past the received bound

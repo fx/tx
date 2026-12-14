@@ -494,7 +494,7 @@ tx.command(async () => {
 
 - A plugin MUST NOT run while its manifest declares, for it, a capability or a `uses` the user has not approved. A plugin that declares neither needs no approval.
 - Approval MUST be an explicit act of the user who will run the plugin: a confirmation given interactively, or an option given on the command that states the intent. It MUST NOT be inferred from installing, updating, or having approved something else.
-- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; every origin for `fetch` and for `images`, or, where `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network, and where `images` is, that it can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
+- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
 - A `uses` whose provider cannot be shown — because [Provided Capabilities](#provided-capabilities) finds it missing, not providing, outside the accepted range, refused, or part of a cycle — MUST be shown as unsatisfied and MUST NOT be approved, by a confirmation or by `--approve`. The plugin's capabilities MAY still be approved. Once the provider can be shown, the plugin MUST stay withheld until the user approves that `uses`.
 - The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it and what that provider was shown as able to reach. A record MUST hold nothing else.
 - An entry of a record that this `tx` cannot read MUST count as approving nothing for its plugin, which is then treated exactly as a plugin that was never approved: withheld until approved again when it declares a capability or a `uses`, and run without approval when it declares neither. Such an entry MUST NOT keep the other entries of the record from being read. Writing the record MAY drop such an entry; it MUST keep every entry that was read.
@@ -521,6 +521,12 @@ tx.command(async () => {
 - **GIVEN** a marketplace whose plugin declares `images` to `https://img.example.com` and `fetch` as `true`
 - **WHEN** the user adds it on a terminal
 - **THEN** the request shows that the plugin can load and show pictures from `https://img.example.com`, and says plainly that it can send requests to any address, including addresses on the user's own machine and network
+
+#### Scenario: Approval shows a list and any https address
+
+- **GIVEN** a marketplace whose plugin declares `fetch` to `https://api.example.com` and `images` as `true`
+- **WHEN** the user adds it on a terminal
+- **THEN** the request shows that the plugin can send requests to `https://api.example.com`, and says plainly that it can load and show pictures from any `https` address, including addresses on the user's own machine and network
 
 #### Scenario: Any origin is wider than a list
 
