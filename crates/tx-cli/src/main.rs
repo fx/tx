@@ -27,7 +27,7 @@ use tx_ui::{First, Home, Launch, Opening, Start};
 use crate::{
     directory::{Catalogued, admission, catalog, plugins, withheld},
     headless::Outcome,
-    host::Document,
+    host::Storage,
     usage::{Listed, usage},
 };
 
@@ -167,7 +167,7 @@ fn start(
     let waker = server.waker();
     let listed = environment.clone();
     let directory = Catalogued(environment.clone());
-    let shelf = Arc::new(Document::locate(environment));
+    let shelf = Arc::new(Storage::locate(environment));
     let spawned = thread::Builder::new()
         .name(String::from("tx-plugin"))
         .stack_size(STACK)

@@ -43,7 +43,8 @@ pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
 pub use sleep::{Clock, SHORTEST_SLEEP};
 pub use storage::{
-    Change, Entry, STORAGE_BOUND, Shelf, kept, oversized_storage, rewritten, stored, stored_size,
+    Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit,
+    large_total, large_value, long_key, many_keys, stored,
 };
 pub use tx_json::Name;
 pub use worker::{Answer, Asked, Fetch, Script};
