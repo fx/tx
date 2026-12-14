@@ -263,7 +263,7 @@ type Key = {
 - An interactive node's `id` MUST be a non-empty string, and no two interactive nodes in one description MAY share one. A description violating either is invalid.
 - While a dialog a plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, it takes the keys, per [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms); a focused node in the description beneath it receives none.
 - Keys MUST be delivered in the order pressed, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
-- Ctrl+Shift+C is one of the reserved keys, on every target and whether or not anything is selected; it copies the selection under [Selection and Copying](#selection-and-copying). Ctrl+C without Shift is an ordinary key and reaches the plugin.
+- Ctrl+Shift+C is one of the reserved keys, on every target and whether or not anything is selected; it copies the selection under [Selection and Copying](#selection-and-copying) wherever the host receives it. On the web a browser may take it for a command of its own before the page receives it, which [Architecture: Reserved Keys](../architecture/index.md#reserved-keys) records as the maintainer's documented exception. Ctrl+C without Shift is an ordinary key and reaches the plugin.
 
 #### Scenario: A focused node takes its keys first
 
@@ -327,7 +327,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - A double click away from any click target MUST select the word under the pointer: the run of cells on that row that show a character other than a space, bounded by blank cells, line glyphs and the edge of the screen. Only a line glyph the host drew, under [Drawing](#drawing), bounds a word; a box-drawing character a text node supplied is part of the word like any other character. A double click on a blank cell or a line glyph selects nothing. A triple click away from any click target MUST select the whole row.
 - Over a click target, a second and third click are clicks with their count under [Pointer Input](#pointer-input), and select nothing.
 - Selected cells MUST be shown under the theme's selection highlight, which [Theming: Highlights](../theming/index.md#highlights) owns. The selection marks cells, not content: it stays on the same cells when a new description is drawn, and cells that a smaller screen no longer has are not selected.
-- Releasing the button after a press that moved, and after a double or triple click that selected something, MUST copy the selection. Ctrl+Shift+C MUST copy the selection, and does nothing when nothing is selected.
+- Releasing the button after a press that moved, and after a double or triple click that selected something, MUST copy the selection. Ctrl+Shift+C MUST copy the selection wherever the host receives it, and does nothing when nothing is selected. On the web a browser may take Ctrl+Shift+C before the page receives it, and then neither copies the selection nor clears it; there, releasing the button is how the user copies.
 - The copied text MUST be built from what the selected cells show when it is copied: on each row, the characters of the selected cells from left to right, with a blank cell and a cell holding a line glyph each copied as a space — only a line the host drew, under [Drawing](#drawing); a box-drawing character a text node supplied copies as itself; a two-cell character copied whole when either of its cells is selected; trailing spaces removed from every row; and the rows joined by line feeds. Text that is empty once built MUST NOT be written, leaving the clipboard as it was.
 - Copying MUST NOT need a capability, MUST NOT run any plugin, and MUST NOT tell a plugin what was selected or copied. Where the platform refuses the write, the clipboard is left as it was and nothing fails.
 - The selection stays shown after it is copied, until the user presses any key other than Ctrl+Shift+C, clicks without moving, or starts another selection. A key that clears the selection is still handled as it would be otherwise; a modifier pressed on its own is not a key press. A click without moving that lands on a click target is also delivered as a click.
@@ -365,7 +365,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 
 #### Scenario: Ctrl+Shift+C never reaches the plugin
 
-- **GIVEN** a plugin that records every key it receives, with nothing selected
+- **GIVEN** a plugin that records every key it receives, with nothing selected, on the desktop or in a browser that lets the page take Ctrl+Shift+C
 - **WHEN** the user presses Ctrl+Shift+C, then selects text and presses Ctrl+Shift+C again
 - **THEN** the plugin recorded neither press, the clipboard was unchanged by the first, and the second copied the selection
 
@@ -480,7 +480,7 @@ Everything on screen is drawn, so there is no text the platform could select on 
 
 ### Why Ctrl+Shift+C
 
-Ctrl+Shift+C is the copy key of terminals on Linux, which is the look `tx` takes, and it leaves Ctrl+C to plugins, for which it often means "stop". It is reserved whether or not anything is selected, so what it does never depends on something the plugin cannot see. Copying on release is the other terminal convention and needs no key at all.
+Ctrl+Shift+C is the copy key of terminals on Linux, which is the look `tx` takes, and it leaves Ctrl+C to plugins, for which it often means "stop". It is reserved whether or not anything is selected, so what it does never depends on something the plugin cannot see. Copying on release is the other terminal convention and needs no key at all, which is why the maintainer kept Ctrl+Shift+C when a browser was found to take it for itself: on the web, where a browser may claim the key, releasing a selection still copies, as [Architecture: Reserved Keys](../architecture/index.md#reserved-keys) records.
 
 ### Font
 
@@ -528,3 +528,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-13 | Add `rule`, `layer`, `round`, `outline` and padding; draw frames, rules and backgrounds as shapes over line glyphs; stretch containers across their parent | [0061-draw-shapes-and-layers](../../changes/0061-draw-shapes-and-layers.md) |
 | 2026-12-13 | Deliver clicks, entering and leaving to nodes that ask with `click` and `hover`; show a pointing cursor and a hover highlight over click targets; resolve whether plugins receive pointer events | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Select cells with the pointer on every screen and copy them as text, on release and with Ctrl+Shift+C; resolve whether text on screen can be selected | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
+| 2026-12-14 | By the maintainer's decision, Ctrl+Shift+C copies wherever the host receives it; on the web a browser may take it first, and releasing a selection is how the user copies there | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
