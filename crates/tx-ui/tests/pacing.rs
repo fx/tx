@@ -205,6 +205,23 @@ fn a_fast_stream_asks_for_one_description_per_frame_drawn() {
 }
 
 #[test]
+fn chunks_ready_before_the_stream_is_paced_are_delivered_together_before_one_description() {
+    let engine = Streaming::default();
+    let mut session = engine.session();
+    let viewed = engine.views();
+    engine.arrive(5);
+    assert!(block_on(session.resume()));
+    assert_eq!(engine.held(), 0);
+    assert_eq!(engine.views(), viewed + 1);
+    assert_eq!(first(&session), "01234");
+    assert!(session.paced().is_some());
+    engine.arrive(3);
+    assert!(!block_on(session.resume()));
+    assert_eq!(engine.held(), 3);
+    assert_eq!(engine.views(), viewed + 1);
+}
+
+#[test]
 fn a_key_is_never_held_behind_chunks() {
     let engine = Streaming::default();
     let mut session = engine.session();
