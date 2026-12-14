@@ -591,7 +591,7 @@ changes:
   - id: "0069"
     name: open-links-on-nodes
     path: changes/0069-open-links-on-nodes.md
-    description: Let a node's href name an http, https or mailto address the host opens on a click or on Enter while the link is focused, without running the plugin and with no capability, showing where a click and Enter lead on the bottom rows first, host always whole, and opening nothing on the web without a user activation
+    description: Let a node's or an image's href name an http, https or mailto address the host opens on a click or on Enter while the link is focused, without running the plugin and with no capability, showing where a click and Enter lead on the bottom rows first, host always whole, and opening nothing on the web without a user activation
     spec: ui
     status: draft
     depends_on: ["0062"]
