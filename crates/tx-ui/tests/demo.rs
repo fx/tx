@@ -9,8 +9,8 @@ use std::{
 use tx_market::manifest::Manifest;
 use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
 use tx_ui::{
-    Assets, Clock, Color, Corners, Launch, Modifiers, Press, Rect, Request, Session, Size, Source,
-    Stroke, Theme, Variable, load, press,
+    Assets, Button, Clock, Color, Corners, Launch, Modifiers, Pointed, Pointer, Pointing, Press,
+    Rect, Request, Session, Size, Source, Spot, Stroke, Theme, Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -485,7 +485,7 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
             "│ └──────────────────────────────────────────────────────┘ │",
             "╰──────────────────────────────────────────────────────────╯",
             "",
-            "Tab tasks",
+            "Tab pointer",
         ]
     );
     let strokes: Vec<Stroke> = frame.lines().iter().map(|line| line.stroke).collect();
@@ -543,13 +543,244 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
 }
 
 #[test]
-fn the_demonstration_plugin_reaches_its_drawing_and_returns_to_its_tasks_by_tab() {
+fn the_demonstration_plugin_reaches_its_drawing_and_pointer_screens_and_returns_by_tab() {
     let mut session = open();
     keys(&mut session, &["tab", "tab", "tab"]);
     assert!(session.frame().text()[0].starts_with("╭─drawing"));
     keys(&mut session, &["j", "tab"]);
+    assert!(session.frame().text()[0].starts_with("╭─pointer"));
+    keys(&mut session, &["tab"]);
     assert_eq!(
         session.frame().text()[1],
         "│> [x] describe a screen as a tree of nodes                │"
     );
+}
+
+fn pointed(
+    session: &mut Session<Desktop>,
+    pointer: &mut Pointer,
+    column: u16,
+    row: u16,
+    count: u32,
+) {
+    let at = Some(Spot { column, row });
+    let pointing = Pointing {
+        at,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+        count,
+    };
+    let mut events = pointer.moved(session.frame(), at);
+    pointer.pressed(pointing);
+    events.extend(pointer.released(session.frame(), pointing));
+    for event in events {
+        assert!(block_on(session.point(&event)), "{event:?} was delivered");
+    }
+}
+
+#[test]
+fn the_demonstration_plugin_s_pointer_screen_lays_out_its_targets_and_region() {
+    let session = open_on(&Manual::default(), SIZE, &["pointer"]);
+    assert_eq!(session.failure(), None);
+    let frame = session.frame();
+    assert_eq!(
+        frame.text()[..14],
+        [
+            "╭─pointer──────────────────────────────────────────────────╮",
+            "│ > alpha                                             pin  │",
+            "│   beta                                              pin  │",
+            "│   gamma                                             pin  │",
+            "│ ──────────────────────────────────────────────────────── │",
+            "│ opened none                                       clear  │",
+            "│ ┌─help─────────────────────────────────────────────────┐ │",
+            "│ │point here, or press h                                │ │",
+            "│ │                                                      │ │",
+            "│ └──────────────────────────────────────────────────────┘ │",
+            "│ heard -                                                  │",
+            "╰──────────────────────────────────────────────────────────╯",
+            "",
+            "j/k choose  enter open  p pin  c clear  h help  Tab tasks",
+        ]
+    );
+    let targets: Vec<(&str, Rect, Corners)> = frame
+        .targets()
+        .iter()
+        .map(|target| (target.id.as_str(), target.area, target.corners))
+        .collect();
+    let row = |y| Rect {
+        x: 2,
+        y,
+        width: 56,
+        height: 1,
+    };
+    let pin = |y| Rect {
+        x: 53,
+        y,
+        width: 5,
+        height: 1,
+    };
+    assert_eq!(
+        targets,
+        [
+            ("item:0", row(1), Corners::default()),
+            ("pin:0", pin(1), Corners::ROUND),
+            ("item:1", row(2), Corners::default()),
+            ("pin:1", pin(2), Corners::ROUND),
+            ("item:2", row(3), Corners::default()),
+            ("pin:2", pin(3), Corners::ROUND),
+            (
+                "clear",
+                Rect {
+                    x: 51,
+                    y: 5,
+                    width: 7,
+                    height: 1,
+                },
+                Corners::ROUND
+            ),
+        ]
+    );
+    let regions: Vec<(&str, Rect)> = frame
+        .regions()
+        .iter()
+        .map(|region| (region.id.as_str(), region.area))
+        .collect();
+    assert_eq!(
+        regions,
+        [(
+            "help",
+            Rect {
+                x: 2,
+                y: 6,
+                width: 56,
+                height: 4,
+            }
+        )]
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
+    let mut session = open_on(&Manual::default(), SIZE, &["pointer"]);
+    let mut pointer = Pointer::default();
+    pointed(&mut session, &mut pointer, 10, 2, 1);
+    assert_eq!(
+        session.frame().text()[2],
+        "│ > beta                                              pin  │"
+    );
+    assert_eq!(
+        session.frame().text()[10],
+        "│ heard click item:1 x1                                    │"
+    );
+    pointed(&mut session, &mut pointer, 10, 3, 1);
+    pointed(&mut session, &mut pointer, 10, 3, 2);
+    assert_eq!(
+        session.frame().text()[5],
+        "│ opened gamma                                      clear  │"
+    );
+    assert_eq!(
+        session.frame().text()[10],
+        "│ heard click item:2 x2                                    │"
+    );
+    pointed(&mut session, &mut pointer, 55, 1, 1);
+    assert_eq!(
+        session.frame().text()[1],
+        "│   alpha                                          pinned  │"
+    );
+    assert_eq!(
+        session.frame().text()[3],
+        "│ > gamma                                             pin  │"
+    );
+    pointed(&mut session, &mut pointer, 30, 7, 1);
+    assert_eq!(
+        session.frame().text()[10],
+        "│ heard enter help                                         │"
+    );
+    assert_eq!(
+        session.frame().text()[7],
+        "│ │click a row to choose it, double click to open it     │ │"
+    );
+    pointed(&mut session, &mut pointer, 54, 5, 1);
+    assert_eq!(
+        session.frame().text()[10],
+        "│ heard click clear x1                                     │"
+    );
+    assert_eq!(
+        session.frame().text()[7],
+        "│ │point here, or press h                                │ │"
+    );
+    assert_eq!(
+        session.frame().text()[1],
+        "│ > alpha                                             pin  │"
+    );
+    assert_eq!(
+        session.frame().text()[5],
+        "│ opened none                                       clear  │"
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_s_pointer_screen_does_by_key_what_the_pointer_does() {
+    let mut session = open_on(&Manual::default(), SIZE, &["pointer"]);
+    keys(&mut session, &["j", "j", "enter", "k", "p", "h"]);
+    let text = session.frame().text();
+    assert_eq!(
+        text[2],
+        "│ > beta                                           pinned  │"
+    );
+    assert_eq!(
+        text[5],
+        "│ opened gamma                                      clear  │"
+    );
+    assert_eq!(
+        text[7],
+        "│ │click a row to choose it, double click to open it     │ │"
+    );
+    assert_eq!(
+        text[8],
+        "│ │click pin to pin a row, clear to start again          │ │"
+    );
+    keys(&mut session, &["p", "c", "h", "down", "up"]);
+    let text = session.frame().text();
+    assert_eq!(
+        text[1],
+        "│ > alpha                                             pin  │"
+    );
+    assert_eq!(
+        text[2],
+        "│   beta                                              pin  │"
+    );
+    assert_eq!(
+        text[5],
+        "│ opened none                                       clear  │"
+    );
+    assert_eq!(
+        text[7],
+        "│ │point here, or press h                                │ │"
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_hears_no_pointer_event_off_its_pointer_screen() {
+    let mut session = open();
+    let before = session.frame().text().clone();
+    for event in [
+        Pointed::Click {
+            id: String::from("item:1"),
+            count: 1,
+        },
+        Pointed::Hover(Some(String::from("help"))),
+        Pointed::Hover(None),
+    ] {
+        assert!(block_on(session.point(&event)));
+    }
+    assert_eq!(session.frame().text(), before);
+    keys(&mut session, &["tab"]);
+    assert!(block_on(
+        session.point(&Pointed::Hover(Some(String::from("help"))))
+    ));
+    let dialogs = session.frame().text().clone();
+    assert!(dialogs[0].starts_with("╔═ Dialogs"), "{dialogs:?}");
+    assert!(block_on(session.point(&Pointed::Hover(None))));
+    assert_eq!(session.frame().text(), dialogs);
 }

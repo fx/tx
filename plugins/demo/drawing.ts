@@ -58,5 +58,5 @@ export const drawingView = (): Node[] => [
     padX: 1,
     children: [panels(), { type: "rule" }, badges(), layered()],
   },
-  { type: "text", text: "Tab tasks", variable: "chrome" },
+  { type: "text", text: "Tab pointer", variable: "chrome" },
 ];

@@ -427,7 +427,13 @@ impl Deployment {
                 .to_string()
                 .as_bytes(),
         )?;
-        for module in ["index.ts", "dialogs.ts", "grid.ts", "drawing.ts"] {
+        for module in [
+            "index.ts",
+            "dialogs.ts",
+            "grid.ts",
+            "drawing.ts",
+            "pointer.ts",
+        ] {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
             write(&demo.join(module), &bytes)?;
         }
@@ -445,6 +451,7 @@ impl Deployment {
             "dialogs.ts",
             "grid.ts",
             "drawing.ts",
+            "pointer.ts",
             "words.ts",
             "wordcount.ts",
             "assets/disc.png",

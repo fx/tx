@@ -1,6 +1,7 @@
 import { dialogsEvent, dialogsView } from "./dialogs.ts";
 import { drawingView } from "./drawing.ts";
 import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
+import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
 
 interface Task {
   readonly label: string;
@@ -29,7 +30,7 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" | "grid" | "drawing" = "tasks";
+let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -144,10 +145,19 @@ const view = (size: Size): Node => {
   if (screen === "drawing") {
     return { type: "col", gap: 1, children: drawingView() };
   }
+  if (screen === "pointer") {
+    return { type: "col", gap: 1, children: pointerView() };
+  }
   return tasksView(size);
 };
 
-const next = { tasks: "dialogs", dialogs: "grid", grid: "drawing", drawing: "tasks" } as const;
+const next = {
+  tasks: "dialogs",
+  dialogs: "grid",
+  grid: "drawing",
+  drawing: "pointer",
+  pointer: "tasks",
+} as const;
 
 const key = (pressed: Key): void => {
   if (pressed.key === "tab") {
@@ -156,6 +166,10 @@ const key = (pressed: Key): void => {
   }
   if (screen === "grid") {
     gridKey(pressed);
+    return;
+  }
+  if (screen === "pointer") {
+    pointerKey(pressed);
     return;
   }
   if (screen === "dialogs" || screen === "drawing") {
@@ -175,6 +189,12 @@ const key = (pressed: Key): void => {
 };
 
 const event = (happened: NodeEvent): void => {
+  if (happened.type !== "submit" && happened.type !== "cancel") {
+    if (screen === "pointer") {
+      pointerEvent(happened);
+    }
+    return;
+  }
   if (screen === "grid") {
     if (!gridEvent(happened)) {
       screen = "tasks";
@@ -195,6 +215,9 @@ const open = (args: readonly string[]): void => {
   }
   if (args.includes("drawing")) {
     screen = "drawing";
+  }
+  if (args.includes("pointer")) {
+    screen = "pointer";
   }
 };
 
