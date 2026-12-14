@@ -517,7 +517,7 @@ mod tests {
         );
         assert!(!host.outstanding());
         assert_eq!(host.until(), None);
-        assert_eq!(host.request(1, "sleep", "30", None), None);
+        assert_eq!(host.request(1, "sleep", "100", None), None);
         assert_eq!(
             host.request(2, "sleep", "\"0\"", None),
             Some(UNKNOWN.to_owned())

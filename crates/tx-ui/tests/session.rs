@@ -1,4 +1,15 @@
-use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    fs,
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, SHORTEST_SLEEP, block_on};
@@ -1381,13 +1392,26 @@ fn a_flood_of_messages_does_not_hold_back_the_confirmation_flash() {
 
 const WAKER: &str = "let shown = \"asleep\";\nvoid tx.sleep(0).then(() => {\n  shown = \"awake\";\n});\ntx.mount({ view: () => ({ type: \"text\", text: shown }) });\n";
 
-struct Dozing(VecDeque<Waited>);
+#[derive(Clone, Default)]
+struct Atomic(Arc<AtomicU64>);
+
+impl Clock for Atomic {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct Dozing {
+    clock: Atomic,
+    script: VecDeque<Waited>,
+}
 
 impl Inbox for Dozing {
     fn wait(&mut self, _: Option<Duration>) -> Waiting<'_> {
-        std::thread::sleep(SHORTEST_SLEEP);
+        let step = u64::try_from(SHORTEST_SLEEP.as_millis()).unwrap_or(u64::MAX);
+        self.clock.0.fetch_add(step, Ordering::SeqCst);
         Box::pin(std::future::ready(
-            self.0.pop_front().unwrap_or(Waited::Closed),
+            self.script.pop_front().unwrap_or(Waited::Closed),
         ))
     }
 }
@@ -1395,8 +1419,22 @@ impl Inbox for Dozing {
 #[test]
 fn the_loop_wakes_a_plugin_whose_sleep_has_ended_and_draws_it() {
     let clock = Manual::default();
-    let sessions = Market::new(WAKER).sessions_tall(&clock);
-    let mut inbox = Dozing(VecDeque::from([Waited::Timeout]));
+    let engine = Atomic::default();
+    let market = Market::new(WAKER);
+    let sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()).timing(Arc::new(engine.clone())),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Plugin(market.launch(&[])),
+        },
+        Rc::new(clock.clone()),
+        Box::new(Served(market.launch(&[]))),
+        TALL,
+    ));
+    let mut inbox = Dozing {
+        clock: engine,
+        script: VecDeque::from([Waited::Timeout]),
+    };
     let mut seen = Vec::new();
     block_on(serve(sessions, &mut inbox, &mut |update: Update| {
         seen.push(update.frame.text().into_iter().next().unwrap_or_default());
