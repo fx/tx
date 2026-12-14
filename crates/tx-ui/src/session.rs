@@ -9,10 +9,10 @@ use tx_plugin::{
 };
 
 use crate::{
-    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Node, Pointed, Press,
-    Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
+    Content, Delivery, Description, Drawing, Frame, Interactive, Node, Pointed, Press, Reserved,
+    Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
-    layout, validate,
+    layout, normalised, validate,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -268,10 +268,16 @@ impl<E: Engine> Session<E> {
 
     pub async fn press(&mut self, press: &Press) {
         match press {
-            Press::Key(key) => self.key(key, None).await,
-            Press::Paste { key, text } => self.key(key, Some(text)).await,
+            Press::Key(key) => {
+                self.offer(Act::of(key), Some(("key", key.to_value())))
+                    .await;
+            }
+            Press::Paste(text) => {
+                let passed = normalised(text).map(|text| ("paste", Value::from(text)));
+                self.offer(Act::Paste(text.clone()), passed).await;
+            }
             Press::Reserved(Reserved::Reload) => self.start(true).await,
-            Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
+            Press::Pasting | Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
         }
     }
 
@@ -540,12 +546,11 @@ impl<E: Engine> Session<E> {
         Self::asked(running, now).await
     }
 
-    async fn key(&mut self, key: &Key, pasted: Option<&str>) {
+    async fn offer(&mut self, act: Act, passed: Option<(&str, Value)>) {
         let now = self.clock.now();
         let Shown::Running(running) = &mut self.shown else {
             return;
         };
-        let act = Act::of(key, pasted);
         if let Some(asked) = &mut running.asked {
             if let Some(outcome) = asked.dialog.act(&act, now) {
                 let id = asked.id;
@@ -568,9 +573,12 @@ impl<E: Engine> Session<E> {
                 return;
             }
             Answer::Passed => {
+                let Some((member, argument)) = passed else {
+                    return;
+                };
                 running
                     .isolate
-                    .call(Offer::Screen, "key", &[key.to_value()])
+                    .call(Offer::Screen, member, &[argument])
                     .await
             }
             Answer::Settled(event) => {

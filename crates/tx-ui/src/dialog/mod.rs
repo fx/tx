@@ -49,11 +49,8 @@ pub enum Act {
 }
 
 impl Act {
-    pub fn of(key: &Key, pasted: Option<&str>) -> Self {
+    pub fn of(key: &Key) -> Self {
         let held = |modifier| key.modifiers.holds(modifier);
-        if key.pastes() {
-            return Self::Paste(pasted.unwrap_or_default().to_owned());
-        }
         if held(Modifier::Ctrl) || held(Modifier::Alt) || held(Modifier::Meta) {
             return Self::Other;
         }

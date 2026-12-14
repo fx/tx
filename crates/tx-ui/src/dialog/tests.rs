@@ -131,18 +131,10 @@ fn keys_are_read_as_what_a_dialog_does_with_them() {
         (key("up", None, Some(Modifier::Alt)), Act::Other),
         (key("enter", None, Some(Modifier::Meta)), Act::Other),
         (key("f2", None, None), Act::Other),
-        (
-            key("v", Some("v"), Some(Modifier::Ctrl)),
-            Act::Paste(String::new()),
-        ),
     ];
     for (key, act) in cases {
-        assert_eq!(Act::of(&key, None), act, "{key:?}");
+        assert_eq!(Act::of(&key), act, "{key:?}");
     }
-    assert_eq!(
-        Act::of(&key("v", None, Some(Modifier::Ctrl)), Some("ab\ncd")),
-        Act::Paste(String::from("ab\ncd"))
-    );
 }
 
 #[test]

@@ -721,3 +721,32 @@ fn a_kept_plugin_reloaded_from_its_approval_screen_is_shown_and_drawn_once() {
     block_on(sessions.open(directory.launch("gated-viewer")));
     assert_eq!(shown(&sessions), "fresh views 2 60");
 }
+
+#[test]
+fn nothing_is_pasted_into_the_approval_screen_or_reaches_the_plugin_approved_after_it() {
+    let market = Market::new();
+    market.write(
+        "gated",
+        "let pasted = \"none\";\ntx.mount({\n  view: () => ({ type: \"text\", text: `pasted ${pasted}` }),\n  paste: (text: string) => { pasted = text; },\n});\n",
+    );
+    let directory = Listed::of(&market);
+    let Opening::Approval(approval) = directory.open("gated") else {
+        panic!("the plugin is withheld");
+    };
+    let mut sessions = start_with(&directory, Home::Unclaimed, First::Approval(approval));
+    let ctrl_v = press(
+        "v",
+        Some("v"),
+        Modifiers::default().with(Modifier::Ctrl, true),
+    )
+    .expect("a key the table knows");
+    block_on(sessions.press(&ctrl_v));
+    block_on(sessions.press(&tx_ui::pasted(ctrl_v, || Some(String::from("y")))));
+    block_on(sessions.press(&Press::Paste(String::from("y"))));
+    assert!(directory.approved.borrow().is_empty());
+    assert!(shown(&sessions).starts_with("gated needs your approval"));
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), "pasted none");
+    block_on(sessions.press(&Press::Paste(String::from("ab"))));
+    assert_eq!(shown(&sessions), "pasted ab");
+}
