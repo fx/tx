@@ -94,6 +94,7 @@ docs/       specs, change documents, and the plugin guide
 ```sh
 mise run demo:desktop      # the desktop window, opening on its launcher
 mise run demo:web          # the web bundle, served on a local address it prints
+mise run demo:stream       # the stream screen's source at http://127.0.0.1:7357, for demo:desktop
 ```
 
 ## Releases

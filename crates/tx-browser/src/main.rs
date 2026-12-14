@@ -4,6 +4,7 @@ mod page;
 mod scenarios;
 mod server;
 mod socket;
+mod source;
 
 use std::{
     env,
@@ -31,6 +32,10 @@ fn serve(bundle: &Path) -> Result<usize, String> {
     }
     let server = server::Server::start(bundle.to_path_buf(), bundle.join("marketplaces"))?;
     println!("serving {} at {}", bundle.display(), server.address(""));
+    match source::listen(source::PORT) {
+        Ok(address) => println!("streaming the demonstration source at {address}"),
+        Err(reason) => println!("{reason}; serving the bundle without it"),
+    }
     println!(
         "open {} for the demonstration plugin; stop with Ctrl-C",
         server.address("?plugin=demo")
@@ -40,10 +45,21 @@ fn serve(bundle: &Path) -> Result<usize, String> {
     }
 }
 
+fn stream() -> Result<usize, String> {
+    let address = source::listen(source::PORT)?;
+    println!("streaming the demonstration source at {address}; stop with Ctrl-C");
+    loop {
+        thread::park();
+    }
+}
+
 fn run() -> Result<usize, String> {
     let root = env::current_dir().map_err(|error| error.to_string())?;
     if env::args_os().nth(1).is_some_and(|first| first == "prune") {
         return prune(&root);
+    }
+    if env::args_os().nth(1).is_some_and(|first| first == "stream") {
+        return stream();
     }
     if env::args_os().nth(1).is_some_and(|first| first == "serve") {
         let bundle = env::args_os()

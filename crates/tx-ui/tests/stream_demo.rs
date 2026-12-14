@@ -1,0 +1,183 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
+
+use tempfile::TempDir;
+use tx_plugin::{Desktop, Grant, Limits, Plugin, block_on};
+use tx_ui::{Launch, Modifiers, Session, Size, Steady, press};
+
+const SIZE: Size = Size {
+    columns: 60,
+    rows: 12,
+};
+
+const SOURCE: &str = "http://127.0.0.1:7357/";
+
+fn demo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo")
+}
+
+fn copied(source: &str) -> TempDir {
+    let market = tempfile::tempdir().expect("a temporary directory");
+    for entry in fs::read_dir(demo()).expect("the demonstration marketplace") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_some_and(|extension| extension == "ts") {
+            let text = fs::read_to_string(&path).expect("a module");
+            let name = path.file_name().expect("a name");
+            fs::write(market.path().join(name), text.replace(SOURCE, source))
+                .expect("the module is copied");
+        }
+    }
+    market
+}
+
+struct Rig {
+    session: Session<Desktop>,
+    woken: mpsc::Receiver<()>,
+    _market: TempDir,
+}
+
+impl Rig {
+    fn new(source: &str, grant: Grant) -> Self {
+        let market = copied(source);
+        let (wake, woken) = mpsc::channel();
+        let engine = Desktop::new("3.0.0-test", Limits::default()).serving(
+            Some(Arc::new(move || {
+                let _ = wake.send(());
+            })),
+            Arc::new(Vec::new),
+        );
+        let session = block_on(Session::open(
+            engine,
+            Launch {
+                plugin: Plugin {
+                    marketplace: market.path().to_path_buf(),
+                    entry: String::from("index.ts"),
+                    grant,
+                    ..Plugin::default()
+                },
+                name: String::from("demo"),
+                args: vec![String::from("stream")],
+            },
+            Rc::new(Steady::started()),
+            SIZE,
+        ));
+        Self {
+            session,
+            woken,
+            _market: market,
+        }
+    }
+
+    fn key(&mut self, name: &str) {
+        let pressed = press(name, None, Modifiers::default()).expect("a key the table knows");
+        block_on(self.session.press(&pressed));
+    }
+
+    fn text(&self) -> Vec<String> {
+        self.session.frame().text()
+    }
+
+    fn until(&mut self, shown: &str) {
+        while !self.text().iter().any(|line| line.contains(shown)) {
+            if let Some(mark) = self.session.paced() {
+                block_on(self.session.drawn(mark));
+                continue;
+            }
+            self.woken
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("{shown:?} is never shown: {:?}", self.text()));
+            block_on(self.session.resume());
+        }
+    }
+}
+
+fn closed(mut stream: &TcpStream) -> bool {
+    let mut byte = [0];
+    match stream.read(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(error) => !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+    }
+}
+
+fn chunk(bytes: &[u8]) -> Vec<u8> {
+    let mut framed = format!("{:x}\r\n", bytes.len()).into_bytes();
+    framed.extend_from_slice(bytes);
+    framed.extend_from_slice(b"\r\n");
+    framed
+}
+
+fn source() -> (String, mpsc::Sender<Vec<u8>>, mpsc::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let origin = format!("http://{}", listener.local_addr().expect("an address"));
+    let (say, said) = mpsc::channel::<Vec<u8>>();
+    let (hear, heard) = mpsc::channel();
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = BufReader::new(&stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+            line.clear();
+        }
+        drop(stream.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"));
+        stream
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .expect("a read timeout");
+        loop {
+            if let Ok(bytes) = said.try_recv() {
+                drop(stream.write_all(&chunk(&bytes)));
+            }
+            if closed(&stream) {
+                let _ = hear.send(());
+                return;
+            }
+        }
+    });
+    (origin, say, heard)
+}
+
+#[test]
+fn the_demonstration_streams_its_source_and_closes_it_while_it_waits() {
+    let (origin, say, heard) = source();
+    let mut rig = Rig::new(
+        &format!("{origin}/"),
+        Grant {
+            fetch: vec![origin.clone()],
+            ..Grant::default()
+        },
+    );
+    assert!(rig.text()[0].starts_with(&format!("┌─stream from {origin}/")));
+    rig.key("s");
+    rig.until("streaming: HTTP 200");
+    say.send(b"caf\xc3".to_vec()).expect("the source listens");
+    rig.until("caf");
+    say.send(b"\xa9 au lait\nsecond".to_vec())
+        .expect("the source listens");
+    rig.until("second");
+    let text = rig.text();
+    assert!(text[1].starts_with("│café au lait"), "{text:?}");
+    assert!(text[2].starts_with("│second"), "{text:?}");
+    rig.key("c");
+    rig.until("closed: close() dropped the connection");
+    heard
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the source sees its connection closed");
+}
+
+#[test]
+fn the_demonstration_shows_a_stream_it_may_not_open_failing() {
+    let mut rig = Rig::new(SOURCE, Grant::default());
+    rig.key("c");
+    rig.key("s");
+    rig.until("failed: tx.fetch is refused");
+}

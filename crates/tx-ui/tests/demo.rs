@@ -634,8 +634,8 @@ fn the_demonstration_plugin_s_drawing_turns_its_spinners_without_running_the_plu
 }
 
 #[test]
-fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_and_timer_screens_and_returns_by_tab()
-{
+fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_timer_storage_and_stream_screens_and_returns_by_tab()
+ {
     let mut session = open();
     keys(&mut session, &["tab", "tab", "tab"]);
     assert!(session.frame().text()[0].starts_with("╭─drawing"));
@@ -648,6 +648,12 @@ fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_and_timer_screens_
     keys(&mut session, &["tab"]);
     assert!(session.frame().text()[0].starts_with("┌─storage"));
     keys(&mut session, &["w", "tab"]);
+    assert!(
+        session.frame().text()[0].starts_with("┌─stream from http://127.0.0.1:7357/"),
+        "{:?}",
+        session.frame().text()
+    );
+    keys(&mut session, &["tab"]);
     assert_eq!(
         session.frame().text()[1],
         "│> [x] describe a screen as a tree of nodes                │"

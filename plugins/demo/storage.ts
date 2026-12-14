@@ -46,7 +46,7 @@ export const storageView = (): Node[] => [
   },
   {
     type: "text",
-    text: "w write   r read   l list   p list notes/   d remove   Tab tasks",
+    text: "w write   r read   l list   p list notes/   d remove   Tab stream",
     variable: "chrome",
   },
 ];
