@@ -471,7 +471,7 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
     assert_eq!(session.failure(), None);
     let frame = session.frame();
     assert_eq!(
-        frame.text()[..15],
+        frame.text()[..17],
         [
             "╭─drawing──────────────────────────────────────────────────╮",
             "│ ╭─round─╮ │ ┌─outline──┐ │                               │",
@@ -481,6 +481,8 @@ fn the_demonstration_plugin_draws_shapes_on_a_screen_of_its_own() {
             "│ ╰───────╯ │ └──────────┘ │                               │",
             "│ ──────────────────────────────────────────────────────── │",
             "│  ready    3 new                                          │",
+            "│ ◐                                                        │",
+            "│ fetching ◐ turned by the host, not the plugin            │",
             "│ a─b │ c: text keeps its own lines when copied            │",
             "│ ┌─under─── over the frame ─────────────────────────────┐ │",
             "│ │                                                      │ │",
@@ -572,12 +574,59 @@ fn the_demonstration_plugin_s_drawing_copies_its_text_without_the_lines_it_drew(
         copied("                 padX 2      padY 1, outlined in a colour")
     );
     assert_eq!(
-        dragged(Spot { column: 59, row: 8 }, Spot { column: 0, row: 8 }),
+        dragged(
+            Spot {
+                column: 59,
+                row: 10
+            },
+            Spot { column: 0, row: 10 }
+        ),
         copied("  a─b │ c: text keeps its own lines when copied")
     );
     assert_eq!(
-        dragged(Spot { column: 0, row: 9 }, Spot { column: 59, row: 9 }),
+        dragged(
+            Spot { column: 0, row: 11 },
+            Spot {
+                column: 59,
+                row: 11
+            }
+        ),
         copied("    under    over the frame")
+    );
+    assert_eq!(
+        dragged(Spot { column: 0, row: 8 }, Spot { column: 59, row: 9 }),
+        copied("\n  fetching   turned by the host, not the plugin")
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_s_drawing_turns_its_spinners_without_running_the_plugin() {
+    let clock = Manual::default();
+    let mut session = open_on(&clock, SIZE, &["drawing"]);
+    let spinners = |session: &Session<Desktop>| {
+        let text = session.frame().text();
+        (text[8].clone(), text[9].clone())
+    };
+    assert_eq!(
+        spinners(&session),
+        (
+            String::from("│ ◐                                                        │"),
+            String::from("│ fetching ◐ turned by the host, not the plugin            │")
+        )
+    );
+    assert_eq!(session.due(), Some(Duration::from_millis(125)));
+    clock.0.set(Duration::from_millis(250));
+    block_on(session.tick());
+    assert_eq!(
+        spinners(&session),
+        (
+            String::from("│ ◑                                                        │"),
+            String::from("│ fetching ◑ turned by the host, not the plugin            │")
+        )
+    );
+    assert_eq!(
+        session.frame().cell(11, 9).map(|cell| cell.ink.fg),
+        Some(Theme::DEFAULT.paint(Variable::Marker, None).fg)
     );
 }
 

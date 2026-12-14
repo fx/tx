@@ -37,6 +37,16 @@ const badges = (): Node => ({
   ],
 });
 
+const working = (): Node => ({
+  type: "row",
+  gap: 1,
+  children: [
+    { type: "text", text: "fetching" },
+    { type: "spinner", variable: "marker" },
+    { type: "text", text: "turned by the host, not the plugin" },
+  ],
+});
+
 const layered = (): Node => ({
   type: "layer",
   height: 3,
@@ -60,6 +70,8 @@ export const drawingView = (): Node[] => [
       panels(),
       { type: "rule" },
       badges(),
+      { type: "spinner" },
+      working(),
       { type: "text", text: "a─b │ c: text keeps its own lines when copied" },
       layered(),
     ],
