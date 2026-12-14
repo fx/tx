@@ -582,7 +582,7 @@ changes:
   - id: "0068"
     name: paste-into-screens
     path: changes/0068-paste-into-screens.md
-    description: Deliver text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the page's paste event, to a screen's paste handler when no focused node takes it, normalised, bounded at 1 MiB, with no capability and not as a key press
+    description: Deliver text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the page's paste event, to a screen's paste handler when no open dialog or focused node takes it, normalised, bounded at 1 MiB, with no capability and not as a key press
     spec: ui
     status: draft
     depends_on: ["0050", "0056", "0063"]

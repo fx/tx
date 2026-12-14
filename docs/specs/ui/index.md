@@ -28,7 +28,7 @@ type Screen = {
   key?(key: Key): void;
   /** Something a node reported, such as a submitted selection. */
   event?(event: NodeEvent): void;
-  /** Text the user pasted that no focused node consumed. Owned by Paste below. */
+  /** Text the user pasted that no open dialog or focused node consumed. Owned by Paste below. */
   paste?(text: string): void;
   /** Arguments this screen was opened with. Called before the first view. */
   open?(args: readonly string[]): void;
@@ -319,7 +319,7 @@ The user pastes text into a screen as into any text field: with a paste shortcut
 
 - The paste shortcuts MUST be Ctrl+V, Ctrl+Shift+V and Shift+Insert, each with no other modifier, on every target. Pressing one while a plugin's screen is shown MUST be a paste, whether or not the screen offers `paste` and whether or not the clipboard holds text. On the web, every paste the browser raises on the page — from one of those keys or from its own menu — MUST be a paste, and a paste shortcut that raises none pastes nothing.
 - The pasted text MUST be, on the desktop, the plain text the system clipboard holds when the shortcut is pressed, and on the web, the plain text the browser hands the page with its paste event. The host MUST NOT read the clipboard in any other way on the web, so pasting asks for no browser permission.
-- A paste MUST be offered first to the focused node, as a key is, and to a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` while one is open. A node or dialog whose spec says it consumes a paste takes it, and `paste` MUST NOT be called. Otherwise the text MUST be delivered to the screen's `paste` handler. A screen with no `paste` handler receives nothing: the paste is not delivered as a key either.
+- A paste MUST be routed as a key is, in this order: while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, to that dialog only, and never to a focused node beneath it or to `paste`; otherwise first to the focused node, and when the description has none, or its node's spec says it does not consume a paste, to the screen's `paste` handler. A dialog or node that consumes a paste takes it, and `paste` MUST NOT be called. A screen with no `paste` handler receives nothing: the paste is not delivered as a key either.
 - Before the text is delivered to `paste`, each carriage return followed by a line feed, and each carriage return on its own, MUST become one line feed. Line feeds and tabs MUST be kept, and every other control character — the rest of U+0000 to U+001F, U+007F, and U+0080 to U+009F — MUST be removed. Text that is empty once this is done MUST NOT be delivered.
 - Text longer than the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets for one paste, measured in UTF-8 bytes once normalised, MUST NOT be delivered, whole or in part. The user is shown nothing and the plugin is told nothing.
 - Pasting MUST NOT need a capability and MUST NOT give a plugin access to the clipboard: it receives only the text of a paste the user made, when the user made it. Reading the clipboard is not offered, under [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
@@ -345,6 +345,12 @@ The user pastes text into a screen as into any text field: with a paste shortcut
 - **GIVEN** a screen with a `paste` handler and a focused input node, and a clipboard holding `ab`
 - **WHEN** the user presses Ctrl+V
 - **THEN** the input's value ends with `ab`, and `paste` is not called
+
+#### Scenario: A dialog over a focused input takes the paste
+
+- **GIVEN** a screen with a `paste` handler and a focused input node, over which the plugin has opened an input dialog with `tx.input`, and a clipboard holding `ab`
+- **WHEN** the user presses Ctrl+V
+- **THEN** the dialog's value ends with `ab`, the focused input's value is unchanged, and `paste` is not called
 
 #### Scenario: A screen without a paste handler gets nothing
 
@@ -647,4 +653,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-14 | By the maintainer's decision, Ctrl+Shift+C copies wherever the host receives it; on the web a browser may take it first, and releasing a selection is how the user copies there | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
 | 2026-12-14 | Chunks of a streamed response that arrive before the previous description is drawn are delivered together, followed by one description | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add the `spinner` node, which the host turns through four glyphs every 125 milliseconds on its clock without running the plugin; a spinner's glyph copies as a space and bounds a word; resolve whether a description can request animation without a plugin timer | [0067-draw-a-spinner](../../changes/0067-draw-a-spinner.md) |
-| 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
+| 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no open dialog or focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |

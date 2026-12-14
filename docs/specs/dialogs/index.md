@@ -853,4 +853,4 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 | 2026-12-12 | Correct the multiple-column reference rendering to the width a frame fitting its content gives | [0056-add-select-and-input-nodes](../../changes/0056-add-select-and-input-nodes.md) |
 | 2026-12-13 | A dialog answers no pointer input while the rest of the screen may | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Selecting and copying a dialog's text belongs to the screen | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
-| 2026-12-14 | A paste is any of the paste shortcuts, or on the web any paste the page receives, as UI: Paste defines; a focused select or input still takes it first, as before | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
+| 2026-12-14 | A paste is any of the paste shortcuts, or on the web any paste the page receives, as UI: Paste defines; an open dialog, and otherwise a focused select or input, still takes it before the screen, as before | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
