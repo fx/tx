@@ -193,7 +193,7 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
             keys.retain(|key| key.starts_with(&prefix));
             keys.sort_unstable();
             keys.dedup();
-            Ok(Delivery::value(json!({ "keys": keys })))
+            Ok(Delivery::value(json!(keys)))
         }
     }
 }
