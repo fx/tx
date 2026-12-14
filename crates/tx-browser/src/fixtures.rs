@@ -114,6 +114,7 @@ tx.mount({
     if (key.key === "l") return report("listed", tx.storage.list().then(keys));
     if (key.key === "p") return report("prefixed", tx.storage.list("b").then(keys));
     if (key.key === "d") return report("removed", tx.storage.remove("key").then(() => "removed"));
+    if (key.key === "u") return report("unpaired", tx.storage.read("a\ud800").then(() => "read"));
   },
 });
 "#;

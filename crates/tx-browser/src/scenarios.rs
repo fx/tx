@@ -2005,6 +2005,12 @@ fn without_indexed_db(context: &mut Context<'_>) -> Result<Vec<String>, String> 
             &format!("{label} Error: tx.storage is refused: this target does not provide the storage capability: this browser offers no IndexedDB to keep values in"),
         )?);
     }
+    page.key(&letter("u").down)?;
+    refused.push(displays(
+        &mut page,
+        "unpaired:",
+        "unpaired: Error: tx.storage.read is refused: the key contains an unpaired UTF-16 surrogate",
+    )?);
     page.close()?;
     Ok(refused)
 }
