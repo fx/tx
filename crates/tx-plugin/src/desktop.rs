@@ -876,7 +876,8 @@ impl DesktopIsolate {
             return Err(failure.clone());
         }
         let mut resumed = false;
-        while let Some(completion) = self.capabilities.ready() {
+        self.capabilities.gather();
+        while let Some(completion) = self.capabilities.gathered() {
             resumed = true;
             if let Err(failure) = self.complete(completion) {
                 self.fail(&failure);

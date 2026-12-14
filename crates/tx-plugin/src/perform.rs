@@ -548,6 +548,16 @@ impl Host {
         self.arrived(&mut None)
     }
 
+    pub(crate) fn gather(&self) {
+        self.arrivals
+            .borrow_mut()
+            .gather(&mut || self.receiver.try_recv().ok());
+    }
+
+    pub(crate) fn gathered(&self) -> Option<Completion> {
+        self.deliverable(&mut || None).or_else(|| self.slept())
+    }
+
     fn arrived(&self, early: &mut Option<Arrival>) -> Option<Completion> {
         self.deliverable(&mut || early.take().or_else(|| self.receiver.try_recv().ok()))
             .or_else(|| self.slept())

@@ -489,10 +489,21 @@ impl Page {
     }
 
     fn taken(&self) -> Option<Completion> {
-        let next = self
-            .arrivals
+        self.next_of(&mut || self.completions.borrow_mut().completions.pop_front())
+    }
+
+    fn gather(&self) {
+        self.arrivals
             .borrow_mut()
-            .next(&mut || self.completions.borrow_mut().completions.pop_front());
+            .gather(&mut || self.completions.borrow_mut().completions.pop_front());
+    }
+
+    fn gathered(&self) -> Option<Completion> {
+        self.next_of(&mut || None)
+    }
+
+    fn next_of(&self, fresh: &mut dyn FnMut() -> Option<Arrival>) -> Option<Completion> {
+        let next = self.arrivals.borrow_mut().next(fresh);
         next.map(|arrival| arrival.completion)
             .or_else(|| self.sleeps.borrow_mut().due(self.clock.now()))
     }
@@ -827,8 +838,9 @@ impl WebIsolate {
 
     async fn resumed(&mut self) -> Result<bool, Failure> {
         let mut resumed = false;
+        self.page.gather();
         loop {
-            let Some(completion) = self.page.taken() else {
+            let Some(completion) = self.page.gathered() else {
                 return Ok(resumed);
             };
             resumed = true;

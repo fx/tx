@@ -44,6 +44,7 @@ pub(crate) struct Arrivals<T> {
     holding: bool,
     chunked: bool,
     held: VecDeque<Arrival>,
+    gathered: VecDeque<Arrival>,
     open: BTreeMap<u32, T>,
 }
 
@@ -53,6 +54,7 @@ impl<T> Default for Arrivals<T> {
             holding: false,
             chunked: false,
             held: VecDeque::new(),
+            gathered: VecDeque::new(),
             open: BTreeMap::new(),
         }
     }
@@ -79,7 +81,12 @@ impl<T> Arrivals<T> {
 
     pub(crate) fn clear(&mut self) -> Vec<T> {
         self.held.clear();
+        self.gathered.clear();
         std::mem::take(&mut self.open).into_values().collect()
+    }
+
+    pub(crate) fn gather(&mut self, fresh: &mut dyn FnMut() -> Option<Arrival>) {
+        self.gathered.extend(std::iter::from_fn(fresh));
     }
 
     pub(crate) fn hold(&mut self, holding: bool) {
@@ -113,7 +120,7 @@ impl<T> Arrivals<T> {
                 }
             }
         }
-        while let Some(arrival) = fresh() {
+        while let Some(arrival) = self.gathered.pop_front().or_else(&mut *fresh) {
             let later = matches!(arrival.flow, Flow::Part | Flow::Ended);
             if later && !self.open.contains_key(&arrival.completion.id) {
                 continue;
@@ -195,6 +202,29 @@ mod tests {
         arrivals.hold(false);
         let last = arrivals.next(&mut || None).map(|arrival| arrival.flow);
         assert_eq!(last, Some(Flow::Ended));
+    }
+
+    #[test]
+    fn what_was_gathered_comes_first_and_alone_when_nothing_fresh_is_taken() {
+        let mut arrivals = Arrivals::default();
+        arrivals.open(1, "tap");
+        let mut queued: VecDeque<Arrival> =
+            vec![arrival(1, Flow::Part), arrival(2, Flow::Once)].into();
+        arrivals.gather(&mut || queued.pop_front());
+        queued.push_back(arrival(3, Flow::Once));
+        assert_eq!(
+            drained(&mut arrivals, Vec::new()),
+            [(1, Flow::Part), (2, Flow::Once)]
+        );
+        arrivals.gather(&mut || queued.pop_front());
+        assert_eq!(
+            drained(&mut arrivals, vec![arrival(4, Flow::Once)]),
+            [(3, Flow::Once), (4, Flow::Once)]
+        );
+        queued.push_back(arrival(1, Flow::Part));
+        arrivals.gather(&mut || queued.pop_front());
+        assert_eq!(arrivals.clear(), ["tap"]);
+        assert_eq!(drained(&mut arrivals, Vec::new()), [] as [(u32, Flow); 0]);
     }
 
     #[test]

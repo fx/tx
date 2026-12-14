@@ -60,6 +60,16 @@ const orders: Record<string, (order: any) => unknown> = {
     s.close();
     return texts;
   },
+  slow: async (order) => {
+    const texts: string[] = [];
+    for await (const chunk of current.body) {
+      texts.push(chunk.text);
+      results.slow = { ok: [...texts] };
+      const end = Date.now() + order.ms;
+      while (texts.length === 1 && Date.now() < end) {}
+    }
+    return texts;
+  },
   drain: async (order) => {
     const s: any = await tx.fetch({ url: order.drain, stream: true });
     let text = "";
@@ -236,6 +246,7 @@ enum Say {
     End,
     Hang,
     Flood,
+    Steady,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -297,6 +308,13 @@ fn speak(stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<Hea
             Ok(Say::Raw(bytes)) => writer.write_all(&bytes),
             Ok(Say::End) => writer.write_all(b"0\r\n\r\n"),
             Ok(Say::Hang) | Err(mpsc::TryRecvError::Disconnected) => return,
+            Ok(Say::Steady) => {
+                while writer.write_all(&chunk(b"tick ")).is_ok() {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                drop(hear.send(Heard::Closed));
+                return;
+            }
             Ok(Say::Flood) => {
                 flood(stream);
                 drop(hear.send(Heard::Flooded));
@@ -824,4 +842,52 @@ fn every_chunk_ready_at_a_resume_reaches_the_plugin_in_that_one_resume() {
     assert_eq!(rig.isolate.resume(), Ok(true));
     assert_eq!(rig.result("loop"), json!({ "ok": ["one", "two", "six"] }));
     assert_eq!(rig.isolate.resume(), Ok(false));
+}
+
+#[test]
+fn a_resume_delivers_only_what_had_arrived_when_it_began() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    rig.press(&json!({ "slow": true, "ms": 300 }));
+    source.write(b"first");
+    rig.woken
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the first piece arrives");
+    let later = source.say.clone();
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(30));
+        later
+            .send(Say::Write(b"second".to_vec()))
+            .expect("the source listens");
+    });
+    assert_eq!(rig.isolate.resume(), Ok(true));
+    writer.join().expect("the writer ends");
+    assert_eq!(rig.result("slow"), json!({ "ok": ["first"] }));
+    let both = json!({ "ok": ["first", "second"] });
+    while rig.result("slow") != both {
+        rig.delivered();
+    }
+}
+
+#[test]
+fn keys_are_answered_and_views_drawn_between_resumes_while_a_server_writes_without_pause() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    source.say(Say::Steady);
+    rig.press(&json!({ "count": true }));
+    let mut counted = 0;
+    for _ in 0..5 {
+        assert_eq!(rig.act(&json!({ "same": true })), json!({ "ok": true }));
+        rig.delivered();
+        let now = rig.shown()["counted"].as_u64().expect("bytes were counted");
+        assert!(now > counted, "{now} after {counted}");
+        counted = now;
+    }
+    assert_eq!(
+        rig.act(&json!({ "close": true })),
+        json!({ "ok": "closed" })
+    );
+    source.closed();
 }
