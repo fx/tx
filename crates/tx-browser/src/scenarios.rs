@@ -1083,8 +1083,14 @@ fn pasting(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-fn demonstrated(context: &mut Context<'_>) -> Result<String, String> {
+fn demonstrated(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    let notes = demonstrating(&mut page);
+    page.close()?;
+    notes
+}
+
+fn demonstrating(page: &mut Page<'_>) -> Result<Vec<String>, String> {
     page.shows("describe a screen as a tree of nodes")?;
     page.click()?;
     for _ in 0..5 {
@@ -1105,10 +1111,41 @@ fn demonstrated(context: &mut Context<'_>) -> Result<String, String> {
             screen.text.join("\n")
         ));
     }
-    page.close()?;
-    Ok(format!(
+    let mut notes = vec![format!(
         "the demonstration's paste screen shows {:?}",
         screen.text[1].trim_end()
+    )];
+    let rows: Vec<String> = (1..=30).map(|row| format!("row {row}")).collect();
+    page.put(&rows.join("\n"))?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    notes.push(scrolled(page, "0 above, 14 below", "row 16", "row 17")?);
+    for _ in 0..14 {
+        page.key(&named("ArrowDown", "ArrowDown", 40, "down").down)?;
+    }
+    notes.push(scrolled(page, "14 above, 0 below", "row 30", "row 14")?);
+    Ok(notes)
+}
+
+fn scrolled(
+    page: &mut Page<'_>,
+    position: &str,
+    last: &str,
+    hidden: &str,
+) -> Result<String, String> {
+    page.shows(position)?;
+    let screen = page.shows_line(&format!("{last} "))?;
+    if screen
+        .text
+        .iter()
+        .any(|line| line.contains(&format!("{hidden} ")))
+    {
+        return Err(format!(
+            "the demonstration's paste screen shows {hidden} at {position}\n{}",
+            screen.text.join("\n")
+        ));
+    }
+    Ok(format!(
+        "the demonstration's paste screen reads {position:?}, showing through {last} and not {hidden}"
     ))
 }
 
@@ -1117,7 +1154,7 @@ fn pasted(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     context.browser.grant_clipboard(&origin)?;
     context.deployment.offer(&[fixtures::PASTED])?;
     let outcome = pasting(context).and_then(|mut notes| {
-        notes.push(demonstrated(context)?);
+        notes.extend(demonstrated(context)?);
         Ok(notes)
     });
     context.deployment.offer(&[])?;

@@ -150,7 +150,7 @@ const view = (size: Size): Node => {
     return { type: "col", gap: 1, children: pointerView() };
   }
   if (screen === "paste") {
-    return { type: "col", gap: 1, children: pasteView() };
+    return { type: "col", gap: 1, children: pasteView(size) };
   }
   return tasksView(size);
 };

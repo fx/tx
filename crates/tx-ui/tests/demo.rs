@@ -864,17 +864,13 @@ fn the_demonstration_plugin_s_paste_screen_shows_what_the_input_leaves_to_it() {
             "",
             "the input takes a paste",
             "",
-            "Ctrl+V paste   F2 move focus   Tab tasks",
+            "Ctrl+V paste   Up/Down scroll   F2 move focus   Tab tasks",
         ]
     );
     pasted(&mut session, "ab\r\ncd");
     assert_eq!(
-        screen(&session)[..3],
-        [
-            "┌─pasted─────────────────────┐  ┌─ Input ─┐",
-            "│characters 0, lines 0       │  │ abcd█   │",
-            "│nothing pasted yet          │  └─────────┘",
-        ]
+        screen(&session)[1],
+        "│characters 0, lines 0       │  │ abcd█   │"
     );
     keys(&mut session, &["f2"]);
     pasted(&mut session, "one\r\ntwo\tthree\r漢字\u{1b}");
@@ -883,14 +879,15 @@ fn the_demonstration_plugin_s_paste_screen_shows_what_the_input_leaves_to_it() {
         [
             "┌─pasted─────────────────────┐  ┌─ Input ─┐",
             "│characters 16, lines 3      │  │ abcd    │",
-            "│one                         │  └─────────┘",
-            "│two  three                  │   Enter submit · Esc cancel",
+            "│0 above, 0 below            │  └─────────┘",
+            "│one                         │   Enter submit · Esc cancel",
+            "│two  three                  │",
             "│漢字                        │",
             "└────────────────────────────┘",
             "",
-            "the screen takes a paste",
         ]
     );
+    assert_eq!(session.frame().text()[8], "the screen takes a paste");
     keys(&mut session, &["f2"]);
     pasted(&mut session, "x");
     assert_eq!(
@@ -902,6 +899,75 @@ fn the_demonstration_plugin_s_paste_screen_shows_what_the_input_leaves_to_it() {
     assert_eq!(
         screen(&session)[1],
         "│characters 1, lines 1       │  │ abcdx   │"
+    );
+    assert_eq!(session.failure(), None);
+}
+
+#[test]
+fn the_demonstration_plugin_s_paste_screen_shows_every_line_and_scrolls_to_those_that_do_not_fit() {
+    let mut session = open_on(&Manual::default(), SIZE, &["paste"]);
+    keys(&mut session, &["f2"]);
+    let mut text: Vec<String> = (1..=20).map(|line| format!("line {line}")).collect();
+    text.push(String::from(
+        "wrapped 漢字 0123456789012345678901234567890123456789",
+    ));
+    block_on(session.press(&Press::Paste(text.join("\n"))));
+    let rows = |session: &Session<Desktop>| -> Vec<String> {
+        session.frame().text()[1..19]
+            .iter()
+            .map(|row| {
+                row.chars()
+                    .skip(1)
+                    .take_while(|character| *character != '│')
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    };
+    let lines = |from: usize, to: usize| (from..=to).map(|line| format!("line {line}"));
+    let mut expected = vec![
+        String::from("characters 202, lines 21"),
+        String::from("0 above, 5 below"),
+    ];
+    expected.extend(lines(1, 16));
+    assert_eq!(rows(&session), expected);
+    keys(&mut session, &["up", "down", "down", "down", "down"]);
+    let mut expected = vec![
+        String::from("characters 202, lines 21"),
+        String::from("4 above, 1 below"),
+    ];
+    expected.extend(lines(5, 20));
+    assert_eq!(rows(&session), expected);
+    keys(&mut session, &["down"; 30]);
+    assert_eq!(
+        rows(&session)[..4],
+        [
+            "characters 202, lines 21",
+            "20 above, 0 below",
+            "wrapped 漢字 012345678901234",
+            "5678901234567890123456789",
+        ]
+    );
+    block_on(session.resize(Size {
+        columns: 60,
+        rows: 9,
+    }));
+    keys(&mut session, &["up"; 30]);
+    assert_eq!(
+        session.frame().text()[..4],
+        [
+            "┌─pasted─────────────────────┐  ┌─ Input ─┐",
+            "│characters 202, lines 21    │  │         │",
+            "│0 above, 20 below           │  └─────────┘",
+            "│line 1                      │   Enter submit · Esc cancel",
+        ]
+    );
+    block_on(session.press(&Press::Paste(String::from("short"))));
+    keys(&mut session, &["down"]);
+    assert_eq!(
+        session.frame().text()[2],
+        "│0 above, 0 below            │  └─────────┘"
     );
     assert_eq!(session.failure(), None);
 }

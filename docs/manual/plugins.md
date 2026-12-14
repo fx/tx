@@ -1077,7 +1077,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, and shows what you paste beside an input that takes a paste first (Tab moves between its screens, and F2 moves focus off the paste screen's input) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, and shows what you paste beside an input that takes a paste first (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 
