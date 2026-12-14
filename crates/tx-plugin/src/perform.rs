@@ -581,7 +581,7 @@ mod tests {
             ..Grant::default()
         });
         assert_eq!(
-            host.request(1, "storage", "null", None),
+            host.request(1, "storage", r#"{"op": "read", "key": "k"}"#, None),
             Some(unprovided("storage", ""))
         );
         assert!(!host.outstanding());

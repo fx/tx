@@ -139,19 +139,42 @@ fn written(key: &str, value: &str) -> Result<Admit, String> {
     Ok(Box::new(move |sizes| admit(key, value, sizes)))
 }
 
+enum Request {
+    Read(String),
+    Write(String, String, Admit),
+    Remove(String),
+    List(String),
+}
+
+fn validated(json: &str) -> Result<Request, String> {
+    let request = parse(json)?;
+    let member = request.member();
+    Ok(match request {
+        Stored::Read(key) => Request::Read(whole(member, &key, "key")?),
+        Stored::Write(key, value) => {
+            let key = whole(member, &key, "key")?;
+            let admit = written(&key, &value)?;
+            Request::Write(key, value, admit)
+        }
+        Stored::Remove(key) => Request::Remove(whole(member, &key, "key")?),
+        Stored::List(prefix) => Request::List(match prefix {
+            Some(prefix) => whole(member, &prefix, "prefix")?,
+            None => String::new(),
+        }),
+    })
+}
+
 pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
     let scope = gate.storage()?;
+    let request = validated(json)?;
     let Some(shelf) = shelf else {
         return Err(unprovided("storage", ""));
     };
     shelf
         .provided()
         .map_err(|reason| unprovided("storage", &format!(": {reason}")))?;
-    let request = parse(json)?;
-    let member = request.member();
     match request {
-        Stored::Read(key) => {
-            let key = whole(member, &key, "key")?;
+        Request::Read(key) => {
             let text = shelf
                 .read(scope, &key)
                 .await
@@ -160,9 +183,7 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
                 text.map_or_else(|| json!({}), |text| json!({ "text": text })),
             ))
         }
-        Stored::Write(key, value) => {
-            let key = whole(member, &key, "key")?;
-            let admit = written(&key, &value)?;
+        Request::Write(key, value, admit) => {
             let refusal = Rc::new(Cell::new(None));
             let noted = Rc::clone(&refusal);
             let checked: Admit = Box::new(move |sizes| {
@@ -173,19 +194,14 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
                 Err(message) => Err(refusal.take().unwrap_or_else(|| failed(&message))),
             }
         }
-        Stored::Remove(key) => {
-            let key = whole(member, &key, "key")?;
+        Request::Remove(key) => {
             shelf
                 .remove(scope, &key)
                 .await
                 .map_err(|message| failed(&message))?;
             Ok(Delivery::value(json!({})))
         }
-        Stored::List(prefix) => {
-            let prefix = match prefix {
-                Some(prefix) => whole(member, &prefix, "prefix")?,
-                None => String::new(),
-            };
+        Request::List(prefix) => {
             let mut keys = shelf
                 .keys(scope)
                 .await

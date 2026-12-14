@@ -771,6 +771,42 @@ fn a_key_or_prefix_with_an_unpaired_surrogate_is_refused_before_the_store() {
 }
 
 #[test]
+fn a_bad_key_prefix_or_value_is_refused_before_the_store_is_looked_for() {
+    let shelf = Arc::new(Memory::default());
+    *shelf.absent.lock().expect("the switch") = Some(String::from(
+        "this browser offers no IndexedDB to keep values in",
+    ));
+    for store in [Some(&shelf), None] {
+        let mut rig = Rig::new(granted("tools/notes"), store);
+        for (member, what) in [
+            ("read", "key"),
+            ("write", "key"),
+            ("remove", "key"),
+            ("list", "prefix"),
+        ] {
+            assert_eq!(
+                rig.act(&json!({ "unpaired": member })),
+                error(
+                    &format!(
+                        "tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate"
+                    ),
+                    "Error",
+                )
+            );
+        }
+        assert_eq!(
+            rig.act(&json!({ "write": ["k".repeat(KEY_BOUND + 1), 1] })),
+            error(&long_key(KEY_BOUND + 1), "Error")
+        );
+        assert_eq!(
+            rig.act(&json!({ "fill": VALUE_BOUND - 1, "key": "history" })),
+            error(&large_value(VALUE_BOUND + 1), "Error")
+        );
+    }
+    assert_eq!(shelf.calls(), 0);
+}
+
+#[test]
 fn a_value_holding_an_unpaired_surrogate_reads_back_exactly() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
