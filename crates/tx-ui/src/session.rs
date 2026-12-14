@@ -303,18 +303,18 @@ impl<E: Engine> Session<E> {
 
     pub async fn press(&mut self, press: &Press) {
         match press {
-            Press::Key(key) => {
-                if !self.follows(key) {
-                    self.offer(Act::of(key), Some(("key", key.to_value())))
-                        .await;
-                }
+            Press::Key(key) if !self.follows(key) => {
+                self.offer(Act::of(key), Some(("key", key.to_value())))
+                    .await;
             }
             Press::Paste(text) => {
                 let passed = normalised(text).map(|text| ("paste", Value::from(text)));
                 self.offer(Act::Paste(text.clone()), passed).await;
             }
             Press::Reserved(Reserved::Reload) => self.start(true).await,
-            Press::Pasting | Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
+            Press::Key(_)
+            | Press::Pasting
+            | Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
         }
     }
 
