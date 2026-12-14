@@ -74,7 +74,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - **Why**: It equals the largest `fetch` response, so a plugin can keep what it fetched, and a value read into the plugin whole stays well inside the 64 MiB of plugin memory even once parsed.
   - **Alternatives considered**: 1 MiB, which a long conversation outgrows; 16 MiB, which leaves a parsed value a quarter of plugin memory.
 - **Decision**: A plugin holds at most 10,000 keys.
-  - **Why**: A listing of every key is then at most 800,000 bytes, inside the 1 MiB that bounds the other results crossing into a plugin, and a directory of that size is quick to read.
+  - **Why**: A listing of every key then holds at most 800,000 bytes of keys in UTF-8, a fraction of the 4 MiB one value may hold, and a directory of that size is quick to read. A listing, like a read, is a result of the host, which the 1 MiB bound on a call between plugins does not cover; the form it takes to cross into the plugin may be larger than its keys' UTF-8, as a read's may be larger than its value as stored, and is bounded by the count and the key length, not by a byte bound of its own.
   - **Alternatives considered**: No count, which lets a listing exceed any result a plugin is otherwise handed; paging `list`, which no planned use needs.
 - **Decision**: A plugin holds at most 64 MiB in all, measured as the sum of its keys and its values as stored.
   - **Why**: Sixty-four times the old bound, room for thousands of values of ordinary size, and still small enough that a runaway plugin cannot fill a disk or a browser's quota for the origin. Measuring values as stored lets the desktop measure by file size, without parsing a file a user edited by hand.
