@@ -6,11 +6,11 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, and [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, and [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`.
 
 ## Background
 
-A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. A plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, a local program, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
+A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. A plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, a local program, the user's browser or mail client, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
 
 The same rule is what lets a plugin run unchanged in a desktop window, in a headless command, and in a browser: a plugin never touches a platform facility directly, so there is nothing platform-specific for it to depend on.
 
@@ -62,6 +62,7 @@ declare const tx: {
 
   /** Host capabilities. Each is refused unless declared and approved. */
   readonly clipboard: { write(text: string): void };
+  browse(url: string): void;
   readonly storage: Storage;                              // owned by Config
   fetch(request: FetchRequest & { stream: true }): Promise<FetchStream>;
   fetch(request: FetchRequest & { stream?: false }): Promise<FetchResponse>;
@@ -209,7 +210,7 @@ type Invocation = {
 
 ### Capabilities
 
-A capability is access to something outside the plugin. The host provides five; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
+A capability is access to something outside the plugin. The host provides six; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
 
 ```ts
 type FetchRequest = {
@@ -266,10 +267,11 @@ type Plugins = {
 };
 ```
 
-- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), `exec` (a non-empty array of program names), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
+- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `browse` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins), `exec` (a non-empty array of program names), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port, or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
 - **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered; text the user pastes into a screen reaches it without this capability, under [UI: Paste](../ui/index.md#paste), and is all of the clipboard the plugin is given. The text a plugin may write in one call is bounded.
+- **`browse`** — opening an address in the user's browser, or in the mail client for `mailto`, from the plugin's own code. A link the user follows opens without it, under [UI: Links](../ui/index.md#links). `tx.browse(url)` MUST return nothing, and MUST NOT wait for the address to open or tell the plugin whether it did. The address MUST pass the check UI: Links defines and MUST be opened as its serialisation; an address the check refuses MUST be refused with an error naming the capability and saying why. A call MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused, and only once for each such key: a second call while answering the same key MUST be refused. At any other time it MUST be refused. In a headless command it MUST be refused as a capability the target does not provide, because a command has no window to open an address from. The address is then opened as UI: Links opens a link: handed to the platform's handler for its scheme on the desktop, and opened by the page on the web, which opens nothing when it holds no user activation; by then the call has returned, and nothing fails. Approval of `browse` MUST say that the plugin can open web addresses in the user's browser and mail addresses in their mail client while the user presses a key in it.
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
 - **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded, except a streamed one, which [Streamed Responses](#streamed-responses) bounds instead. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
 - **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
@@ -293,6 +295,30 @@ type Plugins = {
 - **GIVEN** a plugin approved for `exec` of `git`
 - **WHEN** it runs `git` with the argument `status; rm -rf ~`
 - **THEN** `git` receives that text as one argument, no shell interprets it, and running any program other than `git` is refused
+
+#### Scenario: Opening an address needs a key press
+
+- **GIVEN** a plugin approved for `browse` whose key handler calls `tx.browse("https://example.com/")` twice, and then once more after `await tx.sleep(10)`
+- **WHEN** the user presses the key
+- **THEN** `https://example.com/` is opened once, and the second and third calls are refused
+
+#### Scenario: An address the host refuses
+
+- **GIVEN** a plugin approved for `browse` whose key handler calls `tx.browse("file:///etc/passwd")` and then `tx.browse("https://example.com/")`
+- **WHEN** the user presses the key
+- **THEN** the first call throws an error naming `browse`, nothing is opened for it, and `https://example.com/` is opened
+
+#### Scenario: A command cannot open an address
+
+- **GIVEN** a plugin approved for `browse` whose command calls `tx.browse("https://example.com/")`
+- **WHEN** the user runs the command
+- **THEN** the call is refused with an error stating that the target does not provide `browse`, and nothing is opened
+
+#### Scenario: A key the browser does not count
+
+- **GIVEN** a plugin approved for `browse` whose key handler calls `tx.browse("https://example.com/")` when Escape is pressed
+- **WHEN** the user presses Escape on the desktop, and in a browser that does not count Escape as a user activation
+- **THEN** on the desktop the address is opened; in the browser the call returns without an error as well, nothing is opened, nothing fails, and the plugin goes on answering keys
 
 ### Streamed Responses
 
@@ -936,6 +962,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised, per [UI: Paste](../ui/index.md#paste) |
+| One link address | 2,048 characters of its serialisation, per [UI: Links](../ui/index.md#links) |
 | Values one plugin stores | A key of 80 bytes, a value of 4 MiB, 10,000 keys and 64 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
 | One asset | 8 MiB |
 | One `fetch` response | 4 MiB |
@@ -970,6 +997,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - A provider cannot push to its callers: there are no subscriptions or streamed results, only calls and their results.
 - Type declarations for a provider's functions are the provider author's to publish and the caller's to copy; the host does not check that a caller's types match what a provider offers.
 - `exec` gives a plugin whatever the named program can do with the user's permissions. Approving `exec` of a general-purpose program approves a great deal; the host cannot narrow it and only states it. The same holds, at one remove, for every plugin that uses such a provider.
+- Approving `browse` is trusting a plugin to open addresses of its choosing when the user presses a key in it. The host limits what it can open — a key press, one address for each key, and only an address a link could name, opened exactly as checked — and does not show the address before opening it, because what a key means is the plugin's to decide. A link shows its address first and needs no approval, under [UI: Links](../ui/index.md#links).
 - Approving `plugins` is trusting a launcher to open what the user picked. The host limits what opening can do — a key press is required, nothing passes to the opened plugin, and the opened plugin has only what the user approved for it — and does not put a confirmation between a launcher and every plugin it opens, because a launcher that needs one is no launcher.
 - Timers other than `tx.sleep`, background work while nothing has asked for the plugin, file access, environment variables, listening sockets, and clipboard reads are not offered. A paste the user makes reaches a screen under [UI: Paste](../ui/index.md#paste).
 - Reduced retrieval does not reduce how much commit history is retrieved.
@@ -1008,6 +1036,8 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0065: Stream Fetch Responses](../../changes/0065-stream-fetch-responses.md)
 - [Change 0066: Let Plugins Sleep](../../changes/0066-let-plugins-sleep.md)
 - [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
+- [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
+- [Change 0070: Let Plugins Open Addresses](../../changes/0070-let-plugins-open-addresses.md)
 - [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - [npm semver ranges](https://github.com/npm/node-semver#ranges)
@@ -1032,3 +1062,5 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-14 | A `fetch` request may ask for its body as a stream of chunks split on character boundaries, paced by drawing, with 64 KiB chunks and 4 MiB held for the plugin, and closed at once by `close()` or by leaving the loop, even while the server is silent | [0065-stream-fetch-responses](../../changes/0065-stream-fetch-responses.md) |
 | 2026-12-14 | Add `tx.sleep`, with a shortest sleep of 16 milliseconds and no capability; timers are offered through it alone; resolve whether plugins have timers | [0066-let-plugins-sleep](../../changes/0066-let-plugins-sleep.md) |
 | 2026-12-14 | Text the user pastes reaches a screen with no capability, under UI: Paste, while reading the clipboard stays not offered; one paste delivered to a screen is bounded at 1 MiB | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
+| 2026-12-14 | The address of a link a description names is bounded at 2,048 characters of its serialisation | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
+| 2026-12-14 | Add the `browse` capability: `tx.browse(url)` opens an address a link could name, returning nothing, only while the plugin answers a key the user pressed and once for each such key, refused in a headless command as not provided by the target, and opened as a link is | [0070-let-plugins-open-addresses](../../changes/0070-let-plugins-open-addresses.md) |
