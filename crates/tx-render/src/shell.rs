@@ -7,9 +7,8 @@ use gpui::{
 };
 use tx_plugin::Plugin;
 use tx_ui::{
-    Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Modifier, Modifiers, Node, Pacer,
-    Pointed, Pointer, Pointing, Press, Request, Reserved, Size, Spot, Target, Theme, layout,
-    pasted, press,
+    Aim, Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Modifier, Modifiers, Node, Pacer,
+    Pointer, Pointing, Press, Request, Reserved, Size, Spot, Target, Theme, layout, pasted, press,
 };
 
 use crate::{
@@ -111,25 +110,28 @@ impl Shell {
                 plugin,
             });
         }
-        let caught = self.pointer.receive(&update.frame, update.reach);
+        let caught = self.pointer.receive(update.reach);
         self.frame = Some(update.frame);
         self.answered |= update.answered;
         self.pace(caught);
     }
 
     fn deliver(&mut self, input: Option<Input>) {
-        let Some(input) = input else {
+        let message = self
+            .pointer
+            .dispatch(self.frame.as_ref(), &mut self.pacer, input);
+        let Some(message) = message else {
             return;
         };
-        if input == Input::Press(Press::Reserved(Reserved::Reload)) {
+        if message == Message::Press(Press::Reserved(Reserved::Reload)) {
             self.images.clear();
         }
-        self.link.send(Message::from(input));
+        self.link.send(message);
     }
 
-    fn pace(&mut self, pointed: impl IntoIterator<Item = Pointed>) {
-        for pointed in pointed {
-            let now = self.pacer.input(self.pointer.aimed(pointed));
+    fn pace(&mut self, aim: Option<Aim>) {
+        if let Some(aim) = aim {
+            let now = self.pacer.input(Input::Pointer(aim));
             self.deliver(now);
         }
     }
@@ -170,11 +172,11 @@ impl Shell {
         if lifted {
             self.pointer.lifted();
         }
-        let pointed = match &self.frame {
-            Some(frame) => self.pointer.moved(frame, at),
-            None => Vec::new(),
-        };
-        self.pace(pointed);
+        let aim = self
+            .frame
+            .as_ref()
+            .and_then(|frame| self.pointer.moved(frame, at));
+        self.pace(aim);
         if self.highlighted() != before {
             cx.notify();
         }

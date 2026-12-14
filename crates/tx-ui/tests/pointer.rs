@@ -4,10 +4,10 @@ use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{Desktop, Grant, Limits, Plugin, block_on};
 use tx_ui::{
-    Approval, Button, Clock, Color, Corner, Corners, Delivery, Directory, First, Frame, Home,
-    Inbox, Input, Launch, Message, Modifier, Modifiers, Node, Opening, Pointed, Pointer, Pointing,
-    Reach, Rect, Region, Screen, Session, Sessions, Size, Spot, Start, Target, Theme, Update,
-    Waited, Waiting, layout, press, serve, validate,
+    Aim, Approval, Button, Clock, Color, Corner, Corners, Delivery, Directory, First, Frame, Home,
+    Inbox, Input, Launch, Message, Modifier, Modifiers, Node, Opening, Pacer, Pointed, Pointer,
+    Pointing, Reach, Rect, Region, Screen, Session, Sessions, Size, Spot, Start, Target, Theme,
+    Update, Waited, Waiting, layout, press, serve, validate,
 };
 
 const SIZE: Size = Size {
@@ -174,10 +174,19 @@ fn held(held: bool) -> Reach {
     }
 }
 
+fn message(pointed: Pointed) -> Message {
+    Message::Pointer(None, pointed)
+}
+
+fn sent(pointer: &mut Pointer, shown: &Frame, aim: Option<Aim>) -> Option<Message> {
+    aim.and_then(|aim| pointer.resolve(Some(shown), Input::Pointer(aim)))
+}
+
 struct Driven {
     _market: Market,
     session: Session<Desktop>,
     pointer: Pointer,
+    pacer: Pacer,
     delivered: Vec<Delivery>,
 }
 
@@ -189,56 +198,82 @@ impl Driven {
             _market: market,
             session,
             pointer: Pointer::default(),
+            pacer: Pacer::default(),
             delivered: Vec::new(),
         };
-        driven.sync(DELIVERED);
+        assert_eq!(driven.sync(DELIVERED), None);
         driven
     }
 
-    fn sync(&mut self, delivery: Delivery) -> Vec<Pointed> {
+    fn sync(&mut self, delivery: Delivery) -> Option<Aim> {
         let reach = Reach {
             screen: self.session.screen(),
             held: self.session.holds_pointer(),
             withheld: delivery == WITHHELD,
             behind: delivery == BEHIND,
         };
-        self.pointer.receive(self.session.frame(), reach)
+        self.pointer.receive(reach)
     }
 
-    fn deliver(&mut self, pointed: Vec<Pointed>) {
-        let mut queue = VecDeque::from(pointed);
-        while let Some(pointed) = queue.pop_front() {
-            let screen = self.session.screen();
-            assert_eq!(
-                self.pointer.aimed(pointed.clone()),
-                Input::Pointer(screen, pointed.clone())
-            );
-            let delivery = block_on(self.session.point(screen, &pointed));
-            self.delivered.push(delivery);
-            queue.extend(self.sync(delivery));
+    fn answered(&mut self, delivery: Delivery) {
+        if let Some(aim) = self.sync(delivery) {
+            assert_eq!(self.pacer.input(Input::Pointer(aim)), None);
         }
     }
 
-    fn moved(&mut self, at: Option<Spot>) -> Vec<Pointed> {
-        let pointed = self.pointer.moved(self.session.frame(), at);
-        self.deliver(pointed.clone());
-        pointed
+    fn run(&mut self, mut next: Option<Input>) {
+        while let Some(message) =
+            self.pointer
+                .dispatch(Some(self.session.frame()), &mut self.pacer, next)
+        {
+            let mut delivery = DELIVERED;
+            if let Message::Press(pressed) = &message {
+                block_on(self.session.press(pressed));
+            }
+            if let Message::Pointer(screen, pointed) = &message {
+                assert_eq!(*screen, self.session.screen());
+                delivery = block_on(self.session.point(*screen, pointed));
+                self.delivered.push(delivery);
+            }
+            self.answered(delivery);
+            next = self.pacer.presented();
+        }
     }
 
-    fn clicked(&mut self, at: Spot, count: u32) -> Option<Pointed> {
+    fn send(&mut self, aim: Option<Aim>) {
+        if let Some(aim) = aim {
+            let now = self.pacer.input(Input::Pointer(aim));
+            self.run(now);
+        }
+    }
+
+    fn inject(&mut self, pointed: &Pointed) {
+        let screen = self.session.screen();
+        let delivery = block_on(self.session.point(screen, pointed));
+        self.delivered.push(delivery);
+        let caught = self.sync(delivery);
+        self.send(caught);
+    }
+
+    fn moved(&mut self, at: Option<Spot>) -> Option<Aim> {
+        let aim = self.pointer.moved(self.session.frame(), at);
+        self.send(aim.clone());
+        aim
+    }
+
+    fn clicked(&mut self, at: Spot, count: u32) -> Option<Aim> {
         self.pointer.pressed(primary(Some(at), count));
-        let pointed = self
+        let aim = self
             .pointer
             .released(self.session.frame(), primary(Some(at), count));
-        self.deliver(pointed.clone().into_iter().collect());
-        pointed
+        self.send(aim.clone());
+        aim
     }
 
     fn key(&mut self, name: &str) {
         let pressed = press(name, None, Modifiers::default()).expect("a key the table knows");
-        block_on(self.session.press(&pressed));
-        let caught = self.sync(DELIVERED);
-        assert_eq!(caught, []);
+        let now = self.pacer.input(Input::Press(pressed));
+        self.run(now);
     }
 
     fn seen(&self) -> String {
@@ -337,22 +372,23 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     let mut pointer = Pointer::default();
     let mut clicked = |pressed: Pointing, released: Pointing| {
         pointer.pressed(pressed);
-        pointer.released(&shown, released)
+        let aim = pointer.released(&shown, released);
+        sent(&mut pointer, &shown, aim)
     };
     let at = Some(spot(1, 0));
     assert_eq!(
         clicked(primary(at, 1), primary(at, 1)),
-        Some(click("open:3", 1))
+        Some(message(click("open:3", 1)))
     );
     assert_eq!(
         clicked(primary(at, 2), primary(at, 2)),
-        Some(click("open:3", 2))
+        Some(message(click("open:3", 2)))
     );
     let held = Pointing {
         modifiers: Modifiers::default().with(Modifier::Ctrl, true),
         ..primary(at, 1)
     };
-    assert_eq!(clicked(held, held), Some(click("open:3", 1)));
+    assert_eq!(clicked(held, held), Some(message(click("open:3", 1))));
     assert_eq!(clicked(primary(at, 1), primary(Some(spot(2, 0)), 1)), None);
     assert_eq!(
         clicked(primary(Some(spot(1, 1)), 1), primary(Some(spot(1, 1)), 1)),
@@ -370,7 +406,12 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     assert_eq!(pointer.released(&shown, other), None);
     assert_eq!(
         pointer.released(&shown, primary(at, 1)),
-        Some(click("open:3", 1))
+        Some(Aim::Click {
+            screen: None,
+            at: spot(1, 0),
+            id: String::from("open:3"),
+            count: 1,
+        })
     );
 }
 
@@ -382,7 +423,7 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     );
     let mut pointer = Pointer::default();
     let at = Some(spot(1, 0));
-    assert_eq!(pointer.moved(&shown, at), [hover(None)]);
+    assert_eq!(pointer.moved(&shown, at), None);
     assert_eq!(
         pointer.highlight(&shown).map(|target| target.id.as_str()),
         Some("open")
@@ -396,7 +437,7 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
     assert!(pointer.highlight(&shown).is_some());
     pointer.pressed(primary(at, 1));
-    assert_eq!(pointer.left(&shown), [hover(None)]);
+    assert_eq!(pointer.left(&shown), None);
     assert_eq!(pointer.highlight(&shown), None);
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
     assert_eq!(pointer.highlight(&shown), None);
@@ -410,7 +451,7 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
 }
 
 #[test]
-fn the_pointer_reports_the_topmost_region_and_splits_a_change_between_two() {
+fn the_pointer_asks_for_the_topmost_region_once_and_resolves_it_when_it_is_sent() {
     let shown = frame(
         &json!({ "type": "col", "children": [
             { "type": "row", "hover": "menu", "children": [
@@ -421,26 +462,29 @@ fn the_pointer_reports_the_topmost_region_and_splits_a_change_between_two() {
         SIZE,
     );
     let mut pointer = Pointer::default();
+    let aim = pointer.moved(&shown, Some(spot(20, 0)));
+    assert_eq!(aim, Some(Aim::Hover));
     assert_eq!(
-        pointer.moved(&shown, Some(spot(20, 0))),
-        [hover(Some("menu"))]
+        sent(&mut pointer, &shown, aim),
+        Some(message(hover(Some("menu"))))
     );
-    assert_eq!(pointer.moved(&shown, Some(spot(20, 0))), []);
+    assert_eq!(pointer.moved(&shown, Some(spot(20, 0))), None);
+    assert_eq!(pointer.moved(&shown, Some(spot(6, 0))), None);
+    let aim = pointer.moved(&shown, Some(spot(1, 0)));
+    assert_eq!(aim, Some(Aim::Hover));
+    assert_eq!(pointer.moved(&shown, Some(spot(2, 3))), None);
+    assert_eq!(pointer.moved(&shown, Some(spot(2, 0))), None);
     assert_eq!(
-        pointer.moved(&shown, Some(spot(6, 0))),
-        [hover(Some("menu"))]
+        sent(&mut pointer, &shown, aim),
+        Some(message(hover(Some("help"))))
     );
-    assert_eq!(
-        pointer.moved(&shown, Some(spot(1, 0))),
-        [hover(None), hover(Some("help"))]
-    );
-    assert_eq!(
-        pointer.moved(&shown, Some(spot(2, 0))),
-        [hover(Some("help"))]
-    );
-    assert_eq!(pointer.moved(&shown, Some(spot(2, 3))), [hover(None)]);
-    assert_eq!(pointer.left(&shown), [hover(None)]);
-    assert_eq!(pointer.left(&shown), []);
+    let aim = pointer.moved(&shown, Some(spot(2, 3)));
+    assert_eq!(sent(&mut pointer, &shown, aim), Some(message(hover(None))));
+    assert_eq!(pointer.left(&shown), None);
+    let aim = pointer.moved(&shown, Some(spot(20, 0)));
+    assert_eq!(pointer.resolve(None, Input::Pointer(Aim::Hover)), None);
+    assert!(aim.is_some());
+    assert_eq!(pointer.moved(&shown, Some(spot(20, 0))), Some(Aim::Hover));
 }
 
 #[test]
@@ -451,43 +495,54 @@ fn while_delivery_is_held_nothing_is_reported_and_the_first_movement_after_catch
     );
     let mut pointer = Pointer::default();
     let at = Some(spot(1, 0));
-    assert_eq!(pointer.moved(&shown, at), [hover(Some("open"))]);
-    assert_eq!(pointer.receive(&shown, held(true)), []);
+    let open = Some(message(hover(Some("open"))));
+    let aim = pointer.moved(&shown, at);
+    assert_eq!(sent(&mut pointer, &shown, aim), open);
+    assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(pointer.highlight(&shown), None);
-    assert_eq!(pointer.moved(&shown, Some(spot(1, 3))), []);
+    assert_eq!(pointer.moved(&shown, Some(spot(1, 3))), None);
     pointer.pressed(primary(at, 1));
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
-    assert_eq!(pointer.moved(&shown, at), []);
-    assert_eq!(pointer.receive(&shown, held(false)), []);
+    assert_eq!(pointer.moved(&shown, at), None);
+    assert_eq!(pointer.receive(held(false)), None);
     assert!(pointer.highlight(&shown).is_some());
-    assert_eq!(pointer.moved(&shown, at), [hover(Some("open"))]);
-    assert_eq!(pointer.moved(&shown, at), []);
+    let aim = pointer.moved(&shown, at);
+    assert_eq!(sent(&mut pointer, &shown, aim), open);
+    assert_eq!(pointer.moved(&shown, at), None);
     let withheld = Reach {
         withheld: true,
         ..Reach::default()
     };
-    assert_eq!(pointer.receive(&shown, withheld), []);
-    assert_eq!(pointer.moved(&shown, at), [hover(Some("open"))]);
+    assert_eq!(pointer.receive(withheld), None);
+    let aim = pointer.moved(&shown, at);
+    assert_eq!(sent(&mut pointer, &shown, aim), open);
     let behind = Reach {
         behind: true,
         ..Reach::default()
     };
-    assert_eq!(pointer.receive(&shown, behind), [hover(Some("open"))]);
+    let aim = pointer.receive(behind);
+    assert_eq!(sent(&mut pointer, &shown, aim), open);
     let behind_and_held = Reach {
         held: true,
         ..behind
     };
-    assert_eq!(pointer.receive(&shown, behind_and_held), []);
-    assert_eq!(pointer.receive(&shown, held(false)), []);
-    assert_eq!(pointer.moved(&shown, at), [hover(Some("open"))]);
+    assert_eq!(pointer.receive(behind_and_held), None);
+    assert_eq!(pointer.receive(held(false)), None);
+    let aim = pointer.moved(&shown, at);
+    assert!(aim.is_some());
+    assert_eq!(pointer.receive(held(true)), None);
+    assert_eq!(sent(&mut pointer, &shown, aim), None);
+    assert_eq!(pointer.receive(held(false)), None);
+    let aim = pointer.moved(&shown, at);
+    assert_eq!(sent(&mut pointer, &shown, aim), open);
 }
 
 #[test]
 fn a_double_click_reaches_the_screen_twice_with_a_description_after_each() {
     let mut driven = Driven::new(SCREEN);
-    assert_eq!(driven.clicked(spot(20, 0), 1), Some(click("row", 1)));
+    assert!(driven.clicked(spot(20, 0), 1).is_some());
     assert_eq!(driven.seen(), "1 click:rowx1");
-    assert_eq!(driven.clicked(spot(20, 0), 2), Some(click("row", 2)));
+    assert!(driven.clicked(spot(20, 0), 2).is_some());
     assert_eq!(driven.seen(), "2 click:rowx1 click:rowx2");
 }
 
@@ -527,11 +582,9 @@ fn entering_and_leaving_alternate_from_the_outer_region_to_the_inner_and_out() {
             "6 enter:menu leave:menu",
         ]
     );
-    assert!(
-        driven
-            .delivered
-            .iter()
-            .all(|delivered| *delivered == DELIVERED)
+    assert_eq!(
+        driven.delivered,
+        [DELIVERED, BEHIND, DELIVERED, BEHIND, DELIVERED, DELIVERED]
     );
 }
 
@@ -543,7 +596,7 @@ fn a_dialog_holds_the_pointer_and_the_first_movement_after_it_delivers_the_leave
     driven.key("s");
     assert!(driven.session.holds_pointer());
     assert_eq!(driven.clicked(spot(20, 0), 1), None);
-    assert_eq!(driven.moved(Some(spot(20, 5))), []);
+    assert_eq!(driven.moved(Some(spot(20, 5))), None);
     assert_eq!(driven.pointer.highlight(driven.session.frame()), None);
     let screen = driven.session.screen();
     assert_eq!(
@@ -556,7 +609,7 @@ fn a_dialog_holds_the_pointer_and_the_first_movement_after_it_delivers_the_leave
     );
     driven.key("escape");
     assert!(!driven.session.holds_pointer());
-    assert_eq!(driven.moved(Some(spot(20, 5))), [hover(None)]);
+    assert_eq!(driven.moved(Some(spot(20, 5))), Some(Aim::Hover));
     assert_eq!(driven.seen(), "2 enter:menu leave:menu");
 }
 
@@ -579,19 +632,21 @@ fn a_hover_message_that_names_another_region_leaves_the_old_one_and_the_shell_as
     let mut driven = Driven::new(SCREEN);
     driven.moved(Some(spot(2, 0)));
     assert_eq!(driven.seen(), "1 enter:help");
-    driven.deliver(vec![hover(Some("menu")), hover(Some("help"))]);
+    driven.inject(&hover(Some("menu")));
     assert_eq!(driven.seen(), "3 leave:help enter:help");
-    assert_eq!(driven.delivered, [DELIVERED, BEHIND, DELIVERED, DELIVERED]);
+    assert_eq!(driven.delivered, [DELIVERED, BEHIND, DELIVERED]);
 }
 
 #[test]
 fn a_leave_that_fails_the_plugin_or_opens_a_dialog_withholds_the_enter() {
     let mut driven = Driven::new(SCREEN);
-    driven.deliver(vec![hover(Some("asks")), hover(Some("menu"))]);
+    driven.inject(&hover(Some("asks")));
+    driven.inject(&hover(Some("menu")));
     assert_eq!(driven.delivered, [DELIVERED, BEHIND]);
     assert!(driven.session.holds_pointer());
     let mut failing = Driven::new(SCREEN);
-    failing.deliver(vec![hover(Some("fails")), hover(Some("menu"))]);
+    failing.inject(&hover(Some("fails")));
+    failing.inject(&hover(Some("menu")));
     assert_eq!(failing.delivered, [DELIVERED, BEHIND]);
     assert!(failing.session.failure().is_some());
     assert!(failing.session.holds_pointer());
@@ -604,7 +659,7 @@ fn a_reloaded_plugin_is_told_again_which_region_the_pointer_is_in() {
     driven.moved(Some(spot(20, 0)));
     driven.key("f8");
     assert_eq!(driven.seen(), "0");
-    driven.deliver(vec![hover(Some("menu"))]);
+    assert_eq!(driven.moved(Some(spot(20, 0))), Some(Aim::Hover));
     assert_eq!(driven.seen(), "1 enter:menu");
 }
 
@@ -768,16 +823,43 @@ fn the_hover_highlight_is_the_dimmed_colour_at_fifteen_percent() {
 }
 
 #[test]
-fn an_input_the_shell_paces_becomes_the_message_the_server_answers() {
+fn the_shell_skips_what_no_longer_resolves_and_sends_the_next_input_paced() {
+    let shown = frame(
+        &json!({ "type": "col", "children": [{ "type": "text", "text": "open", "click": "open" }] }),
+        SIZE,
+    );
     let pressed = press("j", Some("j"), Modifiers::default()).expect("a key the table knows");
+    let mut pointer = Pointer::default();
+    let mut pacer = Pacer::default();
+    let stale = Aim::Click {
+        screen: None,
+        at: spot(1, 3),
+        id: String::from("open"),
+        count: 1,
+    };
     assert_eq!(
-        Message::from(Input::Press(pressed.clone())),
-        Message::Press(pressed)
+        pacer.input(Input::Pointer(stale.clone())),
+        Some(Input::Pointer(stale.clone()))
+    );
+    assert_eq!(pacer.input(Input::Press(pressed.clone())), None);
+    assert_eq!(
+        pointer.dispatch(
+            Some(&shown),
+            &mut pacer,
+            Some(Input::Pointer(stale.clone()))
+        ),
+        Some(Message::Press(pressed))
+    );
+    assert_eq!(pacer.presented(), None);
+    assert_eq!(
+        pacer.input(Input::Pointer(stale.clone())),
+        Some(Input::Pointer(stale.clone()))
     );
     assert_eq!(
-        Message::from(Input::Pointer(None, click("row", 2))),
-        Message::Pointer(None, click("row", 2))
+        pointer.dispatch(None, &mut pacer, Some(Input::Pointer(stale))),
+        None
     );
+    assert_eq!(pointer.dispatch(Some(&shown), &mut pacer, None), None);
 }
 
 fn other(market: &Market) -> Launch {
@@ -830,19 +912,28 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
     };
     let mut pointer = Pointer::default();
     let at = Some(spot(1, 0));
-    assert_eq!(pointer.receive(&shown, on(&first)), []);
-    assert_eq!(pointer.moved(&shown, at), [hover(Some("open"))]);
+    assert_eq!(pointer.receive(on(&first)), None);
+    let aim = pointer.moved(&shown, at);
     assert_eq!(
-        pointer.aimed(click("open", 1)),
-        Input::Pointer(first.screen(), click("open", 1))
+        sent(&mut pointer, &shown, aim),
+        Some(Message::Pointer(first.screen(), hover(Some("open"))))
     );
     pointer.pressed(primary(at, 1));
-    assert_eq!(pointer.receive(&shown, on(&second)), []);
+    let clicked = pointer.released(&shown, primary(at, 1));
+    pointer.pressed(primary(at, 1));
+    assert_eq!(pointer.receive(on(&second)), None);
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
-    assert_eq!(pointer.moved(&shown, at), [hover(Some("open"))]);
+    assert_eq!(sent(&mut pointer, &shown, clicked), None);
+    let aim = pointer.moved(&shown, at);
     assert_eq!(
-        pointer.aimed(click("open", 1)),
-        Input::Pointer(second.screen(), click("open", 1))
+        sent(&mut pointer, &shown, aim),
+        Some(Message::Pointer(second.screen(), hover(Some("open"))))
+    );
+    pointer.pressed(primary(at, 1));
+    let clicked = pointer.released(&shown, primary(at, 1));
+    assert_eq!(
+        sent(&mut pointer, &shown, clicked),
+        Some(Message::Pointer(second.screen(), click("open", 1)))
     );
     let screens: [Option<Screen>; 2] = [first.screen(), second.screen()];
     assert_ne!(screens[0], screens[1]);
@@ -873,13 +964,13 @@ fn a_hidden_session_restored_under_another_region_catches_up_one_event_at_a_time
     let mut driven = Driven::new(SCREEN);
     driven.moved(Some(spot(20, 0)));
     block_on(driven.session.shown(false));
-    driven.sync(DELIVERED);
-    assert_eq!(driven.moved(Some(spot(2, 0))), []);
+    assert_eq!(driven.sync(DELIVERED), None);
+    assert_eq!(driven.moved(Some(spot(2, 0))), None);
     block_on(driven.session.shown(true));
-    driven.sync(DELIVERED);
-    driven.deliver(vec![hover(Some("help"))]);
+    assert_eq!(driven.sync(DELIVERED), None);
+    driven.inject(&hover(Some("help")));
     assert_eq!(driven.seen(), "3 leave:menu enter:help");
-    assert_eq!(driven.delivered, [DELIVERED, BEHIND, DELIVERED, DELIVERED]);
+    assert_eq!(driven.delivered, [DELIVERED, BEHIND, DELIVERED]);
 }
 
 #[test]
@@ -890,18 +981,22 @@ fn a_press_begun_or_held_across_a_hold_is_never_a_click() {
     );
     let mut pointer = Pointer::default();
     let at = Some(spot(1, 0));
-    assert_eq!(pointer.receive(&shown, held(true)), []);
+    assert_eq!(pointer.receive(held(true)), None);
     pointer.pressed(primary(at, 1));
-    assert_eq!(pointer.receive(&shown, held(false)), []);
+    assert_eq!(pointer.receive(held(false)), None);
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
     pointer.pressed(primary(at, 1));
-    assert_eq!(pointer.receive(&shown, held(true)), []);
-    assert_eq!(pointer.receive(&shown, held(false)), []);
+    assert_eq!(pointer.receive(held(true)), None);
+    assert_eq!(pointer.receive(held(false)), None);
     assert_eq!(pointer.released(&shown, primary(at, 1)), None);
     pointer.pressed(primary(at, 1));
+    let clicked = pointer.released(&shown, primary(at, 1));
+    assert_eq!(pointer.receive(held(true)), None);
+    assert_eq!(sent(&mut pointer, &shown, clicked.clone()), None);
+    assert_eq!(pointer.receive(held(false)), None);
     assert_eq!(
-        pointer.released(&shown, primary(at, 1)),
-        Some(click("open", 1))
+        sent(&mut pointer, &shown, clicked),
+        Some(message(click("open", 1)))
     );
 }
 
@@ -917,4 +1012,73 @@ fn a_dialog_dismissed_by_key_before_the_release_leaves_no_click() {
         .released(driven.session.frame(), primary(Some(spot(20, 0)), 1));
     assert_eq!(released, None);
     assert_eq!(driven.seen(), "0");
+}
+
+const REGIONS: &str = r#"let layout = "plain";
+const seen: string[] = [];
+const neighbour = (): Node => {
+  if (layout === "gone") {
+    return { type: "text", text: "    " };
+  }
+  if (layout === "moved") {
+    return { type: "text", text: "cccc", hover: "c" };
+  }
+  return { type: "text", text: "bbbb", hover: "b", click: "b" };
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "row", children: [{ type: "text", text: "aaaa", hover: "a" }, neighbour()] },
+      { type: "text", text: `${seen.length} ${seen.slice(-2).join(" ")}` },
+    ],
+  }),
+  key: (key: Key) => {
+    if (key.key === "g") {
+      layout = "gone";
+    }
+  },
+  event: (happened: NodeEvent) => {
+    seen.push(`${happened.type}:${happened.id}`);
+    if (happened.type === "leave" && happened.id === "a") {
+      layout = "AFTER";
+    }
+  },
+});
+"#;
+
+#[test]
+fn a_leave_that_removes_the_region_entered_delivers_no_enter_for_it() {
+    let mut driven = Driven::new(&REGIONS.replace("AFTER", "gone"));
+    driven.moved(Some(spot(1, 0)));
+    assert_eq!(driven.seen(), "1 enter:a");
+    driven.moved(Some(spot(5, 0)));
+    assert_eq!(driven.seen(), "2 enter:a leave:a");
+}
+
+#[test]
+fn a_leave_that_moves_another_region_under_the_pointer_enters_that_one() {
+    let mut driven = Driven::new(&REGIONS.replace("AFTER", "moved"));
+    driven.moved(Some(spot(1, 0)));
+    driven.moved(Some(spot(5, 0)));
+    assert_eq!(driven.seen(), "3 leave:a enter:c");
+}
+
+#[test]
+fn a_click_queued_behind_a_key_that_removes_its_target_is_dropped() {
+    let queued = |key: &str| {
+        let mut driven = Driven::new(&REGIONS.replace("AFTER", "plain"));
+        let pressed = press(key, Some(key), Modifiers::default()).expect("a key the table knows");
+        let now = driven.pacer.input(Input::Press(pressed));
+        driven.pointer.pressed(primary(Some(spot(5, 0)), 1));
+        let clicked = driven
+            .pointer
+            .released(driven.session.frame(), primary(Some(spot(5, 0)), 1))
+            .expect("a click on b");
+        assert_eq!(driven.pacer.input(Input::Pointer(clicked)), None);
+        driven.run(now);
+        (driven.seen(), driven.delivered)
+    };
+    assert_eq!(queued("g"), (String::from("0"), Vec::new()));
+    assert_eq!(queued("x"), (String::from("1 click:b"), vec![DELIVERED]));
 }

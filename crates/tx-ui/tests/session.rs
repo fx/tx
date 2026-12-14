@@ -3,8 +3,8 @@ use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Durat
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
-    Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, Input, KEYS,
-    Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Press, Reserved, Session,
+    Aim, Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, Input,
+    KEYS, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Press, Reserved, Session,
     Sessions, Size, Start, Steady, Theme, Update, Variable, Waited, Waiting, diagnostic, layout,
     press, serve, unclaimed, unclaimed_on_the_web, width,
 };
@@ -522,13 +522,7 @@ fn each_key_is_answered_and_drawn_before_the_next_is_delivered() {
 fn reload_waits_for_the_key_being_answered_and_drops_the_keys_behind_it() {
     let mut pacer = Pacer::default();
     let reload = keyed("f8");
-    let click = Input::Pointer(
-        None,
-        Pointed::Click {
-            id: String::from("row"),
-            count: 1,
-        },
-    );
+    let click = Input::Pointer(Aim::Hover);
     assert_eq!(pacer.input(keyed("a")), Some(keyed("a")));
     assert_eq!(pacer.input(keyed("b")), None);
     assert_eq!(pacer.input(click.clone()), None);

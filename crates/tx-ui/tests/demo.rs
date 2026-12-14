@@ -9,8 +9,9 @@ use std::{
 use tx_market::manifest::Manifest;
 use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
 use tx_ui::{
-    Assets, Button, Clock, Color, Corners, Delivery, Launch, Modifiers, Pointed, Pointer, Pointing,
-    Press, Rect, Request, Session, Size, Source, Spot, Stroke, Theme, Variable, load, press,
+    Assets, Button, Clock, Color, Corners, Delivery, Input, Launch, Message, Modifiers, Pointed,
+    Pointer, Pointing, Press, Reach, Rect, Request, Session, Size, Source, Spot, Stroke, Theme,
+    Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -570,17 +571,25 @@ fn pointed(
         modifiers: Modifiers::default(),
         count,
     };
-    let mut events = pointer.moved(session.frame(), at);
+    let screen = session.screen();
+    let reach = Reach {
+        screen,
+        ..Reach::default()
+    };
+    assert_eq!(pointer.receive(reach), None);
+    let hovered = pointer.moved(session.frame(), at);
     pointer.pressed(pointing);
-    events.extend(pointer.released(session.frame(), pointing));
-    for event in events {
-        let screen = session.screen();
-        assert_eq!(
-            block_on(session.point(screen, &event)),
-            Delivery::Delivered,
-            "{event:?}"
-        );
+    let clicked = pointer.released(session.frame(), pointing);
+    let mut sent = Vec::new();
+    for aim in [hovered, clicked].into_iter().flatten() {
+        let message = pointer.resolve(Some(session.frame()), Input::Pointer(aim));
+        if let Some(Message::Pointer(tag, event)) = message {
+            assert_eq!(tag, screen);
+            sent.push(block_on(session.point(tag, &event)));
+        }
     }
+    assert_ne!(sent, Vec::<Delivery>::new());
+    assert!(sent.iter().all(|delivery| *delivery == Delivery::Delivered));
 }
 
 #[test]

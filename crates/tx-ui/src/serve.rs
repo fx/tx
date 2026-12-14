@@ -2,7 +2,7 @@ use std::{future::Future, pin::Pin, time::Duration};
 
 use tx_plugin::{Engine, Plugin};
 
-use crate::{Delivery, Frame, Input, Pointed, Press, Reach, Screen, Sessions, Size};
+use crate::{Delivery, Frame, Pointed, Press, Reach, Screen, Sessions, Size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -11,15 +11,6 @@ pub enum Message {
     Resize(Size),
     ImageArrived,
     Wake,
-}
-
-impl From<Input> for Message {
-    fn from(input: Input) -> Self {
-        match input {
-            Input::Press(press) => Self::Press(press),
-            Input::Pointer(screen, pointed) => Self::Pointer(screen, pointed),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

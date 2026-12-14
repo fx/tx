@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{Frame, Input, Modifiers, Spot, Target};
+use crate::{Frame, Input, Message, Modifiers, Pacer, Spot, Target};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Screen(u64);
@@ -58,6 +58,17 @@ pub enum Pointed {
     Hover(Option<String>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Aim {
+    Hover,
+    Click {
+        screen: Option<Screen>,
+        at: Spot,
+        id: String,
+        count: u32,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pressed {
     at: Spot,
@@ -72,10 +83,16 @@ pub struct Pointer {
     region: Option<String>,
     stale: bool,
     held: bool,
+    hovering: bool,
+}
+
+fn region(frame: &Frame, at: Option<Spot>) -> Option<String> {
+    at.and_then(|spot| frame.region(spot))
+        .map(|region| region.id.clone())
 }
 
 impl Pointer {
-    pub fn receive(&mut self, frame: &Frame, reach: Reach) -> Vec<Pointed> {
+    pub fn receive(&mut self, reach: Reach) -> Option<Aim> {
         let elsewhere = reach.screen != self.screen;
         self.screen = reach.screen;
         self.held = reach.held;
@@ -83,42 +100,34 @@ impl Pointer {
             self.pressed = None;
         }
         self.stale |= reach.held || reach.withheld || reach.behind || elsewhere;
-        if reach.behind {
-            return self.moved(frame, self.at);
+        if reach.behind && !reach.held {
+            return self.hover();
         }
-        Vec::new()
+        None
     }
 
-    #[must_use]
-    pub fn aimed(&self, pointed: Pointed) -> Input {
-        Input::Pointer(self.screen, pointed)
+    fn hover(&mut self) -> Option<Aim> {
+        if self.hovering {
+            return None;
+        }
+        self.hovering = true;
+        Some(Aim::Hover)
     }
 
-    pub fn moved(&mut self, frame: &Frame, at: Option<Spot>) -> Vec<Pointed> {
-        let changed = at != self.at;
+    pub fn moved(&mut self, frame: &Frame, at: Option<Spot>) -> Option<Aim> {
         self.at = at;
         if let Some(pressed) = &mut self.pressed
             && Some(pressed.at) != at
         {
             pressed.moved = true;
         }
-        if self.held || !(changed || self.stale) {
-            return Vec::new();
+        if self.held || (!self.stale && region(frame, at) == self.region) {
+            return None;
         }
-        self.stale = false;
-        let region = at
-            .and_then(|spot| frame.region(spot))
-            .map(|region| region.id.clone());
-        let mut pointed = Vec::new();
-        if self.region.is_some() && region.is_some() && self.region != region {
-            pointed.push(Pointed::Hover(None));
-        }
-        pointed.push(Pointed::Hover(region.clone()));
-        self.region = region;
-        pointed
+        self.hover()
     }
 
-    pub fn left(&mut self, frame: &Frame) -> Vec<Pointed> {
+    pub fn left(&mut self, frame: &Frame) -> Option<Aim> {
         self.moved(frame, None)
     }
 
@@ -136,7 +145,7 @@ impl Pointer {
         self.pressed = None;
     }
 
-    pub fn released(&mut self, frame: &Frame, pointing: Pointing) -> Option<Pointed> {
+    pub fn released(&mut self, frame: &Frame, pointing: Pointing) -> Option<Aim> {
         if pointing.button != Button::Primary {
             return None;
         }
@@ -144,10 +153,53 @@ impl Pointer {
         let at = pointing
             .at
             .filter(|at| !pressed.moved && *at == pressed.at)?;
-        frame.target(at).map(|target| Pointed::Click {
+        frame.target(at).map(|target| Aim::Click {
+            screen: self.screen,
+            at,
             id: target.id.clone(),
             count: pointing.count,
         })
+    }
+
+    pub fn resolve(&mut self, frame: Option<&Frame>, input: Input) -> Option<Message> {
+        let aim = match input {
+            Input::Press(press) => return Some(Message::Press(press)),
+            Input::Pointer(aim) => aim,
+        };
+        let frame = frame.filter(|_| !self.held);
+        match aim {
+            Aim::Hover => {
+                self.hovering = false;
+                let region = region(frame?, self.at);
+                self.region.clone_from(&region);
+                self.stale = false;
+                Some(Message::Pointer(self.screen, Pointed::Hover(region)))
+            }
+            Aim::Click {
+                screen,
+                at,
+                id,
+                count,
+            } => frame?
+                .target(at)
+                .filter(|target| target.id == id && screen == self.screen)
+                .map(|_| Message::Pointer(screen, Pointed::Click { id, count })),
+        }
+    }
+
+    pub fn dispatch(
+        &mut self,
+        frame: Option<&Frame>,
+        pacer: &mut Pacer,
+        mut next: Option<Input>,
+    ) -> Option<Message> {
+        while let Some(input) = next {
+            if let Some(message) = self.resolve(frame, input) {
+                return Some(message);
+            }
+            next = pacer.presented();
+        }
+        None
     }
 
     #[must_use]
