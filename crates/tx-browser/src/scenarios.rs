@@ -76,7 +76,7 @@ pub const SCENARIOS: [(&str, Scenario); 24] = [
     ),
     ("the time bound ends a runaway plugin and F8 recovers", time),
     (
-        "a screen and a provider that declare nothing sleep, a screen ticks with tx.sleep, a sleep lasts no less than asked, a loop of empty sleeps turns no faster than the shortest sleep while keys are answered, and F8 drops a pending sleep",
+        "a screen and a provider that declare nothing sleep, a screen ticks with tx.sleep, a sleep lasts no less than asked, a loop of empty sleeps turns no faster than the shortest sleep while keys are answered, a result arrives beside a pending sleep, time asleep is not bounded but what runs after it is, and a failure or F8 drops a pending sleep",
         sleeping,
     ),
     ("the worker reaches no browser facility", isolation),
@@ -1619,8 +1619,55 @@ fn sleeping(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.shows("stored true")?;
     page.key(&letter("c").down)?;
     page.shows("stored cleared")?;
+    waking(&mut page, &mut notes)?;
     page.close()?;
     Ok(notes)
+}
+
+fn waking(page: &mut Page<'_>, notes: &mut Vec<String>) -> Result<(), String> {
+    page.key(&letter("x").down)?;
+    let long = page.shows("slept long after")?;
+    let after = figures(&long, "slept long after")?;
+    if after.first().is_none_or(|after| *after < 1500) || long.shows("time bound") {
+        return Err(format!(
+            "a sleep of 1500 ms ended {after:?} ms after it began\n{}",
+            long.text.join("\n")
+        ));
+    }
+    notes.push(format!(
+        "a sleep of 1500 ms, longer than the bound of 1000 ms, ended after {after:?} ms and what followed ran"
+    ));
+    page.key(&letter("r").down)?;
+    let beside = figures(
+        &page.shows("napped beside a sleep")?,
+        "napped beside a sleep",
+    )?;
+    if beside.first().is_none_or(|spent| *spent >= 5000) {
+        return Err(format!(
+            "a result due beside a pending sleep of 5000 ms arrived after {beside:?} ms"
+        ));
+    }
+    notes.push(format!(
+        "a provider's result arrived {beside:?} ms in, while a sleep of 5000 ms was pending"
+    ));
+    page.key(&letter("f").down)?;
+    page.shows("broken while asleep")?;
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    page.key(&function(8).down)?;
+    page.shows("stored unread")?;
+    page.key(&letter("s").down)?;
+    page.shows("stored absent")?;
+    notes.push(String::from(
+        "a sleep pending when its plugin failed never wrote its value",
+    ));
+    page.key(&letter("p").down)?;
+    page.shows("time bound of 1000 ms")?;
+    page.key(&function(8).down)?;
+    page.shows("stored unread")?;
+    notes.push(String::from(
+        "a loop that began after a sleep was stopped by the bound and F8 recovered",
+    ));
+    Ok(())
 }
 
 fn isolation(context: &mut Context<'_>) -> Result<Vec<String>, String> {

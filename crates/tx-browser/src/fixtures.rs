@@ -376,6 +376,23 @@ tx.mount({
     if (key.key === "n") {
       napped = await napper.nap(300);
     }
+    if (key.key === "x") {
+      await tx.sleep(1500);
+      slept = `long after ${Date.now() - begun} ms`;
+    }
+    if (key.key === "r") {
+      void tx.sleep(5000);
+      const got = await napper.nap(100);
+      napped = `beside a sleep ${Date.now() - begun} ms, ${got}`;
+    }
+    if (key.key === "f") {
+      void tx.sleep(300).then(() => tx.storage.write("late", true));
+      throw new Error("broken while asleep");
+    }
+    if (key.key === "p") {
+      await tx.sleep(20);
+      for (;;) {}
+    }
     if (key.key === "l") {
       await tx.sleep(1500);
       await tx.storage.write("late", true);
