@@ -537,7 +537,7 @@ changes:
     path: changes/0062-deliver-pointer-events.md
     description: Deliver clicks with a count, and entering and leaving, to nodes that ask with click and hover, with a pointing cursor and a themed hover highlight, held while a dialog or approval takes input
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0053", "0056", "0061"]
   - id: "0063"
     name: select-and-copy-text

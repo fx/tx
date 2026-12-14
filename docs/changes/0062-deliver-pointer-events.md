@@ -5,7 +5,7 @@
 Let a plugin hear the pointer through the nodes that ask for it: `click` makes a node a click target whose clicks reach the screen's `event` with a count, and `hover` makes it a region that reports entering and leaving. The host shows a pointing cursor and the theme's hover highlight over click targets, holds pointer events while a dialog or the approval screen takes input, and never lets a pointer event stand in for a key press. Implements [UI: Pointer Input](../specs/ui/index.md#pointer-input) and [Theming: Highlights](../specs/theming/index.md#highlights) for the hover highlight.
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0053, 0056, 0061
 
 ## Motivation
@@ -92,21 +92,21 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Targets, regions and delivery in `tx-ui`
-  - [ ] Validate `click` and `hover` as non-empty strings; record targets and regions with their visible areas and rounding in paint order; find the topmost under a cell
-  - [ ] The pointer state machine: clicks with their count, moved presses that are not clicks, the hovered region with `leave` before `enter`, the pointer leaving the window, the hold under a dialog, the approval screen, a failed plugin or a screen not shown, and the catch-up on the next movement
-  - [ ] Deliver pointer events through `event` in order with keys and their pacing
-  - [ ] Withhold the key-press context from `click`, `enter` and `leave` in both engines, with refusal tests for `tx.clipboard.write` and `tx.plugins.open` on both targets
-- [ ] The shell on both targets
-  - [ ] `tx-render`: pointer input to cells, button, modifiers and count; the pointing cursor over click targets; the hover highlight from the theme, rounded where the target is and laid over every layer beneath it, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; neither while delivery is held or a moved press is held
-  - [ ] The theme's `hover` highlight with its default value in `tx-ui`
-  - [ ] Browser scenarios under WebGPU and WebGL 2 for every behavior the verification gate names
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `click`, `hover`, and the three `NodeEvent` members
-  - [ ] Narrow on `submit` in `plugins/demo/dialogs.ts` and `plugins/demo/grid.ts`
-  - [ ] Add the click targets, the hover region and their keys to the demonstration plugin
-  - [ ] Describe pointer input in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Targets, regions and delivery in `tx-ui`
+  - [x] Validate `click` and `hover` as non-empty strings; record targets and regions with their visible areas and rounding in paint order; find the topmost under a cell
+  - [x] The pointer state machine: clicks with their count, moved presses that are not clicks, the hovered region with `leave` before `enter`, the pointer leaving the window, the hold under a dialog, the approval screen, a failed plugin or a screen not shown, and the catch-up on the next movement
+  - [x] Deliver pointer events through `event` in order with keys and their pacing
+  - [x] Withhold the key-press context from `click`, `enter` and `leave` in both engines, with refusal tests for `tx.clipboard.write` and `tx.plugins.open` on both targets
+- [x] The shell on both targets
+  - [x] `tx-render`: pointer input to cells, button, modifiers and count; the pointing cursor over click targets; the hover highlight from the theme, rounded where the target is and laid over every layer beneath it, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; neither while delivery is held or a moved press is held
+  - [x] The theme's `hover` highlight with its default value in `tx-ui`
+  - [x] Browser scenarios under WebGPU and WebGL 2 for every behavior the verification gate names
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `click`, `hover`, and the three `NodeEvent` members
+  - [x] Narrow on `submit` in `plugins/demo/dialogs.ts` and `plugins/demo/grid.ts`
+  - [x] Add the click targets, the hover region and their keys to the demonstration plugin
+  - [x] Describe pointer input in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

@@ -32,7 +32,7 @@
 | 0059 | [Release 3.0.0](changes/0059-release-3-0-0.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058, 0060, 0061, 0062, 0063 |
 | 0060 | [Let Plugins Provide Capabilities](changes/0060-let-plugins-provide-capabilities.md) | [Plugin System](specs/plugin-system/) | complete | 0052, 0053 |
 | 0061 | [Draw Shapes and Layers](changes/0061-draw-shapes-and-layers.md) | [UI](specs/ui/) | complete | 0049, 0050, 0055 |
-| 0062 | [Deliver Pointer Events](changes/0062-deliver-pointer-events.md) | [UI](specs/ui/) | draft | 0053, 0056, 0061 |
+| 0062 | [Deliver Pointer Events](changes/0062-deliver-pointer-events.md) | [UI](specs/ui/) | complete | 0053, 0056, 0061 |
 | 0063 | [Select and Copy Text](changes/0063-select-and-copy-text.md) | [UI](specs/ui/) | draft | 0061, 0062 |
 
 <details>
