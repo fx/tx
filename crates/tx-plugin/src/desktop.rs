@@ -727,13 +727,11 @@ impl DesktopIsolate {
             Offer::Command => "command",
             Offer::Provider => "provider",
         };
+        let moment = Moment::answering(offer, member, arguments);
         let arguments = Value::Array(arguments.to_vec()).to_string();
         let sandbox = &self.sandbox;
         let host = &self.host;
-        let _during = self.capabilities.during(Moment {
-            headless: false,
-            key: offer == Offer::Screen && matches!(member, "key" | "event"),
-        });
+        let _during = self.capabilities.during(moment);
         let outcome: Result<Reply, Failure> = self.context.with(|ctx| {
             let _armed = sandbox.arm();
             let (host, result) = sandbox.run(&ctx, || {

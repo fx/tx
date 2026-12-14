@@ -1,5 +1,7 @@
 use serde_json::{Map, Value, json};
 
+use crate::Offer;
+
 pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
 pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
 pub const OUTPUT_BOUND: usize = 1024 * 1024;
@@ -20,6 +22,25 @@ pub struct Grant {
 pub struct Context {
     pub headless: bool,
     pub key: bool,
+}
+
+impl Context {
+    #[must_use]
+    pub fn answering(offer: Offer, member: &str, arguments: &[Value]) -> Self {
+        let keyed = match member {
+            "key" => true,
+            "event" => arguments
+                .first()
+                .and_then(|event| event.get("type"))
+                .and_then(Value::as_str)
+                .is_some_and(|kind| matches!(kind, "submit" | "cancel")),
+            _ => false,
+        };
+        Self {
+            headless: false,
+            key: offer == Offer::Screen && keyed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
