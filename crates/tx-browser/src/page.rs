@@ -11,6 +11,41 @@ use crate::browser::Browser;
 const PATIENCE: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(25);
 const PROBE: &str = "typeof globalThis.txScreen === \"function\" ? globalThis.txScreen() : null";
+const POINTER: &str = "JSON.stringify({ pointer: typeof globalThis.txPointer === \"function\" ? JSON.parse(globalThis.txPointer() ?? \"null\") : null, cursor: document.body.style.cursor })";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pointer {
+    pub cell: (f64, f64),
+    pub highlight: Option<String>,
+    pub cursor: String,
+}
+
+impl Pointer {
+    pub fn at(&self, column: u16, row: u16) -> (f64, f64) {
+        (
+            (f64::from(column) + 0.5) * self.cell.0,
+            (f64::from(row) + 0.5) * self.cell.1,
+        )
+    }
+}
+
+fn pointed(value: &Value) -> Option<Pointer> {
+    let value: Value = serde_json::from_str(value.as_str()?).ok()?;
+    let cell = value["pointer"]["cell"].as_array()?;
+    let highlight = &value["pointer"]["highlight"];
+    Some(Pointer {
+        cell: (cell.first()?.as_f64()?, cell.get(1)?.as_f64()?),
+        highlight: (!highlight.is_null()).then(|| {
+            format!(
+                "{} at {}{}",
+                highlight["id"].as_str().unwrap_or_default(),
+                highlight["area"].as_str().unwrap_or_default(),
+                highlight["corners"].as_str().unwrap_or_default()
+            )
+        }),
+        cursor: value["cursor"].as_str()?.to_owned(),
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Screen {
@@ -133,6 +168,35 @@ impl<'a> Page<'a> {
             screen.is_some_and(|screen| screen.shows(text))
         })?
         .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
+    }
+
+    pub fn pointer(
+        &mut self,
+        what: &str,
+        done: impl Fn(&Pointer) -> bool,
+    ) -> Result<Pointer, String> {
+        let started = Instant::now();
+        loop {
+            let pointer = pointed(&self.browser.evaluate(&self.session, POINTER)?);
+            if let Some(pointer) = pointer.filter(&done) {
+                return Ok(pointer);
+            }
+            if started.elapsed() > PATIENCE {
+                return Err(format!("timed out waiting for {what}"));
+            }
+            thread::sleep(STEP);
+        }
+    }
+
+    pub fn mouse(&mut self, kind: &str, at: (f64, f64), count: u32) -> Result<(), String> {
+        self.browser.mouse(&self.session, kind, at, count)
+    }
+
+    pub fn clicked(&mut self, at: (f64, f64), count: u32) -> Result<(), String> {
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.mouse(kind, at, count)?;
+        }
+        Ok(())
     }
 
     pub fn click(&mut self) -> Result<(), String> {

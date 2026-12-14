@@ -8,15 +8,15 @@ mod desktop {
     };
 
     use gpui::{App, AppContext, WindowingModes};
-    use tx_ui::{Assets, Frame, Picture, Request, load};
+    use tx_ui::{Assets, Frame, Picture, Request, Target, load};
 
-    use crate::{runtime::Window, shell::open};
+    use crate::{Cell, runtime::Window, shell::open};
 
     pub fn quit(cx: &mut App) {
         cx.quit();
     }
 
-    pub fn shown(_: &Frame) {}
+    pub fn shown(_: &Frame, _: Cell, _: Option<&Target>) {}
 
     pub fn picture(
         assets: Arc<Assets>,
@@ -62,24 +62,41 @@ mod web {
     use gpui::App;
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, Assets, Frame, Picture, Request, Source, inline, oversized, rendered,
+        ASSET_BOUND, Assets, Frame, Picture, Request, Source, Target, inline, oversized, rendered,
     };
 
-    use crate::{runtime::Window, shell::open};
+    use crate::{Cell, runtime::Window, shell::open};
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Pointed {
+        pub cell: Cell,
+        pub highlight: Option<Target>,
+    }
 
     thread_local! {
         static SHOWN: RefCell<Option<Frame>> = const { RefCell::new(None) };
+        static POINTED: RefCell<Option<Pointed>> = const { RefCell::new(None) };
     }
 
     pub fn quit(_: &mut App) {}
 
-    pub fn shown(frame: &Frame) {
+    pub fn shown(frame: &Frame, cell: Cell, highlight: Option<&Target>) {
         SHOWN.with(|shown| shown.replace(Some(frame.clone())));
+        let pointed = Pointed {
+            cell,
+            highlight: highlight.cloned(),
+        };
+        POINTED.with(|shown| shown.replace(Some(pointed)));
     }
 
     #[must_use]
     pub fn screen() -> Option<Frame> {
         SHOWN.with(|shown| shown.borrow().clone())
+    }
+
+    #[must_use]
+    pub fn pointed() -> Option<Pointed> {
+        POINTED.with(|shown| shown.borrow().clone())
     }
 
     async fn fetched(
@@ -125,4 +142,4 @@ mod web {
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::{fail, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
-pub use web::{fail, picture, quit, run, screen, shown};
+pub use web::{Pointed, fail, picture, pointed, quit, run, screen, shown};

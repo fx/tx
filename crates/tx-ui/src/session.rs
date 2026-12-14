@@ -3,14 +3,14 @@ use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tx_plugin::{
     Cause, Effect, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement,
 };
 
 use crate::{
-    Content, Description, Drawing, Frame, Interactive, Key, Node, Press, Reserved, Size, Style,
-    Theme, Variable, clusters, compose,
+    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Node, Pointed, Press,
+    Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout, validate,
 };
@@ -166,6 +166,8 @@ struct Running<I> {
     root: Node,
     focused: Option<Interactive>,
     asked: Option<Asked>,
+    hovered: Option<String>,
+    screen: Screen,
 }
 
 enum Shown<I> {
@@ -271,6 +273,64 @@ impl<E: Engine> Session<E> {
             Press::Reserved(Reserved::Reload) => self.start(true).await,
             Press::Reserved(Reserved::Home | Reserved::Quit) => {}
         }
+    }
+
+    #[must_use]
+    pub fn holds_pointer(&self) -> bool {
+        !matches!(&self.shown, Shown::Running(running) if !self.hidden && running.asked.is_none())
+    }
+
+    fn listening(&mut self) -> Option<&mut Running<E::Isolate>> {
+        match &mut self.shown {
+            Shown::Running(running) if !self.hidden && running.asked.is_none() => Some(running),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn screen(&self) -> Option<Screen> {
+        match &self.shown {
+            Shown::Running(running) if !self.hidden => Some(running.screen),
+            _ => None,
+        }
+    }
+
+    pub async fn point(&mut self, screen: Option<Screen>, pointed: &Pointed) -> Delivery {
+        let now = self.clock.now();
+        let Some(running) = self
+            .listening()
+            .filter(|running| screen == Some(running.screen))
+        else {
+            return Delivery::Withheld;
+        };
+        let (event, delivery) = match pointed {
+            Pointed::Click { id, count } => (
+                json!({ "id": id, "type": "click", "count": count }),
+                Delivery::Delivered,
+            ),
+            Pointed::Hover(region) if running.hovered == *region => return Delivery::Delivered,
+            Pointed::Hover(region) => match (running.hovered.take(), region) {
+                (Some(left), next) => (
+                    json!({ "id": left, "type": "leave" }),
+                    if next.is_some() {
+                        Delivery::Behind
+                    } else {
+                        Delivery::Delivered
+                    },
+                ),
+                (None, entered) => {
+                    running.hovered.clone_from(entered);
+                    (
+                        json!({ "id": entered, "type": "enter" }),
+                        Delivery::Delivered,
+                    )
+                }
+            },
+        };
+        let outcome = running.isolate.call(Offer::Screen, "event", &[event]).await;
+        let outcome = Self::replied(running, outcome, now).await;
+        self.after(outcome).await;
+        delivery
     }
 
     pub async fn resize(&mut self, size: Size) {
@@ -437,6 +497,8 @@ impl<E: Engine> Session<E> {
                     root: Node::col(Vec::new()),
                     focused: None,
                     asked: None,
+                    hovered: None,
+                    screen: Screen::next(),
                 });
                 let outcome = Self::asked(&mut running, self.clock.now()).await;
                 self.shown = Shown::Running(running);

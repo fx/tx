@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 
 use serde_json::{Value, json};
 
+use crate::Aim;
+
 const NAMES: [(&str, &str); 39] = [
     ("enter", "enter"),
     ("escape", "escape"),
@@ -121,26 +123,41 @@ pub fn pasted(press: Press, clipboard: impl FnOnce() -> Option<String>) -> Press
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    Press(Press),
+    Pointer(Aim),
+}
+
 #[derive(Debug, Default)]
 pub struct Pacer {
     answering: bool,
-    pending: VecDeque<Press>,
+    pending: VecDeque<Input>,
 }
 
 impl Pacer {
-    pub fn press(&mut self, press: Press) -> Option<Press> {
-        if press == Press::Reserved(Reserved::Reload) {
+    pub fn input(&mut self, input: Input) -> Option<Input> {
+        if input == Input::Press(Press::Reserved(Reserved::Reload)) {
             self.pending.clear();
         }
         if self.answering {
-            self.pending.push_back(press);
+            self.pending.push_back(input);
             return None;
         }
         self.answering = true;
-        Some(press)
+        Some(input)
     }
 
-    pub fn presented(&mut self) -> Option<Press> {
+    pub fn again(&mut self, input: Input) -> Option<Input> {
+        if self.answering {
+            self.pending.push_front(input);
+            return None;
+        }
+        self.answering = true;
+        Some(input)
+    }
+
+    pub fn presented(&mut self) -> Option<Input> {
         let next = self.pending.pop_front();
         self.answering = next.is_some();
         next

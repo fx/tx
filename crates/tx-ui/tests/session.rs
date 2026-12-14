@@ -3,10 +3,10 @@ use std::{cell::Cell, collections::VecDeque, fs, path::Path, rc::Rc, time::Durat
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, block_on};
 use tx_ui::{
-    Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, KEYS, Launch,
-    Message, Modifier, Modifiers, Opening, Pacer, Press, Reserved, Session, Sessions, Size, Start,
-    Steady, Theme, Update, Variable, Waited, Waiting, diagnostic, layout, press, serve, unclaimed,
-    unclaimed_on_the_web, width,
+    Aim, Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, Input,
+    KEYS, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Press, Reserved, Session,
+    Sessions, Size, Start, Steady, Theme, Update, Variable, Waited, Waiting, diagnostic, layout,
+    press, serve, unclaimed, unclaimed_on_the_web, width,
 };
 
 const SIZE: Size = Size {
@@ -482,51 +482,77 @@ fn a_message_longer_than_the_window_leaves_the_name_and_the_keys_in_view() {
     assert_eq!(shown(&session), [KEYS]);
 }
 
+fn keyed(name: &str) -> Input {
+    Input::Press(key(name))
+}
+
 #[test]
 fn each_key_is_answered_and_drawn_before_the_next_is_delivered() {
     let market = Market::new(COUNTER);
     let mut session = market.open();
     let mut pacer = Pacer::default();
     let mut drawn = Vec::new();
-    let mut deliver = |session: &mut Session<Desktop>, press: Option<Press>| {
-        if let Some(press) = press {
+    let mut deliver = |session: &mut Session<Desktop>, input: Option<Input>| {
+        if let Some(Input::Press(press)) = input {
             block_on(session.press(&press));
             drawn.push(first(session));
         }
     };
-    let delivered = pacer.press(key("a"));
-    assert_eq!(delivered, Some(key("a")));
+    let delivered = pacer.input(keyed("a"));
+    assert_eq!(delivered, Some(keyed("a")));
     deliver(&mut session, delivered);
-    assert_eq!(pacer.press(key("b")), None);
-    assert_eq!(pacer.press(key("c")), None);
+    assert_eq!(pacer.input(keyed("b")), None);
+    assert_eq!(pacer.input(keyed("c")), None);
     assert_eq!(first(&session), "count 1 keys a");
     let next = pacer.presented();
-    assert_eq!(next, Some(key("b")));
+    assert_eq!(next, Some(keyed("b")));
     deliver(&mut session, next);
     let next = pacer.presented();
-    assert_eq!(next, Some(key("c")));
+    assert_eq!(next, Some(keyed("c")));
     deliver(&mut session, next);
     assert_eq!(pacer.presented(), None);
     assert_eq!(
         drawn,
         ["count 1 keys a", "count 2 keys a,b", "count 3 keys a,b,c"]
     );
-    assert_eq!(pacer.press(key("d")), Some(key("d")));
+    assert_eq!(pacer.input(keyed("d")), Some(keyed("d")));
+}
+
+#[test]
+fn an_input_asked_again_goes_ahead_of_the_inputs_already_waiting() {
+    let mut pacer = Pacer::default();
+    let again = Input::Pointer(Aim::Hover {
+        screen: None,
+        at: None,
+    });
+    assert_eq!(pacer.again(again.clone()), Some(again.clone()));
+    assert_eq!(pacer.input(keyed("a")), None);
+    assert_eq!(pacer.again(again.clone()), None);
+    assert_eq!(pacer.presented(), Some(again));
+    assert_eq!(pacer.presented(), Some(keyed("a")));
+    assert_eq!(pacer.presented(), None);
 }
 
 #[test]
 fn reload_waits_for_the_key_being_answered_and_drops_the_keys_behind_it() {
     let mut pacer = Pacer::default();
-    let reload = key("f8");
-    assert_eq!(pacer.press(key("a")), Some(key("a")));
-    assert_eq!(pacer.press(key("b")), None);
-    assert_eq!(pacer.press(reload.clone()), None);
-    assert_eq!(pacer.press(key("c")), None);
+    let reload = keyed("f8");
+    let click = Input::Pointer(Aim::Hover {
+        screen: None,
+        at: None,
+    });
+    assert_eq!(pacer.input(keyed("a")), Some(keyed("a")));
+    assert_eq!(pacer.input(keyed("b")), None);
+    assert_eq!(pacer.input(click.clone()), None);
+    assert_eq!(pacer.input(reload.clone()), None);
+    assert_eq!(pacer.input(keyed("c")), None);
     assert_eq!(pacer.presented(), Some(reload));
-    assert_eq!(pacer.presented(), Some(key("c")));
+    assert_eq!(pacer.presented(), Some(keyed("c")));
     assert_eq!(pacer.presented(), None);
     assert_eq!(pacer.presented(), None);
-    assert_eq!(pacer.press(key("f8")), Some(key("f8")));
+    assert_eq!(pacer.input(keyed("f8")), Some(keyed("f8")));
+    assert_eq!(pacer.input(click.clone()), None);
+    assert_eq!(pacer.presented(), Some(click));
 }
 
 #[test]
@@ -1399,7 +1425,10 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
     let script = ["y", "c"]
         .into_iter()
         .map(|name| Waited::Message(Message::Press(key(name))))
-        .chain([Waited::Message(Message::Wake)])
+        .chain([
+            Waited::Message(Message::Pointer(None, Pointed::Hover(None))),
+            Waited::Message(Message::Wake),
+        ])
         .collect();
     let mut inbox = scripted(&clock, Duration::from_millis(10), script);
     let mut seen = Vec::new();
@@ -1415,6 +1444,7 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
             (String::from("sample needs your approval"), None),
             (String::from("copier"), None),
             (String::from("copier"), copied),
+            (String::from("copier"), None),
             (String::from("copier"), None),
         ]
     );

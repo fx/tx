@@ -182,12 +182,32 @@ pub struct Ink {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Highlight {
+    pub colour: Color,
+    pub percent: u8,
+}
+
+impl Highlight {
+    #[must_use]
+    pub fn rgba(self) -> u32 {
+        let alpha = (u32::from(self.percent.min(100)) * 255 + 50) / 100;
+        self.colour.rgb() << 8 | alpha
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Highlights {
+    pub hover: Highlight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub background: Color,
     pub foreground: Color,
     pub dim: Color,
     pub hues: Hues,
     pub variables: Variables,
+    pub highlights: Highlights,
 }
 
 impl Theme {
@@ -216,6 +236,12 @@ impl Theme {
             positive: Appearance::PLAIN,
             caution: Appearance::PLAIN,
             danger: Appearance::PLAIN,
+        },
+        highlights: Highlights {
+            hover: Highlight {
+                colour: Color::grey(0x8a),
+                percent: 15,
+            },
         },
     };
 

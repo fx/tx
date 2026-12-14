@@ -153,7 +153,7 @@ const printable: ReadonlyMap<string, GridContent> = new Map([
 ]);
 
 const said = (happened: NodeEvent): string => {
-  if (happened.type === "cancel") {
+  if (happened.type !== "submit") {
     return `${happened.id}: cancelled`;
   }
   return `${happened.id}: ${selected(happened.result as GridSelection<string, Action>)}`;
@@ -187,7 +187,7 @@ export const gridEvent = (happened: NodeEvent): boolean => {
     active = undefined;
     return true;
   }
-  if (happened.type === "cancel") {
+  if (happened.type !== "submit") {
     return false;
   }
   const chosen = scenarios.find(

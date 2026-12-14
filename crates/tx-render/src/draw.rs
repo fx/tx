@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Div, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, div,
-    img, prelude::*, px, rgb, size,
+    img, prelude::*, px, rgb, rgba, size,
 };
 use tx_ui::{
     Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Picture, Placement, Rect,
-    Request, State, Stroke, Theme, Variable,
+    Request, State, Stroke, Target, Theme, Variable,
 };
 
 use crate::Cell;
@@ -151,6 +151,15 @@ fn area(area: &Area, metrics: Metrics) -> AnyElement {
         placed(metrics, area.rect).bg(rgb(area.colour.rgb())),
         area.corners,
         radius(area.rect.height, metrics),
+    )
+    .into_any_element()
+}
+
+pub fn highlight(target: &Target, metrics: Metrics, theme: &Theme) -> AnyElement {
+    rounded(
+        placed(metrics, target.area).bg(rgba(theme.highlights.hover.rgba())),
+        target.corners,
+        radius(target.area.height, metrics),
     )
     .into_any_element()
 }

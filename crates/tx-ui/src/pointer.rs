@@ -1,0 +1,234 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::{Frame, Input, Message, Modifiers, Pacer, Spot, Target};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Screen(u64);
+
+impl Screen {
+    pub(crate) fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Delivered,
+    Withheld,
+    Behind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub screen: Option<Screen>,
+    pub held: bool,
+    pub withheld: bool,
+    pub behind: bool,
+}
+
+impl Reach {
+    #[must_use]
+    pub fn merged(self, newer: Self) -> Self {
+        Self {
+            withheld: self.withheld || newer.withheld,
+            behind: self.behind || newer.behind,
+            ..newer
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Primary,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pointing {
+    pub at: Option<Spot>,
+    pub button: Button,
+    pub modifiers: Modifiers,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pointed {
+    Click { id: String, count: u32 },
+    Hover(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Aim {
+    Hover {
+        screen: Option<Screen>,
+        at: Option<Spot>,
+    },
+    Click {
+        screen: Option<Screen>,
+        at: Spot,
+        id: String,
+        count: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pressed {
+    at: Spot,
+    moved: bool,
+}
+
+#[derive(Debug, Default)]
+enum Delivered {
+    #[default]
+    Unknown,
+    Region(Option<String>),
+}
+
+#[derive(Debug, Default)]
+pub struct Pointer {
+    screen: Option<Screen>,
+    at: Option<Spot>,
+    pressed: Option<Pressed>,
+    delivered: Delivered,
+    sent: Option<Spot>,
+    stale: bool,
+    held: bool,
+}
+
+fn region(frame: &Frame, at: Option<Spot>) -> Option<String> {
+    at.and_then(|spot| frame.region(spot))
+        .map(|region| region.id.clone())
+}
+
+impl Pointer {
+    pub fn receive(&mut self, reach: Reach) -> Option<Aim> {
+        let elsewhere = reach.screen != self.screen;
+        self.screen = reach.screen;
+        self.held = reach.held;
+        if reach.held || elsewhere {
+            self.pressed = None;
+        }
+        let unsure = reach.held || reach.withheld || elsewhere;
+        self.stale |= unsure;
+        if unsure {
+            self.delivered = Delivered::Unknown;
+        } else if reach.behind {
+            self.delivered = Delivered::Region(None);
+            return Some(Aim::Hover {
+                screen: self.screen,
+                at: self.sent,
+            });
+        }
+        None
+    }
+
+    pub fn moved(&mut self, at: Option<Spot>) -> Option<Aim> {
+        let changed = at != self.at;
+        self.at = at;
+        if let Some(pressed) = &mut self.pressed
+            && Some(pressed.at) != at
+        {
+            pressed.moved = true;
+        }
+        if self.held || !(changed || self.stale) {
+            return None;
+        }
+        self.stale = false;
+        Some(Aim::Hover {
+            screen: self.screen,
+            at,
+        })
+    }
+
+    pub fn left(&mut self) -> Option<Aim> {
+        self.moved(None)
+    }
+
+    pub fn pressed(&mut self, pointing: Pointing) {
+        if pointing.button != Button::Primary {
+            return;
+        }
+        self.pressed = pointing
+            .at
+            .filter(|_| !self.held)
+            .map(|at| Pressed { at, moved: false });
+    }
+
+    pub fn lifted(&mut self) {
+        self.pressed = None;
+    }
+
+    pub fn released(&mut self, frame: &Frame, pointing: Pointing) -> Option<Aim> {
+        if pointing.button != Button::Primary {
+            return None;
+        }
+        let pressed = self.pressed.take()?;
+        let at = pointing
+            .at
+            .filter(|at| !pressed.moved && *at == pressed.at)?;
+        frame.target(at).map(|target| Aim::Click {
+            screen: self.screen,
+            at,
+            id: target.id.clone(),
+            count: pointing.count,
+        })
+    }
+
+    pub fn resolve(&mut self, frame: Option<&Frame>, input: Input) -> Option<Message> {
+        let aim = match input {
+            Input::Press(press) => return Some(Message::Press(press)),
+            Input::Pointer(aim) => aim,
+        };
+        let frame = frame.filter(|_| !self.held);
+        match aim {
+            Aim::Hover { screen, at } => {
+                let Some(region) = frame
+                    .filter(|_| screen == self.screen)
+                    .map(|frame| region(frame, at))
+                else {
+                    self.stale = true;
+                    return None;
+                };
+                if matches!(&self.delivered, Delivered::Region(known) if *known == region) {
+                    return None;
+                }
+                self.delivered = Delivered::Region(region.clone());
+                self.sent = at;
+                Some(Message::Pointer(screen, Pointed::Hover(region)))
+            }
+            Aim::Click {
+                screen,
+                at,
+                id,
+                count,
+            } => frame?
+                .target(at)
+                .filter(|target| target.id == id && screen == self.screen)
+                .map(|_| Message::Pointer(screen, Pointed::Click { id, count })),
+        }
+    }
+
+    pub fn dispatch(
+        &mut self,
+        frame: Option<&Frame>,
+        pacer: &mut Pacer,
+        mut next: Option<Input>,
+    ) -> Option<Message> {
+        while let Some(input) = next {
+            if let Some(message) = self.resolve(frame, input) {
+                return Some(message);
+            }
+            next = pacer.presented();
+        }
+        None
+    }
+
+    #[must_use]
+    pub fn highlight<'a>(&self, frame: &'a Frame) -> Option<&'a Target> {
+        if self.held || self.pressed.is_some_and(|pressed| pressed.moved) {
+            return None;
+        }
+        self.at.and_then(|at| frame.target(at))
+    }
+}

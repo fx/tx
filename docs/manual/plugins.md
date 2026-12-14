@@ -322,11 +322,11 @@ interface Screen {
 
 `view` returns a description of the whole screen for the space the plugin has, in cells. `tx` asks for a new description after the screen opens, after each key or event, after an asynchronous result the plugin was waiting on arrives, after another plugin's call is delivered to it, when the space changes, and when an image arrives. You never ask for a redraw; you change your state and `tx` looks again. `tx` may also ask at other times and more than once for the same state, so `view` must not change anything.
 
-`open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, or from its command's `invocation.open` — before the first `view`. `key` receives each key no focused node consumed, and `event` what an interactive node reports. A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
+`open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, or from its command's `invocation.open` — before the first `view`. `key` receives each key no focused node consumed, and `event` what an interactive node reports and what the pointer does to the nodes that ask for it ([Pointer](#pointer)). A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
 
 ### The description
 
-A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, or an `outline` that is neither a boolean nor a colour fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
+A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, an `outline` that is neither a boolean nor a colour, or a `click` or `hover` that is not a non-empty string fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
 
 | Node | Members | Draws |
 |---|---|---|
@@ -349,7 +349,7 @@ Every node accepts sizing: `width` and `height` fix its size in cells, cut off i
 - `round: true` rounds the corners of what the node draws around itself: a box's frame together with its background, or the background of any other node, which is a pill when it is one row tall.
 - `outline` draws a line along the node's edges that takes no space and changes no cell: `true` draws it in the `chrome` variable's colour, a `#rrggbb` colour in that colour. A node drawn later hides it only where that node draws a background of its own.
 
-`round: false` and `outline: false` draw what leaving the member out draws.
+`round: false` and `outline: false` draw what leaving the member out draws. The same nodes accept `click` and `hover`, which make them answer the [pointer](#pointer).
 
 Frames, rules and backgrounds are drawn as continuous shapes, so they join without seams and can be rounded, but the screen is still laid out in cells: every cell a frame or a rule passes through holds its box-drawing character, and that is what tests and the comparison between the desktop and the web read. Images and outlines are drawn above the cells: an image stays over everything beneath it, including text that comes later in the description, and the cells under it keep their content.
 
@@ -377,6 +377,28 @@ interface Key {
 Three keys, pressed with no modifier, belong to `tx` and never reach a plugin: **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses.
 
 At most one interactive node in a description may carry `focus: true`. Each key is offered to it first; a key it consumes does not reach `key`.
+
+### Pointer
+
+The pointer reaches a plugin only through nodes that ask for it, and only the primary button acts. A `text`, `row`, `col`, `box`, `layer` or `rule` node with `click: "<id>"` is a click target, and one with `hover: "<id>"` a hover region; a node may be both. Both ids are your own: several nodes may share one, and one may equal an interactive node's `id`, because the event's `type` tells them apart. Images, dialog nodes and grids take neither, and a click on one reaches only a target that contains it.
+
+```ts
+type NodeEvent =
+  | { id: string; type: "submit"; result: unknown }
+  | { id: string; type: "cancel" }
+  | { id: string; type: "click"; count: number }
+  | { id: string; type: "enter" }
+  | { id: string; type: "leave" };
+```
+
+- **Clicks.** Pressing and releasing the primary button in one cell over a click target delivers `{ id, type: "click", count }` to `event`. `count` is the platform's own count of clicks in quick succession at that place, so a double click delivers a click with `count: 1` and then one with `count: 2`. Only the topmost target under the pointer hears a click: a node drawn later is above one drawn earlier, so a button inside a clickable row hears the click and the row does not. A press that moves to another cell before it is released is no click.
+- **Hovering.** When the topmost region under the pointer changes, `event` receives `{ id, type: "leave" }` for the region left and then `{ id, type: "enter" }` for the region entered. Moving between nodes with the same `hover` delivers nothing, and the pointer leaving the window leaves its region. For each id, `enter` and `leave` alternate, beginning with `enter`.
+- **What is shown.** Over a click target, `tx` shows the platform's pointing cursor and draws the theme's hover highlight over the topmost target's visible area, rounded when that node sets `round`. A hover region draws nothing of its own; draw what entering it reveals yourself.
+- **When nothing is delivered.** While a dialog from `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, and to a screen that is not shown or has failed, the pointer delivers nothing, shows no highlight and no pointing cursor, and moving it changes no region. The first movement after that delivers the `leave` and `enter` that bring the region up to date.
+- **Order.** Keys and pointer events arrive in the order they happened, each answered and drawn before the next.
+- **Not a key press.** A pointer event is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write` and `tx.plugins.open` are refused while `event` answers a `click`, an `enter` or a `leave`.
+
+The keyboard must still operate everything, so give every click target and hover region a key that does the same thing; `tx` cannot know what a click means and does not check. `plugins/demo/pointer.ts` pairs each target and its region with a key.
 
 ### Commands
 
@@ -525,7 +547,7 @@ Calling a capability the plugin has not declared fails with an error naming it �
 
 ### Clipboard
 
-`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command — is refused. Reading the clipboard is not offered. Pasting into a `select` or `input` is the host's and needs no capability.
+`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command, or while answering a [pointer](#pointer) event — is refused. Reading the clipboard is not offered. Pasting into a `select` or `input` is the host's and needs no capability.
 
 ```ts
 let copied = "";
@@ -663,7 +685,7 @@ Approving `exec` of a general-purpose program approves whatever that program can
 
 ### The plugins capability
 
-`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, and `description` when it has one — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
+`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, and `description` when it has one — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
 
 ### The home screen
 
@@ -1022,7 +1044,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids (Tab moves between its screens) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, and answers the pointer (Tab moves between its screens) and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `launcher` declares `plugins`, so approve it when asked. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 

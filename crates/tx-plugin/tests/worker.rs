@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs, future,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -441,10 +442,7 @@ impl Page {
     }
 
     fn call(&mut self, offer: Offer, member: &str, arguments: &[Value]) -> Result<Reply, Failure> {
-        self.moment = Moment {
-            headless: false,
-            key: offer == Offer::Screen && matches!(member, "key" | "event"),
-        };
+        self.moment = Moment::answering(offer, member, arguments);
         let request = Script::request(
             offer,
             member,
@@ -2252,6 +2250,7 @@ const DIALOG_ASKING_TWICE: &str = "let seen = \"none\";\nconst note = (error: un
 enum Step {
     Show(bool),
     Key(&'static str),
+    Event(&'static str),
     View,
     Command,
     Requests,
@@ -2316,6 +2315,13 @@ fn stepped(isolate: &mut impl Dialogs, steps: &[Step]) -> Vec<Seen> {
             Step::Key(name) => {
                 let key = json!({ "key": name, "ctrl": false, "alt": false, "shift": false, "meta": false });
                 Seen::Replied(isolate.call(Offer::Screen, "key", &[key]))
+            }
+            Step::Event(kind) => {
+                let mut event = json!({ "id": "node", "type": kind });
+                if *kind == "click" {
+                    event["count"] = json!(1);
+                }
+                Seen::Replied(isolate.call(Offer::Screen, "event", &[event]))
             }
             Step::View => Seen::Replied(isolate.call(
                 Offer::Screen,
@@ -2622,7 +2628,7 @@ fn replaced_globals_change_nothing_handed_over_on_the_web_as_on_the_desktop() {
     assert_eq!(text(&seen[5]), json!("typed"));
 }
 
-const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n});\n";
+const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n  event: (happened: { type: string }) => { attempt(happened.type); },\n});\n";
 
 fn gestured(steps: &[Step]) -> Vec<Seen> {
     let files = [("index.ts", GESTURES)];
@@ -2634,7 +2640,15 @@ fn gestured(steps: &[Step]) -> Vec<Seen> {
     let marketplace = Marketplace::new(&files);
     let mut plugin = marketplace.plugin("index.ts");
     plugin.grant = grant.clone();
+    let listing = || {
+        vec![PluginInfo {
+            name: String::from("notes"),
+            marketplace: String::from("tools"),
+            description: None,
+        }]
+    };
     let mut desktop = Desktop::new(VERSION, Limits::default())
+        .serving(None, Arc::new(listing))
         .start(&plugin)
         .expect("the plugin starts on the desktop");
     let mut page = Page::granted(
@@ -2654,6 +2668,24 @@ fn ungestured(label: &str) -> Value {
     json!(format!(
         "{label}: tx.clipboard.write is refused: it is honoured only while the plugin's screen answers a key the user pressed / tx.plugins.open is refused: it is honoured only while the plugin's screen answers a key the user pressed"
     ))
+}
+
+#[test]
+fn a_pointer_event_is_no_gesture_on_the_web_or_the_desktop_and_a_node_s_submission_is() {
+    let kinds = ["submit", "cancel", "click", "enter", "leave"];
+    let mut steps = vec![Step::Show(true)];
+    for kind in kinds {
+        steps.extend([Step::Event(kind), Step::View]);
+    }
+    let seen = gestured(&steps);
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let shown = text(&seen[2 + 2 * index]);
+        if matches!(kind, "submit" | "cancel") {
+            assert_eq!(shown, json!(format!("{kind}: written / opened")), "{kind}");
+        } else {
+            assert_eq!(shown, ungestured(kind), "{kind}");
+        }
+    }
 }
 
 #[test]

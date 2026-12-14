@@ -279,6 +279,22 @@ impl Browser {
         Ok(())
     }
 
+    pub fn mouse(
+        &mut self,
+        session: &str,
+        kind: &str,
+        (x, y): (f64, f64),
+        count: u32,
+    ) -> Result<(), String> {
+        let button = if kind == "mouseMoved" { "none" } else { "left" };
+        self.call(
+            Some(session),
+            "Input.dispatchMouseEvent",
+            &json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": count }),
+        )
+        .map(drop)
+    }
+
     pub fn key(&mut self, session: &str, down: &Value) -> Result<(), String> {
         let mut up = down.clone();
         up["type"] = Value::from("keyUp");

@@ -42,6 +42,12 @@ impl Rect {
     fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
     }
+
+    #[must_use]
+    pub fn holds(self, spot: Spot) -> bool {
+        let (x, y) = (u32::from(spot.column), u32::from(spot.row));
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
 }
 
 impl fmt::Display for Rect {
@@ -203,6 +209,25 @@ pub struct Edge {
     pub shown: Vec<Rect>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Spot {
+    pub column: u16,
+    pub row: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub id: String,
+    pub area: Rect,
+    pub corners: Corners,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub id: String,
+    pub area: Rect,
+}
+
 fn listed(rects: &[Rect]) -> String {
     rects
         .iter()
@@ -219,6 +244,8 @@ pub struct Frame {
     areas: Vec<Area>,
     lines: Vec<Line>,
     edges: Vec<Edge>,
+    targets: Vec<Target>,
+    regions: Vec<Region>,
 }
 
 impl Frame {
@@ -263,6 +290,32 @@ impl Frame {
     #[must_use]
     pub fn edges(&self) -> &[Edge] {
         &self.edges
+    }
+
+    #[must_use]
+    pub fn targets(&self) -> &[Target] {
+        &self.targets
+    }
+
+    #[must_use]
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
+    #[must_use]
+    pub fn target(&self, spot: Spot) -> Option<&Target> {
+        self.targets
+            .iter()
+            .rev()
+            .find(|target| target.area.holds(spot))
+    }
+
+    #[must_use]
+    pub fn region(&self, spot: Spot) -> Option<&Region> {
+        self.regions
+            .iter()
+            .rev()
+            .find(|region| region.area.holds(spot))
     }
 
     #[must_use]

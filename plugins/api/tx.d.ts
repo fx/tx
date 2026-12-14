@@ -23,6 +23,8 @@ interface Style {
   bold?: boolean;
   round?: boolean;
   outline?: boolean | Color;
+  click?: string;
+  hover?: string;
 }
 
 interface Sizing {
@@ -183,7 +185,10 @@ interface Key {
 
 type NodeEvent =
   | { readonly id: string; readonly type: "submit"; readonly result: unknown }
-  | { readonly id: string; readonly type: "cancel" };
+  | { readonly id: string; readonly type: "cancel" }
+  | { readonly id: string; readonly type: "click"; readonly count: number }
+  | { readonly id: string; readonly type: "enter" }
+  | { readonly id: string; readonly type: "leave" };
 
 interface Screen {
   view: (size: Size) => Node;

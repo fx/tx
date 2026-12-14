@@ -62,6 +62,8 @@ pub struct Style {
     pub bold: Option<bool>,
     pub round: bool,
     pub outline: Option<Outline>,
+    pub click: Option<String>,
+    pub hover: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -289,10 +291,23 @@ impl<'a> Members<'a> {
         }
     }
 
+    fn named(&self, name: &str) -> Result<Option<String>, Invalid> {
+        match self.object.get(name) {
+            None => Ok(None),
+            Some(Value::String(text)) if !text.is_empty() => Ok(Some(text.clone())),
+            Some(Value::String(_)) => {
+                Err(self.invalid(format!("has an empty {name}, not a non-empty string")))
+            }
+            Some(other) => Err(self.wrong(name, "a non-empty string", other)),
+        }
+    }
+
     fn decorated(&self) -> Result<Style, Invalid> {
         Ok(Style {
             round: self.boolean("round")?.unwrap_or(false),
             outline: self.outline()?,
+            click: self.named("click")?,
+            hover: self.named("hover")?,
             ..self.style()?
         })
     }
@@ -661,14 +676,66 @@ mod tests {
     #[test]
     fn decoration_is_read_on_styled_nodes_only() {
         let description = validate(
-            &json!({ "type": "probe", "id": "a", "round": true, "outline": true }),
+            &json!({ "type": "probe", "id": "a", "round": true, "outline": true, "click": "a", "hover": 1 }),
             &["probe"],
         )
         .expect("the description is valid");
         assert_eq!(description.root.style, Style::default());
         assert_eq!(
-            valid(&json!({ "type": "grid", "rows": [["a"]], "outline": 1 })).style,
+            valid(&json!({ "type": "grid", "rows": [["a"]], "outline": 1, "click": "" })).style,
             Style::default()
+        );
+        assert_eq!(
+            valid(
+                &json!({ "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "hover": 2 })
+            )
+            .style,
+            Style::default()
+        );
+    }
+
+    #[test]
+    fn click_and_hover_ids_are_the_plugin_s_own_and_may_repeat() {
+        let pointed = |id: &str| Style {
+            click: Some(id.to_owned()),
+            hover: Some(String::from("menu")),
+            ..Style::default()
+        };
+        let row = |id: &str| json!({ "type": "row", "click": id, "hover": "menu", "children": [] });
+        let styles: Vec<Style> = [
+            row("open:3"),
+            row("open:3"),
+            json!({ "type": "text", "text": "a", "click": "a", "hover": "a" }),
+            json!({ "type": "box", "click": "b", "children": [] }),
+            json!({ "type": "layer", "hover": "c", "children": [] }),
+            json!({ "type": "rule", "click": "d" }),
+        ]
+        .iter()
+        .map(|child| valid(child).style)
+        .collect();
+        assert_eq!(
+            styles,
+            [
+                pointed("open:3"),
+                pointed("open:3"),
+                Style {
+                    click: Some(String::from("a")),
+                    hover: Some(String::from("a")),
+                    ..Style::default()
+                },
+                Style {
+                    click: Some(String::from("b")),
+                    ..Style::default()
+                },
+                Style {
+                    hover: Some(String::from("c")),
+                    ..Style::default()
+                },
+                Style {
+                    click: Some(String::from("d")),
+                    ..Style::default()
+                },
+            ]
         );
     }
 
@@ -858,6 +925,22 @@ mod tests {
             (
                 json!({ "type": "layer", "children": [], "padY": "1" }),
                 "root has padY \"1\", not a whole number of cells, zero or more",
+            ),
+            (
+                json!({ "type": "row", "children": [{ "type": "text", "text": "", "click": "" }] }),
+                "root.children[0] has an empty click, not a non-empty string",
+            ),
+            (
+                json!({ "type": "text", "text": "", "hover": 3 }),
+                "root has hover a number, not a non-empty string",
+            ),
+            (
+                json!({ "type": "rule", "click": true }),
+                "root has click a boolean, not a non-empty string",
+            ),
+            (
+                json!({ "type": "layer", "children": [], "hover": "" }),
+                "root has an empty hover, not a non-empty string",
             ),
         ];
         for (description, reason) in cases {

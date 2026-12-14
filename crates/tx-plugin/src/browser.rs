@@ -663,10 +663,9 @@ impl Isolate for WebIsolate {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }
-        self.page.context.set(Context {
-            headless: false,
-            key: offer == Offer::Screen && matches!(member, "key" | "event"),
-        });
+        self.page
+            .context
+            .set(Context::answering(offer, member, arguments));
         let request = Script::request(offer, member, arguments, &self.page.verdicts());
         let outcome = self.exchange(&request).await;
         self.page.context.set(Context::default());

@@ -77,6 +77,7 @@ fn deployment() -> String {
 }
 
 const PROBE: &str = "txScreen";
+const POINTER: &str = "txPointer";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn report(info: &std::panic::PanicHookInfo<'_>) {
@@ -97,9 +98,23 @@ fn screen() -> JsValue {
     })
 }
 
-fn probe() {
-    let probe = Closure::<dyn Fn() -> JsValue>::new(screen);
-    if Reflect::set(&js_sys::global(), &JsValue::from_str(PROBE), probe.as_ref()).is_ok() {
+fn pointer() -> JsValue {
+    tx_render::pointed().map_or(JsValue::NULL, |pointed| {
+        let shown = json!({
+            "cell": [pointed.cell.width, pointed.cell.height],
+            "highlight": pointed.highlight.map(|target| json!({
+                "id": target.id,
+                "area": target.area.to_string(),
+                "corners": target.corners.to_string(),
+            })),
+        });
+        JsValue::from_str(&shown.to_string())
+    })
+}
+
+fn probe(name: &str, read: fn() -> JsValue) {
+    let probe = Closure::<dyn Fn() -> JsValue>::new(read);
+    if Reflect::set(&js_sys::global(), &JsValue::from_str(name), probe.as_ref()).is_ok() {
         probe.forget();
     }
 }
@@ -107,7 +122,8 @@ fn probe() {
 #[wasm_bindgen(start)]
 pub fn start() {
     std::panic::set_hook(Box::new(report));
-    probe();
+    probe(PROBE, screen);
+    probe(POINTER, pointer);
     let query = web_sys::window()
         .and_then(|window| window.location().search().ok())
         .unwrap_or_default();
