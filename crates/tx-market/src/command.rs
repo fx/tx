@@ -449,7 +449,7 @@ impl Context<'_> {
             return self.fail(&format!("{message}{}", storage::undo(aside)));
         }
         self.say(&format!("Removed marketplace {name}."));
-        for left in storage::sweep(store) {
+        for left in storage::finish(store, aside) {
             self.warn(&format!("warning: {left}"));
         }
         for dependent in dependents {

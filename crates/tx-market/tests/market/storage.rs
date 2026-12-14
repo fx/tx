@@ -6,8 +6,8 @@ use std::{
 
 use tx_market::{
     storage::{
-        Measured, escaped, file_name, key_of, keys, measure, read, remove, set_aside, sweep, undo,
-        values, write,
+        Measured, complete, escaped, file_name, finish, key_of, keys, measure, read, remove,
+        set_aside, sweep, undo, values, write,
     },
     store::Store,
 };
@@ -358,14 +358,19 @@ fn a_move_aside_that_fails_names_the_directory_and_moves_nothing() {
     assert!(refused.contains("out of"), "{refused}");
 }
 
+fn finished(sandbox: &Sandbox, holder: &str) {
+    sandbox.write(&format!("data/tx/removed/{holder}/.removed"), "");
+}
+
 #[test]
-fn a_sweep_deletes_every_leftover_and_reports_what_it_cannot() {
+fn a_sweep_deletes_every_completed_leftover_and_reports_what_it_cannot() {
     let sandbox = Sandbox::new();
     let store = sandbox.store();
     assert_eq!(sweep(&store), Vec::<String>::new());
     write(&store.removed().join("tools.1/tools/notes"), "k", "1").expect("a leftover");
-    write(&store.removed().join("other.1/other/board"), "k", "1").expect("another");
-    sandbox.write("data/tx/removed/stray", "a file");
+    finished(&sandbox, "tools.1");
+    sandbox.write("data/tx/removed/other.1/other", "a file moved as it was");
+    finished(&sandbox, "other.1");
     let stuck = store.removed().join("tools.1/tools/notes");
     let left = locked(&stuck, || sweep(&store));
     assert_eq!(left.len(), 1, "{left:?}");
@@ -377,6 +382,10 @@ fn a_sweep_deletes_every_leftover_and_reports_what_it_cannot() {
         "{left:?}"
     );
     assert_eq!(listed(&store.removed()), ["tools.1"]);
+    assert_eq!(
+        listed(&store.removed().join("tools.1")),
+        [".removed", "tools"]
+    );
     assert_eq!(sweep(&store), Vec::<String>::new());
     assert_eq!(listed(&store.removed()), Vec::<String>::new());
     let blocked = Sandbox::new();
@@ -389,5 +398,83 @@ fn a_sweep_deletes_every_leftover_and_reports_what_it_cannot() {
             blocked.path("data/tx/removed").display()
         )),
         "{unreadable:?}"
+    );
+}
+
+#[test]
+fn only_a_removal_that_completed_is_swept() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    write(&notes(&sandbox), "k", "\"unmoved\"").expect("a write");
+    let failed = set_aside(&store, "tools")
+        .expect("moved aside")
+        .expect("there was something to move");
+    sandbox.write("data/tx/storage/tools", "in the way");
+    let note = undo(Some(failed));
+    assert!(note.contains("could not be moved back"), "{note}");
+    write(&store.storage().join("board/plans"), "k", "\"interrupted\"").expect("a write");
+    let interrupted = set_aside(&store, "board")
+        .expect("moved aside")
+        .expect("there was something to move");
+    drop(interrupted);
+    sandbox.write("data/tx/removed/stray", "a file");
+    sandbox.write("data/elsewhere/.removed", "");
+    sandbox.write("data/elsewhere/kept", "kept");
+    std::os::unix::fs::symlink(
+        sandbox.path("data/elsewhere"),
+        store.removed().join("linked"),
+    )
+    .expect("a link");
+    write(&store.storage().join("other/notes"), "k", "\"done\"").expect("a write");
+    let done = set_aside(&store, "other")
+        .expect("moved aside")
+        .expect("there was something to move");
+    assert_eq!(complete(Some(done)), None);
+    assert_eq!(complete(None), None);
+    assert_eq!(
+        listed(&store.removed().join("other.1")),
+        [".removed", "other"]
+    );
+    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(
+        listed(&store.removed()),
+        ["board.1", "linked", "stray", "tools.1"]
+    );
+    assert_eq!(
+        listed(&sandbox.path("data/elsewhere")),
+        [".removed", "kept"]
+    );
+    assert_eq!(
+        read(&store.removed().join("tools.1/tools/notes"), "k"),
+        Ok(Some(String::from("\"unmoved\"")))
+    );
+    assert_eq!(
+        read(&store.removed().join("board.1/board/plans"), "k"),
+        Ok(Some(String::from("\"interrupted\"")))
+    );
+}
+
+#[test]
+fn a_removal_that_cannot_be_marked_complete_is_kept_and_named() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    write(&notes(&sandbox), "k", "1").expect("a write");
+    let aside = set_aside(&store, "tools")
+        .expect("moved aside")
+        .expect("there was something to move");
+    let holder = store.removed().join("tools.1");
+    let kept = locked(&holder, || finish(&store, Some(aside)));
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(
+        kept[0].starts_with(&format!(
+            "the values stored by the removed marketplace are left in {}, which could not be marked for deletion and is kept until you delete it: ",
+            holder.display()
+        )),
+        "{kept:?}"
+    );
+    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(
+        read(&holder.join("tools/notes"), "k"),
+        Ok(Some(String::from("1")))
     );
 }

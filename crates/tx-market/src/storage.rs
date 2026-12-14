@@ -11,6 +11,7 @@ use crate::{describe, store::Store};
 
 const SUFFIX: &str = ".json";
 const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+const COMPLETE: &str = ".removed";
 
 fn kept(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
@@ -236,11 +237,41 @@ pub fn undo(aside: Option<Aside>) -> String {
     }
 }
 
+#[must_use]
+pub fn complete(aside: Option<Aside>) -> Option<String> {
+    let aside = aside?;
+    fs::File::create_new(aside.holder.join(COMPLETE))
+        .and_then(|marker| marker.sync_all())
+        .err()
+        .map(|error| {
+            format!(
+                "the values stored by the removed marketplace are left in {}, which could not be marked for deletion and is kept until you delete it: {error}",
+                aside.holder.display()
+            )
+        })
+}
+
 fn deleted(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
         _ => fs::remove_file(path),
     }
+}
+
+fn completed(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+        && fs::symlink_metadata(path.join(COMPLETE)).is_ok_and(|metadata| metadata.is_file())
+}
+
+fn emptied(holder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(holder)? {
+        let path = entry?.path();
+        if path.file_name() != Some(COMPLETE.as_ref()) {
+            deleted(&path)?;
+        }
+    }
+    fs::remove_file(holder.join(COMPLETE))?;
+    fs::remove_dir(holder)
 }
 
 #[must_use]
@@ -259,7 +290,10 @@ pub fn sweep(store: &Store) -> Vec<String> {
     let mut left = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if let Err(error) = deleted(&path) {
+        if !completed(&path) {
+            continue;
+        }
+        if let Err(error) = emptied(&path) {
             left.push(format!(
                 "the values stored by a removed marketplace are left in {}, which could not be deleted: {error}",
                 path.display()
@@ -267,5 +301,12 @@ pub fn sweep(store: &Store) -> Vec<String> {
         }
     }
     left.sort();
+    left
+}
+
+#[must_use]
+pub fn finish(store: &Store, aside: Option<Aside>) -> Vec<String> {
+    let mut left: Vec<String> = complete(aside).into_iter().collect();
+    left.extend(sweep(store));
     left
 }

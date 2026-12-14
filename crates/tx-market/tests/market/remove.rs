@@ -340,17 +340,26 @@ fn a_failed_removal_beside_a_leftover_merges_nothing_into_it() {
 }
 
 #[test]
-fn removing_another_marketplace_deletes_an_earlier_leftover() {
+fn removing_another_marketplace_deletes_a_completed_leftover_and_keeps_values_a_move_back_left() {
     let sandbox = Sandbox::new();
     tree(&sandbox, "other");
     assert_eq!(sandbox.run(&["add", "other"]).code, 0);
+    tree(&sandbox, "third");
+    assert_eq!(sandbox.run(&["add", "third"]).code, 0);
+    let unrestored = sandbox.store().removed().join("tools.1/tools/notes");
+    write(&unrestored, "settings", "1").expect("values a move back left");
+    let first = sandbox.run(&["remove", "other"]);
+    assert_eq!((first.code, first.err.as_str()), (0, ""), "{first:?}");
+    assert_eq!(entries(&sandbox, "data/tx/removed"), ["tools.1"]);
     write(
-        &sandbox.store().removed().join("tools.1/tools/notes"),
+        &sandbox.store().removed().join("old.1/old/notes"),
         "settings",
-        "1",
+        "2",
     )
-    .expect("a leftover");
-    let outcome = sandbox.run(&["remove", "other"]);
-    assert_eq!((outcome.code, outcome.err.as_str()), (0, ""), "{outcome:?}");
-    assert_eq!(entries(&sandbox, "data/tx/removed"), Vec::<String>::new());
+    .expect("a completed leftover");
+    sandbox.write("data/tx/removed/old.1/.removed", "");
+    let second = sandbox.run(&["remove", "third"]);
+    assert_eq!((second.code, second.err.as_str()), (0, ""), "{second:?}");
+    assert_eq!(entries(&sandbox, "data/tx/removed"), ["tools.1"]);
+    assert_eq!(read(&unrestored, "settings"), Ok(Some(String::from("1"))));
 }
