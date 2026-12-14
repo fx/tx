@@ -6,8 +6,8 @@ use std::{
 
 use tx_market::{
     storage::{
-        Measured, complete, escaped, file_name, finish, key_of, keys, measure, read, remove,
-        set_aside, sweep, undo, values, write,
+        Measured, escaped, file_name, finish, key_of, keys, measure, read, remove, set_aside,
+        sweep, undo, values, write,
     },
     store::Store,
 };
@@ -429,13 +429,8 @@ fn only_a_removal_that_completed_is_swept() {
     let done = set_aside(&store, "other")
         .expect("moved aside")
         .expect("there was something to move");
-    assert_eq!(complete(Some(done)), None);
-    assert_eq!(complete(None), None);
-    assert_eq!(
-        listed(&store.removed().join("other.1")),
-        [".removed", "other"]
-    );
-    assert_eq!(sweep(&store), Vec::<String>::new());
+    assert_eq!(finish(&store, Some(done)), Vec::<String>::new());
+    assert_eq!(finish(&store, None), Vec::<String>::new());
     assert_eq!(
         listed(&store.removed()),
         ["board.1", "linked", "stray", "tools.1"]
@@ -477,4 +472,17 @@ fn a_removal_that_cannot_be_marked_complete_is_kept_and_named() {
         read(&holder.join("tools/notes"), "k"),
         Ok(Some(String::from("1")))
     );
+}
+
+#[test]
+fn a_marker_already_in_place_is_swept_without_a_warning() {
+    let sandbox = Sandbox::new();
+    let store = sandbox.store();
+    write(&notes(&sandbox), "k", "1").expect("a write");
+    let aside = set_aside(&store, "tools")
+        .expect("moved aside")
+        .expect("there was something to move");
+    finished(&sandbox, "tools.1");
+    assert_eq!(finish(&store, Some(aside)), Vec::<String>::new());
+    assert_eq!(listed(&store.removed()), Vec::<String>::new());
 }

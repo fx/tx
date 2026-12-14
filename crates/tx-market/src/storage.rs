@@ -237,25 +237,15 @@ pub fn undo(aside: Option<Aside>) -> String {
     }
 }
 
-#[must_use]
-pub fn complete(aside: Option<Aside>) -> Option<String> {
-    let aside = aside?;
-    fs::File::create_new(aside.holder.join(COMPLETE))
-        .and_then(|marker| marker.sync_all())
-        .err()
-        .map(|error| {
-            format!(
-                "the values stored by the removed marketplace are left in {}, which could not be marked for deletion and is kept until you delete it: {error}",
-                aside.holder.display()
-            )
-        })
-}
-
 fn deleted(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(path),
         _ => fs::remove_file(path),
     }
+}
+
+fn remains(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
 }
 
 fn completed(path: &Path) -> bool {
@@ -293,7 +283,9 @@ pub fn sweep(store: &Store) -> Vec<String> {
         if !completed(&path) {
             continue;
         }
-        if let Err(error) = emptied(&path) {
+        if let Err(error) = emptied(&path)
+            && remains(&path)
+        {
             left.push(format!(
                 "the values stored by a removed marketplace are left in {}, which could not be deleted: {error}",
                 path.display()
@@ -306,7 +298,22 @@ pub fn sweep(store: &Store) -> Vec<String> {
 
 #[must_use]
 pub fn finish(store: &Store, aside: Option<Aside>) -> Vec<String> {
-    let mut left: Vec<String> = complete(aside).into_iter().collect();
-    left.extend(sweep(store));
+    let unmarked = aside.and_then(|aside| {
+        fs::File::create_new(aside.holder.join(COMPLETE))
+            .err()
+            .map(|error| (aside.holder, error))
+    });
+    let mut left = sweep(store);
+    if let Some((holder, error)) = unmarked
+        && remains(&holder)
+    {
+        left.insert(
+            0,
+            format!(
+                "the values stored by the removed marketplace are left in {}, which could not be marked for deletion and is kept until you delete it: {error}",
+                holder.display()
+            ),
+        );
+    }
     left
 }
