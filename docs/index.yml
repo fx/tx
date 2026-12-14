@@ -515,6 +515,9 @@ changes:
       - "0057"
       - "0058"
       - "0060"
+      - "0061"
+      - "0062"
+      - "0063"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
