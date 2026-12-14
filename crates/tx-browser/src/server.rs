@@ -38,6 +38,7 @@ pub const REDIRECTS: [(&str, &str); 4] = [
 ];
 pub const ECHO: &str = "/tools/tx/capability/echo";
 pub const BOUNCE: &str = "/tools/tx/capability/redirect";
+pub const OPENED: &str = "/tools/tx/opened/";
 pub const SLOW: &str = "/tools/tx/capability/slow";
 pub const SILENT: &str = "/tools/tx/capability/silent";
 pub const FLOOD: &str = "/tools/tx/capability/endless";
@@ -63,6 +64,7 @@ type Streams = Mutex<HashMap<String, Stream>>;
 pub struct Server {
     pub port: u16,
     requests: Arc<Mutex<Vec<String>>>,
+    opened: Arc<Mutex<Vec<String>>>,
     streams: Arc<Streams>,
 }
 
@@ -221,14 +223,27 @@ fn demonstrated(stream: &mut TcpStream, streams: &Streams) {
     record(streams, DEMO, |demo| demo.ended = true);
 }
 
-fn serve(
-    mut stream: TcpStream,
-    port: u16,
-    bundle: &Path,
-    deployment: &Path,
-    requests: &Mutex<Vec<String>>,
-    streams: &Streams,
-) {
+fn opened(stream: &mut TcpStream, path: &str, referer: &str, log: &Mutex<Vec<String>>) {
+    if let Ok(mut log) = log.lock() {
+        log.push(format!("{path} referer {referer}"));
+    }
+    respond(
+        stream,
+        "200 OK",
+        "text/html; charset=utf-8",
+        b"<!doctype html><title>opened</title>opened",
+        "",
+    );
+}
+
+struct Logs<'a> {
+    requests: &'a Mutex<Vec<String>>,
+    opened: &'a Mutex<Vec<String>>,
+    streams: &'a Streams,
+}
+
+fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, logs: &Logs<'_>) {
+    let streams = logs.streams;
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() {
@@ -244,12 +259,22 @@ fn serve(
     }
     let target = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
     let path = decoded(target.split(['?', '#']).next().unwrap_or("/"));
-    if let Ok(mut log) = requests.lock() {
+    if let Ok(mut log) = logs.requests.lock() {
         log.push(path.clone());
     }
     if ENDLESS.contains(&path.as_str()) {
         endless(&mut stream, &path, streams);
         return;
+    }
+    let carried = |name: &str| {
+        if sent.iter().any(|header| header == name) {
+            "sent"
+        } else {
+            "absent"
+        }
+    };
+    if path.starts_with(OPENED) {
+        return opened(&mut stream, &path, carried("referer"), logs.opened);
     }
     match path.as_str() {
         SLOW => return slow(&mut stream, streams),
@@ -274,13 +299,6 @@ fn serve(
         return;
     }
     if path == ECHO {
-        let carried = |name: &str| {
-            if sent.iter().any(|header| header == name) {
-                "sent"
-            } else {
-                "absent"
-            }
-        };
         let body = format!(
             "cookie {} referer {}",
             carried("cookie"),
@@ -332,24 +350,38 @@ impl Server {
             .map_err(|error| error.to_string())?
             .port();
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let opened = Arc::new(Mutex::new(Vec::new()));
         let streams: Arc<Streams> = Arc::default();
-        let (log, endless) = (Arc::clone(&requests), Arc::clone(&streams));
+        let (log, links, endless) = (
+            Arc::clone(&requests),
+            Arc::clone(&opened),
+            Arc::clone(&streams),
+        );
         thread::spawn(move || {
             let bundle = Arc::new(bundle);
             let deployment = Arc::new(deployment);
             for stream in listener.incoming().flatten() {
-                let (bundle, deployment, log, endless) = (
+                let (bundle, deployment, log, links, endless) = (
                     Arc::clone(&bundle),
                     Arc::clone(&deployment),
                     Arc::clone(&log),
+                    Arc::clone(&links),
                     Arc::clone(&endless),
                 );
-                thread::spawn(move || serve(stream, port, &bundle, &deployment, &log, &endless));
+                thread::spawn(move || {
+                    let logs = Logs {
+                        requests: &log,
+                        opened: &links,
+                        streams: &endless,
+                    };
+                    serve(stream, port, &bundle, &deployment, &logs);
+                });
             }
         });
         Ok(Self {
             port,
             requests,
+            opened,
             streams,
         })
     }
@@ -374,6 +406,10 @@ impl Server {
         if let Ok(mut streams) = self.streams.lock() {
             streams.clear();
         }
+    }
+
+    pub fn opened(&self) -> Vec<String> {
+        self.opened.lock().map_or_default(|log| log.clone())
     }
 
     pub fn requests(&self) -> Vec<String> {

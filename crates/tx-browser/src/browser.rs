@@ -325,6 +325,61 @@ impl Browser {
         Ok(())
     }
 
+    pub fn discover(&mut self) -> Result<(), String> {
+        self.call(
+            None,
+            "Target.setDiscoverTargets",
+            &json!({ "discover": true }),
+        )
+        .map(drop)
+    }
+
+    pub fn pages(&self, prefix: &str) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        for event in &self.events {
+            let info = &event["params"]["targetInfo"];
+            let discovered = matches!(
+                event["method"].as_str(),
+                Some("Target.targetCreated" | "Target.targetInfoChanged")
+            );
+            if discovered
+                && info["type"].as_str() == Some("page")
+                && info["url"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with(prefix))
+                && let Some(target) = info["targetId"].as_str()
+                && !found.iter().any(|known| known == target)
+            {
+                found.push(target.to_owned());
+            }
+        }
+        found
+    }
+
+    pub fn inspect(&mut self, target: &str, expression: &str) -> Result<Value, String> {
+        let attached = self.call(
+            None,
+            "Target.attachToTarget",
+            &json!({ "targetId": target, "flatten": true }),
+        )?;
+        let session = attached["sessionId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let value = self.evaluate(&session, expression);
+        self.call(None, "Target.closeTarget", &json!({ "targetId": target }))?;
+        value
+    }
+
+    pub fn resize(&mut self, session: &str, width: u32, height: u32) -> Result<(), String> {
+        self.call(
+            Some(session),
+            "Emulation.setDeviceMetricsOverride",
+            &json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+        )
+        .map(drop)
+    }
+
     pub fn grant_clipboard(&mut self, origin: &str) -> Result<(), String> {
         self.call(
             None,
