@@ -602,6 +602,19 @@ fn a_double_click_reaches_the_screen_twice_with_a_description_after_each() {
 }
 
 #[test]
+fn a_click_that_only_opens_a_link_is_delivered_without_calling_the_plugin() {
+    let mut driven = Driven::new(SCREEN);
+    driven.inject(&Pointed::Click {
+        id: None,
+        count: 1,
+        open: Some(String::from("https://example.com/")),
+    });
+    assert_eq!(driven.delivered, [DELIVERED]);
+    assert_eq!(driven.seen().trim_end(), "0");
+    assert_eq!(driven.session.opens(), ["https://example.com/"]);
+}
+
+#[test]
 fn the_topmost_target_alone_takes_the_click() {
     let mut driven = Driven::new(SCREEN);
     driven.clicked(spot(2, 0), 1);

@@ -1224,10 +1224,11 @@ mod tests {
             description.focused.map(|focused| focused.id),
             Some(String::from("a"))
         );
-        let Content::Col { children, .. } = description.root.content else {
-            panic!("a column");
-        };
-        assert!(children.iter().all(|child| child.style == Style::default()));
+        assert!(matches!(
+            &description.root.content,
+            Content::Col { children, .. }
+                if children.len() == 2 && children.iter().all(|child| child.style == Style::default())
+        ));
     }
 
     #[test]
