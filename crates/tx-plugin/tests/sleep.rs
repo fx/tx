@@ -433,10 +433,10 @@ const COMMAND: &str = r#"tx.command(async (invocation: Invocation): Promise<numb
     void tx.sleep(20).then(() => invocation.out("late"));
     return 3;
   }
-  if (asked === "read") {
+  if (asked === "run") {
     void tx.sleep(60000).then(() => invocation.out("late"));
-    const value = await tx.storage.read("absent");
-    invocation.out(String(value));
+    const ran = await tx.exec({ program: "sleep", args: ["0.2"] });
+    invocation.out(String(ran.status));
     return 0;
   }
   if (asked === "open") {
@@ -525,9 +525,8 @@ fn a_sleep_still_pending_when_its_command_ends_never_resolves() {
 fn a_command_takes_a_result_that_arrives_while_a_sleep_is_pending() {
     let market = Market::new(&[("command.ts", COMMAND)]);
     let mut plugin = market.plugin("command");
-    plugin.grant.storage = Some(String::from("tools/command"));
+    plugin.grant.exec = vec![String::from("sleep")];
     let mut isolate = Desktop::new(VERSION, Limits::default())
-        .storing(Arc::new(Kept::default()))
         .start(&plugin)
         .expect("the plugin starts");
     let recorder = Recorder::default();
@@ -535,7 +534,7 @@ fn a_command_takes_a_result_that_arrives_while_a_sleep_is_pending() {
     let ending = isolate
         .command(
             &Invocation {
-                args: vec![String::from("read")],
+                args: vec![String::from("run")],
                 cwd: String::from("/work"),
                 terminal: tx_plugin::Terminal::default(),
             },
@@ -544,7 +543,7 @@ fn a_command_takes_a_result_that_arrives_while_a_sleep_is_pending() {
         .expect("the command ends");
     assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!(ending, Ending::Status(0));
-    assert_eq!(recorder.out(), ["undefined"]);
+    assert_eq!(recorder.out(), ["0"]);
     assert_eq!(isolate.until(), None);
 }
 
