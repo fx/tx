@@ -11,6 +11,7 @@ oxc = { version = "=0.162.0", features = ["ast_visit", "codegen", "semantic", "t
 oxc_sourcemap = "=11.0.0"
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 tx-json = { path = "../tx-json" }
+url = "=2.5.9"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = { version = "=0.2.191", default-features = false }
