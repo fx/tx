@@ -163,7 +163,7 @@ This section applies to the desktop executable. The web target has no command li
 
 - Mutable state MUST live outside the executable and outside the web bundle.
 - On the desktop, everything `tx` persists MUST live under the per-user data directory [Config: Storage and Persistence](../config/index.md#storage-and-persistence) defines. The host MUST NOT require a database.
-- The host owns installed marketplaces, capability approvals, and the persisted document. A plugin owns only the values it stores through [Config](../config/), and MUST NOT be able to read or change another plugin's values or any host state.
+- The host owns installed marketplaces, capability approvals, the persisted document, and the storage plugin values are kept in. A plugin owns only the values it stores through [Config](../config/), and MUST NOT be able to read or change another plugin's values or any host state.
 - Removing state that references a directory the user owns MUST remove only the reference.
 - On the web, persisted state — stored values and approvals — MUST be kept in browser storage, MUST be kept apart per deployment, and MUST NOT be sent anywhere by the host. A deployment is identified by the address its application is served from: the origin and path, without query or fragment. Two deployments on one origin therefore share no state, and a deployment updated at the same address keeps its state.
 - The host itself MUST contact a remote only while running a marketplace or update command the user invoked, or while fetching the files of a web deployment from its own origin. It MUST NOT collect or transmit usage data.
@@ -332,6 +332,16 @@ Documentation comments are included. An exception for them would have to be poli
 
 Linting comes first because a lint rule is the cheapest review there is. It runs before any reviewer sees the change, on every change, and it does not forget. A review finding fixed by hand is paid for again the next time the pattern is written; the same finding turned into a rule is paid for once. So the configuration starts strict, while there is no code to fix, and grows from what reviews find.
 
+### Trust Posture
+
+This is the maintainer's decision, and the rest of the specs are read in its light.
+
+`tx` is primarily a tool for building and running your own plugins. The user decides which marketplaces and plugins to install, and is responsible for that choice and for whether what they install is trustworthy. `tx` does not aim to be a secure marketplace, and it does not hand-hold users: there is no curated catalog, no review, no signing, and no warning that second-guesses a plugin the user chose.
+
+Security work in `tx` is limited to not doing anything extremely stupid. The host runs no program through a shell, sends no cookie or stored credential the plugin did not put in a request, writes nothing into a marketplace or anywhere but its data directory and a directory the user named, keeps credentials out of what it records and reports, lets no link steer a plugin, and keeps a failing plugin from taking the host or another plugin down.
+
+The capability declaration and approval model stays. A plugin starts with no access beyond describing its screen, its manifest declares what more it reaches, the user sees that and approves it, and the host enforces exactly what was approved. That is how the user knows what they agreed to, and it is what lets one plugin source run unchanged on every target. Beyond it, the host does not treat a plugin as an adversary it must protect the user from: what an approved plugin does with what it was approved for — keeping a credential in its storage, sending it to the service it declared — is between the user and the plugin.
+
 ### Reserved Keys
 
 The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers keep both for themselves, along with most other Ctrl combinations: Ctrl+R reloads the page and Ctrl+Q and Ctrl+W close things. Function keys are bound instead, the same on every target, so that documentation, diagnostics and habit carry over, and because a row of function keys is what the Norton Commander look already implies. F8, F9 and F10 were chosen as keys browsers do not act on or let a page take; [Change 0050](../../changes/0050-add-the-web-target.md) confirms that in each tested browser, and a key a browser withholds is rebound here, for every target.
@@ -340,7 +350,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 
 ## Constraints
 
-- Plugins are untrusted by default: a plugin has no authority beyond rendering its own screen until the user approves a capability it declares. Signing, provenance, rollback, and hosted catalogs are out of scope.
+- A plugin has no authority beyond rendering its own screen until the user approves a capability it declares. The user is responsible for which plugins they install and whether those are trustworthy, under [Trust Posture](#trust-posture). A secure marketplace — signing, provenance, review, rollback, and hosted catalogs — is out of scope.
 - Isolation on the web relies on the browser's worker boundary and is weaker than on the desktop, where the plugin engine has no platform APIs to begin with. [Plugin System: Isolation](../plugin-system/index.md#isolation) states what is guaranteed on each.
 - The UI framework is pre-1.0 and its Android backend is unofficial. Its version is pinned exactly, and platform support follows what it supports.
 - No performance budget is specified yet. The product intent is that input-to-paint is imperceptible and startup is immediate; numbers are an open question.
@@ -372,6 +382,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0059: Release 3.0.0](../../changes/0059-release-3-0-0.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
+- [Change 0064: Move Plugin Storage Out of the Document](../../changes/0064-move-plugin-storage-out-of-the-document.md)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
 
@@ -386,3 +397,4 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-13 | Pointer input is additional to the keyboard | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Reserve Ctrl+Shift+C for copying the selection on every target | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
 | 2026-12-14 | By the maintainer's decision, a documented exception on the web: a browser may take Ctrl+Shift+C before the page receives it, and releasing a selection is how the user copies there; the key stays reserved on every target | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
+| 2026-12-14 | By the maintainer's decision, record the trust posture: `tx` is primarily for building and running your own plugins, the user is responsible for what they install, there is no secure marketplace and no hand-holding, security work is limited to not doing anything extremely stupid, and declaration and approval stay; the host also owns the storage plugin values are kept in | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
