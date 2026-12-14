@@ -32,7 +32,7 @@ export const timerView = (): Node[] => [
     padX: 1,
     children: [{ type: "text", text: shown(), variable: "strong" }, state()],
   },
-  { type: "text", text: "space start or stop   r reset   Tab tasks", variable: "chrome" },
+  { type: "text", text: "space start or stop   r reset   Tab storage", variable: "chrome" },
 ];
 
 export const timerKey = (pressed: Key): void => {

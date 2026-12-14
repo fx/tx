@@ -1,13 +1,16 @@
 use std::{
     cell::Cell,
+    collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
 use tx_market::manifest::Manifest;
-use tx_plugin::{Desktop, Effect, Grant, Limits, Plugin, PluginInfo, block_on};
+use tx_plugin::{
+    Admit, Desktop, Effect, Grant, Limits, Plugin, PluginInfo, Shelf, Shelving, Sizes, block_on,
+};
 use tx_ui::{
     Assets, Button, Clock, Color, Corners, Delivery, Input, Launch, Message, Modifiers, Pointed,
     Pointer, Pointing, Press, Reach, Rect, Released, Request, Session, Size, Source, Spot, Stroke,
@@ -643,6 +646,8 @@ fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_and_timer_screens_
     keys(&mut session, &["tab"]);
     assert!(session.frame().text()[0].starts_with("╭─timer"));
     keys(&mut session, &["tab"]);
+    assert!(session.frame().text()[0].starts_with("┌─storage"));
+    keys(&mut session, &["w", "tab"]);
     assert_eq!(
         session.frame().text()[1],
         "│> [x] describe a screen as a tree of nodes                │"
@@ -1070,7 +1075,7 @@ fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops
     );
     assert_eq!(
         session.frame().text()[5],
-        "space start or stop   r reset   Tab tasks"
+        "space start or stop   r reset   Tab storage"
     );
     assert_eq!(session.slept(), None);
     keys(&mut session, &["space"]);
@@ -1107,5 +1112,129 @@ fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops
     assert_eq!(
         session.frame().text()[1],
         "│ 00:00                                                    │"
+    );
+}
+
+#[derive(Default)]
+struct Kept(Mutex<BTreeMap<String, String>>);
+
+fn kept<T: 'static>(value: T) -> Shelving<T> {
+    Box::pin(std::future::ready(Ok(value)))
+}
+
+impl Shelf for Kept {
+    fn read(&self, _: &str, key: &str) -> Shelving<Option<String>> {
+        kept(self.0.lock().expect("the values").get(key).cloned())
+    }
+
+    fn write(&self, _: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
+        let outcome = admit(Sizes::default()).map(|()| {
+            self.0
+                .lock()
+                .expect("the values")
+                .insert(key.to_owned(), value.to_owned());
+        });
+        Box::pin(std::future::ready(outcome))
+    }
+
+    fn remove(&self, _: &str, key: &str) -> Shelving<()> {
+        self.0.lock().expect("the values").remove(key);
+        kept(())
+    }
+
+    fn keys(&self, _: &str) -> Shelving<Vec<String>> {
+        kept(self.0.lock().expect("the values").keys().cloned().collect())
+    }
+}
+
+#[test]
+fn the_demonstration_plugin_keeps_reads_lists_and_removes_values_on_a_screen_of_its_own() {
+    let (wake, woken) = mpsc::channel();
+    let shelf = Arc::new(Kept::default());
+    shelf
+        .0
+        .lock()
+        .expect("the values")
+        .insert(String::from("settings"), String::from("1"));
+    let engine = Desktop::new("3.0.0-test", Limits::default())
+        .serving(
+            Some(Arc::new(move || {
+                let _ = wake.send(());
+            })),
+            Arc::new(Vec::new),
+        )
+        .storing(Arc::clone(&shelf) as Arc<dyn Shelf + Send + Sync>);
+    let mut session = block_on(Session::open(
+        engine,
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: String::from("index.ts"),
+                grant: Grant {
+                    storage: Some(String::from("demo/demo")),
+                    ..Grant::default()
+                },
+                ..Plugin::default()
+            },
+            name: String::from("demo"),
+            args: vec![String::from("storage")],
+        },
+        Rc::new(Manual::default()),
+        SIZE,
+    ));
+    assert_eq!(session.failure(), None);
+    assert_eq!(
+        session.frame().text()[2],
+        "│nothing yet                                               │"
+    );
+    let mut shown = |name: &str| {
+        keys(&mut session, &[name]);
+        woken.recv().expect("the storage call completes");
+        block_on(session.resume());
+        session.frame().text()[2].clone()
+    };
+    assert!(shown("w").starts_with("│write: notes/1 "));
+    assert!(shown("w").starts_with("│write: notes/2 "));
+    assert!(shown("r").starts_with(r#"│read: {"note":2,"words":["kept","between","runs"]} "#));
+    assert!(shown("l").starts_with("│list: notes/1, notes/2, settings "));
+    assert!(shown("p").starts_with("│list notes/: notes/1, notes/2 "));
+    assert!(shown("d").starts_with("│remove: notes/2 "));
+    assert!(shown("r").starts_with("│read: notes/2 is empty "));
+    assert_eq!(
+        shelf
+            .0
+            .lock()
+            .expect("the values")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        ["notes/1", "settings"]
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_shows_a_refused_storage_call() {
+    let mut session = block_on(Session::open(
+        Desktop::new("3.0.0-test", Limits::default()),
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: String::from("index.ts"),
+                grant: Grant::default(),
+                ..Plugin::default()
+            },
+            name: String::from("demo"),
+            args: vec![String::from("storage")],
+        },
+        Rc::new(Manual::default()),
+        WIDE,
+    ));
+    keys(&mut session, &["l"]);
+    assert!(
+        session.frame().text()[2].starts_with(
+            "│list failed: tx.storage is refused: the plugin has not declared the storage capability"
+        ),
+        "{:?}",
+        session.frame().text()
     );
 }
