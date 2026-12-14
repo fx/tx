@@ -1,4 +1,8 @@
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 use serde_json::json;
 use tx_market::{
@@ -140,6 +144,29 @@ fn locked<T>(path: &std::path::Path, work: impl FnOnce() -> T) -> T {
     done
 }
 
+fn directories(path: &Path) -> Vec<PathBuf> {
+    let mut found = vec![path.to_path_buf()];
+    for entry in fs::read_dir(path).expect("a directory") {
+        let entry = entry.expect("an entry");
+        if entry.file_type().expect("a file type").is_dir() {
+            found.extend(directories(&entry.path()));
+        }
+    }
+    found
+}
+
+fn sealed<T>(path: &Path, work: impl FnOnce() -> T) -> T {
+    let all = directories(path);
+    for directory in all.iter().rev() {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o500)).expect("read-only");
+    }
+    let done = work();
+    for directory in &all {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).expect("writable");
+    }
+    done
+}
+
 fn checkout(sandbox: &Sandbox) {
     let bare = sandbox.repository(
         "tools",
@@ -257,8 +284,10 @@ fn values_are_moved_back_when_the_checkout_cannot_be_deleted() {
     stored(&sandbox, "tools", "settings", "1");
     stored(&sandbox, "tools", "chat/1", "[]");
     let path = sandbox.store().path("tools");
-    let outcome = locked(&path, || sandbox.run(&["remove", "tools"]));
+    let outcome = sealed(&path, || sandbox.run(&["remove", "tools"]));
     assert_eq!(outcome.code, 1, "{outcome:?}");
+    assert!(path.join(MANIFEST).is_file());
+    assert!(path.join("notes.ts").is_file());
     assert!(
         outcome
             .err
@@ -318,8 +347,10 @@ fn a_failed_removal_beside_a_leftover_merges_nothing_into_it() {
     .expect("a leftover");
     stored(&sandbox, "tools", "settings", "\"new\"");
     let path = sandbox.store().path("tools");
-    let outcome = locked(&path, || sandbox.run(&["remove", "tools"]));
+    let outcome = sealed(&path, || sandbox.run(&["remove", "tools"]));
     assert_eq!(outcome.code, 1, "{outcome:?}");
+    assert!(path.join(MANIFEST).is_file());
+    assert!(path.join("notes.ts").is_file());
     assert!(sandbox.store().contains("tools"));
     assert_eq!(
         kept(&sandbox, "tools", "settings"),

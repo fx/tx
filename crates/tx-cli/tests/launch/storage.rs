@@ -1,4 +1,8 @@
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 use tx_plugin::Value;
 
@@ -251,6 +255,29 @@ fn a_key_past_its_bound_is_refused_and_nothing_is_created() {
     assert_eq!(parsed, serde_json::json!({"absent": true}));
 }
 
+fn directories(path: &Path) -> Vec<PathBuf> {
+    let mut found = vec![path.to_path_buf()];
+    for entry in fs::read_dir(path).expect("a directory") {
+        let entry = entry.expect("an entry");
+        if entry.file_type().expect("a file type").is_dir() {
+            found.extend(directories(&entry.path()));
+        }
+    }
+    found
+}
+
+fn sealed<T>(path: &Path, work: impl FnOnce() -> T) -> T {
+    let all = directories(path);
+    for directory in all.iter().rev() {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o500)).expect("read-only");
+    }
+    let done = work();
+    for directory in &all {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).expect("writable");
+    }
+    done
+}
+
 fn locked(path: &std::path::Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("permissions");
 }
@@ -261,10 +288,12 @@ fn stored_values_go_with_the_marketplace_and_a_failed_removal_loses_none() {
     said(&sandbox.run(&["notes", "write", "settings", "1"]));
     said(&sandbox.run(&["notes", "write", "chat/1", "2"]));
     let checkout = sandbox.data().join("tx/marketplaces/tools");
-    locked(&checkout, 0o500);
-    let failed = sandbox.run(&["marketplace", "remove", "tools"]);
-    locked(&checkout, 0o700);
+    let failed = sealed(&checkout, || {
+        sandbox.run(&["marketplace", "remove", "tools"])
+    });
     assert_eq!(failed.code, Some(1), "{failed:?}");
+    assert!(checkout.join(".tx/config.json").is_file());
+    assert!(checkout.join("index.ts").is_file());
     Sandbox::files(
         &sandbox.data().join("tx/approvals"),
         &[("tools.json", APPROVED)],
