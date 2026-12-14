@@ -577,7 +577,7 @@ changes:
     path: changes/0067-draw-a-spinner.md
     description: Add a spinner node the host turns through four glyphs every 125 milliseconds on its clock without running the plugin, with no timer while none is on screen, copied as a space
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0049", "0061", "0063"]
   - id: "0068"
     name: paste-into-screens
