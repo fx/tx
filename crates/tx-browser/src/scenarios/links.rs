@@ -168,13 +168,20 @@ impl Linked<'_> {
 
     fn isolated(&mut self) -> Result<String, String> {
         let prefix = format!("{}{OPENED}", self.origin);
-        let browser = &mut *self.page.browser;
-        let target = browser
-            .pages(&prefix)
-            .into_iter()
-            .next()
-            .ok_or("no new page was visible to the DevTools protocol")?;
-        let isolated = browser.inspect(&target, ISOLATED)?;
+        let started = Instant::now();
+        let target = loop {
+            if let Some(target) = self.page.browser.pages(&prefix).into_iter().next() {
+                break target;
+            }
+            if started.elapsed() > PATIENCE {
+                return Err(String::from(
+                    "no new page was visible to the DevTools protocol",
+                ));
+            }
+            self.page.evaluate("0")?;
+            thread::sleep(STEP);
+        };
+        let isolated = self.page.browser.inspect(&target, ISOLATED)?;
         if isolated.as_str() == Some("[true,\"\"]") {
             Ok(String::from(
                 "a new page opened, visible to the DevTools protocol, with no opener and no referrer",
