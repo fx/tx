@@ -2,7 +2,7 @@
 
 ## Summary
 
-Let the user select what is on any screen with the pointer and copy it as text: a drag selects a stream of cells, an Alt-drag a rectangle, a double click a word and a triple click a row; releasing copies, and so does Ctrl+Shift+C, which becomes a reserved key on every target. Line glyphs of frames and rules copy as spaces, and any other key clears the selection. Implements [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying), the reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell), and the selection highlight of [Theming: Highlights](../specs/theming/index.md#highlights).
+Let the user select what is on any screen with the pointer and copy it as text: a drag selects a stream of cells, an Alt-drag a rectangle, a double click a word and a triple click a row; releasing copies, and so does Ctrl+Shift+C, which becomes a reserved key on every target. Line glyphs the host drew for frames and rules copy as spaces, while the same characters in a plugin's text copy as written, and any other key clears the selection. Implements [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying), the reserved key in [Architecture: Application Shell](../specs/architecture/index.md#application-shell), and the selection highlight of [Theming: Highlights](../specs/theming/index.md#highlights).
 
 **Spec:** [UI](../specs/ui/)
 **Status:** draft
@@ -39,7 +39,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - The clipboard write MUST be the host's own, in `tx-render`, outside the `clipboard` capability's gate. On the web it MUST happen while the page is still handling the release or the key press that asked for it, because a browser honours a clipboard write only during the user's action.
 - The selection highlight MUST be drawn from the theme's `selection` highlight; the renderer MUST NOT name its colour or opacity. The default value is the one [Theming: Default Theme Colours](../specs/theming/index.md#default-theme-colours) records.
 - Root usage and the diagnostics MUST keep naming only F8, F9 and F10, as [Architecture: Application Shell](../specs/architecture/index.md#application-shell) now says.
-- The demonstration plugin MUST show text inside boxes and beside rules, so selecting across them shows the line glyphs left out, and its key hint MUST mention dragging to select and Ctrl+Shift+C.
+- Whether a cell is a line the host drew MUST be read from the record [0061](./0061-draw-shapes-and-layers.md) keeps, never from the character the cell shows, for copying and for word boundaries alike.
+- The demonstration plugin MUST show text inside boxes and beside rules, so selecting across them shows the line glyphs left out, and a text node holding its own `─`, which copies as written; its key hint MUST mention dragging to select and Ctrl+Shift+C.
 - `docs/manual/plugins.md` MUST describe selecting and copying, that it needs no capability and tells the plugin nothing, and Ctrl+Shift+C beside the other reserved keys.
 
 ## Design
@@ -56,13 +57,13 @@ The pointer state machine from [0062](./0062-deliver-pointer-events.md) gains a 
 - **Decision**: Copy on release and on Ctrl+Shift+C, which is reserved even with nothing selected.
   - **Why**: Both are what terminals on Linux do. A key reserved only while something is selected would reach a plugin or not depending on state the plugin cannot see.
   - **Alternatives considered**: Ctrl+C while a selection exists, which takes a key plugins use and makes its meaning depend on a selection.
-- **Decision**: Line glyphs and blank cells copy as spaces, and trailing spaces are removed from every row.
-  - **Why**: A frame never ends up in copied text, and text beside a frame keeps its column, as the prototype's tests showed.
-  - **Alternatives considered**: Removing line glyphs outright, which joins the text on either side of a frame.
+- **Decision**: Line glyphs the host drew and blank cells copy as spaces, and trailing spaces are removed from every row. A box-drawing character a text node supplied copies as itself.
+  - **Why**: A frame never ends up in copied text, and text beside a frame keeps its column, as the prototype's tests showed. Deciding by the cell's record rather than its character keeps a plugin's own `─` or `│` in what the user copies.
+  - **Alternatives considered**: Removing line glyphs outright, which joins the text on either side of a frame. Treating every box-drawing character as a line, which loses plugin text.
 - **Decision**: A double or triple click over a click target is a click and selects nothing.
   - **Why**: A plugin that opens a row on a double click must receive the count of 2; the prototype selected a word instead, and the count never arrived. Text in a target is still selected by dragging.
   - **Alternatives considered**: Selecting and delivering both, which copies text the user did not mean to copy every time they open a row.
-- **Decision**: A word is a run of cells showing a character other than a space, bounded by blank cells and line glyphs.
+- **Decision**: A word is a run of cells showing a character other than a space, bounded by blank cells and line glyphs the host drew.
   - **Why**: It is what terminals select, and it needs no knowledge of a language's word boundaries.
   - **Alternatives considered**: Word boundaries from [Unicode Standard Annex #29](https://www.unicode.org/reports/tr29/), which would split an address or a path at its punctuation.
 - **Decision**: Alt held at the press selects a rectangle.
@@ -86,14 +87,14 @@ The pointer state machine from [0062](./0062-deliver-pointer-events.md) gains a 
 ## Tasks
 
 - [ ] Selection in `tx-ui`
-  - [ ] Stream and block selection from a moved press; word and row from a double and a triple click away from click targets; nothing for a double click on a blank or a line glyph; clicks delivered with their count over a target
-  - [ ] The copied text: spaces for blanks and line glyphs, whole two-cell characters, trailing spaces removed, rows joined by line feeds, nothing written when empty
+  - [ ] Stream and block selection from a moved press; word and row from a double and a triple click away from click targets; nothing for a double click on a blank or a line glyph; a text node's own box-drawing characters inside a word; clicks delivered with their count over a target
+  - [ ] The copied text: spaces for blanks and host-drawn line glyphs, a text node's `─` and `│` copied as themselves, whole two-cell characters, trailing spaces removed, rows joined by line feeds, nothing written when empty
   - [ ] What clears the selection — any other key, a click without moving, a new selection — with the key still delivered; the selection kept on its cells across descriptions and cut to a smaller screen
   - [ ] Ctrl+Shift+C as a reserved key on both targets, with the reserved-key tests extended
 - [ ] The shell on both targets
   - [ ] `tx-render`: the selection highlight from the theme; the clipboard write on release and on Ctrl+Shift+C, inside the user's action on the web
   - [ ] The theme's `selection` highlight with its default value in `tx-ui`
-  - [ ] Browser scenarios under WebGPU and WebGL 2 that read the clipboard back after each way of selecting, and that check Ctrl+Shift+C never reaches a plugin
+  - [ ] Browser scenarios under WebGPU and WebGL 2 that read the clipboard back after each way of selecting, including across a text node holding `─` and `│` that come back as written, and that check Ctrl+Shift+C never reaches a plugin
   - [ ] Record the maintainer's confirmation that each tested browser lets the page take Ctrl+Shift+C, in the pull request
 - [ ] Demonstration and manual
   - [ ] Text inside boxes and beside rules on the demonstration plugin's screen, and the key hint

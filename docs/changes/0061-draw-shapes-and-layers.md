@@ -38,6 +38,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - Validation, measurement, placement, the line glyphs, and the list of shapes to draw — frame lines with the gap behind a title, background areas, rules and outlines, each with its rounding and its resolved colour — MUST be computed in `tx-ui` with no dependency on the UI framework, so they meet the coverage bar and are the same on both targets. `tx-render` MUST only paint the shapes and cells it is given.
 - Every colour a shape is drawn in MUST come from the node's resolved style or from the theme. The renderer MUST NOT name a colour.
 - The cross-axis stretch changes the size of existing layouts. Every existing layout test it changes MUST be updated to the new rule in this change. A reference rendering in [Dialogs](../specs/dialogs/) or [Grid](../specs/grid/) MUST NOT change: dialog frames and grids are outside [UI: Drawing](../specs/ui/index.md#drawing), and a change there means the implementation is wrong.
+- A cell MUST record whether it holds a line glyph the host drew for a frame or a rule, apart from the character it shows, so a `─` or `│` that a text node supplies stays text. [0063](./0063-select-and-copy-text.md) relies on the record to copy host-drawn lines as spaces and plugin text as written.
+- An explicit `width` or `height` MUST win on its axis over `grow`, over the cross-axis stretch and over a layer's filling, as [UI: Cells and Layout](../specs/ui/index.md#cells-and-layout) states; each MUST be tested with a child that sets both.
 - `pad`, `padX` and `padY` MUST be validated only on the node types that define them; on any other node they are ignored as an undefined member.
 - A run of text drawn as one piece MUST NOT mix one-cell and two-cell characters, so a narrow character after a wide one stays in its own cell on both targets. The prototype found this while drawing tables beside wide characters.
 - The browser test harness MUST compare, for one description that uses every new node and member, the web's laid-out cells and shapes with the desktop's, as it compares cells today.
@@ -91,8 +93,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - [ ] Vocabulary and layout in `tx-ui`
   - [ ] Validate `rule`, `layer`, `round`, `outline` (`true` or `#rrggbb`), and `pad`, `padX` and `padY` on the four container types, with a test for each failure: wrong type, negative or fractional padding, a malformed outline colour
-  - [ ] Measure and place: padding added to the content size and inset from the edges and inside a box's frame; the rule's content size; a layer's placement of stretching, growing and content-sized children; the cross-axis stretch, with the existing layout tests updated
-  - [ ] Line glyphs in the cells of frames, square and rounded, and of rules; the frame on the box's background; the title set into the frame
+  - [ ] Measure and place: padding added to the content size and inset from the edges and inside a box's frame; the rule's content size; a layer's placement of stretching, growing and content-sized children; the cross-axis stretch, with the existing layout tests updated; an explicit `width` or `height` winning over `grow`, the stretch and a layer's filling on its own axis, tested in a row, a column, a box and a layer
+  - [ ] Line glyphs in the cells of frames, square and rounded, and of rules, recorded as host-drawn apart from the character, with a test that a text node's `─` and `│` are not line glyphs; the frame on the box's background; the title set into the frame
   - [ ] Shapes for frame lines with their title gap, backgrounds, rules and outlines, with rounding and resolved colours, asserted by tests for every node and member
 - [ ] Drawing in `tx-render`
   - [ ] Paint the shapes beneath the text with no colour named in the renderer
