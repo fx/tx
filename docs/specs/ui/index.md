@@ -164,7 +164,9 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 
 - The host MUST draw a box's frame and a rule as continuous lines that run unbroken from cell to cell and meet at a frame's corners, and MUST draw a node's background as one continuous area over the cells it covers. Neither is drawn with characters of the font, so neither depends on the font's box-drawing glyphs or leaves a seam between cells.
 - What is drawn MUST still be laid out in cells. Each cell a frame or a rule passes through MUST hold a line glyph: the box-drawing character for that part of the line — `─`, `│`, a corner, or a rounded corner (`╭`, `╮`, `╰`, `╯`) where the box sets `round`. A title set into a frame holds its own characters, not line glyphs. A cell MUST record whether it holds a line glyph the host drew or a character a text node supplied: a `─` or `│` in a plugin's text is text, never a line glyph, though it is the same character. Tests, the same-layout requirement of [Cells and Layout](#cells-and-layout), and anything else that reads the screen as cells read these glyphs.
-- The lines, areas and rounding drawn for a description MUST follow from its layout alone, so they are the same on every target for the same description and size.
+- Nodes are painted in the order of the description: a container before its children, and children in order. Each cell MUST show the background last painted into it and, over that, the content last painted into it — a character of text or a line glyph. A node with a background of its own paints that background into every cell it covers and clears their content; text paints its characters and leaves the background; a frame or a rule paints its line glyphs. A line the host drew MUST be shown only through cells whose content is still its line glyph, and a background only over cells whose background is still its own, so a later node hides an earlier line or background wherever it paints and leaves it wherever it paints nothing.
+- An outline is drawn after everything painted before its node and is hidden wherever a later node paints a background of its own over it; text does not hide it.
+- The lines, areas, rounding and what hides them MUST follow from the description's layout alone, so they are the same on every target for the same description and size.
 - This section covers the frames of `box` nodes and rules. The frames of dialogs and the presentation of grids are drawn as [Dialogs: Presentation](../dialogs/index.md#presentation) and [Grid](../grid/) fix them.
 
 #### Scenario: A rounded frame
@@ -178,6 +180,12 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 - **GIVEN** a column, laid out in a 30 by 5 space, holding a text node, a rule, and another text node
 - **WHEN** it is drawn
 - **THEN** the rule's row holds `─` in all 30 cells, and one unbroken line is drawn across them
+
+#### Scenario: A later child hides an earlier line
+
+- **GIVEN** a layer, laid out in a 20 by 3 space, holding a box with no background, then a column holding a text node `note` and a rule
+- **WHEN** it is drawn
+- **THEN** the first four cells of the top row hold `note` and the box's frame is not drawn through them; the middle row holds `─` in all 20 cells, where the box's sides were too, and only the rule's line is drawn there; and the box's frame shows in the rest of the top row and in the bottom row
 
 ### Cells and Layout
 
@@ -288,7 +296,7 @@ The pointer reaches a plugin only through nodes that ask for it, with `click` an
 
 The user selects with the primary button on any screen — a plugin's, a dialog over it, the approval screen, and every diagnostic — and copies what is selected as text. Selecting and copying belong to the user and the host: no plugin takes part in them or learns of them.
 
-- Pressing and moving the pointer to another cell MUST select the cells from the cell pressed to the cell under the pointer, inclusive, in reading order: the rest of the first row, every row between, and the last row up to the pointer. With Alt held at the press, it MUST select instead the rectangle of every row and every column between the two cells. Once the pointer has moved, the selection follows it, including back to the cell pressed.
+- Pressing and moving the pointer to another cell MUST select a stream of cells between the cell pressed and the cell under the pointer, inclusive. The two cells are put in reading order — by row, then by column — whichever way the pointer moved, and the stream runs from the earlier to the later: the rest of the earlier cell's row, every row between, and the later cell's row up to and including it. Dragging either way between the same two cells selects the same cells. With Alt held at the press, it MUST select instead the rectangle of every row and every column between the two cells, whichever corner the pointer moved to. Once the pointer has moved, the selection follows it, including back to the cell pressed.
 - A double click away from any click target MUST select the word under the pointer: the run of cells on that row that show a character other than a space, bounded by blank cells, line glyphs and the edge of the screen. Only a line glyph the host drew, under [Drawing](#drawing), bounds a word; a box-drawing character a text node supplied is part of the word like any other character. A double click on a blank cell or a line glyph selects nothing. A triple click away from any click target MUST select the whole row.
 - Over a click target, a second and third click are clicks with their count under [Pointer Input](#pointer-input), and select nothing.
 - Selected cells MUST be shown under the theme's selection highlight, which [Theming: Highlights](../theming/index.md#highlights) owns. The selection marks cells, not content: it stays on the same cells when a new description is drawn, and cells that a smaller screen no longer has are not selected.
@@ -303,6 +311,12 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
 - **WHEN** the user drags across the whole of the second row and releases
 - **THEN** the clipboard holds ` left 中x    right one`: each frame's `│` became a space, the wide character came whole, and the trailing spaces were removed
+
+#### Scenario: A backward drag selects what a forward drag does
+
+- **GIVEN** a row of two boxes, each 12 cells wide, holding `left 中x` and `right one`, in a 30 by 4 space
+- **WHEN** the user presses on the `o` of `one` and drags up and left to the `l` of `left`, and releases
+- **THEN** the clipboard holds `left 中x    right o`, exactly what a drag from the `l` to the `o` copies
 
 #### Scenario: A rectangle
 
@@ -389,7 +403,7 @@ Plugins written for `tx` print through terminals as well as drawing on its own c
 
 ### Why Frames Are Drawn as Lines but Laid Out as Glyphs
 
-A frame built from the font's box-drawing characters is only as good as the font: the characters leave gaps between cells at some sizes, their corners cannot be rounded, and a background drawn behind each run of text cannot be rounded either. Drawing frames, rules and backgrounds as shapes removes all three and lets a plugin draw an interface that does not look like text art. Keeping a line glyph in every cell a line passes through keeps the screen readable as cells: a test asserts a frame exactly as it asserts text, the two targets are compared cell for cell, and a selection can tell a frame from the text inside it. The cell records that the host drew the line, rather than relying on which character it holds, because a plugin may write the same characters in its own text and that text must copy as written.
+A frame built from the font's box-drawing characters is only as good as the font: the characters leave gaps between cells at some sizes, their corners cannot be rounded, and a background drawn behind each run of text cannot be rounded either. Drawing frames, rules and backgrounds as shapes removes all three and lets a plugin draw an interface that does not look like text art. Keeping a line glyph in every cell a line passes through keeps the screen readable as cells: a test asserts a frame exactly as it asserts text, the two targets are compared cell for cell, and a selection can tell a frame from the text inside it. The cell records that the host drew the line, rather than relying on which character it holds, because a plugin may write the same characters in its own text and that text must copy as written. Showing each line only through the cells that still hold its glyph also makes a node drawn later hide an earlier line exactly as it hides earlier text, so a layer's order means the same for lines, backgrounds and text, and no renderer has to decide it.
 
 ### Why Containers Stretch Across Their Parent
 

@@ -41,6 +41,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - A cell MUST record whether it holds a line glyph the host drew for a frame or a rule, apart from the character it shows, so a `─` or `│` that a text node supplies stays text. [0063](./0063-select-and-copy-text.md) relies on the record to copy host-drawn lines as spaces and plugin text as written.
 - An explicit `width` or `height` MUST win on its axis over `grow`, over the cross-axis stretch and over a layer's filling, as [UI: Cells and Layout](../specs/ui/index.md#cells-and-layout) states; each MUST be tested with a child that sets both.
 - `pad`, `padX` and `padY` MUST be validated only on the node types that define them; on any other node they are ignored as an undefined member.
+- Which cells each line and background is still shown through, after later nodes have painted, MUST be computed in `tx-ui` with the shapes, as [UI: Drawing](../specs/ui/index.md#drawing) states. A renderer MUST NOT paint every shape beneath every run of text, which lets an earlier frame or rule show through a later layer child's text.
 - A run of text drawn as one piece MUST NOT mix one-cell and two-cell characters, so a narrow character after a wide one stays in its own cell on both targets. The prototype found this while drawing tables beside wide characters.
 - The browser test harness MUST compare, for one description that uses every new node and member, the web's laid-out cells and shapes with the desktop's, as it compares cells today.
 - `plugins/api/tx.d.ts` MUST gain `RuleNode`, `LayerNode`, `round` and `outline` on the styled nodes, and `pad`, `padX` and `padY` on the row, column, box and layer node types only, in the same pull request as the host.
@@ -51,7 +52,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Approach
 
-`tx-ui` gains the two node types and the new members in validation; measurement adds padding and the rule's and layer's content sizes; placement applies padding, places a layer's children, and stretches containers across their parent. Painting a frame or a rule writes a line glyph into each cell it passes through and records a shape; painting a background records an area. A frame records the span of its title so its line is not drawn behind it. The frame carries the box's background. The shapes travel with the cells in the frame the shell already receives, on both targets, and `tx-render` paints them beneath the text.
+`tx-ui` gains the two node types and the new members in validation; measurement adds padding and the rule's and layer's content sizes; placement applies padding, places a layer's children, and stretches containers across their parent. Painting a frame or a rule writes a line glyph into each cell it passes through and records a shape; painting a background records an area. A frame records the span of its title so its line is not drawn behind it. The frame carries the box's background. Each shape is given the cells it is still shown through once later nodes have painted — the cells whose content is still its line glyph, or whose background is still its own — so occlusion is decided in `tx-ui` and not in a renderer. The shapes travel with the cells in the frame the shell already receives, on both targets, and `tx-render` paints them in paint order, each clipped to its cells, with each cell's text over the background beneath it.
 
 ### Decisions
 
@@ -96,11 +97,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Measure and place: padding added to the content size and inset from the edges and inside a box's frame; the rule's content size; a layer's placement of stretching, growing and content-sized children; the cross-axis stretch, with the existing layout tests updated; an explicit `width` or `height` winning over `grow`, the stretch and a layer's filling on its own axis, tested in a row, a column, a box and a layer
   - [ ] Line glyphs in the cells of frames, square and rounded, and of rules, recorded as host-drawn apart from the character, with a test that a text node's `─` and `│` are not line glyphs; the frame on the box's background; the title set into the frame
   - [ ] Shapes for frame lines with their title gap, backgrounds, rules and outlines, with rounding and resolved colours, asserted by tests for every node and member
+  - [ ] The cells each shape is still shown through, with tests of a layer whose later child draws text over an earlier box's frame and over a rule, a later background over an earlier one and over a line, and a later background over an outline
 - [ ] Drawing in `tx-render`
-  - [ ] Paint the shapes beneath the text with no colour named in the renderer
+  - [ ] Paint the shapes in paint order, each clipped to the cells it is still shown through, with each cell's text over its background and no colour named in the renderer
   - [ ] Keep one-cell and two-cell characters in separate runs, with a test
 - [ ] Both targets
-  - [ ] A browser scenario that draws a description using every new node and member under WebGPU and WebGL 2 and compares its cells and shapes with the desktop's
+  - [ ] A browser scenario that draws a description using every new node and member, and a layer whose later child hides an earlier frame and rule, under WebGPU and WebGL 2, and compares its cells and shapes with the desktop's
 - [ ] Declarations, demonstration and manual
   - [ ] `plugins/api/tx.d.ts`: `RuleNode`, `LayerNode`, `round`, `outline`, and the padding members on the container types
   - [ ] Add the drawing region to the demonstration plugin's screen
