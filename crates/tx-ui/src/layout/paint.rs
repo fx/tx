@@ -1,6 +1,6 @@
 use super::{
-    Area, Cell, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Size, Stroke,
-    Undrawn,
+    Area, Cell, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Region, Size,
+    Stroke, Target, Undrawn,
     measure::{self, Axis, Extent, padding, stretches},
 };
 use crate::{Content, Ink, Node, Outline, Padding, Style, Theme, Variable, clusters, grid, width};
@@ -126,6 +126,8 @@ struct Painter<'a> {
     areas: Vec<Area>,
     lines: Vec<Line>,
     edges: Vec<(Edge, u32)>,
+    targets: Vec<Target>,
+    regions: Vec<Region>,
 }
 
 impl Painter<'_> {
@@ -437,6 +439,7 @@ impl Painter<'_> {
         if self.theme.backs(&node.style) {
             self.background(visible, ink, corners, order);
         }
+        self.point(&node.style, visible, corners);
         self.contents(node, Room { rect, clip, ink }, inherited, order);
         if let Some(outline) = node.style.outline
             && !visible.is_empty()
@@ -452,6 +455,25 @@ impl Painter<'_> {
                 shown: Vec::new(),
             };
             self.edges.push((edge, order));
+        }
+    }
+
+    fn point(&mut self, style: &Style, visible: Rect, corners: Corners) {
+        if visible.is_empty() {
+            return;
+        }
+        if let Some(id) = &style.click {
+            self.targets.push(Target {
+                id: id.clone(),
+                area: visible,
+                corners,
+            });
+        }
+        if let Some(id) = &style.hover {
+            self.regions.push(Region {
+                id: id.clone(),
+                area: visible,
+            });
         }
     }
 
@@ -527,6 +549,8 @@ impl Painter<'_> {
             areas: self.areas,
             lines,
             edges,
+            targets: self.targets,
+            regions: self.regions,
         }
     }
 }
@@ -567,6 +591,8 @@ pub fn compose(
         areas: Vec::new(),
         lines: Vec::new(),
         edges: Vec::new(),
+        targets: Vec::new(),
+        regions: Vec::new(),
     };
     let rect = Rect {
         x: 0,

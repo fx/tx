@@ -3,8 +3,8 @@ use std::{path::Path, rc::Rc, time::Duration};
 use tx_plugin::{Effect, Engine, Failure, Plugin};
 
 use crate::{
-    Approval, Clock, Directory, Frame, Launch, Modifiers, Node, Opening, Press, Reserved, Session,
-    Size, Theme, approval, diagnostic, layout,
+    Approval, Clock, Directory, Frame, Launch, Modifiers, Node, Opening, Pointed, Press, Reserved,
+    Session, Size, Theme, approval, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +139,20 @@ impl<E: Engine + Clone> Sessions<E> {
                 self.effects().await;
             }
         }
+    }
+
+    #[must_use]
+    pub fn holds_pointer(&self) -> bool {
+        self.current().is_none_or(Session::holds_pointer)
+    }
+
+    pub async fn point(&mut self, pointed: &Pointed) -> bool {
+        let Some(session) = self.current_mut() else {
+            return false;
+        };
+        let delivered = session.point(pointed).await;
+        self.effects().await;
+        delivered
     }
 
     pub async fn wake(&mut self) {

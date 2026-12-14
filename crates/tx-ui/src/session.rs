@@ -3,14 +3,14 @@ use std::{cmp::Reverse, path::Path, rc::Rc, time::Duration};
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tx_plugin::{
     Cause, Effect, Engine, Failure, HostRequest, Isolate, Offer, Plugin, Reply, Settlement,
 };
 
 use crate::{
-    Content, Description, Drawing, Frame, Interactive, Key, Node, Press, Reserved, Size, Style,
-    Theme, Variable, clusters, compose,
+    Content, Description, Drawing, Frame, Interactive, Key, Node, Pointed, Press, Reserved, Size,
+    Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout, validate,
 };
@@ -166,6 +166,7 @@ struct Running<I> {
     root: Node,
     focused: Option<Interactive>,
     asked: Option<Asked>,
+    hovered: Option<String>,
 }
 
 enum Shown<I> {
@@ -271,6 +272,60 @@ impl<E: Engine> Session<E> {
             Press::Reserved(Reserved::Reload) => self.start(true).await,
             Press::Reserved(Reserved::Home | Reserved::Quit) => {}
         }
+    }
+
+    #[must_use]
+    pub fn holds_pointer(&self) -> bool {
+        !matches!(&self.shown, Shown::Running(running) if !self.hidden && running.asked.is_none())
+    }
+
+    fn listening(&mut self) -> Option<&mut Running<E::Isolate>> {
+        match &mut self.shown {
+            Shown::Running(running) if !self.hidden && running.asked.is_none() => Some(running),
+            _ => None,
+        }
+    }
+
+    pub async fn point(&mut self, pointed: &Pointed) -> bool {
+        let (left, entered) = match pointed {
+            Pointed::Click { id, count } => {
+                return self
+                    .deliver(json!({ "id": id, "type": "click", "count": count }))
+                    .await;
+            }
+            Pointed::Hover(region) => {
+                let Some(running) = self.listening() else {
+                    return false;
+                };
+                if running.hovered == *region {
+                    return true;
+                }
+                (running.hovered.take(), region.clone())
+            }
+        };
+        if let Some(left) = left {
+            self.deliver(json!({ "id": left, "type": "leave" })).await;
+        }
+        let Some(entered) = entered else {
+            return true;
+        };
+        let Some(running) = self.listening() else {
+            return false;
+        };
+        running.hovered = Some(entered.clone());
+        self.deliver(json!({ "id": entered, "type": "enter" }))
+            .await
+    }
+
+    async fn deliver(&mut self, event: Value) -> bool {
+        let now = self.clock.now();
+        let Some(running) = self.listening() else {
+            return false;
+        };
+        let outcome = running.isolate.call(Offer::Screen, "event", &[event]).await;
+        let outcome = Self::replied(running, outcome, now).await;
+        self.after(outcome).await;
+        true
     }
 
     pub async fn resize(&mut self, size: Size) {
@@ -437,6 +492,7 @@ impl<E: Engine> Session<E> {
                     root: Node::col(Vec::new()),
                     focused: None,
                     asked: None,
+                    hovered: None,
                 });
                 let outcome = Self::asked(&mut running, self.clock.now()).await;
                 self.shown = Shown::Running(running);

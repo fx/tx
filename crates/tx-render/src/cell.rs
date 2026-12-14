@@ -1,3 +1,5 @@
+use tx_ui::Spot;
+
 const FALLBACK_ADVANCE: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +33,18 @@ impl Cell {
             rows: fit(height, self.height),
         }
     }
+
+    #[must_use]
+    pub fn spot(self, x: f32, y: f32, grid: Grid) -> Option<Spot> {
+        if !(x >= 0.0 && y >= 0.0) {
+            return None;
+        }
+        let spot = Spot {
+            column: fit(x, self.width),
+            row: fit(y, self.height),
+        };
+        (spot.column < grid.columns && spot.row < grid.rows).then_some(spot)
+    }
 }
 
 fn fit(extent: f32, step: f32) -> u16 {
@@ -45,7 +59,30 @@ fn fit(extent: f32, step: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use tx_ui::Spot;
+
     use super::{Cell, Grid};
+
+    #[test]
+    fn a_position_falls_in_the_cell_that_holds_it_or_in_none() {
+        let cell = Cell::new(Some(8.0), 14.0, 20.0);
+        let grid = Grid {
+            columns: 10,
+            rows: 4,
+        };
+        assert_eq!(cell.spot(0.0, 0.0, grid), Some(Spot { column: 0, row: 0 }));
+        assert_eq!(
+            cell.spot(15.9, 20.0, grid),
+            Some(Spot { column: 1, row: 1 })
+        );
+        assert_eq!(
+            cell.spot(79.9, 79.9, grid),
+            Some(Spot { column: 9, row: 3 })
+        );
+        for (x, y) in [(80.0, 0.0), (0.0, 80.0), (-0.1, 0.0), (0.0, f32::NAN)] {
+            assert_eq!(cell.spot(x, y, grid), None, "{x},{y}");
+        }
+    }
 
     #[test]
     fn cell_takes_the_font_advance() {

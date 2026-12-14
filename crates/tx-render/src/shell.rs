@@ -1,17 +1,19 @@
 use std::{borrow::Cow, mem, process::ExitCode, sync::Arc};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, RenderImage,
+    App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
 };
 use tx_plugin::Plugin;
 use tx_ui::{
-    Assets, Cache, FONT_FAMILY, FONTS, Frame, Modifier, Modifiers, Node, Pacer, Press, Request,
-    Reserved, Size, Theme, layout, pasted, press,
+    Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Modifier, Modifiers, Node, Pacer,
+    Pointed, Pointer, Pointing, Press, Request, Reserved, Size, Spot, Target, Theme, layout,
+    pasted, press,
 };
 
 use crate::{
-    Cell,
+    Cell, Grid,
     draw::{self, Metrics},
     runtime::{self, Link, Message, Update},
     target,
@@ -35,10 +37,28 @@ struct Shell {
     images: Cache<Arc<RenderImage>>,
     pacer: Pacer,
     answered: bool,
+    cell: Option<Cell>,
+    pointer: Pointer,
 }
 
 fn blank(size: Size) -> Frame {
     layout(&Node::col(Vec::new()), size, &THEME)
+}
+
+fn modifiers(held: gpui::Modifiers) -> Modifiers {
+    Modifiers::default()
+        .with(Modifier::Ctrl, held.control)
+        .with(Modifier::Alt, held.alt)
+        .with(Modifier::Shift, held.shift)
+        .with(Modifier::Meta, held.platform)
+}
+
+fn button(pressed: MouseButton) -> Button {
+    if pressed == MouseButton::Left {
+        Button::Primary
+    } else {
+        Button::Other
+    }
 }
 
 impl Shell {
@@ -49,13 +69,7 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             while let Ok(mut update) = updates.recv().await {
                 while let Ok(newer) = updates.try_recv() {
-                    let answered = update.answered || newer.answered;
-                    let clipboard = newer.clipboard.or(update.clipboard);
-                    update = Update {
-                        answered,
-                        clipboard,
-                        ..newer
-                    };
+                    update = update.merged(newer);
                 }
                 let shown = this.update(cx, |this, cx| {
                     if let Some(text) = update.clipboard.take() {
@@ -79,6 +93,8 @@ impl Shell {
             images: Cache::default(),
             pacer: Pacer::default(),
             answered: false,
+            cell: None,
+            pointer: Pointer::default(),
         }
     }
 
@@ -97,16 +113,104 @@ impl Shell {
         }
         self.frame = Some(update.frame);
         self.answered |= update.answered;
+        self.pointer.receive(update.held, update.withheld);
     }
 
-    fn deliver(&mut self, press: Option<Press>) {
-        let Some(press) = press else {
+    fn deliver(&mut self, input: Option<Input>) {
+        let Some(input) = input else {
             return;
         };
-        if press == Press::Reserved(Reserved::Reload) {
+        if input == Input::Press(Press::Reserved(Reserved::Reload)) {
             self.images.clear();
         }
-        self.link.send(Message::Press(press));
+        self.link.send(Message::from(input));
+    }
+
+    fn pace(&mut self, pointed: impl IntoIterator<Item = Pointed>) {
+        for pointed in pointed {
+            let now = self.pacer.input(Input::Pointer(pointed));
+            self.deliver(now);
+        }
+    }
+
+    fn spot(&self, position: Point<Pixels>) -> Option<Spot> {
+        let (cell, size) = (self.cell?, self.size?);
+        let grid = Grid {
+            columns: size.columns,
+            rows: size.rows,
+        };
+        cell.spot(f32::from(position.x), f32::from(position.y), grid)
+    }
+
+    fn highlighted(&self) -> Option<Target> {
+        self.frame
+            .as_ref()
+            .and_then(|frame| self.pointer.highlight(frame))
+            .cloned()
+    }
+
+    fn pointing(
+        &self,
+        position: Point<Pixels>,
+        pressed: MouseButton,
+        held: gpui::Modifiers,
+        count: usize,
+    ) -> Pointing {
+        Pointing {
+            at: self.spot(position),
+            button: button(pressed),
+            modifiers: modifiers(held),
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+        }
+    }
+
+    fn moved(&mut self, at: Option<Spot>, lifted: bool, cx: &mut Context<Self>) {
+        let before = self.highlighted();
+        if lifted {
+            self.pointer.lifted();
+        }
+        let pointed = match &self.frame {
+            Some(frame) => self.pointer.moved(frame, at),
+            None => Vec::new(),
+        };
+        self.pace(pointed);
+        if self.highlighted() != before {
+            cx.notify();
+        }
+    }
+
+    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let at = self.spot(event.position);
+        self.moved(at, event.pressed_button != Some(MouseButton::Left), cx);
+    }
+
+    fn mouse_exit(&mut self, _: &MouseExitEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(None, false, cx);
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        let pointing = self.pointing(
+            event.position,
+            event.button,
+            event.modifiers,
+            event.click_count,
+        );
+        self.pointer.pressed(pointing);
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let pointing = self.pointing(
+            event.position,
+            event.button,
+            event.modifiers,
+            event.click_count,
+        );
+        let clicked = self
+            .frame
+            .as_ref()
+            .and_then(|frame| self.pointer.released(frame, pointing));
+        self.pace(clicked);
+        cx.notify();
     }
 
     fn load(&mut self, requests: &[Request], cx: &mut Context<Self>) {
@@ -137,13 +241,8 @@ impl Shell {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        let modifiers = Modifiers::default()
-            .with(Modifier::Ctrl, keystroke.modifiers.control)
-            .with(Modifier::Alt, keystroke.modifiers.alt)
-            .with(Modifier::Shift, keystroke.modifiers.shift)
-            .with(Modifier::Meta, keystroke.modifiers.platform);
         let typed = keystroke.key_char.as_deref();
-        let Some(pressed) = press(&keystroke.key, typed, modifiers) else {
+        let Some(pressed) = press(&keystroke.key, typed, modifiers(keystroke.modifiers)) else {
             return;
         };
         cx.stop_propagation();
@@ -154,7 +253,7 @@ impl Shell {
         let pressed = pasted(pressed, || {
             cx.read_from_clipboard().and_then(|item| item.text())
         });
-        let now = self.pacer.press(pressed);
+        let now = self.pacer.input(Input::Press(pressed));
         self.deliver(now);
     }
 }
@@ -185,14 +284,22 @@ impl Render for Shell {
         self.size = Some(size);
 
         let frame = self.frame.take().unwrap_or_else(|| blank(size));
-        target::shown(&frame);
         let requests: Vec<Request> = frame
             .images()
             .iter()
             .map(|placement| draw::request(placement, metrics))
             .collect();
         self.load(&requests, cx);
-        let elements = draw::elements(&frame, &self.images, metrics, &THEME);
+        self.cell = Some(cell);
+        let mut elements = draw::elements(&frame, &self.images, metrics, &THEME);
+        let highlighted = self.pointer.highlight(&frame);
+        target::shown(&frame, cell, highlighted);
+        elements.extend(highlighted.map(|target| draw::highlight(target, metrics, &THEME)));
+        let cursor = if highlighted.is_some() {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::Arrow
+        };
         self.frame = Some(frame);
         if mem::take(&mut self.answered) {
             let next = self.pacer.presented();
@@ -202,6 +309,11 @@ impl Render for Shell {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_any_mouse_down(cx.listener(Self::mouse_down))
+            .capture_any_mouse_up(cx.listener(Self::mouse_up))
+            .on_mouse_exit(cx.listener(Self::mouse_exit))
+            .cursor(cursor)
             .size_full()
             .relative()
             .overflow_hidden()
