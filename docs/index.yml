@@ -24,11 +24,11 @@ specs:
     status: active
   - name: theming
     path: specs/theming/
-    description: Named appearance variables, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output.
+    description: Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output.
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, cell layout, keys and focus routing, pointer input, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -529,3 +529,10 @@ changes:
     spec: ui
     status: draft
     depends_on: ["0049", "0050", "0055"]
+  - id: "0062"
+    name: deliver-pointer-events
+    path: changes/0062-deliver-pointer-events.md
+    description: Deliver clicks with a count, and entering and leaving, to nodes that ask with click and hover, with a pointing cursor and a themed hover highlight, held while a dialog or approval takes input
+    spec: ui
+    status: draft
+    depends_on: ["0053", "0056", "0061"]

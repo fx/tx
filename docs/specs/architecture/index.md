@@ -27,7 +27,7 @@ Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and
 
 - `tx` MUST be an application that renders its own interface as a grid of monospace cells. It MUST NOT require a terminal emulator to display that interface.
 - The host's own screens MUST be only the approval screen and its diagnostics: the screens that approve or report on plugins, which no plugin may do. Every other screen, the home screen included, MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define.
-- The interface MUST be fully operable from the keyboard on the desktop and on the web.
+- The interface MUST be fully operable from the keyboard on the desktop and on the web. Pointer input is additional: the host's own screens and every node whose spec says it answers keys MUST work without it, and a plugin is asked to keep a key for whatever it offers a click for, under [UI: Pointer Input](../ui/index.md#pointer-input).
 - The same plugin source MUST run unmodified on every supported platform. Where a platform cannot provide something a plugin asks for, the difference MUST surface as a refused capability under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), never as a second plugin API.
 - A failure in one plugin MUST NOT terminate the application, corrupt another plugin's screen, or prevent another plugin from running.
 
@@ -291,7 +291,7 @@ Review:
 The host has six responsibilities and nothing else:
 
 1. **Shell** — the window or page, the approval screen, the reserved keys, and the diagnostic screens.
-2. **Renderer** — turning a screen description into drawn cells, and input events into keys. It is the only component that knows the UI framework.
+2. **Renderer** — turning a screen description into drawn cells, and input events into keys and pointer events. It is the only component that knows the UI framework.
 3. **Plugin runtime** — stripping types, running each plugin in its own isolate, enforcing its budgets, exposing the plugin API, and carrying calls between plugins.
 4. **Capabilities** — the clipboard, storage, network, and process access a plugin may be granted, and the record of what the user approved.
 5. **Marketplaces and updates** — installing, validating, listing, pinning, and updating marketplaces and the executable.
@@ -342,7 +342,7 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 - Isolation on the web relies on the browser's worker boundary and is weaker than on the desktop, where the plugin engine has no platform APIs to begin with. [Plugin System: Isolation](../plugin-system/index.md#isolation) states what is guaranteed on each.
 - The UI framework is pre-1.0 and its Android backend is unofficial. Its version is pinned exactly, and platform support follows what it supports.
 - No performance budget is specified yet. The product intent is that input-to-paint is imperceptible and startup is immediate; numbers are an open question.
-- Pointer and touch input are not specified for 3.0.0. See [UI: Open Questions](../ui/index.md#open-questions).
+- Touch input is not specified for 3.0.0, and pointer input reaches only the nodes that ask for it. See [UI: Pointer Input](../ui/index.md#pointer-input) and [UI: Open Questions](../ui/index.md#open-questions).
 
 ## Open Questions
 
@@ -368,6 +368,7 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 - [Change 0050: Add the Web Target](../../changes/0050-add-the-web-target.md)
 - [Change 0052: Add the Launch Surface](../../changes/0052-add-the-launch-surface.md)
 - [Change 0059: Release 3.0.0](../../changes/0059-release-3-0-0.md)
+- [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
 
@@ -379,3 +380,4 @@ The prototype used Ctrl+Q to quit and Ctrl+R to reload on the desktop. Browsers 
 | 2026-12-12 | No comments in source, strict linting, and review findings turned into lint rules | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
 | 2026-12-12 | Dependency licences are no longer checked; known critical advisories still fail validation | [0047-bootstrap-the-v3-host](../../changes/0047-bootstrap-the-v3-host.md) |
 | 2026-12-13 | No arm64 package; the site describes `tx` and hosts no web bundle | [0059-release-3-0-0](../../changes/0059-release-3-0-0.md) |
+| 2026-12-13 | Pointer input is additional to the keyboard | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |

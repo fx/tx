@@ -2,11 +2,11 @@
 
 ## Overview
 
-A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys to the plugin as plain data.
+A plugin does not draw. It returns a description of its whole screen — a tree of nodes measured in character cells — and the host draws that description, on every target, in a monospace grid. The host asks for a new description whenever something the plugin could have reacted to has happened, and delivers keys, and what the pointer does to the nodes that ask, to the plugin as plain data.
 
-This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
+This spec owns the screen contract, the description vocabulary common to every plugin, layout, keys, pointer input, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch, and [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -34,10 +34,14 @@ type Screen = {
 
 type Size = { readonly columns: number; readonly rows: number };
 
-/** What an interactive node reports. The node's own spec owns `result`. */
+/** What an interactive node reports, or what the pointer did to a node
+    that asked. The node's own spec owns `result`; Pointer Input owns the rest. */
 type NodeEvent =
   | { readonly id: string; readonly type: "submit"; readonly result: unknown }
-  | { readonly id: string; readonly type: "cancel" };
+  | { readonly id: string; readonly type: "cancel" }
+  | { readonly id: string; readonly type: "click"; readonly count: number }
+  | { readonly id: string; readonly type: "enter" }
+  | { readonly id: string; readonly type: "leave" };
 ```
 
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
@@ -87,6 +91,10 @@ type Style = {
   round?: boolean;
   /** A line along the node's edge that takes no space: true, or its colour. */
   outline?: boolean | Color;
+  /** Report a click on the node as an event with this id. */
+  click?: string;
+  /** Report the pointer entering and leaving the node as events with this id. */
+  hover?: string;
 };
 
 type Sizing = {
@@ -115,17 +123,17 @@ type ImageNode = Sizing & { type: "image"; width: number; height: number }
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, or a colour that is not `#rrggbb` — in `fg`, `bg` or `outline` — MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour that is not `#rrggbb` — in `fg`, `bg` or `outline` — or a `click` or `hover` that is not a non-empty string MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
 - A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can. A member is defined only on the node types whose type above includes it: `pad` on a text node is ignored, not validated.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
 - `box` draws a frame one cell thick around its children, placed top to bottom, with `title` set into the top edge when present; the frame's line MUST NOT run behind the title. The frame is drawn in the `chrome` appearance unless the box sets its own, and on the box's own background when the box has one, so a box with a background is filled to its outer edge.
 - `layer` places every child at its own top-left corner, one over another in order: a later child is drawn over an earlier one wherever it draws, and the earlier one shows wherever the later draws nothing. A child that stretches under [Cells and Layout](#cells-and-layout), or that sets `grow`, MUST be given the layer's whole space, less its padding; any other child takes the size of its content unless it sets its own. A layer's content size is the widest and the tallest of its children's.
 - `rule` draws a straight line through the middle of its space: across it, one cell tall, or down it, one cell wide, when `vertical` is `true`. Its content size is one cell across the line and none along it, so its length is what its parent gives it: a rule in a column spans the column's width, and a vertical rule in a row spans the row's height. It is drawn in the `chrome` appearance unless it sets its own, as a box's frame is.
-- `round` rounds the corners of what the node draws around itself: a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; and the node's outline.
+- `round` rounds the corners of what the node draws around itself: a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
 - `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour.
 - `pad` insets a row's, column's, box's or layer's children from its edges by that many cells on every side. `padX` sets the left and right inset and `padY` the top and bottom, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding MUST add twice its inset to the node's content size along each axis; a node with a fixed `width` or `height` keeps it, and its children are given what is left inside the padding.
-- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline` and the padding members apply only to the node that sets them.
+- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover` and the padding members apply only to the node that sets them.
 - The vocabulary MAY grow. Removing a node type or a member, or changing what one means, is a breaking change to the plugin API.
 
 #### Scenario: An invalid description is refused whole
@@ -227,6 +235,54 @@ type Key = {
 - **WHEN** the user presses Down and then a key the select does not use
 - **THEN** the select moves its cursor and `key` is not called for Down, and `key` is called for the second key
 
+### Pointer Input
+
+The pointer reaches a plugin only through nodes that ask for it, with `click` and `hover`, and only as the `NodeEvent` members [Screens](#screens) lists. Only the primary button acts.
+
+- A node with `click` is a click target. A click — pressing and releasing the primary button with the pointer staying in the cell it was pressed in — on a click target MUST be delivered to the screen's `event` as `{ id, type: "click", count }`, where `id` is the target's `click` and `count` is the number of clicks made in quick succession at that place, as the platform counts them: 1 for a single click, 2 for the second click of a double click, 3 for the third.
+- When click targets overlap, a click MUST be delivered only to the topmost target under the pointer: a node drawn later is above one drawn earlier, so a child is above its container and a later child of a layer above an earlier one. One click delivers at most one event.
+- A press that moves to another cell before it is released is not a click, and MUST NOT be delivered as one.
+- A node with `hover` is a hover region. When the topmost region under the pointer changes, the host MUST deliver `{ id, type: "leave" }` for the region the pointer left and then `{ id, type: "enter" }` for the region it entered. Regions are told apart by `id`: moving between two nodes with the same `hover` delivers nothing. The pointer leaving the screen leaves its region.
+- For each id, the host MUST deliver `enter` and `leave` alternately, beginning with `enter`: a plugin never receives a `leave` for a region it was not told it entered, nor two `enter`s without a `leave` between them.
+- A target's or a region's area is the part of its node that is visible on screen. A node cut off entirely is neither.
+- While the pointer is over a click target, the host MUST show the platform's pointing cursor and MUST draw the theme's hover highlight over the topmost target's area, rounded when that node sets `round`. [Theming: Highlights](../theming/index.md#highlights) owns the highlight's appearance. No highlight is drawn while a press that has moved to another cell is held.
+- A `click` or `hover` id is the plugin's own. Several nodes MAY share one, and one MAY equal an interactive node's `id`; the event's `type` tells them apart.
+- Pointer events MUST NOT be delivered while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, or to a plugin whose screen is not shown or has failed. While they are not delivered, the host MUST show no hover highlight and no pointing cursor, and movement changes no region; the first movement after delivery resumes delivers the `leave` and `enter` that bring the region up to date.
+- Keys and pointer events MUST be delivered in the order the user produced them, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
+- A pointer event is neither a key the user pressed nor an event such a key caused. The capabilities [Plugin System: Capabilities](../plugin-system/index.md#capabilities) honours only while a plugin answers a key — writing to the clipboard and opening a plugin — are therefore refused while it answers a pointer event.
+- A select, input, grid or grid-select node answers no pointer input of its own. A click on one reaches only a target that contains it.
+- Pointer input is additional to the keyboard, which [Architecture: Product Shape](../architecture/index.md#product-shape) requires to operate everything. A plugin SHOULD offer a key for everything a click target or a hover region does; the host cannot know what a click means, so it does not check.
+
+#### Scenario: A double click
+
+- **GIVEN** a screen with a row whose `click` is `"open:3"`
+- **WHEN** the user double-clicks the row
+- **THEN** `event` receives `{ id: "open:3", type: "click", count: 1 }` and then `{ id: "open:3", type: "click", count: 2 }`, and a description is drawn after each
+
+#### Scenario: The topmost target takes the click
+
+- **GIVEN** a row with `click: "row"` holding a text node with `click: "remove"`
+- **WHEN** the user clicks the text node, and then the row beside it
+- **THEN** `event` receives a click for `"remove"` and then one for `"row"`, and nothing else
+
+#### Scenario: Entering and leaving
+
+- **GIVEN** a column with `hover: "menu"` holding a text node with `hover: "help"`
+- **WHEN** the pointer moves into the column, onto the text node, back onto the column, and out of the window
+- **THEN** `event` receives, in order, `enter` for `"menu"`, `leave` for `"menu"`, `enter` for `"help"`, `leave` for `"help"`, `enter` for `"menu"`, and `leave` for `"menu"`
+
+#### Scenario: A dialog holds the pointer
+
+- **GIVEN** a plugin awaiting `tx.select`, whose screen beneath the dialog holds click targets and a hover region the pointer was in when the dialog opened
+- **WHEN** the user clicks a target and moves the pointer out of the region, and then the dialog is answered and the pointer moves
+- **THEN** no event is delivered while the dialog is open, no highlight or pointing cursor is shown, and the first movement after it closes delivers `leave` for the region
+
+#### Scenario: A click is not a key press
+
+- **GIVEN** a plugin approved for `clipboard` that writes to the clipboard in `event`
+- **WHEN** the user clicks one of its click targets
+- **THEN** the write is refused, as it is in a plugin that writes while answering `enter` or `leave`
+
 ### Images
 
 - An image node MUST occupy exactly the `width` by `height` cells it declares, and MUST draw its picture scaled to fit inside that space with its proportions kept.
@@ -282,6 +338,18 @@ A frame built from the font's box-drawing characters is only as good as the font
 
 A frame, a background or a rule that stops at its content's width rarely means anything; it is almost always meant to reach its parent's edge, and without the stretch every plugin computes that width itself from the size `view` was given. Text, images and interactive nodes keep their content size, because a highlighted word should stay word-sized and the interactive nodes' own specs fix how they fit their content. A node that sets its size across its parent keeps it, so the stretch is a default and never a constraint.
 
+### Why Pointer Input Is Additional
+
+`tx` is driven from the keyboard, and the host's own screens and every interactive node stay keyboard-operable. Pointer input is offered because a menu, a tab or a row is quicker to click than to reach by keys, not as a second way the interface must work. The host asks plugins to keep a key for every click but cannot check it: it does not know what a click does.
+
+### Why Only Nodes That Ask Receive the Pointer
+
+Delivering every press and movement with its cell would hand plugins a stream of coordinates to hit-test against a layout only the host computed. A node that asks with an id moves hit-testing to the host, where the layout is, and keeps the plugin's side to what it already does for interactive nodes: react to an event with an id. The topmost target alone takes a click so that one click is one event; a plugin that nests a button in a clickable row gets the button's click, not both.
+
+### Why Enter and Leave Always Alternate
+
+A plugin that expands a menu on `enter` and collapses it on `leave` breaks if it ever sees one without the other. The host therefore holds the region still while it cannot deliver — under a dialog, under approval — rather than dropping the events it could not send, and brings the plugin up to date with the next movement. It does not re-check the region after every description, because a plugin whose `enter` moves the region away from a still pointer would then be sent `leave` and `enter` without end.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -289,14 +357,16 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 ## Constraints
 
 - There is no scrolling container, no text wrapping, and no absolute positioning in 3.0.0. A plugin that shows more than fits must window its own content or use a node that has a viewport of its own.
-- Pointer and touch input are not delivered to plugins, and text on screen cannot be selected with a pointer. Copying is by the `clipboard` capability.
+- Touch input is not delivered to plugins, buttons other than the primary one and the scroll wheel do nothing, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input). Text on screen cannot be selected with a pointer; copying is by the `clipboard` capability.
 - The interface is drawn on a GPU surface and exposes no accessibility tree. This is a known gap.
 - Animation is not expressible: a description is static until the next one.
 - Text entry is by key events; input methods that compose characters are not specified.
 
 ## Open Questions
 
-- How are pointer and touch input delivered? At minimum, activating a row of an interactive node and pressing a described button; whether plugins receive pointer events at all is undecided. This gates any phone target.
+- How is touch input delivered, and how is a row of a select or grid-select activated, a column opened, or a dialog dismissed with the pointer? This gates any phone target.
+- Should a click count as a key the user pressed for the capabilities that need one — writing to the clipboard and opening a plugin? Today it does not, so a launcher opens a plugin from a key only. A click is as deliberate as a key press; entering and leaving a region are not, and would not count whatever the answer.
+- Should the scroll wheel be delivered, or move a node's viewport? It does nothing today.
 - Should there be a scrolling container, and wrapped text?
 - Should text on screen be selectable with a pointer, on the desktop and on the web?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
@@ -313,6 +383,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Theming](../theming/)
 - [Change 0049: Render the UI Tree](../../changes/0049-render-the-ui-tree.md)
 - [Change 0061: Draw Shapes and Layers](../../changes/0061-draw-shapes-and-layers.md)
+- [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 
 ## Changelog
 
@@ -321,3 +392,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-12 | Initial spec for `tx` 3 | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |
 | 2026-12-12 | Decide how many cells a character occupies | [0049-render-the-ui-tree](../../changes/0049-render-the-ui-tree.md) |
 | 2026-12-13 | Add `rule`, `layer`, `round`, `outline` and padding; draw frames, rules and backgrounds as shapes over line glyphs; stretch containers across their parent | [0061-draw-shapes-and-layers](../../changes/0061-draw-shapes-and-layers.md) |
+| 2026-12-13 | Deliver clicks, entering and leaving to nodes that ask with `click` and `hover`; show a pointing cursor and a hover highlight over click targets; resolve whether plugins receive pointer events | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |

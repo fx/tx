@@ -811,7 +811,7 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 - Fuzzy or prefix matching, match ranking, match highlighting, matching against option values, a caller-supplied matcher, an initial filter text, and a filter on an input are out of scope.
 - Returning to an earlier stage, partial results, and any back-navigation key are out of scope, except that Escape and the left arrow close the rightmost sub-dialog column and return to the one that opened it.
 - Multi-select beyond the per-column ticking [Multi-Select](#multi-select) owns — a cap on the number of ticks, select-all, and range ticking — is out of scope. Disabled or grouped options and caller-supplied option rendering are out of scope. Aligned cells and a header row are the only structure an option may have, and they are declared rather than drawn by the caller.
-- Pointer and touch input are out of scope for 3.0.0, as [UI: Constraints](../ui/index.md#constraints) states for every node.
+- Activating a row, opening a column or dismissing a dialog with the pointer, and touch input, are out of scope for 3.0.0. [UI: Pointer Input](../ui/index.md#pointer-input) delivers the pointer only to nodes that ask for it, and a dialog asks for none.
 - Deciding an appearance is out of scope: [Theming](../theming/) owns the variables and the default theme.
 - Per-field alignment, caller-specified field widths, per-field truncation policy, sorting or reordering by a field, and a header that can be activated are out of scope.
 - A dialog in a headless command, more than one promise-form dialog at a time, and keeping a dialog's state across a reload of its plugin are out of scope. Several dialog nodes in one description are not concurrent dialogs in this sense: the plugin decides which one is focused.
@@ -841,6 +841,7 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 - [Theming](../theming/)
 - [Grid](../grid/)
 - [Change 0056: Add Select and Input Nodes](../../changes/0056-add-select-and-input-nodes.md)
+- [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 
 ## Changelog
 
@@ -848,3 +849,4 @@ The Norton Commander vocabulary — double-line panels, a title set into the fra
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0056-add-select-and-input-nodes](../../changes/0056-add-select-and-input-nodes.md) |
 | 2026-12-12 | Correct the multiple-column reference rendering to the width a frame fitting its content gives | [0056-add-select-and-input-nodes](../../changes/0056-add-select-and-input-nodes.md) |
+| 2026-12-13 | A dialog answers no pointer input while the rest of the screen may | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |

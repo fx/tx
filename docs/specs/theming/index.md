@@ -2,11 +2,11 @@
 
 ## Overview
 
-Theming is the one place `tx` decides what its interface looks like. A theme is a set of named appearance variables — roles such as chrome, content, and the cursor bar — together with the colours of the canvas they are drawn on. Everything the host draws MUST ask the theme for a role rather than name an appearance itself, and a plugin names a role on a node and leaves what it looks like to the theme.
+Theming is the one place `tx` decides what its interface looks like. A theme is a set of named appearance variables — roles such as chrome, content, and the cursor bar — together with the colours of the canvas they are drawn on and the highlights the host lays over it in answer to the pointer. Everything the host draws MUST ask the theme for a role rather than name an appearance itself, and a plugin names a role on a node and leaves what it looks like to the theme.
 
 The default theme is the greyscale Norton Commander palette: a dark canvas, light text, and no hue.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work, and [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight.
 
 ## Background
 
@@ -23,7 +23,7 @@ Theming resolves both by giving the decision one owner. `tx` draws its own inter
 ### Themes
 
 - Exactly one theme MUST be in effect for the application, and everything the host draws — the approval screen, every diagnostic, every node of a plugin's description — MUST take its appearance from it.
-- A theme MUST define the canvas: the background colour, the default foreground colour, the colour each named hue is drawn in, and the colour dimmed text is drawn in.
+- A theme MUST define the canvas: the background colour, the default foreground colour, the colour each named hue is drawn in, and the colour dimmed text is drawn in. It MUST also define every highlight [Highlights](#highlights) names.
 - A theme MUST define an appearance for every variable [Theme Variables](#theme-variables) names, so nothing that names one has to handle an unresolved variable.
 - The host MUST NOT name a colour, a dim, a bold, or an inversion itself where a variable exists for the role it is drawing.
 - A plugin names a variable in the `variable` member [UI: Description](../ui/index.md#description) gives every styled node, or on a cell where [Grid](../grid/) allows one. That is the whole of a plugin's access to the theme: there is no theme API, no capability, and no way for a plugin to read the appearance or the colour a variable resolves to. How a node's `variable` combines with its explicit colours and with its container's style is UI's.
@@ -50,6 +50,15 @@ type ThemeVariable =
   | "muted" | "strong"
   | "positive" | "caution" | "danger"
 
+// A colour laid over an area at an opacity above 0 and below 1.
+type Highlight = {
+  readonly color: Color
+  readonly opacity: number
+}
+
+// The highlights the host draws. Not a name a plugin may write anywhere.
+type HighlightName = "hover"
+
 // What a theme holds. This is the host's, not something a plugin can reach.
 // `Color` is defined by UI: Description.
 type Theme = {
@@ -58,6 +67,7 @@ type Theme = {
   readonly dim: Color
   readonly hues: Readonly<Record<Hue, Color>>
   readonly variables: Readonly<Record<ThemeVariable, Appearance>>
+  readonly highlights: Readonly<Record<HighlightName, Highlight>>
 }
 ```
 
@@ -93,10 +103,25 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 - **WHEN** it marks that row's text with the `danger` variable
 - **THEN** the theme decides how it is drawn, and the plugin never chooses a hue, a dim, or an inversion itself
 
+### Highlights
+
+A highlight is what the host lays over part of a screen to answer the pointer. It is not a variable: it has no meaning a plugin could give its own content, and a plugin can neither name one nor draw one.
+
+- The theme's `hover` highlight MUST be what the host lays over the click target under the pointer, under [UI: Pointer Input](../ui/index.md#pointer-input).
+- A highlight MUST be drawn as its colour laid over its area at its opacity, so the backgrounds, frames and fills beneath show through it. It MUST NOT change the text in its area: every glyph keeps its colour and weight.
+- A highlight MUST appear only where the host lays it. No `variable`, style member or node makes a plugin's own content look highlighted by the theme's highlight, and a plugin cannot read a highlight's colour.
+
+#### Scenario: A highlight leaves the plugin's colours showing
+
+- **GIVEN** a click target with its own background colour and text in an explicit foreground colour
+- **WHEN** the pointer moves over it
+- **THEN** the target's background shows through the hover highlight, and its text is drawn in the same colour and weight as without the highlight
+
 ### Default Theme
 
 - The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` and `positive` and `caution` and `danger` in the default foreground, `strong` bold, and `cursor` inverted.
-- The default theme MUST resolve no hue for any variable, so a `tx` that changes nothing draws only its foreground and background, their dimmed and bold forms, and their inversion.
+- The default theme MUST resolve no hue for any variable or highlight, so a `tx` that changes nothing draws only its foreground and background, their dimmed and bold forms, their inversion, and those beneath a highlight.
+- Every highlight of the default theme MUST be its dimmed colour, at an opacity that leaves text in the default foreground legible beneath it.
 - The default theme's canvas MUST be greyscale too: a dark background, a light foreground, and a dimmed colour between them, none carrying a hue. Dimmed text MUST remain legible against the background.
 - The default theme MUST still give every named hue a colour, so a theme or a variable that later uses one has a defined result.
 
@@ -188,6 +213,12 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 
 `black` is a dark grey rather than the background itself, so a theme or a variable that later names it still draws something visible.
 
+| Highlight | Colour | Opacity | Over the background |
+|-----------|--------|---------|---------------------|
+| `hover` | `#8a8a8a` | 0.15 | `#242424` |
+
+Over the background, text in the default foreground keeps a contrast ratio of about 10.5:1 beneath the hover highlight and dimmed text about 4.5:1. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
+
 ### Why Roles Rather Than a Palette
 
 A palette exposed to plugins is a palette plugins embed. Naming `red` in a plugin makes the colour a fact about that plugin, and a later decision to restyle `tx`, to offer a light theme, or to drop hue entirely then has to be made once per plugin. Naming `danger` leaves every one of those decisions with the theme.
@@ -234,6 +265,7 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 - [Grid](../grid/)
 - [Config](../config/)
 - [Change 0055: Theme the Application](../../changes/0055-theme-the-application.md)
+- [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [NO_COLOR](https://no-color.org/)
 
 ## Changelog
@@ -242,3 +274,4 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |
 | 2026-12-12 | Recorded the default theme's colours | [0055-theme-the-application](../../changes/0055-theme-the-application.md) |
+| 2026-12-13 | Add highlights, and the hover highlight with its default colour | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
