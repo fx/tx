@@ -8,4 +8,4 @@ pub use cell::{Cell, Grid};
 pub use runtime::{Server, Window, channels, serve};
 pub use shell::run;
 #[cfg(target_family = "wasm")]
-pub use target::{Pointed, pointed, screen};
+pub use target::{Pointed, drawn, pointed, screen};

@@ -1,6 +1,6 @@
 use super::{
-    Area, Cell, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Region, Size,
-    Stroke, Target, Undrawn,
+    Area, Cell, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Ornament, Placement, Rect,
+    Region, Size, Stroke, Target, Undrawn,
     measure::{self, Axis, Extent, padding, stretches},
 };
 use crate::{Content, Ink, Node, Outline, Padding, Style, Theme, Variable, clusters, grid, width};
@@ -264,7 +264,7 @@ impl Painter<'_> {
         let line = self.stroke(Stroke::Frame, rect, ink, Corners::of(round, rect, visible));
         for (x, y) in cells(visible) {
             if let Some(glyph) = border(rect, x, y, round) {
-                self.put(x, y, Glyph::Line(glyph), ink, Some(line));
+                self.put(x, y, Glyph::Drawn(Ornament::Line(glyph)), ink, Some(line));
             }
         }
         if let Some(title) = title.filter(|_| visible.height > 0) {
@@ -298,7 +298,7 @@ impl Painter<'_> {
         }
         .visible(area);
         for (x, y) in cells(shown) {
-            self.put(x, y, Glyph::Line(glyph), ink, Some(line));
+            self.put(x, y, Glyph::Drawn(Ornament::Line(glyph)), ink, Some(line));
         }
     }
 
@@ -409,6 +409,12 @@ impl Painter<'_> {
             Content::Rule { vertical } => {
                 let edge = self.theme.resolve(inherited, &frame_style(&node.style));
                 self.rule(rect, clip.visible(rect), *vertical, edge);
+            }
+            Content::Spinner => {
+                if !clip.visible(rect).is_empty() {
+                    let glyph = Ornament::Spinner(super::spinner(self.nodes.now()));
+                    self.put(rect.x, rect.y, Glyph::Drawn(glyph), ink, None);
+                }
             }
             Content::Image(source) => {
                 let visible = clip.visible(rect);

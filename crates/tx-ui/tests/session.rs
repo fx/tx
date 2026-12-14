@@ -1875,3 +1875,192 @@ fn every_paste_shortcut_filters_a_focused_select_and_a_select_dialog() {
     block_on(asked.tick());
     assert_eq!(first(&asked), r#"said ["b"]"#);
 }
+
+const SPINNING: &str = r#"let views = 0;
+let spinning = true;
+tx.mount({
+  view: () => {
+    views += 1;
+    const spinner = spinning ? [{ type: "spinner" }] : [];
+    return { type: "row", gap: 1, children: [...spinner, { type: "text", text: `loading ${views}` }] } as unknown as Node;
+  },
+  key: (key: Key) => { if (key.key === "s") { spinning = !spinning; } },
+});
+"#;
+
+fn millis(count: u64) -> Duration {
+    Duration::from_millis(count)
+}
+
+fn turned(session: &mut Session<Desktop>, clock: &Manual) -> String {
+    let due = session
+        .due()
+        .expect("a spinner on screen schedules its next step");
+    clock.advance(due.saturating_sub(clock.now()));
+    block_on(session.tick());
+    first(session)
+}
+
+#[test]
+fn a_spinner_turns_on_the_host_clock_without_running_the_plugin() {
+    let clock = Manual::default();
+    let mut session = Market::new(SPINNING).open_with(&[], &clock);
+    assert_eq!(first(&session), "◐ loading 1");
+    assert_eq!(session.due(), Some(millis(125)));
+    let seen: Vec<String> = (0..4).map(|_| turned(&mut session, &clock)).collect();
+    assert_eq!(
+        seen,
+        ["◓ loading 1", "◑ loading 1", "◒ loading 1", "◐ loading 1"]
+    );
+    assert_eq!(clock.now(), millis(500));
+    assert_eq!(session.due(), Some(millis(625)));
+}
+
+#[test]
+fn a_spinner_keeps_its_phase_across_descriptions_and_never_delays_a_key() {
+    let clock = Manual::default();
+    let mut session = Market::new(SPINNING).open_with(&[], &clock);
+    clock.advance(millis(60));
+    keys(&mut session, &["x"]);
+    assert_eq!(first(&session), "◐ loading 2");
+    assert_eq!(session.due(), Some(millis(125)));
+    for _ in 0..4 {
+        clock.advance(millis(50));
+        keys(&mut session, &["x"]);
+    }
+    assert_eq!(clock.now(), millis(260));
+    assert_eq!(first(&session), "◑ loading 6");
+    assert_eq!(session.due(), Some(millis(375)));
+    let still = Manual::default();
+    let mut unchanged = Market::new(SPINNING).open_with(&[], &still);
+    turned(&mut unchanged, &still);
+    turned(&mut unchanged, &still);
+    still.advance(millis(10));
+    block_on(unchanged.tick());
+    assert_eq!(first(&unchanged), "◑ loading 1");
+}
+
+const CLIPPED: &str = r#"tx.mount({
+  view: () => ({ type: "col", children: [
+    { type: "row", children: [{ type: "text", text: "x".repeat(60) }, { type: "spinner" }] },
+    { type: "col", height: 0, children: [{ type: "spinner" }] },
+  ] }) as unknown as Node,
+});
+"#;
+
+#[test]
+fn no_spinner_on_screen_schedules_nothing_and_runs_nothing() {
+    let clock = Manual::default();
+    let mut session = Market::new(SPINNING).open_with(&[], &clock);
+    keys(&mut session, &["s"]);
+    assert_eq!(first(&session), "loading 2");
+    assert_eq!(session.due(), None);
+    clock.advance(millis(1000));
+    assert_eq!((session.until(), session.overdue()), (None, false));
+    assert_eq!(first(&session), "loading 2");
+    keys(&mut session, &["s"]);
+    assert_eq!(first(&session), "◐ loading 3");
+    assert_eq!(session.due(), Some(millis(1125)));
+    let mut clipped = Market::new(CLIPPED).open_with(&[], &clock);
+    assert_eq!(clipped.due(), None);
+    block_on(clipped.resize(Size {
+        columns: 61,
+        rows: 8,
+    }));
+    assert!(first(&clipped).ends_with('◐'));
+    assert_eq!(clipped.due(), Some(millis(1125)));
+}
+
+#[test]
+fn a_hidden_screen_s_spinner_schedules_nothing_until_it_is_shown() {
+    let clock = Manual::default();
+    let mut session = Market::new(SPINNING).open_with(&[], &clock);
+    block_on(session.shown(false));
+    assert_eq!(session.due(), None);
+    clock.advance(millis(300));
+    block_on(session.shown(true));
+    assert_eq!(first(&session), "◑ loading 2");
+    assert_eq!(session.due(), Some(millis(375)));
+}
+
+#[test]
+fn the_loop_turns_a_spinner_at_each_step_and_waits_without_limit_once_it_is_gone() {
+    let clock = Manual::default();
+    let step = millis(125);
+    let mut inbox = scripted(
+        &clock,
+        step,
+        vec![
+            Waited::Timeout,
+            Waited::Timeout,
+            Waited::Message(Message::Press(key("s"))),
+        ],
+    );
+    let mut seen = Vec::new();
+    block_on(serve(
+        Market::new(SPINNING).sessions_tall(&clock),
+        &mut inbox,
+        &mut |update: Update| {
+            seen.push(update.frame.text()[0].clone());
+            true
+        },
+    ));
+    assert_eq!(
+        seen,
+        ["◐ loading 1", "◓ loading 1", "◑ loading 1", "loading 2"]
+    );
+    assert_eq!(inbox.timeouts, [Some(step), Some(step), Some(step), None]);
+}
+
+const PICTURED: &str = r#"const picture = { type: "image", svg: "<svg xmlns='http://www.w3.org/2000/svg'/>", width: 3, height: 1 };
+let shown = "covered";
+const screens: Record<string, unknown> = {
+  covered: { type: "layer", children: [{ type: "row", padX: 1, children: [{ type: "spinner" }] }, picture] },
+  under: { type: "layer", children: [picture, { type: "spinner" }] },
+  beside: { type: "layer", children: [{ type: "row", padX: 3, children: [{ type: "spinner" }] }, picture] },
+  partly: { type: "layer", children: [{ type: "row", padX: 2, children: [{ type: "spinner" }] }, { ...picture, width: 2 }] },
+  clipped: { type: "layer", children: [{ type: "spinner" }, { type: "row", padX: 1, children: [picture] }] },
+};
+tx.mount({
+  view: () => screens[shown] as Node,
+  key: (key: Key) => { shown = { c: "covered", u: "under", b: "beside", p: "partly", l: "clipped" }[key.key] ?? shown; },
+});
+"#;
+
+#[test]
+fn a_spinner_under_an_image_schedules_nothing_and_one_beside_or_uncovered_turns() {
+    let clock = Manual::default();
+    let mut session = Market::new(PICTURED).open_with(&[], &clock);
+    let mut scheduled = |name: &str| {
+        keys(&mut session, &[name]);
+        assert_eq!(session.failure(), None, "{name}");
+        assert_eq!(session.frame().images().len(), 1, "{name}");
+        assert!(first(&session).contains('◐'), "{name}");
+        session.due()
+    };
+    assert_eq!(scheduled("c"), None);
+    assert_eq!(scheduled("u"), None);
+    assert_eq!(scheduled("b"), Some(millis(125)));
+    assert_eq!(scheduled("p"), Some(millis(125)));
+    assert_eq!(scheduled("l"), Some(millis(125)));
+}
+
+const COVERING: &str = r#"tx.mount({
+  view: () => ({ type: "row", children: [{ type: "spinner" }, { type: "text", text: " waiting" }] }) as unknown as Node,
+  key: () => { void tx.select({ message: "Pick", options: [{ label: "a", value: "a" }] }); },
+});
+"#;
+
+#[test]
+fn a_spinner_under_a_dialog_schedules_no_step_of_its_own() {
+    let clock = Manual::default();
+    let mut session = Market::new(COVERING).open_tall(&clock);
+    assert_eq!(session.due(), Some(millis(125)));
+    keys(&mut session, &["x"]);
+    assert!(!first(&session).contains('◐'));
+    assert!(!session.frame().spins());
+    assert_ne!(session.due(), Some(millis(125)));
+    keys(&mut session, &["escape"]);
+    assert_eq!(first(&session), "◐ waiting");
+    assert_eq!(session.due(), Some(millis(125)));
+}

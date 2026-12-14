@@ -187,4 +187,8 @@ impl Nodes for Drawn<'_> {
                     .draw(Space { width, height }, held.look(self.now))
             })
     }
+
+    fn now(&self) -> Duration {
+        self.now
+    }
 }

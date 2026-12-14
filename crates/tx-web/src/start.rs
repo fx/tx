@@ -93,6 +93,7 @@ fn screen() -> JsValue {
             "text": frame.text(),
             "inks": frame.inks(),
             "shapes": frame.shapes(),
+            "drawn": tx_render::drawn(),
         });
         JsValue::from_str(&shown.to_string())
     })

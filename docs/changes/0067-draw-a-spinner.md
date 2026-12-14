@@ -5,7 +5,7 @@
 Add a `spinner` node: one cell showing an activity indicator that the host turns through `◐`, `◓`, `◑` and `◒`, one step every 125 milliseconds on its own clock, without running the plugin or asking for a description. Nothing is redrawn on a timer while no spinner is on screen, a spinner never delays input, tests read a known glyph for a clock they set, and a spinner's glyph copies as a space. Implements [UI: Animation](../specs/ui/index.md#animation), the `spinner` node of [UI: Description](../specs/ui/index.md#description), and what [UI: Drawing](../specs/ui/index.md#drawing) and [UI: Selection and Copying](../specs/ui/index.md#selection-and-copying) now say of a spinner's cell.
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049, 0061, 0063
 
 ## Motivation
@@ -77,18 +77,18 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] The node in `tx-ui`
-  - [ ] Validate `spinner`; lay it out as one cell by one; paint the glyph for the clock's time into its cell with the host-drawn mark and its style
-  - [ ] The session's next deadline includes the spinner's next step only while a spinner's cell is visible; turning repaints without running the plugin; tests with the clock set for each glyph, the phase across replaced descriptions, no deadline once no spinner is visible or every one is cut off, and a key answered in the very next frame mid-step
-  - [ ] Selection copies a spinner's cell as a space and stops a word at it; tests beside text and beside a plugin's own `◐`
-- [ ] The shell on both targets
-  - [ ] `tx-render` draws the frames the session hands it at each deadline on the desktop and the web
-  - [ ] Browser scenarios under WebGPU and WebGL 2 for every point of the verification gate
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `SpinnerNode` in `Node`
-  - [ ] Show a spinner, and one inside a row of text, on the demonstration's drawing screen
-  - [ ] Describe the spinner in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] The node in `tx-ui`
+  - [x] Validate `spinner`; lay it out as one cell by one; paint the glyph for the clock's time into its cell with the host-drawn mark and its style
+  - [x] The session's next deadline includes the spinner's next step only while a spinner's cell is visible; turning repaints without running the plugin; tests with the clock set for each glyph, the phase across replaced descriptions, no deadline once no spinner is visible or every one is cut off, and a key answered in the very next frame mid-step
+  - [x] Selection copies a spinner's cell as a space and stops a word at it; tests beside text and beside a plugin's own `◐`
+- [x] The shell on both targets
+  - [x] `tx-render` draws the frames the session hands it at each deadline on the desktop and the web
+  - [x] Browser scenarios under WebGPU and WebGL 2 for every point of the verification gate
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `SpinnerNode` in `Node`
+  - [x] Show a spinner, and one inside a row of text, on the demonstration's drawing screen
+  - [x] Describe the spinner in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

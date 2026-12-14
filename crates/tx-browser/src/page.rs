@@ -11,6 +11,7 @@ use crate::browser::Browser;
 const PATIENCE: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(25);
 const PROBE: &str = "typeof globalThis.txScreen === \"function\" ? globalThis.txScreen() : null";
+const DRAWN: &str = "typeof globalThis.txScreen === \"function\" ? (JSON.parse(globalThis.txScreen() ?? \"null\")?.drawn ?? null) : null";
 const POINTER: &str = "JSON.stringify({ pointer: typeof globalThis.txPointer === \"function\" ? JSON.parse(globalThis.txPointer() ?? \"null\") : null, cursor: document.body.style.cursor })";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +138,13 @@ impl<'a> Page<'a> {
         self.browser
             .evaluate(&self.session, PROBE)
             .map(|value| parsed(&value))
+    }
+
+    pub fn drawn(&mut self) -> Result<u64, String> {
+        let drawn = self.browser.evaluate(&self.session, DRAWN)?;
+        drawn
+            .as_u64()
+            .ok_or_else(|| format!("the page reports no count of frames drawn: {drawn}"))
     }
 
     pub fn messages(&self) -> Vec<String> {
