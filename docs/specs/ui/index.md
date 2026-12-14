@@ -663,7 +663,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
   - With a `viewBox` and exactly one of them, that one is its length, or, as a percentage, that share of the `viewBox`'s length on the same axis; the other is derived from it with the `viewBox`'s proportions.
   - With a `viewBox` and both, each is its length, or, as a percentage, that share of the `viewBox`'s length on its axis.
   - With no `viewBox`, and both a length, its size is those lengths.
-  - With no `viewBox`, and either absent or a percentage, a provisional size is taken first — a length as given, a percentage as that share of 100 pixels, an absent one as 100 pixels. Its size is then the extent of what it draws, from its origin to the furthest it draws to the right and downward, on both axes, a given length included; when that extent is zero or less on either axis, the provisional size stands.
+  - With no `viewBox`, and either absent or a percentage, a provisional size is taken first — a length as given, a percentage as that share of 100 pixels, an absent one as 100 pixels. Its size is then the extent of what it draws, from its origin to the furthest it draws to the right and downward, on both axes, replacing even a length that was given; when that extent is zero or less on either axis, the provisional size stands.
   - A size that is zero or less on either axis — a resolved size, or the provisional size before what is drawn is measured — cannot be drawn, and shows the placeholder.
 - A size the host derives, or takes from a picture, MUST be no more cells along either axis than 8,192 device-independent pixels measure, the picture being fitted inside it as always; a `width` or `height` the plugin gives is not limited by this.
 - Until a picture's proportions are known, while it is loading, and when they never will be, while it shows the placeholder, it MUST count as a square whose side is one cell's height. When they become known, the host asks for a new description under [Screens](#screens), and the image is laid out with them.
@@ -674,7 +674,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - `svg` supplies vector markup inline. It MUST be drawn without access to anything outside the markup itself: an external reference inside it MUST NOT be fetched.
 - `src` names a file by a path relative to the plugin's entry, or an `https` address under [Remote Images](#remote-images). A path MUST resolve inside the plugin's marketplace after symbolic links are resolved; an absolute path, any other string with a scheme, or a path that leaves the marketplace MUST be refused, and MUST NOT be read or requested.
 - PNG, JPEG, WebP, GIF and SVG files MUST be supported. An animated picture is shown as its first frame.
-- A raster picture whose stated width or height, or whose decoded size, passes the bound Plugin System: Initial Limits sets MUST show the placeholder, judged from what its file states before it is decoded. A vector picture is drawn at the size it occupies on screen, no more than that bound's width and height, whatever size it resolves to.
+- A raster picture whose stated width or height, or whose decoded size, exceeds the bound Plugin System: Initial Limits sets MUST show the placeholder, judged from what its file states before it is decoded. A vector picture is drawn at the size it occupies on screen, no more than that bound's width and height, whatever size it resolves to.
 - Reading an asset needs no capability: a plugin may show the files that ship with it.
 - An image that is still loading MUST leave its space empty, and MUST be drawn when it arrives. An image that cannot be loaded or decoded, that exceeds a bound, or whose source is refused MUST show a placeholder in its space and MUST NOT be a plugin failure.
 - Vector images SHOULD be drawn sharp at the size they occupy on screen.
@@ -765,7 +765,7 @@ A plugin approved for `images` can show pictures from the network by naming thei
 - The host MUST request the picture with `GET` at the URL's serialisation, and MUST send no cookie, no stored credential, no referrer, and no header that identifies the user or the plugin beyond what the platform adds to every request it makes.
 - On the desktop, a redirect MUST be followed only to an origin the plugin is approved for under `images`, and no more times than [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) lets one request follow redirects; a redirect that leaves those origins MUST NOT be followed, and the image fails. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all, and the image fails.
 - On the web, the page MUST request the picture itself, and the plugin's worker takes no part. The request is subject to the browser's cross-origin rules: the page can draw only a picture whose server allows the deployment's origin to read it, as it can read a `fetch` response only from such a server, and a picture the browser blocks fails.
-- A response whose status is not in the 200 range fails. A body longer than the bound Plugin System: Initial Limits sets MUST stop being received once it passes the bound, and the image fails.
+- A response whose status is not in the 200 range fails. A body longer than the bound Plugin System: Initial Limits sets MUST stop being received once it exceeds the bound, and the image fails.
 - The format MUST be recognised from the bytes received, not from the address or the response's headers. PNG, JPEG, WebP and GIF MUST be shown; any other format, SVG included, fails.
 - A picture's bytes and pixels MUST NOT reach the plugin, and drawing the screen again MUST NOT request a picture again.
 - A picture that was received MUST be kept for as long as the plugin runs, up to the bound Plugin System: Initial Limits sets for the bytes kept, the least recently shown dropped first, and MUST NOT be requested again while it is kept, however many images name it and however often. Kept pictures are dropped when the plugin is reloaded, fails or exits, and none is written to disk. Images that name one address while it is being received share that request. The host's own cache is the only one: on the web the page's request MUST NOT be answered from, or stored in, the browser's HTTP cache, so a picture that is not kept is requested again from its server on both targets.
@@ -800,7 +800,7 @@ A plugin approved for `images` can show pictures from the network by naming thei
 
 - **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose server answers `/huge.png` with a body one byte longer than the bound, and `/wide.png` with a small PNG that states a width of 10,000 pixels
 - **WHEN** the plugin shows both
-- **THEN** receiving `/huge.png` stops once it passes the bound, `/wide.png` is not decoded, and both show the placeholder
+- **THEN** receiving `/huge.png` stops once it exceeds the bound, `/wide.png` is not decoded, and both show the placeholder
 
 #### Scenario: A picture that cannot be shown
 
