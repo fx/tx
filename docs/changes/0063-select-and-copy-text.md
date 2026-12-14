@@ -86,20 +86,20 @@ The pointer state machine from [0062](./0062-deliver-pointer-events.md) gains a 
 
 ## Tasks
 
-- [ ] Selection in `tx-ui`
-  - [ ] Stream and block selection from a moved press, the same cells for a drag either way between two cells and for a rectangle to any corner; word and row from a double and a triple click away from click targets; nothing for a double click on a blank or a line glyph; a text node's own box-drawing characters inside a word; clicks delivered with their count over a target
-  - [ ] The copied text: spaces for blanks and host-drawn line glyphs, a text node's `─` and `│` copied as themselves, whole two-cell characters, a space for either remaining cell of a two-cell character a later node painted half over, trailing spaces removed, rows joined by line feeds, nothing written when empty
-  - [ ] What clears the selection — any other key, a click without moving, a new selection — with the key still delivered; the selection kept on its cells across descriptions and cut to a smaller screen
-  - [ ] Ctrl+Shift+C as a reserved key on both targets, with the reserved-key tests extended
+- [x] Selection in `tx-ui`
+  - [x] Stream and block selection from a moved press, the same cells for a drag either way between two cells and for a rectangle to any corner; word and row from a double and a triple click away from click targets; nothing for a double click on a blank or a line glyph; a text node's own box-drawing characters inside a word; clicks delivered with their count over a target
+  - [x] The copied text: spaces for blanks and host-drawn line glyphs, a text node's `─` and `│` copied as themselves, whole two-cell characters, a space for either remaining cell of a two-cell character a later node painted half over, trailing spaces removed, rows joined by line feeds, nothing written when empty
+  - [x] What clears the selection — any other key, a click without moving, a new selection — with the key still delivered; the selection kept on its cells across descriptions and cut to a smaller screen
+  - [x] Ctrl+Shift+C as a reserved key on both targets, with the reserved-key tests extended
 - [ ] The shell on both targets
-  - [ ] `tx-render`: the selection highlight from the theme, over the hover highlight and every other layer, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; the clipboard write on release and on Ctrl+Shift+C, inside the user's action on the web
-  - [ ] The theme's `selection` highlight with its default value in `tx-ui`
-  - [ ] Browser scenarios under WebGPU and WebGL 2 that read the clipboard back after each way of selecting, including a backward drag and an Alt-drag up and left, and across a text node holding `─` and `│` that come back as written, and that check Ctrl+Shift+C never reaches a plugin
+  - [x] `tx-render`: the selection highlight from the theme, over the hover highlight and every other layer, images included, as [UI: Drawing](../specs/ui/index.md#drawing) orders them; the clipboard write on release and on Ctrl+Shift+C, inside the user's action on the web
+  - [x] The theme's `selection` highlight with its default value in `tx-ui`
+  - [x] Browser scenarios under WebGPU and WebGL 2 that read the clipboard back after each way of selecting, including a backward drag and an Alt-drag up and left, and across a text node holding `─` and `│` that come back as written, and that check Ctrl+Shift+C never reaches a plugin
   - [ ] Record the maintainer's confirmation that each tested browser lets the page take Ctrl+Shift+C, in the pull request
-- [ ] Demonstration and manual
-  - [ ] Text inside boxes and beside rules on the demonstration plugin's screen, and the key hint
-  - [ ] Describe selecting, copying and Ctrl+Shift+C in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Demonstration and manual
+  - [x] Text inside boxes and beside rules on the demonstration plugin's screen, and the key hint
+  - [x] Describe selecting, copying and Ctrl+Shift+C in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

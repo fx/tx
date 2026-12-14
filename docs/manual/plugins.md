@@ -374,7 +374,7 @@ interface Key {
 
 `key` is the key's name: the character for a printable key, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f24`. `char` is the character the key types, when it types one. Names and modifiers are the same on every target. Keys arrive in the order pressed, each answered and drawn before the next.
 
-Three keys, pressed with no modifier, belong to `tx` and never reach a plugin: **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses.
+Four keys belong to `tx` and never reach a plugin. Pressed with no modifier, **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses. **Ctrl+Shift+C** copies what you have [selected](#selecting-and-copying), and is kept from the plugin whether or not anything is selected; Ctrl+C without Shift is an ordinary key and reaches the plugin.
 
 At most one interactive node in a description may carry `focus: true`. Each key is offered to it first; a key it consumes does not reach `key`.
 
@@ -391,7 +391,7 @@ type NodeEvent =
   | { id: string; type: "leave" };
 ```
 
-- **Clicks.** Pressing and releasing the primary button in one cell over a click target delivers `{ id, type: "click", count }` to `event`. `count` is the platform's own count of clicks in quick succession at that place, so a double click delivers a click with `count: 1` and then one with `count: 2`. Only the topmost target under the pointer hears a click: a node drawn later is above one drawn earlier, so a button inside a clickable row hears the click and the row does not. A press that moves to another cell before it is released is no click.
+- **Clicks.** Pressing and releasing the primary button in one cell over a click target delivers `{ id, type: "click", count }` to `event`. `count` is the platform's own count of clicks in quick succession at that place, so a double click delivers a click with `count: 1` and then one with `count: 2`. Only the topmost target under the pointer hears a click: a node drawn later is above one drawn earlier, so a button inside a clickable row hears the click and the row does not. A press that moves to another cell before it is released is no click: it [selects](#selecting-and-copying).
 - **Hovering.** When the topmost region under the pointer changes, `event` receives `{ id, type: "leave" }` for the region left and then `{ id, type: "enter" }` for the region entered. Moving between nodes with the same `hover` delivers nothing, and the pointer leaving the window leaves its region. For each id, `enter` and `leave` alternate, beginning with `enter`.
 - **What is shown.** Over a click target, `tx` shows the platform's pointing cursor and draws the theme's hover highlight over the topmost target's visible area, rounded when that node sets `round`. A hover region draws nothing of its own; draw what entering it reveals yourself.
 - **When nothing is delivered.** While a dialog from `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, and to a screen that is not shown or has failed, the pointer delivers nothing, shows no highlight and no pointing cursor, and moving it changes no region. The first movement after that delivers the `leave` and `enter` that bring the region up to date.
@@ -399,6 +399,15 @@ type NodeEvent =
 - **Not a key press.** A pointer event is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write` and `tx.plugins.open` are refused while `event` answers a `click`, an `enter` or a `leave`.
 
 The keyboard must still operate everything, so give every click target and hover region a key that does the same thing; `tx` cannot know what a click means and does not check. `plugins/demo/pointer.ts` pairs each target and its region with a key.
+
+### Selecting and copying
+
+You can select what any screen shows and copy it as text: a plugin's screen, a dialog over it, the approval screen and every diagnostic. Selecting and copying belong to you and `tx`; they need no capability, run no plugin, and tell no plugin what was selected or copied.
+
+- **Selecting.** Press the primary button and drag to another cell to select a stream of cells from the cell pressed to the cell under the pointer, in reading order whichever way you drag. Hold Alt as you press to select the rectangle between the two cells instead; a window manager that takes Alt with a drag for itself leaves the rectangle unavailable. A double click selects the word under the pointer — the run of cells showing something other than a space, bounded by blank cells and the lines `tx` drew — and a triple click selects the whole row. Over a click target a double or triple click stays a click with its `count` and selects nothing; drag to select text inside a target.
+- **Copying.** Releasing the button after a drag, or after a double or triple click that selected something, copies the selection, and so does **Ctrl+Shift+C**. The copied text is what the selected cells show: the frames of boxes and rules `tx` drew, and blank cells, copy as spaces, while a `─` or `│` your text node supplies copies as itself; a two-cell character comes whole; trailing spaces are removed from every row, and rows are joined by line feeds. Nothing is written when the text is empty.
+- **What is shown.** The selected cells lie under the theme's selection highlight, over everything else on screen. The selection marks cells, not content: it stays on the same cells when your next description is drawn.
+- **Clearing.** The selection stays after it is copied until you press any key other than Ctrl+Shift+C, click without moving, or start another selection. The key that clears it is still delivered as usual, and a click that clears it on a click target is still a click.
 
 ### Commands
 
@@ -547,7 +556,7 @@ Calling a capability the plugin has not declared fails with an error naming it �
 
 ### Clipboard
 
-`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command, or while answering a [pointer](#pointer) event — is refused. Reading the clipboard is not offered. Pasting into a `select` or `input` is the host's and needs no capability.
+`tx.clipboard.write(text)` puts text on the system clipboard, up to 1 MiB, and only while the plugin is answering a key you pressed or an event that key caused. A write at any other time — after a network response, from a call, in a command, or while answering a [pointer](#pointer) event — is refused. Reading the clipboard is not offered. Pasting into a `select` or `input`, and copying what the user [selected](#selecting-and-copying), are the host's and need no capability.
 
 ```ts
 let copied = "";
