@@ -1,6 +1,7 @@
 import { dialogsEvent, dialogsView } from "./dialogs.ts";
 import { drawingView } from "./drawing.ts";
 import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
+import { linksEvent, linksKey, linksView } from "./links.ts";
 import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
 import { storageKey, storageView } from "./storage.ts";
@@ -34,9 +35,19 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-type Shown = keyof typeof next;
-
-let screen: Shown = "tasks";
+const screens = [
+  "tasks",
+  "dialogs",
+  "grid",
+  "drawing",
+  "pointer",
+  "links",
+  "paste",
+  "timer",
+  "storage",
+  "stream",
+] as const;
+let screen: (typeof screens)[number] = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -154,6 +165,9 @@ const view = (size: Size): Node => {
   if (screen === "pointer") {
     return { type: "col", gap: 1, children: pointerView() };
   }
+  if (screen === "links") {
+    return { type: "col", gap: 1, children: linksView() };
+  }
   if (screen === "paste") {
     return { type: "col", gap: 1, children: pasteView(size) };
   }
@@ -169,45 +183,24 @@ const view = (size: Size): Node => {
   return tasksView(size);
 };
 
-const next = {
-  tasks: "dialogs",
-  dialogs: "grid",
-  grid: "drawing",
-  drawing: "pointer",
-  pointer: "paste",
-  paste: "timer",
-  timer: "storage",
-  storage: "stream",
-  stream: "tasks",
-} as const;
+const screenKeys: Partial<Record<(typeof screens)[number], (pressed: Key) => void>> = {
+  grid: gridKey,
+  pointer: pointerKey,
+  links: linksKey,
+  paste: pasteKey,
+  timer: timerKey,
+  storage: storageKey,
+  stream: streamKey,
+};
 
 const key = (pressed: Key): void => {
   if (pressed.key === "tab") {
-    screen = next[screen];
+    screen = screens[(screens.indexOf(screen) + 1) % screens.length] ?? "tasks";
     return;
   }
-  if (screen === "grid") {
-    gridKey(pressed);
-    return;
-  }
-  if (screen === "pointer") {
-    pointerKey(pressed);
-    return;
-  }
-  if (screen === "paste") {
-    pasteKey(pressed);
-    return;
-  }
-  if (screen === "timer") {
-    timerKey(pressed);
-    return;
-  }
-  if (screen === "storage") {
-    storageKey(pressed);
-    return;
-  }
-  if (screen === "stream") {
-    streamKey(pressed);
+  const keyed = screenKeys[screen];
+  if (keyed !== undefined) {
+    keyed(pressed);
     return;
   }
   if (screen === "dialogs" || screen === "drawing") {
@@ -234,6 +227,9 @@ const event = (happened: NodeEvent): void => {
     if (screen === "pointer") {
       pointerEvent(happened);
     }
+    if (screen === "links") {
+      linksEvent(happened);
+    }
     return;
   }
   if (screen === "grid") {
@@ -248,7 +244,7 @@ const event = (happened: NodeEvent): void => {
 };
 
 const open = (args: readonly string[]): void => {
-  for (const name of Object.keys(next) as Shown[]) {
+  for (const name of screens) {
     if (name !== "tasks" && args.includes(name)) {
       screen = name;
     }

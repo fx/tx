@@ -642,6 +642,8 @@ fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_timer_storage_and_
     keys(&mut session, &["j", "tab"]);
     assert!(session.frame().text()[0].starts_with("╭─pointer"));
     keys(&mut session, &["tab"]);
+    assert!(session.frame().text()[0].starts_with("╭─links"));
+    keys(&mut session, &["tab"]);
     assert!(session.frame().text()[0].starts_with("┌─pasted"));
     keys(&mut session, &["tab"]);
     assert!(session.frame().text()[0].starts_with("╭─timer"));
@@ -681,7 +683,7 @@ fn pointed(
     };
     assert_eq!(pointer.receive(reach), None);
     let hovered = pointer.moved(at);
-    pointer.pressed(None, pointing);
+    pointer.pressed(Some(session.frame()), pointing);
     let clicked = match pointer.released(Some(session.frame()), pointing) {
         Some(Released::Click(aim)) => Some(aim),
         other => {
@@ -722,7 +724,7 @@ fn the_demonstration_plugin_s_pointer_screen_lays_out_its_targets_and_region() {
             "│ heard -                                                  │",
             "╰──────────────────────────────────────────────────────────╯",
             "",
-            "j/k choose  enter open  p pin  c clear  h help  Tab paste",
+            "j/k choose  enter open  p pin  c clear  h help  Tab links",
         ]
     );
     let targets: Vec<(&str, Rect, Corners)> = frame
@@ -845,6 +847,102 @@ fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
     assert_eq!(
         session.frame().text()[5],
         "│ opened none                                       clear  │"
+    );
+}
+
+fn entered(session: &mut Session<Desktop>, pointer: &Pointer) {
+    let press = pointer.noticed(Some(session.frame()), key("enter"));
+    block_on(session.press(&press));
+}
+
+#[test]
+fn the_demonstration_plugin_s_links_screen_opens_its_links_by_pointer_and_by_key() {
+    let mut session = open_on(&Manual::default(), SIZE, &["links"]);
+    assert_eq!(session.failure(), None);
+    assert_eq!(
+        session.frame().text()[..16],
+        [
+            "╭─links────────────────────────────────────────────────────╮",
+            "│ example.com                                              │",
+            "│ the links guide on example.org                           │",
+            "│ write to links@example.com                               │",
+            "│ ──────────────────────────────────────────────────────── │",
+            "│ a counted link, clicked 0 times                          │",
+            "│ a row clicked 0 times, holding                   a link  │",
+            "│             click the disc, or focus it                  │",
+            "│             and press enter, to open its                 │",
+            "│             full-size version                            │",
+            "│                                                          │",
+            "│                                                          │",
+            "│ heard -                                                  │",
+            "╰──────────────────────────────────────────────────────────╯",
+            "",
+            "j/k focus  enter open  Tab paste",
+        ]
+    );
+    let mut pointer = Pointer::default();
+    let lines = |session: &Session<Desktop>, pointer: &Pointer| {
+        pointer
+            .destinations(session.frame())
+            .lines
+            .into_iter()
+            .map(|line| (line.row, line.text))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(&session, &pointer),
+        [(23, String::from("Enter https://example.com/"))]
+    );
+    entered(&mut session, &pointer);
+    keys(&mut session, &["j", "j"]);
+    entered(&mut session, &pointer);
+    keys(&mut session, &["j"]);
+    entered(&mut session, &pointer);
+    assert_eq!(
+        session.opens(),
+        [
+            "https://example.com/",
+            "https://example.org/demo/disc.png",
+            "mailto:links@example.com?subject=tx",
+        ]
+    );
+    pointed(&mut session, &mut pointer, 8, 2, 1);
+    pointed(&mut session, &mut pointer, 8, 5, 1);
+    pointed(&mut session, &mut pointer, 8, 5, 2);
+    pointed(&mut session, &mut pointer, 10, 6, 1);
+    pointed(&mut session, &mut pointer, 53, 6, 1);
+    pointed(&mut session, &mut pointer, 6, 9, 1);
+    assert_eq!(
+        lines(&session, &pointer),
+        [
+            (
+                22,
+                String::from("Enter mailto:links@example.com?subject=tx")
+            ),
+            (23, String::from("https://example.org/demo/disc.png")),
+        ]
+    );
+    assert_eq!(
+        session.opens(),
+        [
+            "https://example.org/guide/links",
+            "https://example.com/counted",
+            "https://example.org/guide/nesting",
+            "https://example.org/demo/disc.png",
+        ]
+    );
+    let text = session.frame().text();
+    assert_eq!(
+        text[5],
+        "│ a counted link, clicked 2 times                          │"
+    );
+    assert_eq!(
+        text[6],
+        "│ a row clicked 1 times, holding                   a link  │"
+    );
+    assert_eq!(
+        text[12],
+        "│ heard click row x1                                       │"
     );
 }
 
