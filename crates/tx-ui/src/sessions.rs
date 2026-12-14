@@ -167,6 +167,22 @@ impl<E: Engine + Clone> Sessions<E> {
         self.effects().await;
     }
 
+    #[must_use]
+    pub fn paced(&self) -> Option<u64> {
+        self.current().and_then(Session::paced)
+    }
+
+    pub async fn drawn(&mut self, mark: u64) -> bool {
+        let Some(session) = self.current_mut() else {
+            return false;
+        };
+        if !session.drawn(mark).await {
+            return false;
+        }
+        self.effects().await;
+        true
+    }
+
     async fn effects(&mut self) {
         let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
         let mut opened = None;

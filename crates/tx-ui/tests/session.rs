@@ -1473,6 +1473,7 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
         .chain([
             Waited::Message(Message::Pointer(None, Pointed::Hover(None))),
             Waited::Message(Message::Wake),
+            Waited::Message(Message::Drawn(0)),
         ])
         .collect();
     let mut inbox = scripted(&clock, Duration::from_millis(10), script);

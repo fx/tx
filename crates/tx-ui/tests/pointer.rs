@@ -853,6 +853,7 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
             withheld,
             behind: withheld,
         },
+        paced: None,
     };
     assert_eq!(
         update(true, Some("a"), true, true).merged(update(false, None, false, false)),

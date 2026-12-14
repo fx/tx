@@ -11,6 +11,7 @@ pub enum Message {
     Resize(Size),
     ImageArrived,
     Wake,
+    Drawn(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub struct Update {
     pub plugin: Option<Plugin>,
     pub clipboard: Option<String>,
     pub reach: Reach,
+    pub paced: Option<u64>,
 }
 
 impl Update {
@@ -54,6 +56,7 @@ pub async fn serve<E: Engine + Clone>(
 ) {
     let mut answered = false;
     let mut delivery = Delivery::Delivered;
+    let mut changed = true;
     sessions.wake().await;
     loop {
         let update = Update {
@@ -67,8 +70,9 @@ pub async fn serve<E: Engine + Clone>(
                 withheld: delivery == Delivery::Withheld,
                 behind: delivery == Delivery::Behind,
             },
+            paced: sessions.paced(),
         };
-        if !send(update) {
+        if changed && !send(update) {
             return;
         }
         let waited = inbox.wait(sessions.until()).await;
@@ -77,6 +81,7 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Press(_) | Message::Pointer(..))
         );
         delivery = Delivery::Delivered;
+        changed = true;
         match waited {
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
             Waited::Message(Message::Pointer(screen, pointed)) => {
@@ -85,13 +90,16 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
             Waited::Message(Message::ImageArrived) => sessions.image_arrived().await,
             Waited::Message(Message::Wake) => sessions.wake().await,
+            Waited::Message(Message::Drawn(mark)) => changed = sessions.drawn(mark).await,
             Waited::Timeout => {}
             Waited::Closed => return,
         }
         if sessions.woken() {
+            changed = true;
             sessions.wake().await;
         }
         if sessions.overdue() {
+            changed = true;
             sessions.tick().await;
         }
     }
