@@ -691,6 +691,83 @@ fn a_drawn_run_with_a_background_of_its_own_paints_it() {
     assert_eq!(ink(&frame, 1, 0), THEME.paint(Variable::Cursor, None));
 }
 
+#[test]
+fn a_background_of_its_own_in_the_colour_beneath_still_clears_and_hides() {
+    let description = json!({ "type": "layer", "bg": "#d4d4d4", "children": [
+        { "type": "box", "outline": true, "children": [{ "type": "rule" }] },
+        text("ab"),
+        { "type": "col", "variable": "cursor", "height": 2, "children": [] },
+    ] });
+    let frame = frame(&description, 10, 3);
+    assert_eq!(frame.text(), ["", "", "└────────┘"]);
+    assert_eq!(
+        frame.areas(),
+        [
+            Area {
+                rect: rect(0, 0, 10, 3),
+                colour: THEME.foreground,
+                corners: Corners::SQUARE,
+            },
+            Area {
+                rect: rect(0, 0, 10, 2),
+                colour: THEME.foreground,
+                corners: Corners::SQUARE,
+            },
+        ]
+    );
+    assert_eq!(
+        frame.lines(),
+        [frame_line(
+            rect(0, 0, 10, 3),
+            Corners::SQUARE,
+            vec![rect(0, 2, 10, 1)]
+        )]
+    );
+    assert_eq!(frame.edges()[0].shown, [rect(0, 2, 10, 1)]);
+}
+
+#[test]
+fn an_explicit_background_in_the_colour_beneath_still_clears_and_hides() {
+    let description = json!({ "type": "layer", "bg": "#303030", "children": [
+        { "type": "box", "outline": true, "children": [] },
+        { "type": "row", "bg": "#303030", "height": 1, "children": [] },
+    ] });
+    let frame = frame(&description, 10, 3);
+    assert_eq!(frame.text(), ["", "│        │", "└────────┘"]);
+    assert_eq!(frame.areas().len(), 2);
+    let hidden = vec![rect(0, 1, 1, 1), rect(9, 1, 1, 1), rect(0, 2, 10, 1)];
+    assert_eq!(frame.edges()[0].shown, hidden);
+}
+
+#[test]
+fn a_drawn_run_with_a_background_in_the_colour_beneath_still_hides_an_outline() {
+    let description = json!({ "type": "layer", "bg": "#d4d4d4", "children": [
+        { "type": "col", "outline": true, "children": [text("wxyz")] },
+        { "type": "probe", "id": "p" },
+    ] });
+    let frame = composed(
+        &description,
+        Size {
+            columns: 10,
+            rows: 2,
+        },
+        None,
+    );
+    assert_eq!(frame.text(), ["abcd", ""]);
+    assert_eq!(
+        frame.areas()[1],
+        Area {
+            rect: rect(1, 0, 3, 1),
+            colour: THEME.foreground,
+            corners: Corners::SQUARE,
+        }
+    );
+    assert_eq!(
+        frame.edges()[0].shown,
+        [rect(0, 0, 1, 1), rect(4, 0, 6, 1), rect(0, 1, 10, 1)]
+    );
+}
+
 fn dialog(rows: &[&str]) -> Drawing {
     Drawing {
         rows: rows

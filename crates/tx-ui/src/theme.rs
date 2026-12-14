@@ -248,15 +248,29 @@ impl Theme {
     }
 
     #[must_use]
+    pub fn inverts(&self, variable: Variable) -> bool {
+        self.variables.get(variable).inverse
+    }
+
+    #[must_use]
+    pub fn backs(&self, style: &Style) -> bool {
+        style.bg.is_some() || styled(style).is_some_and(|variable| self.inverts(variable))
+    }
+
+    #[must_use]
     pub fn resolve(&self, inherited: Ink, style: &Style) -> Ink {
-        let base = style.variable.as_deref().map_or(inherited, |name| {
-            let variable = Variable::named(name).unwrap_or(Variable::Content);
-            self.paint(variable, inherited.bg)
-        });
+        let base = styled(style).map_or(inherited, |variable| self.paint(variable, inherited.bg));
         Ink {
             fg: style.fg.unwrap_or(base.fg),
             bg: style.bg.or(base.bg),
             bold: style.bold.unwrap_or(base.bold),
         }
     }
+}
+
+fn styled(style: &Style) -> Option<Variable> {
+    style
+        .variable
+        .as_deref()
+        .map(|name| Variable::named(name).unwrap_or(Variable::Content))
 }

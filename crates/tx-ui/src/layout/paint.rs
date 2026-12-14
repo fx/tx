@@ -232,7 +232,7 @@ impl Painter<'_> {
             for run in row {
                 let ink = self.theme.paint(run.variable, inherited.bg);
                 let cells = width(&run.text);
-                if ink.bg != inherited.bg {
+                if self.theme.inverts(run.variable) {
                     let span = clip.visible(Rect {
                         x,
                         y,
@@ -434,7 +434,7 @@ impl Painter<'_> {
         let clip = clip.within(rect);
         let visible = clip.visible(rect);
         let corners = Corners::of(node.style.round, rect, visible);
-        if node.style.bg.is_some() || ink.bg != inherited.bg {
+        if self.theme.backs(&node.style) {
             self.background(visible, ink, corners, order);
         }
         self.contents(node, Room { rect, clip, ink }, inherited, order);
