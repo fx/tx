@@ -304,11 +304,10 @@ impl<E: Engine> Session<E> {
     pub async fn press(&mut self, press: &Press) {
         match press {
             Press::Key(key) => {
-                if self.follows(key) {
-                    return;
+                if !self.follows(key) {
+                    self.offer(Act::of(key), Some(("key", key.to_value())))
+                        .await;
                 }
-                self.offer(Act::of(key), Some(("key", key.to_value())))
-                    .await;
             }
             Press::Paste(text) => {
                 let passed = normalised(text).map(|text| ("paste", Value::from(text)));
