@@ -28,7 +28,7 @@ specs:
     status: active
   - name: ui
     path: specs/ui/
-    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pointer input, selection and copying, images, and the failure screen.
+    description: The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, selection and copying, images, and the failure screen.
     status: active
   - name: updates
     path: specs/updates/
@@ -522,6 +522,7 @@ changes:
       - "0065"
       - "0066"
       - "0067"
+      - "0068"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -578,3 +579,10 @@ changes:
     spec: ui
     status: draft
     depends_on: ["0049", "0061", "0063"]
+  - id: "0068"
+    name: paste-into-screens
+    path: changes/0068-paste-into-screens.md
+    description: Deliver text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the page's paste event, to a screen's paste handler when no focused node takes it, normalised, bounded at 1 MiB, with no capability and not as a key press
+    spec: ui
+    status: draft
+    depends_on: ["0050", "0056", "0063"]

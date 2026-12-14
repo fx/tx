@@ -96,7 +96,7 @@ None.
 
 ## Shared Sections
 
-This change and [0065](./0065-stream-fetch-responses.md) each add a requirement to [UI](../specs/ui/) — this one the Animation section and the spinner's place in Description, Drawing and Selection and Copying, 0065 a bullet in Screens — and each add a row to its changelog. Neither depends on the other; whichever lands second merges its changelog row beside the first's.
+This change and [0065](./0065-stream-fetch-responses.md) each add a requirement to [UI](../specs/ui/) — this one the Animation section and the spinner's place in Description, Drawing and Selection and Copying, 0065 a bullet in Screens — and each add a row to its changelog. Neither depends on the other. [0068](./0068-paste-into-screens.md) also adds a section and rows to the UI changelog, and depends on neither, nor they on it. Whichever lands later merges its changelog row beside the earlier's.
 
 ## References
 

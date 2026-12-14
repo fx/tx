@@ -135,7 +135,7 @@ None that block this change. Whether escaping should also cover capital letters,
 
 ## Shared Sections
 
-This change, [0065](./0065-stream-fetch-responses.md) and [0066](./0066-let-plugins-sleep.md) each add rows to [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits) and change the plugin API declarations and the manual's capability sections. This change depends on neither, and neither on it; 0065 depends on 0066. Whichever lands later merges its rows and members beside the earlier's.
+This change, [0065](./0065-stream-fetch-responses.md) and [0066](./0066-let-plugins-sleep.md) each add rows to [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits) and change the plugin API declarations and the manual's capability sections. This change depends on neither, and neither on it; 0065 depends on 0066. [0068](./0068-paste-into-screens.md) also adds a row to Initial Limits and changes the plugin API declarations and the manual, and depends on none of these, nor they on it. Whichever lands later merges its rows and members beside the earlier's.
 
 ## References
 
