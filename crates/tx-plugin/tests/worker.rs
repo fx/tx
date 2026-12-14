@@ -2251,6 +2251,7 @@ enum Step {
     Show(bool),
     Key(&'static str),
     Event(&'static str),
+    Paste(&'static str),
     View,
     Command,
     Requests,
@@ -2322,6 +2323,9 @@ fn stepped(isolate: &mut impl Dialogs, steps: &[Step]) -> Vec<Seen> {
                     event["count"] = json!(1);
                 }
                 Seen::Replied(isolate.call(Offer::Screen, "event", &[event]))
+            }
+            Step::Paste(text) => {
+                Seen::Replied(isolate.call(Offer::Screen, "paste", &[json!(text)]))
             }
             Step::View => Seen::Replied(isolate.call(
                 Offer::Screen,
@@ -2628,7 +2632,7 @@ fn replaced_globals_change_nothing_handed_over_on_the_web_as_on_the_desktop() {
     assert_eq!(text(&seen[5]), json!("typed"));
 }
 
-const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n  event: (happened: { type: string }) => { attempt(happened.type); },\n});\n";
+const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n  event: (happened: { type: string }) => { attempt(happened.type); },\n  paste: (text: string) => { attempt(`paste ${text}`); },\n});\n";
 
 fn gestured(steps: &[Step]) -> Vec<Seen> {
     let files = [("index.ts", GESTURES)];
@@ -2686,6 +2690,13 @@ fn a_pointer_event_is_no_gesture_on_the_web_or_the_desktop_and_a_node_s_submissi
             assert_eq!(shown, ungestured(kind), "{kind}");
         }
     }
+}
+
+#[test]
+fn a_paste_is_no_gesture_on_the_web_or_the_desktop() {
+    let seen = gestured(&[Step::Show(true), Step::Paste("ab"), Step::View]);
+    assert_eq!(seen[1], Seen::Replied(Ok(Reply::Value(Value::Null))));
+    assert_eq!(text(&seen[2]), ungestured("paste ab"));
 }
 
 #[test]

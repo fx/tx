@@ -195,6 +195,7 @@ interface Screen {
   key?: (key: Key) => void;
   event?: (event: NodeEvent) => void;
   open?: (args: readonly string[]) => void;
+  paste?: (text: string) => void;
 }
 
 interface Terminal {

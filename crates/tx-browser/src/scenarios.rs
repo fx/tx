@@ -22,7 +22,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 21] = [
+pub const SCENARIOS: [(&str, Scenario); 22] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -53,6 +53,10 @@ pub const SCENARIOS: [(&str, Scenario); 21] = [
     (
         "a select result keeps an undefined option value in both forms",
         unset,
+    ),
+    (
+        "Ctrl+V, Ctrl+Shift+V, Shift+Insert and a paste without a key each raise the browser's paste event, which reaches an open dialog, then a focused input, then the screen's paste normalised and bounded, never as a key and never as a key press for the clipboard or opening a plugin",
+        pasted,
     ),
     ("each reserved key reaches the application", reserved),
     ("F8 reloads the edited plugin", reload),
@@ -147,6 +151,21 @@ fn control_shift_c() -> Stroke {
             .with(Modifier::Ctrl, true)
             .with(Modifier::Shift, true),
     }
+}
+
+fn chord(key: &str, code: &str, vk: u32, modifiers: u32) -> Value {
+    json!({
+        "type": "rawKeyDown", "key": key, "code": code,
+        "windowsVirtualKeyCode": vk, "modifiers": modifiers,
+    })
+}
+
+fn pastes() -> [(&'static str, Value); 3] {
+    [
+        ("Ctrl+V", chord("v", "KeyV", 86, 2)),
+        ("Ctrl+Shift+V", chord("V", "KeyV", 86, 10)),
+        ("Shift+Insert", chord("Insert", "Insert", 45, 8)),
+    ]
 }
 
 fn space() -> Stroke {
@@ -919,6 +938,227 @@ fn selections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     ));
     page.close()?;
     Ok(notes)
+}
+
+fn pastes_without_a_key(page: &mut Page<'_>) -> Result<(), String> {
+    let mut command = named("ScrollLock", "ScrollLock", 145, "scrolllock").down;
+    command["commands"] = json!(["paste"]);
+    page.key(&command)
+}
+
+fn shortcuts(page: &mut Page<'_>) -> Result<Vec<String>, String> {
+    let mut notes = Vec::new();
+    page.shows("pasted needs your approval")?;
+    page.put("y")?;
+    for (_, stroke) in pastes() {
+        page.key(&stroke)?;
+    }
+    page.key(&letter("y").down)?;
+    page.shows("seen 0")?;
+    notes.push(String::from(
+        "no paste reached the approval screen, which only y approved",
+    ));
+    page.put("one\r\ntwo\rthree\tfour\u{1b}x")?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    let normalised = r#"seen 1 paste:"one\ntwo\nthree\tfourx""#;
+    page.shows(normalised)?;
+    notes.push(format!("Ctrl+V delivered {normalised}"));
+    page.shows("note clipboard refused, open refused")?;
+    notes.push(String::from(
+        "a write to the clipboard and opening a plugin from paste were refused",
+    ));
+    page.put("ab")?;
+    let mut seen = 1;
+    for (name, stroke) in pastes() {
+        page.key(&stroke)?;
+        seen += 1;
+        page.shows(&format!("seen {seen} "))?;
+        notes.push(format!(
+            "{name} raised the browser's paste event and delivered \"ab\""
+        ));
+    }
+    let screen = page.shows(r#"seen 4 paste:"ab" paste:"ab" paste:"ab""#)?;
+    if screen.shows("key:v") || screen.shows("key:insert") {
+        return Err(format!(
+            "a paste shortcut also arrived as a key\n{}",
+            screen.text.join("\n")
+        ));
+    }
+    page.key(&chord("v", "KeyV", 86, 3))?;
+    page.shows("seen 5 paste:\"ab\" paste:\"ab\" key:v+ctrl+alt")?;
+    notes.push(String::from("Ctrl+Alt+V arrived as a key, not a paste"));
+    pastes_without_a_key(page)?;
+    page.shows("seen 6 paste:\"ab\" key:v+ctrl+alt paste:\"ab\"")?;
+    notes.push(String::from(
+        "the browser's own paste command, with no key, delivered \"ab\"",
+    ));
+    let pointer = page.pointer("the pointer probe", |_| true)?;
+    page.drag(pointer.at(0, 1), pointer.at(3, 1), 0)?;
+    notes.push(page.copied("a drag over the note", "note")?);
+    page.pointer("the selection", |pointer| !pointer.selected.is_empty())?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    page.pointer("the selection cleared by a paste", |pointer| {
+        pointer.selected.is_empty()
+    })?;
+    page.shows("seen 7 key:v+ctrl+alt paste:\"ab\" paste:\"note\"")?;
+    notes.push(String::from(
+        "a paste cleared the selection and was still delivered",
+    ));
+    Ok(notes)
+}
+
+fn focused_and_bounded(page: &mut Page<'_>) -> Result<Vec<String>, String> {
+    let mut notes = Vec::new();
+    page.key(&letter("n").down)?;
+    page.shows("seen 8")?;
+    let mut typed = String::new();
+    for ((name, stroke), (text, kept)) in
+        pastes()
+            .into_iter()
+            .zip([("c\nd", "cd"), ("e", "e"), ("f", "f")])
+    {
+        page.put(text)?;
+        page.key(&stroke)?;
+        typed.push_str(kept);
+        page.shows_line(&format!("│ {typed}"))?;
+        notes.push(format!("{name} pasted into the focused input"));
+    }
+    page.key(&named("F2", "F2", 113, "f2").down)?;
+    page.shows("Ask")?;
+    let mut asked = String::new();
+    for ((name, stroke), (text, kept)) in
+        pastes()
+            .into_iter()
+            .zip([("w\r\nx", "wx"), ("y", "y"), ("z", "z")])
+    {
+        page.put(text)?;
+        page.key(&stroke)?;
+        asked.push_str(kept);
+        page.shows_line(&format!("│ {asked}"))?;
+        notes.push(format!("{name} pasted into the open input dialog"));
+    }
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    let answered = page.shows("seen 10 key:n key:f2 asked:wxyz")?;
+    if !answered.shows("Name cdef") || answered.shows("cdefw") {
+        return Err(format!(
+            "the dialog's paste reached the focused input beneath it\n{}",
+            answered.text.join("\n")
+        ));
+    }
+    notes.push(String::from(
+        "the dialog took its pastes alone, leaving the focused input beneath it as it was, and paste was never called",
+    ));
+    page.key(&named("F3", "F3", 114, "f3").down)?;
+    page.shows("seen 11")?;
+    let bound = tx_ui::PASTE_BOUND;
+    page.put_made(&format!("\"a\".repeat({bound})"))?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    page.shows(&format!("seen 12 asked:wxyz key:f3 paste:{bound}"))?;
+    page.put_made(&format!("\"a\".repeat({bound}) + \"b\""))?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    page.key(&letter("z").down)?;
+    page.shows(&format!("seen 13 key:f3 paste:{bound} key:z"))?;
+    notes.push(format!(
+        "a paste of {bound} bytes was delivered and one byte more was dropped whole"
+    ));
+    Ok(notes)
+}
+
+fn pasting(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=pasted", HEIGHT)?;
+    let mut notes = shortcuts(&mut page)?;
+    notes.extend(focused_and_bounded(&mut page)?);
+    page.close()?;
+    let mut page = open(context, "?plugin=unpasted", HEIGHT)?;
+    page.shows("unpasted keys none")?;
+    for (_, stroke) in pastes() {
+        page.key(&stroke)?;
+    }
+    page.key(&letter("z").down)?;
+    page.shows("unpasted keys z")?;
+    notes.push(String::from(
+        "a screen without paste received neither the paste nor the shortcut as a key",
+    ));
+    page.close()?;
+    Ok(notes)
+}
+
+fn demonstrated(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    let notes = demonstrating(&mut page);
+    page.close()?;
+    notes
+}
+
+fn demonstrating(page: &mut Page<'_>) -> Result<Vec<String>, String> {
+    page.shows("describe a screen as a tree of nodes")?;
+    page.click()?;
+    for _ in 0..5 {
+        page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    }
+    page.shows("the input takes a paste")?;
+    page.put("ab\r\ncd")?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    page.shows("characters 0, lines 0 abcd")?;
+    page.key(&named("F2", "F2", 113, "f2").down)?;
+    page.shows("the screen takes a paste")?;
+    page.put("one\r\ntwo\tthree")?;
+    page.key(&chord("Insert", "Insert", 45, 8))?;
+    let screen = page.shows("characters 13, lines 2 abcd")?;
+    if !screen.shows("one") || !screen.shows("two three") {
+        return Err(format!(
+            "the demonstration's paste screen does not show the paste\n{}",
+            screen.text.join("\n")
+        ));
+    }
+    let mut notes = vec![format!(
+        "the demonstration's paste screen shows {:?}",
+        screen.text[1].trim_end()
+    )];
+    let rows: Vec<String> = (1..=30).map(|row| format!("row {row}")).collect();
+    page.put(&rows.join("\n"))?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    notes.push(scrolled(page, "0 above, 14 below", "row 16", "row 17")?);
+    for _ in 0..14 {
+        page.key(&named("ArrowDown", "ArrowDown", 40, "down").down)?;
+    }
+    notes.push(scrolled(page, "14 above, 0 below", "row 30", "row 14")?);
+    Ok(notes)
+}
+
+fn scrolled(
+    page: &mut Page<'_>,
+    position: &str,
+    last: &str,
+    hidden: &str,
+) -> Result<String, String> {
+    page.shows(position)?;
+    let screen = page.shows_line(&format!("{last} "))?;
+    if screen
+        .text
+        .iter()
+        .any(|line| line.contains(&format!("{hidden} ")))
+    {
+        return Err(format!(
+            "the demonstration's paste screen shows {hidden} at {position}\n{}",
+            screen.text.join("\n")
+        ));
+    }
+    Ok(format!(
+        "the demonstration's paste screen reads {position:?}, showing through {last} and not {hidden}"
+    ))
+}
+
+fn pasted(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    context.browser.grant_clipboard(&origin)?;
+    context.deployment.offer(&[fixtures::PASTED])?;
+    let outcome = pasting(context).and_then(|mut notes| {
+        notes.extend(demonstrated(context)?);
+        Ok(notes)
+    });
+    context.deployment.offer(&[])?;
+    outcome
 }
 
 fn selecting(context: &mut Context<'_>) -> Result<Vec<String>, String> {

@@ -1,6 +1,7 @@
 import { dialogsEvent, dialogsView } from "./dialogs.ts";
 import { drawingView } from "./drawing.ts";
 import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
+import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
 
 interface Task {
@@ -30,7 +31,7 @@ const radius = 54;
 
 let cursor = 0;
 let status = "-";
-let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" = "tasks";
+let screen: "tasks" | "dialogs" | "grid" | "drawing" | "pointer" | "paste" = "tasks";
 
 const finished = (): number => tasks.filter((task) => task.done).length;
 
@@ -148,6 +149,9 @@ const view = (size: Size): Node => {
   if (screen === "pointer") {
     return { type: "col", gap: 1, children: pointerView() };
   }
+  if (screen === "paste") {
+    return { type: "col", gap: 1, children: pasteView(size) };
+  }
   return tasksView(size);
 };
 
@@ -156,7 +160,8 @@ const next = {
   dialogs: "grid",
   grid: "drawing",
   drawing: "pointer",
-  pointer: "tasks",
+  pointer: "paste",
+  paste: "tasks",
 } as const;
 
 const key = (pressed: Key): void => {
@@ -170,6 +175,10 @@ const key = (pressed: Key): void => {
   }
   if (screen === "pointer") {
     pointerKey(pressed);
+    return;
+  }
+  if (screen === "paste") {
+    pasteKey(pressed);
     return;
   }
   if (screen === "dialogs" || screen === "drawing") {
@@ -189,6 +198,9 @@ const key = (pressed: Key): void => {
 };
 
 const event = (happened: NodeEvent): void => {
+  if (screen === "paste") {
+    return;
+  }
   if (happened.type !== "submit" && happened.type !== "cancel") {
     if (screen === "pointer") {
       pointerEvent(happened);
@@ -219,6 +231,15 @@ const open = (args: readonly string[]): void => {
   if (args.includes("pointer")) {
     screen = "pointer";
   }
+  if (args.includes("paste")) {
+    screen = "paste";
+  }
+};
+
+const paste = (text: string): void => {
+  if (screen === "paste") {
+    pasted(text);
+  }
 };
 
 const command = (invocation: Invocation): number | undefined => {
@@ -240,5 +261,5 @@ const command = (invocation: Invocation): number | undefined => {
   return undefined;
 };
 
-tx.mount({ view, key, event, open });
+tx.mount({ view, key, event, open, paste });
 tx.command(command);

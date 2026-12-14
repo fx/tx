@@ -723,3 +723,21 @@ fn a_release_with_no_frame_shown_ends_the_press_and_copies_nothing() {
         Keyed::Copied(Some(String::from("left")))
     );
 }
+
+#[test]
+fn a_paste_or_a_paste_shortcut_clears_the_selection_and_is_still_delivered() {
+    let shown = boxes();
+    let mut pointer = Pointer::default();
+    let ctrl_v = press(
+        "v",
+        Some("v"),
+        Modifiers::default().with(Modifier::Ctrl, true),
+    )
+    .expect("a key the table knows");
+    for pressed in [ctrl_v, Press::Paste(String::from("ab"))] {
+        drag(&mut pointer, &shown, primary(spot(13, 1), 1), spot(17, 1));
+        assert!(pointer.selection().is_some());
+        assert_eq!(pointer.key(Some(&shown), Some(&pressed)), Keyed::Delivered);
+        assert_eq!(pointer.selection(), None);
+    }
+}

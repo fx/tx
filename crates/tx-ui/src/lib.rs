@@ -22,7 +22,8 @@ pub use description::{
 };
 pub use grid::{Grid, printed};
 pub use keys::{
-    Input, Key, Modifier, Modifiers, Pacer, Press, Reserved, lone_modifier, pasted, press,
+    Input, Key, Modifier, Modifiers, PASTE_BOUND, Pacer, Press, Reserved, lone_modifier,
+    normalised, pasted, press,
 };
 pub use layout::{
     Area, Cell, Corner, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Placement, Rect, Region,

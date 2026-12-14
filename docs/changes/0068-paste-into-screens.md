@@ -5,7 +5,7 @@
 Let the user paste text into a plugin's own screen. A screen offers an optional `paste(text)` handler; Ctrl+V, Ctrl+Shift+V and Shift+Insert paste on every target, and on the web every paste the browser raises on the page does too, taking the text from the page's paste event and never reading the clipboard. An open dialog takes a paste first, and otherwise a focused select or input does, before the screen. Text delivered to `paste` keeps its line breaks as line feeds and its tabs, loses other control characters, and is dropped past 1 MiB. Pasting needs no capability, gives the plugin nothing else of the clipboard, and does not count as a key press for writing to the clipboard or opening a plugin. Implements [UI: Paste](../specs/ui/index.md#paste), the `paste` member of [UI: Screens](../specs/ui/index.md#screens), the paste shortcuts in [UI: Keys](../specs/ui/index.md#keys), what [Dialogs: Text Input](../specs/dialogs/index.md#text-input) and the consumed keys in [Dialogs](../specs/dialogs/) now say of a paste, and the paste row of [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0050, 0056, 0063
 
 ## Motivation
@@ -89,22 +89,22 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Paste routing in `tx-ui`
-  - [ ] Recognise Ctrl+V, Ctrl+Shift+V and Shift+Insert, each with no other modifier, as paste shortcuts; a press that carries pasted text with no key, for the web
-  - [ ] Normalise the text for `paste`: carriage return and line feed, and a lone carriage return, to a line feed; keep line feeds and tabs; remove other control characters; drop empty text; drop text past 1 MiB in UTF-8 once normalised; unit tests for each, for text of exactly the bound and one byte past it, and for a character of several bytes straddling the bound
-  - [ ] Route a paste to an open dialog only, otherwise to the focused node, then to `paste`, or to nothing when the screen has none, never as a key; nothing on the approval screen or a diagnostic; clear the selection; session tests with a fake engine for each of the UI: Paste scenarios — among them a dialog open over a focused input, where the paste reaches the dialog alone — and for a paste queued behind a key and a pointer event
-- [ ] The isolate on both targets
-  - [ ] Call the screen's `paste` handler, and ask for a description after it
-  - [ ] Treat a call to `paste` as not answering a key; refusal tests on both targets for a clipboard write and for `tx.plugins.open` from `paste`
-- [ ] The shell on both targets
-  - [ ] Desktop: read the clipboard's text for each of the three shortcuts
-  - [ ] Web: take the text from the page's paste event, stop reading the clipboard on the key press, never deliver a paste shortcut as a key, and deliver a paste the browser raises from its menu
-  - [ ] Browser scenarios under WebGPU and WebGL 2: each shortcut pastes into a screen's `paste` and into a dialog's input; a screen without `paste` receives nothing; a paste past the bound is dropped; every point of the verification gate
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `paste?(text: string): void` on `Screen`
-  - [ ] A demonstration screen that shows the last paste, its length and its line count, beside a focused input, with a key that moves focus off the input
-  - [ ] Describe pasting in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Paste routing in `tx-ui`
+  - [x] Recognise Ctrl+V, Ctrl+Shift+V and Shift+Insert, each with no other modifier, as paste shortcuts; a press that carries pasted text with no key, for the web
+  - [x] Normalise the text for `paste`: carriage return and line feed, and a lone carriage return, to a line feed; keep line feeds and tabs; remove other control characters; drop empty text; drop text past 1 MiB in UTF-8 once normalised; unit tests for each, for text of exactly the bound and one byte past it, and for a character of several bytes straddling the bound
+  - [x] Route a paste to an open dialog only, otherwise to the focused node, then to `paste`, or to nothing when the screen has none, never as a key; nothing on the approval screen or a diagnostic; clear the selection; session tests with a fake engine for each of the UI: Paste scenarios — among them a dialog open over a focused input, where the paste reaches the dialog alone — and for a paste queued behind a key and a pointer event
+- [x] The isolate on both targets
+  - [x] Call the screen's `paste` handler, and ask for a description after it
+  - [x] Treat a call to `paste` as not answering a key; refusal tests on both targets for a clipboard write and for `tx.plugins.open` from `paste`
+- [x] The shell on both targets
+  - [x] Desktop: read the clipboard's text for each of the three shortcuts
+  - [x] Web: take the text from the page's paste event, stop reading the clipboard on the key press, never deliver a paste shortcut as a key, and deliver a paste the browser raises from its menu
+  - [x] Browser scenarios under WebGPU and WebGL 2: each shortcut pastes into a screen's `paste` and into a dialog's input; a screen without `paste` receives nothing; a paste past the bound is dropped; every point of the verification gate
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `paste?(text: string): void` on `Screen`
+  - [x] A demonstration screen that shows the last paste, its length and its line count, beside a focused input, with a key that moves focus off the input
+  - [x] Describe pasting in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

@@ -493,7 +493,7 @@ fn a_screen_may_leave_out_its_optional_members() {
     let mut isolate = single("tx.mount({ view: () => ({ type: \"text\", text: \"\" }) });\n")
         .start("index.ts")
         .expect("the plugin starts");
-    for member in ["key", "event", "open"] {
+    for member in ["key", "event", "open", "paste"] {
         assert_eq!(
             isolate.call(Offer::Screen, member, &[json!({})]),
             Ok(Reply::Value(serde_json::Value::Null)),
@@ -881,13 +881,13 @@ fn the_path_to_a_result_that_is_not_plain_data_is_bounded() {
 }
 
 #[test]
-fn what_key_event_and_open_return_is_not_read() {
+fn what_key_event_open_and_paste_return_is_not_read() {
     let mut isolate = single(
-        "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => new Map(), event: () => () => 1, open: async () => new Set() });\n",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => new Map(), event: () => () => 1, open: async () => new Set(), paste: () => [1] });\n",
     )
     .start("index.ts")
     .expect("the plugin starts");
-    for member in ["key", "event", "open"] {
+    for member in ["key", "event", "open", "paste"] {
         assert_eq!(
             isolate.call(Offer::Screen, member, &[json!({})]),
             Ok(Reply::Value(serde_json::Value::Null)),

@@ -6,8 +6,8 @@ use tx_plugin::{Desktop, Grant, Limits, Plugin, block_on};
 use tx_ui::{
     Aim, Approval, Button, Clock, Color, Corner, Corners, Delivery, Directory, First, Frame, Home,
     Inbox, Input, Launch, Message, Modifier, Modifiers, Node, Opening, Pacer, Pointed, Pointer,
-    Pointing, Reach, Rect, Region, Released, Screen, Session, Sessions, Size, Spot, Start, Target,
-    Theme, Update, Waited, Waiting, layout, press, serve, validate,
+    Pointing, Press, Reach, Rect, Region, Released, Screen, Session, Sessions, Size, Spot, Start,
+    Target, Theme, Update, Waited, Waiting, layout, press, serve, validate,
 };
 
 const SIZE: Size = Size {
@@ -1114,6 +1114,9 @@ tx.mount({
       layout = "AFTER";
     }
   },
+  paste: (text: string) => {
+    seen.push(`paste:${text}`);
+  },
 });
 "#;
 
@@ -1183,4 +1186,26 @@ fn a_key_pressed_between_two_movements_reaches_the_screen_between_their_hovers()
     driven.run(now);
     assert_eq!(driven.seen(), "4 enter:a key:k leave:a enter:b");
     assert_eq!(driven.delivered, [DELIVERED, BEHIND, DELIVERED]);
+}
+
+#[test]
+fn a_paste_queued_behind_a_key_and_a_click_is_delivered_after_them_in_order() {
+    let mut driven = Driven::new(&REGIONS.replace("AFTER", "plain"));
+    let pressed = press("x", Some("x"), Modifiers::default()).expect("a key the table knows");
+    let now = driven.pacer.input(Input::Press(pressed));
+    driven.pointer.pressed(primary(Some(spot(5, 0)), 1));
+    let clicked = clicking(
+        driven
+            .pointer
+            .released(Some(driven.session.frame()), primary(Some(spot(5, 0)), 1)),
+    )
+    .expect("a click on b");
+    assert_eq!(driven.pacer.input(Input::Pointer(clicked)), None);
+    let pasted = Input::Press(Press::Paste(String::from("p")));
+    assert_eq!(driven.pacer.input(pasted), None);
+    let later = press("y", Some("y"), Modifiers::default()).expect("a key the table knows");
+    assert_eq!(driven.pacer.input(Input::Press(later)), None);
+    driven.run(now);
+    assert_eq!(driven.seen(), "4 key:x click:b paste:p key:y");
+    assert_eq!(driven.delivered, [DELIVERED]);
 }

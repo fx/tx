@@ -78,11 +78,6 @@ pub struct Key {
 
 impl Key {
     #[must_use]
-    pub fn pastes(&self) -> bool {
-        self.key == "v" && self.modifiers == Modifiers::default().with(Modifier::Ctrl, true)
-    }
-
-    #[must_use]
     pub fn to_value(&self) -> Value {
         let mut value = json!({
             "key": self.key,
@@ -110,17 +105,48 @@ pub enum Reserved {
 pub enum Press {
     Reserved(Reserved),
     Key(Key),
-    Paste { key: Key, text: String },
+    Pasting,
+    Paste(String),
 }
+
+pub const PASTE_BOUND: usize = 1024 * 1024;
 
 #[must_use]
 pub fn pasted(press: Press, clipboard: impl FnOnce() -> Option<String>) -> Press {
     match press {
-        Press::Key(key) if key.pastes() => Press::Paste {
-            key,
-            text: clipboard().unwrap_or_default(),
-        },
+        Press::Pasting => Press::Paste(clipboard().unwrap_or_default()),
         other => other,
+    }
+}
+
+#[must_use]
+pub fn normalised(text: &str) -> Option<String> {
+    let mut kept = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\r' => {
+                characters.next_if_eq(&'\n');
+                kept.push('\n');
+            }
+            '\n' | '\t' => kept.push(character),
+            other if other.is_control() => {}
+            other => kept.push(other),
+        }
+        if kept.len() > PASTE_BOUND {
+            return None;
+        }
+    }
+    Some(kept).filter(|kept| !kept.is_empty())
+}
+
+fn pastes(key: &str, modifiers: Modifiers) -> bool {
+    let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
+    let shift = Modifiers::default().with(Modifier::Shift, true);
+    match key {
+        "v" => modifiers == ctrl || modifiers == ctrl.with(Modifier::Shift, true),
+        "insert" => modifiers == shift,
+        _ => false,
     }
 }
 
@@ -207,6 +233,9 @@ pub fn press(framework: &str, typed: Option<&str>, modifiers: Modifiers) -> Opti
     {
         return Some(Press::Reserved(Reserved::Copy));
     }
+    if pastes(&key, modifiers) {
+        return Some(Press::Pasting);
+    }
     let typed = typed
         .filter(|typed| !typed.is_empty() && !typed.chars().any(char::is_control))
         .map(str::to_owned);
@@ -221,7 +250,9 @@ pub fn press(framework: &str, typed: Option<&str>, modifiers: Modifiers) -> Opti
 mod tests {
     use serde_json::json;
 
-    use super::{Key, Modifier, Modifiers, Press, Reserved, pasted, press};
+    use super::{
+        Key, Modifier, Modifiers, PASTE_BOUND, Press, Reserved, normalised, pasted, press,
+    };
 
     fn plain(key: &str, typed: Option<&str>) -> Press {
         Press::Key(Key {
@@ -387,42 +418,99 @@ mod tests {
     }
 
     #[test]
-    fn only_ctrl_v_reads_the_clipboard_and_carries_what_it_held() {
+    fn the_three_paste_shortcuts_and_no_other_are_pastes() {
         let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
-        let key = Key {
-            key: String::from("v"),
-            char: Some(String::from("v")),
-            modifiers: ctrl,
-        };
+        let shift = Modifiers::default().with(Modifier::Shift, true);
+        for (name, typed, modifiers) in [
+            ("v", Some("v"), ctrl),
+            ("v", Some("V"), ctrl.with(Modifier::Shift, true)),
+            ("insert", None, shift),
+        ] {
+            assert_eq!(
+                press(name, typed, modifiers),
+                Some(Press::Pasting),
+                "{name}"
+            );
+        }
+        for (name, typed, modifiers) in [
+            ("v", Some("v"), Modifiers::default()),
+            ("v", Some("V"), shift),
+            ("v", Some("v"), ctrl.with(Modifier::Alt, true)),
+            ("v", Some("v"), ctrl.with(Modifier::Meta, true)),
+            (
+                "v",
+                Some("v"),
+                Modifiers::default().with(Modifier::Meta, true),
+            ),
+            ("insert", None, Modifiers::default()),
+            ("insert", None, ctrl),
+            ("insert", None, shift.with(Modifier::Alt, true)),
+        ] {
+            assert!(
+                matches!(press(name, typed, modifiers), Some(Press::Key(_))),
+                "{name} {modifiers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_paste_shortcut_reads_the_clipboard_and_carries_what_it_held() {
+        let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
         let reads = std::cell::Cell::new(0);
         let clipboard = || {
             reads.set(reads.get() + 1);
             Some(String::from("ab"))
         };
-        assert_eq!(press("v", Some("v"), ctrl), Some(Press::Key(key.clone())));
         assert_eq!(
-            pasted(Press::Key(key.clone()), clipboard),
-            Press::Paste {
-                key: key.clone(),
-                text: String::from("ab")
-            }
+            pasted(Press::Pasting, clipboard),
+            Press::Paste(String::from("ab"))
         );
-        assert_eq!(
-            pasted(Press::Key(key.clone()), || None),
-            Press::Paste {
-                key,
-                text: String::new()
-            }
-        );
+        assert_eq!(pasted(Press::Pasting, || None), Press::Paste(String::new()));
         let untouched = [
             press("v", Some("v"), Modifiers::default()),
-            press("v", Some("V"), ctrl.with(Modifier::Shift, true)),
             press("c", Some("c"), ctrl),
             press("f8", None, Modifiers::default()),
+            Some(Press::Paste(String::from("given"))),
         ];
         for press in untouched.into_iter().flatten() {
             assert_eq!(pasted(press.clone(), clipboard), press);
         }
         assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
+    fn pasted_text_keeps_its_lines_as_line_feeds_and_its_tabs_and_loses_other_controls() {
+        assert_eq!(
+            normalised("one\r\ntwo\rthree\tfour\u{1b}x"),
+            Some(String::from("one\ntwo\nthree\tfourx"))
+        );
+        assert_eq!(
+            normalised("a\r\r\nb\n\rc\r"),
+            Some(String::from("a\n\nb\n\nc\n"))
+        );
+        assert_eq!(
+            normalised("\u{0}a\u{1f}b\u{7f}c\u{80}d\u{9f}e\u{a0}f中"),
+            Some(String::from("abcde\u{a0}f中"))
+        );
+        for empty in ["", "\u{1b}", "\u{0}\u{7f}\u{85}"] {
+            assert_eq!(normalised(empty), None, "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn pasted_text_past_the_bound_once_normalised_is_dropped_whole() {
+        let exact = "a".repeat(PASTE_BOUND);
+        assert_eq!(normalised(&exact), Some(exact.clone()));
+        assert_eq!(normalised(&format!("{exact}b")), None);
+        assert_eq!(
+            normalised(&format!("{exact}\u{1b}\u{7f}")),
+            Some(exact.clone())
+        );
+        let crlf = "\r\n".repeat(PASTE_BOUND);
+        assert_eq!(normalised(&crlf), Some("\n".repeat(PASTE_BOUND)));
+        let short = "a".repeat(PASTE_BOUND - 2);
+        assert_eq!(normalised(&format!("{short}中")), None);
+        let fits = "a".repeat(PASTE_BOUND - 3);
+        assert_eq!(normalised(&format!("{fits}中")), Some(format!("{fits}中")));
     }
 }

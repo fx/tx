@@ -7,13 +7,23 @@ mod desktop {
         sync::Arc,
     };
 
-    use gpui::{App, AppContext, WindowingModes};
+    use gpui::{AnyElement, App, AppContext, Entity, FocusHandle, WindowingModes};
     use tx_ui::{Assets, Frame, Picture, Rect, Request, Target, load};
 
-    use crate::{Cell, runtime::Window, shell::open};
+    use crate::{
+        Cell,
+        runtime::Window,
+        shell::{Shell, open},
+    };
 
     pub fn quit(cx: &mut App) {
         cx.quit();
+    }
+
+    pub const WAITS_FOR_PASTE: bool = false;
+
+    pub fn pasting(_: &FocusHandle, _: Entity<Shell>) -> Vec<AnyElement> {
+        Vec::new()
     }
 
     pub fn shown(_: &Frame, _: Cell, _: Option<&Target>, _: &[Rect]) {}
@@ -59,14 +69,20 @@ mod desktop {
 mod web {
     use std::{cell::RefCell, path::PathBuf, process::ExitCode, sync::Arc};
 
-    use gpui::App;
+    use gpui::{
+        AnyElement, App, ElementInputHandler, Entity, FocusHandle, IntoElement, Styled, canvas,
+    };
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
         ASSET_BOUND, Assets, Frame, Picture, Rect, Request, Source, Target, inline, oversized,
         rendered,
     };
 
-    use crate::{Cell, runtime::Window, shell::open};
+    use crate::{
+        Cell,
+        runtime::Window,
+        shell::{Shell, open},
+    };
 
     #[derive(Clone, Debug, PartialEq)]
     pub struct Pointed {
@@ -81,6 +97,21 @@ mod web {
     }
 
     pub fn quit(_: &mut App) {}
+
+    pub const WAITS_FOR_PASTE: bool = true;
+
+    pub fn pasting(focus: &FocusHandle, shell: Entity<Shell>) -> Vec<AnyElement> {
+        let focus = focus.clone();
+        let listener = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, shell), cx);
+            },
+        )
+        .absolute()
+        .size_full();
+        vec![listener.into_any_element()]
+    }
 
     pub fn shown(frame: &Frame, cell: Cell, highlight: Option<&Target>, selected: &[Rect]) {
         SHOWN.with(|shown| shown.replace(Some(frame.clone())));
@@ -143,6 +174,8 @@ mod web {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use desktop::{fail, picture, quit, run, shown};
+pub use desktop::{WAITS_FOR_PASTE, fail, pasting, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
-pub use web::{Pointed, fail, picture, pointed, quit, run, screen, shown};
+pub use web::{
+    Pointed, WAITS_FOR_PASTE, fail, pasting, picture, pointed, quit, run, screen, shown,
+};

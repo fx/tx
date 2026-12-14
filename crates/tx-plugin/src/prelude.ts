@@ -93,7 +93,7 @@ const api = (version: string, offers: Offers, hooks: Hooks): Tx =>
 
 const nothing = (): undefined => undefined;
 
-const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open"]);
+const optionalMembers: ReadonlySet<string> = new Set(["key", "event", "open", "paste"]);
 
 const screened = (offers: Offers, member: string, args: readonly unknown[]): unknown => {
   if (offers.screen === undefined) {

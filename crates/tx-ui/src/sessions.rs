@@ -121,9 +121,9 @@ impl<E: Engine + Clone> Sessions<E> {
             Press::Reserved(Reserved::Home) => self.home().await,
             Press::Reserved(Reserved::Quit | Reserved::Copy) => {}
             Press::Reserved(Reserved::Reload) => self.reload().await,
-            Press::Key(key) | Press::Paste { key, .. } => {
+            Press::Key(_) | Press::Pasting | Press::Paste(_) => {
                 if let Showing::Approval(approval) = &self.showing {
-                    if matches!(press, Press::Key(_))
+                    if let Press::Key(key) = press
                         && key.key == "y"
                         && key.modifiers == Modifiers::default()
                         && approval::fits(approval, self.size)

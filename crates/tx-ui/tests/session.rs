@@ -732,6 +732,15 @@ fn presses(session: &mut Session<Desktop>, presses: &[Press]) {
     }
 }
 
+fn ctrl_v() -> Press {
+    press(
+        "v",
+        Some("v"),
+        Modifiers::default().with(Modifier::Ctrl, true),
+    )
+    .expect("a key the table knows")
+}
+
 fn keys(session: &mut Session<Desktop>, names: &[&str]) {
     for name in names {
         block_on(session.press(&key(name)));
@@ -859,40 +868,13 @@ fn cancelling_at_the_root_reports_a_cancel_after_a_column_closes_quietly() {
 fn keys_a_node_does_not_use_reach_the_screen() {
     let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
     keys(&mut session, &["tab", "f2"]);
-    block_on(
-        session.press(&Press::Paste {
-            key: press(
-                "v",
-                Some("v"),
-                Modifiers::default().with(Modifier::Ctrl, true),
-            )
-            .and_then(|press| match press {
-                Press::Key(key) => Some(key),
-                _ => None,
-            })
-            .expect("a key"),
-            text: String::from("ma"),
-        }),
-    );
+    block_on(session.press(&Press::Paste(String::from("ma"))));
     assert_eq!(first(&session), "key:tab key:f2");
     assert_eq!(shown(&session)[3], "╚═ › ma█ ══╝");
     keys(&mut session, &["o"]);
-    block_on(
-        session.press(&Press::Paste {
-            key: press(
-                "v",
-                Some("v"),
-                Modifiers::default().with(Modifier::Ctrl, true),
-            )
-            .and_then(|press| match press {
-                Press::Key(key) => Some(key),
-                _ => None,
-            })
-            .expect("a key"),
-            text: String::from("ignored"),
-        }),
-    );
-    assert_eq!(first(&session), "key:tab key:f2 key:o key:v+ctrl");
+    block_on(session.press(&Press::Paste(String::from("ignored"))));
+    block_on(session.press(&ctrl_v()));
+    assert_eq!(first(&session), "key:tab key:f2 key:o");
 }
 
 #[test]
@@ -1087,13 +1069,7 @@ fn an_input_promise_takes_a_paste_and_covers_only_its_own_cells() {
             xs(60),
         ]
     );
-    let paste = press(
-        "v",
-        Some("v"),
-        Modifiers::default().with(Modifier::Ctrl, true),
-    )
-    .map(|press| tx_ui::pasted(press, || Some(String::from("ab\ncd"))))
-    .expect("a key");
+    let paste = tx_ui::pasted(ctrl_v(), || Some(String::from("ab\ncd")));
     block_on(session.press(&paste));
     keys(&mut session, &["enter"]);
     assert_eq!(first(&session), "said nabcd");
@@ -1702,4 +1678,200 @@ fn an_undefined_option_value_reaches_the_screen_undefined_in_both_forms() {
         first(&session),
         "promise selected=[undefined,1] value=undefined values={}"
     );
+}
+
+const PASTES: &str = r#"const log: string[] = [];
+let views = 0;
+let focusOn = "none";
+const shown = (text: string): string => (text.length > 40 ? `${text.length}` : JSON.stringify(text));
+tx.mount({
+  view: () => {
+    views += 1;
+    return { type: "col", children: [
+      { type: "text", text: log.join(" ") },
+      { type: "text", text: `views ${views}` },
+      { type: "input", id: "name", request: { message: "Name" }, focus: focusOn === "name", keyHints: false },
+    ] } as unknown as Node;
+  },
+  key: async (key: Key) => {
+    log.push(`key:${key.key}${key.ctrl ? "+ctrl" : ""}${key.alt ? "+alt" : ""}`);
+    if (key.key === "n") { focusOn = "name"; }
+    if (key.key === "o") { focusOn = "none"; }
+    if (key.key === "i") {
+      const typed = await tx.input({ message: "Ask" });
+      log.push(`asked:${typed}`);
+    }
+  },
+  event: (event: NodeEvent) => { log.push(`${event.type}:${event.id}`); },
+  paste: (text: string) => { log.push(`paste:${shown(text)}`); },
+});
+"#;
+
+fn pasting() -> Session<Desktop> {
+    Market::new(PASTES).open_tall(&Manual::default())
+}
+
+fn paste(session: &mut Session<Desktop>, text: &str) {
+    block_on(session.press(&Press::Paste(text.to_owned())));
+}
+
+#[test]
+fn pasted_text_reaches_the_screen_normalised_and_never_as_a_key() {
+    let mut session = pasting();
+    paste(&mut session, "one\r\ntwo\rthree\tfour\u{1b}x");
+    assert_eq!(first(&session), r#"paste:"one\ntwo\nthree\tfourx""#);
+    assert_eq!(shown(&session)[1], "views 2");
+    assert_eq!(session.failure(), None);
+}
+
+#[test]
+fn every_paste_shortcut_pastes_and_another_modifier_makes_it_a_key() {
+    let mut session = pasting();
+    let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
+    let shift = Modifiers::default().with(Modifier::Shift, true);
+    for (name, typed, modifiers) in [
+        ("v", Some("v"), ctrl),
+        ("v", Some("V"), ctrl.with(Modifier::Shift, true)),
+        ("insert", None, shift),
+        ("v", Some("v"), ctrl.with(Modifier::Alt, true)),
+    ] {
+        let pressed = press(name, typed, modifiers).expect("a key the table knows");
+        block_on(session.press(&tx_ui::pasted(pressed, || Some(String::from("ab")))));
+    }
+    assert_eq!(
+        first(&session),
+        r#"paste:"ab" paste:"ab" paste:"ab" key:v+ctrl+alt"#
+    );
+}
+
+#[test]
+fn a_paste_shortcut_whose_text_was_never_read_delivers_nothing() {
+    let mut session = pasting();
+    block_on(session.press(&ctrl_v()));
+    assert_eq!(first(&session), "");
+    assert_eq!(shown(&session)[1], "views 1");
+}
+
+#[test]
+fn a_focused_input_takes_the_paste_without_its_control_characters() {
+    let mut session = pasting();
+    keys(&mut session, &["n"]);
+    paste(&mut session, "a\r\nb");
+    assert_eq!(first(&session), "key:n");
+    assert_eq!(shown(&session)[3], "│ ab█    │");
+    keys(&mut session, &["o"]);
+    paste(&mut session, "c");
+    assert_eq!(first(&session), r#"key:n key:o paste:"c""#);
+}
+
+#[test]
+fn a_dialog_over_a_focused_input_takes_the_paste_alone() {
+    let mut session = pasting();
+    keys(&mut session, &["n", "i"]);
+    paste(&mut session, "ab");
+    assert_eq!(shown(&session)[1], "│ ab█   │");
+    keys(&mut session, &["enter"]);
+    assert_eq!(first(&session), "key:n key:i asked:ab");
+    assert_eq!(shown(&session)[3], "│ █      │");
+}
+
+#[test]
+fn a_screen_without_a_paste_handler_gets_nothing() {
+    let mut session = Market::new(COUNTER).open();
+    paste(&mut session, "ab");
+    block_on(session.press(&ctrl_v()));
+    assert_eq!(first(&session), "count 0 keys");
+    assert_eq!(session.failure(), None);
+}
+
+#[test]
+fn an_empty_paste_or_one_past_the_bound_is_delivered_in_no_part() {
+    let mut session = pasting();
+    paste(&mut session, "");
+    paste(&mut session, "\u{1b}\u{7f}\u{85}");
+    assert_eq!(first(&session), "");
+    assert_eq!(shown(&session)[1], "views 1");
+    let exact = "a".repeat(tx_ui::PASTE_BOUND);
+    paste(&mut session, &exact);
+    paste(&mut session, &format!("{exact}b"));
+    assert_eq!(first(&session), format!("paste:{}", tx_ui::PASTE_BOUND));
+    assert_eq!(shown(&session)[1], "views 2");
+}
+
+#[test]
+fn nothing_is_pasted_into_a_failed_plugin() {
+    let mut session = Market::new(
+        "tx.mount({ view: () => { throw new Error(\"broken\"); }, paste: () => {} });\n",
+    )
+    .open();
+    let before = shown(&session);
+    assert!(session.failure().is_some());
+    paste(&mut session, "ab");
+    assert_eq!(shown(&session), before);
+}
+
+fn shortcuts() -> [Press; 3] {
+    let ctrl = Modifiers::default().with(Modifier::Ctrl, true);
+    [
+        press("v", Some("v"), ctrl),
+        press("v", Some("V"), ctrl.with(Modifier::Shift, true)),
+        press(
+            "insert",
+            None,
+            Modifiers::default().with(Modifier::Shift, true),
+        ),
+    ]
+    .map(|pressed| pressed.expect("a key the table knows"))
+}
+
+fn paste_with(session: &mut Session<Desktop>, shortcut: &Press, text: &str) {
+    block_on(session.press(&tx_ui::pasted(shortcut.clone(), || Some(text.to_owned()))));
+}
+
+#[test]
+fn every_paste_shortcut_pastes_into_a_focused_input_and_into_a_dialog_over_it() {
+    let mut session = pasting();
+    keys(&mut session, &["n"]);
+    for (shortcut, text) in shortcuts().iter().zip(["c\nd", "e", "f"]) {
+        paste_with(&mut session, shortcut, text);
+    }
+    assert_eq!(shown(&session)[3], "│ cdef█  │");
+    keys(&mut session, &["i"]);
+    for (shortcut, text) in shortcuts().iter().zip(["w\r\nx", "y", "z"]) {
+        paste_with(&mut session, shortcut, text);
+    }
+    assert_eq!(shown(&session)[1], "│ wxyz█ │");
+    keys(&mut session, &["enter"]);
+    assert_eq!(first(&session), "key:n key:i asked:wxyz");
+    assert_eq!(shown(&session)[3], "│ cdef█  │");
+}
+
+#[test]
+fn every_paste_shortcut_filters_a_focused_select_and_a_select_dialog() {
+    let mut session = Market::new(EMBEDDED).open_tall(&Manual::default());
+    for (shortcut, text) in shortcuts().iter().zip(["d", "\u{1b}e", "v"]) {
+        paste_with(&mut session, shortcut, text);
+    }
+    assert_eq!(
+        shown(&session)[2..5],
+        [
+            "║ dev      ║",
+            "╚═ › dev█ ═╝",
+            " ↑↓ move · Enter select · type to filter · Esc cancel"
+        ]
+    );
+    assert_eq!(first(&session), "");
+    let clock = Manual::default();
+    let mut asked = Market::new(ASKING).open_tall(&clock);
+    keys(&mut asked, &["s"]);
+    for shortcut in &shortcuts() {
+        paste_with(&mut asked, shortcut, "b");
+        assert!(shown(&asked)[2].starts_with("╚═ › b█ ═╝"), "{shortcut:?}");
+        keys(&mut asked, &["backspace"]);
+    }
+    paste_with(&mut asked, &shortcuts()[2], "b");
+    keys(&mut asked, &["enter"]);
+    clock.advance(Duration::from_millis(120));
+    block_on(asked.tick());
+    assert_eq!(first(&asked), r#"said ["b"]"#);
 }
