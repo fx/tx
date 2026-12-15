@@ -8,7 +8,9 @@ use tokio::{
 };
 
 use crate::{
+    Body, Chunks,
     address::{PICTURE_BOUND, Received, judged, requested},
+    bounded,
     capability::Origins,
     perform::{Hop, asynchronous, reached, reason},
 };
@@ -43,29 +45,38 @@ async fn received(client: &reqwest::Client, url: &str, images: &Origins) -> Rece
         body: None,
     };
     let check = |url: &Url| hop(url, images);
-    let mut response = reached(client, &check, url, start).await?;
+    let response = reached(client, &check, url, start).await?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(format!("{url} answered HTTP {status}"));
     }
-    let over = || format!("the picture at {url} is larger than {PICTURE_BOUND} bytes");
-    if response
-        .content_length()
-        .is_some_and(|length| length > PICTURE_BOUND)
-    {
-        return Err(over());
+    match bounded(Answer { response, url }, PICTURE_BOUND).await? {
+        Body::Within(bytes) => Ok(bytes),
+        Body::Over => Err(format!(
+            "the picture at {url} is larger than {PICTURE_BOUND} bytes"
+        )),
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = reason(
-        response.chunk().await,
-        &format!("the picture at {url} could not be read"),
-    )? {
-        bytes.extend_from_slice(&chunk);
-        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > PICTURE_BOUND {
-            return Err(over());
-        }
+}
+
+struct Answer<'a> {
+    response: reqwest::Response,
+    url: &'a str,
+}
+
+impl Chunks for Answer<'_> {
+    fn declared(&self) -> Option<u64> {
+        self.response.content_length()
     }
-    Ok(bytes)
+
+    async fn next(&mut self, _: usize) -> Result<Option<Vec<u8>>, String> {
+        let chunk = reason(
+            self.response.chunk().await,
+            &format!("the picture at {} could not be read", self.url),
+        )?;
+        Ok(chunk.map(|chunk| chunk.to_vec()))
+    }
+
+    fn cancel(&mut self) {}
 }
 
 impl Pictures {

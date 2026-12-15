@@ -176,6 +176,8 @@ fn a_body_past_the_bound_stops_being_received() {
         .answer("/exact.png", Answer::body(vec![7; bound]).undeclared());
     rig.server
         .answer("/huge.png", Answer::body(vec![7; bound + 1]));
+    rig.server
+        .answer("/over.png", Answer::body(vec![7; bound + 1]).undeclared());
     rig.server.answer(
         "/streamed.png",
         Answer::body(vec![7; bound * 2]).undeclared(),
@@ -184,14 +186,15 @@ fn a_body_past_the_bound_stops_being_received() {
         rig.get("/exact.png", &rig.first()).map(|bytes| bytes.len()),
         Ok(bound)
     );
+    let larger = |path: &str| {
+        Err(format!(
+            "the picture at {} is larger than {PICTURE_BOUND} bytes",
+            rig.server.url(0, path)
+        ))
+    };
+    assert_eq!(rig.get("/over.png", &rig.first()), larger("/over.png"));
     for over in ["/huge.png", "/streamed.png"] {
-        let received = rig.get(over, &rig.first());
-        assert!(
-            received
-                .as_ref()
-                .is_err_and(|reason| reason.contains("larger than")),
-            "{over}: {received:?}"
-        );
+        assert_eq!(rig.get(over, &rig.first()), larger(over), "{over}");
         assert!(
             rig.server
                 .until(PATIENCE, |server| server.closed(over) == 1),
