@@ -21,7 +21,7 @@ use web_sys::{
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer,
     Offered, Plugin, Reply, Script, Settlement, Value,
-    address::{PICTURE_BOUND, Received},
+    address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
@@ -336,11 +336,18 @@ impl Pictures {
     pub fn transfer(
         &self,
         url: &str,
-        _: &Origins,
+        images: &Origins,
         done: impl FnOnce(Received) + 'static,
     ) -> Transfer {
+        let address = match requested(url, images) {
+            Ok(address) => address,
+            Err(refused) => {
+                done(Err(refused));
+                return Transfer(None);
+            }
+        };
         let request = FetchRequest {
-            url: url.to_owned(),
+            url: address,
             method: String::from("GET"),
             headers: Vec::new(),
             body: None,

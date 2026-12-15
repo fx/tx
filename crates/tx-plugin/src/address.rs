@@ -41,6 +41,18 @@ pub fn remote(src: &str, images: &Origins) -> Remote {
     Remote::Allowed(serialised)
 }
 
+pub fn judged(url: &str, images: &Origins) -> Result<String, String> {
+    match remote(url, images) {
+        Remote::Allowed(serialised) => Ok(serialised),
+        Remote::Refused(reason) => Err(reason),
+        Remote::Local => Err(String::from("it is not an https address")),
+    }
+}
+
+pub fn requested(url: &str, images: &Origins) -> Result<String, String> {
+    judged(url, images).map_err(|reason| format!("the address {url} is refused: {reason}"))
+}
+
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 pub fn address(text: &str) -> Result<String, String> {
@@ -66,7 +78,7 @@ pub fn address(text: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ADDRESS_BOUND, Remote, address, remote};
+    use super::{ADDRESS_BOUND, Remote, address, remote, requested};
     use crate::capability::Origins;
 
     #[test]
@@ -269,5 +281,37 @@ mod tests {
         assert_eq!(address(&spelled), Ok(exact));
         let encoded = format!("https://example.com/{} ", "\u{e9}".repeat(300));
         assert!(address(&encoded).is_ok_and(|serialised| serialised.len() == 20 + 300 * 6));
+    }
+
+    #[test]
+    fn a_first_address_is_requested_only_when_its_origin_is_approved_and_it_is_https() {
+        let approved = Origins::Listed(vec![String::from("https://img.example.com")]);
+        let table: [(&str, Result<String, String>); 4] = [
+            (
+                "https://img.example.com:443/cat.png",
+                Ok(String::from("https://img.example.com/cat.png")),
+            ),
+            (
+                "https://img.example.org/cat.png",
+                Err(String::from(
+                    "the address https://img.example.org/cat.png is refused: https://img.example.org is not an origin the plugin is approved to show pictures from",
+                )),
+            ),
+            (
+                "http://img.example.com/cat.png",
+                Err(String::from(
+                    "the address http://img.example.com/cat.png is refused: it is not an https address",
+                )),
+            ),
+            (
+                "https://user@img.example.com/cat.png",
+                Err(String::from(
+                    "the address https://user@img.example.com/cat.png is refused: it carries a username or a password",
+                )),
+            ),
+        ];
+        for (url, expected) in table {
+            assert_eq!(requested(url, &approved), expected, "{url}");
+        }
     }
 }

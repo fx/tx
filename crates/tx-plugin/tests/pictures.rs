@@ -251,3 +251,33 @@ fn a_held_answer_waits_until_released() {
     rig.server.release("/held.png");
     assert_eq!(receiver.recv_timeout(PATIENCE), Ok(Ok(PICTURE.to_vec())));
 }
+
+#[test]
+fn a_first_address_the_plugin_is_not_approved_for_is_refused_before_any_request() {
+    let rig = Rig::new();
+    rig.server
+        .answer("/cat.png", Answer::body(PICTURE.to_vec()));
+    let address = rig.server.url(0, "/cat.png");
+    let elsewhere = Origins::Listed(vec![String::from("https://img.example.com")]);
+    assert_eq!(
+        rig.get("/cat.png", &elsewhere),
+        Err(format!(
+            "the address {address} is refused: {} is not an origin the plugin is approved to show pictures from",
+            rig.server.origin(0)
+        ))
+    );
+    let plain = address.replacen("https", "http", 1);
+    let (sender, receiver) = mpsc::channel();
+    let _transfer = rig
+        .pictures
+        .transfer(&plain, &Origins::Any, move |received| {
+            drop(sender.send(received));
+        });
+    assert_eq!(
+        receiver.recv_timeout(PATIENCE).expect("the transfer ends"),
+        Err(format!(
+            "the address {plain} is refused: it is not an https address"
+        ))
+    );
+    assert_eq!(rig.server.received(), []);
+}

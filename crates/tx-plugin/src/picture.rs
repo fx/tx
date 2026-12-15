@@ -8,7 +8,7 @@ use tokio::{
 };
 
 use crate::{
-    address::{PICTURE_BOUND, Received, Remote, remote},
+    address::{PICTURE_BOUND, Received, judged, requested},
     capability::Origins,
     perform::{Hop, asynchronous, reached, reason},
 };
@@ -28,17 +28,14 @@ impl Drop for Transfer {
 }
 
 fn hop(url: &Url, images: &Origins) -> Result<(), String> {
-    match remote(url.as_str(), images) {
-        Remote::Allowed(_) => Ok(()),
-        Remote::Refused(reason) => Err(format!("the redirect to {url} is refused: {reason}")),
-        Remote::Local => Err(format!(
-            "the redirect to {url} is refused: it is not an https address"
-        )),
-    }
+    judged(url.as_str(), images)
+        .map(drop)
+        .map_err(|reason| format!("the redirect to {url} is refused: {reason}"))
 }
 
 async fn received(client: &reqwest::Client, url: &str, images: &Origins) -> Received {
-    let parsed = reason(Url::parse(url), &format!("{url} is not an address"))?;
+    let address = requested(url, images)?;
+    let parsed = reason(Url::parse(&address), &format!("{url} is not an address"))?;
     let start = Hop {
         url: parsed,
         method: Method::GET,
