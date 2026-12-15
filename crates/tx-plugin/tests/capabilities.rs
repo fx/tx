@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation, Isolate,
-    Limits, OUTPUT_BOUND, Offer, Plugin, PluginInfo, RESPONSE_BOUND, Reply, Streams, Terminal,
-    block_on,
+    Limits, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo, RESPONSE_BOUND, Reply, Streams,
+    Terminal, block_on,
 };
 
 const SCREEN: &str = r#"
@@ -296,7 +296,7 @@ fn response(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
 
 fn fetching(origin: &str) -> Grant {
     Grant {
-        fetch: vec![origin.to_owned()],
+        fetch: Origins::Listed(vec![origin.to_owned()]),
         ..Grant::default()
     }
 }
@@ -357,7 +357,7 @@ fn the_clipboard_is_written_only_while_a_key_is_answered() {
     let server = serve(|_| vec![response("200 OK", &[], b"")]);
     let mut rig = Rig::new(Grant {
         clipboard: true,
-        fetch: vec![server.origin.clone()],
+        fetch: Origins::Listed(vec![server.origin.clone()]),
         ..Grant::default()
     });
     assert_eq!(
@@ -597,6 +597,61 @@ fn a_redirect_is_followed_only_within_the_declared_origins() {
 }
 
 #[test]
+fn fetch_granted_for_any_origin_reaches_every_http_origin_and_keeps_every_other_rule() {
+    let other = serve(|_| vec![response("200 OK", &[], b"other")]);
+    let other_origin = other.origin.clone();
+    let server = serve(|_| {
+        vec![
+            response("200 OK", &[], b"plain"),
+            response(
+                "302 Found",
+                &[&format!("location: {other_origin}/moved")],
+                b"",
+            ),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(Grant {
+        fetch: Origins::Any,
+        ..Grant::default()
+    });
+    let plain = rig.act(
+        &json!({ "fetch": { "url": format!("{origin}/plain"), "headers": { "x-plugin": "set" } } }),
+    );
+    assert_eq!(plain["ok"]["text"], "plain");
+    let moved = rig.act(&json!({ "fetch": { "url": format!("{origin}/start"), "headers": { "authorization": "secret" } } }));
+    assert_eq!(moved["ok"]["text"], "other");
+    for url in [
+        "ftp://example.com/",
+        "https://user@api.example.com/",
+        "https://user:secret@api.example.com/",
+        "/relative",
+    ] {
+        assert_eq!(
+            rig.act(&json!({ "fetch": { "url": url } })),
+            error(&format!(
+                "tx.fetch is refused: {url:?} is not an absolute http or https URL without credentials"
+            )),
+            "{url}"
+        );
+    }
+    let requests = server.requests();
+    let first = requests[0].to_ascii_lowercase();
+    assert!(first.starts_with("get /plain http/1.1\r\n"), "{first}");
+    assert!(first.contains("x-plugin: set\r\n"), "{first}");
+    for header in ["user-agent", "cookie", "authorization", "referer", "proxy-"] {
+        assert!(!first.contains(header), "{header} in {first}");
+    }
+    assert!(
+        requests[1].contains("authorization: secret"),
+        "{requests:?}"
+    );
+    let crossed = other.requests()[0].to_ascii_lowercase();
+    assert!(crossed.starts_with("get /moved http/1.1"), "{crossed}");
+    assert!(!crossed.contains("secret"), "{crossed}");
+}
+
+#[test]
 fn a_redirect_to_another_declared_origin_drops_credentials_and_hops_are_bounded() {
     let other = serve(|_| vec![response("200 OK", &[], b"other")]);
     let other_origin = other.origin.clone();
@@ -618,7 +673,7 @@ fn a_redirect_to_another_declared_origin_drops_credentials_and_hops_are_bounded(
     });
     let origin = looping.origin.clone();
     let mut rig = Rig::new(Grant {
-        fetch: vec![origin.clone(), other_origin.clone()],
+        fetch: Origins::Listed(vec![origin.clone(), other_origin.clone()]),
         ..Grant::default()
     });
     let crossed = rig.act(&json!({ "fetch": { "url": format!("{origin}/"), "headers": { "Authorization": "secret", "cookie": "c", "x-kept": "k" } } }));

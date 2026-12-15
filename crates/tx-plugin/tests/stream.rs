@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Grant, HELD_BOUND, HOPS, Invocation,
-    Isolate, Limits, Offer, Plugin, Reply, Streams, Terminal, block_on,
+    Isolate, Limits, Offer, Origins, Plugin, Reply, Streams, Terminal, block_on,
 };
 
 const SOURCE: &str = r#"
@@ -446,7 +446,7 @@ impl Source {
 
 fn fetching(origin: &str) -> Grant {
     Grant {
-        fetch: vec![origin.to_owned()],
+        fetch: Origins::Listed(vec![origin.to_owned()]),
         ..Grant::default()
     }
 }
@@ -813,10 +813,49 @@ fn a_stream_is_held_to_the_declared_origins_and_their_redirects() {
 }
 
 #[test]
+fn a_stream_granted_any_origin_reaches_an_origin_no_list_names_and_follows_its_redirect() {
+    let source = streaming();
+    let target = source.url();
+    let redirecting = serve(|_| {
+        vec![format!(
+            "HTTP/1.1 302 Found\r\nlocation: {target}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )]
+    });
+    let mut rig = Rig::new(Grant {
+        fetch: Origins::Any,
+        ..Grant::default()
+    });
+    let order = json!({ "open": redirecting.url(), "headers": { "authorization": "secret" } });
+    assert_eq!(rig.act(&order)["ok"]["status"], json!(200));
+    assert!(redirecting.requested().starts_with("GET /stream HTTP/1.1"));
+    let head = source.requested().to_ascii_lowercase();
+    assert!(head.starts_with("get /stream http/1.1"), "{head}");
+    for header in ["cookie", "authorization", "referer", "user-agent"] {
+        assert!(!head.contains(header), "{header} in {head}");
+    }
+    source.say(Say::End);
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+    for url in ["ftp://example.com/", "https://user@api.example.com/"] {
+        assert_eq!(
+            rig.act(&json!({ "open": url })),
+            json!({
+                "error": format!(
+                    "tx.fetch is refused: {url:?} is not an absolute http or https URL without credentials"
+                ),
+                "name": "Error",
+            })
+        );
+    }
+}
+
+#[test]
 fn a_stream_request_tx_cannot_send_rejects() {
     let source = streaming();
     let mut rig = Rig::new(Grant {
-        fetch: vec![source.origin.clone(), String::from("http://127.0.0.1:1")],
+        fetch: Origins::Listed(vec![
+            source.origin.clone(),
+            String::from("http://127.0.0.1:1"),
+        ]),
         ..Grant::default()
     });
     assert_eq!(

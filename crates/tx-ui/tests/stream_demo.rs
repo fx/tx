@@ -10,7 +10,7 @@ use std::{
 };
 
 use tempfile::TempDir;
-use tx_plugin::{Desktop, Grant, Limits, Plugin, block_on};
+use tx_plugin::{Desktop, Grant, Limits, Origins, Plugin, block_on};
 use tx_ui::{Launch, Modifiers, Session, Size, Steady, press};
 
 const SIZE: Size = Size {
@@ -152,7 +152,7 @@ fn the_demonstration_streams_its_source_and_closes_it_while_it_waits() {
     let mut rig = Rig::new(
         &format!("{origin}/"),
         Grant {
-            fetch: vec![origin.clone()],
+            fetch: Origins::Listed(vec![origin.clone()]),
             ..Grant::default()
         },
     );

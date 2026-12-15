@@ -40,11 +40,38 @@ pub struct Requirement {
     pub range: Range,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origins {
+    Listed(Vec<String>),
+    Any,
+}
+
+impl Default for Origins {
+    fn default() -> Self {
+        Self::Listed(Vec::new())
+    }
+}
+
+impl Origins {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Listed(listed) if listed.is_empty())
+    }
+
+    #[must_use]
+    pub fn contains(&self, origin: &str) -> bool {
+        match self {
+            Self::Listed(listed) => listed.iter().any(|listed| listed == origin),
+            Self::Any => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub clipboard: bool,
     pub storage: bool,
-    pub fetch: Vec<String>,
+    pub fetch: Origins,
     pub exec: Vec<String>,
     pub plugins: bool,
 }
@@ -228,6 +255,18 @@ fn list(value: &Value, field: &str, valid: fn(&str) -> bool, expected: &str) -> 
     Ok(items)
 }
 
+fn origins(value: &Value, field: &str, valid: fn(&str) -> bool, expected: &str) -> Check<Origins> {
+    match value {
+        Value::Bool(true) => Ok(Origins::Any),
+        Value::Array(elements) if !elements.is_empty() => {
+            list(value, field, valid, expected).map(Origins::Listed)
+        }
+        _ => Err(format!(
+            "{field}: must be true or a non-empty array of {expected}"
+        )),
+    }
+}
+
 pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
     let members = value
         .as_object()
@@ -240,7 +279,7 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
             "storage" => capabilities.storage = flag(member, &field)?,
             "plugins" => capabilities.plugins = flag(member, &field)?,
             "fetch" => {
-                capabilities.fetch = list(
+                capabilities.fetch = origins(
                     member,
                     &field,
                     is_origin,

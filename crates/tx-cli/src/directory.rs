@@ -102,7 +102,7 @@ mod tests {
 
     use tempfile::TempDir;
     use tx_market::git::Environment;
-    use tx_plugin::{Grant, PluginInfo, Value};
+    use tx_plugin::{Grant, Origins, PluginInfo, Value};
     use tx_ui::{Approval, Directory, Launch, Opening};
 
     use super::{Catalogued, plugins};
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(
             launched.plugin.grant,
             Grant {
-                fetch: vec![String::from("https://api.example.com")],
+                fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
                 ..Grant::default()
             }
         );

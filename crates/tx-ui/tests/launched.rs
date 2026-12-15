@@ -9,14 +9,17 @@ use std::{
 use tx_market::{
     approval::{Admission, Approved, Record, Used, admit},
     launch::Offering,
-    manifest::{Capabilities, Manifest},
+    manifest::{
+        Capabilities, Manifest,
+        Origins::{Any, Listed},
+    },
 };
-use tx_plugin::{Grant, Plugin};
+use tx_plugin::{Grant, Origins, Plugin};
 use tx_ui::{Located, Opening, admitted};
 
 const DEEP: usize = 30;
 
-const SMALL: &str = r#"deep/user /marketplaces/deep user.ts provides=false grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p0a", "p0b"] } (p0a=deep/p0a /marketplaces/deep p0a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p1a", "p1b"] } (p1a=deep/p1a /marketplaces/deep p1a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: ["https://example.com"], exec: [], plugins: false, uses: [] } ()) p1b=deep/p1b /marketplaces/deep p1b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: ["https://example.com"], exec: [], plugins: false, uses: [] } ())) p0b=deep/p0b /marketplaces/deep p0b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p1a", "p1b"] } (p1a=deep/p1a /marketplaces/deep p1a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: ["https://example.com"], exec: [], plugins: false, uses: [] } ()) p1b=deep/p1b /marketplaces/deep p1b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: [], exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: ["https://example.com"], exec: [], plugins: false, uses: [] } ())))"#;
+const SMALL: &str = r#"deep/user /marketplaces/deep user.ts provides=false grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p0a", "p0b"] } (p0a=deep/p0a /marketplaces/deep p0a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p1a", "p1b"] } (p1a=deep/p1a /marketplaces/deep p1a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed(["https://example.com"]), exec: [], plugins: false, uses: [] } ()) p1b=deep/p1b /marketplaces/deep p1b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed(["https://example.com"]), exec: [], plugins: false, uses: [] } ())) p0b=deep/p0b /marketplaces/deep p0b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p1a", "p1b"] } (p1a=deep/p1a /marketplaces/deep p1a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed(["https://example.com"]), exec: [], plugins: false, uses: [] } ()) p1b=deep/p1b /marketplaces/deep p1b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: [], plugins: false, uses: ["p2a", "p2b"] } (p2a=deep/p2a /marketplaces/deep p2a.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed([]), exec: ["git"], plugins: false, uses: [] } () p2b=deep/p2b /marketplaces/deep p2b.ts provides=true grant=Grant { clipboard: false, storage: None, fetch: Listed(["https://example.com"]), exec: [], plugins: false, uses: [] } ())))"#;
 
 fn layered(depth: usize) -> String {
     let mut plugins = vec![String::from(
@@ -119,7 +122,7 @@ const SPLIT: &str = r#"{"plugins": [
 
 fn reach(fetch: &[&str], exec: &[&str]) -> Capabilities {
     Capabilities {
-        fetch: fetch.iter().map(|origin| (*origin).to_owned()).collect(),
+        fetch: Listed(fetch.iter().map(|origin| (*origin).to_owned()).collect()),
         exec: exec.iter().map(|program| (*program).to_owned()).collect(),
         ..Capabilities::default()
     }
@@ -182,7 +185,10 @@ fn a_plugin_or_provider_approved_for_part_of_what_it_declares_is_not_launched_wi
     );
     let whole = reach(&["https://a.example", "https://b.example"], &["x", "y"]);
     let granted = Grant {
-        fetch: whole.fetch.clone(),
+        fetch: Origins::Listed(vec![
+            String::from("https://a.example"),
+            String::from("https://b.example"),
+        ]),
         exec: whole.exec.clone(),
         ..Grant::default()
     };
@@ -193,6 +199,55 @@ fn a_plugin_or_provider_approved_for_part_of_what_it_declares_is_not_launched_wi
     let Opening::Launch(caller) = split(&whole, "caller") else {
         panic!("the caller of a wholly approved provider is launched");
     };
-    assert_eq!(caller.plugin.grant.fetch, Vec::<String>::new());
+    assert_eq!(caller.plugin.grant.fetch, Origins::default());
     assert_eq!(caller.plugin.uses["provider"].grant, granted);
+}
+
+#[test]
+fn a_plugin_approved_for_any_origin_is_launched_with_any_origin() {
+    let parsed = Manifest::parse(
+        br#"{"plugins": [{"name": "open", "entry": "open.ts", "capabilities": {"fetch": true}}]}"#,
+    )
+    .expect("a valid manifest");
+    let offerings = [Offering {
+        name: "wide",
+        manifest: Some(&parsed),
+        refusal: None,
+    }];
+    let approved = |fetch: tx_market::manifest::Origins| Record {
+        plugins: [(
+            String::from("open"),
+            Approved {
+                capabilities: Capabilities {
+                    fetch,
+                    ..Capabilities::default()
+                },
+                ..Approved::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+    };
+    let marketplaces = [(String::from("wide"), PathBuf::from("/marketplaces/wide"))];
+    let located = Located {
+        name: "open",
+        marketplaces: &marketplaces,
+        unknown: String::from("unknown"),
+    };
+    let wide = approved(Any);
+    let Opening::Launch(open) = admitted(
+        admit(&offerings, "open", &|_: &str| Ok(wide.clone())),
+        &located,
+    ) else {
+        panic!("a plugin approved for any origin is launched");
+    };
+    assert_eq!(open.plugin.grant.fetch, Origins::Any);
+    let narrow = approved(Listed(vec![String::from("https://a.example")]));
+    assert!(matches!(
+        admitted(
+            admit(&offerings, "open", &|_: &str| Ok(narrow.clone())),
+            &located
+        ),
+        Opening::Approval(_)
+    ));
 }

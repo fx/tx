@@ -8,11 +8,38 @@ pub const OUTPUT_BOUND: usize = 1024 * 1024;
 pub const HOPS: usize = 10;
 pub const UNKNOWN: &str = "the plugin asked for a capability in a form tx does not know";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origins {
+    Listed(Vec<String>),
+    Any,
+}
+
+impl Default for Origins {
+    fn default() -> Self {
+        Self::Listed(Vec::new())
+    }
+}
+
+impl Origins {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Listed(listed) if listed.is_empty())
+    }
+
+    #[must_use]
+    pub fn allows(&self, origin: &str) -> bool {
+        match self {
+            Self::Listed(listed) => listed.iter().any(|listed| listed == origin),
+            Self::Any => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grant {
     pub clipboard: bool,
     pub storage: Option<String>,
-    pub fetch: Vec<String>,
+    pub fetch: Origins,
     pub exec: Vec<String>,
     pub plugins: bool,
     pub uses: Vec<String>,
@@ -283,7 +310,7 @@ impl Gate {
                 "tx.fetch is refused: {url:?} is not an absolute http or https URL without credentials"
             ));
         };
-        if self.grant.fetch.iter().any(|granted| granted == origin) {
+        if self.grant.fetch.allows(origin) {
             Ok(())
         } else {
             Err(format!(
