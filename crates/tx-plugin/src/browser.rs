@@ -942,7 +942,9 @@ impl WebIsolate {
             .as_ref()
             .and_then(|stop| stop.stopping.remaining(Some(&stop.identity)))
             .map_or(f64::INFINITY, |remaining| remaining.as_secs_f64() * 1000.0);
-        let remaining = (deadline - js_sys::Date::now()).max(0.0).min(stopping);
+        let left = (deadline - js_sys::Date::now()).max(0.0);
+        let cutting = stopping <= left;
+        let remaining = left.min(stopping).ceil();
         let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
         let (promise, handle) = sleep(&window, milliseconds);
         let mut timer = pin!(JsFuture::from(promise));
@@ -971,7 +973,7 @@ impl WebIsolate {
             None => {
                 self.worker.terminate();
                 self.mailbox.borrow_mut().messages.clear();
-                if stop.as_ref().is_some_and(Stop::cut) {
+                if cutting || stop.as_ref().is_some_and(Stop::cut) {
                     Answer::Failed(stopped())
                 } else {
                     Answer::Failed(late)
