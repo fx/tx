@@ -29,7 +29,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 26] = [
+pub const SCENARIOS: [(&str, Scenario); 27] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -102,6 +102,10 @@ pub const SCENARIOS: [(&str, Scenario); 26] = [
     (
         "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, the held-bytes bound fails a stream nobody reads, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
         streamed,
+    ),
+    (
+        "a plugin approved for fetch as true is shown that it can reach any address, fetches and streams from an origin no list names without credentials, and is still refused another scheme and credentials in the URL, still fails on a redirect, and is still blocked by the browser's cross-origin rules",
+        anywhere,
     ),
     (
         "a plugin calls the capability another provides, directly, through a provider that awaits it, and to a provider that awaits a host capability, which learns who called and is contained when it fails",
@@ -2286,6 +2290,71 @@ fn streaming(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.close()?;
     notes.push(followed(context)?);
     Ok(notes)
+}
+
+fn reaching(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=anywhere", TALL)?;
+    let asked = displays(
+        &mut page,
+        "anywhere needs your approval",
+        "fetch: send HTTP requests to any address, including ones on your own machine and network",
+    )?;
+    page.evaluate("document.cookie = \"tx-session=1; path=/\"")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("anywhere ready")?;
+    page.key(&letter("f").down)?;
+    let fetched = displays(
+        &mut page,
+        "fetched:",
+        "fetched: 200 cookie absent referer absent",
+    )?;
+    page.key(&letter("s").down)?;
+    let streamed = displays(
+        &mut page,
+        "streamed:",
+        "streamed: 200 cookie absent referer absent",
+    )?;
+    page.key(&letter("r").down)?;
+    let bounced = displays(
+        &mut page,
+        "bounced:",
+        "tx.fetch on the web follows no redirect",
+    )?;
+    page.key(&letter("x").down)?;
+    let blocked = displays(&mut page, "blocked:", "tx.fetch failed: the request to")?;
+    page.key(&letter("t").down)?;
+    let schemed = displays(
+        &mut page,
+        "schemed:",
+        "is not an absolute http or https URL without credentials",
+    )?;
+    page.key(&letter("c").down)?;
+    let credentialed = displays(
+        &mut page,
+        "credentialed:",
+        "is not an absolute http or https URL without credentials",
+    )?;
+    page.close()?;
+    Ok(vec![
+        asked,
+        fetched,
+        streamed,
+        bounced,
+        blocked,
+        schemed,
+        credentialed,
+    ])
+}
+
+fn anywhere(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    let other = format!("http://localhost:{}", context.server.port);
+    context.deployment.anywhere(&origin, &other)?;
+    context.deployment.offer(&[fixtures::ANYWHERE])?;
+    let outcome = reaching(context);
+    context.deployment.offer(&[])?;
+    outcome
 }
 
 fn streamed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
