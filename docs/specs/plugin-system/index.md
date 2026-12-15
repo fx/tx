@@ -6,7 +6,7 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, and [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, and [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice.
 
 ## Background
 
@@ -59,6 +59,8 @@ declare const tx: {
   /** Offer a capability to other plugins, and use one. Owned by Provided Capabilities below. */
   provide(functions: Provided): void;
   use<T>(provider: string): T;
+  /** Be told before tx stops the plugin. Owned by Stopping below; needs no capability. */
+  stopping(handler: () => void | Promise<void>): void;
 
   /** Host capabilities. Each is refused unless declared and approved. */
   readonly clipboard: { write(text: string): void };
@@ -95,9 +97,9 @@ declare const tx: {
 
 - Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another is a call under [Provided Capabilities](#provided-capabilities). Opening another plugin's screen under the `plugins` capability passes nothing.
 - A plugin MUST have no ambient authority: no file access, no network access, no process access, no environment variables, no clipboard, no timers, and no way to load code from outside its marketplace. The only route to any of these is a capability, except waiting, which is `tx.sleep` under [Waiting](#waiting) and needs none.
-- A single synchronous run of plugin code — evaluating its modules, describing its screen, answering a key, an event or a call, or continuing after an asynchronous result — MUST be bounded in time. A plugin that exceeds the bound MUST be stopped and reported as a plugin failure, and the application MUST remain responsive throughout.
+- A single synchronous run of plugin code — evaluating its modules, describing its screen, answering a key, an event, a call or the stop notice, or continuing after an asynchronous result — MUST be bounded in time. A plugin that exceeds the bound MUST be stopped and reported as a plugin failure — while a stop that ends the plugin is in progress, as [Stopping](#stopping) reports one — and the application MUST remain responsive throughout.
 - A plugin's memory MUST be bounded wherever the target can enforce a bound. Exceeding it MUST be a plugin failure and MUST NOT terminate the host.
-- A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid screen description — MUST be reported with its message and, where known, its source position, MUST be shown in place of that plugin's screen or written to standard error for a headless command, and MUST leave every other plugin and the host unaffected.
+- A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid screen description — MUST be reported with its message and, where known, its source position, MUST be shown in place of that plugin's screen or written to standard error for a headless command, and MUST leave every other plugin and the host unaffected. A failure while a stop that ends the plugin is in progress is the one exception to where it is reported: it MUST be reported only as [Stopping](#stopping) states, never shown and never changing the exit status.
 - A failed plugin MUST be recoverable by reloading it, without restarting the application.
 - These guarantees MUST hold on the web as on the desktop: plugin code on the web MUST NOT be able to make a network request, read or write browser storage, reach the page, start another worker, or load a script, other than through an approved capability.
 
@@ -181,7 +183,7 @@ type Invocation = {
 
 - A command MUST receive its arguments exactly as typed. The host MUST NOT parse, reorder, or remove any of them.
 - A command MUST be able to read standard input as it arrives and write standard output and standard error as it goes; what it writes MUST reach the stream in the order written and MUST NOT be held until the command ends.
-- A command runs until the value it returned settles. A returned integer from 0 to 255 MUST be its exit status; returning nothing MUST be status 0; any other returned value, an uncaught exception, or a rejection MUST be reported on standard error and MUST be a failure.
+- A command runs until the value it returned settles. A returned integer from 0 to 255 MUST be its exit status; returning nothing MUST be status 0; any other returned value, an uncaught exception, or a rejection MUST be reported on standard error and MUST be a failure, except when it settles after SIGINT or SIGTERM has begun a stop, as the last rule of this section states.
 - The time bound in [Isolation](#isolation) applies to each synchronous run of a command, not to its lifetime. A command MAY run for as long as it is waiting on input, on a capability, or on another plugin.
 - A command MAY end by asking to open its plugin's screen. The application then opens on that screen with the arguments given, as if the plugin offered only a screen. Asking when the plugin offers no screen MUST be a plugin failure.
 - A command MUST NOT draw to the terminal by any means other than writing text to its streams. Interaction with the user belongs to the screen.
@@ -189,6 +191,7 @@ type Invocation = {
 - `terminal.columns` MUST be present exactly when standard output is a terminal whose width is known.
 - The members of `tx` that show something to the user — `tx.select`, `tx.input` and `tx.grid.select` — MUST be refused in a command, and `tx.grid.print` MUST be refused outside one. [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) and [Grid: Printing](../grid/index.md#printing) own those rules.
 - Commands MUST NOT exist on the web target.
+- A command that ends other than by handing over to its screen, and a command interrupted by a signal, stops the plugins of its process under [Stopping](#stopping). The exit status stays the command's own, or the signal's, as [Architecture: Command Line](../architecture/index.md#command-line) states; the stop notice never changes it, and neither does what a command's value settles to after a signal began the stop, nor any failure while the stop is in progress, each of which Stopping reports.
 
 #### Scenario: A command in a pipeline
 
@@ -271,13 +274,13 @@ type Plugins = {
 - A capability that takes an origin list MUST also accept `true` in its place, which allows every origin a list for that capability could name: for `fetch`, every `http` and `https` origin; for `images`, every `https` origin. The list is the default form, and the one a plugin SHOULD declare when it knows the origins it needs. Wherever a rule names the declared origins — what may be requested, and to which origin a redirect may be followed — `true` stands for every such origin. Every other rule is the same for `true` as for a list: what is sent, what is refused before anything is sent, the bounds, the redirect rule on the web, and the browser's cross-origin rules.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
-- **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Reading the clipboard is not offered; text the user pastes into a screen reaches it without this capability, under [UI: Paste](../ui/index.md#paste), and is all of the clipboard the plugin is given. The text a plugin may write in one call is bounded.
-- **`browse`** — opening an address in the user's browser, or in the mail client for `mailto`, from the plugin's own code. A link the user follows opens without it, under [UI: Links](../ui/index.md#links). `tx.browse(url)` MUST return nothing, and MUST NOT wait for the address to open or tell the plugin whether it did. The address MUST pass the check UI: Links defines and MUST be opened as its serialisation; an address the check refuses MUST be refused with an error naming the capability and saying why. A call MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused, and only once for each such key: a second call while answering the same key MUST be refused. At any other time it MUST be refused. In a headless command it MUST be refused as a capability the target does not provide, because a command has no window to open an address from. The address is then opened as UI: Links opens a link: handed to the platform's handler for its scheme on the desktop, and opened by the page on the web, which opens nothing when it holds no user activation; by then the call has returned, and nothing fails. Approval of `browse` MUST say that the plugin can open web addresses in the user's browser and mail addresses in their mail client while the user presses a key in it.
+- **`clipboard`** — writing text to the system clipboard. A write MUST be honoured only while the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. Reading the clipboard is not offered; text the user pastes into a screen reaches it without this capability, under [UI: Paste](../ui/index.md#paste), and is all of the clipboard the plugin is given. The text a plugin may write in one call is bounded.
+- **`browse`** — opening an address in the user's browser, or in the mail client for `mailto`, from the plugin's own code. A link the user follows opens without it, under [UI: Links](../ui/index.md#links). `tx.browse(url)` MUST return nothing, and MUST NOT wait for the address to open or tell the plugin whether it did. The address MUST pass the check UI: Links defines and MUST be opened as its serialisation; an address the check refuses MUST be refused with an error naming the capability and saying why. A call MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused, and only once for each such key: a second call while answering the same key MUST be refused. At any other time it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. In a headless command it MUST be refused as a capability the target does not provide, because a command has no window to open an address from. The address is then opened as UI: Links opens a link: handed to the platform's handler for its scheme on the desktop, and opened by the page on the web, which opens nothing when it holds no user activation; by then the call has returned, and nothing fails. Approval of `browse` MUST say that the plugin can open web addresses in the user's browser and mail addresses in their mail client while the user presses a key in it.
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
 - **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded, except a streamed one, which [Streamed Responses](#streamed-responses) bounds instead. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
 - **`images`** — showing pictures from the declared origins, by naming their `https` address in an image's `src`, which [UI: Remote Images](../ui/index.md#remote-images) owns. The host requests and keeps the pictures; the plugin is given none of their bytes, and is not told whether a picture loaded or how large it is. `images` gives nothing else: reading a response from the same origins needs `fetch`. What a refused or failed picture shows is UI: Remote Images's to say; nothing throws. Approval of `images` declared as an origin list MUST show every declared origin and say that the plugin can load and show pictures from them; approval of `images` declared as `true` MUST instead show a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network, as [Approval](#approval) states for both.
 - **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
-- **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
+- **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
 
 #### Scenario: An undeclared origin is refused
@@ -373,7 +376,7 @@ type FetchChunk = {
 - `close()` MUST close a stream that is not settled whenever it is called, including while a step of the iteration is waiting for a chunk and after the server has ended the body with chunks still held: it drops the connection if one is still open and discards whatever is held, so no held chunk is delivered; a step that was waiting MUST resolve as finished (`{ done: true }`) rather than reject, and every later step MUST resolve as finished. On a settled stream, and when called again, it MUST do nothing. A `for await` loop waiting on a silent server cannot leave until a step resolves, so `close()` called from elsewhere in the plugin — a sleep that times the stream out, a key that cancels it — is how it is stopped.
 - Leaving the iteration between chunks — `break`, `return` or an exception out of a `for await` loop, or calling the iterator's `return` — MUST close a stream that is not settled exactly as `close()` does, held chunks included.
 - Closing a stream whose connection is still open MUST drop the connection at once, whatever the server is doing: a close MUST NOT wait for the server to send another byte, so a stream whose server has gone silent is closed as promptly as one that is sending.
-- Chunks MUST be delivered to the plugin as they arrive, except that while its screen is shown they are paced by drawing, as [UI: Screens](../ui/index.md#screens) states.
+- Chunks MUST be delivered to the plugin as they arrive, except that while its screen is shown and it is not being stopped they are paced by drawing, as [UI: Screens](../ui/index.md#screens) states.
 - Every open stream MUST be closed, as promptly as `close()` closes it, when its plugin fails, is reloaded, or exits, or, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data. A provider cannot return one, or pass one on, under [Provided Capabilities](#provided-capabilities), which stays a matter of calls and their results.
 
@@ -450,12 +453,12 @@ tx.command(async () => {
 - A plugin MUST NOT run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, the owner's version is outside the accepted range, the owner is itself refused or withheld, or the declarations form a cycle. The diagnostic MUST name the plugin that is needed, the range that was asked for, what was found, and the remedy. The host MUST NOT install, update, or approve anything in order to satisfy a `uses`.
 - Arguments and results MUST be plain data and MUST cross as copies; a function, a class instance, or anything else that is not plain data MUST make the call reject. A call to a function the provider does not offer MUST reject with an error naming it. The size of a call's arguments and of its result is bounded.
 - Every call MUST carry the identity of the calling plugin, supplied by the host. A caller MUST NOT be able to set or alter it.
-- The host MUST NOT load a plugin because another plugin declares that it uses it. A provider that is not already running MUST be loaded when a call first reaches it. It runs in its own isolate under [Isolation](#isolation), and there MUST be exactly one running instance of a plugin per running `tx`: every caller reaches the same instance, and so do the plugin's own screen and command when it has them.
+- The host MUST NOT load a plugin because another plugin declares that it uses it. A provider that is not already running MUST be loaded when a call first reaches it, except before a stop under way has finished, when [Stopping](#stopping) refuses the call instead. It runs in its own isolate under [Isolation](#isolation), and there MUST be exactly one running instance of a plugin per running `tx`: every caller reaches the same instance, and so do the plugin's own screen and command when it has them.
 - Calls MUST be delivered to a provider in the order they were made. A call lasts until the value the provider's function returned settles.
 - A provider acts with its own approved capabilities and no others. Using a provider MUST NOT give the caller any capability: the caller receives results, and nothing else.
 - A provider answering a call is not answering a key and is not showing a screen. The `clipboard` capability's key-press rule is therefore not met by a call, and the members of `tx` that show something are refused, as [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) states. A provider MAY return [UI](../ui/) description nodes as data for the caller to place in its own screen; it MUST NOT be able to draw on a caller's screen.
-- An exception or rejection in a provider's function MUST reject the caller's promise with the provider's message, and MUST NOT be a plugin failure of the caller. When a provider itself fails, every call waiting on it MUST reject, the callers MUST keep running, and the next call MUST start the provider afresh, from its definition as it was last loaded or reloaded.
-- Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also start afresh every provider it uses, directly or through other providers, so that an edited provider takes effect. A call another plugin was waiting on from such a provider MUST reject, exactly as when a provider fails.
+- An exception or rejection in a provider's function MUST reject the caller's promise with the provider's message, and MUST NOT be a plugin failure of the caller. When a provider itself fails, every call waiting on it MUST reject, the callers MUST keep running, and the next call MUST start the provider afresh, from its definition as it was last loaded or reloaded, unless a stop under way has not yet finished, until which [Stopping](#stopping) refuses that call from every caller, and the first call once it has finished starts it afresh. A provider that fails while a stop that ends it is in progress is reported as Stopping states.
+- Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also start afresh every provider it uses, directly or through other providers, so that an edited provider takes effect. Such a provider is stopped with the reloaded plugin under [Stopping](#stopping), and goes on answering calls until that stop ends. A call another plugin was still waiting on from it when the stop ended MUST reject, exactly as when a provider fails, and the first call once the stop has finished MUST start it afresh.
 - Removing a marketplace SHOULD report the plugins of other marketplaces that use what it provides.
 - Provided capabilities MUST work the same on every target and in headless commands, where the providers a command uses run in the same process for as long as the command does.
 - A provider's `version` is its author's promise: changing a provided function so that existing callers break SHOULD be released as a new major version.
@@ -489,6 +492,235 @@ tx.command(async () => {
 - **GIVEN** a provider that returns the caller it was told about
 - **WHEN** two plugins of different marketplaces call it
 - **THEN** each receives its own marketplace and plugin name, and neither could have supplied another's
+
+### Stopping
+
+A plugin keeps what it has not yet written in memory: a draft, a cursor, a cache. When `tx` stops it on purpose, the plugin is told first and given a moment to save.
+
+```ts
+/** Called once when tx stops the plugin on purpose. tx waits for the promise it returns, within a bound. */
+stopping(handler: () => void | Promise<void>): void;
+```
+
+A *stop* is `tx` ending running plugins on purpose. There are exactly these:
+
+| Stop | Plugins it stops |
+|---|---|
+| Quitting the application: F10, a request to close the window, or SIGINT or SIGTERM, under [Architecture: Application Shell](../architecture/index.md#application-shell) and [Architecture: Command Line](../architecture/index.md#command-line) | Every running plugin |
+| Reloading a plugin, under [Architecture: Application Shell](../architecture/index.md#application-shell) | That plugin and the running providers it uses, directly or through other providers |
+| A headless command ending, because the value it returned settled without the command handing over to its screen, or because SIGINT or SIGTERM arrived while it ran | Every running plugin of the process |
+| On the web, the page being discarded, under the rules for the web below | Every running plugin of the page |
+
+- `tx.stopping(handler)` MUST register the plugin's stop handler. It MUST be called while the entry module evaluates and at most once: calling it afterwards, or a second time, MUST be a plugin failure, exactly as for `tx.mount`, `tx.command` and `tx.provide`. A `handler` that is not a function MUST make the call throw. Registering a handler offers nothing: a plugin that registers one and offers no screen, command or provided capability still fails under [Plugin Model](#plugin-model).
+- Registering and being notified MUST need no capability and no declaration, and MUST be offered on every target, to a screen, a provider and a command alike.
+- The plugins a stop *notifies* are those it ends that registered a handler, whose entry module finished evaluating, and that have not failed. Each plugin MUST be given the notice at most once.
+- `tx` MUST NOT give the notice on any other occasion. Returning to the home screen, opening another plugin, and a command handing over to its screen leave the plugin running and are not stops. A plugin failure is not a stop: a plugin that has failed MUST NOT be given the notice, and neither is a provider started afresh because it failed. Nothing can be run when the process is killed, crashes or loses power.
+- A stop begins at the moment it is asked for: F10 is pressed, the window is asked to close, a signal arrives, F8 is pressed, or a command's value settles. The bound is measured from then, wherever the plugin's code is at that moment. `tx` runs one plugin's code at a time, so a run in progress then goes on, its time counting against the stop's bound, until it returns, exceeds the bound on one synchronous run, or, when it is a run of a plugin the stop ends, the stop ends.
+- `tx` MUST call the handlers one at a time, each as its own run: first that of the plugin the stop is about — the plugin on screen for a quit or a reload, the command's plugin at the end of a command — and then those of the other plugins it notifies, in the order they started. Each handler MUST be called as soon as the previous handler's run has returned, without waiting for a promise it returned. Between those runs and after them, `tx` MUST go on running every plugin being stopped as at any other time: what one was waiting on is still delivered, and each answers calls from other plugins, including others being stopped.
+- The stop ends when every handler has been called and has returned something other than a promise or had its promise settle, or when the bound [Initial Limits](#initial-limits) sets has passed since the stop was asked for, whichever comes first; a stop that notifies no plugin ends at once. The bound is for the whole stop, not for each plugin. A handler not yet called when the bound passes MUST NOT be called. The bound limits the code of the plugins the stop ends: a run of one of them still going when it passes MUST be stopped then, and none of their code runs after the stop ends. Their code therefore never delays an exit or a reload by more than the bound after it was asked for; only the storage work below may go on after it.
+- A stop has *finished* once it has ended and the storage work below is done. `tx` MUST exit, or start the reloaded plugin afresh, as soon as the stop has finished. A reload is the only stop that leaves plugins running; their code is not the stop's to cut short, so the reloaded plugin starts afresh once a run of theirs still going has returned.
+- Repeating the request that began a stop MUST end it at once, as the bound passing would: another F10, request to close the window, SIGINT or SIGTERM during a quit or at the end of a command, and another F8 during a reload. A run of a plugin the stop ends that is going when the stop ends, by the bound or by a repeated request, MUST be stopped then, without waiting for it to return, a run that was already in progress when the stop was asked for included. A run that is inside a host storage operation when the stop ends — on the desktop a write or removal is performed inside the run that asks for it — runs no plugin code meanwhile: the operation is finished, as storage work that may outlast the bound, and the run MUST be stopped the moment control would return to its code, by the stop and not as a failure of the bound on one synchronous run, so that no plugin code runs after the stop has ended. The bound and a repeated request MUST NOT stop a run of a plugin the stop does not end: it goes on under its own bound on one synchronous run and the rules of any other time, and exceeding that bound is that plugin's own failure, as it would be without the stop. Because a quit ends every plugin, this matters only for a reload, which MUST NOT disturb a plugin other than the reloaded one and its providers, as [Architecture: Application Shell](../architecture/index.md#application-shell) requires. A quit asked for during a reload, before the reloaded plugin has started afresh — F10, a request to close the window, SIGINT or SIGTERM, or on the web the page being discarded — MUST end the reload's stop at once, exactly as a repeated F8 would: the reloaded plugin and its providers have their code stopped, are not notified again, and a handler of theirs not yet called is never called; their storage requests that reached `tx` are processed under the next rule; and nothing the reload ended is started afresh. The quit is then a stop of its own over every plugin still running, which notifies the plugins the reload left running, with its bound measured from the moment the quit was asked for. On the web it follows the rules for the page being discarded below, and waits for nothing.
+- Every `tx.storage` write and removal that reached `tx` before the stop ended MUST be processed, in the order asked, before `tx` exits and before the reloaded plugin or any provider it uses is started afresh, whatever later becomes of the run that asked for it — it returns, fails, or is stopped by the bound or a repeated request — and even when processing them takes `tx` past the bound or past a repeated request. A request reaches `tx` when the host takes it up: on the desktop as the plugin makes it, and on the web when the page takes the worker's message carrying it, which it does as those messages arrive. A request that had not reached `tx` when the stop ended — on the web, one the page had not taken when it ended the plugin's worker — MUST NOT be processed. Processing is what it is at any other time, under [Config: Plugin Storage](../config/index.md#plugin-storage) and [Config: Reading and Writing](../config/index.md#reading-and-writing): a write or removal the host accepts is performed and replaces the key's value whole, and one that is refused — by a plugin not approved for `storage`, or over a bound — or that fails rejects and changes nothing. Its outcome reaches the plugin only while the stop has not ended. A write already being performed is finished, and is never cut short. Stopping a plugin's code never waits for this work beyond an operation its run is inside, under the rule above: no plugin code runs after the stop has ended, and only the exit and the fresh start wait for the rest of the storage work to be done. Because a write replaces a value whole, a process killed even while one is performed leaves the key's previous value or its new one.
+- While a plugin is being stopped, every member of `tx` MUST behave as at any other time, except for the refusal of a call that would start a provider, in the next rule, and:
+  - `tx.select`, `tx.input` and `tx.grid.select` MUST be refused, because nothing is shown during a stop; a dialog already open stays unanswered.
+  - A command's `open` MUST be refused, because the process is ending.
+  - `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` MUST be refused from the moment the stop is asked for, even in a run still answering a key the user pressed before it, such as a run already in progress then. No key, pointer event or paste is delivered during a stop, as [Architecture: Application Shell](../architecture/index.md#application-shell) states, so no later run answers one either. A plugin a reload leaves running is not being stopped, and their rules apply to it as at any other time.
+- From the moment a stop is asked for until it has finished — while it waits, and after it has ended while its storage work is done — `tx` MUST NOT start a provider, or start one afresh, for any caller: a plugin being stopped, and a plugin a reload leaves running, alike. A call through `tx.use` from any plugin to a provider that is not running — never started, failed before the stop, or failed during it — MUST reject with an error saying that `tx` is stopping. A call to a provider that is running, one being stopped included, MUST be delivered as at any other time. Once the stop has finished, the first call starts the provider under [Provided Capabilities](#provided-capabilities), afresh when it failed or the reload retired it. Only a reload leaves plugins running to make a call between a stop's end and its finish: at a quit or the end of a command no plugin's code runs after the stop ends, and `tx` exits once it has finished.
+- A plugin being stopped is asked for no description, and the chunks of a streamed response are not held for one to be drawn, under [UI: Screens](../ui/index.md#screens); a handler reading a stream takes its chunks as they arrive.
+- For a plugin given the notice, whatever this spec ends when a plugin is reloaded or exits, or when its command ends — a pending sleep, an open stream, a request still in flight — ends when the stop ends instead, whether it was begun before the notice or during it.
+- A plugin can fail while a stop that ends it is in progress: its handler throws, returns a promise that rejects or exceeds the bound on one synchronous run, or any other run of its own — answering a call, continuing after an asynchronous result, a command's value settling after a signal, or a run already in progress when the stop was asked for — meets a plugin failure under [Isolation](#isolation). The failure ends that plugin as it would at any other time: none of its code runs again, its handler is never called if it has not been, and calls waiting on it reject as [Provided Capabilities](#provided-capabilities) states. Such a failure, a handler still pending when the stop ends, and a handler the stop ended before calling MUST NOT be shown as a diagnostic or change the exit status, and none of them affects another plugin's notice. On the desktop `tx` MUST write one line to standard error for each, naming the plugin and what happened: the failure's message, with its source position where known; that the handler did not finish before the stop ended; or that the stop ended before it was notified. On the web it MUST write that line to the browser's console. A run that the stop's bound or a repeated request stops is not a failure and has no line of its own. A plugin a reload leaves running is not being stopped: its failure during the reload's wait MUST be reported as at any other time, under [Isolation](#isolation).
+
+On the web, a reload is a stop as on the desktop, because the page that waits stays open. Closing, reloading or leaving the page is not one `tx` can wait for:
+
+- When the page is hidden and is not being kept in the browser's back-forward cache, the page MUST send the notice to every running plugin that registered a handler and has not already been notified, and MUST NOT wait for it. A page discarded during a reload ends that reload's stop first, as a quit does under the rules above. The browser may end a plugin before or while its handler runs, and nothing a handler asks of `tx` afterwards, storage writes included, is guaranteed to be done.
+- A `tx.storage` write whose promise resolved before the page was hidden MUST still hold its value when the page is next opened.
+- Hiding the page in any other way — showing another tab, minimising the window — MUST NOT give the notice. A page kept in the back-forward cache is frozen with its plugins, not stopped, and they continue when it is shown again; when the browser later discards it from that cache, no notice is given.
+
+#### Scenario: Saving on quit
+
+- **GIVEN** a plugin approved for `storage` that keeps a draft in memory as the user types, and whose stop handler writes the draft under `draft`
+- **WHEN** the user types a line and presses F10
+- **THEN** the handler is called once, the value under `draft` is the line typed, and the process exits 0 once the handler's promise has settled, without waiting for the bound
+
+#### Scenario: A handler that never finishes
+
+- **GIVEN** a plugin whose stop handler returns a promise that never settles
+- **WHEN** the user presses F10
+- **THEN** the process exits 0 when the bound has passed since F10 and not before, and standard error names the plugin and says it did not finish before the stop ended
+
+#### Scenario: A run in progress counts against the bound
+
+- **GIVEN** a plugin whose key handler runs synchronously for 900 milliseconds, and whose stop handler returns a promise that never settles
+- **WHEN** the user presses the key, and presses F10 300 milliseconds later
+- **THEN** the stop handler is called once the key's run has returned, 600 milliseconds after F10, and the process exits when the bound has passed since F10, not since the key's run returned
+
+#### Scenario: Pressing F10 again ends the wait
+
+- **GIVEN** the same plugin
+- **WHEN** the user presses F10, and F10 again half a second later
+- **THEN** the process exits at the second press
+
+#### Scenario: Pressing F10 again stops a busy plugin at once
+
+- **GIVEN** a plugin with a stop handler whose key handler runs synchronously for 900 milliseconds
+- **WHEN** the user presses the key, F10 100 milliseconds later, and F10 again 200 milliseconds after that
+- **THEN** the key's run is stopped at the second F10 without running to its end, the stop handler is never called, standard error names the plugin as not notified before the stop ended, and the process exits at the second press
+
+#### Scenario: Quitting during a reload
+
+- **GIVEN** `notes` on screen, approved for `storage`, with a stop handler that asks to write `"saved"` under `draft` and then awaits a promise that never settles; and `clock`, approved for `storage`, which the user opened and then left by opening `notes` through a launcher, with a stop handler that writes its count
+- **WHEN** the user presses F8 on `notes`, and F10 500 milliseconds later
+- **THEN** the reload's stop ends at F10 with standard error naming `notes` as not finishing, `notes`'s handler is not called again and `notes` is not started afresh, `clock`'s handler is called once, both writes land, and the process exits 0 once `clock`'s handler has settled, which is before the bound has passed since F10
+
+#### Scenario: A reload leaves another plugin's run alone
+
+- **GIVEN** a plugin `clock` the user opened and then left by opening `notes` through a launcher, where `clock` keeps a count in memory and, each time a sleep it awaits resolves, runs synchronously for 900 milliseconds before sleeping again; and `notes`, on screen, with a stop handler
+- **WHEN** one of `clock`'s runs begins, the user presses F8 on `notes` 100 milliseconds later, and F8 again 100 milliseconds after that
+- **THEN** `clock`'s run goes on to its end and is not reported as a failure, the stop ends at the second F8 with `notes`'s handler never called and standard error naming `notes` as not notified before the stop ended, `notes` starts afresh once `clock`'s run has returned, and `clock` shows its count unchanged when the user returns to it
+
+#### Scenario: A write refused while stopping changes nothing
+
+- **GIVEN** a plugin approved for `storage` holding `"old"` under `draft`, whose stop handler writes a value larger than one value's bound under `draft`, then writes `"new"` under `note`
+- **WHEN** the user presses F10
+- **THEN** the first write rejects as it would at any other time and `draft` still holds `"old"`, `note` holds `"new"`, and the process exits once the handler has settled
+
+#### Scenario: Reloading saves through a provider
+
+- **GIVEN** a plugin `notes` approved for nothing, using a provider `vault` approved for `storage` that `notes` has already called, each with a stop handler, where `notes`'s handler calls a function of `vault` that writes a value and `vault`'s handler writes another
+- **WHEN** the user presses F8 on `notes`
+- **THEN** both handlers are called, `vault` answers the call made from `notes`'s handler, both values are written before the reloaded `notes` evaluates its entry module, and the next call to `vault` starts it afresh
+
+#### Scenario: Handlers are called in turn within the bound
+
+- **GIVEN** a plugin `a` on screen and plugins `b`, `c` and `d` started after it in that order, each with a stop handler that runs synchronously for 800 milliseconds, and no plugin code running
+- **WHEN** the user presses F10
+- **THEN** the handlers of `a` and `b` run to the end, the run of `c`'s handler is stopped when the bound passes, `d`'s handler is never called, standard error names `c` as not finishing and `d` as not notified before the stop ended, and the process exits 0 when the bound has passed
+
+#### Scenario: A write made before a run is stopped is kept
+
+- **GIVEN** a plugin approved for `storage` holding `"old"` under `draft`, whose stop handler asks to write `"saved"` under `draft` and then, without awaiting the write, runs synchronously for 900 milliseconds
+- **WHEN** the user presses F10, and presses it again 500 milliseconds later
+- **THEN** the handler's run is stopped at the second press without running to its end, standard error names the plugin as not finishing, the process exits once the write is done, and a later read of `draft` resolves with `"saved"`
+
+#### Scenario: A busy plugin on the web is stopped on time while its write finishes
+
+- **GIVEN** a plugin approved for `storage` on the web, whose stop handler asks to write a value under `draft` and then, without awaiting the write, runs synchronously for 900 milliseconds, where performing the write takes longer than a second
+- **WHEN** the user presses F8, and presses it again 500 milliseconds later
+- **THEN** the handler's run is stopped at the second press, the write is finished after it, and the reloaded plugin starts only once the write is done and reads the value
+
+#### Scenario: A slow write outlasts the bound
+
+- **GIVEN** a plugin approved for `storage` whose stop handler writes a value of 4 MiB after a synchronous run of 900 milliseconds, where performing the write takes longer than what remains of the bound
+- **WHEN** the user presses F10, and presses it again while the write is being performed
+- **THEN** the write is finished before the process exits, after the bound has passed; on the desktop, where the write is performed inside the handler's run, that run is stopped as soon as the write returns, runs none of its code after the second press, and is not reported as a failure; and a later read resolves with the whole value
+
+#### Scenario: A provider is not started while a reload's write is processed
+
+- **GIVEN** on the web, `notes` on screen, approved for `storage`, using a provider `vault` that it has already called, whose stop handler asks to write a value under `draft`, where performing the write takes longer than a second, and then awaits a promise that never settles; and `clock`, which the user opened and then left by opening `notes` through a launcher, and which calls a function of `vault` each time a sleep it awaits resolves
+- **WHEN** the user presses F8 on `notes`, and presses it again 500 milliseconds later
+- **THEN** the stop ends at the second press; a call `clock` makes after that while the write is still being performed rejects with an error saying that `tx` is stopping, and `vault` is not loaded for it; `notes` starts afresh once the write is done; and the first call `clock` makes after that starts `vault` afresh and resolves
+
+#### Scenario: A provider is not started during a stop
+
+- **GIVEN** a plugin `notes` that uses a provider `vault` which is not running, and whose stop handler calls a function of `vault`
+- **WHEN** the user presses F10
+- **THEN** the call rejects with an error saying that `tx` is stopping, `vault` is never loaded, and the process exits once the handler has settled
+
+#### Scenario: A plugin a reload leaves running cannot restart a provider during the stop
+
+- **GIVEN** `notes` on screen, using a provider `vault` that it has already called, where `notes`'s stop handler calls a function of `vault` that runs forever and then awaits a promise that never settles; and `clock`, which the user opened and then left by opening `notes` through a launcher, and which calls another function of `vault` each time a sleep it awaits resolves
+- **WHEN** the user presses F8 on `notes`
+- **THEN** `vault` fails when that run exceeds the bound on one synchronous run; a call `clock` makes after that and before the stop has finished rejects with an error saying that `tx` is stopping, `vault` is not loaded for it, and `clock` keeps running; `notes` starts afresh when the bound has passed since F8; and the first call `clock` makes after that starts `vault` afresh and resolves
+
+#### Scenario: A stream is read while stopping
+
+- **GIVEN** a plugin approved for `fetch` whose stop handler streams a response of three chunks a hundred milliseconds apart and writes what it read
+- **WHEN** the user presses F10
+- **THEN** each chunk reaches the handler as it arrives, with no description drawn, the value written holds all three, and the process exits once the handler has settled
+
+#### Scenario: Leaving a screen is not a stop
+
+- **GIVEN** a plugin with a stop handler that counts its calls in storage
+- **WHEN** the user presses F9, opens another plugin through a launcher, returns to the first, and then presses F10
+- **THEN** the handler has been called exactly once, at F10
+
+#### Scenario: A failed plugin is not notified
+
+- **GIVEN** a plugin with a stop handler whose key handler throws
+- **WHEN** the user presses the key, and then F10
+- **THEN** the diagnostic replaces its screen, the stop handler is never called, and the process exits at once
+
+#### Scenario: A command saves before it exits
+
+- **GIVEN** a plugin approved for `storage` whose command returns 3 and whose stop handler awaits a write
+- **WHEN** the user runs the command
+- **THEN** the value is written, and the process exits with status 3 once the handler's promise has settled
+
+#### Scenario: An interrupted command
+
+- **GIVEN** a plugin whose command waits on standard input and whose stop handler writes a value
+- **WHEN** the process is sent SIGTERM while the command waits
+- **THEN** the handler is called, the value is written, and the process exits with status 143
+
+#### Scenario: A handler that throws changes nothing
+
+- **GIVEN** a plugin whose command returns 0 and whose stop handler throws `"disk full"`
+- **WHEN** the user runs the command
+- **THEN** the process exits 0, and standard error carries one line naming the plugin and `disk full`
+
+#### Scenario: A provider that fails while stopping is not shown
+
+- **GIVEN** a plugin `notes` on screen, using a provider `vault` that `notes` has already called, where `notes`'s stop handler calls a function of `vault` that runs forever and then awaits a write
+- **WHEN** the user presses F8 on `notes`
+- **THEN** `vault` is stopped when that run exceeds the bound on one synchronous run, the call from `notes`'s handler rejects and its write lands, standard error carries one line naming `vault` and the exceeded bound, no diagnostic is shown, and `notes` starts afresh on its screen once its handler has settled
+
+#### Scenario: A plugin a reload leaves running fails as usual
+
+- **GIVEN** a plugin `clock` the user opened and then left by opening `notes` through a launcher, where each time a sleep `clock` awaits resolves it runs forever; and `notes`, on screen, with a stop handler whose promise never settles
+- **WHEN** one of `clock`'s runs begins, and the user presses F8 on `notes` 100 milliseconds later
+- **THEN** `clock` is stopped when its run exceeds the bound on one synchronous run, standard error carries no line naming `clock`, `notes` starts afresh when the bound has passed since F8, and returning to `clock` shows the diagnostic in place of its screen
+
+#### Scenario: A key pressed before the stop no longer counts
+
+- **GIVEN** a plugin approved for `clipboard`, `browse` and `plugins`, with a stop handler that returns at once, whose handler for a key runs synchronously for 300 milliseconds and then writes to the clipboard, opens an address and opens another plugin
+- **WHEN** the user presses the key, and presses F10 100 milliseconds later
+- **THEN** the key's run goes on to its end, all three calls are refused, the clipboard is unchanged, no address and no plugin is opened, and the process exits once the stop handler has returned
+
+#### Scenario: Nothing is shown during a stop
+
+- **GIVEN** a plugin whose stop handler calls `tx.input` and then `tx.clipboard.write`
+- **WHEN** the user presses F10
+- **THEN** both calls are refused, nothing is drawn, and the process exits once the handler has settled
+
+#### Scenario: A registration after evaluation fails
+
+- **GIVEN** a plugin whose key handler calls `tx.stopping`, and another whose entry module calls it twice
+- **WHEN** the first plugin's key is pressed, and the second plugin is opened
+- **THEN** the first fails with a diagnostic saying `tx.stopping` was called after the entry module finished evaluating, and the second with one saying it was called more than once
+
+#### Scenario: Closing the page during a reload
+
+- **GIVEN** on the web, `notes` on screen with a stop handler whose promise never settles, and `clock`, which the user opened and then left by opening `notes` through a launcher, with a stop handler
+- **WHEN** the user presses F8 on `notes`, and closes the page 500 milliseconds later
+- **THEN** the page sends the notice to `clock` and not again to `notes`, and waits for neither
+
+#### Scenario: A reload on the web waits for the handler
+
+- **GIVEN** a plugin approved for `storage` on the web, whose stop handler awaits a write
+- **WHEN** the user presses F8
+- **THEN** the write has landed before the reloaded plugin starts, and the reloaded plugin reads the value
+
+#### Scenario: A page that closes keeps what was written
+
+- **GIVEN** a plugin approved for `storage` on the web whose key handler writes a value and shows when the write has resolved
+- **WHEN** the write has resolved, and the user closes the page and opens the deployment again
+- **THEN** the plugin reads the value
+
+#### Scenario: Another tab is not a stop
+
+- **GIVEN** a plugin on the web with a stop handler that counts its calls in storage
+- **WHEN** the user shows another tab and comes back
+- **THEN** the handler has not been called, and the plugin goes on as it was
 
 ### Approval
 
@@ -969,6 +1201,18 @@ Access requested at run time can be requested at a moment chosen to be approved 
 
 A promise that resolves later reaches nothing outside the plugin: it reveals nothing and sends nothing, so there is nothing for the user to approve. What a timer could cost — a plugin running without pause — is bounded by the shortest sleep and by the bound on each synchronous run. The engines' own timer globals stay absent because they differ between engines and targets; one member of `tx` behaves the same everywhere, and its results reach the screen through the delivery every other result uses.
 
+### Why a Stop Notice, and Only One
+
+A plugin that saves as it goes loses nothing when it stops, and on the desktop a storage write is already kept when it is performed. What a plugin loses is what it has not written yet, because writing on every keystroke is wasteful and a plugin cannot tell when it is about to be stopped. One handler, called once, at the moments `tx` itself decides to stop a plugin, closes that gap and no more. It is registered like a screen, a command or a provider, once while the entry module evaluates, so whether a plugin has one is settled when it loads, and a second registration is the mistake it is for those. It is given no argument: what to save does not depend on why the plugin stops, and an argument can be added later without breaking a plugin. It is not the first of a family of lifecycle events: leaving a screen keeps a plugin running, so there is nothing to tell it there.
+
+The wait is bounded for the whole stop, not for each plugin, so that plugin code never keeps `tx` from quitting for longer than two seconds however many plugins are running. It is measured from the moment the stop is asked for, and a run already going then counts against it, because the user's two seconds start when they press the key, not when the host gets round to it; the bound, or a repeated request, stops that run wherever its code is rather than waiting for it to return, letting only a host storage operation it is inside return first, when it belongs to a plugin the stop ends. A run of any other plugin, which only a reload leaves running, is left to finish: stopping it would destroy the state of a plugin the user did not reload, and its own run bound already limits it. The host runs one plugin's code at a time, so handlers are called in turn, each as soon as the previous one's synchronous run returns rather than when its promise settles: every handler is called within its first moments unless handlers spend the bound on synchronous work, and then the ones left are skipped and named. The plugin the stop is about goes first, because it is the one the user was working with; the others follow in the order they started, which needs no knowledge of who uses whom. Every plugin being stopped keeps running and answering calls until the stop ends, so a plugin that saves through a provider reaches it whichever was called first. No provider is started during a stop, for any caller: one started for a plugin being stopped would join a stop that never notified it, and one started for a plugin a reload leaves running could be a provider the reload is about to retire and start again at once. Refusing every caller alike keeps the rule simple, and the refusal lasts until the stop has finished, the moment the reloaded plugin starts afresh, after which the first call starts the provider as usual. It outlasts the wait by the storage work alone, because the providers a reload retires are started afresh only once that work is done, and a provider started before then would be one the reload has not finished with. On the desktop a write is performed as it is asked for, so only the web, where the page carries a write on after the worker that asked for it has stopped, has such a gap.
+
+The bound governs plugin code and not the host's storage work. A write the plugin asked for is processed even past the bound, because a save that does not land is the failure the notice exists to prevent, and a write in progress is blocking file or database work that nothing can interrupt safely. Processing it is no different from any other time: a write the plugin may make and that fits lands, and one that is refused or fails is refused or fails, as it would have been a second earlier. A request is processed once it has reached the host, whatever becomes of the run that made it afterwards, because on the desktop it is performed as it is made, before the run goes on, and a later interruption cannot undo it; on the web the page takes requests from the worker as they arrive and starts each write then, and one the page never took is lost with the worker. That work is bounded by the requests that had reached the host when the stop ended, and every write replaces a value whole, so even a process killed during it leaves the old value or the new one. Everything else a plugin may do goes on as usual within the bound, except what needs the screen or a key: nothing is drawn while plugins stop, so a dialog could not be answered, and a key pressed before the stop stops counting the moment it is asked for, because the user who has pressed F10 or F8 is no longer asking for a copy, an address or another plugin.
+
+A failure while stopping, whether in a handler or in any other run of a plugin being stopped such as a call it answers, is not shown as a diagnostic, because the screen that would show it is going away or about to be replaced by a fresh start; a plugin a reload leaves running is not going away, so its failure is shown as at any other time, and the user finds it on returning to it; standard error, or the browser's console on the web, is where an author looking for it will find it. A signal is treated as a quit because it is how a terminal, a service manager or a script asks a program to stop, and its exit status is the one the shell reported before `tx` handled the signal, so no script sees a difference. A failed plugin is not notified: its state is what made it fail, and running its code again would only repeat that.
+
+On the web the page cannot wait for a worker as it closes: a page cannot block on a message, and its event loop ends with it. The notice is still sent, because a browser that keeps the page alive a little longer lets a handler run, but nothing is promised beyond writes that had already resolved, and the manual says so. The notice is given when the page is discarded rather than whenever it is hidden: a page hidden behind another tab keeps running, and a plugin told it is stopping would save and tear down while the user expects it to be there when they come back. A page kept in the back-forward cache is frozen, not discarded, so it is given no notice either, and its plugins carry on when it is shown again.
+
 ### Why a Streamed Body Is Paced by Drawing
 
 A model's answer, a log or an event stream can arrive in hundreds of small pieces a second. Asking for a description after each would draw frames no one sees and keep the plugin running for them. Holding chunks until the previous description has been drawn bounds descriptions to the frames actually drawn, delays no chunk by more than a frame, and needs no timer. What is held is bounded, so a plugin that stops reading cannot make the host keep a body in memory. A stream's length and its pauses are the server's — a model thinking before it answers, an event stream waiting for an event — and `fetch` sets no time bound of its own, so a stream has none either; a plugin that wants one races `tx.sleep` against the stream and calls its `close()`, which ends a loop even while it waits on a silent server.
@@ -1023,6 +1267,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | One chunk of a streamed response | 64 KiB |
 | Bytes of a streamed response held for a plugin that has not taken them | 4 MiB |
 | The shortest sleep | 16 milliseconds |
+| The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |
 | Collected output of one program | 1 MiB for each of standard output and standard error |
 | Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
 | Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
@@ -1055,6 +1300,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - Approving `fetch` as `true` lets a plugin send requests to any address it chooses, and approving `images` as `true` lets it load pictures from any `https` address it chooses, the user's own machine and network included in both. The host keeps what it sends and the bounds as they are for a list, and where the approval of a list shows every declared origin, the approval of `true` states the reach plainly; whether to trust a plugin that far is the user's decision, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 - Approving `plugins` is trusting a launcher to open what the user picked. The host limits what opening can do — a key press is required, nothing passes to the opened plugin, and the opened plugin has only what the user approved for it — and does not put a confirmation between a launcher and every plugin it opens, because a launcher that needs one is no launcher.
 - Timers other than `tx.sleep`, background work while nothing has asked for the plugin, file access, environment variables, listening sockets, and clipboard reads are not offered. A paste the user makes reaches a screen under [UI: Paste](../ui/index.md#paste).
+- The stop notice is a chance to save, not a guarantee. It is not given when the process is killed, crashes or loses power, when a plugin fails, or for longer than the bound, and on the web it is given at page close without waiting. A plugin that cannot afford to lose something writes it when it changes.
 - Reduced retrieval does not reduce how much commit history is retrieved.
 - A marketplace SHOULD declare a `tx` range, so a `tx` that does not understand its manifest refuses it with a clear diagnostic.
 
@@ -1096,6 +1342,8 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0071: Size Images by Their Proportions](../../changes/0071-size-images-by-their-proportions.md)
 - [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
 - [Change 0073: Let a Plugin Allow Any Origin](../../changes/0073-let-a-plugin-allow-any-origin.md)
+- [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
+- [HTML: the `pagehide` event](https://html.spec.whatwg.org/multipage/indices.html#event-pagehide)
 - [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - [npm semver ranges](https://github.com/npm/node-semver#ranges)
@@ -1126,3 +1374,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-14 | Add the `images` capability: pictures from its `https` origins, requested and kept by the host and never given to the plugin; approval of a list shows every declared origin, and approval of `true` says plainly that the plugin can load and show pictures from any `https` address; a remote image is bounded at an address of 2,048 characters and 8 MiB received, 64 MiB are kept for one plugin, six requests are in flight for one plugin, one picture decoded at a time, and 128 MiB of pixels drawn, and a decoded raster picture at 8,192 pixels a side and 256 MiB; the ten redirects a desktop `fetch` follows are stated as a limit and bind remote images too | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
 | 2026-12-14 | `fetch`, streamed requests included, and `images` accept `true` in place of an origin list, allowing every origin a list could name, with every other rule unchanged; the list stays the default; approval of a list still shows every declared origin, and approval of `true` says plainly which addresses the plugin can then reach, any address for `fetch` and any `https` address for `images`, the user's own machine and network included; a list replaced by `true` is a wider declaration | [0073-let-a-plugin-allow-any-origin](../../changes/0073-let-a-plugin-allow-any-origin.md) |
 | 2026-12-15 | A remote image request counts as in flight until its picture is decoded, and the 64 MiB kept for one plugin include pictures that requests still in flight received in full | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
+| 2026-12-15 | Add `tx.stopping`: one handler, registered while the entry module evaluates, called once when `tx` stops the plugin on purpose — quitting, reloading, a command ending, SIGINT or SIGTERM, and on the web the page being discarded — and never after a failure or on leaving a screen; handlers are called in turn, the plugin the stop is about first and the rest in the order they started, while every plugin being stopped keeps running, and the code of the plugins a stop ends is given at most 2 seconds in all, measured from the moment the stop is asked for with a run already in progress counted, a handler not reached by then never being called, while a run of a plugin a reload leaves running is never cut short by the stop; storage writes and removals that reached `tx` before the stop ended are processed even past the bound, whatever becomes of the run that asked for them, landing whole or rejecting as at any other time; dialogs, a command's `open` and, from the moment the stop is asked for, the members a key gates are refused meanwhile, and no provider is started for any caller, and streamed chunks are not paced by drawing; a failure while stopping goes to standard error or the console; a quit during a reload ends the reload's stop at once and stops the plugins still running under its own bound; the notice at web page close is sent without waiting | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |

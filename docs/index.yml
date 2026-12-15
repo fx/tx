@@ -528,6 +528,7 @@ changes:
       - "0071"
       - "0072"
       - "0073"
+      - "0074"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -626,3 +627,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0053", "0065"]
+  - id: "0074"
+    name: give-plugins-a-stop-notice
+    path: changes/0074-give-plugins-a-stop-notice.md
+    description: Let a plugin register one handler that tx calls when it stops the plugin on purpose — quitting, a closed window, reloading, a command ending, SIGINT or SIGTERM — calling handlers in turn and giving the stopped plugins' code at most 2 seconds for the whole stop while storage writes that reached tx before the stop ended are still processed, with no notice on leaving a screen or after a failure, and a notice at web page close that is sent without waiting
+    spec: plugin-system
+    status: draft
+    depends_on: ["0050", "0060", "0064", "0066"]
