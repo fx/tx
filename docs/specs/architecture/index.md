@@ -6,7 +6,7 @@
 
 On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin MAY offer a headless command that reads arguments and standard input, writes standard output, and sets an exit code.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work; [Change 0075](../../changes/0075-drive-tx-without-a-window.md) plans driving `tx` without a window, tracing the window, the driven tests and release check, and the site's `llms.txt`.
 
 ## Background
 
@@ -51,14 +51,14 @@ This section applies to the desktop executable. The web target has no command li
 - The host MUST recognise exactly two root options, `--help` (`-h`) and `--version` (`-V`), and only as the first argument.
 - `--version` MUST print the version and exit successfully without reading any marketplace or running any plugin.
 - `--help` MUST print root usage to standard output and exit successfully. Root usage MUST list the host commands and the name of every installed plugin, with the description its manifest declares when it declares one.
-- The host MUST reserve the names `marketplace` and `update` for its own commands, owned by [Plugin System](../plugin-system/) and [Updates](../updates/). Host commands MUST run without opening a window and MUST NOT require a display.
+- The host MUST reserve the names `marketplace`, `update` and `drive` for its own commands, owned by [Plugin System](../plugin-system/), [Updates](../updates/) and [Driving Without a Window](#driving-without-a-window). Host commands MUST run without opening a window and MUST NOT require a display.
 - Any other first argument MUST name an installed plugin. Every argument after the name belongs to that plugin, including arguments that look like options; the host MUST NOT interpret them.
 - When the named plugin offers a command, `tx <plugin> [arguments]` MUST run that command headless under [Plugin System: Plugin Commands](../plugin-system/index.md#plugin-commands). When it offers only a screen, the same invocation MUST open the application on that screen and hand it the arguments. A plugin that offers neither MUST be reported as an error.
 - A first argument that is neither a root option, a host command, nor an installed plugin MUST be reported as an unknown command on standard error, naming it and `tx --help`, and MUST exit non-zero.
 - Resolving a name MUST read only what is installed. It MUST NOT contact a remote, and it MUST NOT run any plugin other than the one named and, when that plugin calls them, the plugins it declares it uses under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities).
 - A headless invocation MUST write results to standard output and diagnostics to standard error, and MUST NOT open a window unless the command asks to open its screen.
 - Exit codes: a host command or headless plugin command that succeeds MUST exit 0. A host failure MUST exit 1. A plugin command's own exit status MUST become the process exit status. An application session the user ends normally MUST exit 0. Failing to open a window MUST exit 1 with a diagnostic on standard error. A run that SIGINT or SIGTERM ends exits as the next rule states.
-- While the application or a plugin command runs, SIGINT and SIGTERM MUST NOT end the process at once. Each MUST begin a stop of every running plugin under [Plugin System: Stopping](../plugin-system/index.md#stopping), and once that stop has finished — ended, and its storage work done, in Plugin System: Stopping's term — the process MUST exit with status 130 for SIGINT and 143 for SIGTERM, whatever a command returns meanwhile. A repeated signal ends the wait as Plugin System: Stopping states. Host commands keep the signals' default effect.
+- While the application or a plugin command runs, the application driven by `tx drive serve` included, SIGINT and SIGTERM MUST NOT end the process at once. Each MUST begin a stop of every running plugin under [Plugin System: Stopping](../plugin-system/index.md#stopping), and once that stop has finished — ended, and its storage work done, in Plugin System: Stopping's term — the process MUST exit with status 130 for SIGINT and 143 for SIGTERM, whatever a command returns meanwhile. A repeated signal ends the wait as Plugin System: Stopping states. Host commands keep the signals' default effect.
 
 #### Scenario: Bare invocation opens the application
 
@@ -134,6 +134,125 @@ This section applies to the desktop executable. The web target has no command li
 - **WHEN** the user presses F10, then `a`, then F10 again before the sleep has resolved
 - **THEN** the window keeps showing the plugin's last screen, the plugin recorded no `a`, and the application exits 0 at the second F10
 
+### Driving Without a Window
+
+This section applies to the desktop executable. The web target has no command line; its end-to-end tests drive the built bundle in a browser engine, under [Development Conventions](#development-conventions).
+
+- `tx drive serve <socket> [<plugin> [arguments...]]` MUST resolve its arguments and first screen exactly as `tx [<plugin> [arguments...]]` does under [Command Line](#command-line) and run what that resolves to, with the differences this section states; wherever that would open the window it MUST run the application with no window, take no connection to a display server and need none, and serve the commands below on a Unix socket at `<socket>` until the application exits. The socket MUST be created before any plugin runs, so a path that is refused fails before anything starts. When the invocation ends without opening the application — a plugin command that does not open its screen, or a refusal — it MUST exit as `tx` would, and nothing it created may be left at `<socket>`.
+- The driven application MUST be the application: the same first screen, sessions, plugins, approval screen, diagnostics, reserved keys, data directory, stop on quitting and on SIGINT or SIGTERM, and exit statuses. Every key, paste and piece of typed text the driver is given MUST reach the application through the same one-at-a-time pacing the window applies under [UI: Keys](../ui/index.md#keys) and [UI: Paste](../ui/index.md#paste), and a description paced by drawing under [UI: Screens](../ui/index.md#screens) MUST count as drawn as soon as the driver has it. What a plugin is given MUST differ from a window's only as the next bullet lists: a paste shortcut delivers no text, no pointer event arrives, and no description is asked for because a picture arrived. A recorded clipboard write or address returns to the plugin as an honoured one does; a plugin that writes the clipboard and then expects a paste shortcut to paste it back can tell the difference.
+- A driven application MUST NOT read or write the system clipboard, hand an address to the user's browser or mail client, draw anything, or load, request or decode a picture. Each place a spec would do one of these says what a driven application does instead, and that is the one rule that applies to a driven run: a permitted `tx.clipboard.write` and a permitted `tx.browse` under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), and a link opened by Enter under [UI: Links](../ui/index.md#links), are recorded for `effects`, in the order they happened, and are subject to every rule that decides whether they are permitted; a paste shortcut reads no clipboard and pastes nothing, under [UI: Paste](../ui/index.md#paste), and text is pasted with `paste`; the screen is composed into cells and not drawn, under [UI: Drawing](../ui/index.md#drawing); and no picture is loaded, local or remote, so every image is laid out as one whose proportions are not known, never drawn and never shown as a placeholder, under [UI: Images](../ui/index.md#images) and [UI: Remote Images](../ui/index.md#remote-images). There is no pointer, so nothing is clicked, hovered or selected, and Ctrl+Shift+C copies nothing. `fetch`, `exec`, `storage` and `plugins` act as they do with a window.
+- The driven application MUST start at 80 columns by 24 rows, with the cell shape the window assumes for the bundled font at its default size until it measures its own.
+- `tx drive send <socket> <command> [arguments...]` MUST send one command, made of its arguments joined by single spaces with each argument's backslashes, line feeds, carriage returns and tabs escaped as `\\`, `\n`, `\r` and `\t`; MUST write the lines that follow the reply's status line to standard output; and MUST exit 0 when the reply is `ok`, and 1 when it is `busy` or `error`, when nothing answers at the path, when the socket is refused, or when the connection ends without a whole reply, saying why on standard error. It MUST give up, exiting 1, when no whole reply has arrived within 10 seconds of sending, or for `wait` within its `<most>` and 10 seconds more. It keeps the default effect of SIGINT and SIGTERM, as host commands do.
+
+The protocol:
+
+- A connection MUST carry one command: one line of UTF-8 ending in a line feed, of at most 4 MiB. The reply MUST be a status line — `ok`, `busy`, or `error` followed by a space and a message — then the reply's lines, each ending in a line feed, and then the connection MUST be closed. A line past the bound, or that is not UTF-8, MUST be answered with `error`.
+- A command is a verb and its arguments, separated by single spaces; a text argument is the rest of the line after the verb and one space. Every argument MUST be decoded: `\\` is a backslash, `\n` a line feed, `\r` a carriage return and `\t` a tab, and any other backslash, or one that ends the line, MUST be refused.
+- A command that is refused MUST be answered with `error` and MUST change nothing: no press is queued, the size is unchanged, and nothing is reset.
+- Each connection MUST be served on its own, so that no connection, whatever its client does or fails to do, delays the driven application, another connection's reply, or the acceptance of a new connection. Commands MUST take effect in the order their lines were received in full.
+- A client that has not sent its whole line within 10 seconds of connecting MUST have its connection closed without a reply, and nothing it sent takes effect. A reply that the client has not taken in full within 10 seconds of its being ready MUST be abandoned and the connection closed; what the command did stands. A client that closes its connection before its reply is ready, during a `wait` included, MUST have its reply dropped and nothing else changed.
+- At most 64 connections MUST be open at once; a connection beyond them MUST be closed at once without a reply, and the ones open are unaffected.
+
+| Command | Effect and reply |
+|---|---|
+| `key <name> [ctrl] [alt] [shift] [meta]` | Queues one press of the key a plugin would receive as `<name>` under [UI: Keys](../ui/index.md#keys) — a single character, or `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, or `f1` to `f24` — with the modifiers named, each at most once, in any order. A single character pressed with neither `ctrl`, `alt` nor `meta` types that character, in upper case when `shift` is held. F8, F9 and F10 act as they do in the window, Ctrl+Shift+C copies nothing, and a paste shortcut pastes nothing, as above. Replies `ok` once queued. |
+| `type <text>` | Queues one press for each character of the text, in order: a letter as its lower-case key, with `shift` held when it is upper case, typing itself; a space as `space`, a line feed as `enter` and a tab as `tab`; any other character as the key it names, typing itself. A text holding any other control character is refused whole. Replies `ok` once queued. |
+| `paste <text>` | Queues one paste of the text, delivered under [UI: Paste](../ui/index.md#paste), normalised and bounded there. Replies `ok` once queued. |
+| `size <columns> <rows>` | Changes the space available, each a whole number from 1 to 1,000, as resizing the window does. Replies `ok`. |
+| `screen` | Replies `ok` and the current screen: one line for each row, holding the characters its cells hold as [UI: Drawing](../ui/index.md#drawing) says anything that reads the screen as cells reads them, with trailing blanks removed. Nothing of an image, an address line, a highlight or a style is included. Before the first frame, replies `busy` with no lines. |
+| `wait [<quiet> [<most>]]` | Replies `ok` and the screen as soon as the first frame has arrived, no press is waiting or being answered, and no frame has arrived for `<quiet>` milliseconds, 250 unless given; or `busy` and the screen once `<most>` milliseconds, 10,000 unless given, have passed first. Each is a whole number from 0 to 600,000. |
+| `stats` | Replies `ok` and, for the time since `stats` was last answered or the driver started: `updates <count> gap <ms> pending <count>`, the frames received, the longest time between two, and the presses queued or being answered; then for each press answered, in order, `key <command> queued <ms> answered <ms> total <ms>`, the command that queued it, the time it waited behind earlier presses, the time from its being sent to the frame that answered it, and their sum; and, when any was answered, `keys <count> median <ms> worst <ms>` over those sums. Milliseconds have one decimal. Then starts counting afresh. |
+| `effects` | Replies `ok` and, in the order they happened since `effects` was last answered, `clipboard <text>` for each text a plugin copied, escaped as arguments are, and `open <address>` for each address that would have been opened. Then forgets them. |
+| `quit` | Replies `ok`, then acts as a request to close the window under [Application Shell](#application-shell). |
+
+The socket:
+
+- The socket MUST be a Unix domain socket bound to the path given, resolved against the working directory when relative. `tx` MUST NOT listen on any network address or in the abstract socket namespace.
+- `tx` MUST open the directory the path names once, resolving every component before the last as the operating system does, and MUST refuse the path, exiting 1 and creating nothing, unless that directory is owned by the user running `tx` and is writable by neither its group nor others. Every later use of the path by the server — inspecting what is there, removing a stale socket, binding, setting the socket's mode, checking it, and removing it at exit — MUST go through that open directory, never through the path again, and MUST NOT follow a symbolic link at the last component. A directory renamed, replaced or linked elsewhere after it was opened therefore cannot redirect any of them.
+- When nothing exists at the name in that directory, `tx` MUST create the socket there. When something does, `tx` MUST NOT remove, replace or follow it, and MUST exit 1 naming the path, unless it is a socket — not a symbolic link to one — owned by the user running `tx`, to which a connection is refused; that one `tx` MUST remove and replace. When the socket cannot be created — the directory missing, the name too long for a socket, or the bind refused — `tx` MUST exit 1 naming the path.
+- The socket MUST be readable and writable by its owner only from the moment it exists. `tx` MUST NOT change the directory that holds it.
+- `tx` MUST serve only a connection from a process running as the same user, as the operating system reports the connecting process, and MUST close any other without reading or answering it. `tx drive send` connects through the path as given, and MUST refuse to send to a socket served by a process running as another user, whatever led it there; it needs no rule on the directory, because a socket another user's process serves is refused for that reason, and one the user's own processes placed is the user's.
+- When `tx` exits after creating the socket — by a quit, a signal, a plugin command ending, or a failure — it MUST remove the socket, and only while the name in the open directory still names the socket it created, compared by device and inode.
+
+#### Scenario: Read a plugin's screen without a window
+
+- **GIVEN** a session with no display server and an approved plugin `hello` whose screen says `Enter pressed 0 times` and counts presses of Enter
+- **WHEN** the user runs `tx drive serve "$XDG_RUNTIME_DIR/tx.sock" hello`, then `tx drive send "$XDG_RUNTIME_DIR/tx.sock" key enter` and `tx drive send "$XDG_RUNTIME_DIR/tx.sock" wait`
+- **THEN** no window is attempted, the wait exits 0 and prints 24 lines, one of which reads `Enter pressed 1 times`, and `stats` then reports one answered key
+
+#### Scenario: Keys are answered one at a time
+
+- **GIVEN** a driven plugin whose key handler records each key and takes a while to answer
+- **WHEN** the user sends `type abc` and then `wait`
+- **THEN** the plugin recorded `a`, `b` and `c` in that order, each delivered only after the description that answered the one before it, and `stats` reports three keys, the later ones queued behind the earlier
+
+#### Scenario: A file in the way is left alone
+
+- **GIVEN** a regular file at `notes.sock`, a symbolic link at `link.sock`, and a socket at `live.sock` that another driven `tx` serves
+- **WHEN** the user runs `tx drive serve` on each path in turn
+- **THEN** each exits 1 naming its path, starts no plugin, and leaves the file, the link, its target and the live socket exactly as they were
+
+#### Scenario: A directory others can change is refused
+
+- **GIVEN** `/tmp`, writable by every user, and a directory `shared` the user owns that its group can write
+- **WHEN** the user runs `tx drive serve /tmp/tx.sock` and then `tx drive serve shared/tx.sock`
+- **THEN** each exits 1 naming the directory and why, no plugin starts, and nothing is created in either
+
+#### Scenario: A directory moved while serving does not redirect the removal
+
+- **GIVEN** a link `run` to a directory `real` the user owns and only the user can write, and an application served at `run/tx.sock`
+- **WHEN** `run` is changed to point at another directory of the user's that holds a stale socket named `tx.sock`, and the user then quits through the socket in `real`
+- **THEN** the socket in `real` is removed at exit, and the other directory's `tx.sock` is left as it was
+
+#### Scenario: A stale socket is replaced
+
+- **GIVEN** a socket the user owns at `tx.sock` that a killed `tx drive serve` left behind and nothing answers on
+- **WHEN** the user runs `tx drive serve tx.sock`
+- **THEN** the old socket is replaced, the application is served, and the new socket is readable and writable by its owner only
+
+#### Scenario: Quitting removes the socket
+
+- **GIVEN** an application served at `tx.sock` whose plugin registered a stop handler
+- **WHEN** the user sends `quit`
+- **THEN** the reply is `ok`, the stop handler runs, the process exits 0, and nothing is left at `tx.sock`
+
+#### Scenario: A refused command changes nothing
+
+- **GIVEN** an application served at `tx.sock`
+- **WHEN** the lines `key enter hyper`, `size 0 24` and `paste a\qb` are sent over the socket, one connection each
+- **THEN** each reply is `error` with a message naming what was refused, no key or paste reaches the plugin, and the size is unchanged
+
+#### Scenario: A stalled client stalls nothing
+
+- **GIVEN** an application served at `tx.sock`, one client that has connected and sent `scr` with no line feed, and another that sent `screen` on a 1,000 by 1,000 screen and reads none of the reply
+- **WHEN** a third client sends `key enter`, then `wait`, then `quit`
+- **THEN** each of the third client's commands is answered at once, the first connection is closed after 10 seconds with no reply and nothing taken from it, and the second is abandoned after 10 seconds
+
+#### Scenario: A client that leaves during a wait
+
+- **GIVEN** an application served at `tx.sock` whose plugin keeps a spinner turning, and a client waiting on `wait 250 60000`
+- **WHEN** that client disconnects
+- **THEN** its wait is dropped, the application and every other connection are unaffected, and a new `screen` is answered at once
+
+#### Scenario: Effects are recorded, not performed
+
+- **GIVEN** a driven plugin approved for the clipboard and for browsing, which on Enter copies `hello` and opens `https://example.com/`
+- **WHEN** the user sends `key enter`, `wait` and `effects`
+- **THEN** `effects` replies `clipboard hello` and `open https://example.com/`, the system clipboard is unchanged, no browser is started, and a second `effects` replies nothing
+
+### Tracing the Window
+
+- When the environment variable `TX_TRACE` is exactly `1` as the application opens its window, the window MUST write to standard error at most one line a second, and only for a second in which it drew a frame, beginning `tx: trace:` and giving for that second the frames drawn with the average and longest time spent preparing one, the updates received from the application, the keys answered with the average and longest time from each key reaching the window to the frame that showed its answer, and the keys still waiting.
+- Any other value, including an empty one, and an unset variable MUST write nothing, and the window MUST then take no time stamp and keep no count for tracing.
+- What follows `tx: trace:` is diagnostics for a person, not an interface: its wording and fields MAY change in any release. A program that measures `tx` reads [the driver's `stats`](#driving-without-a-window), whose format this spec fixes.
+- Tracing applies to the window only. The driver, host commands, plugin commands and the web target ignore `TX_TRACE`.
+
+#### Scenario: A traced window reports while it draws
+
+- **GIVEN** a plugin open in the window with `TX_TRACE=1`
+- **WHEN** the user presses keys for three seconds and then stops
+- **THEN** standard error carries one `tx: trace:` line for each of those seconds with the frames, updates and keys of that second, and nothing more while the window draws nothing; the same session with `TX_TRACE` unset or `0` writes no such line
+
 ### Platforms and Distribution
 
 - `tx` 3.0.0 MUST support two targets: Linux desktop, on x64 and arm64 with glibc, under both Wayland and X11; and the web, in a browser that provides WebGPU or WebGL 2.
@@ -143,6 +262,7 @@ This section applies to the desktop executable. The web target has no command li
 - The package `@fx/tx` MUST be published with each release, carrying the x64 executable and the type declarations of the plugin API that release implements.
 - No arm64 package is published: arm64 installations take the `tx-linux-arm64` asset.
 - The project's site describes `tx` and links its releases; it does not host the web bundle.
+- The site MUST serve, at its root, `llms.txt` in the llms.txt format and `llms-full.txt` beside it, both generated whenever the site is built: `llms.txt` with the site's own title as its heading and its description as its summary, followed by links to the plugin guide as Markdown, to each of the guide's sections, to `llms-full.txt`, and to each spec; and `llms-full.txt` holding the plugin guide's whole text. Neither MUST be kept as a hand-written copy, so neither can say anything the guide and the specs do not, and the site MUST be rebuilt when the guide or a spec changes.
 - The executable, the web bundle, the package, and the plugin API declarations MUST report the same version.
 - The web bundle MUST be servable as static files by any web server, MUST NOT require cross-origin isolation headers, and MUST work when served from a path other than the origin root.
 - The interface MUST be drawn in a monospace font shipped with `tx`, so a cell has the same proportions on every platform and no plugin depends on a font the user has installed.
@@ -197,6 +317,7 @@ This section applies to the desktop executable. The web target has no command li
 - The plugin API declarations and every plugin shipped with `tx` MUST pass the TypeScript compiler in strict mode. Formatting, linting and the ban on comments are owned by [Linting and Comments](#linting-and-comments). A declaration that the host does not implement, or a host behavior the declarations omit, is a defect.
 - New observable behavior MUST have automated tests. Behavior that differs between the desktop and web targets MUST be tested on both.
 - The web target MUST have automated tests that run the built bundle in a real browser engine.
+- The desktop target MUST have automated tests that run the built executable through the driver under [Driving Without a Window](#driving-without-a-window), with a data directory of their own, so that the launch path, the desktop runtime and its pacing are tested end to end without a display. They MUST NOT open a window, touch the system clipboard or start a browser, and MUST assert what the screen says, never how long anything took.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser: the plugin runtime, the screen description, layout, the command line, marketplaces, capabilities, persisted state, and updates. Rendering and platform glue MAY be excluded; every exclusion MUST be listed in configuration with its reason.
 - Committed tests MUST NOT be focused. A committed test MUST NOT be ignored unless the ignore states its reason in a form the test tool records, which is never a comment.
 - Dependencies MUST be locked by committed lockfiles. A dependency that carries a known critical advisory MUST fail validation until it is explicitly accepted in configuration with a reason.
@@ -284,7 +405,7 @@ Review:
 - Releases MUST be driven by Release Please from conventional commits, and release pull requests MUST be merged manually.
 - Release orchestration MUST run after successful push-to-default-branch CI, dispatch CI for each release pull request head, and verify the dispatched run used the exact head commit.
 - A release MUST be built, validated, packaged, and published in one workflow invocation.
-- Before anything is published, each executable MUST be run natively on its own architecture and MUST report the release version and print root usage, and the web bundle MUST be started in a browser engine and MUST draw its opening screen. If any of these fails, the workflow MUST NOT publish the package or upload any asset for that release.
+- Before anything is published, each executable MUST be run natively on its own architecture and MUST report the release version, print root usage, and, driven with no display under [Driving Without a Window](#driving-without-a-window), show the demonstration plugin's opening screen and exit 0 on `quit`; and the web bundle MUST be started in a browser engine and MUST draw its opening screen. If any of these fails, the workflow MUST NOT publish the package or upload any asset for that release.
 - Release automation MUST use `GITHUB_TOKEN`, MUST NOT rely on token-created tag or release events to trigger publication, and MUST NOT use `pull_request_target` or weaken required CI.
 - Publishing MUST be idempotent: an existing package version MUST NOT be overwritten, while release assets MAY be replaced safely on retry.
 
@@ -296,7 +417,7 @@ Review:
 
 #### Scenario: A broken target blocks the release
 
-- **GIVEN** a release whose arm64 executable fails to start, or whose web bundle fails to draw its opening screen
+- **GIVEN** a release whose arm64 executable fails to start or, driven, to show the demonstration's opening screen, or whose web bundle fails to draw its opening screen
 - **WHEN** the release workflow reaches its pre-publication checks
 - **THEN** no package is published and no asset is uploaded for that release
 
@@ -306,7 +427,7 @@ Review:
 
 The host has six responsibilities and nothing else:
 
-1. **Shell** — the window or page, the approval screen, the reserved keys, and the diagnostic screens.
+1. **Shell** — the window or page, or on the desktop the driver that stands in for the window, the approval screen, the reserved keys, and the diagnostic screens.
 2. **Renderer** — turning a screen description into drawn cells, input events into keys and pointer events, and a link the user follows into an address handed to the platform. It is the only component that knows the UI framework.
 3. **Plugin runtime** — stripping types, running each plugin in its own isolate, enforcing its budgets, exposing the plugin API, and carrying calls between plugins.
 4. **Capabilities** — the clipboard, storage, network, picture and process access a plugin may be granted, the opening of web and mail addresses, and the record of what the user approved.
@@ -348,6 +469,22 @@ Documentation comments are included. An exception for them would have to be poli
 
 Linting comes first because a lint rule is the cheapest review there is. It runs before any reviewer sees the change, on every change, and it does not forget. A review finding fixed by hand is paid for again the next time the pattern is written; the same finding turned into a rule is paid for once. So the configuration starts strict, while there is no code to fix, and grows from what reviews find.
 
+### Why a Driver
+
+A window is the one part of `tx` a program cannot read. A plugin author debugging over a remote shell, an agent writing a plugin, and a test in CI all need to press keys and read what the screen says, and none of them has a display. The driver replaces only the window: the launch path, the runtime, the sessions and the plugins are the ones a window would show, and keys are paced by the same rule, so the cells it reads are the cells the window would compose, with three differences: no picture is loaded, so an image whose size depends on its picture keeps the size it has before the picture is known; a paste shortcut pastes nothing, since there is no clipboard to read; and nothing the pointer or drawing alone adds — highlights, address lines, pictures — exists.
+
+It is a host command rather than an environment variable because host commands are how the command line grows, are listed in root usage, and are not inherited by every program the process starts. The client ships in the same executable so that whoever has `tx` can drive it. The protocol is one line in and a status line and text out, one command per connection, so a reply is framed by the connection's end and a client that dies leaves nothing behind.
+
+### Why the Socket Is Guarded as It Is
+
+The socket is a keyboard for an application whose plugins the user approved, so it answers only the user who started it: the file is owner-only, every connection's user is checked, and the client checks the server's. Checking peers guards connections, not the file system: removing a stale socket, binding, and removing the socket at exit each look at a name and then act on it, and another user who could change a directory on the way could turn the action onto something else between the two. So the directory must be the user's alone, and the server opens it once and does everything through that open directory, never through the path again; no other user can then change what any step reaches, and only the user's own processes could, which can already read and write the application's memory. No line narrower than the user is drawn, under [Trust Posture](#trust-posture). Within that directory `tx` never follows a link and never removes anything but a stale socket of the user's that nothing answers on, the leftover of a `tx` that was killed, and at exit it removes the socket only if the name still names it.
+
+Each connection is served on its own and bounded in time, because a driver that tests and agents depend on must not be stopped by one client that connects and never finishes, never reads, or goes away. Commands still take effect in the order they arrived, so serving them apart changes nothing a single client sees.
+
+### Why the Trace Is Not an Interface
+
+The trace is for a person watching a window while they work on a plugin, and what is worth measuring there is still being learned, so its wording is free to change. Measurements a program depends on come from the driver's `stats`, which is part of the protocol. Tracing costs nothing unless it is asked for, because a window that is not traced takes no time stamps.
+
 ### Trust Posture
 
 This is the maintainer's decision, and the rest of the specs are read in its light.
@@ -369,7 +506,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - A plugin has no authority beyond rendering its own screen until the user approves a capability it declares. The user is responsible for which plugins they install and whether those are trustworthy, under [Trust Posture](#trust-posture). A secure marketplace — signing, provenance, review, rollback, and hosted catalogs — is out of scope.
 - Isolation on the web relies on the browser's worker boundary and is weaker than on the desktop, where the plugin engine has no platform APIs to begin with. [Plugin System: Isolation](../plugin-system/index.md#isolation) states what is guaranteed on each.
 - The UI framework is pre-1.0 and its Android backend is unofficial. Its version is pinned exactly, and platform support follows what it supports.
-- No performance budget is specified yet. The product intent is that input-to-paint is imperceptible and startup is immediate; numbers are an open question.
+- No performance budget is specified yet. The product intent is that input-to-paint is imperceptible and startup is immediate; numbers are an open question. The driver's `stats` and the window's trace measure frames and the time from a key to its answer, which is what a budget would be stated in.
 - Touch input is not specified for 3.0.0, and pointer input reaches only the nodes that ask for it. See [UI: Pointer Input](../ui/index.md#pointer-input) and [UI: Open Questions](../ui/index.md#open-questions).
 
 ## Open Questions
@@ -403,6 +540,8 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0070: Let Plugins Open Addresses](../../changes/0070-let-plugins-open-addresses.md)
 - [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
 - [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
+- [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
+- [The /llms.txt file](https://llmstxt.org/)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
 
@@ -422,3 +561,4 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-14 | Capabilities include opening a web address in the user's browser or a mail address in their mail client | [0070-let-plugins-open-addresses](../../changes/0070-let-plugins-open-addresses.md) |
 | 2026-12-14 | Capabilities include showing pictures from the network; a request the host makes for a plugin within its approved `fetch` or `images` is the plugin's, not the host contacting a remote | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
 | 2026-12-15 | Quitting, a request to close the window, and SIGINT or SIGTERM while the application or a plugin command runs stop every running plugin under Plugin System: Stopping before the process exits, and reloading stops the plugin on screen first; until a stop has finished the window keeps its last screen, delivers no input, and F10, a close request or F8 end the wait; a run ended by a signal exits 130 or 143; leaving a screen stops nothing; a plugin that fails while it is being stopped is shown no diagnostic; on the web the notice at page close is not waited for | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |
+| 2026-12-15 | `tx drive serve` runs the application with no window and takes commands — keys, typed text, pastes, the size, the screen as text, waiting, timings, recorded effects and quitting — on an owner-only Unix socket in a directory only the user can change, opened once and acted through, never put over anything but a stale socket of the user's, with each connection served on its own within time bounds, and `tx drive send` sends them; a driven run draws nothing, loads no picture and lays every image out as one whose proportions are not known, records clipboard writes and opened addresses, and pastes nothing from a paste shortcut; `drive` is reserved; `TX_TRACE=1` makes the window write an unstable diagnostic line a second; the desktop is tested through the driver, and the release check drives each executable to the demonstration's opening screen; the site serves an `llms.txt` and an `llms-full.txt` generated from the plugin guide | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
