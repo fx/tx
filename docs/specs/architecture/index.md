@@ -57,7 +57,8 @@ This section applies to the desktop executable. The web target has no command li
 - A first argument that is neither a root option, a host command, nor an installed plugin MUST be reported as an unknown command on standard error, naming it and `tx --help`, and MUST exit non-zero.
 - Resolving a name MUST read only what is installed. It MUST NOT contact a remote, and it MUST NOT run any plugin other than the one named and, when that plugin calls them, the plugins it declares it uses under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities).
 - A headless invocation MUST write results to standard output and diagnostics to standard error, and MUST NOT open a window unless the command asks to open its screen.
-- Exit codes: a host command or headless plugin command that succeeds MUST exit 0. A host failure MUST exit 1. A plugin command's own exit status MUST become the process exit status. An application session the user ends normally MUST exit 0. Failing to open a window MUST exit 1 with a diagnostic on standard error.
+- Exit codes: a host command or headless plugin command that succeeds MUST exit 0. A host failure MUST exit 1. A plugin command's own exit status MUST become the process exit status. An application session the user ends normally MUST exit 0. Failing to open a window MUST exit 1 with a diagnostic on standard error. A run that SIGINT or SIGTERM ends exits as the next rule states.
+- While the application or a plugin command runs, SIGINT and SIGTERM MUST NOT end the process at once. Each MUST begin a stop of every running plugin under [Plugin System: Stopping](../plugin-system/index.md#stopping), and once it ends the process MUST exit with status 130 for SIGINT and 143 for SIGTERM, whatever a command returns meanwhile. A repeated signal ends the wait as Plugin System: Stopping states. Host commands keep the signals' default effect.
 
 #### Scenario: Bare invocation opens the application
 
@@ -89,6 +90,12 @@ This section applies to the desktop executable. The web target has no command li
 - **WHEN** the user runs a command offered by one of the other two, which uses nothing from the failing one
 - **THEN** the failing plugin is never loaded, nothing about it is reported, and the exit status is the command's own
 
+#### Scenario: Ctrl+C stops plugins before exiting
+
+- **GIVEN** a plugin command that waits on standard input, run from a terminal, and a provider it has called, each with a stop handler
+- **WHEN** the user presses Ctrl+C in the terminal
+- **THEN** both handlers are called, and the process exits with status 130 once both have settled
+
 ### Application Shell
 
 - The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it whenever it is started without naming a plugin.
@@ -97,9 +104,11 @@ This section applies to the desktop executable. The web target has no command li
 - The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, reloading the plugin on screen, and copying the selection — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
 - The reserved keys MUST be the same on every target: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits, each pressed with no modifier; and Ctrl+Shift+C copies the selection wherever the host receives it, as [UI: Selection and Copying](../ui/index.md#selection-and-copying) defines, including on the web, where a browser may take the key for itself before the page receives it. F10 MUST do nothing on the web, where closing the page belongs to the browser.
 - Root usage and every diagnostic the host shows MUST name the keys that return to the home screen, reload and quit.
-- Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left.
-- Reloading MUST discard the state of the plugin on screen, read its source again, and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the providers the reloaded plugin uses, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) restarts with it.
+- Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left. Neither that nor opening another plugin stops the plugin being left, so it is given no stop notice.
+- Reloading MUST stop the plugin on screen under [Plugin System: Stopping](../plugin-system/index.md#stopping), then discard its state, read its source again, and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the providers the reloaded plugin uses, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) restarts with it.
 - A plugin that is refused — incompatible, unapproved, invalid, or failing — MUST be shown as a diagnostic screen that states the reason and the remedy, and MUST leave the reserved keys working.
+- Quitting — F10, or a request to close the window — MUST stop every running plugin under [Plugin System: Stopping](../plugin-system/index.md#stopping) before the application exits.
+- While a stop waits, whether for a quit or a reload, the window MUST stay open showing what it showed, MUST draw nothing of its own, and MUST deliver no key, pointer event or paste to any plugin. F10, a request to close the window and F8 end or widen the wait as Plugin System: Stopping states; every other key is ignored until the stop ends.
 
 #### Scenario: Edit, reload, see the change
 
@@ -118,6 +127,12 @@ This section applies to the desktop executable. The web target has no command li
 - **GIVEN** installed marketplaces none of whose plugins claims the home screen
 - **WHEN** the user runs `tx` with no arguments
 - **THEN** the application opens on a diagnostic that says no plugin claims the home screen, names the reserved keys, and says how to open a plugin by name
+
+#### Scenario: Keys wait while plugins stop
+
+- **GIVEN** a plugin that records every key it receives, whose stop handler awaits `tx.sleep(1500)`
+- **WHEN** the user presses F10, then `a`, then F10 again before the sleep has resolved
+- **THEN** the window keeps showing the plugin's last screen, the plugin recorded no `a`, and the application exits 0 at the second F10
 
 ### Platforms and Distribution
 
@@ -152,6 +167,7 @@ This section applies to the desktop executable. The web target has no command li
 - The web target MUST NOT offer host commands, headless plugin commands, marketplace management, or `tx update`. Which marketplaces a deployment offers is decided by whoever publishes it, under [Plugin System: Web Deployments](../plugin-system/index.md#web-deployments).
 - A plugin on the web MUST be subject to the same isolation and the same capability rules as on the desktop. A capability the browser cannot provide MUST be refused, per [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
 - State the web target persists MUST stay in the browser that created it; see [State Ownership](#state-ownership).
+- Closing, reloading or leaving the page stops its plugins only as [Plugin System: Stopping](../plugin-system/index.md#stopping) allows the web: the notice is sent and not waited for.
 
 #### Scenario: Address names a plugin
 
@@ -386,6 +402,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [Change 0070: Let Plugins Open Addresses](../../changes/0070-let-plugins-open-addresses.md)
 - [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
+- [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
 
@@ -404,3 +421,4 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-14 | The renderer hands the address of a link the user follows to the platform; doing so is not the host contacting a remote | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
 | 2026-12-14 | Capabilities include opening a web address in the user's browser or a mail address in their mail client | [0070-let-plugins-open-addresses](../../changes/0070-let-plugins-open-addresses.md) |
 | 2026-12-14 | Capabilities include showing pictures from the network; a request the host makes for a plugin within its approved `fetch` or `images` is the plugin's, not the host contacting a remote | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
+| 2026-12-15 | Quitting, a request to close the window, and SIGINT or SIGTERM while the application or a plugin command runs stop every running plugin under Plugin System: Stopping before the process exits, and reloading stops the plugin on screen first; while a stop waits the window keeps its last screen, delivers no input, and F10, a close request or F8 end the wait; a run ended by a signal exits 130 or 143; leaving a screen stops nothing; on the web the notice at page close is not waited for | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |
