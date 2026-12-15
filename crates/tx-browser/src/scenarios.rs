@@ -54,7 +54,7 @@ pub const SCENARIOS: [(&str, Scenario); 26] = [
         pointed,
     ),
     (
-        "a link opens from a click or Enter only as its address line showed it, once for a double click, by the topmost target, from an image drawn or not, as a provided node, on narrow and one-row screens, never typed ahead, under a dialog, from a focused select, without a user activation or as a refused href, and a mail address is recorded and not passed on, in a new page with no opener and no referrer",
+        "a link opens from a click or Enter only as its address line showed it, once for a double click, by the topmost target, from an image drawn or not, as a provided node, on narrow and one-row screens, never typed ahead, under a dialog, from a focused select, without a user activation or as a refused href, and a mail address is recorded and not passed on, in a new page with no opener and no referrer, before a slow click handler returns",
         links::links,
     ),
     (

@@ -3,8 +3,8 @@ use std::{path::Path, rc::Rc, time::Duration};
 use tx_plugin::{Effect, Engine, Failure, Plugin};
 
 use crate::{
-    Approval, Clock, Delivery, Directory, Frame, Launch, Modifiers, Node, Opening, Pointed, Press,
-    Reserved, Screen, Session, Size, Theme, approval, diagnostic, layout,
+    Approval, Clock, Delivery, Directory, Frame, Launch, Message, Modifiers, Node, Opening,
+    Pointed, Press, Reserved, Screen, Session, Size, Theme, approval, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +120,16 @@ impl<E: Engine + Clone> Sessions<E> {
 
     pub fn opens(&mut self) -> Vec<String> {
         std::mem::take(&mut self.addresses)
+    }
+
+    pub fn follow(&mut self, message: &Message) -> bool {
+        let Some(session) = self.current_mut() else {
+            return false;
+        };
+        let followed = session.follow(message);
+        let opens = session.opens();
+        self.addresses.extend(opens);
+        followed
     }
 
     pub async fn press(&mut self, press: &Press) {

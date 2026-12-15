@@ -15,16 +15,20 @@ use crate::{
 
 const RECORDER: &str = r#"(() => {
   const opened = [];
+  const times = [];
   Object.defineProperty(window, "txOpened", { value: opened });
+  Object.defineProperty(window, "txOpenedAt", { value: times });
   const original = window.open.bind(window);
   window.open = (url, target, features) => {
     const address = String(url);
+    times.push(Date.now());
     opened.push(`${address} ${String(target)} ${String(features)} ${navigator.userActivation.isActive ? "active" : "inactive"}`);
     return address.startsWith("mailto:") ? null : original(url, target, features);
   };
 })();"#;
 const INACTIVE: &str = r#"Object.defineProperty(UserActivation.prototype, "isActive", { configurable: true, get: () => false });"#;
 const RECORDED: &str = "JSON.stringify(window.txOpened ?? [])";
+const OPENED_AT: &str = "(window.txOpenedAt ?? []).at(-1) ?? null";
 const ISOLATED: &str = "JSON.stringify([window.opener === null, document.referrer])";
 const FEATURES: &str = "_blank noopener,noreferrer active";
 const MAIL: &str = "mailto:links@example.com";
@@ -356,6 +360,41 @@ fn ahead(
     Ok(notes)
 }
 
+fn slowed(linked: &mut Linked<'_>, pointer: &Pointer, rows: u64) -> Result<String, String> {
+    let slowed = linked.address("slowed");
+    linked.pressed(&["u"])?;
+    linked.page.mouse("mouseMoved", pointer.at(1, 5), 0)?;
+    linked.lines(
+        "the pointer line for the slowed link",
+        &[(rows - 1, slowed.clone())],
+    )?;
+    linked.click(pointer.at(1, 5), 1)?;
+    let screen = linked.page.shows("slowed:")?;
+    let returned = screen
+        .text
+        .iter()
+        .find_map(|line| line.split("slowed:").nth(1))
+        .map(|rest| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        })
+        .and_then(|digits| digits.parse::<f64>().ok())
+        .ok_or_else(|| String::from("the slowed handler reported no time"))?;
+    let note = linked.opened("a click on a link whose click handler is slow", &[slowed])?;
+    let opened = linked
+        .page
+        .evaluate(OPENED_AT)?
+        .as_f64()
+        .unwrap_or(f64::MAX);
+    if opened >= returned {
+        return Err(format!(
+            "the page opened the link at {opened}, once the slow click handler had returned at {returned}"
+        ));
+    }
+    Ok(format!("{note}, before the slow click handler returned"))
+}
+
 fn alike(
     linked: &mut Linked<'_>,
     cell: (f64, f64),
@@ -520,6 +559,7 @@ fn followed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let mut notes = clicks(&mut linked, &pointer, rows)?;
     notes.extend(placed(&mut linked, &pointer, (columns, rows))?);
     notes.extend(ahead(&mut linked, &pointer, (columns, rows))?);
+    notes.push(slowed(&mut linked, &pointer, rows)?);
     notes.extend(alike(&mut linked, pointer.cell, (columns, rows))?);
     notes.extend(narrow(
         &mut linked,

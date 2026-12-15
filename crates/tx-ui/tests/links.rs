@@ -1,11 +1,24 @@
-use std::{cell::Cell, collections::VecDeque, fs, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    collections::VecDeque,
+    fs,
+    future::{Future, pending},
+    pin::pin,
+    rc::Rc,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
 
 use tempfile::TempDir;
-use tx_plugin::{Desktop, Engine, Identity, Limits, Plugin, Routed, block_on};
+use tx_plugin::{
+    Desktop, DesktopIsolate, Effect, Engine, Failure, HostRequest, Identity, Isolate, Limits,
+    Offer, Offered, Plugin, Reply, Routed, Settlement, Value, block_on,
+};
 use tx_ui::{
     Aim, Approval, Button, Clock, Delivery, Directory, First, Home, Inbox, Input, Launch, Message,
-    Modifier, Modifiers, Opening, Pacer, Pointer, Pointing, Press, Reach, Rect, Released, Session,
-    Sessions, Size, Spot, Start, Update, Waited, Waiting, press, serve,
+    Modifier, Modifiers, Opening, Pacer, Pointed, Pointer, Pointing, Press, Reach, Rect, Released,
+    Session, Sessions, Size, Spot, Start, Update, Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -167,6 +180,7 @@ impl<E: Engine> Driven<E> {
                 .dispatch(Some(self.session.frame()), &mut self.pacer, next)
         {
             let mut delivery = Delivery::Delivered;
+            self.session.follow(&message);
             if let Message::Press(pressed) = &message {
                 block_on(self.session.press(pressed));
             }
@@ -864,10 +878,186 @@ fn opens_leave_the_session_with_the_next_update() {
         true
     }));
     let opened: Vec<Vec<String>> = updates.iter().map(|update| update.open.clone()).collect();
+    let answered: Vec<bool> = updates.iter().map(|update| update.answered).collect();
     assert_eq!(
         opened,
-        [vec![], vec![A.to_owned()], vec![], vec![B.to_owned()]]
+        [
+            vec![],
+            vec![A.to_owned()],
+            vec![],
+            vec![],
+            vec![B.to_owned()],
+            vec![]
+        ]
     );
-    assert!(updates.iter().skip(1).all(|update| update.answered));
-    assert_eq!(updates[3].frame.text()[2], "views 2 x");
+    assert_eq!(answered, [false, false, true, true, false, true]);
+    assert_eq!(updates[5].frame.text()[2], "views 2 x");
+}
+
+#[derive(Clone)]
+struct Stalled(Desktop);
+
+struct Stalling(DesktopIsolate);
+
+impl Engine for Stalled {
+    type Isolate = Stalling;
+
+    async fn start(&self, plugin: &Plugin) -> Result<Stalling, Failure> {
+        Engine::start(&self.0, plugin).await.map(Stalling)
+    }
+}
+
+impl Isolate for Stalling {
+    fn offered(&self) -> Offered {
+        Isolate::offered(&self.0)
+    }
+
+    async fn call(
+        &mut self,
+        offer: Offer,
+        member: &str,
+        arguments: &[Value],
+    ) -> Result<Reply, Failure> {
+        if member == "event" || member == "key" {
+            return pending().await;
+        }
+        Isolate::call(&mut self.0, offer, member, arguments).await
+    }
+
+    async fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
+        Isolate::requests(&mut self.0).await
+    }
+
+    async fn settle(&mut self, id: u64, settlement: Settlement) -> Result<(), Failure> {
+        Isolate::settle(&mut self.0, id, settlement).await
+    }
+
+    async fn show(&mut self, shown: bool) -> Result<(), Failure> {
+        Isolate::show(&mut self.0, shown).await
+    }
+
+    async fn resume(&mut self) -> Result<bool, Failure> {
+        Isolate::resume(&mut self.0).await
+    }
+
+    fn effects(&mut self) -> Vec<Effect> {
+        Isolate::effects(&mut self.0)
+    }
+}
+
+fn stalled(view: &str) -> (Market, Sessions<Stalled>) {
+    let market = Market::new(&source(view));
+    let sessions = block_on(Sessions::start(
+        Stalled(Desktop::new("3.0.0-test", Limits::default())),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Plugin(market.launch()),
+        },
+        Rc::new(Manual::default()),
+        Box::new(Served(market.launch())),
+        SIZE,
+    ));
+    (market, sessions)
+}
+
+fn clicked<E: Engine + Clone>(sessions: &Sessions<E>, id: &str, open: &str) -> Message {
+    Message::Pointer(
+        sessions.screen(),
+        Pointed::Click {
+            id: Some(id.to_owned()),
+            count: 1,
+            open: Some(open.to_owned()),
+        },
+    )
+}
+
+fn entered(seen: &str) -> Message {
+    let mut entered = key("enter");
+    if let Press::Key(enter) = &mut entered {
+        enter.seen = Some(seen.to_owned());
+    }
+    Message::Press(entered)
+}
+
+#[test]
+fn an_open_reaches_the_renderer_before_a_handler_that_never_settles_is_called() {
+    let (_market, sessions) = stalled(&format!(
+        r#"{{ type: "col", children: [{{ type: "text", text: "a", href: "{A}", focus: true }}, {{ type: "text", text: "b", href: "{B}", click: "b" }}, status()] }}"#
+    ));
+    let (enter, click) = (entered(A), clicked(&sessions, "b", B));
+    let mut inbox = Scripted(VecDeque::from([
+        Waited::Message(enter),
+        Waited::Message(click),
+    ]));
+    let mut updates: Vec<Update> = Vec::new();
+    let mut send = |update: Update| {
+        updates.push(update);
+        true
+    };
+    {
+        let mut served = pin!(serve(sessions, &mut inbox, &mut send));
+        let polled = served
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(polled, Poll::Pending);
+    }
+    let seen: Vec<(Vec<String>, bool, String)> = updates
+        .iter()
+        .map(|update| {
+            (
+                update.open.clone(),
+                update.answered,
+                update.frame.text()[2].clone(),
+            )
+        })
+        .collect();
+    let views = String::from("views 1");
+    assert_eq!(
+        seen,
+        [
+            (vec![], false, views.clone()),
+            (vec![A.to_owned()], false, views.clone()),
+            (vec![], true, views.clone()),
+            (vec![B.to_owned()], false, views),
+        ]
+    );
+}
+
+#[test]
+fn a_renderer_gone_before_an_open_stops_the_session_before_the_plugin_is_called() {
+    let (_market, sessions) = stalled(&format!(
+        r#"{{ type: "col", children: [{{ type: "text", text: "b", href: "{B}", click: "b" }}, status()] }}"#
+    ));
+    let click = clicked(&sessions, "b", B);
+    let mut inbox = Scripted(VecDeque::from([Waited::Message(click)]));
+    let mut opened = Vec::new();
+    let mut send = |update: Update| {
+        opened.push(update.open.clone());
+        update.open.is_empty()
+    };
+    {
+        let mut served = pin!(serve(sessions, &mut inbox, &mut send));
+        let polled = served
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(polled, Poll::Ready(()));
+    }
+    assert_eq!(opened, [vec![], vec![B.to_owned()]]);
+}
+
+#[test]
+fn nothing_opens_while_no_plugin_s_screen_is_shown() {
+    let market = Market::new(&source(r#"{ type: "text", text: "a" }"#));
+    let mut sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()),
+        Start {
+            home: Home::Unclaimed,
+            first: First::Home,
+        },
+        Rc::new(Manual::default()),
+        Box::new(Served(market.launch())),
+        SIZE,
+    ));
+    assert!(!sessions.follow(&entered(A)));
+    assert_eq!(sessions.opens(), Vec::<String>::new());
 }

@@ -50,8 +50,8 @@ let mode = "main";
 let focused = "none";
 let keys = 0;
 let syncs = 0;
-const slow = (): void => {
-  const until = Date.now() + 400;
+const slow = (milliseconds: number): void => {
+  const until = Date.now() + milliseconds;
   while (Date.now() < until) {}
 };
 const link = (name: string, text: string): Node => ({ type: "text", text, href: to(name), focus: focused === name });
@@ -76,7 +76,14 @@ const views: Record<string, () => Node[]> = {
     { type: "col", grow: true, children: [] },
     link("low", "low"),
   ],
-  listed: () => [link("first", "first"), link("second", "second"), link("alike/one", "alike one"), link("alike/two", "alike two"), status()],
+  listed: () => [
+    link("first", "first"),
+    link("second", "second"),
+    link("alike/one", "alike one"),
+    link("alike/two", "alike two"),
+    status(),
+    { type: "text", text: "slowed", href: to("slowed"), click: "slowed" },
+  ],
   chosen: () => [
     status(),
     { type: "select", id: "pick", focus: true, href: to("select"), request: { message: "Pick", options: [{ label: "a", value: 1 }] } } as unknown as Node,
@@ -96,7 +103,7 @@ const moves: Record<string, () => void> = {
   a: () => { focused = "alike/one"; },
   u: () => { focused = "none"; },
   n: () => {
-    slow();
+    slow(400);
     focused = focused === "first" ? "second" : "alike/two";
   },
   s: () => {
@@ -112,6 +119,11 @@ tx.mount({
     moves[key.key]?.();
   },
   event: (happened: NodeEvent) => {
+    if (happened.type === "click" && happened.id === "slowed") {
+      slow(600);
+      seen.push(`slowed:${Date.now()}`);
+      return;
+    }
     seen.push(happened.type === "click" ? `${happened.id}x${happened.count}` : `${happened.type}:${happened.id}`);
     if (happened.type === "submit") {
       mode = "main";

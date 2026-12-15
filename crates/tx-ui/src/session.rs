@@ -15,8 +15,8 @@ use tx_plugin::{
 };
 
 use crate::{
-    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Modifiers, Node, Pointed,
-    Press, Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
+    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Message, Modifiers, Node,
+    Pointed, Press, Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout,
     layout::next_step,
@@ -287,23 +287,35 @@ impl<E: Engine> Session<E> {
         std::mem::take(&mut self.opens)
     }
 
-    fn follows(&mut self, key: &Key) -> bool {
+    fn takes(&self, key: &Key) -> Option<&str> {
         let answering = matches!(&self.shown, Shown::Running(running) if running.asked.is_none());
-        let Some(link) = self.frame.focus().filter(|_| answering) else {
-            return false;
-        };
-        if key.key != "enter" || key.modifiers != Modifiers::default() {
-            return false;
+        let enter = key.key == "enter" && key.modifiers == Modifiers::default();
+        self.frame.focus().filter(|_| answering && enter)
+    }
+
+    fn listens(&self, screen: Option<Screen>) -> bool {
+        screen.is_some() && screen == self.screen() && !self.holds_pointer()
+    }
+
+    pub fn follow(&mut self, message: &Message) -> bool {
+        let open = match message {
+            Message::Press(Press::Key(key)) => self
+                .takes(key)
+                .filter(|link| key.seen.as_deref() == Some(*link)),
+            Message::Pointer(screen, Pointed::Click { open, .. }) if self.listens(*screen) => {
+                open.as_deref()
+            }
+            _ => None,
         }
-        if key.seen.as_deref() == Some(link) {
-            self.opens.push(link.to_owned());
-        }
-        true
+        .map(str::to_owned);
+        let followed = open.is_some();
+        self.opens.extend(open);
+        followed
     }
 
     pub async fn press(&mut self, press: &Press) {
         match press {
-            Press::Key(key) if !self.follows(key) => {
+            Press::Key(key) if self.takes(key).is_none() => {
                 self.offer(Act::of(key), Some(("key", key.to_value())))
                     .await;
             }
@@ -340,15 +352,13 @@ impl<E: Engine> Session<E> {
 
     pub async fn point(&mut self, screen: Option<Screen>, pointed: &Pointed) -> Delivery {
         let now = self.clock.now();
-        let opens = &mut self.opens;
         let Some(running) = Self::listening(&mut self.shown, self.hidden)
             .filter(|running| screen == Some(running.screen))
         else {
             return Delivery::Withheld;
         };
         let (event, delivery) = match pointed {
-            Pointed::Click { id, count, open } => {
-                opens.extend(open.iter().cloned());
+            Pointed::Click { id, count, .. } => {
                 let Some(id) = id else {
                     return Delivery::Delivered;
                 };

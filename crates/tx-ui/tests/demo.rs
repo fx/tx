@@ -696,6 +696,7 @@ fn pointed(
         let message = pointer.resolve(Some(session.frame()), Input::Pointer(aim));
         if let Some(Message::Pointer(tag, event)) = message {
             assert_eq!(tag, screen);
+            session.follow(&Message::Pointer(tag, event.clone()));
             sent.push(block_on(session.point(tag, &event)));
         }
     }
@@ -852,6 +853,7 @@ fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
 
 fn entered(session: &mut Session<Desktop>, pointer: &Pointer) {
     let press = pointer.noticed(Some(session.frame()), key("enter"));
+    session.follow(&Message::Press(press.clone()));
     block_on(session.press(&press));
 }
 

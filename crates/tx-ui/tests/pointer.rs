@@ -238,6 +238,7 @@ impl Driven {
                 .dispatch(Some(self.session.frame()), &mut self.pacer, next)
         {
             let mut delivery = DELIVERED;
+            self.session.follow(&message);
             if let Message::Press(pressed) = &message {
                 block_on(self.session.press(pressed));
             }
@@ -260,6 +261,8 @@ impl Driven {
 
     fn inject(&mut self, pointed: &Pointed) {
         let screen = self.session.screen();
+        self.session
+            .follow(&Message::Pointer(screen, pointed.clone()));
         let delivery = block_on(self.session.point(screen, pointed));
         self.delivered.push(delivery);
         let caught = self.sync(delivery);
