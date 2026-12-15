@@ -486,8 +486,6 @@ impl Validator<'_> {
     }
 
     fn image(members: &Members<'_>, sizing: Sizing) -> Result<Node, Invalid> {
-        members.required("width", sizing.width, "an image node")?;
-        members.required("height", sizing.height, "an image node")?;
         let svg = members
             .string("svg")?
             .map(|svg| Source::Svg(svg.to_owned()));
@@ -596,6 +594,36 @@ mod tests {
         ] {
             assert_eq!(Color::parse(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn an_image_may_give_one_axis_or_neither() {
+        let sized = |node: Value| valid(&node).sizing;
+        assert_eq!(
+            sized(json!({ "type": "image", "src": "a.png", "width": 3 })),
+            Sizing {
+                width: Some(3),
+                ..Sizing::default()
+            }
+        );
+        assert_eq!(
+            sized(json!({ "type": "image", "svg": "<svg/>", "height": 0 })),
+            Sizing {
+                height: Some(0),
+                ..Sizing::default()
+            }
+        );
+        assert_eq!(
+            valid(&json!({ "type": "image", "src": "a.png", "grow": true })),
+            Node {
+                style: Style::default(),
+                sizing: Sizing {
+                    grow: true,
+                    ..Sizing::default()
+                },
+                content: Content::Image(Source::Asset(String::from("a.png"))),
+            }
+        );
     }
 
     #[test]
@@ -950,12 +978,16 @@ mod tests {
                 "root has bg null, not a string",
             ),
             (
-                json!({ "type": "image", "svg": "<svg/>", "height": 1 }),
-                "root is an image node without width",
+                json!({ "type": "image", "svg": "<svg/>", "height": 1.5 }),
+                "root has height 1.5, not a whole number of cells, zero or more",
             ),
             (
-                json!({ "type": "image", "svg": "<svg/>", "width": 1 }),
-                "root is an image node without height",
+                json!({ "type": "image", "svg": "<svg/>", "width": -1 }),
+                "root has width -1, not a whole number of cells, zero or more",
+            ),
+            (
+                json!({ "type": "image", "src": "a.png", "width": "2" }),
+                "root has width \"2\", not a whole number of cells, zero or more",
             ),
             (
                 json!({ "type": "image", "width": 1, "height": 1 }),

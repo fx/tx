@@ -12,6 +12,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(25);
 const PROBE: &str = "typeof globalThis.txScreen === \"function\" ? globalThis.txScreen() : null";
 const DRAWN: &str = "typeof globalThis.txScreen === \"function\" ? (JSON.parse(globalThis.txScreen() ?? \"null\")?.drawn ?? null) : null";
+const IMAGES: &str = "typeof globalThis.txScreen === \"function\" ? JSON.stringify((({ images, pictures }) => ({ images, pictures }))(JSON.parse(globalThis.txScreen() ?? \"{}\"))) : null";
 const POINTER: &str = "JSON.stringify({ pointer: typeof globalThis.txPointer === \"function\" ? JSON.parse(globalThis.txPointer() ?? \"null\") : null, cursor: document.body.style.cursor })";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +61,27 @@ fn pointed(value: &Value) -> Option<Pointer> {
             .map(|line| Some((line["row"].as_u64()?, line["text"].as_str()?.to_owned())))
             .collect::<Option<Vec<_>>>()?,
         cursor: value["cursor"].as_str()?.to_owned(),
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Images {
+    pub placed: Vec<String>,
+    pub pictures: Vec<String>,
+}
+
+fn imaged(value: &Value) -> Option<Images> {
+    let value: Value = serde_json::from_str(value.as_str()?).ok()?;
+    let lines = |name: &str| {
+        value[name]
+            .as_array()?
+            .iter()
+            .map(|line| line.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(Images {
+        placed: lines("images")?,
+        pictures: lines("pictures")?,
     })
 }
 
@@ -219,6 +241,23 @@ impl<'a> Page<'a> {
             screen.is_some_and(|screen| screen.text.iter().any(|line| line.contains(text)))
         })?
         .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
+    }
+
+    pub fn images(&mut self, what: &str, done: impl Fn(&Images) -> bool) -> Result<Images, String> {
+        let started = Instant::now();
+        loop {
+            let value = self.browser.evaluate(&self.session, IMAGES)?;
+            let images = imaged(&value);
+            if let Some(images) = images.as_ref().filter(|images| done(images)) {
+                return Ok(images.clone());
+            }
+            if started.elapsed() > PATIENCE {
+                return Err(format!(
+                    "timed out waiting for {what}; the page shows {images:?}"
+                ));
+            }
+            thread::sleep(STEP);
+        }
     }
 
     pub fn pointer(

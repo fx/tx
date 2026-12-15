@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use tx_ui::{
     Area, Color, Corner, Corners, Drawing, Edge, Frame, Glyph, Ink, Interactive, Line, Nodes,
-    Ornament, Placement, Rect, Run, Size, Source, Stroke, Theme, Variable, compose, layout,
-    validate,
+    Ornament, Placement, Proportions, Rect, Run, Size, Source, Stroke, Theme, Variable, compose,
+    layout, validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
@@ -275,6 +275,7 @@ fn an_image_stays_on_top() {
             source: Source::Svg(String::from("<svg/>")),
             area: rect(0, 0, 6, 2),
             visible: rect(0, 0, 6, 2),
+            sized: true,
         }]
     );
     assert_eq!(&frame.text()[0][..10], "over──");
@@ -733,7 +734,7 @@ fn composed(description: &Value, size: Size, cover: Option<&Drawing>) -> Frame {
     let root = validate(description, &["probe"])
         .expect("the description is valid")
         .root;
-    compose(&root, size, &THEME, &Cursor, cover)
+    compose(&root, size, &THEME, &Cursor, &Proportions::default(), cover)
 }
 
 #[test]

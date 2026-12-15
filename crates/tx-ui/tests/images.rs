@@ -7,7 +7,10 @@ use std::{
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use tempfile::TempDir;
-use tx_ui::{ASSET_BOUND, Assets, Cache, Picture, Request, Source, State, inline, load, rendered};
+use tx_ui::{
+    ASSET_BOUND, Assets, Cache, Dimensions, Loaded, Picture, Request, Source, State, inline, load,
+    rendered,
+};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const SQUARE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><rect width="20" height="10" fill="#ff0000"/></svg>"##;
@@ -42,6 +45,7 @@ impl Place {
             &self.assets(),
             &Request::new(Source::Asset(src.to_owned()), 40, 40),
         )
+        .map(drawn)
     }
 }
 
@@ -72,11 +76,23 @@ fn pixel(picture: &Picture, x: u32, y: u32) -> [u8; 4] {
         .expect("the pixel exists")
 }
 
-fn svg(markup: &str, width: u32, height: u32) -> Result<Picture, String> {
+fn drawn(loaded: Loaded) -> Picture {
+    loaded.picture.expect("the picture is drawn")
+}
+
+fn loaded(markup: &str, width: u32, height: u32) -> Result<Loaded, String> {
     load(
         &Assets::new(Path::new("/nonexistent"), "index.ts"),
         &Request::new(Source::Svg(markup.to_owned()), width, height),
     )
+}
+
+fn svg(markup: &str, width: u32, height: u32) -> Result<Picture, String> {
+    loaded(markup, width, height).map(drawn)
+}
+
+fn size(width: f32, height: f32) -> Dimensions {
+    Dimensions::new(width, height).expect("a drawable size")
 }
 
 #[test]
@@ -226,10 +242,13 @@ fn vector_markup_is_drawn_to_fit_the_room_keeping_its_proportions() {
     let tall = svg(SQUARE, 10, 100).expect("the markup draws");
     assert_eq!((tall.width, tall.height), (10, 5));
     assert_eq!(
-        svg(SQUARE, 0, 10),
-        Err(String::from("the image has no room on screen"))
+        loaded(SQUARE, 0, 10),
+        Ok(Loaded {
+            size: size(20.0, 10.0),
+            picture: None,
+        })
     );
-    assert!(svg("<svg", 10, 10).is_err());
+    assert!(loaded("<svg", 10, 10).is_err());
 }
 
 #[test]
@@ -238,7 +257,9 @@ fn vector_markup_from_a_file_is_drawn_at_the_requested_size() {
     place.write("market/plugin/square.svg", SQUARE.as_bytes());
     let request = Request::new(Source::Asset(String::from("square.svg")), 60, 60);
     assert_eq!((request.width, request.height), (60, 60));
-    let picture = load(&place.assets(), &request).expect("the file draws");
+    let loaded = load(&place.assets(), &request).expect("the file draws");
+    assert_eq!(loaded.size, size(20.0, 10.0));
+    let picture = drawn(loaded);
     assert_eq!((picture.width, picture.height), (60, 30));
 }
 
@@ -359,13 +380,16 @@ fn bytes_fetched_from_a_deployment_are_drawn_by_the_same_rules() {
     assert!(assets.name("https://example.com/a.png").is_err());
     assert!(assets.name("notes.txt").is_err());
     let raster = Request::new(Source::Asset(String::from("logo.png")), 40, 40);
-    let picture = rendered(&assets, "logo.png", &encoded(ImageFormat::Png), &raster)
+    let decoded = rendered(&assets, "logo.png", &encoded(ImageFormat::Png), &raster)
         .expect("the fetched image decodes");
+    assert_eq!(decoded.size, size(2.0, 1.0));
+    let picture = drawn(decoded);
     assert_eq!((picture.width, picture.height), (2, 1));
     assert_eq!(pixel(&picture, 0, 0), RED);
     let vector = Request::new(Source::Asset(String::from("a.svg")), 40, 40);
-    let drawn = rendered(&assets, "a.svg", SQUARE.as_bytes(), &vector).expect("the svg draws");
-    assert_eq!((drawn.width, drawn.height), (40, 20));
+    let vectored =
+        drawn(rendered(&assets, "a.svg", SQUARE.as_bytes(), &vector).expect("the svg draws"));
+    assert_eq!((vectored.width, vectored.height), (40, 20));
     assert!(rendered(&assets, "notes.txt", b"text", &raster).is_err());
     let large = vec![0; usize::try_from(ASSET_BOUND).expect("a size") + 1];
     assert_eq!(
@@ -373,5 +397,5 @@ fn bytes_fetched_from_a_deployment_are_drawn_by_the_same_rules() {
         Err(format!("an asset is at most {ASSET_BOUND} bytes"))
     );
     let inline_request = Request::new(Source::Svg(SQUARE.to_owned()), 20, 20);
-    assert_eq!(inline(SQUARE, &inline_request), svg(SQUARE, 20, 20));
+    assert_eq!(inline(SQUARE, &inline_request), loaded(SQUARE, 20, 20));
 }

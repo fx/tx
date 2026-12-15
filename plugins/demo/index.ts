@@ -1,6 +1,7 @@
 import { dialogsEvent, dialogsView } from "./dialogs.ts";
 import { drawingView } from "./drawing.ts";
 import { gridEvent, gridKey, gridView, printable } from "./grid.ts";
+import { imagesView } from "./images.ts";
 import { linksEvent, linksKey, linksView } from "./links.ts";
 import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
@@ -46,6 +47,7 @@ const screens = [
   "timer",
   "storage",
   "stream",
+  "images",
 ] as const;
 let screen: (typeof screens)[number] = "tasks";
 
@@ -180,6 +182,9 @@ const view = (size: Size): Node => {
   if (screen === "stream") {
     return { type: "col", gap: 1, children: streamView(size) };
   }
+  if (screen === "images") {
+    return { type: "col", gap: 1, children: imagesView() };
+  }
   return tasksView(size);
 };
 
@@ -203,7 +208,7 @@ const key = (pressed: Key): void => {
     keyed(pressed);
     return;
   }
-  if (screen === "dialogs" || screen === "drawing") {
+  if (screen === "dialogs" || screen === "drawing" || screen === "images") {
     return;
   }
   status = `key: ${pressed.key}`;

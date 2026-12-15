@@ -5,7 +5,7 @@
 Make an image's `width` and `height` optional. Given one, the host derives the other from the picture's proportions and the shape of a cell, which only the host knows; given neither, the image takes its picture's own size in cells, narrowed to the width its parent has. Until a picture's proportions are known, and when they never will be, the image counts as a square one cell's height on a side, and the host asks for a new description when they arrive. Proportions are remembered for the plugin's run and never told to the plugin. This applies to `svg`, to a local `src`, and to the remote images [0072](./0072-show-remote-images.md) adds. Implements the sizing rules of [UI: Images](../specs/ui/index.md#images), the optional members of `ImageNode` in [UI: Description](../specs/ui/index.md#description), and the proportions row of [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0049
 
 ## Motivation
@@ -85,19 +85,19 @@ The shell already loads each picture an image names and tells the session when i
 
 ## Tasks
 
-- [ ] Sizing in `tx-ui`
-  - [ ] Make `width` and `height` optional on an image node, still refusing either when it is not a whole number of cells, zero or more; validation tests
-  - [ ] Take the cell's size in device-independent pixels from the shell, and each picture's size in pixels with its arrival; keep proportions per source within the bound, least recently shown forgotten first
-  - [ ] Measure an image with one axis, with both and with neither, narrowing to the parent's width, rounding to the nearest cell with halves up and at least one cell, the limit of 8,192 pixels on a derived or own size, the square before proportions are known and for a picture that fails, and no size from `grow`, the stretch or a layer's filling; layout tests for every UI: Images scenario with injected cell and picture sizes, including an image given zero cells, a picture wider than its parent, and the bound of remembered proportions
-  - [ ] Session tests that an arrival asks for one new description, that the plugin is called with nothing naming the picture, and that a remembered source is laid out at once when it comes back
-- [ ] The shell on both targets
-  - [ ] `tx-render`: give `tx-ui` the cell's size in device-independent pixels once the font is measured, on both targets; report a raster picture's stated size and a vector picture's resolved size with its arrival; resolve a vector picture's size from its markup before rasterising it at the size layout gives, with tests pinning each case of the rule and every row of the UI: Images table: both lengths; a `viewBox` alone; one length with a `viewBox`; one percentage with a `viewBox`; two percentages with a `viewBox`; one length and one percentage with a `viewBox`; a dimension that is neither, counting as absent; no size and no `viewBox`; one length and no `viewBox`, where what is drawn replaces the length; a `viewBox` of zero, counting as absent; markup that draws nothing, with no size and with one percentage; and a size of zero, and one below zero
-  - [ ] Browser scenarios under WebGPU and WebGL 2: an image with one axis, the other, and neither, before and after its picture loads, and a missing picture showing its placeholder over a square; the cells each occupies read through the page's probe
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `width` and `height` optional on `ImageNode`
-  - [ ] A demonstration screen showing an image with only a width, only a height, neither, and a missing file
-  - [ ] Describe image sizing in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Sizing in `tx-ui`
+  - [x] Make `width` and `height` optional on an image node, still refusing either when it is not a whole number of cells, zero or more; validation tests
+  - [x] Take the cell's size in device-independent pixels from the shell, and each picture's size in pixels with its arrival; keep proportions per source within the bound, least recently shown forgotten first
+  - [x] Measure an image with one axis, with both and with neither, narrowing to the parent's width, rounding to the nearest cell with halves up and at least one cell, the limit of 8,192 pixels on a derived or own size, the square before proportions are known and for a picture that fails, and no size from `grow`, the stretch or a layer's filling; layout tests for every UI: Images scenario with injected cell and picture sizes, including an image given zero cells, a picture wider than its parent, and the bound of remembered proportions
+  - [x] Session tests that an arrival asks for one new description, that the plugin is called with nothing naming the picture, and that a remembered source is laid out at once when it comes back
+- [x] The shell on both targets
+  - [x] `tx-render`: give `tx-ui` the cell's size in device-independent pixels once the font is measured, on both targets; report a raster picture's stated size and a vector picture's resolved size with its arrival; resolve a vector picture's size from its markup before rasterising it at the size layout gives, with tests pinning each case of the rule and every row of the UI: Images table: both lengths; a `viewBox` alone; one length with a `viewBox`; one percentage with a `viewBox`; two percentages with a `viewBox`; one length and one percentage with a `viewBox`; a dimension that is neither, counting as absent; no size and no `viewBox`; one length and no `viewBox`, where what is drawn replaces the length; a `viewBox` of zero, counting as absent; markup that draws nothing, with no size and with one percentage; and a size of zero, and one below zero
+  - [x] Browser scenarios under WebGPU and WebGL 2: an image with one axis, the other, and neither, before and after its picture loads, and a missing picture showing its placeholder over a square; the cells each occupies read through the page's probe
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `width` and `height` optional on `ImageNode`
+  - [x] A demonstration screen showing an image with only a width, only a height, neither, and a missing file
+  - [x] Describe image sizing in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

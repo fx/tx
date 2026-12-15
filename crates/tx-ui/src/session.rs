@@ -15,8 +15,9 @@ use tx_plugin::{
 };
 
 use crate::{
-    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Message, Modifiers, Node,
-    Pointed, Press, Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
+    Arrival, Content, Delivery, Description, Dimensions, Drawing, Frame, Interactive, Key, Message,
+    Modifiers, Node, Pointed, Press, Proportions, Reserved, Screen, Size, Style, Theme, Variable,
+    clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout,
     layout::next_step,
@@ -193,6 +194,8 @@ pub struct Session<E: Engine> {
     hidden: bool,
     pacing: Option<u64>,
     opens: Vec<String>,
+    proportions: Proportions,
+    run: u64,
 }
 
 fn mark() -> u64 {
@@ -244,6 +247,8 @@ impl<E: Engine> Session<E> {
             hidden: false,
             pacing: None,
             opens: Vec::new(),
+            proportions: Proportions::default(),
+            run: mark(),
         }
     }
 
@@ -465,8 +470,28 @@ impl<E: Engine> Session<E> {
         self.start(true).await;
     }
 
-    pub async fn image_arrived(&mut self) {
+    pub async fn image_arrived(&mut self, arrival: &Arrival) {
+        if arrival.run != self.run {
+            return;
+        }
+        self.proportions.arrived(arrival);
         self.view().await;
+    }
+
+    #[must_use]
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+
+    pub fn measure(&mut self, cell: Dimensions) {
+        if self.proportions.measure(cell) && !self.hidden {
+            self.recompose(self.clock.now());
+        }
+    }
+
+    #[must_use]
+    pub fn proportions(&self) -> &Proportions {
+        &self.proportions
     }
 
     pub async fn shown(&mut self, shown: bool) {
@@ -507,9 +532,9 @@ impl<E: Engine> Session<E> {
             .collect();
         changes.sort_unstable();
         changes.dedup();
-        let shown = changes
-            .into_iter()
-            .find(|due| Self::composed(running, self.size, &self.dialogs, *due) != self.frame);
+        let shown = changes.into_iter().find(|due| {
+            Self::composed(running, self.size, &self.dialogs, &self.proportions, *due) != self.frame
+        });
         settles.into_iter().chain(shown).min()
     }
 
@@ -543,8 +568,7 @@ impl<E: Engine> Session<E> {
             .and_then(|asked| asked.dialog.tick(now).map(|outcome| (asked.id, outcome)));
         let events = self.dialogs.tick(now);
         if settled.is_none() && events.is_empty() {
-            self.frame = Self::composed(running, self.size, &self.dialogs, now);
-            self.composed = now;
+            self.recompose(now);
             return;
         }
         let outcome = Self::reacted(running, settled, events, now).await;
@@ -595,6 +619,8 @@ impl<E: Engine> Session<E> {
 
     async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
         self.dialogs = Dialogs::default();
+        self.proportions.forget();
+        self.run = mark();
         self.pacing = None;
         match Self::opened(&self.launch, started, !self.hidden).await {
             Ok(isolate) => {
@@ -657,8 +683,7 @@ impl<E: Engine> Session<E> {
                 let answered = Self::answered(running, id, outcome, now).await;
                 self.after(answered).await;
             } else {
-                self.frame = Self::composed(running, self.size, &self.dialogs, now);
-                self.composed = now;
+                self.recompose(now);
             }
             return;
         }
@@ -668,8 +693,7 @@ impl<E: Engine> Session<E> {
             .map_or(Answer::Passed, |node| self.dialogs.offer(node, &act, now));
         let outcome = match answer {
             Answer::Consumed => {
-                self.frame = Self::composed(running, self.size, &self.dialogs, now);
-                self.composed = now;
+                self.recompose(now);
                 return;
             }
             Answer::Passed => {
@@ -765,10 +789,22 @@ impl<E: Engine> Session<E> {
             Ok(Description { root, focused }) => {
                 running.root = root;
                 running.focused = focused;
-                self.frame = Self::composed(running, self.size, &self.dialogs, now);
-                self.composed = now;
+                self.recompose(now);
             }
             Err(failure) => self.fail(failure),
+        }
+    }
+
+    fn recompose(&mut self, now: Duration) {
+        if let Shown::Running(running) = &self.shown {
+            self.frame = Self::composed(running, self.size, &self.dialogs, &self.proportions, now);
+            self.composed = now;
+            let shown = self
+                .frame
+                .images()
+                .iter()
+                .map(|placement| &placement.source);
+            self.proportions.shown(shown);
         }
     }
 
@@ -776,6 +812,7 @@ impl<E: Engine> Session<E> {
         running: &Running<E::Isolate>,
         size: Size,
         dialogs: &Dialogs,
+        proportions: &Proportions,
         now: Duration,
     ) -> Frame {
         let space = Space {
@@ -791,6 +828,7 @@ impl<E: Engine> Session<E> {
             size,
             &Theme::DEFAULT,
             &dialogs.at(now),
+            proportions,
             cover.as_ref(),
         )
     }

@@ -3,8 +3,9 @@ use std::{path::Path, rc::Rc, time::Duration};
 use tx_plugin::{Effect, Engine, Failure, Plugin};
 
 use crate::{
-    Approval, Clock, Delivery, Directory, Frame, Launch, Message, Modifiers, Node, Opening,
-    Pointed, Press, Reserved, Screen, Session, Size, Theme, approval, diagnostic, layout,
+    Approval, Arrival, CELL, Clock, Delivery, Dimensions, Directory, Frame, Launch, Message,
+    Modifiers, Node, Opening, Pointed, Press, Reserved, Screen, Session, Size, Theme, approval,
+    diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,7 @@ pub struct Sessions<E: Engine> {
     opened: Vec<Session<E>>,
     showing: Showing,
     size: Size,
+    cell: Dimensions,
     notice: Frame,
     clipboard: Option<String>,
     addresses: Vec<String>,
@@ -76,6 +78,7 @@ impl<E: Engine + Clone> Sessions<E> {
             opened: Vec::new(),
             showing: Showing::Unclaimed,
             size,
+            cell: CELL,
             notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             clipboard: None,
             addresses: Vec::new(),
@@ -112,6 +115,11 @@ impl<E: Engine + Clone> Sessions<E> {
     #[must_use]
     pub fn plugin(&self) -> Option<&Plugin> {
         self.current().map(|session| &session.launch().plugin)
+    }
+
+    #[must_use]
+    pub fn run(&self) -> Option<u64> {
+        self.current().map(Session::run)
     }
 
     pub fn clipboard(&mut self) -> Option<String> {
@@ -270,9 +278,16 @@ impl<E: Engine + Clone> Sessions<E> {
         self.render();
     }
 
-    pub async fn image_arrived(&mut self) {
+    pub async fn image_arrived(&mut self, arrival: &Arrival) {
         if let Some(session) = self.current_mut() {
-            session.image_arrived().await;
+            session.image_arrived(arrival).await;
+        }
+    }
+
+    pub fn measure(&mut self, cell: Dimensions) {
+        self.cell = cell;
+        for session in &mut self.opened {
+            session.measure(cell);
         }
     }
 
@@ -311,7 +326,8 @@ impl<E: Engine + Clone> Sessions<E> {
             index
         } else {
             let clock = Rc::clone(&self.clock);
-            let session = Session::open(self.engine.clone(), launch, clock, size).await;
+            let mut session = Session::open(self.engine.clone(), launch, clock, size).await;
+            session.measure(self.cell);
             self.opened.push(session);
             self.opened.len() - 1
         };

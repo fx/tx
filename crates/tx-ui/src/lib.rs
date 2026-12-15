@@ -8,6 +8,7 @@ mod layout;
 mod link;
 mod picture;
 mod pointer;
+mod proportions;
 mod selection;
 mod serve;
 mod session;
@@ -34,12 +35,13 @@ pub use link::{ADDRESS_CELLS, AddressLine, Destinations, ENTER, destinations, sh
 #[cfg(not(target_family = "wasm"))]
 pub use picture::load;
 pub use picture::{
-    ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Picture, Request, State, inline,
-    oversized, rendered,
+    ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Loaded, Picture, Request, State,
+    inline, oversized, rendered,
 };
 pub use pointer::{
     Aim, Button, Delivery, Keyed, Pointed, Pointer, Pointing, Reach, Released, Screen,
 };
+pub use proportions::{Arrival, CELL, Dimensions, Fingerprint, PROPORTIONS_BOUND, Proportions};
 pub use selection::{Selection, Shape};
 pub use serve::{Inbox, Message, Update, Waited, Waiting, serve};
 #[cfg(not(target_family = "wasm"))]

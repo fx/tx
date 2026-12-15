@@ -50,10 +50,7 @@ type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type SpinnerNode = Style & Sizing & { type: "spinner" };
 
 type ImageNode = Sizing &
-  Pick<Style, "href" | "focus"> & { type: "image"; width: number; height: number } & (
-    | { svg: string }
-    | { src: string }
-  );
+  Pick<Style, "href" | "focus"> & { type: "image" } & ({ svg: string } | { src: string });
 
 interface TextField {
   readonly type: "text";

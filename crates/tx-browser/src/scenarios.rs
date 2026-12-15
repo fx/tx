@@ -9,12 +9,15 @@ use std::{
 
 use serde_json::{Value, json};
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
-use tx_ui::{Launch, Modifier, Modifiers, Press, Session, Size, Steady, press};
+use tx_ui::{
+    Arrival, Assets, Dimensions, Fingerprint, Launch, Modifier, Modifiers, Press, Request, Session,
+    Size, Source, Steady, load, press,
+};
 
 use crate::{
     browser::{Browser, Graphics, HEIGHT},
     fixtures::{self, Deployment},
-    page::{Page, Pointer, Screen},
+    page::{Images, Page, Pointer, Screen},
     server::{self, Server},
 };
 
@@ -29,7 +32,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 28] = [
+pub const SCENARIOS: [(&str, Scenario); 29] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -40,6 +43,10 @@ pub const SCENARIOS: [(&str, Scenario); 28] = [
     (
         "rules, layers, rounding, outlines and padding draw the cells and shapes the desktop draws",
         drawn,
+    ),
+    (
+        "an image given one axis, the other or neither occupies a square until its picture loads and then the cells its proportions give, as on the desktop, and a missing picture shows its placeholder over a square",
+        sizing,
     ),
     (
         "a spinner turns through its four glyphs with nothing delivered and without running the plugin, and with none on screen the page draws nothing",
@@ -521,6 +528,117 @@ fn demo(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     }
     page.close()?;
     Ok(notes)
+}
+
+fn natively_sized(
+    deployment: &Deployment,
+    size: Size,
+    cell: Dimensions,
+    held: bool,
+) -> Vec<String> {
+    let marketplace = deployment.marketplace(fixtures::MARKETPLACE);
+    let launch = Launch {
+        plugin: Plugin {
+            marketplace: marketplace.clone(),
+            entry: fixtures::SIZING.to_owned(),
+            grant: tx_plugin::Grant::default(),
+            ..Plugin::default()
+        },
+        name: String::from("sizing"),
+        args: Vec::new(),
+    };
+    let engine = Desktop::new(env!("CARGO_PKG_VERSION"), Limits::default());
+    let assets = Assets::new(&marketplace, fixtures::SIZING);
+    let waiting = Source::Asset(String::from("held.png"));
+    block_on(async {
+        let mut session = Session::open(engine, launch, Rc::new(Steady::started()), size).await;
+        session.measure(cell);
+        let placements = session.frame().images().to_vec();
+        for placement in placements {
+            if !held && placement.source == waiting {
+                continue;
+            }
+            let loaded = load(&assets, &Request::new(placement.source.clone(), 0, 0));
+            let arrival = Arrival {
+                run: session.run(),
+                source: Fingerprint::of(&placement.source),
+                size: loaded.ok().map(|loaded| loaded.size),
+            };
+            session.image_arrived(&arrival).await;
+        }
+        session.frame().placements()
+    })
+}
+
+fn pictured(images: &Images, wanted: &[&str]) -> bool {
+    images.pictures.len() == wanted.len()
+        && images
+            .pictures
+            .iter()
+            .zip(wanted)
+            .all(|(shown, wanted)| shown == wanted)
+}
+
+fn sizing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let deployment = context.deployment;
+    let server = context.server;
+    server.reset();
+    let mut page = open(context, "?plugin=sizing", HEIGHT)?;
+    let screen = page.shows("sizing")?;
+    let pointer = page.pointer("the cell's size", |_| true)?;
+    let measured = page.evaluate("JSON.stringify(JSON.parse(globalThis.txPointer()).cell)")?;
+    let [width, height]: [f32; 2] = measured
+        .as_str()
+        .and_then(|cell| serde_json::from_str(cell).ok())
+        .ok_or_else(|| format!("the page reports no cell size: {measured}"))?;
+    let cell = Dimensions::new(width, height)
+        .ok_or_else(|| format!("the page reports a cell of {width} by {height}"))?;
+    let before = natively_sized(deployment, screen.size, cell, false);
+    if before
+        .iter()
+        .any(|placed| placed.ends_with(" settled") && placed.starts_with("held.png"))
+    {
+        return Err(format!(
+            "the desktop settles the held picture before it loads: {before:?}"
+        ));
+    }
+    let loading = [
+        "loading",
+        "loading",
+        "loading",
+        "placeholder",
+        "placeholder",
+        "drawn",
+    ];
+    let waiting = page.images("the held picture to wait in a square", |images| {
+        images.placed == before && pictured(images, &loading)
+    });
+    let waiting = match waiting {
+        Ok(images) => images,
+        Err(error) => {
+            server.release(server::HELD);
+            return Err(error);
+        }
+    };
+    server.release(server::HELD);
+    let after = natively_sized(deployment, screen.size, cell, true);
+    let drawn = [
+        "drawn",
+        "drawn",
+        "drawn",
+        "placeholder",
+        "placeholder",
+        "drawn",
+    ];
+    let loaded = page.images("the held picture to settle in its proportions", |images| {
+        images.placed == after && pictured(images, &drawn)
+    })?;
+    page.close()?;
+    Ok(vec![
+        format!("a cell of {} by {} pixels", pointer.cell.0, pointer.cell.1),
+        format!("while the picture loads: {}", waiting.placed.join("; ")),
+        format!("once it has loaded: {}", loaded.placed.join("; ")),
+    ])
 }
 
 const PILL: [u8; 3] = [0xff, 0x00, 0xff];

@@ -610,7 +610,7 @@ changes:
     path: changes/0071-size-images-by-their-proportions.md
     description: Make an image's width and height optional, deriving the missing axis from the picture's proportions and the cell's shape, taking the picture's own size narrowed to the parent when neither is given, counting a picture as a square until its proportions are known, and never telling the plugin its size
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0049"]
   - id: "0072"
     name: show-remote-images

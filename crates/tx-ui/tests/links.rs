@@ -16,9 +16,10 @@ use tx_plugin::{
     Offer, Offered, Plugin, Reply, Routed, Settlement, Value, block_on,
 };
 use tx_ui::{
-    Aim, Approval, Button, Clock, Delivery, Directory, First, Home, Inbox, Input, Launch, Message,
-    Modifier, Modifiers, Opening, Pacer, Pointed, Pointer, Pointing, Press, Reach, Rect, Released,
-    Session, Sessions, Size, Spot, Start, Update, Waited, Waiting, press, serve,
+    Aim, Approval, Arrival, Button, Clock, Delivery, Dimensions, Directory, Fingerprint, First,
+    Home, Inbox, Input, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Pointer,
+    Pointing, Press, Reach, Rect, Released, Session, Sessions, Size, Source, Spot, Start, Update,
+    Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -390,6 +391,54 @@ fn clicking_an_image_opens_its_full_size_version_whatever_its_picture_shows() {
         assert_eq!(driven.opened, [HARBOUR]);
         assert_eq!(driven.text(4), "views 1");
     }
+}
+
+#[test]
+fn an_image_link_sized_by_its_proportions_is_a_link_over_the_cells_its_picture_gives() {
+    let view = format!(
+        r#"{{ type: "col", children: [{{ type: "image", src: "thumbs/harbour.png", width: 8, href: "{HARBOUR}" }}, status()] }}"#
+    );
+    let mut driven = Driven::new(&view, SIZE);
+    let area = |driven: &Driven<Desktop>| {
+        driven
+            .pointer
+            .highlight(driven.session.frame())
+            .map(|target| target.area)
+    };
+    driven.moved(spot(4, 2));
+    assert_eq!(
+        area(&driven),
+        Some(Rect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 3
+        })
+    );
+    assert_eq!(driven.lines(), line(9, HARBOUR));
+    let run = driven.session.run();
+    block_on(driven.session.image_arrived(&Arrival {
+        run,
+        source: Fingerprint::of(&Source::Asset("thumbs/harbour.png".to_owned())),
+        size: Dimensions::new(84.0, 21.0),
+    }));
+    driven.moved(spot(4, 1));
+    assert_eq!(area(&driven), None);
+    assert_eq!(driven.lines(), []);
+    driven.click(spot(4, 1), 1);
+    assert_eq!(driven.opened, Vec::<String>::new());
+    driven.moved(spot(4, 0));
+    assert_eq!(
+        area(&driven),
+        Some(Rect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 1
+        })
+    );
+    driven.click(spot(4, 0), 1);
+    assert_eq!(driven.opened, [HARBOUR]);
 }
 
 #[test]
