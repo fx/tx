@@ -30,11 +30,12 @@ pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
 pub const ANYWHERE: &str = "anywhere";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
-const DEMO_MODULES: [&str; 10] = [
+const DEMO_MODULES: [&str; 11] = [
     "index.ts",
     "dialogs.ts",
     "grid.ts",
     "drawing.ts",
+    "images.ts",
     "pointer.ts",
     "links.ts",
     "paste.ts",
@@ -1000,6 +1001,7 @@ impl Deployment {
             "dialogs.ts",
             "grid.ts",
             "drawing.ts",
+            "images.ts",
             "pointer.ts",
             "links.ts",
             "paste.ts",

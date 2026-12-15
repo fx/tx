@@ -12,9 +12,9 @@ use tx_plugin::{
     Admit, Desktop, Effect, Grant, Limits, Plugin, PluginInfo, Shelf, Shelving, Sizes, block_on,
 };
 use tx_ui::{
-    Assets, Button, Clock, Color, Corners, Delivery, Input, Launch, Message, Modifiers, Pointed,
-    Pointer, Pointing, Press, Reach, Rect, Released, Request, Session, Size, Source, Spot, Stroke,
-    Theme, Variable, load, press,
+    Arrival, Assets, Button, Clock, Color, Corners, Delivery, Input, Launch, Message, Modifiers,
+    Pointed, Pointer, Pointing, Press, Reach, Rect, Released, Request, Session, Size, Source, Spot,
+    Stroke, Theme, Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -673,9 +673,59 @@ fn the_demonstration_plugin_reaches_its_drawing_pointer_paste_timer_storage_and_
         session.frame().text()
     );
     keys(&mut session, &["tab"]);
+    assert!(session.frame().text()[0].starts_with("┌─width 12"));
+    keys(&mut session, &["tab"]);
     assert_eq!(
         session.frame().text()[1],
         "│> [x] describe a screen as a tree of nodes                │"
+    );
+}
+
+fn sized(session: &Session<Desktop>) -> Vec<(u32, u32, u32, u32, bool)> {
+    session
+        .frame()
+        .images()
+        .iter()
+        .map(|placement| {
+            let area = placement.area;
+            (area.x, area.y, area.width, area.height, placement.sized)
+        })
+        .collect()
+}
+
+#[test]
+fn the_demonstration_plugin_sizes_images_by_one_axis_by_the_other_by_neither_and_when_missing() {
+    let mut session = open_on(&Manual::default(), WIDE, &["images"]);
+    assert_eq!(
+        sized(&session),
+        [
+            (1, 1, 12, 5, false),
+            (17, 1, 7, 3, false),
+            (31, 1, 2, 1, false),
+            (44, 1, 2, 1, false),
+        ]
+    );
+    let assets = Assets::new(&demo(), "index.ts");
+    let placements = session.frame().images().to_vec();
+    for placement in placements {
+        let loaded = load(&assets, &Request::new(placement.source.clone(), 0, 0));
+        block_on(session.image_arrived(&Arrival {
+            source: placement.source.clone(),
+            size: loaded.ok().map(|loaded| loaded.size),
+        }));
+    }
+    assert_eq!(
+        sized(&session),
+        [
+            (1, 1, 12, 5, true),
+            (17, 1, 7, 3, true),
+            (31, 1, 11, 5, true),
+            (46, 1, 2, 1, false),
+        ]
+    );
+    assert_eq!(
+        session.frame().text()[0],
+        "┌─width 12───┐  ┌─height 3─┐  ┌─neither───┐  ┌─missing─┐"
     );
 }
 
