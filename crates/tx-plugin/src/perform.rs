@@ -46,7 +46,7 @@ pub type Clocked = Arc<dyn Clock + Send + Sync>;
 pub type Listing = Arc<dyn Fn() -> Vec<PluginInfo> + Send + Sync>;
 pub type Shelved = Arc<dyn Shelf + Send + Sync>;
 
-fn reason<T, E: fmt::Display>(result: Result<T, E>, context: &str) -> Result<T, String> {
+pub(crate) fn reason<T, E: fmt::Display>(result: Result<T, E>, context: &str) -> Result<T, String> {
     match result {
         Ok(value) => Ok(value),
         Err(error) => Err(format!("{context}: {error}")),
@@ -71,6 +71,13 @@ fn client() -> Result<Client, String> {
     )
 }
 
+pub(crate) fn asynchronous() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .redirect(Policy::none())
+        .referer(false)
+        .no_proxy()
+}
+
 fn too_many(url: &str) -> String {
     format!("tx.fetch failed: the request to {url} was redirected more than {HOPS} times")
 }
@@ -87,11 +94,11 @@ fn ran(status: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Delivery {
 
 const STRIPPED: [&str; 3] = ["authorization", "cookie", "proxy-authorization"];
 
-struct Hop {
-    url: Url,
-    method: Method,
-    headers: Vec<(String, String)>,
-    body: Option<Vec<u8>>,
+pub(crate) struct Hop {
+    pub(crate) url: Url,
+    pub(crate) method: Method,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) body: Option<Vec<u8>>,
 }
 
 fn send(client: &Client, hop: &Hop) -> reqwest::Result<Response> {
@@ -105,8 +112,14 @@ fn send(client: &Client, hop: &Hop) -> reqwest::Result<Response> {
     builder.send()
 }
 
+pub(crate) type Check<'a> = &'a (dyn Fn(&Url) -> Result<(), String> + Sync);
+
+fn gated(gate: &Gate) -> impl Fn(&Url) -> Result<(), String> + Sync + '_ {
+    |url| gate.fetch(url.as_str(), desktop_origin(url.as_str()).as_deref())
+}
+
 fn next(
-    gate: &Gate,
+    check: Check<'_>,
     mut hop: Hop,
     status: u16,
     location: &str,
@@ -118,9 +131,8 @@ fn next(
             "tx.fetch failed: the request to {first} redirected to a location that is not a URL"
         ),
     )?;
-    let to = desktop_origin(url.as_str());
-    gate.fetch(url.as_str(), to.as_deref())?;
-    if to != desktop_origin(hop.url.as_str()) {
+    check(&url)?;
+    if desktop_origin(url.as_str()) != desktop_origin(hop.url.as_str()) {
         hop.headers
             .retain(|(name, _)| !STRIPPED.contains(&name.to_ascii_lowercase().as_str()));
     }
@@ -208,7 +220,7 @@ fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
         let response = reason(send(client, &hop), &failed(&first))?;
         let status = response.status().as_u16();
         match located(status, response.headers()) {
-            Some(location) => hop = next(gate, hop, status, &location, &first)?,
+            Some(location) => hop = next(&gated(gate), hop, status, &location, &first)?,
             None => return received(response, &first),
         }
     }
@@ -289,9 +301,9 @@ async fn sent(client: &reqwest::Client, hop: &Hop) -> reqwest::Result<reqwest::R
     builder.send().await
 }
 
-async fn reached(
+pub(crate) async fn reached(
     client: &reqwest::Client,
-    gate: &Gate,
+    check: Check<'_>,
     first: &str,
     mut hop: Hop,
 ) -> Result<reqwest::Response, String> {
@@ -299,7 +311,7 @@ async fn reached(
         let response = reason(sent(client, &hop).await, &failed(first))?;
         let status = response.status().as_u16();
         match located(status, response.headers()) {
-            Some(location) => hop = next(gate, hop, status, &location, first)?,
+            Some(location) => hop = next(check, hop, status, &location, first)?,
             None => return Ok(response),
         }
     }
@@ -322,7 +334,7 @@ impl Stream<'_> {
         let (first, hop) = begin(request).map_err(shut)?;
         let Some(reached) = self
             .tap
-            .until(reached(client, self.gate, &first, hop))
+            .until(reached(client, &gated(self.gate), &first, hop))
             .await
         else {
             return Ok(());
@@ -356,11 +368,7 @@ impl Stream<'_> {
             .enable_all()
             .build();
         let runtime = reason(runtime, UNMADE).map_err(shut)?;
-        let client = reqwest::Client::builder()
-            .redirect(Policy::none())
-            .no_proxy()
-            .build();
-        let client = reason(client, UNMADE).map_err(shut)?;
+        let client = reason(asynchronous().build(), UNMADE).map_err(shut)?;
         runtime.block_on(self.flow(&client, request))
     }
 

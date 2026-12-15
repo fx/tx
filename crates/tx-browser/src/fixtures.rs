@@ -32,6 +32,7 @@ pub const PASTED: &str = "pasted";
 pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
 pub const ANYWHERE: &str = "anywhere";
+pub const PICTURES: &str = "pictures";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
 const DEMO_MODULES: [&str; 11] = [
     "index.ts",
@@ -397,6 +398,69 @@ tx.mount({
   },
 });
 "#;
+
+const PICTURED: &str = r#"const first = "FIRST";
+const second = "SECOND";
+const stranger = "STRANGER";
+const undeclared = "UNDECLARED";
+const plain = "PLAIN";
+let mode = "pictures";
+const image = (src: string, width: number, height?: number): Node =>
+  height === undefined ? { type: "image", src, width } : { type: "image", src, width, height };
+const numbered = (count: number): number[] => Array.from({ length: count }, (_, index) => index + 1);
+const screens = new Map<string, () => Node[]>([
+  ["pictures", () => [
+    image(`${first}/avatar.png`, 20),
+    image(`${undeclared}/avatar.png`, 4, 2),
+    image(`${plain}/avatar.png`, 4, 2),
+    image(`${first}/huge.png`, 4, 2),
+    image(`${first}/broad.png`, 4, 2),
+    image(`${first}/page.png`, 4, 2),
+    image(`${first}/drawing.svg`, 4, 2),
+    image(`${first}/gone.png`, 4, 2),
+    image(`${first}/moved.png`, 4, 2),
+    image(`${first}/private.png`, 4, 2),
+    image(`${stranger}/avatar.png`, 4, 2),
+  ]],
+  ["queued", () => numbered(7).map((n) => image(`${n % 2 === 0 ? first : second}/held${n}.png`, 4, 2))],
+  ["slow", () => [image(`${first}/slow.png`, 4, 2)]],
+  ["stacked", () => [{ type: "layer", children: numbered(12).map((n) => image(`${first}/big${n}.png`, 250, 105)) }]],
+  ["empty", () => []],
+]);
+const keys = new Map<string, string>([["p", "pictures"], ["q", "queued"], ["w", "slow"], ["b", "stacked"], ["h", "empty"]]);
+tx.mount({
+  view: (): Node => ({ type: "col", children: [{ type: "text", text: `pictures ${mode}` }, ...(screens.get(mode)?.() ?? [])] }),
+  key: (key: Key) => {
+    mode = keys.get(key.key) ?? mode;
+  },
+});
+"#;
+
+const SLOWED: &str = r#"tx.mount({
+  view: (): Node => ({ type: "col", children: [{ type: "text", text: "slowed" }, { type: "image", src: "FIRST/slow.png", width: 4, height: 2 }] }),
+});
+"#;
+
+const FRAMER: &str = r#"tx.provide({
+  framed: (): Node => ({ type: "image", src: "FIRST/framed.png", width: 4, height: 2 }),
+});
+"#;
+
+const FRAMED: &str = r#"const framer = tx.use<{ readonly framed: () => Promise<Node> }>("framer");
+let shown: Node = { type: "text", text: "framed waiting" };
+framer.framed().then((node) => {
+  shown = { type: "col", children: [{ type: "text", text: "framed" }, node] };
+});
+tx.mount({ view: (): Node => shown });
+"#;
+
+pub struct Origins<'a> {
+    pub first: &'a str,
+    pub second: &'a str,
+    pub stranger: &'a str,
+    pub undeclared: &'a str,
+    pub plain: &'a str,
+}
 
 const WORDS: &str = r"tx.provide({
   greet: (call: Call): string => `words answers ${call.caller.plugin} of marketplace ${call.caller.marketplace}`,
@@ -859,7 +923,7 @@ tx.mount({
 });
 "#;
 
-const HUGE: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"huge asset\" }, { type: \"image\", src: \"big.png\", width: 8, height: 4 }] }),\n});\n";
+const HUGE: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ type: \"text\", text: \"huge asset\" }, { type: \"image\", src: \"big.png\", width: 8, height: 4 }, { type: \"image\", src: \"within.svg\", width: 8, height: 4 }, { type: \"image\", src: \"past.svg\", width: 8, height: 4 }] }),\n});\n";
 
 const AWAY: &str = "import { word } from \"./lib.ts\";\ntx.mount({ view: () => ({ type: \"text\", text: word }) });\n";
 
@@ -887,6 +951,13 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::create_dir_all(parent)
         .and_then(|()| fs::write(path, bytes))
         .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn padded(extra: usize) -> Result<Vec<u8>, String> {
+    let bound = usize::try_from(tx_ui::ASSET_BOUND).map_err(|error| error.to_string())?;
+    let mut svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="#ff0000"/></svg>"##.to_vec();
+    svg.resize(bound + extra, b' ');
+    Ok(svg)
 }
 
 fn red() -> Result<Vec<u8>, String> {
@@ -939,7 +1010,7 @@ impl Deployment {
             { "name": "sleeper", "entry": SLEEPER, "capabilities": { "storage": true }, "uses": { "napper": "^1.0.0" } },
             { "name": "napper", "entry": NAPPER, "provides": { "version": "1.0.0" } },
         ] });
-        let files: [(&str, Vec<u8>); 24] = [
+        let files: [(&str, Vec<u8>); 26] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -954,6 +1025,8 @@ impl Deployment {
             ("probe/index.ts", PROBE.into()),
             (RELOAD, reload(1).into_bytes()),
             ("huge/index.ts", HUGE.into()),
+            ("huge/within.svg", padded(0)?),
+            ("huge/past.svg", padded(1)?),
             ("away/index.ts", AWAY.into()),
             ("astray/index.ts", ASTRAY.into()),
             (REJECT_START, REJECTED_START.into()),
@@ -1232,6 +1305,43 @@ impl Deployment {
             manifest.to_string().as_bytes(),
         )?;
         write(&browsing.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn picture(&self, origins: &Origins<'_>) -> Result<(), String> {
+        let pictures = self.marketplace(PICTURES);
+        let manifest = json!({ "plugins": [
+            {
+                "name": "pictures",
+                "entry": "index.ts",
+                "capabilities": { "images": [origins.first, origins.second, origins.stranger] },
+            },
+            { "name": "slowed", "entry": "slowed.ts", "capabilities": { "images": [origins.first] } },
+            { "name": "framer", "entry": "framer.ts", "provides": { "version": "1.0.0" } },
+            {
+                "name": "framed",
+                "entry": "framed.ts",
+                "uses": { "framer": "^1.0.0" },
+                "capabilities": { "images": [origins.first] },
+            },
+        ] });
+        let placed = |text: &str| {
+            text.replace("FIRST", origins.first)
+                .replace("SECOND", origins.second)
+                .replace("STRANGER", origins.stranger)
+                .replace("UNDECLARED", origins.undeclared)
+                .replace("PLAIN", origins.plain)
+        };
+        let files = [
+            (".tx/config.json", manifest.to_string()),
+            ("index.ts", placed(PICTURED)),
+            ("slowed.ts", placed(SLOWED)),
+            ("framer.ts", placed(FRAMER)),
+            ("framed.ts", placed(FRAMED)),
+        ];
+        for (name, text) in files {
+            write(&pictures.join(name), text.as_bytes())?;
+        }
+        Ok(())
     }
 
     pub fn offer_only(&self, offered: &[&str]) -> Result<(), String> {

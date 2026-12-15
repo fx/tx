@@ -8,8 +8,8 @@ use std::{
 use image::{ImageFormat, Rgba, RgbaImage};
 use tempfile::TempDir;
 use tx_ui::{
-    ASSET_BOUND, Assets, Cache, Dimensions, Loaded, Picture, Request, Source, State, inline, load,
-    rendered,
+    ASSET_BOUND, Assets, Cache, Dimensions, Loaded, NOT_AN_ASSET, Picture, Request, Source, State,
+    inline, load, rendered,
 };
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -222,6 +222,42 @@ fn an_asset_larger_than_the_bound_is_refused() {
 }
 
 #[test]
+fn an_svg_file_one_byte_past_the_bound_is_refused_and_one_at_it_is_read() {
+    let place = Place::new();
+    let bound = usize::try_from(ASSET_BOUND).expect("a size");
+    let mut within = SQUARE.as_bytes().to_vec();
+    within.resize(bound, b' ');
+    place.write("market/plugin/within.svg", &within);
+    let mut past = within.clone();
+    past.push(b' ');
+    place.write("market/plugin/past.svg", &past);
+    assert_eq!(
+        place
+            .load("within.svg")
+            .map(|picture| (picture.width, picture.height)),
+        Ok((40, 20))
+    );
+    assert_eq!(
+        place.load("past.svg"),
+        Err(format!("an asset is at most {ASSET_BOUND} bytes"))
+    );
+}
+
+#[test]
+fn a_remote_or_refused_source_is_never_read_as_an_asset() {
+    let place = Place::new();
+    for source in [
+        Source::Remote(String::from("https://img.example.com/cat.png")),
+        Source::Refused(String::from("https://img.example.com/cat.png")),
+    ] {
+        assert_eq!(
+            load(&place.assets(), &Request::new(source, 4, 4)).map(drawn),
+            Err(String::from(NOT_AN_ASSET))
+        );
+    }
+}
+
+#[test]
 fn an_image_that_does_not_decode_or_is_too_large_fails() {
     let place = Place::new();
     place.write("market/plugin/broken.png", b"not a png");
@@ -338,6 +374,10 @@ fn the_cache_keeps_what_the_description_names_and_nothing_else() {
     assert_eq!(cache.want(std::slice::from_ref(&one)), []);
     assert_eq!(cache.get(&two), None);
     assert!(!cache.arrive(&two, now, Some(2)));
+    cache.put(&one, State::Failed);
+    assert_eq!(cache.get(&one), Some(&State::Failed));
+    cache.put(&two, State::Ready(3));
+    assert_eq!(cache.get(&two), None);
     cache.clear();
     assert_eq!(cache.get(&one), None);
 }

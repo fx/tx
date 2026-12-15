@@ -25,4 +25,33 @@ export const imagesView = (): Node[] => [
     text: "A missing picture shows its placeholder over a square one row tall.",
     variable: "muted",
   },
+  {
+    type: "row",
+    gap: 2,
+    children: [
+      sized("declared origin", {
+        type: "image",
+        src: "https://pictures.example.com/demo/disc.png",
+        width: 12,
+        height: 5,
+      }),
+      sized("undeclared origin", {
+        type: "image",
+        src: "https://example.org/demo/disc.png",
+        width: 12,
+        height: 5,
+      }),
+      sized("http address", {
+        type: "image",
+        src: "http://example.com/demo/disc.png",
+        width: 12,
+        height: 5,
+      }),
+    ],
+  },
+  {
+    type: "text",
+    text: "A picture from an https origin the plugin declares under images loads from the network; any other address shows the placeholder.",
+    variable: "muted",
+  },
 ];

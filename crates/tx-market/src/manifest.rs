@@ -77,6 +77,7 @@ pub struct Capabilities {
     pub browse: bool,
     pub storage: bool,
     pub fetch: Origins,
+    pub images: Origins,
     pub exec: Vec<String>,
     pub plugins: bool,
 }
@@ -233,6 +234,10 @@ fn is_origin(text: &str) -> bool {
     })
 }
 
+fn is_secure_origin(text: &str) -> bool {
+    text.starts_with("https://") && is_origin(text)
+}
+
 fn is_program(text: &str) -> bool {
     !text.is_empty() && !text.contains(['/', '\\', '\0'])
 }
@@ -290,6 +295,14 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
                     &field,
                     is_origin,
                     "http or https origins with nothing after the host and port",
+                )?;
+            }
+            "images" => {
+                capabilities.images = origins(
+                    member,
+                    &field,
+                    is_secure_origin,
+                    "https origins with nothing after the host and port",
                 )?;
             }
             "exec" => {

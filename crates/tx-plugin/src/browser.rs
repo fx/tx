@@ -20,9 +20,11 @@ use web_sys::{
 
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer,
-    Offered, Plugin, Reply, Script, Settlement, Value, bounded,
+    Offered, Plugin, Reply, Script, Settlement, Value,
+    address::{PICTURE_BOUND, Received, requested},
+    bounded,
     capability::{
-        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
+        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
         PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin, overheld,
     },
     chunk::{HELD_BOUND, Splitter},
@@ -277,6 +279,91 @@ impl Stream {
         let reader: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
         if let Err(message) = self.read(&reader, &request.url).await {
             self.part(Flow::Ended, Err(message));
+        }
+    }
+}
+
+pub struct Pictures;
+
+pub struct Transfer(Option<AbortController>);
+
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        if let Some(controller) = self.0.take() {
+            controller.abort();
+        }
+    }
+}
+
+async fn pictured(url: String, init: RequestInit) -> Received {
+    let request = FetchRequest {
+        url,
+        method: String::from("GET"),
+        headers: Vec::new(),
+        body: None,
+    };
+    let response = answered(&request, &init).await?;
+    let url = &request.url;
+    if !response.ok() {
+        return Err(format!("{url} answered HTTP {}", response.status()));
+    }
+    let declared = response
+        .headers()
+        .get("content-length")
+        .ok()
+        .flatten()
+        .and_then(|length| length.trim().parse().ok());
+    let Some(stream) = response.body() else {
+        return Ok(Vec::new());
+    };
+    let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
+    match bounded(Reader { reader, declared }, PICTURE_BOUND)
+        .await
+        .map_err(|reason| in_transit(url, &reason))?
+    {
+        Body::Within(bytes) => Ok(bytes),
+        Body::Over => Err(format!(
+            "the picture at {url} is larger than {PICTURE_BOUND} bytes"
+        )),
+    }
+}
+
+impl Pictures {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    pub fn transfer(
+        &self,
+        url: &str,
+        images: &Origins,
+        done: impl FnOnce(Received) + 'static,
+    ) -> Transfer {
+        let address = match requested(url, images) {
+            Ok(address) => address,
+            Err(refused) => {
+                done(Err(refused));
+                return Transfer(None);
+            }
+        };
+        let request = FetchRequest {
+            url: address,
+            method: String::from("GET"),
+            headers: Vec::new(),
+            body: None,
+        };
+        let prepared = prepared(&request)
+            .and_then(|init| AbortController::new().map(|controller| (init, controller)));
+        match prepared {
+            Ok((init, controller)) => {
+                init.set_signal(Some(&controller.signal()));
+                spawn_local(async move { done(pictured(request.url, init).await) });
+                Transfer(Some(controller))
+            }
+            Err(error) => {
+                done(Err(in_transit(url, &described(&error))));
+                Transfer(None)
+            }
         }
     }
 }

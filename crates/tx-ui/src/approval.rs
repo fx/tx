@@ -46,6 +46,13 @@ pub trait Directory {
     fn approve(&self, approval: &Approval) -> Result<(), String>;
 }
 
+fn granted(origins: &manifest::Origins) -> Origins {
+    match origins {
+        manifest::Origins::Listed(listed) => Origins::Listed(listed.clone()),
+        manifest::Origins::Any => Origins::Any,
+    }
+}
+
 #[must_use]
 pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Grant {
     Grant {
@@ -54,10 +61,8 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
         storage: capabilities
             .storage
             .then(|| format!("{marketplace}/{plugin}")),
-        fetch: match &capabilities.fetch {
-            manifest::Origins::Listed(listed) => Origins::Listed(listed.clone()),
-            manifest::Origins::Any => Origins::Any,
-        },
+        fetch: granted(&capabilities.fetch),
+        images: granted(&capabilities.images),
         exec: capabilities.exec.clone(),
         plugins: capabilities.plugins,
         uses: Vec::new(),

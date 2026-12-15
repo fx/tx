@@ -163,10 +163,71 @@ fn fetch_is_true_for_any_origin_and_nothing_else_stands_for_it() {
 }
 
 #[test]
+fn images_are_https_origins_or_true_and_nothing_else() {
+    let parsed = Manifest::parse(with_plugin(r#", "capabilities": {"images": true}"#).as_bytes())
+        .expect("images may be true");
+    assert_eq!(parsed.plugins[0].capabilities.images, Origins::Any);
+    assert_eq!(parsed.plugins[0].capabilities.fetch, Origins::default());
+    let list =
+        "must be true or a non-empty array of https origins with nothing after the host and port";
+    let origin = "must be https origins with nothing after the host and port";
+    let refused = [
+        (
+            r#"{"images": false}"#,
+            format!("plugins[0].capabilities.images: {list}"),
+        ),
+        (
+            r#"{"images": []}"#,
+            format!("plugins[0].capabilities.images: {list}"),
+        ),
+        (
+            r#"{"images": "https://img.example.com"}"#,
+            format!("plugins[0].capabilities.images: {list}"),
+        ),
+        (
+            r#"{"images": ["http://img.example.com"]}"#,
+            format!("plugins[0].capabilities.images[0]: {origin}"),
+        ),
+        (
+            r#"{"images": ["https://img.example.com", "http://localhost"]}"#,
+            format!("plugins[0].capabilities.images[1]: {origin}"),
+        ),
+        (
+            r#"{"images": ["https://img.example.com/"]}"#,
+            format!("plugins[0].capabilities.images[0]: {origin}"),
+        ),
+        (
+            r#"{"images": ["https://user@img.example.com"]}"#,
+            format!("plugins[0].capabilities.images[0]: {origin}"),
+        ),
+        (
+            r#"{"images": ["https:"]}"#,
+            format!("plugins[0].capabilities.images[0]: {origin}"),
+        ),
+        (
+            r#"{"images": ["*"]}"#,
+            format!("plugins[0].capabilities.images[0]: {origin}"),
+        ),
+        (
+            r#"{"images": [true]}"#,
+            format!("plugins[0].capabilities.images[0]: {origin}"),
+        ),
+    ];
+    for (capabilities, expected) in refused {
+        assert_eq!(
+            content_error(&with_plugin(&format!(
+                r#", "capabilities": {capabilities}"#
+            ))),
+            expected
+        );
+    }
+}
+
+#[test]
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
-            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "exec": ["git"]}"#,
+            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"]}"#,
         )
         .as_bytes(),
     )
@@ -181,6 +242,10 @@ fn capabilities_are_validated_for_shape() {
                 "https://api.example.com".to_owned(),
                 "http://[::1]:8080".to_owned(),
                 "http://localhost".to_owned()
+            ]),
+            images: Origins::Listed(vec![
+                "https://img.example.com".to_owned(),
+                "https://[::1]:8443".to_owned()
             ]),
             exec: vec!["git".to_owned()],
             plugins: true,

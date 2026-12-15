@@ -3,8 +3,11 @@ mod paint;
 
 use std::{fmt, time::Duration};
 
+use tx_plugin::{Origins, Remote, remote};
+
 use crate::{Color, Ink, Interactive, Proportions, Source, Variable, width};
 
+pub(crate) use measure::whole;
 pub use paint::{compose, layout};
 
 pub const SPINNER: [char; 4] = ['◐', '◓', '◑', '◒'];
@@ -333,13 +336,27 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn judged(mut self, images: &Origins) -> Self {
+        for placement in &mut self.images {
+            if let Source::Remote(src) = &placement.source {
+                placement.source = match remote(src, images) {
+                    Remote::Allowed(serialised) => Source::Remote(serialised),
+                    Remote::Local | Remote::Refused(_) => Source::Refused(src.clone()),
+                };
+            }
+        }
+        self
+    }
+
+    #[must_use]
     pub fn placements(&self) -> Vec<String> {
         self.images
             .iter()
             .map(|placement| {
                 let source = match &placement.source {
-                    Source::Asset(src) => src.as_str(),
-                    Source::Svg(_) => "svg",
+                    Source::Asset(src) | Source::Remote(src) => src.clone(),
+                    Source::Refused(src) => format!("refused {src}"),
+                    Source::Svg(_) => String::from("svg"),
                 };
                 let settled = if placement.sized {
                     "settled"

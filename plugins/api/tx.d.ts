@@ -49,8 +49,14 @@ type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
 type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type SpinnerNode = Style & Sizing & { type: "spinner" };
 
+type AssetPath = string;
+type ApprovedImageAddress = `https://${string}`;
+
 type ImageNode = Sizing &
-  Pick<Style, "href" | "focus"> & { type: "image" } & ({ svg: string } | { src: string });
+  Pick<Style, "href" | "focus"> & { type: "image" } & (
+    | { svg: string }
+    | { src: AssetPath | ApprovedImageAddress }
+  );
 
 interface TextField {
   readonly type: "text";

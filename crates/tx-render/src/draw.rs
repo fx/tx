@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Div, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, div,
-    img, prelude::*, px, rgb, rgba, size,
+    img, prelude::*, px, rgb, rgba,
 };
 use tx_ui::{
     AddressLine, Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Ornament, Picture,
-    Placement, Rect, Request, State, Stroke, Target, Theme, Variable,
+    Placement, Rect, Request, State, Stroke, Target, Theme, Variable, requested,
 };
 
 use crate::Cell;
@@ -265,18 +265,11 @@ fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
 }
 
 pub fn request(placement: &Placement, metrics: Metrics) -> Request {
-    if !placement.sized {
-        return Request::new(placement.source.clone(), 0, 0);
-    }
-    let area = size(
-        metrics.left(placement.area.width),
-        metrics.top(placement.area.height),
-    )
-    .to_device_pixels(metrics.scale);
-    Request::new(
-        placement.source.clone(),
-        u32::from(area.width),
-        u32::from(area.height),
+    requested(
+        placement,
+        metrics.cell.width,
+        metrics.cell.height,
+        metrics.scale,
     )
 }
 

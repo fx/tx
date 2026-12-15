@@ -222,6 +222,26 @@ fn reloading_restarts_only_the_plugin_on_screen() {
 }
 
 #[test]
+fn a_failed_plugin_has_no_run_so_the_shell_lets_go_of_what_it_kept_for_it() {
+    let market = Market::new();
+    market.write(
+        "broken",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"fine\" }), key: () => { throw new Error(\"broke\"); } });\n",
+    );
+    let mut sessions = start_with(
+        &Listed::of(&market),
+        Home::Unclaimed,
+        First::Plugin(market.launch("broken", &[])),
+    );
+    let run = sessions.run().expect("the plugin runs");
+    block_on(sessions.press(&key("a")));
+    assert_eq!(sessions.run(), None);
+    assert!(sessions.plugin().is_some());
+    block_on(sessions.press(&key("f8")));
+    assert!(sessions.run().is_some_and(|reloaded| reloaded != run));
+}
+
+#[test]
 fn a_running_plugin_is_adopted_with_its_state_and_its_arguments() {
     let market = Market::new();
     let mut isolate = engine()

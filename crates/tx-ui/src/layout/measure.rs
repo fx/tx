@@ -280,7 +280,7 @@ pub(super) fn measure(node: &Node, scene: Scene<'_>, available: u32, exact: bool
     )
 }
 
-fn whole(value: f64) -> u32 {
+pub(crate) fn whole(value: f64) -> u32 {
     if value.is_nan() || value < 1.0 {
         return 0;
     }

@@ -533,7 +533,9 @@ impl<E: Engine> Session<E> {
         changes.sort_unstable();
         changes.dedup();
         let shown = changes.into_iter().find(|due| {
-            Self::composed(running, self.size, &self.dialogs, &self.proportions, *due) != self.frame
+            Self::composed(running, self.size, &self.dialogs, &self.proportions, *due)
+                .judged(&self.launch.plugin.grant.images)
+                != self.frame
         });
         settles.into_iter().chain(shown).min()
     }
@@ -797,7 +799,8 @@ impl<E: Engine> Session<E> {
 
     fn recompose(&mut self, now: Duration) {
         if let Shown::Running(running) = &self.shown {
-            self.frame = Self::composed(running, self.size, &self.dialogs, &self.proportions, now);
+            self.frame = Self::composed(running, self.size, &self.dialogs, &self.proportions, now)
+                .judged(&self.launch.plugin.grant.images);
             self.composed = now;
             let shown = self
                 .frame
