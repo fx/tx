@@ -310,9 +310,11 @@ fn in_flight(page: &mut Page<'_>, pictures: &Loopback) -> Result<String, String>
         return Err(format!("the requests used the origins {origins:?}"));
     }
     pictures.release("/held2.png");
-    until(pictures, "the seventh request after one ends", |server| {
-        server.count("/held7.png") == 1
-    })?;
+    until(
+        pictures,
+        "the seventh request once one is decoded",
+        |server| server.count("/held7.png") == 1,
+    )?;
     released(pictures);
     shown(page, "the seven held pictures to draw", &["drawn"; 7])?;
     page.key(&letter("w").down)?;
@@ -326,7 +328,7 @@ fn in_flight(page: &mut Page<'_>, pictures: &Loopback) -> Result<String, String>
         |server| server.closed("/slow.png") == 1,
     )?;
     Ok(String::from(
-        "six requests were in flight across both origins and the seventh started when one ended; a request closed when its image left",
+        "six requests were in flight across both origins and the seventh started once one was decoded; a request closed when its image left",
     ))
 }
 

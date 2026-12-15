@@ -305,7 +305,9 @@ fn the_drawing_budget_is_given_in_description_order_and_again_only_when_the_scre
         let mut queue = decodes(&pending);
         while let Some(decode) = queue.pop() {
             decoded.push(decode.request.clone());
-            queue.extend(decodes(&finish(&mut remote, &decode)));
+            let commands = finish(&mut remote, &decode);
+            started.extend(starts(&commands));
+            queue.extend(decodes(&commands));
         }
     }
     let shown: Vec<&str> = screen
@@ -395,11 +397,6 @@ fn a_picture_that_cannot_be_decoded_shows_the_placeholder() {
 #[test]
 fn received_pictures_are_kept_within_their_bound_the_least_recently_shown_dropped_first() {
     let mut remote = Remote::<Picture>::default();
-    let filler = |seed: u8| {
-        let mut bytes = png(1, 1);
-        bytes.resize(8 * 1024 * 1024, seed);
-        bytes
-    };
     for n in 0..8u8 {
         let request = wanted(&format!("/{n}.png"), 0, 0);
         remote.want(std::slice::from_ref(&request));
@@ -464,4 +461,214 @@ fn two_images_of_one_address_and_size_share_one_picture_and_one_share_of_the_bud
     remote.want(&[huge.clone(), huge.clone()]);
     remote.received(&url("/huge.png"), Ok(png(6000, 6000)));
     assert_eq!(state(&remote, &huge), "placeholder");
+}
+
+fn padded(mut bytes: Vec<u8>, seed: u8) -> Vec<u8> {
+    bytes.resize(8 * 1024 * 1024, seed);
+    bytes
+}
+
+fn filler(seed: u8) -> Vec<u8> {
+    padded(png(1, 1), seed)
+}
+
+fn urls(paths: impl IntoIterator<Item = String>) -> Vec<String> {
+    paths.into_iter().map(|path| url(&path)).collect()
+}
+
+fn served(
+    remote: &mut Remote<Picture>,
+    first: &[Command],
+    body: impl Fn(&str) -> Vec<u8>,
+) -> Vec<String> {
+    let mut requested = Vec::new();
+    let mut started = starts(first);
+    let mut queue = decodes(first);
+    loop {
+        if !started.is_empty() {
+            let url = started.remove(0);
+            requested.push(url.clone());
+            let commands = remote.received(&url, Ok(body(&url)));
+            started.extend(starts(&commands));
+            queue.extend(decodes(&commands));
+        } else if let Some(decode) = queue.pop() {
+            let commands = finish(remote, &decode);
+            started.extend(starts(&commands));
+            queue.extend(decodes(&commands));
+        } else {
+            return requested;
+        }
+        assert!(remote.kept() <= KEPT_BOUND);
+    }
+}
+
+#[test]
+fn a_request_holds_its_slot_until_its_picture_is_decoded_and_a_freed_slot_starts_the_first_waiting_one_at_once()
+ {
+    let mut remote = Remote::<Picture>::default();
+    let screen: Vec<Request> = (1..=8)
+        .map(|n| wanted(&format!("/{n}.png"), 20, 20))
+        .collect();
+    remote.want(&screen);
+    let first = decodes(&remote.received(&url("/1.png"), Ok(png(4, 4))));
+    assert_eq!(first.len(), 1);
+    let second = remote.received(&url("/2.png"), Ok(png(4, 4)));
+    assert_eq!(starts(&second), Vec::<String>::new());
+    assert!(decodes(&second).is_empty());
+    let failed = remote.received(&url("/3.png"), Err(String::from("HTTP 404")));
+    assert_eq!(starts(&failed), [url("/7.png")]);
+    let done = finish(&mut remote, &first[0]);
+    assert_eq!(starts(&done), [url("/8.png")]);
+    assert_eq!(decodes(&done)[0].request, screen[1]);
+    assert_eq!(state(&remote, &screen[0]), "drawn");
+}
+
+#[test]
+fn ten_visible_pictures_past_the_kept_bound_are_each_requested_once_across_a_long_decode() {
+    let mut remote = Remote::<Picture>::default();
+    let screen: Vec<Request> = (1..=10)
+        .map(|n| wanted(&format!("/{n}.png"), 20, 20))
+        .collect();
+    let first = remote.want(&screen);
+    assert_eq!(starts(&first), urls((1..=6).map(|n| format!("/{n}.png"))));
+    let mut queue = Vec::new();
+    for n in 1..=6 {
+        let commands = remote.received(&url(&format!("/{n}.png")), Ok(filler(0)));
+        assert_eq!(starts(&commands), Vec::<String>::new());
+        queue.extend(decodes(&commands));
+    }
+    assert_eq!(queue.len(), 1);
+    assert_eq!(remote.kept(), 6 * 8 * 1024 * 1024);
+    assert!(remote.want(&screen).is_empty());
+    let long = finish(&mut remote, &queue[0]);
+    let requested = served(&mut remote, &long, |_| filler(0));
+    assert_eq!(requested, urls((7..=10).map(|n| format!("/{n}.png"))));
+    let shown: Vec<&str> = screen
+        .iter()
+        .map(|request| state(&remote, request))
+        .collect();
+    assert_eq!(shown, ["drawn"; 10]);
+    assert!(!remote.busy());
+}
+
+#[test]
+fn a_visible_picture_whose_bytes_were_dropped_is_requested_again_in_its_place_in_the_description() {
+    let mut remote = Remote::<Picture>::default();
+    let over = wanted("/a.png", 8000, 8000);
+    remote.want(std::slice::from_ref(&over));
+    remote.received(&url("/a.png"), Ok(padded(png(6000, 6000), 0)));
+    assert_eq!(state(&remote, &over), "placeholder");
+    assert!(!remote.busy());
+    let mut screen = vec![over];
+    screen.extend((1..=7).map(|n| wanted(&format!("/p{n}.png"), 20, 20)));
+    screen.extend((1..=2).map(|n| wanted(&format!("/l{n}.png"), 20, 20)));
+    let first = remote.want(&screen);
+    assert_eq!(starts(&first), urls((1..=6).map(|n| format!("/p{n}.png"))));
+    let mut queue = Vec::new();
+    for n in 1..=6 {
+        let commands = remote.received(&url(&format!("/p{n}.png")), Ok(filler(1)));
+        assert_eq!(starts(&commands), Vec::<String>::new());
+        queue.extend(decodes(&commands));
+    }
+    let one = finish(&mut remote, &queue[0]);
+    assert_eq!(starts(&one), [url("/p7.png")]);
+    assert_eq!(remote.kept(), KEPT_BOUND - 8 * 1024 * 1024);
+    assert_eq!(
+        starts(&remote.received(&url("/p7.png"), Ok(filler(1)))),
+        Vec::<String>::new()
+    );
+    let two = finish(&mut remote, &decodes(&one)[0]);
+    assert_eq!(starts(&two), [url("/l1.png")]);
+    assert_eq!(
+        starts(&remote.received(&url("/l1.png"), Ok(filler(1)))),
+        Vec::<String>::new()
+    );
+    assert_eq!(remote.kept(), KEPT_BOUND);
+    screen[0] = wanted("/a.png", 20, 20);
+    let shared = remote.want(&screen);
+    assert_eq!(starts(&shared), Vec::<String>::new());
+    assert!(decodes(&shared).is_empty());
+    let three = finish(&mut remote, &decodes(&two)[0]);
+    assert_eq!(starts(&three), [url("/a.png")]);
+    let requested = served(&mut remote, &three, |url| {
+        if url.ends_with("/a.png") {
+            padded(png(6000, 6000), 0)
+        } else {
+            filler(1)
+        }
+    });
+    assert_eq!(requested, [url("/a.png"), url("/l2.png")]);
+    let shown: Vec<&str> = screen
+        .iter()
+        .map(|request| state(&remote, request))
+        .collect();
+    assert_eq!(shown, ["drawn"; 10]);
+    assert!(!remote.busy());
+}
+
+#[test]
+fn a_picture_with_no_share_frees_its_slot_when_it_arrives_and_is_drawn_from_the_kept_bytes_once_given_one()
+ {
+    let mut remote = Remote::<Picture>::default();
+    let over = wanted("/huge.png", 8000, 8000);
+    let mut screen = vec![over.clone()];
+    screen.extend((1..=6).map(|n| wanted(&format!("/{n}.png"), 20, 20)));
+    assert_eq!(starts(&remote.want(&screen)).len(), IN_FLIGHT);
+    let arrived = remote.received(&url("/huge.png"), Ok(png(6000, 6000)));
+    assert_eq!(starts(&arrived), [url("/6.png")]);
+    assert!(decodes(&arrived).is_empty());
+    assert_eq!(state(&remote, &over), "placeholder");
+    screen[0] = wanted("/huge.png", 20, 20);
+    let shared = remote.want(&screen);
+    assert_eq!(starts(&shared), Vec::<String>::new());
+    let decode = decodes(&shared);
+    assert_eq!(decode[0].request, screen[0]);
+    finish(&mut remote, &decode[0]);
+    assert_eq!(state(&remote, &screen[0]), "drawn");
+}
+
+#[test]
+fn a_received_picture_whose_image_leaves_before_it_is_decoded_frees_its_slot_and_stays_kept() {
+    let mut remote = Remote::<Picture>::default();
+    let screen: Vec<Request> = (1..=7)
+        .map(|n| wanted(&format!("/{n}.png"), 20, 20))
+        .collect();
+    remote.want(&screen);
+    let first = decodes(&remote.received(&url("/1.png"), Ok(png(4, 4))));
+    remote.received(&url("/2.png"), Ok(png(4, 4)));
+    let mut without = screen.clone();
+    without.remove(1);
+    let left = remote.want(&without);
+    assert_eq!(cancels(&left), Vec::<String>::new());
+    assert_eq!(starts(&left), [url("/7.png")]);
+    let back = remote.want(&screen);
+    assert_eq!(starts(&back), Vec::<String>::new());
+    assert!(decodes(&back).is_empty());
+    let done = finish(&mut remote, &first[0]);
+    assert_eq!(starts(&done), Vec::<String>::new());
+    let decode = decodes(&done);
+    assert_eq!(decode[0].request, screen[1]);
+    finish(&mut remote, &decode[0]);
+    assert_eq!(state(&remote, &screen[1]), "drawn");
+}
+
+#[test]
+fn a_picture_over_the_drawing_budget_whose_bytes_are_dropped_is_not_requested_again() {
+    let mut remote = Remote::<Picture>::default();
+    let huge = wanted("/huge.png", 8000, 8000);
+    let mut screen = vec![huge.clone()];
+    screen.extend((1..=9).map(|n| wanted(&format!("/{n}.png"), 20, 20)));
+    let first = remote.want(&screen);
+    let picture = png(6000, 6000);
+    let requested = served(&mut remote, &first, |url| {
+        if url.ends_with("huge.png") {
+            picture.clone()
+        } else {
+            filler(1)
+        }
+    });
+    assert_eq!(state(&remote, &huge), "placeholder");
+    assert_eq!(requested.len(), 10);
+    assert!(remote.want(&screen).is_empty());
+    assert!(!remote.busy());
 }

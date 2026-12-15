@@ -139,7 +139,7 @@ pub const SCENARIOS: [(&str, Scenario); 34] = [
         pictures::pictures,
     ),
     (
-        "six remote pictures are requested at once across two origins, the seventh when one ends, and a request closes when its image leaves and when the plugin is reloaded",
+        "six remote pictures are requested at once across two origins, the seventh once one is decoded, and a request closes when its image leaves and when the plugin is reloaded",
         pictures::queued,
     ),
     (

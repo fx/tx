@@ -40,9 +40,10 @@ pub enum Shown<'a, T> {
 
 #[derive(Debug)]
 struct Kept {
-    bytes: Arc<[u8]>,
+    bytes: Option<Arc<[u8]>>,
     stated: Stated,
     shown: u64,
+    held: bool,
 }
 
 #[derive(Debug)]
@@ -128,6 +129,8 @@ impl<T> Remote<T> {
         }
         self.clock += 1;
         let addresses: HashSet<&str> = wanted.iter().filter_map(address).collect();
+        self.kept
+            .retain(|url, kept| kept.bytes.is_some() || addresses.contains(url.as_str()));
         for (url, kept) in &mut self.kept {
             if addresses.contains(url.as_str()) {
                 kept.shown = self.clock;
@@ -156,7 +159,7 @@ impl<T> Remote<T> {
         };
         let mut commands = vec![Command::Arrived(url.to_owned(), size)];
         commands.extend(self.allot());
-        commands.extend(self.started());
+        commands.extend(self.requests());
         commands
     }
 
@@ -164,18 +167,19 @@ impl<T> Remote<T> {
         let Some((_, request)) = self.decoding.take_if(|(current, _)| *current == ticket) else {
             return Vec::new();
         };
-        if !self.granted.contains(&request) {
-            return self.decode().into_iter().collect();
-        }
-        match picture {
-            Ok((picture, cost)) => {
-                self.drawn.insert(request, Drawn { picture, cost });
+        if self.granted.contains(&request) {
+            match picture {
+                Ok((picture, cost)) => {
+                    self.drawn.insert(request, Drawn { picture, cost });
+                }
+                Err(_) => {
+                    self.broken.insert(request);
+                }
             }
-            Err(_) => {
-                self.broken.insert(request);
-            }
         }
-        self.decode().into_iter().collect()
+        let mut commands: Vec<Command> = self.decode().into_iter().collect();
+        commands.extend(self.requests());
+        commands
     }
 
     pub fn reset(&mut self) -> Vec<Command> {
@@ -208,7 +212,8 @@ impl<T> Remote<T> {
     pub fn kept(&self) -> u64 {
         self.kept
             .values()
-            .map(|kept| u64::try_from(kept.bytes.len()).unwrap_or(u64::MAX))
+            .filter_map(|kept| kept.bytes.as_ref())
+            .map(|bytes| u64::try_from(bytes.len()).unwrap_or(u64::MAX))
             .sum()
     }
 
@@ -219,21 +224,29 @@ impl<T> Remote<T> {
 
     fn keep(&mut self, url: &str, bytes: Vec<u8>, stated: Stated) {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let awaited: HashSet<String> = self
+            .pending
+            .iter()
+            .filter_map(address)
+            .map(str::to_owned)
+            .collect();
         while self.kept() + length > KEPT_BOUND
-            && let Some(oldest) = self
+            && let Some(dropped) = self
                 .kept
-                .iter()
-                .min_by_key(|(_, kept)| kept.shown)
-                .map(|(url, _)| url.clone())
+                .iter_mut()
+                .filter(|(_, kept)| kept.bytes.is_some() && !kept.held)
+                .min_by_key(|(url, kept)| (awaited.contains(*url), kept.shown, url.as_str()))
+                .map(|(_, kept)| kept)
         {
-            self.kept.remove(&oldest);
+            dropped.bytes = None;
         }
         self.kept.insert(
             url.to_owned(),
             Kept {
-                bytes: Arc::from(bytes),
+                bytes: Some(Arc::from(bytes)),
                 stated,
                 shown: self.clock,
+                held: true,
             },
         );
     }
@@ -285,16 +298,20 @@ impl<T> Remote<T> {
         if self.decoding.is_some() {
             return None;
         }
-        let (request, kept) = self.pending.iter().find_map(|request| {
+        let (request, bytes, stated) = self.pending.iter().find_map(|request| {
             let kept = self.kept.get(address(request)?)?;
-            Some((request.clone(), kept))
+            Some((
+                request.clone(),
+                Arc::clone(kept.bytes.as_ref()?),
+                kept.stated,
+            ))
         })?;
         self.tickets += 1;
         let decode = Decode {
             ticket: self.tickets,
             request: request.clone(),
-            bytes: Arc::clone(&kept.bytes),
-            stated: kept.stated,
+            bytes,
+            stated,
         };
         self.pending.retain(|pending| *pending != request);
         self.decoding = Some((self.tickets, request));
@@ -302,18 +319,22 @@ impl<T> Remote<T> {
     }
 
     fn requests(&mut self) -> Vec<Command> {
+        let awaited: HashSet<&str> = self.pending.iter().filter_map(address).collect();
+        let decoding = self
+            .decoding
+            .as_ref()
+            .filter(|(_, decoding)| self.granted.contains(decoding))
+            .and_then(|(_, decoding)| address(decoding));
+        for (url, kept) in &mut self.kept {
+            kept.held &= awaited.contains(url.as_str()) || decoding == Some(url.as_str());
+        }
         let mut needed: Vec<String> = Vec::new();
         for url in self.wanted.iter().filter_map(address) {
-            let drawn = self
-                .wanted
-                .iter()
-                .filter(|other| address(other) == Some(url))
-                .all(|other| drawable(other) && self.drawn.contains_key(other));
-            if !needed.iter().any(|known| known == url)
-                && !self.kept.contains_key(url)
-                && !self.failed.contains(url)
-                && !drawn
-            {
+            let wanting = self
+                .kept
+                .get(url)
+                .is_none_or(|kept| kept.bytes.is_none() && awaited.contains(url));
+            if wanting && !self.failed.contains(url) && !needed.iter().any(|known| known == url) {
                 needed.push(url.to_owned());
             }
         }
@@ -335,7 +356,8 @@ impl<T> Remote<T> {
 
     fn started(&mut self) -> Vec<Command> {
         let mut commands = Vec::new();
-        while self.flight.len() < IN_FLIGHT && !self.waiting.is_empty() {
+        let held = self.kept.values().filter(|kept| kept.held).count();
+        while self.flight.len() + held < IN_FLIGHT && !self.waiting.is_empty() {
             let url = self.waiting.remove(0);
             self.flight.push(url.clone());
             commands.push(Command::Start(url));

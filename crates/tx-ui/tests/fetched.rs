@@ -410,7 +410,7 @@ fn every_failure_is_the_placeholder_beside_a_picture_that_draws() {
 }
 
 #[test]
-fn six_requests_are_in_flight_across_two_origins_and_the_seventh_starts_when_one_ends() {
+fn six_requests_are_in_flight_across_two_origins_and_the_seventh_starts_once_one_is_decoded() {
     let loopback = started();
     let mut nodes = Vec::new();
     for n in 1..=7 {
@@ -433,6 +433,9 @@ fn six_requests_are_in_flight_across_two_origins_and_the_seventh_starts_when_one
     assert_eq!(screen.loader.transfers(), 6);
     loopback.release("/2.png");
     screen.step();
+    while screen.loader.transfers() < 6 {
+        screen.step();
+    }
     assert!(loopback.until(PATIENCE, |server| server.count("/7.png") == 1));
     let origins: Vec<usize> = loopback
         .received()
