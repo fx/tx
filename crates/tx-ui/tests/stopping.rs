@@ -521,3 +521,38 @@ fn a_key_the_stop_ignores_is_still_answered_so_the_window_takes_the_next_one() {
     assert!(last.answered);
     assert_eq!(world.stored("notes", "draft"), Some(String::from("\"\"")));
 }
+
+#[test]
+fn an_engine_that_stops_its_plugins_itself_quits_at_once() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let desktop = Desktop::new(VERSION, Limits::default()).stopping(Arc::clone(&world.stopping));
+    let sessions = block_on(Sessions::start(
+        desktop,
+        Start {
+            home: Home::Unclaimed,
+            first: First::Plugin(notes),
+        },
+        Rc::new(Steady::started()),
+        Box::new(Named(BTreeMap::new())),
+        SIZE,
+    ));
+    let stopping = Arc::clone(&world.stopping);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            key("a"),
+            Box::new(move || Waited::Message(Message::Stopping(stopping.quit(None)))) as Step,
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    let last = updates.last().expect("an update");
+    assert!(last.quit);
+    assert_eq!(text(last), "a 2");
+    assert_eq!(world.stored("notes", "draft"), None);
+}

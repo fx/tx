@@ -630,6 +630,10 @@ pub struct DesktopIsolate {
 impl Engine for Desktop {
     type Isolate = DesktopIsolate;
 
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        self.stopping.clone()
+    }
+
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<DesktopIsolate, Failure>> {
         future::ready(Desktop::start(self, plugin))
     }
