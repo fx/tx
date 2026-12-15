@@ -41,6 +41,7 @@ pub struct Grant {
     pub browse: bool,
     pub storage: Option<String>,
     pub fetch: Origins,
+    pub images: Origins,
     pub exec: Vec<String>,
     pub plugins: bool,
     pub uses: Vec<String>,

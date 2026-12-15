@@ -98,6 +98,7 @@ pub fn canonical(declared: &Capabilities) -> Capabilities {
         browse: declared.browse,
         storage: declared.storage,
         fetch: canonical_origins(&declared.fetch),
+        images: canonical_origins(&declared.images),
         exec: sorted(declared.exec.iter().cloned()),
         plugins: declared.plugins,
     }
@@ -112,6 +113,7 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
         browse: declared.browse && !approved.browse,
         storage: declared.storage && !approved.storage,
         fetch: origins_beyond(declared.fetch, &approved.fetch),
+        images: origins_beyond(declared.images, &approved.images),
         exec: declared
             .exec
             .into_iter()
@@ -129,6 +131,7 @@ pub fn covers(approved: &Capabilities, declared: &Capabilities) -> bool {
 #[must_use]
 pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
     let fetch = origins_union(&one.fetch, &other.fetch);
+    let images = origins_union(&one.images, &other.images);
     let mut exec = one.exec.clone();
     exec.extend(other.exec.iter().cloned());
     canonical(&Capabilities {
@@ -136,6 +139,7 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
         browse: one.browse || other.browse,
         storage: one.storage || other.storage,
         fetch,
+        images,
         exec,
         plugins: one.plugins || other.plugins,
     })
@@ -150,6 +154,7 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
         browse: declared.browse && approved.browse,
         storage: declared.storage && approved.storage,
         fetch: origins_within(declared.fetch, approved.fetch),
+        images: origins_within(declared.images, approved.images),
         exec: declared
             .exec
             .into_iter()
@@ -187,13 +192,18 @@ fn shape(capabilities: &Capabilities) -> Value {
     flag("browse", capabilities.browse);
     flag("storage", capabilities.storage);
     flag("plugins", capabilities.plugins);
-    match &capabilities.fetch {
-        Origins::Listed(listed) if listed.is_empty() => {}
-        Origins::Listed(listed) => {
-            members.insert("fetch".to_owned(), Value::from(listed.clone()));
-        }
-        Origins::Any => {
-            members.insert("fetch".to_owned(), Value::Bool(true));
+    for (name, origins) in [
+        ("fetch", &capabilities.fetch),
+        ("images", &capabilities.images),
+    ] {
+        match origins {
+            Origins::Listed(listed) if listed.is_empty() => {}
+            Origins::Listed(listed) => {
+                members.insert(name.to_owned(), Value::from(listed.clone()));
+            }
+            Origins::Any => {
+                members.insert(name.to_owned(), Value::Bool(true));
+            }
         }
     }
     if !capabilities.exec.is_empty() {
@@ -371,6 +381,42 @@ fn marker(new: Option<&Capabilities>, is_new: impl Fn(&Capabilities) -> bool) ->
     if new.is_some_and(is_new) { NEW } else { "" }
 }
 
+struct Reach<'a> {
+    indent: &'a str,
+    listed: &'a str,
+    any: &'a str,
+}
+
+fn origin_lines(
+    declared: &Origins,
+    new: Option<&Origins>,
+    reach: &Reach<'_>,
+    lines: &mut Vec<String>,
+) {
+    let Reach {
+        indent,
+        listed: heading,
+        any,
+    } = reach;
+    let marked = |is_new: bool| if is_new { NEW } else { "" };
+    match declared {
+        Origins::Listed(listed) if listed.is_empty() => {}
+        Origins::Listed(listed) => {
+            lines.push(format!("{indent}{heading}"));
+            for origin in listed {
+                lines.push(format!(
+                    "{indent}  {origin}{}",
+                    marked(new.is_some_and(|new| new.contains(origin)))
+                ));
+            }
+        }
+        Origins::Any => lines.push(format!(
+            "{indent}{any}{}",
+            marked(new == Some(&Origins::Any))
+        )),
+    }
+}
+
 fn capability_lines(
     declared: &Capabilities,
     new: Option<&Capabilities>,
@@ -395,24 +441,26 @@ fn capability_lines(
             marker(new, |new| new.storage)
         ));
     }
-    match &declared.fetch {
-        Origins::Listed(listed) if listed.is_empty() => {}
-        Origins::Listed(listed) => {
-            lines.push(format!(
-                "{indent}fetch: send HTTP requests to these origins"
-            ));
-            for origin in listed {
-                lines.push(format!(
-                    "{indent}  {origin}{}",
-                    marker(new, |new| new.fetch.contains(origin))
-                ));
-            }
-        }
-        Origins::Any => lines.push(format!(
-            "{indent}fetch: send HTTP requests to any address, including ones on your own machine and network{}",
-            marker(new, |new| new.fetch == Origins::Any)
-        )),
-    }
+    origin_lines(
+        &declared.fetch,
+        new.map(|new| &new.fetch),
+        &Reach {
+            indent,
+            listed: "fetch: send HTTP requests to these origins",
+            any: "fetch: send HTTP requests to any address, including ones on your own machine and network",
+        },
+        lines,
+    );
+    origin_lines(
+        &declared.images,
+        new.map(|new| &new.images),
+        &Reach {
+            indent,
+            listed: "images: load and show pictures from these origins",
+            any: "images: load and show pictures from any https address, including ones on your own machine and network",
+        },
+        lines,
+    );
     if !declared.exec.is_empty() {
         lines.push(format!(
             "{indent}exec: run these programs from PATH; each runs with your permissions and environment"

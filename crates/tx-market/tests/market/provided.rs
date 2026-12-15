@@ -844,3 +844,68 @@ fn a_used_plugin_that_can_reach_any_address_is_shown_plainly_and_widens_past_a_l
         Standing::Granted
     );
 }
+
+#[test]
+fn a_used_plugin_s_pictures_are_shown_beside_its_requests_each_in_its_own_form() {
+    let tools = parsed(
+        r#"{"name": "avatars", "entry": "a.ts", "provides": {"version": "1.0.0"}, "capabilities": {"fetch": true, "images": ["https://img.example.com"]}},{"name": "chat", "entry": "c.ts", "uses": {"avatars": "^1.0.0"}}"#,
+    );
+    let offerings = [offering("tools", &tools)];
+    let reach = Capabilities {
+        fetch: Origins::Any,
+        images: Origins::Listed(vec![String::from("https://img.example.com")]),
+        ..Capabilities::default()
+    };
+    let first = |_: &str| Ok(record(&[("avatars", approved(reach.clone(), &[]))]));
+    assert_eq!(
+        Graph::new(&offerings, &first).request("tools").text(),
+        [
+            "Marketplace tools declares access that needs your approval:",
+            "  chat",
+            "    uses avatars ^1.0.0 of marketplace tools, which can reach:",
+            "      fetch: send HTTP requests to any address, including ones on your own machine and network",
+            "      images: load and show pictures from these origins",
+            "        https://img.example.com",
+        ]
+    );
+    let chat = Found {
+        marketplace: 0,
+        plugin: &tools.plugins[1],
+    };
+    let without = Capabilities {
+        fetch: Origins::Any,
+        ..Capabilities::default()
+    };
+    let narrower = |_: &str| {
+        Ok(record(&[
+            ("avatars", approved(reach.clone(), &[])),
+            (
+                "chat",
+                approved(
+                    Capabilities::default(),
+                    &[("avatars", "tools", without.clone())],
+                ),
+            ),
+        ]))
+    };
+    assert_eq!(
+        Graph::new(&offerings, &narrower).standing(chat),
+        Standing::Withheld
+    );
+    let recorded = |_: &str| {
+        Ok(record(&[
+            ("avatars", approved(reach.clone(), &[])),
+            (
+                "chat",
+                approved(
+                    Capabilities::default(),
+                    &[("avatars", "tools", reach.clone())],
+                ),
+            ),
+        ]))
+    };
+    assert_eq!(
+        Graph::new(&offerings, &recorded).standing(chat),
+        Standing::Granted
+    );
+}

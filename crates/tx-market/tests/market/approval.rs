@@ -200,6 +200,99 @@ fn fetch_declared_as_true_is_shown_plainly_recorded_and_wider_than_its_list() {
     assert_eq!(standing(&open, 0, &earlier), Standing::Withheld);
 }
 
+const PICTURES: &str = "    images: load and show pictures from these origins";
+const PICTURES_ANYWHERE: &str = "    images: load and show pictures from any https address, including ones on your own machine and network";
+
+#[test]
+fn images_are_shown_recorded_compared_and_widened_like_fetch() {
+    let header = "Marketplace tools declares access that needs your approval:";
+    let list = parsed(&declaring(
+        r#"{"images": ["https://IMG.example.com:443"], "fetch": true}"#,
+    ));
+    assert_eq!(
+        request("tools", &list, &Record::default()).text(),
+        [
+            header,
+            "  fetcher",
+            ANYWHERE,
+            PICTURES,
+            "      https://img.example.com"
+        ]
+    );
+    let open = parsed(&declaring(
+        r#"{"fetch": ["https://api.example.com"], "images": true}"#,
+    ));
+    assert_eq!(
+        request("tools", &open, &Record::default()).text(),
+        [
+            header,
+            "  fetcher",
+            "    fetch: send HTTP requests to these origins",
+            "      https://api.example.com",
+            PICTURES_ANYWHERE
+        ]
+    );
+    let mut record = Record::default();
+    request("tools", &list, &record).grant(&mut record);
+    assert_eq!(
+        record.approved("fetcher").images,
+        listed(&["https://img.example.com"])
+    );
+    assert_eq!(standing(&list, 0, &record), Standing::Granted);
+    let more = parsed(&declaring(
+        r#"{"images": ["https://img.example.com", "https://img.example.org"], "fetch": true}"#,
+    ));
+    assert_eq!(standing(&more, 0, &record), Standing::Withheld);
+    assert_eq!(
+        request("tools", &more, &record).text(),
+        [
+            header,
+            "  fetcher",
+            ANYWHERE,
+            PICTURES,
+            "      https://img.example.com",
+            "      https://img.example.org (new)"
+        ]
+    );
+    let any = parsed(&declaring(r#"{"images": true}"#));
+    assert_eq!(standing(&any, 0, &record), Standing::Withheld);
+    let widened = request("tools", &any, &record);
+    assert_eq!(
+        widened.text(),
+        [header, "  fetcher", &format!("{PICTURES_ANYWHERE} (new)")]
+    );
+    let shown = Request::from_value(&widened.to_value()).expect("the request reads back");
+    assert_eq!(shown.plugins[0].declared.images, Origins::Any);
+    widened.grant(&mut record);
+    let text = record.to_text();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).expect("JSON"),
+        json!({ "plugins": { "fetcher": { "capabilities": { "images": true } } } })
+    );
+    assert_eq!(Record::parse(text.as_bytes()), Ok(record.clone()));
+    assert_eq!(standing(&any, 0, &record), Standing::Granted);
+    let narrowed = parsed(&declaring(r#"{"images": ["https://img.example.org"]}"#));
+    assert_eq!(standing(&narrowed, 0, &record), Standing::Granted);
+    assert!(request("tools", &narrowed, &record).is_empty());
+    let pictures = |origins: Origins| Capabilities {
+        images: origins,
+        ..Capabilities::default()
+    };
+    let one = pictures(listed(&["https://img.example.com"]));
+    assert!(covers(&pictures(Origins::Any), &one));
+    assert!(!covers(&one, &pictures(Origins::Any)));
+    assert_eq!(
+        union(&one, &pictures(listed(&["https://img.example.org"]))).images,
+        listed(&["https://img.example.com", "https://img.example.org"])
+    );
+    assert_eq!(union(&one, &pictures(Origins::Any)).images, Origins::Any);
+    assert_eq!(within(&pictures(Origins::Any), &one).images, one.images);
+    assert!(
+        Record::parse(br#"{"plugins": {"fetcher": {"capabilities": {"images": ["http://img.example.com"]}}}}"#)
+            .is_ok_and(|record| record.approved("fetcher").images.is_empty())
+    );
+}
+
 #[test]
 fn a_record_holds_the_approved_capabilities_per_plugin() {
     let mut record = Record::default();
