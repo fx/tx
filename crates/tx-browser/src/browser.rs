@@ -18,6 +18,7 @@ const STDERR_LINES: usize = 20;
 const STARTUP: Duration = Duration::from_secs(30);
 const STEP: Duration = Duration::from_millis(50);
 const WITHOUT_WEBGPU: &str = "delete Navigator.prototype.gpu;";
+const UNRESOLVED: &str = "--host-resolver-rules=MAP pictures.example.com ~NOTFOUND";
 pub const WIDTH: u32 = 800;
 pub const HEIGHT: u32 = 480;
 
@@ -122,6 +123,7 @@ impl Browser {
             .arg("--remote-debugging-port=0")
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg(format!("--ignore-certificate-errors-spki-list={trusted}"))
+            .arg(UNRESOLVED)
             .args([
                 "--no-first-run",
                 "--no-default-browser-check",

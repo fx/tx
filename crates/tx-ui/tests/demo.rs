@@ -703,6 +703,9 @@ fn the_demonstration_plugin_sizes_images_by_one_axis_by_the_other_by_neither_and
             (17, 1, 7, 3, false),
             (31, 1, 2, 1, false),
             (44, 1, 2, 1, false),
+            (1, 13, 12, 5, true),
+            (22, 13, 12, 5, true),
+            (45, 13, 12, 5, true),
         ]
     );
     let assets = Assets::new(&demo(), "index.ts");
@@ -723,11 +726,52 @@ fn the_demonstration_plugin_sizes_images_by_one_axis_by_the_other_by_neither_and
             (17, 1, 7, 3, true),
             (31, 1, 11, 5, true),
             (46, 1, 2, 1, false),
+            (1, 13, 12, 5, true),
+            (22, 13, 12, 5, true),
+            (45, 13, 12, 5, true),
         ]
     );
     assert_eq!(
         session.frame().text()[0],
         "┌─width 12───┐  ┌─height 3─┐  ┌─neither───┐  ┌─missing─┐"
+    );
+}
+
+#[test]
+fn the_demonstration_plugin_shows_a_remote_picture_only_from_its_declared_origin() {
+    let declared = "https://pictures.example.com/demo/disc.png";
+    let undeclared = "https://example.org/demo/disc.png";
+    let plain = "http://example.com/demo/disc.png";
+    let remote = |session: &Session<Desktop>| -> Vec<Source> {
+        session.frame().images()[4..]
+            .iter()
+            .map(|placement| placement.source.clone())
+            .collect()
+    };
+    let mut session = open_on(&Manual::default(), WIDE, &["images"]);
+    assert_eq!(
+        remote(&session),
+        [
+            Source::Refused(declared.to_owned()),
+            Source::Refused(undeclared.to_owned()),
+            Source::Asset(plain.to_owned()),
+        ]
+    );
+    let mut plugin = session.launch().plugin.clone();
+    plugin.grant.images =
+        tx_plugin::Origins::Listed(vec![String::from("https://pictures.example.com")]);
+    block_on(session.reload(plugin));
+    assert_eq!(
+        remote(&session),
+        [
+            Source::Remote(declared.to_owned()),
+            Source::Refused(undeclared.to_owned()),
+            Source::Asset(plain.to_owned()),
+        ]
+    );
+    assert_eq!(
+        session.frame().text()[12],
+        "┌─declared origin─┐  ┌─undeclared origin─┐  ┌─http address─┐"
     );
 }
 
