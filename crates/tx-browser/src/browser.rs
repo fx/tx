@@ -112,7 +112,7 @@ fn last_lines(path: &Path) -> String {
 }
 
 impl Browser {
-    pub fn launch(executable: &Path, graphics: Graphics) -> Result<Self, String> {
+    pub fn launch(executable: &Path, graphics: Graphics, trusted: &str) -> Result<Self, String> {
         let profile = tempfile::tempdir().map_err(|error| error.to_string())?;
         let stderr = profile.path().join(STDERR);
         let errors = File::create(&stderr)
@@ -121,6 +121,7 @@ impl Browser {
         command
             .arg("--remote-debugging-port=0")
             .arg(format!("--user-data-dir={}", profile.path().display()))
+            .arg(format!("--ignore-certificate-errors-spki-list={trusted}"))
             .args([
                 "--no-first-run",
                 "--no-default-browser-check",
@@ -479,7 +480,7 @@ mod tests {
     use super::{Browser, Graphics};
 
     fn refusal(executable: &str) -> String {
-        match Browser::launch(Path::new(executable), Graphics::WebGl2) {
+        match Browser::launch(Path::new(executable), Graphics::WebGl2, "") {
             Ok(_) => panic!("{executable} is not a browser"),
             Err(error) => error,
         }

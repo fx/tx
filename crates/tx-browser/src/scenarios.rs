@@ -1,5 +1,6 @@
 mod browse;
 mod links;
+mod pictures;
 
 use std::{
     path::PathBuf,
@@ -9,6 +10,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use tx_loopback::Loopback;
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
     Arrival, Assets, Dimensions, Fingerprint, Launch, Modifier, Modifiers, Press, Request, Session,
@@ -29,11 +31,13 @@ pub struct Context<'a> {
     pub browser: &'a mut Browser,
     pub server: &'a Server,
     pub deployment: &'a Deployment,
+    pub pictures: &'a Loopback,
+    pub stranger: &'a Loopback,
 }
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 30] = [
+pub const SCENARIOS: [(&str, Scenario); 34] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -98,7 +102,10 @@ pub const SCENARIOS: [(&str, Scenario); 30] = [
         sleeping,
     ),
     ("the worker reaches no browser facility", isolation),
-    ("a module or an asset is read only up to its bound", bounded),
+    (
+        "a module or an asset is read only up to its bound, and an SVG one byte past it shows the placeholder",
+        bounded,
+    ),
     (
         "a deployment redirect is refused, never followed",
         redirected,
@@ -126,6 +133,22 @@ pub const SCENARIOS: [(&str, Scenario); 30] = [
     (
         "a plugin calls the capability another provides, directly, through a provider that awaits it, and to a provider that awaits a host capability, which learns who called and is contained when it fails",
         provided,
+    ),
+    (
+        "a plugin approved for images is shown its origins, draws a picture of a declared origin through the page's request with no cookie or referrer, shows the placeholder for an undeclared origin, an http address, a picture past the received or decoded bound, a page, an SVG, a 404, a redirect it does not follow, a server without cross-origin permission and a certificate the run did not make, keeps the bytes across a removal and a return, and requests again after a reload",
+        pictures::pictures,
+    ),
+    (
+        "six remote pictures are requested at once across two origins, the seventh when one ends, and a request closes when its image leaves and when the plugin is reloaded",
+        pictures::queued,
+    ),
+    (
+        "the drawing budget draws the first eight of twelve stacked pictures and shows the placeholder for the rest",
+        pictures::budgeted,
+    ),
+    (
+        "a remote picture in nodes another plugin returns is judged and drawn by the screen's plugin",
+        pictures::framed,
     ),
 ];
 
@@ -1902,8 +1925,19 @@ fn bounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "/tools/tx/marketplaces/fixtures/huge/big.png",
         ASSET_BOUND,
     )?;
+    let svg = page.images(
+        "an SVG at the bound to draw and one a byte past it to show the placeholder",
+        |images| pictured(images, &["placeholder", "drawn", "placeholder"]),
+    )?;
     page.close()?;
-    Ok(vec![module, asset])
+    Ok(vec![
+        module,
+        asset,
+        format!(
+            "an endless PNG, an SVG of {ASSET_BOUND} bytes and one of a byte more show {}",
+            svg.pictures.join(", ")
+        ),
+    ])
 }
 
 const REFUSED: &str = "which is refused";

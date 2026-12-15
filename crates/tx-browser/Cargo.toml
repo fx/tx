@@ -11,6 +11,7 @@ base64 = "=0.23.1"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 serde_json = "=1.0.157"
 tempfile = "=3.27.0"
+tx-loopback = { path = "../tx-loopback" }
 tx-plugin = { path = "../tx-plugin" }
 tx-ui = { path = "../tx-ui" }
 
