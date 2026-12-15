@@ -33,6 +33,7 @@ pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
 pub const ANYWHERE: &str = "anywhere";
 pub const PICTURES: &str = "pictures";
+pub const STOPS: &str = "stops";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
 const DEMO_MODULES: [&str; 11] = [
     "index.ts",
@@ -830,6 +831,107 @@ tx.provide({
 });
 "#;
 
+const SAVER: &str = r#"let draft = "";
+let restored = "nothing";
+let kept = "nothing";
+let wrote = "nothing";
+const shown = (value: unknown): string => (value === undefined ? "nothing" : String(value));
+void tx.storage.read("draft").then((value) => {
+  restored = shown(value);
+});
+void tx.storage.read("kept").then((value) => {
+  kept = shown(value);
+});
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "text", text: `saver draft [${draft}]` },
+      { type: "text", text: `restored ${restored} kept ${kept} wrote ${wrote}` },
+    ],
+  }),
+  key: (key: Key) => {
+    if (key.key === "o") {
+      tx.plugins.open("watcher");
+      return;
+    }
+    if (key.key === "w") {
+      const writing = draft;
+      void tx.storage.write("kept", writing).then(() => {
+        wrote = writing;
+      });
+      return;
+    }
+    if (key.char !== undefined) {
+      draft += key.char;
+    }
+  },
+});
+tx.stopping(async () => {
+  await tx.storage.write("draft", draft);
+});
+"#;
+
+const SPINNER: &str = r"const spin = (milliseconds: number): void => {
+  const until = Date.now() + milliseconds;
+  while (Date.now() < until) {}
+};
+";
+
+const BUSY: &str = r#"let draft = "";
+let restored = "nothing";
+void tx.storage.read("draft").then((value) => {
+  if (value !== undefined) {
+    restored = String(value);
+  }
+});
+tx.mount({
+  view: () => ({ type: "text", text: `busy draft [${draft}] restored ${restored}` }),
+  key: async (key: Key) => {
+    if (key.key === "s") {
+      for (;;) {
+        spin(800);
+        await tx.sleep(16);
+      }
+    }
+    if (key.char !== undefined) {
+      draft += key.char;
+    }
+  },
+});
+tx.stopping(async () => {
+  void tx.storage.write("draft", draft);
+  for (;;) {
+    spin(800);
+    await tx.sleep(16);
+  }
+});
+"#;
+
+const WATCHER: &str = r#"const born = Math.floor(Math.random() * 1000000000);
+let ticks = 0;
+const loop = async (): Promise<void> => {
+  for (;;) {
+    await tx.sleep(16);
+    spin(400);
+    ticks += 1;
+  }
+};
+void loop();
+tx.mount({
+  view: () => ({ type: "text", text: `watcher born ${born} ticks ${ticks}` }),
+  key: (key: Key) => {
+    if (key.key === "o") {
+      tx.plugins.open("saver");
+    }
+    if (key.key === "p") {
+      tx.plugins.open("busy");
+    }
+  },
+});
+tx.stopping(() => undefined);
+"#;
+
 const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
 
 const SPIN: &str = r#"let spins = 0;
@@ -1078,6 +1180,7 @@ impl Deployment {
         deployment.select()?;
         deployment.paste()?;
         deployment.demonstrate(&deployment.demo)?;
+        deployment.stops()?;
         deployment.offer(&[])?;
         Ok(deployment)
     }
@@ -1096,6 +1199,25 @@ impl Deployment {
         write(&provided.join("words.ts"), WORDS.as_bytes())?;
         write(&provided.join("phrases.ts"), PHRASES.as_bytes())?;
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
+        Ok(())
+    }
+
+    fn stops(&self) -> Result<(), String> {
+        let stops = self.marketplace(STOPS);
+        let declared = json!({ "plugins": [
+            { "name": "saver", "entry": "saver.ts", "capabilities": { "storage": true, "plugins": true } },
+            { "name": "busy", "entry": "busy.ts", "capabilities": { "storage": true } },
+            { "name": "watcher", "entry": "watcher.ts", "capabilities": { "plugins": true } },
+        ] });
+        let files = [
+            (".tx/config.json", declared.to_string()),
+            ("saver.ts", SAVER.to_owned()),
+            ("busy.ts", format!("{SPINNER}{BUSY}")),
+            ("watcher.ts", format!("{SPINNER}{WATCHER}")),
+        ];
+        for (name, text) in files {
+            write(&stops.join(name), text.as_bytes())?;
+        }
         Ok(())
     }
 

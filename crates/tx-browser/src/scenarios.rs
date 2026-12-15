@@ -1,6 +1,7 @@
 mod browse;
 mod links;
 mod pictures;
+mod stopping;
 
 use std::{
     path::PathBuf,
@@ -37,7 +38,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 34] = [
+pub const SCENARIOS: [(&str, Scenario); 39] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -149,6 +150,26 @@ pub const SCENARIOS: [(&str, Scenario); 34] = [
     (
         "a remote picture in nodes another plugin returns is judged and drawn by the screen's plugin",
         pictures::framed,
+    ),
+    (
+        "F8 calls the stop handler of the plugin on screen and starts it afresh once the handler's write has landed",
+        stopping::reloaded,
+    ),
+    (
+        "the bound stops a reloaded plugin's busy runs two seconds after F8, a key's run in progress at F8 counting against it, and a second F8 stops them at once, the handler's write kept each time and the unfinished handler named on the console",
+        stopping::cut,
+    ),
+    (
+        "a reload and a repeated F8 leave another plugin's busy runs to finish, with its worker and state kept",
+        stopping::alone,
+    ),
+    (
+        "closing the page fires pagehide with persisted false, posts the notice without waiting and keeps a resolved write, and closing it during a reload's wait posts the notice to the plugin the reload left running and not again to the reloaded one",
+        stopping::closed,
+    ),
+    (
+        "a page frozen and resumed, and told it was hidden and shown again as a tab switch tells it, gives no notice",
+        stopping::hidden,
     ),
 ];
 
