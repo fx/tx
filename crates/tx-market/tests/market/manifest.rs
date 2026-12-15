@@ -166,7 +166,7 @@ fn fetch_is_true_for_any_origin_and_nothing_else_stands_for_it() {
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
-            r#", "capabilities": {"clipboard": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "exec": ["git"]}"#,
+            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "exec": ["git"]}"#,
         )
         .as_bytes(),
     )
@@ -175,6 +175,7 @@ fn capabilities_are_validated_for_shape() {
         parsed.plugins[0].capabilities,
         Capabilities {
             clipboard: true,
+            browse: true,
             storage: true,
             fetch: Origins::Listed(vec![
                 "https://api.example.com".to_owned(),
@@ -254,6 +255,18 @@ fn capabilities_are_validated_for_shape() {
                 r#", "capabilities": {capabilities}"#
             ))),
             expected
+        );
+    }
+}
+
+#[test]
+fn browse_is_declared_only_as_true() {
+    for browse in [r#""https://example.com/""#, "false", "1", "null"] {
+        assert_eq!(
+            content_error(&with_plugin(&format!(
+                r#", "capabilities": {{"browse": {browse}}}"#
+            ))),
+            "plugins[0].capabilities.browse: must be true"
         );
     }
 }

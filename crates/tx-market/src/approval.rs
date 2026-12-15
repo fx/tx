@@ -95,6 +95,7 @@ fn origins_within(declared: Origins, approved: Origins) -> Origins {
 pub fn canonical(declared: &Capabilities) -> Capabilities {
     Capabilities {
         clipboard: declared.clipboard,
+        browse: declared.browse,
         storage: declared.storage,
         fetch: canonical_origins(&declared.fetch),
         exec: sorted(declared.exec.iter().cloned()),
@@ -108,6 +109,7 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
     let approved = canonical(approved);
     Capabilities {
         clipboard: declared.clipboard && !approved.clipboard,
+        browse: declared.browse && !approved.browse,
         storage: declared.storage && !approved.storage,
         fetch: origins_beyond(declared.fetch, &approved.fetch),
         exec: declared
@@ -131,6 +133,7 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
     exec.extend(other.exec.iter().cloned());
     canonical(&Capabilities {
         clipboard: one.clipboard || other.clipboard,
+        browse: one.browse || other.browse,
         storage: one.storage || other.storage,
         fetch,
         exec,
@@ -144,6 +147,7 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
     let approved = canonical(approved);
     Capabilities {
         clipboard: declared.clipboard && approved.clipboard,
+        browse: declared.browse && approved.browse,
         storage: declared.storage && approved.storage,
         fetch: origins_within(declared.fetch, approved.fetch),
         exec: declared
@@ -180,6 +184,7 @@ fn shape(capabilities: &Capabilities) -> Value {
         }
     };
     flag("clipboard", capabilities.clipboard);
+    flag("browse", capabilities.browse);
     flag("storage", capabilities.storage);
     flag("plugins", capabilities.plugins);
     match &capabilities.fetch {
@@ -376,6 +381,12 @@ fn capability_lines(
         lines.push(format!(
             "{indent}clipboard: write text to the clipboard while you press a key in it{}",
             marker(new, |new| new.clipboard)
+        ));
+    }
+    if declared.browse {
+        lines.push(format!(
+            "{indent}browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it{}",
+            marker(new, |new| new.browse)
         ));
     }
     if declared.storage {
