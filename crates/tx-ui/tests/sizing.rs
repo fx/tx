@@ -283,6 +283,27 @@ fn halves_round_up_and_the_shape_of_a_cell_converts_pixels() {
 }
 
 #[test]
+fn a_half_rounds_up_and_just_short_of_one_rounds_down_with_a_single_precision_cell() {
+    let cell = 8.4_f32;
+    for (columns, height, rows) in [
+        (5, 100.0, 3),
+        (5, 99.9999, 2),
+        (401, 100.0, 201),
+        (401, 99.99995, 200),
+    ] {
+        let mut proportions = known(&[(asset("tall.png"), size(84.0, height))]);
+        proportions.measure(size(cell, 20.0));
+        let description =
+            column(&[json!({ "type": "image", "src": "tall.png", "width": columns })]);
+        assert_eq!(
+            areas(&laid(&description, WIDE, &proportions)),
+            [(0, 0, columns, rows, true)],
+            "{columns} columns of a picture 84 by {height}"
+        );
+    }
+}
+
+#[test]
 fn a_source_is_remembered_by_a_fixed_size_fingerprint_of_its_kind_and_content() {
     let markup = format!(
         "<svg xmlns='http://www.w3.org/2000/svg' width='84' height='60'><desc>{}</desc></svg>",

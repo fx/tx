@@ -2,7 +2,7 @@ use super::{Rect, Scene};
 use crate::{Content, Node, Padding, Sizing, Source, grid, width};
 
 const PICTURE_BOUND: f64 = 8192.0;
-const SLACK: f64 = 1e-6;
+const SLACK: f64 = 1e-9;
 
 pub(super) type Extent = (u32, u32);
 
@@ -296,8 +296,12 @@ fn whole(value: f64) -> u32 {
     low
 }
 
+fn exact(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+
 fn nearest(value: f64) -> u32 {
-    whole(value.mul_add(1.0 + SLACK, 0.5))
+    whole(value + 0.5 + SLACK)
 }
 
 pub(super) fn sized(sizing: Sizing, source: &Source, scene: Scene<'_>) -> bool {
@@ -306,9 +310,9 @@ pub(super) fn sized(sizing: Sizing, source: &Source, scene: Scene<'_>) -> bool {
 
 fn picture(sizing: Sizing, source: &Source, available: u32, scene: Scene<'_>) -> Extent {
     let cell = scene.proportions.cell();
-    let (wide, tall) = (f64::from(cell.width()), f64::from(cell.height()));
+    let (wide, tall) = (exact(cell.width()), exact(cell.height()));
     let (across, down) = scene.proportions.get(source).map_or((tall, tall), |size| {
-        (f64::from(size.width()), f64::from(size.height()))
+        (exact(size.width()), exact(size.height()))
     });
     let widest = whole(PICTURE_BOUND / wide);
     let tallest = whole(PICTURE_BOUND / tall);
@@ -339,5 +343,42 @@ fn picture(sizing: Sizing, source: &Source, available: u32, scene: Scene<'_>) ->
                 (own, bounded(nearest(down / tall), tallest))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{exact, nearest};
+
+    #[test]
+    fn a_value_just_below_a_half_rounds_down_at_any_size() {
+        assert_eq!(nearest(1.499_999_5), 1);
+        assert_eq!(nearest(200.499_9), 200);
+        assert_eq!(nearest(974.499_999), 974);
+    }
+
+    #[test]
+    fn an_exact_half_rounds_up_at_any_size() {
+        assert_eq!(nearest(0.5), 1);
+        assert_eq!(nearest(2.5), 3);
+        assert_eq!(nearest(0.1 * 3.0 * 5.0), 2);
+        assert_eq!(nearest(200.5), 201);
+        assert_eq!(nearest(974.5), 975);
+    }
+
+    #[test]
+    fn a_half_that_single_precision_lands_below_still_rounds_up() {
+        let cell = exact(8.4_f32);
+        assert_eq!(nearest(5.0 * cell * 100.0 / 84.0 / 20.0), 3);
+        assert_eq!(nearest(401.0 * cell * 100.0 / 84.0 / 20.0), 201);
+        assert!(f64::from(8.4_f32) * 5.0 * 100.0 / 84.0 / 20.0 < 2.5);
+    }
+
+    #[test]
+    fn a_picture_just_short_of_a_half_rounds_down_at_any_size() {
+        let cell = exact(8.4_f32);
+        let short = exact(99.999_95_f32);
+        assert_eq!(nearest(401.0 * cell * short / 84.0 / 20.0), 200);
+        assert_eq!(nearest(5.0 * cell * exact(99.999_9_f32) / 84.0 / 20.0), 2);
     }
 }
