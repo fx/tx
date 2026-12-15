@@ -4,10 +4,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
-    Arrival, Assets, CELL, Dimensions, Drawing, First, Frame, Home, Inbox, Interactive, Launch,
-    Message, Modifiers, Nodes, PROPORTIONS_BOUND, Placement, Proportions, Rect, Request, Run,
-    Session, Sessions, Size, Source, Start, Steady, Theme, Update, Variable, Waited, Waiting,
-    compose, load, press, serve, validate,
+    Arrival, Assets, CELL, Dimensions, Drawing, Fingerprint, First, Frame, Home, Inbox,
+    Interactive, Launch, Message, Modifiers, Nodes, PROPORTIONS_BOUND, Placement, Proportions,
+    Rect, Request, Run, Session, Sessions, Size, Source, Start, Steady, Theme, Update, Variable,
+    Waited, Waiting, compose, load, press, serve, validate,
 };
 
 const WIDE: Size = Size {
@@ -44,7 +44,8 @@ fn known(pictures: &[(Source, Dimensions)]) -> Proportions {
     let mut proportions = Proportions::default();
     for (source, size) in pictures {
         proportions.arrived(&Arrival {
-            source: source.clone(),
+            run: 0,
+            source: Fingerprint::of(source),
             size: Some(*size),
         });
     }
@@ -156,7 +157,8 @@ fn a_picture_that_never_loads_keeps_the_size_of_a_square() {
     ]);
     let mut proportions = Proportions::default();
     proportions.arrived(&Arrival {
-        source: asset("missing.png"),
+        run: 0,
+        source: Fingerprint::of(&asset("missing.png")),
         size: None,
     });
     assert!(proportions.is_empty());
@@ -281,6 +283,38 @@ fn halves_round_up_and_the_shape_of_a_cell_converts_pixels() {
 }
 
 #[test]
+fn a_source_is_remembered_by_a_fixed_size_fingerprint_of_its_kind_and_content() {
+    let markup = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='84' height='60'><desc>{}</desc></svg>",
+        "x".repeat(1 << 20)
+    );
+    let large = Source::Svg(markup.clone());
+    assert_eq!(
+        Fingerprint::of(&large),
+        Fingerprint::of(&Source::Svg(markup))
+    );
+    assert_ne!(
+        Fingerprint::of(&large),
+        Fingerprint::of(&Source::Svg(String::from("<svg/>")))
+    );
+    assert_ne!(
+        Fingerprint::of(&Source::Svg(String::from("a.png"))),
+        Fingerprint::of(&asset("a.png"))
+    );
+    assert!(std::mem::size_of::<Fingerprint>() <= 48);
+    let arrival = Arrival {
+        run: 0,
+        source: Fingerprint::of(&large),
+        size: Some(size(84.0, 60.0)),
+    };
+    let mut proportions = Proportions::default();
+    proportions.arrived(&arrival);
+    proportions.arrived(&arrival);
+    assert_eq!(proportions.len(), 1);
+    assert_eq!(proportions.get(&large), Some(size(84.0, 60.0)));
+}
+
+#[test]
 fn a_size_must_be_finite_and_more_than_zero() {
     for (width, height) in [
         (0.0, 1.0),
@@ -302,14 +336,16 @@ fn proportions_are_remembered_up_to_their_bound_the_least_recently_shown_forgott
     let mut proportions = Proportions::default();
     for index in 0..PROPORTIONS_BOUND {
         proportions.arrived(&Arrival {
-            source: name(index),
+            run: 0,
+            source: Fingerprint::of(&name(index)),
             size: Some(size(2.0, 1.0)),
         });
     }
     assert_eq!(proportions.len(), PROPORTIONS_BOUND);
     proportions.shown([&name(0), &asset("unknown.png")]);
     proportions.arrived(&Arrival {
-        source: asset("late.png"),
+        run: 0,
+        source: Fingerprint::of(&asset("late.png")),
         size: Some(size(1.0, 2.0)),
     });
     assert_eq!(proportions.len(), PROPORTIONS_BOUND);
@@ -411,7 +447,8 @@ fn a_vector_picture_s_size_is_resolved_from_its_markup_as_the_table_states() {
         let markup = String::from("<svg/>");
         let mut proportions = Proportions::default();
         proportions.arrived(&Arrival {
-            source: Source::Svg(markup.clone()),
+            run: 0,
+            source: Fingerprint::of(&Source::Svg(markup.clone())),
             size: resolved.ok(),
         });
         let description =
@@ -540,9 +577,10 @@ impl tx_ui::Directory for Nowhere {
     }
 }
 
-fn arrived(size: Option<Dimensions>) -> Arrival {
+fn arrived(run: u64, size: Option<Dimensions>) -> Arrival {
     Arrival {
-        source: asset("wide.png"),
+        run,
+        source: Fingerprint::of(&asset("wide.png")),
         size,
     }
 }
@@ -570,7 +608,7 @@ fn an_arrival_asks_for_one_description_and_tells_the_plugin_nothing_of_the_pictu
     let mut session = market.open();
     assert_eq!(placements(session.frame()), [(20, 8, false)]);
     assert!(recorded(session.frame()).starts_with("1 view "));
-    block_on(session.image_arrived(&arrived(Some(size(84.0, 60.0)))));
+    block_on(session.image_arrived(&arrived(session.run(), Some(size(84.0, 60.0)))));
     let text = recorded(session.frame());
     assert_eq!(
         text,
@@ -584,7 +622,7 @@ fn an_arrival_asks_for_one_description_and_tells_the_plugin_nothing_of_the_pictu
 fn a_remembered_source_is_laid_out_at_once_when_it_comes_back() {
     let market = Market::new();
     let mut session = market.open();
-    block_on(session.image_arrived(&arrived(Some(size(84.0, 60.0)))));
+    block_on(session.image_arrived(&arrived(session.run(), Some(size(84.0, 60.0)))));
     let pressed = |name: &str| press(name, None, Modifiers::default()).expect("a key");
     block_on(session.press(&pressed("a")));
     assert_eq!(placements(session.frame()), []);
@@ -599,7 +637,7 @@ fn a_remembered_source_is_laid_out_at_once_when_it_comes_back() {
 fn a_failed_arrival_still_asks_for_a_description_and_keeps_the_square() {
     let market = Market::new();
     let mut session = market.open();
-    block_on(session.image_arrived(&arrived(None)));
+    block_on(session.image_arrived(&arrived(session.run(), None)));
     assert!(recorded(session.frame()).starts_with("2 view "));
     assert_eq!(placements(session.frame()), [(20, 8, false)]);
 }
@@ -664,9 +702,10 @@ fn the_shell_s_cell_and_arrivals_reach_every_session_through_the_loop() {
     assert!(recorded(sessions.frame()).starts_with("1 view "));
     let mut fresh = market.sessions();
     let wide = size(84.0, 60.0);
+    let run = fresh.run().expect("the plugin runs");
     let mut inbox = Scripted(vec![
         Waited::Message(Message::Cell(size(4.2, 20.0))),
-        Waited::Message(Message::ImageArrived(arrived(Some(wide)))),
+        Waited::Message(Message::ImageArrived(arrived(run, Some(wide)))),
     ]);
     let mut frames: Vec<Vec<(u32, u32, bool)>> = Vec::new();
     block_on(serve(fresh, &mut inbox, &mut |update: Update| {
@@ -682,6 +721,39 @@ fn the_shell_s_cell_and_arrivals_reach_every_session_through_the_loop() {
         ]
     );
     fresh = market.sessions();
-    block_on(fresh.image_arrived(&arrived(Some(wide))));
+    let run = fresh.run().expect("the plugin runs");
+    block_on(fresh.image_arrived(&arrived(run, Some(wide))));
     assert_eq!(placements(fresh.frame()), [(20, 6, true)]);
+}
+
+#[test]
+fn an_arrival_from_before_a_restart_is_discarded() {
+    let market = Market::new();
+    let mut session = market.open();
+    let before = session.run();
+    block_on(session.reload(session.launch().plugin.clone()));
+    assert_ne!(session.run(), before);
+    let views = recorded(session.frame());
+    block_on(session.image_arrived(&arrived(before, Some(size(84.0, 60.0)))));
+    assert!(session.proportions().is_empty());
+    assert_eq!(recorded(session.frame()), views);
+    assert_eq!(placements(session.frame()), [(20, 8, false)]);
+    block_on(session.image_arrived(&arrived(session.run(), Some(size(84.0, 60.0)))));
+    assert_eq!(placements(session.frame()), [(20, 6, true)]);
+}
+
+#[test]
+fn an_arrival_for_a_plugin_switched_away_from_does_not_reach_the_one_now_shown() {
+    let market = Market::new();
+    let mut sessions = market.sessions();
+    let first = sessions.run().expect("the first plugin runs");
+    block_on(sessions.open(market.named("other")));
+    let other = sessions.run().expect("the other plugin runs");
+    assert_ne!(first, other);
+    let views = recorded(sessions.frame());
+    block_on(sessions.image_arrived(&arrived(first, Some(size(84.0, 60.0)))));
+    assert_eq!(recorded(sessions.frame()), views);
+    assert_eq!(placements(sessions.frame()), [(20, 8, false)]);
+    block_on(sessions.image_arrived(&arrived(other, Some(size(84.0, 60.0)))));
+    assert_eq!(placements(sessions.frame()), [(20, 6, true)]);
 }

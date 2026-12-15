@@ -8,8 +8,8 @@ use gpui::{
 };
 use tx_plugin::Plugin;
 use tx_ui::{
-    Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Frame, Input, Keyed,
-    Loaded, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released, Request,
+    Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Fingerprint, Frame, Input,
+    Keyed, Loaded, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released, Request,
     Reserved, Size, Spot, Target, Theme, layout, lone_modifier, pasted, press,
 };
 
@@ -26,6 +26,7 @@ const LINE_HEIGHT: Pixels = px(20.);
 
 struct Shown {
     plugin: Plugin,
+    run: u64,
     assets: Arc<Assets>,
 }
 
@@ -107,16 +108,18 @@ impl Shell {
     }
 
     fn receive(&mut self, update: Update) {
-        let same = match (&self.shown, &update.plugin) {
-            (Some(shown), Some(plugin)) => shown.plugin == *plugin,
+        let showing = update.plugin.zip(update.run);
+        let same = match (&self.shown, &showing) {
+            (Some(shown), Some((plugin, run))) => shown.plugin == *plugin && shown.run == *run,
             (None, None) => true,
             _ => false,
         };
         if !same {
             self.images.clear();
-            self.shown = update.plugin.map(|plugin| Shown {
+            self.shown = showing.map(|(plugin, run)| Shown {
                 assets: Arc::new(Assets::new(&plugin.marketplace, &plugin.entry)),
                 plugin,
+                run,
             });
         }
         let retry = self.pointer.receive(update.reach);
@@ -237,6 +240,7 @@ impl Shell {
         let Some(shown) = &self.shown else {
             return;
         };
+        let run = shown.run;
         for request in fresh {
             let task = target::picture(
                 Arc::clone(&shown.assets),
@@ -247,7 +251,8 @@ impl Shell {
             cx.spawn(async move |this, cx| {
                 let loaded = task.await.ok();
                 let arrival = Arrival {
-                    source: request.source.clone(),
+                    run,
+                    source: Fingerprint::of(&request.source),
                     size: loaded.as_ref().map(|loaded| loaded.size),
                 };
                 let shown = loaded.and_then(|Loaded { picture, .. }| match picture {

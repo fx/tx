@@ -10,8 +10,8 @@ use std::{
 use serde_json::{Value, json};
 use tx_plugin::{Desktop, Limits, Plugin, block_on};
 use tx_ui::{
-    Arrival, Assets, Dimensions, Launch, Modifier, Modifiers, Press, Request, Session, Size,
-    Source, Steady, load, press,
+    Arrival, Assets, Dimensions, Fingerprint, Launch, Modifier, Modifiers, Press, Request, Session,
+    Size, Source, Steady, load, press,
 };
 
 use crate::{
@@ -560,7 +560,8 @@ fn natively_sized(
             }
             let loaded = load(&assets, &Request::new(placement.source.clone(), 0, 0));
             let arrival = Arrival {
-                source: placement.source,
+                run: session.run(),
+                source: Fingerprint::of(&placement.source),
                 size: loaded.ok().map(|loaded| loaded.size),
             };
             session.image_arrived(&arrival).await;

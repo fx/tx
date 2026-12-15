@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use sha2::{Digest, Sha256};
+
 use crate::Source;
 
 pub const PROPORTIONS_BOUND: usize = 4096;
@@ -41,16 +43,39 @@ impl PartialEq for Dimensions {
 
 impl Eq for Dimensions {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fingerprint {
+    vector: bool,
+    length: usize,
+    digest: [u8; 32],
+}
+
+impl Fingerprint {
+    #[must_use]
+    pub fn of(source: &Source) -> Self {
+        let (vector, text) = match source {
+            Source::Svg(markup) => (true, markup),
+            Source::Asset(path) => (false, path),
+        };
+        Self {
+            vector,
+            length: text.len(),
+            digest: Sha256::digest(text.as_bytes()).into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arrival {
-    pub source: Source,
+    pub run: u64,
+    pub source: Fingerprint,
     pub size: Option<Dimensions>,
 }
 
 #[derive(Debug)]
 pub struct Proportions {
     cell: Dimensions,
-    known: HashMap<Source, (Dimensions, u64)>,
+    known: HashMap<Fingerprint, (Dimensions, u64)>,
     shown: u64,
 }
 
@@ -78,7 +103,9 @@ impl Proportions {
 
     #[must_use]
     pub fn get(&self, source: &Source) -> Option<Dimensions> {
-        self.known.get(source).map(|(size, _)| *size)
+        self.known
+            .get(&Fingerprint::of(source))
+            .map(|(size, _)| *size)
     }
 
     #[must_use]
@@ -101,13 +128,13 @@ impl Proportions {
             return;
         };
         let stamp = self.stamp();
-        self.known.insert(arrival.source.clone(), (size, stamp));
+        self.known.insert(arrival.source, (size, stamp));
         if self.known.len() > PROPORTIONS_BOUND
             && let Some(oldest) = self
                 .known
                 .iter()
                 .min_by_key(|(_, (_, shown))| *shown)
-                .map(|(source, _)| source.clone())
+                .map(|(source, _)| *source)
         {
             self.known.remove(&oldest);
         }
@@ -116,7 +143,7 @@ impl Proportions {
     pub fn shown<'a>(&mut self, sources: impl IntoIterator<Item = &'a Source>) {
         for source in sources {
             let stamp = self.stamp();
-            if let Some((_, shown)) = self.known.get_mut(source) {
+            if let Some((_, shown)) = self.known.get_mut(&Fingerprint::of(source)) {
                 *shown = stamp;
             }
         }

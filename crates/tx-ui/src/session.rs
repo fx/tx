@@ -195,6 +195,7 @@ pub struct Session<E: Engine> {
     pacing: Option<u64>,
     opens: Vec<String>,
     proportions: Proportions,
+    run: u64,
 }
 
 fn mark() -> u64 {
@@ -247,6 +248,7 @@ impl<E: Engine> Session<E> {
             pacing: None,
             opens: Vec::new(),
             proportions: Proportions::default(),
+            run: mark(),
         }
     }
 
@@ -469,8 +471,16 @@ impl<E: Engine> Session<E> {
     }
 
     pub async fn image_arrived(&mut self, arrival: &Arrival) {
+        if arrival.run != self.run {
+            return;
+        }
         self.proportions.arrived(arrival);
         self.view().await;
+    }
+
+    #[must_use]
+    pub fn run(&self) -> u64 {
+        self.run
     }
 
     pub fn measure(&mut self, cell: Dimensions) {
@@ -610,6 +620,7 @@ impl<E: Engine> Session<E> {
     async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
         self.dialogs = Dialogs::default();
         self.proportions.forget();
+        self.run = mark();
         self.pacing = None;
         match Self::opened(&self.launch, started, !self.hidden).await {
             Ok(isolate) => {

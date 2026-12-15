@@ -41,7 +41,7 @@ pub use picture::{
 pub use pointer::{
     Aim, Button, Delivery, Keyed, Pointed, Pointer, Pointing, Reach, Released, Screen,
 };
-pub use proportions::{Arrival, CELL, Dimensions, PROPORTIONS_BOUND, Proportions};
+pub use proportions::{Arrival, CELL, Dimensions, Fingerprint, PROPORTIONS_BOUND, Proportions};
 pub use selection::{Selection, Shape};
 pub use serve::{Inbox, Message, Update, Waited, Waiting, serve};
 #[cfg(not(target_family = "wasm"))]

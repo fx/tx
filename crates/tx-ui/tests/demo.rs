@@ -12,9 +12,9 @@ use tx_plugin::{
     Admit, Desktop, Effect, Grant, Limits, Plugin, PluginInfo, Shelf, Shelving, Sizes, block_on,
 };
 use tx_ui::{
-    Arrival, Assets, Button, Clock, Color, Corners, Delivery, Input, Launch, Message, Modifiers,
-    Pointed, Pointer, Pointing, Press, Reach, Rect, Released, Request, Session, Size, Source, Spot,
-    Stroke, Theme, Variable, load, press,
+    Arrival, Assets, Button, Clock, Color, Corners, Delivery, Fingerprint, Input, Launch, Message,
+    Modifiers, Pointed, Pointer, Pointing, Press, Reach, Rect, Released, Request, Session, Size,
+    Source, Spot, Stroke, Theme, Variable, load, press,
 };
 
 const SIZE: Size = Size {
@@ -709,8 +709,10 @@ fn the_demonstration_plugin_sizes_images_by_one_axis_by_the_other_by_neither_and
     let placements = session.frame().images().to_vec();
     for placement in placements {
         let loaded = load(&assets, &Request::new(placement.source.clone(), 0, 0));
+        let run = session.run();
         block_on(session.image_arrived(&Arrival {
-            source: placement.source.clone(),
+            run,
+            source: Fingerprint::of(&placement.source),
             size: loaded.ok().map(|loaded| loaded.size),
         }));
     }

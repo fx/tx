@@ -33,6 +33,7 @@ pub struct Update {
     pub frame: Frame,
     pub answered: bool,
     pub plugin: Option<Plugin>,
+    pub run: Option<u64>,
     pub clipboard: Option<String>,
     pub open: Vec<String>,
     pub reach: Reach,
@@ -61,6 +62,7 @@ fn update<E: Engine + Clone>(
         frame: sessions.frame().clone(),
         answered,
         plugin: sessions.plugin().cloned(),
+        run: sessions.run(),
         clipboard: sessions.clipboard(),
         open: sessions.opens(),
         reach: Reach {

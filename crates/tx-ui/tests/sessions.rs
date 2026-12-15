@@ -13,8 +13,8 @@ use tx_plugin::{
     Offer, Offered, Plugin, PluginInfo, Reply, Settlement, block_on,
 };
 use tx_ui::{
-    Approval, Arrival, Directory, First, Home, KEYS, Launch, Modifier, Modifiers, Opening, Press,
-    Reserved, Sessions, Size, Source, Start, Steady, press,
+    Approval, Arrival, Directory, Fingerprint, First, Home, KEYS, Launch, Modifier, Modifiers,
+    Opening, Press, Reserved, Sessions, Size, Source, Start, Steady, press,
 };
 
 const SIZE: Size = Size {
@@ -24,9 +24,10 @@ const SIZE: Size = Size {
 
 const COUNTER: &str = "let count = 0;\nlet opened = \"\";\ntx.mount({\n  view: (size: Size) => ({ type: \"text\", text: `NAME ${count} ${opened} ${size.columns}x${size.rows}` }),\n  key: () => { count += 1; },\n  open: (args: readonly string[]) => { opened = args.join(\",\"); },\n});\ntx.command(() => { count += 10; });\n";
 
-fn arrival() -> Arrival {
+fn arrival(run: u64) -> Arrival {
     Arrival {
-        source: Source::Asset(String::from("a.png")),
+        run,
+        source: Fingerprint::of(&Source::Asset(String::from("a.png"))),
         size: None,
     }
 }
@@ -285,7 +286,7 @@ fn with_no_claim_the_home_screen_is_the_host_s_notice() {
     for pressed in [key("a"), key("f8"), key("f9")] {
         block_on(sessions.press(&pressed));
     }
-    block_on(sessions.image_arrived(&arrival()));
+    block_on(sessions.image_arrived(&arrival(0)));
     assert_eq!(shown(&sessions), notice.join("\n"));
     block_on(sessions.resize(Size {
         columns: 14,
@@ -295,7 +296,8 @@ fn with_no_claim_the_home_screen_is_the_host_s_notice() {
     block_on(sessions.open(market.launch("notes", &[])));
     assert_eq!(shown(&sessions), "notes 0  14x2");
     block_on(sessions.resize(SIZE));
-    block_on(sessions.image_arrived(&arrival()));
+    let run = sessions.run().expect("notes runs");
+    block_on(sessions.image_arrived(&arrival(run)));
     assert_eq!(shown(&sessions), "notes 0  60x6");
     block_on(sessions.press(&key("f9")));
     assert_eq!(shown(&sessions), notice.join("\n"));

@@ -6351,6 +6351,7 @@ dependencies = [
  "libc",
  "resvg",
  "serde_json",
+ "sha2",
  "tempfile",
  "tx-market",
  "tx-plugin",

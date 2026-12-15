@@ -117,6 +117,11 @@ impl<E: Engine + Clone> Sessions<E> {
         self.current().map(|session| &session.launch().plugin)
     }
 
+    #[must_use]
+    pub fn run(&self) -> Option<u64> {
+        self.current().map(Session::run)
+    }
+
     pub fn clipboard(&mut self) -> Option<String> {
         self.clipboard.take()
     }

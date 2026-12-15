@@ -16,10 +16,10 @@ use tx_plugin::{
     Offer, Offered, Plugin, Reply, Routed, Settlement, Value, block_on,
 };
 use tx_ui::{
-    Aim, Approval, Arrival, Button, Clock, Delivery, Dimensions, Directory, First, Home, Inbox,
-    Input, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Pointer, Pointing, Press,
-    Reach, Rect, Released, Session, Sessions, Size, Source, Spot, Start, Update, Waited, Waiting,
-    press, serve,
+    Aim, Approval, Arrival, Button, Clock, Delivery, Dimensions, Directory, Fingerprint, First,
+    Home, Inbox, Input, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Pointer,
+    Pointing, Press, Reach, Rect, Released, Session, Sessions, Size, Source, Spot, Start, Update,
+    Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -416,8 +416,10 @@ fn an_image_link_sized_by_its_proportions_is_a_link_over_the_cells_its_picture_g
         })
     );
     assert_eq!(driven.lines(), line(9, HARBOUR));
+    let run = driven.session.run();
     block_on(driven.session.image_arrived(&Arrival {
-        source: Source::Asset("thumbs/harbour.png".to_owned()),
+        run,
+        source: Fingerprint::of(&Source::Asset("thumbs/harbour.png".to_owned())),
         size: Dimensions::new(84.0, 21.0),
     }));
     driven.moved(spot(4, 1));

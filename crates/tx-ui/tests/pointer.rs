@@ -867,6 +867,7 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
         frame: blank.clone(),
         answered,
         plugin: None,
+        run: None,
         clipboard: clipboard.map(str::to_owned),
         open: clipboard
             .iter()
