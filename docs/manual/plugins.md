@@ -307,7 +307,7 @@ By the time its entry module has finished evaluating, a plugin must have called 
 - `tx.command(run)` — a [headless command](#commands) for `tx <plugin> [arguments]`.
 - `tx.provide(functions)` — functions for [other plugins](#provided-capabilities).
 
-A plugin that offers none of them fails with "the plugin offers nothing". Offering one twice is a failure too. `tx.version` is the running `tx` version, the same string `tx --version` prints.
+A plugin that offers none of them fails with "the plugin offers nothing". Offering one twice is a failure too. It may also register a [stop handler](#stopping) with `tx.stopping(handler)`, under the same rules; a handler offers nothing by itself. `tx.version` is the running `tx` version, the same string `tx --version` prints.
 
 `tx` loads a plugin only when it is asked for: named on the command line, opened in the application, named by a web address, or called by a plugin that uses it. There is one running instance of each plugin per running `tx`: its screen, its command and its provided functions share the module's state.
 
@@ -418,7 +418,7 @@ interface Key {
 
 `key` is the key's name: the character for a printable key, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f24`. `char` is the character the key types, when it types one. Names and modifiers are the same on every target. Keys arrive in the order pressed, each answered and drawn before the next.
 
-Four keys belong to `tx` and never reach a plugin. Pressed with no modifier, **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses. **Ctrl+Shift+C** copies what you have [selected](#selecting-and-copying), and is kept from the plugin whether or not anything is selected; on the web a browser may take it for a command of its own before `tx` sees it, and there releasing the button after selecting is how you copy. Ctrl+C without Shift is an ordinary key and reaches the plugin. The paste shortcuts, Ctrl+V, Ctrl+Shift+V and Shift+Insert, are not keys either: they paste ([Paste](#paste)).
+Four keys belong to `tx` and never reach a plugin. Pressed with no modifier, **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses. Quitting and reloading first give the plugins they end a [stop notice](#stopping). **Ctrl+Shift+C** copies what you have [selected](#selecting-and-copying), and is kept from the plugin whether or not anything is selected; on the web a browser may take it for a command of its own before `tx` sees it, and there releasing the button after selecting is how you copy. Ctrl+C without Shift is an ordinary key and reaches the plugin. The paste shortcuts, Ctrl+V, Ctrl+Shift+V and Shift+Insert, are not keys either: they paste ([Paste](#paste)).
 
 At most one node in a description may carry `focus: true`: an interactive node or a [link](#links). Each key is offered to it first; a key it consumes does not reach `key`.
 
@@ -571,7 +571,7 @@ tx.mount({ view: (): Node => ({ type: "text", text: `${seconds} seconds` }), ope
 - A resolved sleep is delivered as any other asynchronous result: while the screen is shown, `tx` asks for a new description, so the example above redraws each second by itself.
 - Time asleep does not count against the bound on one synchronous run; the code after the sleep is a run of its own, bounded like any other.
 - Sleeps resolve in the order their deadlines fall, and two with the same deadline in the order they were made.
-- A sleep ends with its plugin: when the plugin fails, is reloaded with F8 or exits, or the command it was made in ends, a pending sleep never resolves and runs nothing.
+- A sleep ends with its plugin: when the plugin fails, is reloaded with F8 or exits, or the command it was made in ends, a pending sleep never resolves and runs nothing. For a plugin given the [stop notice](#stopping), it ends when the stop ends instead, so a handler can still await one.
 
 ### Bounds and failures
 
@@ -604,8 +604,52 @@ These are the current limits; they may be tuned.
 | Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
 | The shortest sleep | 16 milliseconds |
+| A whole [stop](#stopping), from the moment it is asked for | 2 seconds |
 
 A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid description — replaces that plugin's screen with a diagnostic showing the plugin's name, the message, and the file and position when known, and how to reload (F8) or go home (F9). A headless command writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Other plugins and `tx` itself are unaffected, and F8 starts the plugin afresh. A diagnostic never shows host paths outside the plugin's marketplace or environment values.
+
+### Stopping
+
+A plugin keeps what it has not written yet in memory: a draft, a cursor, a cache. When `tx` ends it on purpose, it is told first and given a moment to save. Register a handler while the entry module evaluates:
+
+```ts
+let draft = "";
+
+tx.mount({
+  view: (): Node => ({ type: "text", text: draft }),
+  key: (key: Key) => {
+    draft += key.char ?? "";
+  },
+});
+
+tx.stopping(async () => {
+  await tx.storage.write("draft", draft);
+});
+```
+
+`tx.stopping` follows the rules of `tx.mount`, `tx.command` and `tx.provide`: call it while the entry module evaluates, at most once, with a function. It needs no capability and no declaration, and a screen, a provider and a command alike can register one, on every target.
+
+These are stops, and they are the only times the handler is called:
+
+| Stop | Plugins it notifies |
+|---|---|
+| Quitting: F10, closing the window, or SIGINT or SIGTERM | Every running plugin |
+| F8 reloading the plugin on screen | That plugin and the running providers it uses, directly or through others |
+| A command ending, because its value settled or SIGINT or SIGTERM arrived | Every running plugin of the process |
+| On the web, closing, reloading or leaving the page | Every running plugin of the page, without waiting; see below |
+
+F9, opening another plugin and a command handing over to its screen leave the plugin running and are not stops. A plugin that has failed is never notified, nor is a provider started afresh because it failed, nor a plugin whose entry module has not finished evaluating. Nothing runs when the process is killed, crashes or loses power.
+
+- **In turn, the plugin the stop is about first.** That is the plugin on screen for a quit or a reload, and the command's plugin at the end of a command; the others follow in the order they started. Each handler is called as soon as the previous one has returned, without waiting for its promise. Every plugin being stopped keeps running meanwhile: what it was waiting on is still delivered, `fetch`, `exec` and calls to running providers work, and providers answer calls.
+- **One bound for the whole stop.** The stop ends when every handler has returned and its promise has settled, or 2 seconds after the stop was asked for, whichever comes first; the bound is not per plugin. It counts from the moment you pressed the key, closed the window or sent the signal, so a run still going then counts against it. A handler not yet reached when it passes is never called, and a run of a plugin the stop ends that is still going then is stopped. Save first, before any long synchronous work. Pressing F10 or F8 again, closing the window again, or a second signal ends the stop at once.
+- **Storage work is finished.** Every `tx.storage` write and removal that reached `tx` before the stop ended is processed, in order, before `tx` exits or starts the reloaded plugin afresh, whatever becomes of the run that asked for it. It is processed as at any other time: a write that is accepted replaces its value whole, and one that is refused or fails rejects and changes nothing. A write already being performed is never cut short.
+- **No provider is started.** Until the stop has finished — ended, and its storage work done — a call from any plugin to a provider that is not running rejects with `tx.use is refused: tx is stopping, so the provider <name> is not started`, and the first call after it starts the provider. A provider that is running is called as usual.
+- **Some members are refused.** `tx.select`, `tx.input`, `tx.grid.select` and a command's `open` reject with `<member> is refused: tx is stopping the plugin`, because nothing is shown and the process is ending; `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` are refused from the moment the stop is asked for, even in a run answering a key pressed before it. No key, pointer event or paste is delivered during a stop, and a plugin being stopped is asked for no description, so the last frame stays on screen. A plugin a reload leaves running is not being stopped and keeps every member.
+- **Failures are lines, not diagnostics.** A handler that throws or rejects, or any other run of the plugin that fails during the stop, ends that plugin as usual, but shows no diagnostic and does not change the exit status. The desktop writes one line to standard error, and the web one to the browser's console: `tx: <plugin> failed while stopping: <message>`, `tx: <plugin> did not finish stopping` for a handler still pending when the stop ended, or `tx: <plugin> was stopped before it was notified` for one the stop never reached. A plugin a reload leaves running fails as at any other time.
+
+At the end of a command the command's own exit status stands whatever the handlers do; a command stopped by SIGINT exits `130`, and by SIGTERM `143` ([Exit codes](#exit-codes)).
+
+**On the web, closing, reloading or leaving the page does not wait for the handler.** When the page is hidden and not kept in the browser's back-forward cache, `tx` sends the notice to every running plugin that has not had it and waits for nothing; the browser may end the plugin before or while its handler runs, and nothing the handler asks for afterwards is guaranteed to be done. A write whose promise had resolved before the page was hidden is kept. Switching tabs or minimising gives no notice, and a page kept in the back-forward cache is frozen, not stopped. A web plugin should save as it goes; F8 on the web is a stop like the desktop's and waits.
 
 ### Type-check a plugin
 
@@ -1318,7 +1362,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, `words` declares `storage`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 
@@ -1327,6 +1371,8 @@ tx launcher
 | `0` | A host command succeeded; `tx --help` or `tx --version`; an application session you ended normally; a plugin command that returned nothing. |
 | `0`–`255` | A plugin command returned that number: it becomes the exit status. |
 | `1` | A host failure: an unknown command or plugin, a usage error, a failed `marketplace` command, a plugin that is withheld, refused or fails to load, a failing `tx update`, or a window that could not open. Also a plugin command that throws, rejects, or returns anything but a whole number from 0 to 255. |
+| `130` | SIGINT stopped the application or a plugin command, once the [stop](#stopping) has finished. A host command keeps the default effect of SIGINT. |
+| `143` | SIGTERM stopped the application or a plugin command, once the stop has finished. |
 
 `tx update` exits `1` when anything failed to gather or apply, and a dry run exits `0` whenever gathering succeeded. `tx marketplace install` exits `1` when any entry failed, after trying the rest. `tx marketplace add` exits `0` when the marketplace was installed, even if you declined to approve it.
 
