@@ -33,6 +33,7 @@ pub struct Answer {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub declared: bool,
+    pub cut: bool,
     pub cors: bool,
     pub pace: Pace,
 }
@@ -45,6 +46,7 @@ impl Answer {
             headers: Vec::new(),
             body,
             declared: true,
+            cut: false,
             cors: true,
             pace: Pace::At,
         }
@@ -75,6 +77,11 @@ impl Answer {
             declared: false,
             ..self
         }
+    }
+
+    #[must_use]
+    pub fn cut(self) -> Self {
+        Self { cut: true, ..self }
     }
 
     #[must_use]
@@ -206,7 +213,8 @@ fn respond(stream: &mut impl Write, answer: &Answer, shared: &Shared, path: &str
         String::from("connection: close"),
     ];
     if answer.declared {
-        lines.push(format!("content-length: {}", answer.body.len()));
+        let length = answer.body.len() + usize::from(answer.cut);
+        lines.push(format!("content-length: {length}"));
     }
     if answer.cors {
         lines.push(String::from("access-control-allow-origin: *"));

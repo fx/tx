@@ -201,6 +201,20 @@ fn a_body_past_the_bound_stops_being_received() {
 }
 
 #[test]
+fn a_body_cut_short_by_the_server_fails() {
+    let rig = Rig::new();
+    rig.server
+        .answer("/cut.png", Answer::body(vec![7; 64]).cut());
+    let received = rig.get("/cut.png", &rig.first());
+    assert!(
+        received
+            .as_ref()
+            .is_err_and(|reason| reason.contains("could not be read")),
+        "{received:?}"
+    );
+}
+
+#[test]
 fn dropping_a_transfer_closes_its_request() {
     let rig = Rig::new();
     rig.server.answer(

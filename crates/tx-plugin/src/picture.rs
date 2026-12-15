@@ -82,12 +82,7 @@ impl Pictures {
         )?;
         let network = runtime.handle().clone();
         let (stop, stopped) = oneshot::channel::<()>();
-        reason(
-            thread::Builder::new()
-                .name(String::from("tx-pictures"))
-                .spawn(move || drop(runtime.block_on(stopped))),
-            "no network thread could be started",
-        )?;
+        thread::spawn(move || drop(runtime.block_on(stopped)));
         Ok(Self {
             client,
             network,
