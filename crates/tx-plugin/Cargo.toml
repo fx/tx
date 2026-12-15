@@ -18,7 +18,7 @@ libc = { version = "=0.2.191", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "rustls"] }
 rustix = { version = "=1.1.6", default-features = false, features = ["process", "std"] }
 rquickjs = { version = "=0.15.0", features = ["loader"] }
-tokio = { version = "=1.54.2", default-features = false, features = ["net", "rt", "time"] }
+tokio = { version = "=1.54.2", default-features = false, features = ["net", "rt", "sync", "time"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "=0.3.107"
@@ -50,6 +50,7 @@ web-sys = { version = "=0.3.107", features = [
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+tx-loopback = { path = "../tx-loopback" }
 
 [lints]
 workspace = true

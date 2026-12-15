@@ -16,6 +16,8 @@ mod marketplace;
 mod module;
 #[cfg(not(target_family = "wasm"))]
 mod perform;
+#[cfg(not(target_family = "wasm"))]
+mod picture;
 mod router;
 mod sleep;
 mod storage;
@@ -26,12 +28,12 @@ mod worker;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
-pub use address::{ADDRESS_BOUND, address};
+pub use address::{ADDRESS_BOUND, PICTURE_BOUND, Received, Remote, address, remote};
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
 #[cfg(target_family = "wasm")]
-pub use browser::{Deployment, Listing, Notify, Shelved, Web, WebIsolate};
+pub use browser::{Deployment, Listing, Notify, Pictures, Shelved, Transfer, Web, WebIsolate};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, RESPONSE_BOUND, Target,
@@ -45,6 +47,8 @@ pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 #[cfg(not(target_family = "wasm"))]
 pub use perform::{Clocked, Listing, Notify, Shelved};
+#[cfg(not(target_family = "wasm"))]
+pub use picture::{Pictures, Transfer};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
 pub use sleep::{Clock, SHORTEST_SLEEP};

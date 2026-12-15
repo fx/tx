@@ -1,6 +1,45 @@
 use url::Url;
 
+use crate::capability::Origins;
+
 pub const ADDRESS_BOUND: usize = 2048;
+pub const PICTURE_BOUND: u64 = 8 * 1024 * 1024;
+
+pub type Received = Result<Vec<u8>, String>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Remote {
+    Local,
+    Allowed(String),
+    Refused(String),
+}
+
+#[must_use]
+pub fn remote(src: &str, images: &Origins) -> Remote {
+    let Ok(parsed) = Url::parse(src) else {
+        return Remote::Local;
+    };
+    if parsed.scheme() != "https" {
+        return Remote::Local;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Remote::Refused(String::from("it carries a username or a password"));
+    }
+    let reached = parsed.origin().ascii_serialization();
+    let serialised = String::from(parsed);
+    if serialised.len() > ADDRESS_BOUND {
+        return Remote::Refused(format!(
+            "it is {} characters long, more than the {ADDRESS_BOUND} an address may have",
+            serialised.len()
+        ));
+    }
+    if !images.allows(&reached) {
+        return Remote::Refused(format!(
+            "{reached} is not an origin the plugin is approved to show pictures from"
+        ));
+    }
+    Remote::Allowed(serialised)
+}
 
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
@@ -27,7 +66,120 @@ pub fn address(text: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ADDRESS_BOUND, address};
+    use super::{ADDRESS_BOUND, Remote, address, remote};
+    use crate::capability::Origins;
+
+    #[test]
+    fn a_remote_image_is_allowed_as_its_serialisation_or_refused_with_its_reason() {
+        let approved = Origins::Listed(vec![
+            String::from("https://img.example.com"),
+            String::from("https://[::1]:8443"),
+        ]);
+        let allowed = |text: &str| Remote::Allowed(text.to_owned());
+        let refused = |text: &str| Remote::Refused(text.to_owned());
+        let table: [(&str, &Origins, Remote); 17] = [
+            (
+                "https://img.example.com/cat.png",
+                &approved,
+                allowed("https://img.example.com/cat.png"),
+            ),
+            (
+                "https://img.example.com:443/a b.png",
+                &approved,
+                allowed("https://img.example.com/a%20b.png"),
+            ),
+            (
+                "HTTPS://IMG.Example.COM/Cat.png",
+                &approved,
+                allowed("https://img.example.com/Cat.png"),
+            ),
+            (
+                "https://[0:0::1]:8443/avatar",
+                &approved,
+                allowed("https://[::1]:8443/avatar"),
+            ),
+            (
+                "https://img.example.org/cat.png",
+                &approved,
+                refused(
+                    "https://img.example.org is not an origin the plugin is approved to show pictures from",
+                ),
+            ),
+            (
+                "https://img.example.com:8443/cat.png",
+                &approved,
+                refused(
+                    "https://img.example.com:8443 is not an origin the plugin is approved to show pictures from",
+                ),
+            ),
+            (
+                "https://img.example.com/cat.png",
+                &Origins::default(),
+                refused(
+                    "https://img.example.com is not an origin the plugin is approved to show pictures from",
+                ),
+            ),
+            (
+                "https://user@img.example.com/cat.png",
+                &approved,
+                refused("it carries a username or a password"),
+            ),
+            (
+                "https://:secret@img.example.com/cat.png",
+                &approved,
+                refused("it carries a username or a password"),
+            ),
+            (
+                "https://user@img.example.com/cat.png",
+                &Origins::Any,
+                refused("it carries a username or a password"),
+            ),
+            (
+                "https://img.example.org/cat.png",
+                &Origins::Any,
+                allowed("https://img.example.org/cat.png"),
+            ),
+            (
+                "https://localhost:9/x.png",
+                &Origins::Any,
+                allowed("https://localhost:9/x.png"),
+            ),
+            ("http://img.example.com/cat.png", &approved, Remote::Local),
+            (
+                "http://img.example.com/cat.png",
+                &Origins::Any,
+                Remote::Local,
+            ),
+            ("cat.png", &Origins::Any, Remote::Local),
+            ("../avatars/cat.png", &approved, Remote::Local),
+            ("data:image/png;base64,AA==", &Origins::Any, Remote::Local),
+        ];
+        for (text, origins, wanted) in table {
+            assert_eq!(remote(text, origins), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_remote_image_s_address_is_bounded_in_its_serialisation() {
+        let path = |length: usize| "a".repeat(length - "https://img.example.com/".len());
+        let exact = format!("https://img.example.com/{}", path(ADDRESS_BOUND));
+        let over = format!("https://img.example.com/{}", path(ADDRESS_BOUND + 1));
+        let approved = Origins::Listed(vec![String::from("https://img.example.com")]);
+        let allowed = |text: &str| Remote::Allowed(text.to_owned());
+        let refused = |text: &str| Remote::Refused(text.to_owned());
+        let any = Origins::Any;
+        assert_eq!(remote(&exact, &approved), allowed(&exact));
+        assert_eq!(exact.len(), ADDRESS_BOUND);
+        assert_eq!(
+            remote(&over, &any),
+            refused(&format!(
+                "it is {} characters long, more than the 2048 an address may have",
+                ADDRESS_BOUND + 1
+            ))
+        );
+        let spelled = format!("HTTPS://IMG.EXAMPLE.COM/{}", path(ADDRESS_BOUND));
+        assert_eq!(remote(&spelled, &approved), allowed(&exact));
+    }
 
     #[test]
     fn every_address_is_accepted_as_its_serialisation_or_refused_with_its_reason() {
