@@ -429,6 +429,37 @@ tx.mount({
 const LIB: &str = "export const label = \"board\";\n";
 
 pub const DRAWN: &str = "drawn/index.ts";
+pub const SIZING: &str = "sizing/index.ts";
+pub const HELD_SIZE: (u32, u32) = (84, 60);
+
+const SIZED: &str = r##"const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 40"><rect width="84" height="40" fill="#00ff00"/></svg>';
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "text", text: "sizing" },
+      {
+        type: "row",
+        gap: 1,
+        children: [
+          { type: "image", src: "held.png", width: 20 },
+          { type: "image", src: "held.png", height: 3 },
+          { type: "image", src: "held.png" },
+        ],
+      },
+      {
+        type: "row",
+        gap: 1,
+        children: [
+          { type: "image", src: "missing.png", width: 10 },
+          { type: "image", src: "missing.png" },
+          { type: "image", svg, height: 2 },
+        ],
+      },
+    ],
+  }),
+});
+"##;
 
 const DRAWN_PLUGIN: &str = r##"tx.mount({
   view: () => ({
@@ -822,6 +853,16 @@ fn red() -> Result<Vec<u8>, String> {
     Ok(bytes.into_inner())
 }
 
+fn held() -> Result<Vec<u8>, String> {
+    let (width, height) = HELD_SIZE;
+    let image = RgbaImage::from_pixel(width, height, Rgba([255, 0, 0, 255]));
+    let mut bytes = Cursor::new(Vec::new());
+    image
+        .write_to(&mut bytes, ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
 impl Deployment {
     pub fn write(repository: &Path) -> Result<Self, String> {
         let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -833,6 +874,7 @@ impl Deployment {
         let manifest = json!({ "plugins": [
             { "name": "board", "entry": "board/index.ts" },
             { "name": "drawn", "entry": DRAWN },
+            { "name": "sizing", "entry": SIZING },
             { "name": "crash", "entry": "crash/index.ts" },
             { "name": "spin", "entry": "spin/index.ts" },
             { "name": "turning", "entry": "turning/index.ts" },
@@ -852,13 +894,15 @@ impl Deployment {
             { "name": "sleeper", "entry": SLEEPER, "capabilities": { "storage": true }, "uses": { "napper": "^1.0.0" } },
             { "name": "napper", "entry": NAPPER, "provides": { "version": "1.0.0" } },
         ] });
-        let files: [(&str, Vec<u8>); 22] = [
+        let files: [(&str, Vec<u8>); 24] = [
             (".tx/config.json", manifest.to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
             ("board/red.png", red()?),
             (DRAWN, DRAWN_PLUGIN.into()),
             ("drawn/red.png", red()?),
+            (SIZING, SIZED.into()),
+            ("sizing/held.png", held()?),
             ("crash/index.ts", CRASH.into()),
             ("spin/index.ts", SPIN.into()),
             ("turning/index.ts", TURNING.into()),

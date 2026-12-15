@@ -36,6 +36,7 @@ pub const REDIRECTS: [(&str, &str); 4] = [
         "http://localhost:{port}/tools/tx/marketplaces/elsewhere/far.png",
     ),
 ];
+pub const HELD: &str = "/tools/tx/marketplaces/fixtures/sizing/held.png";
 pub const ECHO: &str = "/tools/tx/capability/echo";
 pub const BOUNCE: &str = "/tools/tx/capability/redirect";
 pub const OPENED: &str = "/tools/tx/opened/";
@@ -275,6 +276,9 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
     };
     if path.starts_with(OPENED) {
         return opened(&mut stream, &path, carried("referer"), logs.opened);
+    }
+    if path == HELD && !waited(streams, HELD, 0) {
+        return;
     }
     match path.as_str() {
         SLOW => return slow(&mut stream, streams),
