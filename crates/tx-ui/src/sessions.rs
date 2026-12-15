@@ -216,6 +216,7 @@ impl<E: Engine + Clone> Sessions<E> {
             match effect {
                 Effect::Clipboard(text) => self.clipboard = Some(text),
                 Effect::Open(name) => opened = Some(name),
+                Effect::Browse(address) => self.addresses.push(address),
             }
         }
         if let Some(name) = opened {

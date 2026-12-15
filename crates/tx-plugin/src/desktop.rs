@@ -859,7 +859,7 @@ impl DesktopIsolate {
         let capabilities = Rc::clone(&self.capabilities);
         let during = capabilities.during(Moment {
             headless: true,
-            key: false,
+            ..Moment::default()
         });
         let outcome = self.drive(invocation, router);
         drop(during);

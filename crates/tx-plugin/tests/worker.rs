@@ -19,10 +19,11 @@ use tx_plugin::{
 };
 use tx_plugin::{
     Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
-    DesktopIsolate, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant, HostRequest,
-    Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position, Reply, Script, Settlement,
-    Target, block_on, listing, oversized_clipboard,
+    DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant,
+    HostRequest, Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position, Reply, Script,
+    Settlement, Target, block_on, listing, oversized_clipboard,
 };
+use url::Url;
 
 const VERSION: &str = "3.0.0-test";
 const SOURCE: &str = "blob:http://127.0.0.1:8000/0b1c2d3e";
@@ -43,6 +44,16 @@ const HARNESS: &str = r#"(() => {
     slots[kinds[kind]] = listener;
   };
   globalThis.postMessage = (text) => send(text);
+  const parse = globalThis.parseUrl;
+  globalThis.URL = class {
+    constructor(text, base) {
+      const parsed = parse(String(text), base === undefined ? null : String(base));
+      if (parsed === null) {
+        throw new TypeError("Invalid URL");
+      }
+      Object.assign(this, JSON.parse(parsed));
+    }
+  };
   globalThis.MessageChannel = class {
     constructor() {
       const port1 = { onmessage: null };
@@ -65,6 +76,22 @@ const HARNESS: &str = r#"(() => {
     },
   };
 })()"#;
+
+fn parsed(text: &str, base: Option<&str>) -> Option<String> {
+    let address = match base {
+        Some(base) => Url::parse(base).and_then(|base| base.join(text)),
+        None => Url::parse(text),
+    }
+    .ok()?;
+    let fields = json!({
+        "href": address.as_str(),
+        "protocol": format!("{}:", address.scheme()),
+        "username": address.username(),
+        "password": address.password().unwrap_or_default(),
+        "hostname": address.host_str().unwrap_or_default(),
+    });
+    Some(fields.to_string())
+}
 
 struct Files(HashMap<String, String>);
 
@@ -181,6 +208,7 @@ struct Page {
     moment: Moment,
     names: Vec<String>,
     asked: Vec<Asked>,
+    effects: Vec<Effect>,
     script: Script,
     limits: Limits,
     deadline: Rc<Cell<Option<Instant>>>,
@@ -293,6 +321,13 @@ impl Page {
             ctx.globals()
                 .set("send", outgoing)
                 .expect("send is installed");
+            let parser = Function::new(ctx.clone(), |text: String, base: Option<String>| {
+                parsed(&text, base.as_deref())
+            })
+            .expect("a parse function");
+            ctx.globals()
+                .set("parseUrl", parser)
+                .expect("the parser is installed");
             let harness: Object = ctx.eval(HARNESS).expect("the harness installs");
             let _: () = ctx.eval(setup).expect("the setup runs");
             Persistent::save(&ctx, harness)
@@ -303,6 +338,7 @@ impl Page {
             moment: Moment::default(),
             names: vec![String::from("notes")],
             asked: Vec::new(),
+            effects: Vec::new(),
             script,
             limits,
             deadline,
@@ -503,8 +539,24 @@ impl Page {
             &self.gate.verdicts(self.moment, &self.names),
         );
         let outcome = self.sent(&request);
+        self.browsed();
         self.moment = Moment::default();
         outcome
+    }
+
+    fn browsed(&mut self) {
+        let mut moment = self.moment;
+        let (browsing, others): (Vec<Asked>, Vec<Asked>) = std::mem::take(&mut self.asked)
+            .into_iter()
+            .partition(|asked| asked.kind == "browse");
+        self.asked = others;
+        for asked in browsing {
+            let text: String = serde_json::from_str(&asked.json).expect("an address as text");
+            if let Ok(address) = self.gate.browse(moment, &text) {
+                moment.browsed = true;
+                self.effects.push(Effect::Browse(address));
+            }
+        }
     }
 
     fn requests(&mut self) -> Result<Vec<HostRequest>, Failure> {
@@ -1566,6 +1618,8 @@ fn the_worker_leaves_the_plugin_only_the_language() {
     };
     for absent in [
         "send",
+        "parseUrl",
+        "URL",
         "postMessage",
         "MessageChannel",
         "onmessage",
@@ -4226,4 +4280,270 @@ fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_fi
         "{answers:?}"
     );
     assert_eq!(page.shown(), json!("held then ended"));
+}
+
+const BROWSING: &str = r#"let shown = "none";
+const home = "https://example.com/";
+const tries = (label: string, urls: readonly unknown[]): string => {
+  const results = urls.map((url) => {
+    try {
+      tx.browse(url as string);
+      return "opened";
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  });
+  shown = `${label}: ${results.join(" / ")}`;
+  return shown;
+};
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: async (key: Key) => {
+    if (key.key === "t") { tries("twice", ["HTTPS://Example.COM/a b", home]); }
+    if (key.key === "r") { tries("refused", ["file:///etc/passwd", "/docs", home, "javascript:alert(1)"]); }
+    if (key.key === "x") { tries("typed", [1]); }
+    if (key.key === "a") { tries("table", TABLE); }
+    if (key.key === "s") {
+      await tx.sleep(10);
+      tries("slept", [home]);
+    }
+  },
+  event: (happened: NodeEvent) => { tries(happened.type, [home]); },
+  paste: (text: string) => { tries(`paste ${text}`, [home]); },
+});
+tx.provide({ open: () => tries("provided", [home]) });
+"#;
+
+const ADDRESSES: [&str; 18] = [
+    "https://example.com/docs",
+    "http://example.org",
+    "mailto:someone@example.com?subject=Hi",
+    "HTTPS://Example.COM/a b",
+    "https://b\u{fc}cher.example/",
+    "  https://example.com:8080/x  ",
+    "/docs",
+    "example.com/docs",
+    "",
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "data:text/html,hi",
+    "https://user@example.com/",
+    "https://:secret@example.com/",
+    "http://",
+    "https://exa mple.com/",
+    "https://exa%20mple.com/",
+    "https://a|b.example/",
+];
+
+#[derive(Clone, Default)]
+struct Still(Arc<std::sync::atomic::AtomicU64>);
+
+impl tx_plugin::Clock for Still {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+fn table() -> String {
+    let long = format!("https://example.com/{}", "a".repeat(2049 - 20));
+    let mut listed: Vec<String> = ADDRESSES.iter().map(|text| (*text).to_owned()).collect();
+    listed.push(long);
+    Value::from(listed).to_string()
+}
+
+fn browsing(grant: &Grant, clock: &Still) -> (DesktopIsolate, Page) {
+    let source = BROWSING.replace("TABLE", &table());
+    let files = [("index.ts", source.as_str())];
+    let marketplace = Marketplace::new(&files);
+    let desktop = Desktop::new(VERSION, Limits::default())
+        .timing(Arc::new(clock.clone()))
+        .start(&Plugin {
+            provides: true,
+            grant: grant.clone(),
+            ..marketplace.plugin("index.ts")
+        })
+        .expect("the plugin starts on the desktop");
+    let page = Page::declared(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::new(grant.clone(), Target::Web),
+        true,
+    )
+    .expect("the plugin starts on the web");
+    (desktop, page)
+}
+
+fn browse_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
+    let mut steps = vec![Step::Show(true)];
+    for key in ["t", "r", "x"] {
+        steps.extend([Step::Key(key), Step::View]);
+    }
+    for kind in ["submit", "cancel", "click", "enter", "leave"] {
+        steps.extend([Step::Event(kind), Step::View]);
+    }
+    steps.extend([Step::Paste("ab"), Step::View]);
+    let mut seen = stepped(isolate, &steps);
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    seen.push(Seen::Replied(isolate.call(
+        Offer::Provider,
+        "",
+        &[json!(1), caller, json!("open"), json!([])],
+    )));
+    seen.push(Seen::Asked(isolate.requests()));
+    seen
+}
+
+fn shown_after(seen: &[Seen], index: usize) -> String {
+    text(&seen[index]).as_str().unwrap_or_default().to_owned()
+}
+
+const NO_KEY: &str = "Error: tx.browse is refused: it is honoured only while the plugin's screen answers a key the user pressed";
+
+#[test]
+fn an_address_opens_once_for_each_key_on_the_web_as_on_the_desktop() {
+    let clock = Still::default();
+    let grant = Grant {
+        browse: true,
+        ..Grant::default()
+    };
+    let (mut desktop, mut page) = browsing(&grant, &clock);
+    let on_desktop = browse_steps(&mut desktop);
+    let on_the_web = browse_steps(&mut page);
+    assert_eq!(on_the_web, on_desktop, "the web and the desktop disagree");
+    let again = format!("Error: {}", tx_plugin::browsed_again());
+    let unopenable = |reason: &str| format!("Error: {}", tx_plugin::unopenable(reason));
+    assert_eq!(
+        shown_after(&on_the_web, 2),
+        format!("twice: opened / {again}")
+    );
+    assert_eq!(
+        shown_after(&on_the_web, 4),
+        format!(
+            "refused: {} / {} / opened / {}",
+            unopenable("its scheme file is not http, https or mailto"),
+            unopenable("it is not an absolute address"),
+            unopenable("its scheme javascript is not http, https or mailto"),
+        )
+    );
+    assert_eq!(
+        shown_after(&on_the_web, 6),
+        "typed: TypeError: tx.browse expects a string"
+    );
+    for (index, kind) in ["submit", "cancel", "click", "enter", "leave"]
+        .into_iter()
+        .enumerate()
+    {
+        let shown = shown_after(&on_the_web, 8 + 2 * index);
+        if matches!(kind, "submit" | "cancel") {
+            assert_eq!(shown, format!("{kind}: opened"), "{kind}");
+        } else {
+            assert_eq!(shown, format!("{kind}: {NO_KEY}"), "{kind}");
+        }
+    }
+    assert_eq!(shown_after(&on_the_web, 18), format!("paste ab: {NO_KEY}"));
+    assert_eq!(
+        on_the_web[20],
+        Seen::Asked(Ok(vec![HostRequest {
+            id: 1,
+            member: String::from("answer"),
+            argument: json!({ "call": 1, "ok": true, "value": format!("provided: {NO_KEY}") }),
+        }]))
+    );
+    let home = Effect::Browse(String::from("https://example.com/"));
+    let opened = vec![
+        Effect::Browse(String::from("https://example.com/a%20b")),
+        home.clone(),
+        home.clone(),
+        home,
+    ];
+    assert_eq!(tx_plugin::Isolate::effects(&mut desktop), opened);
+    assert_eq!(std::mem::take(&mut page.effects), opened);
+    let pressed = json!({ "key": "s", "ctrl": false, "alt": false, "shift": false, "meta": false });
+    assert_eq!(
+        desktop.call(Offer::Screen, "key", std::slice::from_ref(&pressed)),
+        Ok(Reply::Waiting)
+    );
+    clock.0.store(20, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(desktop.resume(), Ok(true));
+    assert_eq!(
+        page.call(Offer::Screen, "key", &[pressed]),
+        Ok(Reply::Waiting)
+    );
+    let slept = page.asked().remove(0);
+    page.complete(Completion {
+        id: slept.id,
+        outcome: Ok(Delivery::value(Value::Null)),
+    })
+    .expect("the sleep settles");
+    let viewed = [Step::View];
+    let slept_desktop = stepped(&mut desktop, &viewed);
+    let slept_web = stepped(&mut page, &viewed);
+    assert_eq!(slept_web, slept_desktop);
+    assert_eq!(shown_after(&slept_web, 0), format!("slept: {NO_KEY}"));
+    assert_eq!(tx_plugin::Isolate::effects(&mut desktop), []);
+    assert_eq!(page.effects, []);
+}
+
+#[test]
+fn browse_is_refused_by_name_on_the_web_as_on_the_desktop_when_it_is_not_granted() {
+    let (mut desktop, mut page) = browsing(&Grant::default(), &Still::default());
+    let steps = [Step::Show(true), Step::Key("r"), Step::View];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    let undeclared = "Error: tx.browse is refused: the plugin has not declared the browse capability, or it was not approved";
+    assert_eq!(
+        shown_after(&on_the_web, 2),
+        format!("refused: {undeclared} / {undeclared} / {undeclared} / {undeclared}")
+    );
+    assert_eq!(page.asked(), []);
+    assert_eq!(page.effects, []);
+}
+
+fn agreed(text: &str, worker: &str, honoured: bool) -> Result<(), String> {
+    let wanted = match tx_plugin::address(text) {
+        Ok(_) if honoured => String::from("opened"),
+        Ok(_) => format!("Error: {}", tx_plugin::browsed_again()),
+        Err(reason) => format!("Error: {}", tx_plugin::unopenable(&reason)),
+    };
+    let detailed = worker
+        .strip_prefix("Error: ")
+        .and_then(|refusal| refusal.strip_suffix("it is not an address"))
+        .is_some_and(|_| wanted.starts_with(&format!("{worker}: ")));
+    if worker == wanted || detailed {
+        Ok(())
+    } else {
+        Err(format!(
+            "{text:?}: the worker says {worker:?}, tx-plugin {wanted:?}"
+        ))
+    }
+}
+
+#[test]
+fn the_worker_s_address_check_agrees_with_tx_plugin_s_on_one_table() {
+    let grant = Grant {
+        browse: true,
+        ..Grant::default()
+    };
+    let (_, mut page) = browsing(&grant, &Still::default());
+    let seen = stepped(&mut page, &[Step::Show(true), Step::Key("a"), Step::View]);
+    let shown = shown_after(&seen, 2);
+    let results: Vec<&str> = shown
+        .strip_prefix("table: ")
+        .expect("the table was tried")
+        .split(" / ")
+        .collect();
+    let listed: Vec<String> = serde_json::from_str(&table()).expect("the table");
+    assert_eq!(results.len(), listed.len());
+    let mut honoured = true;
+    for (text, worker) in listed.iter().zip(results) {
+        let accepted = tx_plugin::address(text).is_ok();
+        assert_eq!(agreed(text, worker, honoured && accepted), Ok(()));
+        honoured &= !accepted;
+    }
+    assert_eq!(
+        page.effects,
+        [Effect::Browse(String::from("https://example.com/docs"))]
+    );
 }

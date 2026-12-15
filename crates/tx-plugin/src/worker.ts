@@ -16,6 +16,7 @@ type Host = ReturnType<typeof install>;
 
 interface State {
   verdicts: Verdicts;
+  browsed: boolean;
   readonly resting: Verdicts;
   readonly limit: number;
   evaluation: (() => Settled) | undefined;
@@ -34,8 +35,11 @@ const asker =
   (channel: Channel, state: State): Ask =>
   (id, kind, json, bytes) => {
     let refused: string | undefined;
-    if (kind === "clipboard" || kind === "open" || kind === "use") {
-      refused = judged(state.verdicts, kind, json);
+    if (kind === "clipboard" || kind === "open" || kind === "use" || kind === "browse") {
+      refused = judged(state.verdicts, kind, json, state.browsed);
+    }
+    if (refused === undefined && kind === "browse") {
+      state.browsed = true;
     }
     if (refused === undefined && kind !== "use") {
       channel.send("request", intrinsic.stringify([id, kind, json, bytes ?? null]));
@@ -162,6 +166,7 @@ const call = (channel: Channel, host: Host, state: State, request: Called): void
   let settled: () => Settled;
   try {
     state.verdicts = request[3];
+    state.browsed = request[3].browsed;
     const result = host.call(request[0], request[1], request[2]);
     if (result instanceof intrinsic.promise) {
       settled = watch(result);
@@ -175,11 +180,13 @@ const call = (channel: Channel, host: Host, state: State, request: Called): void
   channel.after(() => {
     answer(channel, host, settled, state.limit);
     state.verdicts = state.resting;
+    state.browsed = false;
   });
 };
 
 const exchange = (channel: Channel, host: Host, state: State, data: unknown): void => {
   state.verdicts = state.resting;
+  state.browsed = false;
   if (isCompleted(data)) {
     complete(channel, host, state, data);
     return;
@@ -258,6 +265,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   let host: Host | undefined;
   const state: State = {
     verdicts: configuration.verdicts as Verdicts,
+    browsed: false,
     resting: configuration.verdicts as Verdicts,
     limit: configuration.limit,
     evaluation: undefined,

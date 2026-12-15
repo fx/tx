@@ -681,6 +681,7 @@ impl Host {
         let context = self.context.get();
         let outcome = match kind {
             "clipboard" | "open" => self.effect(context, kind, json),
+            "browse" => self.browse(context, json),
             "list" => self.gate.list().map(|()| {
                 let value = listing(&(self.listing)());
                 self.complete(id, move || Ok(Delivery::value(value)));
@@ -720,6 +721,19 @@ impl Host {
             Effect::Clipboard(text)
         };
         self.effects.borrow_mut().push(effect);
+        Ok(())
+    }
+
+    fn browse(&self, context: Context, json: &str) -> Result<(), String> {
+        let Ok(text) = serde_json::from_str::<String>(json) else {
+            return Err(UNKNOWN.to_owned());
+        };
+        let address = self.gate.browse(context, &text)?;
+        self.context.set(Context {
+            browsed: true,
+            ..context
+        });
+        self.effects.borrow_mut().push(Effect::Browse(address));
         Ok(())
     }
 
@@ -845,14 +859,15 @@ mod tests {
     fn a_request_in_a_form_tx_does_not_know_is_refused() {
         let host = host(Grant {
             clipboard: true,
+            browse: true,
             plugins: true,
             ..Grant::default()
         });
         let _key = host.during(Context {
-            headless: false,
             key: true,
+            ..Context::default()
         });
-        for kind in ["clipboard", "open", "use"] {
+        for kind in ["clipboard", "open", "use", "browse"] {
             assert_eq!(
                 host.request(1, kind, "not json", None),
                 Some(UNKNOWN.to_owned())
@@ -895,6 +910,7 @@ mod tests {
             Gate::new(
                 Grant {
                     clipboard: true,
+                    browse: true,
                     plugins: true,
                     fetch: Origins::Listed(vec![
                         String::from("https://api.example.com"),
@@ -913,10 +929,18 @@ mod tests {
             still(),
         );
         let _key = host.during(Context {
-            headless: false,
             key: true,
+            ..Context::default()
         });
         assert_eq!(host.request(1, "clipboard", "\"copied\"", None), None);
+        assert_eq!(
+            host.request(0, "browse", "\"HTTPS://Example.COM/a b\"", None),
+            None
+        );
+        assert!(
+            host.request(0, "browse", "\"https://example.com/\"", None)
+                .is_some()
+        );
         assert_eq!(host.request(2, "open", "\"board\"", None), None);
         assert!(host.request(3, "open", "\"nosuch\"", None).is_some());
         assert!(host.request(4, "fetch", "not json", None).is_some());
@@ -933,6 +957,7 @@ mod tests {
             host.effects(),
             [
                 Effect::Clipboard(String::from("copied")),
+                Effect::Browse(String::from("https://example.com/a%20b")),
                 Effect::Open(String::from("board")),
             ]
         );
