@@ -104,6 +104,7 @@ fn keys_are_read_as_what_a_dialog_does_with_them() {
         modifiers: modifier.map_or(Modifiers::default(), |modifier| {
             Modifiers::default().with(modifier, true)
         }),
+        seen: None,
     };
     let cases = [
         (key("up", None, None), Act::Up),

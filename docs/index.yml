@@ -596,7 +596,7 @@ changes:
     path: changes/0069-open-links-on-nodes.md
     description: Let a node's or an image's href name an http, https or mailto address the host opens on a click or on Enter while the link is focused, without running the plugin and with no capability, showing where a click and Enter lead on the bottom rows first, never showing part of a host as the whole of it, and opening nothing on the web without a user activation
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0062"]
   - id: "0070"
     name: let-plugins-open-addresses

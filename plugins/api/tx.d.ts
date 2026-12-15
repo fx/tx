@@ -25,6 +25,8 @@ interface Style {
   outline?: boolean | Color;
   click?: string;
   hover?: string;
+  href?: string;
+  focus?: boolean;
 }
 
 interface Sizing {
@@ -47,7 +49,8 @@ type LayerNode = Style & Sizing & Padding & { type: "layer"; children: Node[] };
 type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type SpinnerNode = Style & Sizing & { type: "spinner" };
 
-type ImageNode = Sizing & { type: "image"; width: number; height: number } & (
+type ImageNode = Sizing &
+  Pick<Style, "href" | "focus"> & { type: "image"; width: number; height: number } & (
     | { svg: string }
     | { src: string }
   );

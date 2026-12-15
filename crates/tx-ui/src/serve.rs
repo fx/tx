@@ -33,6 +33,7 @@ pub struct Update {
     pub answered: bool,
     pub plugin: Option<Plugin>,
     pub clipboard: Option<String>,
+    pub open: Vec<String>,
     pub reach: Reach,
     pub paced: Option<u64>,
 }
@@ -43,9 +44,31 @@ impl Update {
         Self {
             answered: self.answered || newer.answered,
             clipboard: newer.clipboard.or(self.clipboard),
+            open: [self.open, newer.open].concat(),
             reach: self.reach.merged(newer.reach),
             ..newer
         }
+    }
+}
+
+fn update<E: Engine + Clone>(
+    sessions: &mut Sessions<E>,
+    answered: bool,
+    delivery: Delivery,
+) -> Update {
+    Update {
+        frame: sessions.frame().clone(),
+        answered,
+        plugin: sessions.plugin().cloned(),
+        clipboard: sessions.clipboard(),
+        open: sessions.opens(),
+        reach: Reach {
+            screen: sessions.screen(),
+            held: sessions.holds_pointer(),
+            withheld: delivery == Delivery::Withheld,
+            behind: delivery == Delivery::Behind,
+        },
+        paced: sessions.paced(),
     }
 }
 
@@ -59,23 +82,16 @@ pub async fn serve<E: Engine + Clone>(
     let mut changed = true;
     sessions.wake().await;
     loop {
-        let update = Update {
-            frame: sessions.frame().clone(),
-            answered,
-            plugin: sessions.plugin().cloned(),
-            clipboard: sessions.clipboard(),
-            reach: Reach {
-                screen: sessions.screen(),
-                held: sessions.holds_pointer(),
-                withheld: delivery == Delivery::Withheld,
-                behind: delivery == Delivery::Behind,
-            },
-            paced: sessions.paced(),
-        };
-        if changed && !send(update) {
+        if changed && !send(update(&mut sessions, answered, delivery)) {
             return;
         }
         let waited = inbox.wait(sessions.until()).await;
+        if let Waited::Message(message) = &waited
+            && sessions.follow(message)
+            && !send(update(&mut sessions, false, Delivery::Delivered))
+        {
+            return;
+        }
         answered = matches!(
             waited,
             Waited::Message(Message::Press(_) | Message::Pointer(..))

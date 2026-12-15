@@ -8,7 +8,7 @@ mod desktop {
     };
 
     use gpui::{AnyElement, App, AppContext, Entity, FocusHandle, WindowingModes};
-    use tx_ui::{Assets, Frame, Picture, Rect, Request, Target, load};
+    use tx_ui::{AddressLine, Assets, Frame, Picture, Rect, Request, Target, load};
 
     use crate::{
         Cell,
@@ -26,7 +26,11 @@ mod desktop {
         Vec::new()
     }
 
-    pub fn shown(_: &Frame, _: Cell, _: Option<&Target>, _: &[Rect]) {}
+    pub fn shown(_: &Frame, _: Cell, _: Option<&Target>, _: &[Rect], _: &[AddressLine]) {}
+
+    pub fn follow(address: &str, cx: &App) {
+        cx.open_url(address);
+    }
 
     pub fn picture(
         assets: Arc<Assets>,
@@ -79,8 +83,8 @@ mod web {
     };
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, Assets, Frame, Picture, Rect, Request, Source, Target, inline, oversized,
-        rendered,
+        ASSET_BOUND, AddressLine, Assets, Frame, Picture, Rect, Request, Source, Target, inline,
+        oversized, rendered,
     };
 
     use crate::{
@@ -94,6 +98,7 @@ mod web {
         pub cell: Cell,
         pub highlight: Option<Target>,
         pub selected: Vec<Rect>,
+        pub lines: Vec<AddressLine>,
     }
 
     thread_local! {
@@ -119,15 +124,35 @@ mod web {
         vec![listener.into_any_element()]
     }
 
-    pub fn shown(frame: &Frame, cell: Cell, highlight: Option<&Target>, selected: &[Rect]) {
+    pub fn shown(
+        frame: &Frame,
+        cell: Cell,
+        highlight: Option<&Target>,
+        selected: &[Rect],
+        lines: &[AddressLine],
+    ) {
         SHOWN.with(|shown| shown.replace(Some(frame.clone())));
         DRAWN.with(|drawn| drawn.set(drawn.get().saturating_add(1)));
         let pointed = Pointed {
             cell,
             highlight: highlight.cloned(),
             selected: selected.to_vec(),
+            lines: lines.to_vec(),
         };
         POINTED.with(|shown| shown.replace(Some(pointed)));
+    }
+
+    pub fn follow(address: &str, _: &App) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if window.navigator().user_activation().is_active() {
+            drop(window.open_with_url_and_target_and_features(
+                address,
+                "_blank",
+                "noopener,noreferrer",
+            ));
+        }
     }
 
     #[must_use]
@@ -186,8 +211,9 @@ mod web {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use desktop::{WAITS_FOR_PASTE, fail, pasting, picture, quit, run, shown};
+pub use desktop::{WAITS_FOR_PASTE, fail, follow, pasting, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
 pub use web::{
-    Pointed, WAITS_FOR_PASTE, drawn, fail, pasting, picture, pointed, quit, run, screen, shown,
+    Pointed, WAITS_FOR_PASTE, drawn, fail, follow, pasting, picture, pointed, quit, run, screen,
+    shown,
 };

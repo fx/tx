@@ -64,6 +64,8 @@ pub struct Style {
     pub outline: Option<Outline>,
     pub click: Option<String>,
     pub hover: Option<String>,
+    pub href: Option<String>,
+    pub focus: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -303,12 +305,41 @@ impl<'a> Members<'a> {
         }
     }
 
+    fn href(&self) -> Result<Option<String>, Invalid> {
+        self.string("href")?.map_or(Ok(None), |text| {
+            tx_plugin::address(text).map(Some).map_err(|reason| {
+                self.invalid(format!(
+                    "has href {}, which is not an address tx opens: {reason}",
+                    quoted(text)
+                ))
+            })
+        })
+    }
+
+    fn link(&self) -> Result<Style, Invalid> {
+        let href = self.href()?;
+        let focus = self.boolean("focus")?.unwrap_or(false);
+        if focus && href.is_none() {
+            return Err(self.invalid(String::from(
+                "is focused without an href: only a link takes focus on a node of this type",
+            )));
+        }
+        Ok(Style {
+            href,
+            focus,
+            ..Style::default()
+        })
+    }
+
     fn decorated(&self) -> Result<Style, Invalid> {
+        let Style { href, focus, .. } = self.link()?;
         Ok(Style {
             round: self.boolean("round")?.unwrap_or(false),
             outline: self.outline()?,
             click: self.named("click")?,
             hover: self.named("hover")?,
+            href,
+            focus,
             ..self.style()?
         })
     }
@@ -349,9 +380,27 @@ struct Validator<'a> {
     interactive: &'a [&'a str],
     ids: HashMap<String, String>,
     focused: Option<Interactive>,
+    first: Option<String>,
 }
 
 impl Validator<'_> {
+    fn focus(&mut self, members: &Members<'_>) -> Result<(), Invalid> {
+        if let Some(first) = &self.first {
+            return Err(members.invalid(format!(
+                "is focused, and so is {first}: at most one node is focused"
+            )));
+        }
+        self.first = Some(members.path.to_owned());
+        Ok(())
+    }
+
+    fn styled(&mut self, members: &Members<'_>, style: Style) -> Result<Style, Invalid> {
+        if style.focus {
+            self.focus(members)?;
+        }
+        Ok(style)
+    }
+
     fn children(&mut self, values: &[Value], path: &str) -> Result<Vec<Node>, Invalid> {
         values
             .iter()
@@ -408,7 +457,9 @@ impl Validator<'_> {
                 Content::Layer { children }
             }
             "image" => {
-                return Self::image(&members, sizing);
+                let node = Self::image(&members, sizing)?;
+                let style = self.styled(&members, node.style)?;
+                return Ok(Node { style, ..node });
             }
             "grid" => {
                 let grid = grid::grid(value, "grid")
@@ -426,8 +477,9 @@ impl Validator<'_> {
                 return Err(members.invalid(format!("has the unknown type {}", quoted(other))));
             }
         };
+        let style = members.decorated()?;
         Ok(Node {
-            style: members.decorated()?,
+            style: self.styled(&members, style)?,
             sizing,
             content,
         })
@@ -444,7 +496,7 @@ impl Validator<'_> {
             .map(|src| Source::Asset(src.to_owned()));
         let source = members.required("svg or src", svg.or(src), "an image node")?;
         Ok(Node {
-            style: Style::default(),
+            style: members.link()?,
             sizing,
             content: Content::Image(source),
         })
@@ -480,12 +532,7 @@ impl Validator<'_> {
             members: members.object.clone(),
         };
         if focus {
-            if let Some(first) = &self.focused {
-                return Err(members.invalid(format!(
-                    "is focused, and so is {}: at most one node is focused",
-                    first.path
-                )));
-            }
+            self.focus(members)?;
             self.focused = Some(node.clone());
         }
         Ok(Node {
@@ -501,6 +548,7 @@ pub fn validate(value: &Value, interactive: &[&str]) -> Result<Description, Inva
         interactive,
         ids: HashMap::new(),
         focused: None,
+        first: None,
     };
     let root = validator.node(value, "root")?;
     Ok(Description {
@@ -790,7 +838,7 @@ mod tests {
     #[test]
     fn members_the_host_does_not_define_are_ignored() {
         assert_eq!(
-            valid(&json!({ "type": "text", "text": "a", "blink": true, "focus": true, "id": 1 })),
+            valid(&json!({ "type": "text", "text": "a", "blink": true, "focus": false, "id": 1 })),
             text("a")
         );
         assert_eq!(
@@ -1119,6 +1167,158 @@ mod tests {
                 reason: String::from("has the unknown type \"probe\""),
             })
         );
+    }
+
+    fn linked(href: &str, focus: bool) -> Style {
+        Style {
+            href: Some(href.to_owned()),
+            focus,
+            ..Style::default()
+        }
+    }
+
+    #[test]
+    fn a_link_is_read_on_every_styled_node_and_on_an_image_as_its_serialisation() {
+        let styles: Vec<Style> = [
+            json!({ "type": "text", "text": "a", "href": "HTTPS://Example.COM/a b" }),
+            json!({ "type": "row", "children": [], "href": "http://example.org", "click": "r" }),
+            json!({ "type": "col", "children": [], "href": "mailto:someone@example.com" }),
+            json!({ "type": "box", "children": [], "href": "https://example.com/box" }),
+            json!({ "type": "layer", "children": [], "href": "https://example.com/layer", "focus": true }),
+            json!({ "type": "rule", "href": "https://example.com/rule" }),
+            json!({ "type": "spinner", "href": "https://example.com/spin", "focus": false }),
+            json!({ "type": "image", "src": "a.png", "width": 2, "height": 1, "href": "https://example.com/big.png", "focus": true, "click": "c", "bg": "#000000" }),
+        ]
+        .iter()
+        .map(|node| valid(node).style)
+        .collect();
+        assert_eq!(
+            styles,
+            [
+                linked("https://example.com/a%20b", false),
+                Style {
+                    click: Some(String::from("r")),
+                    ..linked("http://example.org/", false)
+                },
+                linked("mailto:someone@example.com", false),
+                linked("https://example.com/box", false),
+                linked("https://example.com/layer", true),
+                linked("https://example.com/rule", false),
+                linked("https://example.com/spin", false),
+                linked("https://example.com/big.png", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_href_on_an_interactive_or_a_grid_node_is_ignored() {
+        let description = validate(
+            &json!({ "type": "col", "children": [
+                { "type": "probe", "id": "a", "focus": true, "href": "javascript:alert(1)" },
+                { "type": "grid", "rows": [["a"]], "href": 3, "focus": "yes" },
+            ] }),
+            &["probe"],
+        )
+        .expect("the description is valid");
+        assert_eq!(
+            description.focused.map(|focused| focused.id),
+            Some(String::from("a"))
+        );
+        assert!(matches!(
+            &description.root.content,
+            Content::Col { children, .. }
+                if children.len() == 2 && children.iter().all(|child| child.style == Style::default())
+        ));
+    }
+
+    #[test]
+    fn an_address_tx_does_not_open_or_a_focus_without_a_link_is_invalid() {
+        let long = format!("https://example.com/{}", "a".repeat(2049 - 20));
+        let cases = [
+            (
+                json!({ "type": "text", "text": "", "href": "javascript:alert(1)" }),
+                String::from(
+                    "root has href \"javascript:alert(1)\", which is not an address tx opens: its scheme javascript is not http, https or mailto",
+                ),
+            ),
+            (
+                json!({ "type": "col", "children": [{ "type": "text", "text": "", "href": "file:///etc/passwd" }] }),
+                String::from(
+                    "root.children[0] has href \"file:///etc/passwd\", which is not an address tx opens: its scheme file is not http, https or mailto",
+                ),
+            ),
+            (
+                json!({ "type": "text", "text": "", "href": "https://user:secret@example.com/" }),
+                String::from(
+                    "root has href \"https://user:secret@example.com/\", which is not an address tx opens: it carries a username or a password",
+                ),
+            ),
+            (
+                json!({ "type": "text", "text": "", "href": long }),
+                String::from(
+                    "root has href \"https://example.com/aaaaaaaaaaaaaaaaaaaa…\", which is not an address tx opens: it is 2049 characters long, more than the 2048 an address may have",
+                ),
+            ),
+            (
+                json!({ "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "href": "/full.png" }),
+                String::from(
+                    "root has href \"/full.png\", which is not an address tx opens: it is not an absolute address",
+                ),
+            ),
+            (
+                json!({ "type": "text", "text": "", "href": 3 }),
+                String::from("root has href a number, not a string"),
+            ),
+            (
+                json!({ "type": "text", "text": "", "href": "https://example.com/", "focus": "yes" }),
+                String::from("root has focus a string, not a boolean"),
+            ),
+            (
+                json!({ "type": "text", "text": "", "focus": true }),
+                String::from(
+                    "root is focused without an href: only a link takes focus on a node of this type",
+                ),
+            ),
+            (
+                json!({ "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "focus": true }),
+                String::from(
+                    "root is focused without an href: only a link takes focus on a node of this type",
+                ),
+            ),
+            (
+                json!({ "type": "col", "children": [
+                    { "type": "text", "text": "", "href": "https://example.com/a", "focus": true },
+                    { "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "href": "https://example.com/b", "focus": true },
+                ] }),
+                String::from(
+                    "root.children[1] is focused, and so is root.children[0]: at most one node is focused",
+                ),
+            ),
+            (
+                json!({ "type": "col", "children": [
+                    { "type": "probe", "id": "a", "focus": true },
+                    { "type": "text", "text": "", "href": "https://example.com/a", "focus": true },
+                ] }),
+                String::from(
+                    "root.children[1] is focused, and so is root.children[0]: at most one node is focused",
+                ),
+            ),
+            (
+                json!({ "type": "row", "href": "https://example.com/a", "focus": true, "children": [
+                    { "type": "probe", "id": "a", "focus": true },
+                ] }),
+                String::from(
+                    "root is focused, and so is root.children[0]: at most one node is focused",
+                ),
+            ),
+        ];
+        for (description, reason) in cases {
+            assert_eq!(
+                invalid(&description),
+                format!("the plugin described an invalid screen: {reason}"),
+                "{description}"
+            );
+        }
     }
 
     #[test]

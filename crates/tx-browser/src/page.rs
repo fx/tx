@@ -19,6 +19,7 @@ pub struct Pointer {
     pub cell: (f64, f64),
     pub highlight: Option<String>,
     pub selected: Vec<String>,
+    pub lines: Vec<(u64, String)>,
     pub cursor: String,
 }
 
@@ -40,7 +41,10 @@ fn pointed(value: &Value) -> Option<Pointer> {
         highlight: (!highlight.is_null()).then(|| {
             format!(
                 "{} at {}{}",
-                highlight["id"].as_str().unwrap_or_default(),
+                highlight["id"]
+                    .as_str()
+                    .or_else(|| highlight["href"].as_str())
+                    .unwrap_or_default(),
                 highlight["area"].as_str().unwrap_or_default(),
                 highlight["corners"].as_str().unwrap_or_default()
             )
@@ -49,6 +53,11 @@ fn pointed(value: &Value) -> Option<Pointer> {
             .as_array()?
             .iter()
             .map(|cells| cells.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?,
+        lines: value["pointer"]["lines"]
+            .as_array()?
+            .iter()
+            .map(|line| Some((line["row"].as_u64()?, line["text"].as_str()?.to_owned())))
             .collect::<Option<Vec<_>>>()?,
         cursor: value["cursor"].as_str()?.to_owned(),
     })
@@ -193,6 +202,18 @@ impl<'a> Page<'a> {
         .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
     }
 
+    pub fn until_sized(&mut self, columns: u16, rows: u16) -> Result<Screen, String> {
+        self.until(
+            &format!("the screen to measure {columns}x{rows} cells"),
+            |screen, _| {
+                screen.is_some_and(|screen| {
+                    screen.size.columns == columns && screen.size.rows == rows
+                })
+            },
+        )?
+        .ok_or_else(|| format!("nothing drawn while waiting for {columns}x{rows} cells"))
+    }
+
     pub fn shows_line(&mut self, text: &str) -> Result<Screen, String> {
         self.until(&format!("a line to show \"{text}\""), |screen, _| {
             screen.is_some_and(|screen| screen.text.iter().any(|line| line.contains(text)))
@@ -272,6 +293,10 @@ impl<'a> Page<'a> {
 
     pub fn key(&mut self, down: &Value) -> Result<(), String> {
         self.browser.key(&self.session, down)
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        self.browser.resize(&self.session, width, height)
     }
 
     pub fn evaluate(&mut self, expression: &str) -> Result<Value, String> {

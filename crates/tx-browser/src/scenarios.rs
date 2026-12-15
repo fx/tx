@@ -1,3 +1,5 @@
+mod links;
+
 use std::{
     path::PathBuf,
     rc::Rc,
@@ -27,7 +29,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 25] = [
+pub const SCENARIOS: [(&str, Scenario); 26] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -50,6 +52,10 @@ pub const SCENARIOS: [(&str, Scenario); 25] = [
     (
         "the pointer clicks, double-clicks and hovers through the nodes that ask, under the pointing cursor and the highlight, never during approval or a dialog, and never as a key press",
         pointed,
+    ),
+    (
+        "a link opens from a click or Enter only as its address line showed it, once for a double click, by the topmost target, from an image drawn or not, as a provided node, on narrow and one-row screens, never typed ahead, under a dialog, from a focused select, without a user activation or as a refused href, and a mail address is recorded and not passed on, in a new page with no opener and no referrer, before a slow click handler returns, with its lines redrawn as the pointer moves them",
+        links::links,
     ),
     (
         "dragging, an Alt-drag, a double and a triple click select on any screen and copy on release and on a Ctrl+Shift+C the page receives, leaving drawn lines out and a text node's own lines in, and any other key clears the selection and still reaches the plugin",
@@ -1241,7 +1247,7 @@ fn demonstrated(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 fn demonstrating(page: &mut Page<'_>) -> Result<Vec<String>, String> {
     page.shows("describe a screen as a tree of nodes")?;
     page.click()?;
-    for _ in 0..5 {
+    for _ in 0..6 {
         page.key(&named("Tab", "Tab", 9, "tab").down)?;
     }
     page.shows("the input takes a paste")?;
@@ -2232,7 +2238,7 @@ fn followed(context: &mut Context<'_>) -> Result<String, String> {
     page.click()?;
     page.key(&letter("y").down)?;
     page.shows("describe a screen as a tree of nodes")?;
-    for _ in 0..8 {
+    for _ in 0..9 {
         page.key(&named("Tab", "Tab", 9, "tab").down)?;
     }
     page.shows("press s to stream")?;

@@ -329,7 +329,7 @@ interface Screen {
 
 ### The description
 
-A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, an `outline` that is neither a boolean nor a colour, or a `click` or `hover` that is not a non-empty string fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
+A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, an `outline` that is neither a boolean nor a colour, a `click` or `hover` that is not a non-empty string, an `href` that is not an address `tx` opens, or a `focus` that is not a boolean, or is `true` on a node that cannot take focus, fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
 
 | Node | Members | Draws |
 |---|---|---|
@@ -340,7 +340,7 @@ A description is plain data: objects, arrays, strings, numbers and booleans. It 
 | `layer` | `children` | Every child at the layer's top-left corner, each drawn over the ones before it. A later child hides an earlier one wherever it draws, and the earlier one shows wherever it draws nothing. |
 | `rule` | `vertical?` | A line through the middle of its space: across, one cell tall, or down, one cell wide, when `vertical` is `true`. Its length is what its parent gives it, so a rule in a column spans the column. Drawn in the `chrome` variable unless it sets its own. |
 | `spinner` | | An activity indicator in one cell, which `tx` turns through `◐`, `◓`, `◑` and `◒` without running your plugin. See [Animation](#animation). |
-| `image` | `width`, `height`, and `svg` or `src` | A picture scaled to fit the cells, proportions kept. |
+| `image` | `width`, `height`, `svg` or `src`, `href?`, `focus?` | A picture scaled to fit the cells, proportions kept. |
 | `select`, `input` | `id`, `request`, `focus?`, `keyHints?` | A host-drawn dialog. See [Select and input](#select-and-input). |
 | `grid`, `grid-select` | See [Grids and printing](#grids-and-printing) | Aligned cells, static or driven. |
 
@@ -353,7 +353,7 @@ Every node accepts sizing: `width` and `height` fix its size in cells, cut off i
 - `round: true` rounds the corners of what the node draws around itself: a box's frame together with its background, or the background of any other node, which is a pill when it is one row tall.
 - `outline` draws a line along the node's edges that takes no space and changes no cell: `true` draws it in the `chrome` variable's colour, a `#rrggbb` colour in that colour. A node drawn later hides it only where that node draws a background of its own.
 
-`round: false` and `outline: false` draw what leaving the member out draws. The same nodes accept `click` and `hover`, which make them answer the [pointer](#pointer).
+`round: false` and `outline: false` draw what leaving the member out draws. The same nodes accept `click` and `hover`, which make them answer the [pointer](#pointer), and `href` and `focus`, which make them [links](#links).
 
 Frames, rules and backgrounds are drawn as continuous shapes, so they join without seams and can be rounded, but the screen is still laid out in cells: every cell a frame or a rule passes through holds its box-drawing character, and that is what tests and the comparison between the desktop and the web read. Images and outlines are drawn above the cells: an image stays over everything beneath it, including text that comes later in the description, and the cells under it keep their content.
 
@@ -391,11 +391,11 @@ interface Key {
 
 Four keys belong to `tx` and never reach a plugin. Pressed with no modifier, **F8** reloads the plugin on screen, **F9** returns to the home screen, and **F10** quits (it does nothing on the web, where closing belongs to the browser). Reloading discards the plugin's state, reads its source again and starts it afresh, together with the providers it uses. **Ctrl+Shift+C** copies what you have [selected](#selecting-and-copying), and is kept from the plugin whether or not anything is selected; on the web a browser may take it for a command of its own before `tx` sees it, and there releasing the button after selecting is how you copy. Ctrl+C without Shift is an ordinary key and reaches the plugin. The paste shortcuts, Ctrl+V, Ctrl+Shift+V and Shift+Insert, are not keys either: they paste ([Paste](#paste)).
 
-At most one interactive node in a description may carry `focus: true`. Each key is offered to it first; a key it consumes does not reach `key`.
+At most one node in a description may carry `focus: true`: an interactive node or a [link](#links). Each key is offered to it first; a key it consumes does not reach `key`.
 
 ### Pointer
 
-The pointer reaches a plugin only through nodes that ask for it, and only the primary button acts. A `text`, `row`, `col`, `box`, `layer`, `rule` or `spinner` node with `click: "<id>"` is a click target, and one with `hover: "<id>"` a hover region; a node may be both. Both ids are your own: several nodes may share one, and one may equal an interactive node's `id`, because the event's `type` tells them apart. Images, dialog nodes and grids take neither, and a click on one reaches only a target that contains it.
+The pointer reaches a plugin only through nodes that ask for it, and only the primary button acts. A `text`, `row`, `col`, `box`, `layer`, `rule` or `spinner` node with `click: "<id>"` is a click target, and one with `hover: "<id>"` a hover region; a node may be both. Both ids are your own: several nodes may share one, and one may equal an interactive node's `id`, because the event's `type` tells them apart. Images, dialog nodes and grids take neither, and a click on one reaches only a target that contains it, though an image may be a [link](#links).
 
 ```ts
 type NodeEvent =
@@ -414,6 +414,28 @@ type NodeEvent =
 - **Not a key press.** A pointer event is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write` and `tx.plugins.open` are refused while `event` answers a `click`, an `enter` or a `leave`.
 
 The keyboard must still operate everything, so give every click target and hover region a key that does the same thing; `tx` cannot know what a click means and does not check. `plugins/demo/pointer.ts` pairs each target and its region with a key.
+
+### Links
+
+A `text`, `row`, `col`, `box`, `layer`, `rule`, `spinner` or `image` node with `href: "<address>"` is a link. A click on it, or Enter while it is focused, opens the address: a web address in your browser, a `mailto` address in your mail client, and on the web whatever the browser hands mail addresses to. `tx` opens it itself, so opening runs none of your plugin's code, asks it for no description, tells it nothing, and needs no capability.
+
+```ts
+{ type: "text", text: "the guide", href: "https://example.com/guide" }
+{ type: "image", src: "thumbs/harbour.png", width: 8, height: 4, href: "https://example.com/harbour.png" }
+```
+
+- **What is accepted.** `href` must be an absolute address under the [WHATWG URL Standard](https://url.spec.whatwg.org/) with the scheme `http`, `https` or `mailto`, no username and no password, and at most 2,048 characters once serialised. Anything else — a relative address, `javascript:`, `file:`, `data:`, `tel:`, a scheme of your own, `https://user@example.com/` — fails the description with the path to the node, as any other invalid member does, and nothing of it is drawn. The check is the same on every target.
+- **What is shown is what opens.** `tx` shows and opens the address's serialisation, the address as the standard writes it, never the string you wrote: `HTTPS://Example.COM/a b` is shown and opened as `https://example.com/a%20b`.
+- **The address lines.** Before you follow a link, `tx` shows where it leads. While the pointer is over a link that is the topmost click target, the pointer line shows its address; while the description has a focused link, the focus line shows `Enter ` and its address; both are shown when both apply. They take the bottom two rows, the pointer line the lower, or the top two while the pointer is on one of the bottom two; a line on its own takes the bottom row, or the top row while the pointer is on the bottom one. Each is drawn from the row's first cell in the `chrome` variable on the theme's background. The lines change no cell, so tests and a selection never see them, and take no pointer input, so a click on a line reaches what lies beneath it. Neither is shown while a selection is being dragged, or while the pointer delivers nothing (see [Pointer](#pointer)).
+- **Long addresses.** An address too long for its line keeps its leading part whole — the scheme, host and port, or for `mailto` everything before the first `?` — and loses the end of the rest, marked with `…`: `https://docs.example.com/guid…`. When even the leading part does not fit, the line shows `…` and the end of the leading part, and nothing after it: `…om.attacker.example`. The end of a host is what says whose it is, so no part of a host is ever shown as if it were the whole of it.
+- **Narrow and short screens.** A line needs 16 cells for the address: the pointer line is not shown on a screen narrower than 16 cells, and the focus line, which also needs the six cells of `Enter `, on one narrower than 22. When the pointer is on a row of both the bottom and the top pair — on a screen of two rows, or on the middle row of three — only the pointer line is shown. On a screen of one row the line takes that row and covers the link the pointer is over; the click still reaches the link.
+- **Only what was shown opens.** As the button or Enter is pressed, `tx` remembers the full address its line was showing, or that it showed none. When the press is answered, in order with your keys and events, the link — the topmost at the clicked cell, or the one then focused — opens only if its full address is the one remembered. A click or Enter where no line was shown, on a narrow screen say, opens nothing, though a `click` the link sets is still delivered; and Enter typed before the focus line caught up with a key that moved focus opens nothing, even between two addresses whose lines read alike. Press it again once the line shows the new address.
+- **Clicks.** A link is a click target: the pointing cursor, the highlight and the topmost rule of [Pointer](#pointer) apply to it. Only the first click of a run opens, so a double click opens one page. A node may set both `href` and `click`: the first click opens the address, and every click is also delivered as a `click` event with its count, which lets you mark a link as followed. A link inside a clickable row opens and the row hears nothing; a clickable node inside a link hears the click and the link opens nothing. Modifiers held with a click make no difference.
+- **Focus and Enter.** `focus: true` on a link focuses it, under the rule that at most one node is focused, and the focus line shows it. Move focus between links by describing another node as focused, with whatever keys suit your screen; `plugins/demo/links.ts` uses J and K. A focused link consumes Enter pressed with no modifier and opens its address; every other key passes on to `key`. A dialog from `tx.select`, `tx.input` or `tx.grid.select` takes Enter first, as it takes every key. `focus: true` without `href` on a node that takes style, or on an image, fails the description.
+- **Images.** An image takes `href` and `focus`, and no other style member, so a thumbnail can open its full-size picture. Its link covers the image's visible cells whatever its picture shows — still loading, drawn, or the placeholder — and it is ordered among click targets by its place in the description like every other node, not lifted above them because its picture is drawn above the cells: a node later in the description takes a click on the cells it shares with the image.
+- **Ignored on interactive and grid nodes.** `href` on a `select`, `input`, `grid` or `grid-select` node is ignored, as every member a type does not define is: the node is no link, and keeps its own focus and Enter.
+- **Links from another plugin.** A link in nodes another plugin returned through [provides and uses](#provided-capabilities) opens like any other, running neither plugin.
+- **On the web.** The page opens the address in a new tab with no opener and no referrer, so the opened page gets no handle on `tx` and is not told where the link was. It does so only within your click or key press: if the browser holds no user activation for it, nothing opens.
 
 ### Paste
 
@@ -1173,7 +1195,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 

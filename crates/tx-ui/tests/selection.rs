@@ -445,8 +445,9 @@ fn a_click_without_moving_or_a_new_selection_clears_the_last() {
         Some(Released::Click(Aim::Click {
             screen: None,
             at: spot(1, 1),
-            id: String::from("open"),
+            click: Some(String::from("open")),
             count: 1,
+            seen: None,
         }))
     );
     assert_eq!(pointer.selection(), None);
@@ -480,8 +481,9 @@ fn a_double_or_triple_click_over_a_target_is_a_click_with_its_count() {
             Some(Released::Click(Aim::Click {
                 screen: None,
                 at: spot(2, 0),
-                id: String::from("row:3"),
+                click: Some(String::from("row:3")),
                 count,
+                seen: None,
             }))
         );
         assert_eq!(pointer.selection(), None);

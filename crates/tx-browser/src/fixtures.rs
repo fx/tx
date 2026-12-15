@@ -29,17 +29,127 @@ pub const PASTED: &str = "pasted";
 pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
-const DEMO_MODULES: [&str; 9] = [
+const DEMO_MODULES: [&str; 10] = [
     "index.ts",
     "dialogs.ts",
     "grid.ts",
     "drawing.ts",
     "pointer.ts",
+    "links.ts",
     "paste.ts",
     "timer.ts",
     "storage.ts",
     "stream.ts",
 ];
+pub const LINKED: &str = "linked";
+
+const LINKED_PLUGIN: &str = r#"const origin = "ORIGIN";
+const to = (name: string): string => `${origin}OPENED${name}`;
+const seen: string[] = [];
+let mode = "main";
+let focused = "none";
+let keys = 0;
+let syncs = 0;
+const slow = (milliseconds: number): void => {
+  const until = Date.now() + milliseconds;
+  while (Date.now() < until) {}
+};
+const link = (name: string, text: string): Node => ({ type: "text", text, href: to(name), focus: focused === name });
+const status = (): Node => ({ type: "text", text: `syncs ${syncs} | keys ${keys} | ${seen.slice(-2).join(" ")}` });
+const views: Record<string, () => Node[]> = {
+  main: () => [
+    link("plain", "plain"),
+    { type: "text", text: "counted", href: to("counted"), click: "counted" },
+    { type: "row", click: "row", children: [link("nested", " nested "), { type: "text", text: " row", grow: true }] },
+    { type: "row", href: to("outer"), children: [{ type: "text", text: " button ", click: "button" }, { type: "text", text: " outer", grow: true }] },
+    {
+      type: "row",
+      gap: 1,
+      children: [
+        { type: "image", src: "red.png", width: 8, height: 2, href: to("picture"), focus: focused === "picture" },
+        { type: "image", src: "missing.png", width: 8, height: 2, href: to("placeholder") },
+      ],
+    },
+    { type: "text", text: "mail", href: "mailto:links@example.com", focus: focused === "mail" },
+    { type: "text", text: "long", href: to(`long/${"a".repeat(120)}`) },
+    status(),
+    { type: "col", grow: true, children: [] },
+    link("low", "low"),
+  ],
+  listed: () => [
+    link("first", "first"),
+    link("second", "second"),
+    link("alike/one", "alike one"),
+    link("alike/two", "alike two"),
+    status(),
+    { type: "text", text: "slowed", href: to("slowed"), click: "slowed" },
+  ],
+  chosen: () => [
+    status(),
+    { type: "select", id: "pick", focus: true, href: to("select"), request: { message: "Pick", options: [{ label: "a", value: 1 }] } } as unknown as Node,
+  ],
+  refused: () => [{ type: "text", text: "refused", href: "javascript:void 0" }],
+  tall: () => [link("first", "first"), { type: "col", grow: true, href: to("tall"), children: [] }, status()],
+};
+const moves: Record<string, () => void> = {
+  x: () => { mode = "main"; },
+  z: () => { syncs += 1; },
+  l: () => { mode = "listed"; },
+  c: () => { mode = "chosen"; },
+  b: () => { mode = "refused"; },
+  t: () => { mode = "tall"; },
+  f: () => { focused = "plain"; },
+  p: () => { focused = "picture"; },
+  m: () => { focused = "mail"; },
+  o: () => { focused = "first"; },
+  a: () => { focused = "alike/one"; },
+  u: () => { focused = "none"; },
+  n: () => {
+    slow(400);
+    focused = focused === "first" ? "second" : "alike/two";
+  },
+  s: () => {
+    void tx.select({ message: "Pick one", options: [{ label: "first", value: 1 }] }).then((picked) => {
+      seen.push(`picked:${picked?.value}`);
+    });
+  },
+};
+tx.mount({
+  view: () => ({ type: "col", children: (views[mode] ?? views.main)() }),
+  key: (key: Key) => {
+    keys += 1;
+    moves[key.key]?.();
+  },
+  event: (happened: NodeEvent) => {
+    if (happened.type === "click" && happened.id === "slowed") {
+      slow(600);
+      seen.push(`slowed:${Date.now()}`);
+      return;
+    }
+    seen.push(happened.type === "click" ? `${happened.id}x${happened.count}` : `${happened.type}:${happened.id}`);
+    if (happened.type === "submit") {
+      mode = "main";
+    }
+  },
+});
+"#;
+
+const LINKER: &str = r#"tx.provide({
+  nodes: (): Node => ({ type: "text", text: "provided", href: "ORIGINOPENEDprovided" }),
+});
+"#;
+
+const LINKING: &str = r#"const linker = tx.use<{ readonly nodes: () => Promise<Node> }>("linker");
+let shown: Node = { type: "text", text: "linking ready" };
+tx.mount({
+  view: () => ({ type: "col", children: [shown] }),
+  key: async (key: Key) => {
+    if (key.key === "g") {
+      shown = await linker.nodes();
+    }
+  },
+});
+"#;
 
 const PASTED_PLUGIN: &str = r#"const log: string[] = [];
 let focusOn = "none";
@@ -862,6 +972,7 @@ impl Deployment {
             "grid.ts",
             "drawing.ts",
             "pointer.ts",
+            "links.ts",
             "paste.ts",
             "timer.ts",
             "storage.ts",
@@ -939,6 +1050,30 @@ impl Deployment {
                 &demo.join(module),
                 text.replace(DEMO_SOURCE, &served).as_bytes(),
             )?;
+        }
+        Ok(())
+    }
+
+    pub fn link(&self, origin: &str) -> Result<(), String> {
+        let linked = self.marketplace(LINKED);
+        let manifest = json!({ "plugins": [
+            { "name": "linked", "entry": "index.ts" },
+            { "name": "linker", "entry": "linker.ts", "provides": { "version": "1.0.0" } },
+            { "name": "linking", "entry": "linking.ts", "uses": { "linker": "^1.0.0" } },
+        ] });
+        let placed = |text: &str| {
+            text.replace("ORIGIN", origin)
+                .replace("OPENED", crate::server::OPENED)
+        };
+        let files: [(&str, Vec<u8>); 5] = [
+            (".tx/config.json", manifest.to_string().into_bytes()),
+            ("index.ts", placed(LINKED_PLUGIN).into_bytes()),
+            ("linker.ts", placed(LINKER).into_bytes()),
+            ("linking.ts", LINKING.into()),
+            ("red.png", red()?),
+        ];
+        for (name, bytes) in files {
+            write(&linked.join(name), &bytes)?;
         }
         Ok(())
     }

@@ -104,7 +104,7 @@ export const pointerView = (): Node[] => [
   },
   {
     type: "text",
-    text: "j/k choose  enter open  p pin  c clear  h help  Tab paste",
+    text: "j/k choose  enter open  p pin  c clear  h help  Tab links",
     variable: "chrome",
   },
 ];

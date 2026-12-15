@@ -3,8 +3,8 @@ use std::{path::Path, rc::Rc, time::Duration};
 use tx_plugin::{Effect, Engine, Failure, Plugin};
 
 use crate::{
-    Approval, Clock, Delivery, Directory, Frame, Launch, Modifiers, Node, Opening, Pointed, Press,
-    Reserved, Screen, Session, Size, Theme, approval, diagnostic, layout,
+    Approval, Clock, Delivery, Directory, Frame, Launch, Message, Modifiers, Node, Opening,
+    Pointed, Press, Reserved, Screen, Session, Size, Theme, approval, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +57,7 @@ pub struct Sessions<E: Engine> {
     size: Size,
     notice: Frame,
     clipboard: Option<String>,
+    addresses: Vec<String>,
 }
 
 impl<E: Engine + Clone> Sessions<E> {
@@ -77,6 +78,7 @@ impl<E: Engine + Clone> Sessions<E> {
             size,
             notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             clipboard: None,
+            addresses: Vec::new(),
         };
         match start.first {
             First::Home => sessions.home().await,
@@ -114,6 +116,20 @@ impl<E: Engine + Clone> Sessions<E> {
 
     pub fn clipboard(&mut self) -> Option<String> {
         self.clipboard.take()
+    }
+
+    pub fn opens(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.addresses)
+    }
+
+    pub fn follow(&mut self, message: &Message) -> bool {
+        let Some(session) = self.current_mut() else {
+            return false;
+        };
+        let followed = session.follow(message);
+        let opens = session.opens();
+        self.addresses.extend(opens);
+        followed
     }
 
     pub async fn press(&mut self, press: &Press) {
@@ -184,6 +200,8 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     async fn effects(&mut self) {
+        let opens = self.current_mut().map_or_else(Vec::new, Session::opens);
+        self.addresses.extend(opens);
         let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
         let mut opened = None;
         for effect in effects {

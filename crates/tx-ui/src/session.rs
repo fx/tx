@@ -15,8 +15,8 @@ use tx_plugin::{
 };
 
 use crate::{
-    Content, Delivery, Description, Drawing, Frame, Interactive, Node, Pointed, Press, Reserved,
-    Screen, Size, Style, Theme, Variable, clusters, compose,
+    Content, Delivery, Description, Drawing, Frame, Interactive, Key, Message, Modifiers, Node,
+    Pointed, Press, Reserved, Screen, Size, Style, Theme, Variable, clusters, compose,
     dialog::{Act, Answer, Dialog, Dialogs, KINDS, Look, NodeEvent, Outcome, Space},
     layout,
     layout::next_step,
@@ -192,6 +192,7 @@ pub struct Session<E: Engine> {
     composed: Duration,
     hidden: bool,
     pacing: Option<u64>,
+    opens: Vec<String>,
 }
 
 fn mark() -> u64 {
@@ -242,6 +243,7 @@ impl<E: Engine> Session<E> {
             composed: Duration::ZERO,
             hidden: false,
             pacing: None,
+            opens: Vec::new(),
         }
     }
 
@@ -281,9 +283,39 @@ impl<E: Engine> Session<E> {
         }
     }
 
+    pub fn opens(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.opens)
+    }
+
+    fn takes(&self, key: &Key) -> Option<&str> {
+        let answering = matches!(&self.shown, Shown::Running(running) if running.asked.is_none());
+        let enter = key.key == "enter" && key.modifiers == Modifiers::default();
+        self.frame.focus().filter(|_| answering && enter)
+    }
+
+    fn listens(&self, screen: Option<Screen>) -> bool {
+        screen.is_some() && screen == self.screen() && !self.holds_pointer()
+    }
+
+    pub fn follow(&mut self, message: &Message) -> bool {
+        let open = match message {
+            Message::Press(Press::Key(key)) => self
+                .takes(key)
+                .filter(|link| key.seen.as_deref() == Some(*link)),
+            Message::Pointer(screen, Pointed::Click { open, .. }) if self.listens(*screen) => {
+                open.as_deref()
+            }
+            _ => None,
+        }
+        .map(str::to_owned);
+        let followed = open.is_some();
+        self.opens.extend(open);
+        followed
+    }
+
     pub async fn press(&mut self, press: &Press) {
         match press {
-            Press::Key(key) => {
+            Press::Key(key) if self.takes(key).is_none() => {
                 self.offer(Act::of(key), Some(("key", key.to_value())))
                     .await;
             }
@@ -292,7 +324,9 @@ impl<E: Engine> Session<E> {
                 self.offer(Act::Paste(text.clone()), passed).await;
             }
             Press::Reserved(Reserved::Reload) => self.start(true).await,
-            Press::Pasting | Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
+            Press::Key(_)
+            | Press::Pasting
+            | Press::Reserved(Reserved::Home | Reserved::Quit | Reserved::Copy) => {}
         }
     }
 
@@ -301,9 +335,9 @@ impl<E: Engine> Session<E> {
         !matches!(&self.shown, Shown::Running(running) if !self.hidden && running.asked.is_none())
     }
 
-    fn listening(&mut self) -> Option<&mut Running<E::Isolate>> {
-        match &mut self.shown {
-            Shown::Running(running) if !self.hidden && running.asked.is_none() => Some(running),
+    fn listening(shown: &mut Shown<E::Isolate>, hidden: bool) -> Option<&mut Running<E::Isolate>> {
+        match shown {
+            Shown::Running(running) if !hidden && running.asked.is_none() => Some(running),
             _ => None,
         }
     }
@@ -318,17 +352,21 @@ impl<E: Engine> Session<E> {
 
     pub async fn point(&mut self, screen: Option<Screen>, pointed: &Pointed) -> Delivery {
         let now = self.clock.now();
-        let Some(running) = self
-            .listening()
+        let Some(running) = Self::listening(&mut self.shown, self.hidden)
             .filter(|running| screen == Some(running.screen))
         else {
             return Delivery::Withheld;
         };
         let (event, delivery) = match pointed {
-            Pointed::Click { id, count } => (
-                json!({ "id": id, "type": "click", "count": count }),
-                Delivery::Delivered,
-            ),
+            Pointed::Click { id, count, .. } => {
+                let Some(id) = id else {
+                    return Delivery::Delivered;
+                };
+                (
+                    json!({ "id": id, "type": "click", "count": count }),
+                    Delivery::Delivered,
+                )
+            }
             Pointed::Hover(region) if running.hovered == *region => return Delivery::Delivered,
             Pointed::Hover(region) => match (running.hovered.take(), region) {
                 (Some(left), next) => (

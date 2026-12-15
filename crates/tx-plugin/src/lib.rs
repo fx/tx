@@ -1,3 +1,4 @@
+mod address;
 #[cfg(not(target_family = "wasm"))]
 mod block;
 mod body;
@@ -25,6 +26,7 @@ mod worker;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
+pub use address::{ADDRESS_BOUND, address};
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};

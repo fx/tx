@@ -128,6 +128,7 @@ struct Painter<'a> {
     edges: Vec<(Edge, u32)>,
     targets: Vec<Target>,
     regions: Vec<Region>,
+    focus: Option<String>,
 }
 
 impl Painter<'_> {
@@ -446,6 +447,9 @@ impl Painter<'_> {
             self.background(visible, ink, corners, order);
         }
         self.point(&node.style, visible, corners);
+        if node.style.focus {
+            self.focus.clone_from(&node.style.href);
+        }
         self.contents(node, Room { rect, clip, ink }, inherited, order);
         if let Some(outline) = node.style.outline
             && !visible.is_empty()
@@ -468,9 +472,10 @@ impl Painter<'_> {
         if visible.is_empty() {
             return;
         }
-        if let Some(id) = &style.click {
+        if style.click.is_some() || style.href.is_some() {
             self.targets.push(Target {
-                id: id.clone(),
+                click: style.click.clone(),
+                href: style.href.clone(),
                 area: visible,
                 corners,
             });
@@ -557,6 +562,7 @@ impl Painter<'_> {
             edges,
             targets: self.targets,
             regions: self.regions,
+            focus: self.focus,
         }
     }
 }
@@ -599,6 +605,7 @@ pub fn compose(
         edges: Vec::new(),
         targets: Vec::new(),
         regions: Vec::new(),
+        focus: None,
     };
     let rect = Rect {
         x: 0,

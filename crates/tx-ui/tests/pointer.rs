@@ -145,8 +145,9 @@ fn primary(at: Option<Spot>, count: u32) -> Pointing {
 
 fn click(id: &str, count: u32) -> Pointed {
     Pointed::Click {
-        id: id.to_owned(),
+        id: Some(id.to_owned()),
         count,
+        open: None,
     }
 }
 
@@ -237,6 +238,7 @@ impl Driven {
                 .dispatch(Some(self.session.frame()), &mut self.pacer, next)
         {
             let mut delivery = DELIVERED;
+            self.session.follow(&message);
             if let Message::Press(pressed) = &message {
                 block_on(self.session.press(pressed));
             }
@@ -259,6 +261,8 @@ impl Driven {
 
     fn inject(&mut self, pointed: &Pointed) {
         let screen = self.session.screen();
+        self.session
+            .follow(&Message::Pointer(screen, pointed.clone()));
         let delivery = block_on(self.session.point(screen, pointed));
         self.delivered.push(delivery);
         let caught = self.sync(delivery);
@@ -328,7 +332,8 @@ fn targets_and_regions_are_recorded_in_paint_order_with_their_visible_areas() {
         height,
     };
     let target = |id: &str, area, corners| Target {
-        id: id.to_owned(),
+        click: Some(id.to_owned()),
+        href: None,
         area,
         corners,
     };
@@ -361,7 +366,7 @@ fn targets_and_regions_are_recorded_in_paint_order_with_their_visible_areas() {
             },
         ]
     );
-    let topmost = |at: Spot| shown.target(at).map(|target| target.id.as_str());
+    let topmost = |at: Spot| shown.target(at).and_then(|target| target.click.as_deref());
     assert_eq!(topmost(spot(1, 0)), Some("inner"));
     assert_eq!(topmost(spot(5, 0)), Some("row"));
     assert_eq!(topmost(spot(1, 1)), Some("over"));
@@ -424,8 +429,9 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
         Some(Released::Click(Aim::Click {
             screen: None,
             at: spot(1, 0),
-            id: String::from("open:3"),
+            click: Some(String::from("open:3")),
             count: 1,
+            seen: None,
         }))
     );
 }
@@ -440,7 +446,9 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     let at = Some(spot(1, 0));
     assert!(pointer.moved(at).is_some());
     assert_eq!(
-        pointer.highlight(&shown).map(|target| target.id.as_str()),
+        pointer
+            .highlight(&shown)
+            .and_then(|target| target.click.as_deref()),
         Some("open")
     );
     pointer.pressed(primary(at, 1));
@@ -593,6 +601,19 @@ fn a_double_click_reaches_the_screen_twice_with_a_description_after_each() {
     assert_eq!(driven.seen(), "1 click:rowx1");
     assert!(driven.clicked(spot(20, 0), 2).is_some());
     assert_eq!(driven.seen(), "2 click:rowx1 click:rowx2");
+}
+
+#[test]
+fn a_click_that_only_opens_a_link_is_delivered_without_calling_the_plugin() {
+    let mut driven = Driven::new(SCREEN);
+    driven.inject(&Pointed::Click {
+        id: None,
+        count: 1,
+        open: Some(String::from("https://example.com/")),
+    });
+    assert_eq!(driven.delivered, [DELIVERED]);
+    assert_eq!(driven.seen().trim_end(), "0");
+    assert_eq!(driven.session.opens(), ["https://example.com/"]);
 }
 
 #[test]
@@ -847,6 +868,10 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
         answered,
         plugin: None,
         clipboard: clipboard.map(str::to_owned),
+        open: clipboard
+            .iter()
+            .map(|text| format!("https://example.com/{text}"))
+            .collect(),
         reach: Reach {
             screen: None,
             held,
@@ -859,9 +884,18 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
         update(true, Some("a"), true, true).merged(update(false, None, false, false)),
         update(true, Some("a"), false, true)
     );
+    let merged =
+        update(false, Some("a"), false, false).merged(update(false, Some("b"), true, false));
     assert_eq!(
-        update(false, Some("a"), false, false).merged(update(false, Some("b"), true, false)),
-        update(false, Some("b"), true, false)
+        merged.open,
+        ["https://example.com/a", "https://example.com/b"]
+    );
+    assert_eq!(
+        merged,
+        Update {
+            open: merged.open.clone(),
+            ..update(false, Some("b"), true, false)
+        }
     );
 }
 
@@ -897,8 +931,9 @@ fn the_shell_skips_what_no_longer_resolves_and_sends_the_next_input_paced() {
     let stale = Aim::Click {
         screen: None,
         at: spot(1, 3),
-        id: String::from("open"),
+        click: Some(String::from("open")),
         count: 1,
+        seen: None,
     };
     assert_eq!(
         pacer.input(Input::Pointer(stale.clone())),

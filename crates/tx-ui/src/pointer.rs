@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
-    Frame, Input, Message, Modifier, Modifiers, Pacer, Press, Rect, Reserved, Selection, Shape,
-    Size, Spot, Target,
+    Destinations, Frame, Input, Key, Message, Modifier, Modifiers, Pacer, Press, Rect, Reserved,
+    Selection, Shape, Size, Spot, Target, destinations,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,7 +57,11 @@ pub struct Pointing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pointed {
-    Click { id: String, count: u32 },
+    Click {
+        id: Option<String>,
+        count: u32,
+        open: Option<String>,
+    },
     Hover(Option<String>),
 }
 
@@ -70,8 +74,9 @@ pub enum Aim {
     Click {
         screen: Option<Screen>,
         at: Spot,
-        id: String,
+        click: Option<String>,
         count: u32,
+        seen: Option<String>,
     },
 }
 
@@ -87,12 +92,13 @@ pub enum Keyed {
     Copied(Option<String>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Pressed {
     at: Spot,
     moved: bool,
     shape: Shape,
     clicks: bool,
+    seen: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -112,6 +118,7 @@ pub struct Pointer {
     stale: bool,
     held: bool,
     selection: Option<Selection>,
+    shown: Destinations,
 }
 
 fn region(frame: &Frame, at: Option<Spot>) -> Option<String> {
@@ -186,6 +193,7 @@ impl Pointer {
         if pointing.button != Button::Primary {
             return;
         }
+        let seen = self.shown.pointer.clone();
         let shape = if pointing.modifiers.holds(Modifier::Alt) {
             Shape::Block
         } else {
@@ -196,6 +204,7 @@ impl Pointer {
             moved: false,
             shape,
             clicks: !self.held,
+            seen,
         });
     }
 
@@ -222,8 +231,9 @@ impl Pointer {
                 Released::Click(Aim::Click {
                     screen: self.screen,
                     at,
-                    id: target.id.clone(),
+                    click: target.click.clone(),
                     count: pointing.count,
+                    seen: pressed.seen,
                 })
             });
         }
@@ -286,12 +296,16 @@ impl Pointer {
             Aim::Click {
                 screen,
                 at,
-                id,
+                click,
                 count,
-            } => frame?
-                .target(at)
-                .filter(|target| target.id == id && screen == self.screen)
-                .map(|_| Message::Pointer(screen, Pointed::Click { id, count })),
+                seen,
+            } => {
+                let target = frame?.target(at).filter(|_| screen == self.screen)?;
+                let id = click.filter(|click| target.click.as_ref() == Some(click));
+                let open = seen.filter(|seen| count == 1 && target.href.as_ref() == Some(seen));
+                (id.is_some() || open.is_some())
+                    .then_some(Message::Pointer(screen, Pointed::Click { id, count, open }))
+            }
         }
     }
 
@@ -310,11 +324,48 @@ impl Pointer {
         None
     }
 
+    fn dragging(&self) -> bool {
+        self.pressed.as_ref().is_some_and(|pressed| pressed.moved)
+    }
+
     #[must_use]
     pub fn highlight<'a>(&self, frame: &'a Frame) -> Option<&'a Target> {
-        if self.held || self.pressed.is_some_and(|pressed| pressed.moved) {
+        if self.held || self.dragging() {
             return None;
         }
         self.at.and_then(|at| frame.target(at))
+    }
+
+    #[must_use]
+    pub fn destinations(&self, frame: &Frame) -> Destinations {
+        if self.held || self.dragging() {
+            return Destinations::default();
+        }
+        let pointed = self
+            .at
+            .and_then(|at| frame.target(at))
+            .and_then(|target| target.href.as_deref());
+        destinations(frame.size(), self.at, pointed, frame.focus())
+    }
+
+    pub fn show(&mut self, frame: &Frame) -> Destinations {
+        self.shown = self.destinations(frame);
+        self.shown.clone()
+    }
+
+    #[must_use]
+    pub fn outdated(&self, frame: &Frame) -> bool {
+        self.destinations(frame) != self.shown
+    }
+
+    #[must_use]
+    pub fn noticed(&self, press: Press) -> Press {
+        match press {
+            Press::Key(key) => Press::Key(Key {
+                seen: self.shown.focus.clone(),
+                ..key
+            }),
+            other => other,
+        }
     }
 }

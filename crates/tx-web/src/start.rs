@@ -78,11 +78,16 @@ fn pointer() -> JsValue {
         let shown = json!({
             "cell": [pointed.cell.width, pointed.cell.height],
             "highlight": pointed.highlight.map(|target| json!({
-                "id": target.id,
+                "id": target.click,
+                "href": target.href,
                 "area": target.area.to_string(),
                 "corners": target.corners.to_string(),
             })),
             "selected": pointed.selected.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "lines": pointed.lines.iter().map(|line| json!({
+                "row": line.row,
+                "text": line.text,
+            })).collect::<Vec<_>>(),
         });
         JsValue::from_str(&shown.to_string())
     })

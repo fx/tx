@@ -255,7 +255,8 @@ pub struct Spot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
-    pub id: String,
+    pub click: Option<String>,
+    pub href: Option<String>,
     pub area: Rect,
     pub corners: Corners,
 }
@@ -284,6 +285,7 @@ pub struct Frame {
     edges: Vec<Edge>,
     targets: Vec<Target>,
     regions: Vec<Region>,
+    focus: Option<String>,
 }
 
 impl Frame {
@@ -352,6 +354,11 @@ impl Frame {
     #[must_use]
     pub fn regions(&self) -> &[Region] {
         &self.regions
+    }
+
+    #[must_use]
+    pub fn focus(&self) -> Option<&str> {
+        self.focus.as_deref()
     }
 
     #[must_use]
