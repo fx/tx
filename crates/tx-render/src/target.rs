@@ -8,7 +8,7 @@ mod desktop {
     };
 
     use gpui::{AnyElement, App, AppContext, Entity, FocusHandle, WindowingModes};
-    use tx_ui::{AddressLine, Assets, Frame, Picture, Rect, Request, Target, load};
+    use tx_ui::{AddressLine, Assets, Frame, Loaded, Rect, Request, Target, load};
 
     use crate::{
         Cell,
@@ -26,7 +26,15 @@ mod desktop {
         Vec::new()
     }
 
-    pub fn shown(_: &Frame, _: Cell, _: Option<&Target>, _: &[Rect], _: &[AddressLine]) {}
+    pub fn shown(
+        _: &Frame,
+        _: Cell,
+        _: Option<&Target>,
+        _: &[Rect],
+        _: &[AddressLine],
+        _: &[&str],
+    ) {
+    }
 
     pub fn follow(address: &str, cx: &App) {
         cx.open_url(address);
@@ -37,7 +45,7 @@ mod desktop {
         _: PathBuf,
         request: Request,
         cx: &App,
-    ) -> impl Future<Output = Result<Picture, String>> + 'static {
+    ) -> impl Future<Output = Result<Loaded, String>> + 'static {
         cx.background_spawn(async move { load(&assets, &request) })
     }
 
@@ -83,7 +91,7 @@ mod web {
     };
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, AddressLine, Assets, Frame, Picture, Rect, Request, Source, Target, inline,
+        ASSET_BOUND, AddressLine, Assets, Frame, Loaded, Rect, Request, Source, Target, inline,
         oversized, rendered,
     };
 
@@ -103,6 +111,7 @@ mod web {
 
     thread_local! {
         static SHOWN: RefCell<Option<Frame>> = const { RefCell::new(None) };
+        static PICTURES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         static POINTED: RefCell<Option<Pointed>> = const { RefCell::new(None) };
         static DRAWN: Counter<u64> = const { Counter::new(0) };
     }
@@ -130,8 +139,11 @@ mod web {
         highlight: Option<&Target>,
         selected: &[Rect],
         lines: &[AddressLine],
+        pictures: &[&str],
     ) {
         SHOWN.with(|shown| shown.replace(Some(frame.clone())));
+        let pictures = pictures.iter().map(|state| (*state).to_owned()).collect();
+        PICTURES.with(|shown| shown.replace(pictures));
         DRAWN.with(|drawn| drawn.set(drawn.get().saturating_add(1)));
         let pointed = Pointed {
             cell,
@@ -161,6 +173,11 @@ mod web {
     }
 
     #[must_use]
+    pub fn pictures() -> Vec<String> {
+        PICTURES.with(|shown| shown.borrow().clone())
+    }
+
+    #[must_use]
     pub fn drawn() -> u64 {
         DRAWN.with(Counter::get)
     }
@@ -174,7 +191,7 @@ mod web {
         assets: Arc<Assets>,
         marketplace: PathBuf,
         request: Request,
-    ) -> Result<Picture, String> {
+    ) -> Result<Loaded, String> {
         match &request.source {
             Source::Svg(markup) => inline(markup, &request),
             Source::Asset(src) => {
@@ -195,7 +212,7 @@ mod web {
         marketplace: PathBuf,
         request: Request,
         _: &App,
-    ) -> impl Future<Output = Result<Picture, String>> + 'static {
+    ) -> impl Future<Output = Result<Loaded, String>> + 'static {
         fetched(assets, marketplace, request)
     }
 
@@ -214,6 +231,6 @@ mod web {
 pub use desktop::{WAITS_FOR_PASTE, fail, follow, pasting, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
 pub use web::{
-    Pointed, WAITS_FOR_PASTE, drawn, fail, follow, pasting, picture, pointed, quit, run, screen,
-    shown,
+    Pointed, WAITS_FOR_PASTE, drawn, fail, follow, pasting, picture, pictures, pointed, quit, run,
+    screen, shown,
 };

@@ -1,9 +1,12 @@
 use super::{
     Area, Cell, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Ornament, Placement, Rect,
-    Region, Size, Stroke, Target, Undrawn,
-    measure::{self, Axis, Extent, padding, stretches},
+    Region, Scene, Size, Stroke, Target, Undrawn,
+    measure::{self, Axis, Extent, growable, padding, stretches},
 };
-use crate::{Content, Ink, Node, Outline, Padding, Style, Theme, Variable, clusters, grid, width};
+use crate::{
+    Content, Ink, Node, Outline, Padding, Proportions, Style, Theme, Variable, clusters, grid,
+    width,
+};
 
 fn frame_style(own: &Style) -> Style {
     Style {
@@ -117,7 +120,7 @@ struct Slot {
 
 struct Painter<'a> {
     theme: &'a Theme,
-    nodes: &'a dyn Nodes,
+    scene: Scene<'a>,
     columns: u32,
     rows: u32,
     slots: Vec<Slot>,
@@ -325,7 +328,7 @@ impl Painter<'_> {
             .iter()
             .map(|child| {
                 let exact = stretches(child) && child.sizing.width.is_none();
-                measure::measure(child, self.nodes, available, exact)
+                measure::measure(child, self.scene, available, exact)
             })
             .collect()
     }
@@ -337,10 +340,10 @@ impl Painter<'_> {
             ink,
         } = room;
         for child in children {
-            let fills = stretches(child) || child.sizing.grow;
+            let fills = stretches(child) || growable(child);
             let wide = fills && child.sizing.width.is_none();
             let tall = fills && child.sizing.height.is_none();
-            let (width, height) = measure::measure(child, self.nodes, inner.width, wide);
+            let (width, height) = measure::measure(child, self.scene, inner.width, wide);
             let placed = Rect {
                 x: inner.x,
                 y: inner.y,
@@ -396,7 +399,7 @@ impl Painter<'_> {
                 }
             }
             Content::Row { gap, children } => {
-                let sizes = measure::row(children, *gap, inner.width, true, self.nodes);
+                let sizes = measure::row(children, *gap, inner.width, true, self.scene);
                 self.stack(children, &sizes, *gap, within, Axis::Horizontal);
             }
             Content::Col { gap, children } => {
@@ -413,7 +416,7 @@ impl Painter<'_> {
             }
             Content::Spinner => {
                 if !clip.visible(rect).is_empty() {
-                    let glyph = Ornament::Spinner(super::spinner(self.nodes.now()));
+                    let glyph = Ornament::Spinner(super::spinner(self.scene.nodes.now()));
                     self.put(rect.x, rect.y, Glyph::Drawn(glyph), ink, None);
                 }
             }
@@ -424,6 +427,7 @@ impl Painter<'_> {
                         source: source.clone(),
                         area: rect,
                         visible,
+                        sized: measure::sized(node.sizing, source, self.scene),
                     });
                 }
             }
@@ -431,7 +435,7 @@ impl Painter<'_> {
                 self.drawing(&grid::drawn(grid, rect.width), rect, clip, ink, order);
             }
             Content::Interactive(interactive) => {
-                let drawing = self.nodes.draw(interactive, rect.width, rect.height);
+                let drawing = self.scene.nodes.draw(interactive, rect.width, rect.height);
                 self.drawing(&drawing, rect, clip, ink, order);
             }
         }
@@ -569,7 +573,7 @@ impl Painter<'_> {
 
 #[must_use]
 pub fn layout(node: &Node, size: Size, theme: &Theme) -> Frame {
-    compose(node, size, theme, &Undrawn, None)
+    compose(node, size, theme, &Undrawn, &Proportions::default(), None)
 }
 
 #[must_use]
@@ -578,6 +582,7 @@ pub fn compose(
     size: Size,
     theme: &Theme,
     nodes: &dyn Nodes,
+    proportions: &Proportions,
     cover: Option<&Drawing>,
 ) -> Frame {
     let columns = u32::from(size.columns);
@@ -592,9 +597,10 @@ pub fn compose(
         painted: 0,
     };
     let count = usize::from(size.columns) * usize::from(size.rows);
+    let scene = Scene { nodes, proportions };
     let mut painter = Painter {
         theme,
-        nodes,
+        scene,
         columns,
         rows,
         slots: vec![blank; count],
@@ -607,11 +613,18 @@ pub fn compose(
         regions: Vec::new(),
         focus: None,
     };
+    let (width, height) = match node.content {
+        Content::Image(_) => measure::measure(node, scene, columns, false),
+        _ => (
+            node.sizing.width.unwrap_or(columns),
+            node.sizing.height.unwrap_or(rows),
+        ),
+    };
     let rect = Rect {
         x: 0,
         y: 0,
-        width: node.sizing.width.unwrap_or(columns),
-        height: node.sizing.height.unwrap_or(rows),
+        width,
+        height,
     };
     let clip = Clip {
         right: columns,
@@ -659,6 +672,7 @@ fn uncovered(placement: &Placement, cover: &Drawing, columns: u32) -> Vec<Placem
         pieces.push(Placement {
             source: placement.source.clone(),
             area: placement.area,
+            sized: placement.sized,
             visible: Rect {
                 x,
                 y,

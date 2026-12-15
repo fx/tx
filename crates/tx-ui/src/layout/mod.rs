@@ -3,7 +3,7 @@ mod paint;
 
 use std::{fmt, time::Duration};
 
-use crate::{Color, Ink, Interactive, Source, Variable, width};
+use crate::{Color, Ink, Interactive, Proportions, Source, Variable, width};
 
 pub use paint::{compose, layout};
 
@@ -112,6 +112,7 @@ pub struct Placement {
     pub source: Source,
     pub area: Rect,
     pub visible: Rect,
+    pub sized: bool,
 }
 
 impl Placement {
@@ -332,6 +333,28 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn placements(&self) -> Vec<String> {
+        self.images
+            .iter()
+            .map(|placement| {
+                let source = match &placement.source {
+                    Source::Asset(src) => src.as_str(),
+                    Source::Svg(_) => "svg",
+                };
+                let settled = if placement.sized {
+                    "settled"
+                } else {
+                    "provisional"
+                };
+                format!(
+                    "{source} {} visible {} {settled}",
+                    placement.area, placement.visible
+                )
+            })
+            .collect()
+    }
+
+    #[must_use]
     pub fn areas(&self) -> &[Area] {
         &self.areas
     }
@@ -488,6 +511,12 @@ pub trait Nodes {
     fn now(&self) -> Duration {
         Duration::ZERO
     }
+}
+
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    nodes: &'a dyn Nodes,
+    proportions: &'a Proportions,
 }
 
 struct Undrawn;

@@ -14,10 +14,10 @@ use std::{
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, SHORTEST_SLEEP, block_on};
 use tx_ui::{
-    Aim, Appearance, Approval, Clock, Directory, First, Frame, Glyph, Home, Hue, Inbox, Input,
-    KEYS, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Press, Reserved, Session,
-    Sessions, Size, Start, Steady, Theme, Update, Variable, Waited, Waiting, diagnostic, layout,
-    press, serve, unclaimed, unclaimed_on_the_web, width,
+    Aim, Appearance, Approval, Arrival, CELL, Clock, Directory, First, Frame, Glyph, Home, Hue,
+    Inbox, Input, KEYS, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Press,
+    Reserved, Session, Sessions, Size, Source, Start, Steady, Theme, Update, Variable, Waited,
+    Waiting, diagnostic, layout, press, serve, unclaimed, unclaimed_on_the_web, width,
 };
 
 const SIZE: Size = Size {
@@ -135,6 +135,13 @@ fn shown(session: &Session<Desktop>) -> Vec<String> {
     session.frame().text()
 }
 
+fn arrival() -> Arrival {
+    Arrival {
+        source: Source::Asset(String::from("a.png")),
+        size: None,
+    }
+}
+
 fn first(session: &Session<Desktop>) -> String {
     shown(session).into_iter().next().unwrap_or_default()
 }
@@ -209,7 +216,7 @@ fn a_new_description_is_asked_for_after_a_delivered_result_or_an_arrived_image()
     assert_eq!(first(&session), "1");
     block_on(session.delivered());
     assert_eq!(first(&session), "2");
-    block_on(session.image_arrived());
+    block_on(session.image_arrived(&arrival()));
     assert_eq!(first(&session), "3");
     block_on(session.resize(SIZE));
     assert_eq!(first(&session), "3");
@@ -1364,10 +1371,10 @@ fn a_flood_of_messages_does_not_hold_back_the_confirmation_flash() {
         Waited::Message(Message::Press(key("enter"))),
     ];
     for at in 0..60 {
-        script.push(Waited::Message(if at % 2 == 0 {
-            Message::Resize(TALL)
-        } else {
-            Message::ImageArrived
+        script.push(Waited::Message(match at % 3 {
+            0 => Message::Resize(TALL),
+            1 => Message::ImageArrived(arrival()),
+            _ => Message::Cell(CELL),
         }));
     }
     let step = Duration::from_millis(10);
@@ -1691,7 +1698,7 @@ fn a_hidden_session_draws_nothing_until_it_is_shown_again() {
         rows: 8,
     }));
     block_on(session.delivered());
-    block_on(session.image_arrived());
+    block_on(session.image_arrived(&arrival()));
     assert_eq!(first(&session), "views 1 60");
     block_on(session.shown(true));
     assert_eq!(first(&session), "views 2 50");

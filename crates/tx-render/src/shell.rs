@@ -3,19 +3,19 @@ use std::{borrow::Cow, mem, ops::Range, process::ExitCode, sync::Arc};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, RenderImage, TitlebarOptions, UTF16Selection, Window, WindowBounds,
-    WindowOptions, div, font, prelude::*, px, rgb, size,
+    Pixels, Point, TitlebarOptions, UTF16Selection, Window, WindowBounds, WindowOptions, div, font,
+    prelude::*, px, rgb, size,
 };
 use tx_plugin::Plugin;
 use tx_ui::{
-    Aim, Assets, Button, Cache, FONT_FAMILY, FONTS, Frame, Input, Keyed, Modifier, Modifiers, Node,
-    Pacer, Pointer, Pointing, Press, Released, Request, Reserved, Size, Spot, Target, Theme,
-    layout, lone_modifier, pasted, press,
+    Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Frame, Input, Keyed,
+    Loaded, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released, Request,
+    Reserved, Size, Spot, Target, Theme, layout, lone_modifier, pasted, press,
 };
 
 use crate::{
     Cell, Grid,
-    draw::{self, Metrics},
+    draw::{self, Metrics, Shown as Drawn},
     runtime::{self, Link, Message, Update},
     target,
 };
@@ -35,11 +35,12 @@ pub(crate) struct Shell {
     shown: Option<Shown>,
     frame: Option<Frame>,
     size: Option<Size>,
-    images: Cache<Arc<RenderImage>>,
+    images: Cache<Drawn>,
     pacer: Pacer,
     answered: bool,
     paced: Option<u64>,
     cell: Option<Cell>,
+    measured: Option<Dimensions>,
     pointer: Pointer,
 }
 
@@ -100,6 +101,7 @@ impl Shell {
             answered: false,
             paced: None,
             cell: None,
+            measured: None,
             pointer: Pointer::default(),
         }
     }
@@ -243,10 +245,18 @@ impl Shell {
                 cx,
             );
             cx.spawn(async move |this, cx| {
-                let picture = task.await.ok().and_then(draw::picture);
+                let loaded = task.await.ok();
+                let arrival = Arrival {
+                    source: request.source.clone(),
+                    size: loaded.as_ref().map(|loaded| loaded.size),
+                };
+                let shown = loaded.and_then(|Loaded { picture, .. }| match picture {
+                    Some(picture) => draw::picture(picture).map(Some),
+                    None => Some(None),
+                });
                 drop(this.update(cx, |this, cx| {
-                    if this.images.arrive(&request, generation, picture) {
-                        this.link.send(Message::ImageArrived);
+                    if this.images.arrive(&request, generation, shown) {
+                        this.link.send(Message::ImageArrived(arrival));
                         cx.notify();
                     }
                 }));
@@ -393,6 +403,11 @@ impl Render for Shell {
             self.link.send(Message::Resize(size));
         }
         self.size = Some(size);
+        let measured = Dimensions::new(cell.width, cell.height);
+        if let Some(measured) = measured.filter(|measured| self.measured != Some(*measured)) {
+            self.link.send(Message::Cell(measured));
+            self.measured = Some(measured);
+        }
 
         let frame = self.frame.take().unwrap_or_else(|| blank(size));
         let requests: Vec<Request> = frame
@@ -406,7 +421,18 @@ impl Render for Shell {
         let highlighted = self.pointer.highlight(&frame);
         let selected = self.pointer.selected(frame.size());
         let destinations = self.pointer.show(&frame);
-        target::shown(&frame, cell, highlighted, &selected, &destinations.lines);
+        let pictures: Vec<&str> = requests
+            .iter()
+            .map(|request| draw::state(self.images.get(request)))
+            .collect();
+        target::shown(
+            &frame,
+            cell,
+            highlighted,
+            &selected,
+            &destinations.lines,
+            &pictures,
+        );
         elements.extend(highlighted.map(|target| draw::highlight(target, metrics, &THEME)));
         elements.extend(
             selected

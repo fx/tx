@@ -265,6 +265,9 @@ fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
 }
 
 pub fn request(placement: &Placement, metrics: Metrics) -> Request {
+    if !placement.sized {
+        return Request::new(placement.source.clone(), 0, 0);
+    }
     let area = size(
         metrics.left(placement.area.width),
         metrics.top(placement.area.height),
@@ -275,6 +278,16 @@ pub fn request(placement: &Placement, metrics: Metrics) -> Request {
         u32::from(area.width),
         u32::from(area.height),
     )
+}
+
+pub type Shown = Option<Arc<RenderImage>>;
+
+pub fn state(state: Option<&State<Shown>>) -> &'static str {
+    match state {
+        Some(State::Ready(Some(_))) => "drawn",
+        Some(State::Failed) => "placeholder",
+        Some(State::Loading | State::Ready(None)) | None => "loading",
+    }
 }
 
 pub fn picture(picture: Picture) -> Option<Arc<RenderImage>> {
@@ -288,7 +301,7 @@ pub fn picture(picture: Picture) -> Option<Arc<RenderImage>> {
 
 fn image(
     placement: &Placement,
-    state: Option<&State<Arc<RenderImage>>>,
+    state: Option<&State<Shown>>,
     metrics: Metrics,
     theme: &Theme,
 ) -> Option<AnyElement> {
@@ -301,8 +314,8 @@ fn image(
         .h(metrics.top(visible.height))
         .overflow_hidden();
     match state? {
-        State::Loading => None,
-        State::Ready(picture) => {
+        State::Loading | State::Ready(None) => None,
+        State::Ready(Some(picture)) => {
             let area = placement.area;
             let inner = div()
                 .absolute()
@@ -339,7 +352,7 @@ fn image(
 
 pub fn elements(
     frame: &Frame,
-    images: &Cache<Arc<RenderImage>>,
+    images: &Cache<Shown>,
     metrics: Metrics,
     theme: &Theme,
 ) -> Vec<AnyElement> {
@@ -364,9 +377,46 @@ pub fn elements(
 
 #[cfg(test)]
 mod tests {
-    use tx_ui::{Color, Content, Node, Size, Style, Theme, layout};
+    use tx_ui::{
+        Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
+    };
 
-    use super::{Run, runs};
+    use super::{Metrics, Run, request, runs};
+    use crate::Cell;
+
+    #[test]
+    fn a_picture_whose_area_still_waits_on_its_proportions_is_only_measured() {
+        let metrics = Metrics {
+            cell: Cell::new(Some(8.0), 14.0, 20.0),
+            scale: 2.0,
+        };
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 3,
+            height: 2,
+        };
+        let placement = |source: Source, sized| Placement {
+            source,
+            area,
+            visible: area,
+            sized,
+        };
+        let svg = Source::Svg(String::from("<svg/>"));
+        assert_eq!(
+            request(&placement(svg.clone(), false), metrics),
+            Request::new(svg.clone(), 0, 0)
+        );
+        assert_eq!(
+            request(&placement(svg.clone(), true), metrics),
+            Request::new(svg, 48, 80)
+        );
+        let png = Source::Asset(String::from("a.png"));
+        assert_eq!(
+            request(&placement(png.clone(), false), metrics),
+            request(&placement(png, true), metrics)
+        );
+    }
 
     #[test]
     fn one_cell_and_two_cell_characters_are_kept_in_separate_runs() {

@@ -17,7 +17,7 @@ use resvg::{
     usvg::{self, ImageHrefResolver, Options, Tree, fontdb},
 };
 
-use crate::Source;
+use crate::{Dimensions, Source};
 
 pub const ASSET_BOUND: u64 = 8 * 1024 * 1024;
 pub const FONT_FAMILY: &str = "DejaVu Sans Mono";
@@ -94,6 +94,12 @@ pub struct Picture {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loaded {
+    pub size: Dimensions,
+    pub picture: Option<Picture>,
 }
 
 #[derive(Clone, Debug)]
@@ -210,7 +216,7 @@ fn bounded(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Picture, String> {
+fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Loaded, String> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(PIXEL_BOUND);
@@ -221,10 +227,16 @@ fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Picture, String> {
         .decode()
         .map_err(|error| error.to_string())?
         .into_rgba8();
-    Ok(Picture {
-        width: image.width(),
-        height: image.height(),
-        rgba: image.into_raw(),
+    let length = |pixels: u32| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX));
+    let size = Dimensions::new(length(image.width()), length(image.height()))
+        .ok_or(String::from("the image has no pixels"))?;
+    Ok(Loaded {
+        size,
+        picture: Some(Picture {
+            width: image.width(),
+            height: image.height(),
+            rgba: image.into_raw(),
+        }),
     })
 }
 
@@ -240,16 +252,21 @@ fn options() -> Options<'static> {
     }
 }
 
-fn rasterize(markup: &[u8], width: u32, height: u32) -> Result<Picture, String> {
+fn rasterize(markup: &[u8], width: u32, height: u32) -> Result<Loaded, String> {
     let tree =
         Tree::from_data(markup, &options()).map_err(|error: usvg::Error| error.to_string())?;
     let natural = tree.size();
-    let (target, mut pixmap) = IntSize::from_wh(width, height)
-        .map(|room| natural.to_int_size().scale_to(room))
-        .and_then(|target| {
-            Pixmap::new(target.width(), target.height()).map(|pixmap| (target, pixmap))
-        })
-        .ok_or_else(|| String::from("the image has no room on screen"))?;
+    let size = Dimensions::new(natural.width(), natural.height())
+        .ok_or(String::from("the image has no size"))?;
+    let Some(room) = IntSize::from_wh(width, height) else {
+        return Ok(Loaded {
+            size,
+            picture: None,
+        });
+    };
+    let target = natural.to_int_size().scale_to(room);
+    let mut pixmap = Pixmap::new(target.width(), target.height())
+        .ok_or(String::from("the image has no room on screen"))?;
     let drawn = target.to_size();
     let transform = Transform::from_scale(
         drawn.width() / natural.width(),
@@ -264,14 +281,17 @@ fn rasterize(markup: &[u8], width: u32, height: u32) -> Result<Picture, String> 
             [color.red(), color.green(), color.blue(), color.alpha()]
         })
         .collect();
-    Ok(Picture {
-        width: target.width(),
-        height: target.height(),
-        rgba,
+    Ok(Loaded {
+        size,
+        picture: Some(Picture {
+            width: target.width(),
+            height: target.height(),
+            rgba,
+        }),
     })
 }
 
-fn draw(format: Format, bytes: &[u8], request: &Request) -> Result<Picture, String> {
+fn draw(format: Format, bytes: &[u8], request: &Request) -> Result<Loaded, String> {
     match format {
         Format::Svg => rasterize(bytes, request.width, request.height),
         Format::Raster(format) => decode(format, bytes),
@@ -279,7 +299,7 @@ fn draw(format: Format, bytes: &[u8], request: &Request) -> Result<Picture, Stri
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub fn load(assets: &Assets, request: &Request) -> Result<Picture, String> {
+pub fn load(assets: &Assets, request: &Request) -> Result<Loaded, String> {
     match &request.source {
         Source::Svg(markup) => inline(markup, request),
         Source::Asset(src) => {
@@ -289,7 +309,7 @@ pub fn load(assets: &Assets, request: &Request) -> Result<Picture, String> {
     }
 }
 
-pub fn inline(markup: &str, request: &Request) -> Result<Picture, String> {
+pub fn inline(markup: &str, request: &Request) -> Result<Loaded, String> {
     rasterize(markup.as_bytes(), request.width, request.height)
 }
 
@@ -298,7 +318,7 @@ pub fn rendered(
     src: &str,
     bytes: &[u8],
     request: &Request,
-) -> Result<Picture, String> {
+) -> Result<Loaded, String> {
     let (_, format) = assets.lexical(src)?;
     bounded(bytes)?;
     draw(format, bytes, request)

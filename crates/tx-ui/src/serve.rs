@@ -2,14 +2,15 @@ use std::{future::Future, pin::Pin, time::Duration};
 
 use tx_plugin::{Engine, Plugin};
 
-use crate::{Delivery, Frame, Pointed, Press, Reach, Screen, Sessions, Size};
+use crate::{Arrival, Delivery, Dimensions, Frame, Pointed, Press, Reach, Screen, Sessions, Size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     Press(Press),
     Pointer(Option<Screen>, Pointed),
     Resize(Size),
-    ImageArrived,
+    Cell(Dimensions),
+    ImageArrived(Arrival),
     Wake,
     Drawn(u64),
 }
@@ -104,7 +105,8 @@ pub async fn serve<E: Engine + Clone>(
                 delivery = sessions.point(screen, &pointed).await;
             }
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
-            Waited::Message(Message::ImageArrived) => sessions.image_arrived().await,
+            Waited::Message(Message::Cell(cell)) => sessions.measure(cell),
+            Waited::Message(Message::ImageArrived(image)) => sessions.image_arrived(&image).await,
             Waited::Message(Message::Wake) => sessions.wake().await,
             Waited::Message(Message::Drawn(mark)) => changed = sessions.drawn(mark).await,
             Waited::Timeout => {}

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use tx_ui::{
-    Cell, Color, Drawing, Frame, Glyph, Ink, Interactive, Nodes, Placement, Rect, Run, Size,
-    Source, Theme, Variable, compose, layout, validate,
+    Cell, Color, Drawing, Frame, Glyph, Ink, Interactive, Nodes, Placement, Proportions, Rect, Run,
+    Size, Source, Theme, Variable, compose, layout, validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
@@ -427,6 +427,7 @@ fn images_occupy_their_declared_cells_and_record_what_is_visible() {
                     width: 4,
                     height: 2
                 },
+                sized: true,
             },
             Placement {
                 source: Source::Asset(String::from("a.png")),
@@ -442,6 +443,7 @@ fn images_occupy_their_declared_cells_and_record_what_is_visible() {
                     width: 3,
                     height: 2
                 },
+                sized: true,
             },
         ]
     );
@@ -603,6 +605,7 @@ fn under_cover(image: Rect) -> Frame {
         },
         &THEME,
         &Plain,
+        &Proportions::default(),
         Some(&cover),
     )
 }
@@ -614,6 +617,7 @@ fn placed(area: Rect, visible: &[Rect]) -> Vec<Placement> {
             source: Source::Asset(String::from("a.png")),
             area,
             visible: *visible,
+            sized: true,
         })
         .collect()
 }
