@@ -11,7 +11,7 @@
       "name": "demo",
       "entry": "index.ts",
       "description": "Draws every kind of node a screen can hold and keeps values between runs",
-      "capabilities": { "storage": true, "fetch": ["http://127.0.0.1:7357"] }
+      "capabilities": { "storage": true, "fetch": ["http://127.0.0.1:7357"], "browse": true }
     },
     {
       "name": "words",
