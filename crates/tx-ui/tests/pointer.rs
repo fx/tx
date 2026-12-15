@@ -281,8 +281,7 @@ impl Driven {
     }
 
     fn clicked(&mut self, at: Spot, count: u32) -> Option<Aim> {
-        self.pointer
-            .pressed(Some(self.session.frame()), primary(Some(at), count));
+        self.pointer.pressed(primary(Some(at), count));
         let aim = clicking(
             self.pointer
                 .released(Some(self.session.frame()), primary(Some(at), count)),
@@ -393,7 +392,7 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     );
     let mut pointer = Pointer::default();
     let mut clicked = |pressed: Pointing, released: Pointing| {
-        pointer.pressed(None, pressed);
+        pointer.pressed(pressed);
         let aim = clicking(pointer.released(Some(&shown), released));
         sent(&mut pointer, &shown, aim)
     };
@@ -422,8 +421,8 @@ fn a_press_and_release_in_one_cell_of_a_target_is_a_click_with_the_platform_s_co
     };
     assert_eq!(clicked(other, other), None);
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
-    pointer.pressed(None, primary(at, 1));
-    pointer.pressed(None, other);
+    pointer.pressed(primary(at, 1));
+    pointer.pressed(other);
     assert_eq!(pointer.released(Some(&shown), other), None);
     assert_eq!(
         pointer.released(Some(&shown), primary(at, 1)),
@@ -452,7 +451,7 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
             .and_then(|target| target.click.as_deref()),
         Some("open")
     );
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert!(pointer.highlight(&shown).is_some());
     pointer.moved(Some(spot(2, 0)));
     assert_eq!(pointer.highlight(&shown), None);
@@ -461,18 +460,18 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     let copied = Some(Released::Copy(String::from("p")));
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), copied);
     assert!(pointer.highlight(&shown).is_some());
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert_eq!(
         pointer.released(Some(&shown), primary(Some(spot(3, 0)), 1)),
         Some(Released::Copy(String::from("pen")))
     );
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert!(pointer.left().is_some());
     assert_eq!(pointer.highlight(&shown), None);
     assert_eq!(pointer.selection(), None);
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), copied);
     assert_eq!(pointer.highlight(&shown), None);
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     pointer.moved(Some(spot(2, 0)));
     pointer.moved(at);
     assert_eq!(pointer.highlight(&shown), None);
@@ -559,7 +558,7 @@ fn while_delivery_is_held_nothing_is_reported_and_the_first_movement_after_catch
     assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(pointer.highlight(&shown), None);
     assert_eq!(pointer.moved(Some(spot(1, 3))), None);
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     assert_eq!(pointer.moved(at), None);
     assert_eq!(pointer.receive(held(false)), None);
@@ -1017,9 +1016,9 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
         sent(&mut pointer, &shown, aim),
         Some(Message::Pointer(first.screen(), hover(Some("open"))))
     );
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     let clicked = clicking(pointer.released(Some(&shown), primary(at, 1)));
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(on(&second)), None);
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
     assert_eq!(sent(&mut pointer, &shown, clicked), None);
@@ -1028,7 +1027,7 @@ fn the_pointer_tags_what_it_sends_with_the_screen_it_was_drawn_from_and_starts_a
         sent(&mut pointer, &shown, aim),
         Some(Message::Pointer(second.screen(), hover(Some("open"))))
     );
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     let clicked = clicking(pointer.released(Some(&shown), primary(at, 1)));
     assert_eq!(
         sent(&mut pointer, &shown, clicked),
@@ -1081,14 +1080,14 @@ fn a_press_begun_or_held_across_a_hold_is_never_a_click() {
     let mut pointer = Pointer::default();
     let at = Some(spot(1, 0));
     assert_eq!(pointer.receive(held(true)), None);
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(held(false)), None);
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(pointer.receive(held(false)), None);
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
-    pointer.pressed(None, primary(at, 1));
+    pointer.pressed(primary(at, 1));
     let clicked = clicking(pointer.released(Some(&shown), primary(at, 1)));
     assert_eq!(pointer.receive(held(true)), None);
     assert_eq!(sent(&mut pointer, &shown, clicked.clone()), None);
@@ -1103,7 +1102,7 @@ fn a_press_begun_or_held_across_a_hold_is_never_a_click() {
 fn a_dialog_dismissed_by_key_before_the_release_leaves_no_click() {
     let mut driven = Driven::new(SCREEN);
     driven.key("s");
-    driven.pointer.pressed(None, primary(Some(spot(20, 0)), 1));
+    driven.pointer.pressed(primary(Some(spot(20, 0)), 1));
     driven.key("escape");
     assert!(!driven.session.holds_pointer());
     let released = driven
@@ -1180,7 +1179,7 @@ fn a_click_queued_behind_a_key_that_removes_its_target_is_dropped() {
         let mut driven = Driven::new(&REGIONS.replace("AFTER", "plain"));
         let pressed = press(key, Some(key), Modifiers::default()).expect("a key the table knows");
         let now = driven.pacer.input(Input::Press(pressed));
-        driven.pointer.pressed(None, primary(Some(spot(5, 0)), 1));
+        driven.pointer.pressed(primary(Some(spot(5, 0)), 1));
         let clicked = clicking(
             driven
                 .pointer
@@ -1230,7 +1229,7 @@ fn a_paste_queued_behind_a_key_and_a_click_is_delivered_after_them_in_order() {
     let mut driven = Driven::new(&REGIONS.replace("AFTER", "plain"));
     let pressed = press("x", Some("x"), Modifiers::default()).expect("a key the table knows");
     let now = driven.pacer.input(Input::Press(pressed));
-    driven.pointer.pressed(None, primary(Some(spot(5, 0)), 1));
+    driven.pointer.pressed(primary(Some(spot(5, 0)), 1));
     let clicked = clicking(
         driven
             .pointer

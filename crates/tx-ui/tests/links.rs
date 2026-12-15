@@ -162,7 +162,12 @@ impl<E: Engine> Driven<E> {
             opened: Vec::new(),
         };
         assert_eq!(driven.sync(Delivery::Delivered), None);
+        driven.draw();
         driven
+    }
+
+    fn draw(&mut self) {
+        self.pointer.show(self.session.frame());
     }
 
     fn sync(&mut self, delivery: Delivery) -> Option<Aim> {
@@ -191,6 +196,7 @@ impl<E: Engine> Driven<E> {
             if let Some(aim) = self.sync(delivery) {
                 assert_eq!(self.pacer.again(Input::Pointer(aim)), None);
             }
+            self.draw();
             next = self.pacer.presented();
         }
     }
@@ -205,11 +211,11 @@ impl<E: Engine> Driven<E> {
     fn moved(&mut self, at: Spot) {
         let aim = self.pointer.moved(Some(at));
         self.send(aim);
+        self.draw();
     }
 
     fn click(&mut self, at: Spot, count: u32) {
-        self.pointer
-            .pressed(Some(self.session.frame()), primary(at, count));
+        self.pointer.pressed(primary(at, count));
         let released = self
             .pointer
             .released(Some(self.session.frame()), primary(at, count));
@@ -220,7 +226,7 @@ impl<E: Engine> Driven<E> {
     }
 
     fn queued(&mut self, pressed: Press) -> Option<Input> {
-        let noticed = self.pointer.noticed(Some(self.session.frame()), pressed);
+        let noticed = self.pointer.noticed(pressed);
         self.pacer.input(Input::Press(noticed))
     }
 
@@ -344,6 +350,7 @@ fn a_link_that_also_reports_clicks_opens_on_the_first_click_of_a_run_only() {
         r#"{ type: "col", children: [{ type: "row", href: "https://example.org/", click: "visit", children: [{ type: "text", text: "visit" }] }, status()] }"#,
         SIZE,
     );
+    driven.moved(spot(1, 0));
     driven.click(spot(1, 0), 1);
     driven.click(spot(1, 0), 2);
     driven.click(spot(1, 0), 3);
@@ -728,9 +735,7 @@ fn no_line_is_shown_while_a_selection_is_dragged() {
     );
     driven.moved(spot(1, 0));
     assert_eq!(driven.lines(), [(8, enter(A)), (9, A.to_owned())]);
-    driven
-        .pointer
-        .pressed(Some(driven.session.frame()), primary(spot(1, 0), 1));
+    driven.pointer.pressed(primary(spot(1, 0), 1));
     driven.pointer.moved(Some(spot(5, 0)));
     assert_eq!(driven.lines(), []);
     let released = driven
@@ -750,9 +755,7 @@ fn a_click_whose_line_showed_another_address_opens_nothing() {
         SIZE,
     );
     driven.moved(spot(1, 1));
-    driven
-        .pointer
-        .pressed(Some(driven.session.frame()), primary(spot(1, 1), 1));
+    driven.pointer.pressed(primary(spot(1, 1), 1));
     let released = driven
         .pointer
         .released(Some(driven.session.frame()), primary(spot(1, 1), 1));
@@ -857,7 +860,8 @@ fn opens_leave_the_session_with_the_next_update() {
     });
     let frame = sessions.frame().clone();
     pointer.moved(Some(spot(0, 1)));
-    pointer.pressed(Some(&frame), primary(spot(0, 1), 1));
+    pointer.show(&frame);
+    pointer.pressed(primary(spot(0, 1), 1));
     let Some(Released::Click(aim)) = pointer.released(Some(&frame), primary(spot(0, 1), 1)) else {
         panic!("a click");
     };
@@ -866,7 +870,7 @@ fn opens_leave_the_session_with_the_next_update() {
     else {
         panic!("the click resolves");
     };
-    let entered = pointer.noticed(Some(&frame), key("enter"));
+    let entered = pointer.noticed(key("enter"));
     let mut inbox = Scripted(VecDeque::from([
         Waited::Message(Message::Press(entered)),
         Waited::Message(Message::Press(key("x"))),
@@ -1060,4 +1064,54 @@ fn nothing_opens_while_no_plugin_s_screen_is_shown() {
     ));
     assert!(!sessions.follow(&entered(A)));
     assert_eq!(sessions.opens(), Vec::<String>::new());
+}
+
+#[test]
+fn a_press_while_no_pointer_line_is_drawn_opens_nothing_and_still_clicks() {
+    let mut driven = Driven::new(
+        &format!(
+            r#"{{ type: "col", children: [{{ type: "text", text: "linked", href: "{A}", click: "linked" }}, status()] }}"#
+        ),
+        SIZE,
+    );
+    driven.click(spot(1, 0), 1);
+    assert_eq!(driven.opened, Vec::<String>::new());
+    assert_eq!(driven.text(1), "views 2 linkedx1");
+}
+
+#[test]
+fn a_press_remembers_the_line_drawn_not_the_link_the_pointer_has_just_reached() {
+    let mut driven = Driven::new(
+        &format!(
+            r#"{{ type: "col", children: [{{ type: "text", text: "a", href: "{A}" }}, {{ type: "text", text: "b", href: "{B}", click: "b" }}, status()] }}"#
+        ),
+        SIZE,
+    );
+    driven.moved(spot(0, 0));
+    assert_eq!(driven.lines(), line(9, A));
+    driven.pointer.moved(Some(spot(0, 1)));
+    driven.click(spot(0, 1), 1);
+    assert_eq!(driven.opened, Vec::<String>::new());
+    assert_eq!(driven.text(2), "views 2 bx1");
+    driven.moved(spot(0, 1));
+    driven.click(spot(0, 1), 1);
+    assert_eq!(driven.opened, [B]);
+}
+
+#[test]
+fn enter_remembers_the_focus_line_drawn_not_a_focus_not_yet_drawn() {
+    let mut driven = Driven::new(
+        &format!(
+            r#"{{ type: "col", children: [{{ type: "text", text: "one", href: at === 0 ? "{A}" : "{B}", focus: true }}, status()] }}"#
+        ),
+        SIZE,
+    );
+    driven.moved(spot(30, 5));
+    assert_eq!(driven.lines(), line(9, &enter(A)));
+    block_on(driven.session.press(&key("down")));
+    assert_eq!(driven.text(1), "views 2 down");
+    driven.key("enter");
+    assert_eq!(driven.opened, Vec::<String>::new());
+    driven.key("enter");
+    assert_eq!(driven.opened, [B]);
 }

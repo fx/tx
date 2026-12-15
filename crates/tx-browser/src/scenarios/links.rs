@@ -29,6 +29,8 @@ const RECORDER: &str = r#"(() => {
 const INACTIVE: &str = r#"Object.defineProperty(UserActivation.prototype, "isActive", { configurable: true, get: () => false });"#;
 const RECORDED: &str = "JSON.stringify(window.txOpened ?? [])";
 const OPENED_AT: &str = "(window.txOpenedAt ?? []).at(-1) ?? null";
+const FRAMES: &str =
+    "new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(0))))";
 const ISOLATED: &str = "JSON.stringify([window.opener === null, document.referrer])";
 const FEATURES: &str = "_blank noopener,noreferrer active";
 const MAIL: &str = "mailto:links@example.com";
@@ -88,6 +90,7 @@ impl Linked<'_> {
             thread::sleep(rest);
         }
         self.page.mouse("mouseMoved", at, 0)?;
+        self.page.evaluate(FRAMES)?;
         self.page.clicked(at, count)?;
         self.clicked = Some(Instant::now());
         Ok(())

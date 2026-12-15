@@ -118,6 +118,7 @@ pub struct Pointer {
     stale: bool,
     held: bool,
     selection: Option<Selection>,
+    shown: Destinations,
 }
 
 fn region(frame: &Frame, at: Option<Spot>) -> Option<String> {
@@ -188,11 +189,11 @@ impl Pointer {
         self.moved(None)
     }
 
-    pub fn pressed(&mut self, frame: Option<&Frame>, pointing: Pointing) {
+    pub fn pressed(&mut self, pointing: Pointing) {
         if pointing.button != Button::Primary {
             return;
         }
-        let seen = frame.and_then(|frame| self.reached(frame, pointing.at, false).pointer);
+        let seen = self.shown.pointer.clone();
         let shape = if pointing.modifiers.holds(Modifier::Alt) {
             Shape::Block
         } else {
@@ -335,26 +336,28 @@ impl Pointer {
         self.at.and_then(|at| frame.target(at))
     }
 
-    fn reached(&self, frame: &Frame, at: Option<Spot>, dragging: bool) -> Destinations {
-        if self.held || dragging {
-            return Destinations::default();
-        }
-        let pointed = at
-            .and_then(|at| frame.target(at))
-            .and_then(|target| target.href.as_deref());
-        destinations(frame.size(), at, pointed, frame.focus())
-    }
-
     #[must_use]
     pub fn destinations(&self, frame: &Frame) -> Destinations {
-        self.reached(frame, self.at, self.dragging())
+        if self.held || self.dragging() {
+            return Destinations::default();
+        }
+        let pointed = self
+            .at
+            .and_then(|at| frame.target(at))
+            .and_then(|target| target.href.as_deref());
+        destinations(frame.size(), self.at, pointed, frame.focus())
+    }
+
+    pub fn show(&mut self, frame: &Frame) -> Destinations {
+        self.shown = self.destinations(frame);
+        self.shown.clone()
     }
 
     #[must_use]
-    pub fn noticed(&self, frame: Option<&Frame>, press: Press) -> Press {
+    pub fn noticed(&self, press: Press) -> Press {
         match press {
             Press::Key(key) => Press::Key(Key {
-                seen: frame.and_then(|frame| self.destinations(frame).focus),
+                seen: self.shown.focus.clone(),
                 ..key
             }),
             other => other,

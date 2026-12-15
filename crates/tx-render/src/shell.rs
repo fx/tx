@@ -206,7 +206,7 @@ impl Shell {
             event.modifiers,
             event.click_count,
         );
-        self.pointer.pressed(self.frame.as_ref(), pointing);
+        self.pointer.pressed(pointing);
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -258,7 +258,7 @@ impl Shell {
         }
         let typed = keystroke.key_char.as_deref();
         let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers))
-            .map(|pressed| self.pointer.noticed(self.frame.as_ref(), pressed));
+            .map(|pressed| self.pointer.noticed(pressed));
         let keyed = self.pointer.key(self.frame.as_ref(), pressed.as_ref());
         cx.notify();
         let Some(pressed) = pressed else {
@@ -401,7 +401,7 @@ impl Render for Shell {
         let mut elements = draw::elements(&frame, &self.images, metrics, &THEME);
         let highlighted = self.pointer.highlight(&frame);
         let selected = self.pointer.selected(frame.size());
-        let destinations = self.pointer.destinations(&frame);
+        let destinations = self.pointer.show(&frame);
         target::shown(&frame, cell, highlighted, &selected, &destinations.lines);
         elements.extend(highlighted.map(|target| draw::highlight(target, metrics, &THEME)));
         elements.extend(

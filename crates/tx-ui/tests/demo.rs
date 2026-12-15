@@ -561,7 +561,7 @@ fn the_demonstration_plugin_s_drawing_copies_its_text_without_the_lines_it_drew(
             modifiers: Modifiers::default(),
             count: 1,
         };
-        pointer.pressed(None, pressing);
+        pointer.pressed(pressing);
         pointer.moved(Some(to));
         pointer.released(
             Some(frame),
@@ -683,7 +683,8 @@ fn pointed(
     };
     assert_eq!(pointer.receive(reach), None);
     let hovered = pointer.moved(at);
-    pointer.pressed(Some(session.frame()), pointing);
+    pointer.show(session.frame());
+    pointer.pressed(pointing);
     let clicked = match pointer.released(Some(session.frame()), pointing) {
         Some(Released::Click(aim)) => Some(aim),
         other => {
@@ -851,8 +852,9 @@ fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
     );
 }
 
-fn entered(session: &mut Session<Desktop>, pointer: &Pointer) {
-    let press = pointer.noticed(Some(session.frame()), key("enter"));
+fn entered(session: &mut Session<Desktop>, pointer: &mut Pointer) {
+    pointer.show(session.frame());
+    let press = pointer.noticed(key("enter"));
     session.follow(&Message::Press(press.clone()));
     block_on(session.press(&press));
 }
@@ -895,11 +897,11 @@ fn the_demonstration_plugin_s_links_screen_opens_its_links_by_pointer_and_by_key
         lines(&session, &pointer),
         [(23, String::from("Enter https://example.com/"))]
     );
-    entered(&mut session, &pointer);
+    entered(&mut session, &mut pointer);
     keys(&mut session, &["j", "j"]);
-    entered(&mut session, &pointer);
+    entered(&mut session, &mut pointer);
     keys(&mut session, &["j"]);
-    entered(&mut session, &pointer);
+    entered(&mut session, &mut pointer);
     assert_eq!(
         session.opens(),
         [
