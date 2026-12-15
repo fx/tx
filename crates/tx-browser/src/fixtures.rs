@@ -178,6 +178,7 @@ const bounded = async (): Promise<void> => {
   const response = await opened("BURST");
   for await (const _ of response.body) {
     taken += 1;
+    if (taken === 1) void tx.fetch({ url: `${base}RELEASE` }).catch(failed("release"));
     const end = Date.now() + 400;
     while (taken === 1 && Date.now() < end) {}
   }
@@ -915,7 +916,8 @@ impl Deployment {
             .replace("FLOOD", crate::server::FLOOD.trim_start_matches('/'))
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'))
-            .replace("BURST", crate::server::BURST.trim_start_matches('/'));
+            .replace("BURST", crate::server::BURST.trim_start_matches('/'))
+            .replace("RELEASE", crate::server::RELEASE.trim_start_matches('/'));
         write(&streamed.join("index.ts"), plugin.as_bytes())?;
         write(
             &streamed.join("unstreamed.ts"),
