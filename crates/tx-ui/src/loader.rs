@@ -152,7 +152,8 @@ pub struct Loader<T> {
     remote: Remote<T>,
     pictures: Result<Pictures, String>,
     images: Origins,
-    transfers: HashMap<String, Transfer>,
+    transfers: HashMap<String, (u64, Option<Transfer>)>,
+    serial: u64,
     mail: mail::Mail<T>,
     epoch: u64,
     arrivals: Vec<(String, Option<Dimensions>)>,
@@ -171,6 +172,7 @@ impl<T: Drawable> Loader<T> {
             pictures,
             images,
             transfers: HashMap::new(),
+            serial: 0,
             mail: mail::Mail::new(wake, convert),
             epoch: 0,
             arrivals: Vec::new(),
@@ -186,7 +188,12 @@ impl<T: Drawable> Loader<T> {
         let mut changed = false;
         while let Some(event) = self.mail.next() {
             let commands = match event {
-                Event::Received(epoch, url, received) if epoch == self.epoch => {
+                Event::Received(serial, url, received)
+                    if self
+                        .transfers
+                        .get(&url)
+                        .is_some_and(|(current, _)| *current == serial) =>
+                {
                     self.transfers.remove(&url);
                     self.remote.received(&url, received)
                 }
@@ -217,7 +224,10 @@ impl<T: Drawable> Loader<T> {
 
     #[must_use]
     pub fn transfers(&self) -> usize {
-        self.transfers.len()
+        self.transfers
+            .values()
+            .filter(|(_, transfer)| transfer.is_some())
+            .count()
     }
 
     pub fn reset(&mut self) {
@@ -240,16 +250,20 @@ impl<T: Drawable> Loader<T> {
 
     fn start(&mut self, url: String) {
         let post = self.mail.poster();
-        let epoch = self.epoch;
-        match &self.pictures {
+        self.serial += 1;
+        let serial = self.serial;
+        let transfer = match &self.pictures {
             Ok(pictures) => {
                 let named = url.clone();
-                let transfer = pictures.transfer(&url, &self.images, move |received| {
-                    post(Event::Received(epoch, named, received));
-                });
-                self.transfers.insert(url, transfer);
+                Some(pictures.transfer(&url, &self.images, move |received| {
+                    post(Event::Received(serial, named, received));
+                }))
             }
-            Err(reason) => post(Event::Received(epoch, url, Err(reason.clone()))),
-        }
+            Err(reason) => {
+                post(Event::Received(serial, url.clone(), Err(reason.clone())));
+                None
+            }
+        };
+        self.transfers.insert(url, (serial, transfer));
     }
 }

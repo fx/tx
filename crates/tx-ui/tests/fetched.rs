@@ -472,6 +472,29 @@ fn a_request_is_closed_when_its_image_leaves_and_when_the_plugin_is_reloaded() {
 }
 
 #[test]
+fn a_cancelled_transfer_s_completion_is_not_taken_for_its_replacement_s() {
+    let loopback = started();
+    loopback.answer("/avatar.png", Answer::status(404));
+    let nodes = format!(
+        "[{}]",
+        image(&loopback.url(0, "/avatar.png"), ", width: 4, height: 2")
+    );
+    let mut screen = Screen::new(&loopback, &nodes, listed(&[loopback.origin(0)]));
+    screen.woken();
+    screen.press("h");
+    loopback.answer("/avatar.png", Answer::body(png(8, 8)).paced(Pace::Held));
+    screen.press("s");
+    assert!(loopback.until(PATIENCE, |server| server.count("/avatar.png") == 2));
+    assert!(!screen.loader.poll());
+    assert_eq!(screen.loader.transfers(), 1);
+    assert_eq!(screen.states(), ["loading"]);
+    loopback.release("/avatar.png");
+    screen.settle();
+    assert_eq!(screen.states(), ["drawn"]);
+    assert_eq!(loopback.closed("/avatar.png"), 0);
+}
+
+#[test]
 fn the_drawing_budget_draws_the_first_eight_of_twelve_stacked_pictures() {
     let loopback = started();
     let picture = png(2048, 2048);
