@@ -972,18 +972,18 @@ impl DesktopIsolate {
             let _armed = sandbox.arm();
             let host = sandbox.run(&ctx, || self.host.clone().restore(&ctx))?;
             let value = sandbox.run(&ctx, || result.clone().restore(&ctx))?;
-            let settled = value
-                .as_promise()
-                .map_or(Ok(Some(value.clone())), |promise| {
-                    sandbox.settle(&ctx, promise)
-                })?;
+            let settled = match value.as_promise() {
+                Some(promise) => sandbox.settle(&ctx, promise)?,
+                None => Some(value.clone()),
+            };
             let Some(value) = settled else {
                 return Ok(false);
             };
-            let problem: Option<String> = sandbox.run(&ctx, || {
+            let verdict = || -> rquickjs::Result<Option<String>> {
                 let verdict: Object = host.get::<_, Function>("verdict")?.call((value,))?;
                 verdict.get("problem")
-            })?;
+            };
+            let problem = sandbox.run(&ctx, verdict)?;
             problem.map_or(Ok(true), |problem| {
                 Err(Failure::new(Cause::Exception, problem))
             })

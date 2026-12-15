@@ -334,11 +334,14 @@ impl<E: Engine> Pool<E> {
                 ));
             }
             _ => {
-                if let Some(entry) = self.entry(caller) {
-                    entry.stashed.push(request);
-                }
+                self.stash(caller, request);
             }
         }
+    }
+
+    fn stash(&mut self, caller: &Caller, request: HostRequest) -> Option<()> {
+        self.entry(caller)?.stashed.push(request);
+        Some(())
     }
 
     fn called(&mut self, caller: &Caller, request: &HostRequest) {
@@ -733,10 +736,15 @@ async fn halt<E: Engine + Clone>(pool: &Shared<E>, about: Option<Identity>) -> H
         return Halted::Waiting(until);
     }
     pool.borrow_mut().ended(&stopping);
-    if pool.borrow().engine.writing() {
+    let writing = pool.borrow().engine.writing();
+    finished(&mut pool.borrow_mut().halting, &stopping, writing)
+}
+
+fn finished(halting: &mut Halting, stopping: &Stopping, writing: bool) -> Halted {
+    if writing {
         return Halted::Waiting(None);
     }
-    let halting = mem::take(&mut pool.borrow_mut().halting);
+    let halting = mem::take(halting);
     stopping.finish();
     halting.reload.map_or(Halted::Quit, Halted::Reload)
 }
