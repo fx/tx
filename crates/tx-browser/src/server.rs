@@ -43,7 +43,7 @@ pub const SILENT: &str = "/tools/tx/capability/silent";
 pub const FLOOD: &str = "/tools/tx/capability/endless";
 pub const DEMO: &str = "/tools/tx/capability/demo";
 pub const BURST: &str = "/tools/tx/capability/burst";
-const BURST_GAP: Duration = Duration::from_millis(100);
+pub const RELEASE: &str = "/tools/tx/capability/release";
 pub const PIECES: [&[u8]; 4] = [b"caf\xc3", b"\xa9 one ", b"two ", b"three"];
 const CHUNK: usize = 64 * 1024;
 const STREAMED: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
@@ -157,13 +157,20 @@ fn framed(bytes: &[u8]) -> Vec<u8> {
     framed
 }
 
-fn piece(stream: &mut TcpStream, streams: &Streams, index: usize, bytes: &[u8]) -> bool {
+fn waited(streams: &Streams, path: &str, index: usize) -> bool {
     let started = Instant::now();
-    while released(streams, SLOW) <= index {
+    while released(streams, path) <= index {
         if started.elapsed() > RELEASE_WAIT {
             return false;
         }
         thread::sleep(POLL);
+    }
+    true
+}
+
+fn piece(stream: &mut TcpStream, streams: &Streams, index: usize, bytes: &[u8]) -> bool {
+    if !waited(streams, SLOW, index) {
+        return false;
     }
     let written = stream.write_all(&framed(bytes)).is_ok();
     if written {
@@ -198,8 +205,8 @@ fn silent(stream: &mut TcpStream, streams: &Streams) {
 fn burst(stream: &mut TcpStream, streams: &Streams) {
     let first = stream.write_all(STREAMED.as_bytes()).is_ok()
         && stream.write_all(&framed(b"first ")).is_ok();
-    thread::sleep(BURST_GAP);
     if first
+        && waited(streams, BURST, 0)
         && stream.write_all(&framed(b"second")).is_ok()
         && stream.write_all(b"0\r\n\r\n").is_ok()
     {
@@ -249,6 +256,10 @@ fn serve(
         SILENT => return silent(&mut stream, streams),
         DEMO => return demonstrated(&mut stream, streams),
         BURST => return burst(&mut stream, streams),
+        RELEASE => {
+            record(streams, BURST, |burst| burst.released += 1);
+            return respond(&mut stream, "200 OK", "text/plain", b"released", "");
+        }
         _ => {}
     }
     if let Some((_, location)) = REDIRECTS.iter().find(|(source, _)| *source == path) {
