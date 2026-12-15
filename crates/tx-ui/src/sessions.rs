@@ -119,7 +119,9 @@ impl<E: Engine + Clone> Sessions<E> {
 
     #[must_use]
     pub fn run(&self) -> Option<u64> {
-        self.current().map(Session::run)
+        self.current()
+            .filter(|session| session.failure().is_none())
+            .map(Session::run)
     }
 
     pub fn clipboard(&mut self) -> Option<String> {
