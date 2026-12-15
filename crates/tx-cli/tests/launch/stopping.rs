@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     os::unix::process::ExitStatusExt,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
 use rustix::{
@@ -36,12 +36,12 @@ fn stored(sandbox: &Sandbox, plugin: &str, key: &str) -> Option<Value> {
     Some(serde_json::from_str(&text).expect("a stored value is JSON"))
 }
 
-fn ready(child: &mut Child) -> BufReader<std::process::ChildStdout> {
+fn ready(child: &mut Child) -> (BufReader<ChildStdout>, Option<ChildStdin>) {
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
     let mut line = String::new();
     stdout.read_line(&mut line).expect("the command is ready");
     assert_eq!(line, "ready\n");
-    stdout
+    (stdout, child.stdin.take())
 }
 
 fn errors(child: &mut Child) -> String {
@@ -76,7 +76,7 @@ fn a_signal_during_a_command_notifies_it_and_the_provider_it_called_and_sets_the
     for (signal, status) in [(Signal::INT, 130), (Signal::TERM, 143)] {
         let sandbox = installed(WAITING);
         let mut child = sandbox.spawn(&["tool"]);
-        let _stdout = ready(&mut child);
+        let _streams = ready(&mut child);
         kill_process(Pid::from_child(&child), signal).expect("the signal is sent");
         let exited = child.wait().expect("tx exits");
         assert_eq!(exited.code(), Some(status));
@@ -105,7 +105,7 @@ fn a_second_signal_ends_the_wait_once_the_write_taken_up_has_landed() {
     );
     let sandbox = reinstalled(sandbox, &tool);
     let mut child = sandbox.spawn(&["tool"]);
-    let _stdout = ready(&mut child);
+    let _streams = ready(&mut child);
     kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
     let writer = OpenOptions::new()
         .write(true)
@@ -154,7 +154,7 @@ fn a_command_that_rejects_after_a_signal_began_the_stop_keeps_the_signals_status
         "tx.command(async (invocation: Invocation) => {\n  invocation.out(\"ready\\n\");\n  await tx.sleep(50);\n  throw new Error(\"late\");\n});\ntx.stopping(async () => { await tx.sleep(400); });\n",
     );
     let mut child = sandbox.spawn(&["tool"]);
-    let _stdout = ready(&mut child);
+    let _streams = ready(&mut child);
     kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
     let exited = child.wait().expect("tx exits");
     let said = errors(&mut child);
@@ -223,7 +223,7 @@ fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
             "tx.command(async (invocation: Invocation) => {{\n  invocation.out(\"ready\\n\");\n  await tx.sleep(100);\n  return {returned};\n}});\ntx.stopping(async () => {{ await tx.sleep(300); }});\n"
         ));
         let mut child = sandbox.spawn(&["tool"]);
-        let _stdout = ready(&mut child);
+        let _streams = ready(&mut child);
         kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
         let exited = child.wait().expect("tx exits");
         let said = errors(&mut child);

@@ -195,8 +195,10 @@ fn an_interrupt_ends_a_command_waiting_for_input() {
     let mut line = String::new();
     stdout.read_line(&mut line).expect("the command is ready");
     assert_eq!(line, "ready\n");
+    let open = child.stdin.take();
     kill_process(Pid::from_child(&child), Signal::INT).expect("the interrupt is sent");
     assert_eq!(child.wait().expect("tx exits").code(), Some(130));
+    drop(open);
 }
 
 #[test]
