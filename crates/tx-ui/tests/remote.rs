@@ -375,6 +375,21 @@ fn a_picture_that_cannot_be_decoded_shows_the_placeholder() {
     remote.decoded(decode[0].ticket, Err(String::from("corrupt")));
     assert_eq!(state(&remote, &request), "placeholder");
     assert!(remote.want(std::slice::from_ref(&request)).is_empty());
+    let resized = wanted("/broken.png", 30, 30);
+    let commands = remote.want(&[request.clone(), resized.clone()]);
+    assert_eq!(state(&remote, &request), "placeholder");
+    assert_eq!(
+        decodes(&commands)
+            .iter()
+            .map(|decode| decode.request.clone())
+            .collect::<Vec<_>>(),
+        [resized]
+    );
+    finish(&mut remote, &decodes(&commands)[0]);
+    remote.want(&[]);
+    let again = remote.want(std::slice::from_ref(&request));
+    assert_eq!(state(&remote, &request), "loading");
+    assert_eq!(decodes(&again).len(), 1);
 }
 
 #[test]
