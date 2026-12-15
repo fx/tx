@@ -4,14 +4,26 @@ use tx_plugin::{Origins, Pictures, Received, Transfer};
 
 use crate::{
     Dimensions, Picture, Request,
-    picture::shrunk,
+    picture::{UNDRAWABLE, shrunk},
     remote::{Command, Decode, Remote, Shown},
 };
 
+type Shrunk<T> = Result<(T, u64), String>;
+
+pub type Convert<T> = fn(Picture) -> Option<T>;
+
 #[derive(Debug)]
-enum Event {
+enum Event<T> {
     Received(u64, String, Received),
-    Decoded(u64, u64, Result<Picture, String>),
+    Decoded(u64, u64, Shrunk<T>),
+}
+
+fn converted<T>(decode: &Decode, convert: Convert<T>) -> Shrunk<T> {
+    let request = &decode.request;
+    let picture = shrunk(&decode.bytes, decode.stated, request.width, request.height)?;
+    let cost = u64::from(picture.width) * u64::from(picture.height) * 4;
+    let picture = convert(picture).ok_or_else(|| String::from(UNDRAWABLE))?;
+    Ok((picture, cost))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -24,27 +36,26 @@ mod mail {
         thread,
     };
 
-    use super::{Decode, Event, shrunk};
+    use super::{Convert, Decode, Event, converted};
 
     pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
-    pub struct Mail {
-        sender: Sender<Event>,
-        receiver: Receiver<Event>,
+    pub struct Mail<T> {
+        sender: Sender<Event<T>>,
+        receiver: Receiver<Event<T>>,
         decoder: Sender<(u64, Decode)>,
         wake: Wake,
     }
 
-    impl Mail {
-        pub fn new(wake: Wake) -> Self {
+    impl<T: Send + 'static> Mail<T> {
+        pub fn new(wake: Wake, convert: Convert<T>) -> Self {
             let (sender, receiver) = mpsc::channel();
             let (decoder, jobs) = mpsc::channel::<(u64, Decode)>();
             let finished = sender.clone();
             let woken = Arc::clone(&wake);
             thread::spawn(move || {
                 for (epoch, job) in jobs {
-                    let request = &job.request;
-                    let picture = shrunk(&job.bytes, job.stated, request.width, request.height);
+                    let picture = converted(&job, convert);
                     drop(finished.send(Event::Decoded(epoch, job.ticket, picture)));
                     woken();
                 }
@@ -57,7 +68,7 @@ mod mail {
             }
         }
 
-        pub fn poster(&self) -> impl Fn(Event) + Send + 'static {
+        pub fn poster(&self) -> impl Fn(Event<T>) + Send + 'static {
             let sender = self.sender.clone();
             let wake = Arc::clone(&self.wake);
             move |event| {
@@ -70,7 +81,7 @@ mod mail {
             drop(self.decoder.send((epoch, decode)));
         }
 
-        pub fn next(&self) -> Option<Event> {
+        pub fn next(&self) -> Option<Event<T>> {
             self.receiver.try_recv().ok()
         }
     }
@@ -80,24 +91,26 @@ mod mail {
 mod mail {
     use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
-    use super::{Decode, Event, shrunk};
+    use super::{Convert, Decode, Event, converted};
 
     pub type Wake = Arc<dyn Fn()>;
 
-    pub struct Mail {
-        events: Rc<RefCell<VecDeque<Event>>>,
+    pub struct Mail<T> {
+        events: Rc<RefCell<VecDeque<Event<T>>>>,
         wake: Wake,
+        convert: Convert<T>,
     }
 
-    impl Mail {
-        pub fn new(wake: Wake) -> Self {
+    impl<T: 'static> Mail<T> {
+        pub fn new(wake: Wake, convert: Convert<T>) -> Self {
             Self {
                 events: Rc::default(),
                 wake,
+                convert,
             }
         }
 
-        pub fn poster(&self) -> impl Fn(Event) + 'static {
+        pub fn poster(&self) -> impl Fn(Event<T>) + 'static {
             let events = Rc::clone(&self.events);
             let wake = Arc::clone(&self.wake);
             move |event| {
@@ -108,14 +121,17 @@ mod mail {
 
         pub fn decode(&self, epoch: u64, decode: Decode) {
             let post = self.poster();
+            let convert = self.convert;
             wasm_bindgen_futures::spawn_local(async move {
-                let request = &decode.request;
-                let picture = shrunk(&decode.bytes, decode.stated, request.width, request.height);
-                post(Event::Decoded(epoch, decode.ticket, picture));
+                post(Event::Decoded(
+                    epoch,
+                    decode.ticket,
+                    converted(&decode, convert),
+                ));
             });
         }
 
-        pub fn next(&self) -> Option<Event> {
+        pub fn next(&self) -> Option<Event<T>> {
             self.events.borrow_mut().pop_front()
         }
     }
@@ -123,25 +139,39 @@ mod mail {
 
 pub use mail::Wake;
 
-pub struct Loader {
-    remote: Remote,
+#[cfg(not(target_family = "wasm"))]
+pub trait Drawable: Send + 'static {}
+#[cfg(not(target_family = "wasm"))]
+impl<T: Send + 'static> Drawable for T {}
+#[cfg(target_family = "wasm")]
+pub trait Drawable: 'static {}
+#[cfg(target_family = "wasm")]
+impl<T: 'static> Drawable for T {}
+
+pub struct Loader<T> {
+    remote: Remote<T>,
     pictures: Result<Pictures, String>,
     images: Origins,
     transfers: HashMap<String, Transfer>,
-    mail: mail::Mail,
+    mail: mail::Mail<T>,
     epoch: u64,
     arrivals: Vec<(String, Option<Dimensions>)>,
 }
 
-impl Loader {
+impl<T: Drawable> Loader<T> {
     #[must_use]
-    pub fn new(pictures: Result<Pictures, String>, images: Origins, wake: Wake) -> Self {
+    pub fn new(
+        pictures: Result<Pictures, String>,
+        images: Origins,
+        wake: Wake,
+        convert: Convert<T>,
+    ) -> Self {
         Self {
             remote: Remote::default(),
             pictures,
             images,
             transfers: HashMap::new(),
-            mail: mail::Mail::new(wake),
+            mail: mail::Mail::new(wake, convert),
             epoch: 0,
             arrivals: Vec::new(),
         }
@@ -176,12 +206,12 @@ impl Loader {
     }
 
     #[must_use]
-    pub fn state(&self, request: &Request) -> Shown<'_> {
+    pub fn state(&self, request: &Request) -> Shown<'_, T> {
         self.remote.state(request)
     }
 
     #[must_use]
-    pub fn remote(&self) -> &Remote {
+    pub fn remote(&self) -> &Remote<T> {
         &self.remote
     }
 

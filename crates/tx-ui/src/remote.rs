@@ -6,7 +6,7 @@ use std::{
 use tx_plugin::Received;
 
 use crate::{
-    Dimensions, Picture, Placement, Request, Source,
+    Dimensions, Placement, Request, Source,
     layout::whole,
     picture::{Stated, stated},
 };
@@ -32,9 +32,9 @@ pub enum Command {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shown<'a> {
+pub enum Shown<'a, T> {
     Loading,
-    Drawn(&'a Arc<Picture>),
+    Drawn(&'a T),
     Placeholder,
 }
 
@@ -46,13 +46,13 @@ struct Kept {
 }
 
 #[derive(Debug)]
-struct Drawn {
-    picture: Arc<Picture>,
+struct Drawn<T> {
+    picture: T,
     cost: u64,
 }
 
-#[derive(Debug, Default)]
-pub struct Remote {
+#[derive(Debug)]
+pub struct Remote<T> {
     wanted: Vec<Request>,
     kept: HashMap<String, Kept>,
     failed: HashSet<String>,
@@ -61,7 +61,7 @@ pub struct Remote {
     granted: Vec<Request>,
     over: HashSet<Request>,
     broken: HashSet<Request>,
-    drawn: HashMap<Request, Drawn>,
+    drawn: HashMap<Request, Drawn<T>>,
     pending: Vec<Request>,
     decoding: Option<(u64, Request)>,
     tickets: u64,
@@ -96,7 +96,27 @@ pub fn requested(placement: &Placement, width: f32, height: f32, scale: f32) -> 
     )
 }
 
-impl Remote {
+impl<T> Default for Remote<T> {
+    fn default() -> Self {
+        Self {
+            wanted: Vec::new(),
+            kept: HashMap::new(),
+            failed: HashSet::new(),
+            flight: Vec::new(),
+            waiting: Vec::new(),
+            granted: Vec::new(),
+            over: HashSet::new(),
+            broken: HashSet::new(),
+            drawn: HashMap::new(),
+            pending: Vec::new(),
+            decoding: None,
+            tickets: 0,
+            clock: 0,
+        }
+    }
+}
+
+impl<T> Remote<T> {
     pub fn want(&mut self, wanted: &[Request]) -> Vec<Command> {
         let wanted: Vec<Request> = wanted
             .iter()
@@ -140,7 +160,7 @@ impl Remote {
         commands
     }
 
-    pub fn decoded(&mut self, ticket: u64, picture: Result<Picture, String>) -> Vec<Command> {
+    pub fn decoded(&mut self, ticket: u64, picture: Result<(T, u64), String>) -> Vec<Command> {
         let Some((_, request)) = self.decoding.take_if(|(current, _)| *current == ticket) else {
             return Vec::new();
         };
@@ -148,9 +168,7 @@ impl Remote {
             return self.decode().into_iter().collect();
         }
         match picture {
-            Ok(picture) => {
-                let cost = u64::from(picture.width) * u64::from(picture.height) * 4;
-                let picture = Arc::new(picture);
+            Ok((picture, cost)) => {
                 self.drawn.insert(request, Drawn { picture, cost });
             }
             Err(_) => {
@@ -171,7 +189,7 @@ impl Remote {
     }
 
     #[must_use]
-    pub fn state(&self, request: &Request) -> Shown<'_> {
+    pub fn state(&self, request: &Request) -> Shown<'_, T> {
         let failed = address(request).is_some_and(|url| self.failed.contains(url));
         if failed || self.broken.contains(request) || self.over.contains(request) {
             return Shown::Placeholder;

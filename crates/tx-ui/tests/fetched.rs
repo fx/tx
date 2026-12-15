@@ -11,8 +11,8 @@ use tempfile::TempDir;
 use tx_loopback::{Answer, Loopback, Pace};
 use tx_plugin::{Desktop, Identity, Limits, Origins, Pictures, Plugin, Routed, block_on};
 use tx_ui::{
-    Arrival, CELL, Fingerprint, Launch, Loader, Modifiers, Request, Session, Shown, Source, Steady,
-    press, requested,
+    Arrival, CELL, Convert, Fingerprint, Launch, Loader, Modifiers, Picture, Request, Session,
+    Shown, Source, Steady, press, requested,
 };
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -66,10 +66,11 @@ struct Wakes {
 struct Screen {
     _market: TempDir,
     session: Session<Desktop>,
-    loader: Loader,
+    loader: Loader<Picture>,
     wakes: Arc<Wakes>,
     seen: u64,
     pictures: Box<dyn Fn() -> Result<Pictures, String>>,
+    convert: Convert<Picture>,
 }
 
 impl Screen {
@@ -79,6 +80,7 @@ impl Screen {
             nodes,
             images,
             Box::new(move || Pictures::trusting(&certificate)),
+            Some,
         )
     }
 
@@ -86,6 +88,7 @@ impl Screen {
         nodes: &str,
         images: Origins,
         pictures: Box<dyn Fn() -> Result<Pictures, String>>,
+        convert: Convert<Picture>,
     ) -> Self {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), plugin(nodes)).expect("the entry is written");
@@ -111,7 +114,7 @@ impl Screen {
         ));
         assert_eq!(session.failure(), None);
         let wakes = Arc::new(Wakes::default());
-        let loader = Self::loader(&session, &wakes, pictures.as_ref());
+        let loader = Self::loader(&session, &wakes, pictures.as_ref(), convert);
         let mut screen = Self {
             _market: market,
             session,
@@ -119,6 +122,7 @@ impl Screen {
             wakes,
             seen: 0,
             pictures,
+            convert,
         };
         screen.show();
         screen
@@ -128,7 +132,8 @@ impl Screen {
         session: &Session<Desktop>,
         wakes: &Arc<Wakes>,
         pictures: &dyn Fn() -> Result<Pictures, String>,
-    ) -> Loader {
+        convert: Convert<Picture>,
+    ) -> Loader<Picture> {
         let woken = Arc::clone(wakes);
         Loader::new(
             pictures(),
@@ -138,6 +143,7 @@ impl Screen {
                 *count += 1;
                 woken.signal.notify_all();
             }),
+            convert,
         )
     }
 
@@ -231,7 +237,12 @@ impl Screen {
         }
         self.loader.reset();
         block_on(self.session.reload(plugin));
-        self.loader = Self::loader(&self.session, &self.wakes, self.pictures.as_ref());
+        self.loader = Self::loader(
+            &self.session,
+            &self.wakes,
+            self.pictures.as_ref(),
+            self.convert,
+        );
         self.show();
     }
 }
@@ -538,6 +549,26 @@ fn a_picture_received_before_a_reload_is_not_shown_after_it() {
 }
 
 #[test]
+fn a_picture_the_shell_cannot_draw_shows_the_placeholder() {
+    let loopback = started();
+    loopback.answer("/avatar.png", Answer::body(png(8, 8)));
+    let nodes = format!(
+        "[{}]",
+        image(&loopback.url(0, "/avatar.png"), ", width: 4, height: 2")
+    );
+    let certificate = loopback.certificate().to_vec();
+    let mut screen = Screen::with(
+        &nodes,
+        listed(&[loopback.origin(0)]),
+        Box::new(move || Pictures::trusting(&certificate)),
+        |_| None,
+    );
+    screen.settle();
+    assert_eq!(screen.states(), ["placeholder"]);
+    assert_eq!(screen.loader.remote().drawn(), 0);
+}
+
+#[test]
 fn a_loader_without_a_client_shows_the_placeholder() {
     let nodes = format!(
         "[{}]",
@@ -547,6 +578,7 @@ fn a_loader_without_a_client_shows_the_placeholder() {
         &nodes,
         listed(&["https://img.example.com"]),
         Box::new(|| Err(String::from("no client"))),
+        Some,
     );
     screen.settle();
     assert_eq!(screen.states(), ["placeholder"]);

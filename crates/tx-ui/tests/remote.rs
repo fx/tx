@@ -84,13 +84,14 @@ fn blank(width: u32, height: u32) -> Picture {
     }
 }
 
-fn finish(remote: &mut Remote, decode: &Decode) -> Vec<Command> {
+fn finish(remote: &mut Remote<Picture>, decode: &Decode) -> Vec<Command> {
     let request = &decode.request;
     let picture = decode.stated.fitted(request.width, request.height);
-    remote.decoded(decode.ticket, Ok(blank(picture.0, picture.1)))
+    let cost = u64::from(picture.0) * u64::from(picture.1) * 4;
+    remote.decoded(decode.ticket, Ok((blank(picture.0, picture.1), cost)))
 }
 
-fn state(remote: &Remote, request: &Request) -> &'static str {
+fn state(remote: &Remote<Picture>, request: &Request) -> &'static str {
     match remote.state(request) {
         Shown::Loading => "loading",
         Shown::Drawn(_) => "drawn",
@@ -100,7 +101,7 @@ fn state(remote: &Remote, request: &Request) -> &'static str {
 
 #[test]
 fn six_requests_are_in_flight_and_the_next_in_description_order_starts_when_one_ends() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let screen: Vec<Request> = (1..=8)
         .map(|n| wanted(&format!("/{n}.png"), 20, 20))
         .collect();
@@ -129,7 +130,7 @@ fn six_requests_are_in_flight_and_the_next_in_description_order_starts_when_one_
 
 #[test]
 fn one_address_is_requested_once_for_every_image_that_names_it() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let commands = remote.want(&[
         wanted("/cat.png", 20, 20),
         wanted("/cat.png", 40, 40),
@@ -148,12 +149,16 @@ fn one_address_is_requested_once_for_every_image_that_names_it() {
     assert!(!remote.busy());
     assert_eq!(state(&remote, &wanted("/cat.png", 20, 20)), "drawn");
     assert_eq!(state(&remote, &wanted("/cat.png", 0, 0)), "loading");
-    assert!(remote.decoded(first[0].ticket, Ok(blank(1, 1))).is_empty());
+    assert!(
+        remote
+            .decoded(first[0].ticket, Ok((blank(1, 1), 4)))
+            .is_empty()
+    );
 }
 
 #[test]
 fn a_request_no_visible_image_names_is_cancelled_and_a_reset_cancels_every_one() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     assert_eq!(
         starts(&remote.want(&[wanted("/slow.png", 20, 20)])),
         [url("/slow.png")]
@@ -182,7 +187,7 @@ fn a_request_no_visible_image_names_is_cancelled_and_a_reset_cancels_every_one()
 
 #[test]
 fn a_failed_picture_shows_the_placeholder_and_is_not_requested_again_until_it_returns() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let gone = wanted("/gone.png", 20, 20);
     remote.want(std::slice::from_ref(&gone));
     remote.received(&url("/gone.png"), Err(String::from("HTTP 404")));
@@ -283,7 +288,7 @@ fn an_animated_gif_is_its_first_frame_and_a_picture_is_shrunk_to_its_area_never_
 
 #[test]
 fn the_drawing_budget_is_given_in_description_order_and_again_only_when_the_screen_changes() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let picture = png(2048, 2048);
     let header = stated(&picture).expect("a PNG");
     assert_eq!(header.cost(4000, 4000) * 8, DRAWN_BOUND);
@@ -343,7 +348,7 @@ fn the_drawing_budget_is_given_in_description_order_and_again_only_when_the_scre
 
 #[test]
 fn a_picture_that_does_not_fit_leaves_room_for_a_later_one_that_does() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let big = wanted("/big.png", 8000, 8000);
     let small = wanted("/small.png", 20, 20);
     let huge = png(6000, 6000);
@@ -362,7 +367,7 @@ fn a_picture_that_does_not_fit_leaves_room_for_a_later_one_that_does() {
 
 #[test]
 fn a_picture_that_cannot_be_decoded_shows_the_placeholder() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let request = wanted("/broken.png", 20, 20);
     remote.want(std::slice::from_ref(&request));
     let commands = remote.received(&url("/broken.png"), Ok(png(4, 4)));
@@ -374,7 +379,7 @@ fn a_picture_that_cannot_be_decoded_shows_the_placeholder() {
 
 #[test]
 fn received_pictures_are_kept_within_their_bound_the_least_recently_shown_dropped_first() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let filler = |seed: u8| {
         let mut bytes = png(1, 1);
         bytes.resize(8 * 1024 * 1024, seed);
@@ -406,7 +411,7 @@ fn received_pictures_are_kept_within_their_bound_the_least_recently_shown_droppe
 
 #[test]
 fn a_shrunk_picture_released_when_its_image_leaves_is_made_again_from_the_kept_bytes() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let request = wanted("/cat.png", 20, 20);
     remote.want(std::slice::from_ref(&request));
     let commands = remote.received(&url("/cat.png"), Ok(png(8, 8)));
@@ -423,7 +428,7 @@ fn a_shrunk_picture_released_when_its_image_leaves_is_made_again_from_the_kept_b
     assert!(decodes(&commands).is_empty(), "one decode at a time");
     assert_eq!(
         remote
-            .decoded(decodes(&back)[0].ticket, Ok(blank(8, 8)))
+            .decoded(decodes(&back)[0].ticket, Ok((blank(8, 8), 256)))
             .len(),
         1
     );
@@ -432,7 +437,7 @@ fn a_shrunk_picture_released_when_its_image_leaves_is_made_again_from_the_kept_b
 
 #[test]
 fn two_images_of_one_address_and_size_share_one_picture_and_one_share_of_the_budget() {
-    let mut remote = Remote::default();
+    let mut remote = Remote::<Picture>::default();
     let same = wanted("/cat.png", 20, 20);
     remote.want(&[same.clone(), same.clone()]);
     let commands = remote.received(&url("/cat.png"), Ok(png(8, 8)));

@@ -29,6 +29,7 @@ const PIXEL_BOUND: u32 = 8192;
 const DECODED_BOUND: u64 = 256 * 1024 * 1024;
 const FORMATS: &str = "only PNG, JPEG, WebP, GIF and SVG images are shown";
 pub const NOT_AN_ASSET: &str = "a remote picture is not an asset";
+pub(crate) const UNDRAWABLE: &str = "the picture cannot be drawn";
 const REMOTE_FORMATS: &str = "only PNG, JPEG, WebP and GIF pictures are shown from the network";
 
 static FONT_DATABASE: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {

@@ -34,7 +34,7 @@ pub use layout::{
     Rect, Region, Run, Size, Spot, Stroke, Target, compose, layout,
 };
 pub use link::{ADDRESS_CELLS, AddressLine, Destinations, ENTER, destinations, shortened};
-pub use loader::{Loader, Wake};
+pub use loader::{Convert, Drawable, Loader, Wake};
 #[cfg(not(target_family = "wasm"))]
 pub use picture::load;
 pub use picture::{

@@ -1,17 +1,17 @@
-use std::{borrow::Cow, collections::HashMap, mem, ops::Range, process::ExitCode, sync::Arc};
+use std::{borrow::Cow, mem, ops::Range, process::ExitCode, sync::Arc};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, TitlebarOptions, UTF16Selection, Window, WindowBounds, WindowOptions, div, font,
-    prelude::*, px, rgb, size,
+    Pixels, Point, RenderImage, TitlebarOptions, UTF16Selection, Window, WindowBounds,
+    WindowOptions, div, font, prelude::*, px, rgb, size,
 };
 use tx_plugin::{Pictures, Plugin};
 use tx_ui::{
     Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Fingerprint, Frame, Input,
-    Keyed, Loaded, Loader, Modifier, Modifiers, Node, Pacer, Picture, Pointer, Pointing, Press,
-    Released, Request, Reserved, Size, Source, Spot, State, Target, Theme, layout, lone_modifier,
-    pasted, press,
+    Keyed, Loaded, Loader, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released,
+    Request, Reserved, Size, Source, Spot, State, Target, Theme, layout, lone_modifier, pasted,
+    press,
 };
 
 use crate::{
@@ -29,12 +29,7 @@ struct Shown {
     plugin: Plugin,
     run: u64,
     assets: Arc<Assets>,
-    loader: Loader,
-}
-
-struct Rendered {
-    picture: Arc<Picture>,
-    image: Drawn,
+    loader: Loader<Arc<RenderImage>>,
 }
 
 pub(crate) struct Shell {
@@ -44,7 +39,6 @@ pub(crate) struct Shell {
     frame: Option<Frame>,
     size: Option<Size>,
     images: Cache<Drawn>,
-    rendered: HashMap<Request, Rendered>,
     woken: async_channel::Sender<()>,
     pacer: Pacer,
     answered: bool,
@@ -121,7 +115,6 @@ impl Shell {
             frame: None,
             size: None,
             images: Cache::default(),
-            rendered: HashMap::new(),
             woken,
             pacer: Pacer::default(),
             answered: false,
@@ -141,7 +134,6 @@ impl Shell {
         };
         if !same {
             self.images.clear();
-            self.rendered.clear();
             let woken = self.woken.clone();
             self.shown = showing.map(|(plugin, run)| Shown {
                 assets: Arc::new(Assets::new(&plugin.marketplace, &plugin.entry)),
@@ -151,6 +143,7 @@ impl Shell {
                     Arc::new(move || {
                         let _ = woken.try_send(());
                     }),
+                    draw::picture,
                 ),
                 plugin,
                 run,
@@ -175,7 +168,6 @@ impl Shell {
         };
         if message == Message::Press(Press::Reserved(Reserved::Reload)) {
             self.images.clear();
-            self.rendered.clear();
             if let Some(shown) = &mut self.shown {
                 shown.loader.reset();
             }
@@ -314,32 +306,11 @@ impl Shell {
         let Some(shown) = &self.shown else {
             return;
         };
-        self.rendered
-            .retain(|request, _| requests.contains(request));
         for request in requests.iter().filter(|request| remote(request)) {
             let state = match shown.loader.state(request) {
                 tx_ui::Shown::Loading => State::Loading,
                 tx_ui::Shown::Placeholder => State::Failed,
-                tx_ui::Shown::Drawn(picture) => {
-                    let current = self
-                        .rendered
-                        .get(request)
-                        .filter(|rendered| Arc::ptr_eq(&rendered.picture, picture));
-                    let image = if let Some(rendered) = current {
-                        rendered.image.clone()
-                    } else {
-                        let image = draw::picture(Picture::clone(picture));
-                        self.rendered.insert(
-                            request.clone(),
-                            Rendered {
-                                picture: Arc::clone(picture),
-                                image: image.clone(),
-                            },
-                        );
-                        image
-                    };
-                    image.map_or(State::Failed, |image| State::Ready(Some(image)))
-                }
+                tx_ui::Shown::Drawn(image) => State::Ready(Some(Arc::clone(image))),
             };
             self.images.put(request, state);
         }
