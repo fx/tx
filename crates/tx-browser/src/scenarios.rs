@@ -29,7 +29,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 27] = [
+pub const SCENARIOS: [(&str, Scenario); 28] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -106,6 +106,10 @@ pub const SCENARIOS: [(&str, Scenario); 27] = [
     (
         "a plugin approved for fetch as true is shown that it can reach any address, fetches and streams from an origin no list names without credentials, and is still refused another scheme and credentials in the URL, still fails on a redirect, and is still blocked by the browser's cross-origin rules",
         anywhere,
+    ),
+    (
+        "the demonstration's request plugin, approved for any address, shows the status of an address pasted into it, the failure of one the browser's cross-origin rules block, and the refusal of another scheme",
+        addressed,
     ),
     (
         "a plugin calls the capability another provides, directly, through a provider that awaits it, and to a provider that awaits a host capability, which learns who called and is contained when it fails",
@@ -2044,7 +2048,7 @@ fn approved(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 
 fn launcher(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let mut page = open(context, "", TALL)?;
-    page.shows("launcher needs your approval")?;
+    displays(&mut page, "launcher needs your approval", ANY_ADDRESS)?;
     page.click()?;
     page.key(&letter("y").down)?;
     let listed = page.shows("> launcher")?;
@@ -2353,6 +2357,79 @@ fn anywhere(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     context.deployment.anywhere(&origin, &other)?;
     context.deployment.offer(&[fixtures::ANYWHERE])?;
     let outcome = reaching(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn submitted(page: &mut Page<'_>, url: &str, marker: &str, wanted: &str) -> Result<String, String> {
+    page.put(url)?;
+    page.key(&chord("v", "KeyV", 86, 2))?;
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    displays(page, marker, wanted)
+}
+
+const ANY_ADDRESS: &str =
+    "fetch: send HTTP requests to any address, including ones on your own machine and network";
+
+const READY: &str = "type or paste an address and press Enter to request it";
+
+fn approved_once(page: &mut Page<'_>) -> Result<String, String> {
+    let started = Instant::now();
+    loop {
+        if let Some(screen) = page.screen()? {
+            if screen.shows(READY) {
+                return Ok(String::from(
+                    "request was approved with the showcase marketplace, whose approval showed it reaching any address",
+                ));
+            }
+            if screen.shows("needs your approval") {
+                let asked = displays(page, "needs your approval", ANY_ADDRESS)?;
+                page.click()?;
+                page.key(&letter("y").down)?;
+                return Ok(asked);
+            }
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            return Err(String::from(
+                "request showed neither its approval nor its screen",
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn requesting(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let port = context.server.port;
+    let mut page = open(context, "?plugin=request", TALL)?;
+    let asked = approved_once(&mut page)?;
+    page.shows(READY)?;
+    let echo = format!("http://127.0.0.1:{port}{}", server::ECHO);
+    let fetched = submitted(
+        &mut page,
+        &echo,
+        "HTTP 200",
+        &format!("HTTP 200 from {echo}"),
+    )?;
+    let elsewhere = format!("http://localhost:{port}{}", server::ECHO);
+    let blocked = submitted(
+        &mut page,
+        &elsewhere,
+        "tx.fetch failed",
+        &format!("tx.fetch failed: the request to {elsewhere} failed"),
+    )?;
+    let schemed = submitted(
+        &mut page,
+        "ftp://example.com/",
+        "tx.fetch is refused",
+        "tx.fetch is refused: \"ftp://example.com/\" is not an absolute http or https URL without credentials",
+    )?;
+    page.close()?;
+    Ok(vec![asked, fetched, blocked, schemed])
+}
+
+fn addressed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer_only(&[fixtures::SHOWCASE])?;
+    let outcome = requesting(context);
     context.deployment.offer(&[])?;
     outcome
 }
