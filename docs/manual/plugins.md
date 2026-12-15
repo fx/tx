@@ -223,7 +223,7 @@ The order of `plugins` is the order plugins are listed in. A manifest that break
 
 - an element carrying a `package` member, with a diagnostic stating that the plugin targets an earlier major version of `tx` (`tx` 3 installs no dependencies and runs no install scripts);
 - a capability `tx` does not know, so that a plugin written for a later `tx` never runs with less than it declared;
-- a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
+- a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, an `images` that is neither `true` nor a non-empty array of `https` origins with nothing after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
 - a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself.
 
 `tx` writes nothing into a marketplace when it loads a plugin.
@@ -372,7 +372,7 @@ Any other animation is yours: change the description each time it should move, t
 
 ### Images
 
-`svg` is markup drawn without fetching anything it references. `src` is a PNG, JPEG, WebP, GIF or SVG file named relative to the plugin's entry; it must stay inside the marketplace and needs no capability. An image leaves its cells empty while it loads, and shows a placeholder, not a failure, when it cannot be read or decoded or is larger than 8 MiB. The picture is drawn scaled to fit inside the cells the image occupies, its proportions kept.
+`svg` is markup drawn without fetching anything it references. `src` is a PNG, JPEG, WebP, GIF or SVG file named relative to the plugin's entry; it must stay inside the marketplace and needs no capability. A plugin approved for [`images`](#pictures-from-the-network) may also give an `https` address, as [Remote images](#remote-images) describes. An image leaves its cells empty while it loads, and shows a placeholder, not a failure, when it cannot be read or decoded or is larger than 8 MiB. The picture is drawn scaled to fit inside the cells the image occupies, its proportions kept.
 
 An image is sized in one of three ways:
 
@@ -385,6 +385,23 @@ A picture's own size is measured in device-independent pixels, one pixel of the 
 Until its picture has loaded, and when it never will, an image counts as a square one row tall: given `width: 10`, it is 10 cells wide and as many rows as a square 10 cells wide; given neither, one row tall and as wide as a square that tall. When the picture arrives, `tx` asks for a new description and lays the image out with its proportions, so the screen settles once.
 
 `grow`, the stretch across a row or column and a layer's filling do not size an image. `tx` remembers each picture's proportions for as long as your plugin runs, up to 4,096 pictures, forgetting the one shown least recently first, so an image that leaves the screen and comes back is laid out at once. Your plugin is never told how large a picture is or whether it has loaded: it is asked for a new description, and for nothing else.
+
+#### Remote images
+
+A plugin approved for [`images`](#pictures-from-the-network) on an origin can show a picture from it by giving its address as `src`:
+
+```ts
+{ type: "image", src: "https://img.example.com/avatars/42.png", width: 6 }
+```
+
+`tx` requests, keeps, decodes and draws the picture itself. Your plugin never receives its bytes, is never told whether it loaded, and is asked for a new description when it arrives, as for any image; drawing the screen again requests nothing.
+
+- **Which addresses.** An absolute `https` address on an approved origin, with no user name or password in it and no longer than 2,048 characters, is requested. Any other address shows the placeholder and nothing is requested: an origin the plugin is not approved for, an address with credentials, one past the length bound, and an `http` address, which is not a file in the marketplace either. A remote image in nodes another plugin returned is judged by the approval of the plugin whose screen shows it.
+- **What is sent.** A `GET` of the address, with no cookie, no stored credential and no referrer. On the desktop a redirect is followed only to an address that passes the same checks, up to ten times; on the web no redirect is followed and a redirecting answer fails. On the web the page makes the request, so the browser's cross-origin rules apply: the picture's server must allow the deployment's origin to read it, or the picture fails.
+- **What is shown.** PNG, JPEG, WebP and GIF, recognised from the bytes received rather than the address or the headers; the first frame of an animated GIF. SVG from the network, a status outside the 200 range, more than 8 MiB received, and a picture stating more than 8,192 pixels a side or 256 MiB decoded all show the placeholder. A failure or refusal is never a plugin failure.
+- **What is kept.** Pictures received are kept while the plugin runs, up to 64 MiB, the least recently shown dropped first, and are not requested again while kept, however many images name them. They are dropped when the plugin is reloaded, fails or exits, and nothing is written to disk; on the web the browser's cache is not used, so a picture not kept is requested again.
+- **How many at once.** Six requests are in flight for one plugin; the others wait and start in the order their images appear. A request is cancelled when no visible image names its address any more, and when the plugin is reloaded, fails or exits. One picture is decoded at a time.
+- **How much is drawn.** A picture is drawn shrunk to the device pixels of its image's cells, never enlarged, and up to 128 MiB of such pixels, at four bytes a pixel, are drawn for one plugin. They are given out in the order of the description, judged from the size each file states: a picture that does not fit shows the placeholder while a later one that fits is still drawn, and the same images are drawn on every redraw until the visible remote images, their addresses or their cells change, or a picture arrives. Local files and `svg` do not count.
 
 ### Keys
 
@@ -573,6 +590,12 @@ These are the current limits; they may be tuned.
 | Keys one plugin stores | 10,000 |
 | Everything one plugin stores | 64 MiB, its keys and its values as stored |
 | One image file | 8 MiB |
+| One remote image | An address of 2,048 characters, and 8 MiB received |
+| Remote images kept for one plugin | 64 MiB received |
+| Remote image requests in flight for one plugin | 6, the rest waiting |
+| Remote pictures decoded at once for one plugin | 1 |
+| Remote pictures drawn for one plugin | 128 MiB of pixels, at four bytes a pixel |
+| One decoded raster picture | 8,192 pixels a side, and 256 MiB |
 | Proportions remembered for one plugin's images | 4,096 pictures, the least recently shown forgotten first |
 | One `fetch` response | 4 MiB |
 | One chunk of a streamed response | 64 KiB |
@@ -626,6 +649,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
     "browse": true,
     "storage": true,
     "fetch": ["https://api.example.com", "http://localhost:8080"],
+    "images": ["https://img.example.com"],
     "exec": ["git", "kubectl"],
     "plugins": true
   }
@@ -638,6 +662,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `browse` | `true` | `tx.browse(url)` |
 | `storage` | `true` | `tx.storage` |
 | `fetch` | non-empty array of `http` or `https` origins, or `true` | `tx.fetch(request)` to those origins, or to any `http` or `https` origin |
+| `images` | non-empty array of `https` origins, or `true` | [Remote images](#remote-images) from those origins, or from any `https` origin |
 | `exec` | non-empty array of program names | `tx.exec(request)` for those programs |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
 
@@ -672,12 +697,12 @@ Approving it lets the plugin reach any address it chooses, services on your own 
 
 A plugin that declares a capability or a `uses` does not run until you approve it. Approval is always your explicit act:
 
-- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` declared as `true` the statement that it can send requests to any address, and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` or `images` declared as `true` the statement of what it can then reach, and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
 - **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
 - **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
 - **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
 
-What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin, `true` in place of an origin list, another program, a new capability, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
+What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin for `fetch` or `images`, `true` in place of an origin list, another program, a new capability, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
 
 A withheld plugin stays listed and says how to approve it wherever it is asked for: `tx <plugin>` exits `1` naming `tx marketplace approve`, and the application shows the approval request.
 
@@ -868,6 +893,25 @@ const ask = async (question: string): Promise<void> => {
 - While the screen is shown, chunks are paced by drawing: chunks that arrive before the description that followed the previous delivery has been drawn are held and delivered together, followed by one description, so a fast stream asks for at most one description per frame.
 - An open stream is closed when its plugin fails, is reloaded or exits, and, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data, so a provider cannot return one or pass one on; [provided capabilities](#provided-capabilities) stay calls and their results.
+
+### Pictures from the network
+
+`images` lets a plugin show pictures from the network in its image nodes, as [Remote images](#remote-images) describes, and gives nothing else: it does not let the plugin read what the server answers, which needs `fetch`. It takes `https` origins, with nothing after the host and port, and an `http` origin makes the manifest invalid. It also takes `true`, for a plugin that cannot know where its pictures will come from, such as one that shows whatever a message links to; `true` allows any `https` origin and changes nothing else.
+
+Approval shows the two forms as it does for `fetch`. A list shows its origins:
+
+```text
+    images: load and show pictures from these origins
+      https://img.example.com
+```
+
+`true` shows one plain line:
+
+```text
+    images: load and show pictures from any https address, including ones on your own machine and network
+```
+
+A wider declaration — another origin, or `true` in place of a list — withholds the plugin until you approve it, with the line marked `(new)`.
 
 ### exec
 
