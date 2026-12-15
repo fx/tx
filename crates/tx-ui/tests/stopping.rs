@@ -4,7 +4,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -555,4 +555,45 @@ fn an_engine_that_stops_its_plugins_itself_quits_at_once() {
     assert!(last.quit);
     assert_eq!(text(last), "a 2");
     assert_eq!(world.stored("notes", "draft"), None);
+}
+
+#[test]
+fn a_write_still_being_performed_when_the_stop_ends_lands_before_the_quit_is_sent() {
+    let world = world(Limits::default());
+    let notes = world.launch(
+        "notes",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"notes\" }) });\ntx.stopping(() => { void tx.storage.write(\"draft\", \"saved\"); for (;;) {} });\n",
+    );
+    let sessions = world.sessions(&notes, &[]);
+    let quitting = Arc::new(AtomicBool::new(false));
+    let clock = world.clock.clone();
+    let seen = Arc::clone(&quitting);
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |_| {
+        clock.at(3_000);
+        assert!(!seen.load(Ordering::SeqCst));
+    }));
+    let stopping = Arc::clone(&world.stopping);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([Box::new(move || {
+            Waited::Message(Message::Stopping(stopping.quit(None)))
+        }) as Step]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        quitting.store(update.quit, Ordering::SeqCst);
+        updates.push(update);
+        true
+    }));
+    assert!(updates.last().is_some_and(|update| update.quit));
+    assert_eq!(
+        world.stored("notes", "draft"),
+        Some(String::from("\"saved\""))
+    );
+    assert_eq!(world.lines(), ["tx: notes did not finish stopping"]);
 }
