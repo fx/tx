@@ -80,8 +80,8 @@ fn run() -> Result<usize, String> {
     let executable = browser::executable(&root.join(BROWSERS))?;
     let deployment = fixtures::Deployment::write(&root)?;
     let server = server::Server::start(bundle, deployment.root())?;
-    let pictures = Loopback::start()?;
-    let stranger = Loopback::start()?;
+    let pictures = Loopback::start().map_err(|error| error.to_string())?;
+    let stranger = Loopback::start().map_err(|error| error.to_string())?;
     let mut failed = 0;
     for graphics in [Graphics::WebGpu, Graphics::WebGl2] {
         let mut browser = Browser::launch(&executable, graphics, pictures.fingerprint())?;

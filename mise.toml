@@ -74,8 +74,7 @@ description = "Run every test and hold line and function coverage at 100%"
 # Coverage exclusions, each with its reason:
 #   crates/tx-render: the renderer and shell need a window and a GPU; their tests run but are not counted.
 #   crates/tx-browser: the harness drives a real browser; check:web runs it against the built bundle.
-#   crates/tx-loopback: the loopback https server the tests and the harness request pictures from; it is test equipment, and its failure paths are the network's.
-env = { TX_COVERAGE_EXCLUDED = "/crates/(tx-render|tx-browser|tx-loopback)/" }
+env = { TX_COVERAGE_EXCLUDED = "/crates/(tx-render|tx-browser)/" }
 run = "cargo llvm-cov --workspace --locked --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
 
 [tasks."check:dependencies"]

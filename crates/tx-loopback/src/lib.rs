@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    error::Error,
     io::{self, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -142,15 +143,15 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    fn released(&self, path: &str) {
-        let mut state = self.lock();
-        let epoch = state.epoch;
-        while state.epoch == epoch && !state.released.iter().any(|released| released == path) {
-            state = self
-                .changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
+    fn released(&self, epoch: u64, path: &str) {
+        let held = |state: &mut State| {
+            state.epoch == epoch && !state.released.iter().any(|released| released == path)
+        };
+        drop(
+            self.changed
+                .wait_while(self.lock(), held)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 }
 
@@ -159,16 +160,6 @@ pub struct Loopback {
     fingerprint: String,
     origins: Vec<String>,
     shared: Arc<Shared>,
-}
-
-fn reason(phrase: u16) -> &'static str {
-    match phrase {
-        200 => "OK",
-        301 => "Moved Permanently",
-        302 => "Found",
-        404 => "Not Found",
-        _ => "Status",
-    }
 }
 
 fn head(stream: &mut impl Read) -> io::Result<String> {
@@ -207,9 +198,9 @@ fn written(stream: &mut impl Write, bytes: &[u8]) -> bool {
         .is_ok()
 }
 
-fn respond(stream: &mut impl Write, answer: &Answer, shared: &Shared, path: &str) -> bool {
+fn respond(stream: &mut impl Write, answer: &Answer, shared: &Shared, held: (u64, &str)) -> bool {
     let mut lines = vec![
-        format!("HTTP/1.1 {} {}", answer.status, reason(answer.status)),
+        format!("HTTP/1.1 {} Status", answer.status),
         String::from("connection: close"),
     ];
     if answer.declared {
@@ -225,52 +216,47 @@ fn respond(stream: &mut impl Write, answer: &Answer, shared: &Shared, path: &str
             .iter()
             .map(|(name, value)| format!("{name}: {value}")),
     );
-    let text = format!("{}\r\n\r\n", lines.join("\r\n"));
+    let mut bytes = format!("{}\r\n\r\n", lines.join("\r\n")).into_bytes();
+    bytes.extend_from_slice(&answer.body);
     if answer.pace == Pace::Held {
-        shared.released(path);
+        shared.released(held.0, held.1);
     }
-    if !written(stream, text.as_bytes()) {
-        return false;
-    }
-    if answer.pace != Pace::Slow {
-        return written(stream, &answer.body);
-    }
-    for piece in answer.body.chunks(SLOW_PIECE) {
+    let slow = answer.pace == Pace::Slow;
+    let piece = if slow { SLOW_PIECE } else { bytes.len() };
+    for piece in bytes.chunks(piece) {
         if !written(stream, piece) {
             return false;
         }
-        thread::sleep(SLOW_PAUSE);
+        if slow {
+            thread::sleep(SLOW_PAUSE);
+        }
     }
     true
 }
 
 fn serve(stream: TcpStream, config: Arc<ServerConfig>, origin: usize, shared: &Shared) {
-    let Ok(connection) = ServerConnection::new(config) else {
-        return;
-    };
-    let socket = stream.try_clone();
+    let connection = ServerConnection::new(config).expect("a TLS connection is made");
     let mut tls = StreamOwned::new(connection, stream);
     let Ok(head) = head(&mut tls) else {
         return;
     };
     let received = parsed(origin, &head);
     let path = received.path.clone();
-    let answer = {
+    let (epoch, answer) = {
         let mut state = shared.lock();
         state.received.push(received);
-        let answer = state.answers.get(&path).cloned();
+        let asked = (state.epoch, state.answers.get(&path).cloned());
         drop(state);
         shared.changed.notify_all();
-        answer.unwrap_or_else(|| Answer::status(404))
+        asked
     };
-    let complete = respond(&mut tls, &answer, shared, &path);
+    let answer = answer.unwrap_or_else(|| Answer::status(404));
+    let complete = respond(&mut tls, &answer, shared, (epoch, &path));
     if complete {
         tls.conn.send_close_notify();
         drop(tls.flush());
     }
-    if let Ok(socket) = socket {
-        drop(socket.shutdown(Shutdown::Both));
-    }
+    drop(tls.sock.shutdown(Shutdown::Both));
     shared.change(|state| {
         if complete {
             state.finished.push(path);
@@ -293,31 +279,24 @@ fn listen(listener: TcpListener, config: &Arc<ServerConfig>, origin: usize, shar
 }
 
 impl Loopback {
-    pub fn start() -> Result<Self, String> {
+    pub fn start() -> Result<Self, Box<dyn Error + Send + Sync>> {
         let CertifiedKey { cert, signing_key } =
-            generate_simple_self_signed(vec![String::from("127.0.0.1")])
-                .map_err(|error| format!("no certificate could be made: {error}"))?;
+            generate_simple_self_signed(vec![String::from("127.0.0.1")])?;
         let certificate = cert.der().to_vec();
         let fingerprint = base64::engine::general_purpose::STANDARD
             .encode(Sha256::digest(signing_key.subject_public_key_info()));
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|error| format!("no TLS configuration could be made: {error}"))?
+            .with_safe_default_protocol_versions()?
             .with_no_client_auth()
-            .with_single_cert(vec![CertificateDer::from(certificate.clone())], key)
-            .map_err(|error| format!("the certificate cannot be served: {error}"))?;
+            .with_single_cert(vec![CertificateDer::from(certificate.clone())], key)?;
         let config = Arc::new(config);
         let shared = Arc::new(Shared::default());
         let mut origins = Vec::new();
         for origin in 0..2 {
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .map_err(|error| format!("no loopback port could be opened: {error}"))?;
-            let port = listener
-                .local_addr()
-                .map_err(|error| error.to_string())?
-                .port();
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let port = listener.local_addr()?.port();
             origins.push(format!("https://127.0.0.1:{port}"));
             listen(listener, &config, origin, &shared);
         }
@@ -415,6 +394,10 @@ impl Loopback {
     }
 
     pub fn until(&self, patience: Duration, done: impl Fn(&Self) -> bool) -> bool {
+        self.waited(patience, &done)
+    }
+
+    fn waited(&self, patience: Duration, done: &dyn Fn(&Self) -> bool) -> bool {
         let started = Instant::now();
         let mut state = self.shared.lock();
         loop {
