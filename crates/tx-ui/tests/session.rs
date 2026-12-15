@@ -1552,6 +1552,24 @@ fn the_loop_ticks_on_a_timeout_and_stops_when_either_side_closes() {
         &mut |_: Update| true,
     ));
     assert_eq!(idle.timeouts, [None]);
+    let linked = Market::new(
+        "tx.mount({ view: () => ({ type: \"text\", text: \"linked\", href: \"https://example.com/\", focus: true }) });\n",
+    );
+    let mut enter = key("enter");
+    if let Press::Key(pressed) = &mut enter {
+        pressed.seen = Some(String::from("https://example.com/"));
+    }
+    let mut followed = scripted(&clock, blink, vec![Waited::Message(Message::Press(enter))]);
+    let mut opened = Vec::new();
+    block_on(serve(
+        linked.sessions_tall(&clock),
+        &mut followed,
+        &mut |update: Update| {
+            opened.push(update.open.clone());
+            update.open.is_empty()
+        },
+    ));
+    assert_eq!(opened, [vec![], vec![String::from("https://example.com/")]]);
 }
 
 #[test]
