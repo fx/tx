@@ -617,7 +617,7 @@ changes:
     path: changes/0072-show-remote-images.md
     description: Let an image's src name an https address for a plugin approved for the images capability on its origin, which the host fetches without cookies, credentials or referrer, bounds, decodes, shrinks and keeps in memory for the plugin's run, showing the placeholder for every refusal and failure
     spec: ui
-    status: draft
+    status: complete
     depends_on: ["0069", "0071", "0073"]
   - id: "0073"
     name: let-a-plugin-allow-any-origin
