@@ -201,6 +201,9 @@ impl Shell {
     }
 
     fn pace(&mut self, aim: Option<Aim>) {
+        if self.stopping.asked() {
+            return;
+        }
         if let Some(aim) = aim {
             let now = self.pacer.input(Input::Pointer(aim));
             self.deliver(now);
@@ -386,7 +389,8 @@ impl Shell {
             target::closing(&self.stopping);
             return;
         }
-        if pressed == Press::Reserved(Reserved::Reload) && self.reloading() {
+        if pressed == Press::Reserved(Reserved::Reload) && self.reloading() || self.stopping.asked()
+        {
             return;
         }
         let pressed = pasted(pressed, || {
@@ -397,6 +401,9 @@ impl Shell {
     }
 
     fn paste(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let pasted = Press::Paste(text);
         self.pointer.key(self.frame.as_ref(), Some(&pasted));
         cx.notify();

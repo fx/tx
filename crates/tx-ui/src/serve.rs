@@ -79,18 +79,23 @@ fn update<E: Engine + Clone>(
     }
 }
 
-fn quietly<E: Engine + Clone>(sessions: &mut Sessions<E>, waited: &Waited) {
+fn quietly<E: Engine + Clone>(sessions: &mut Sessions<E>, waited: &Waited) -> bool {
     match waited {
         Waited::Message(Message::Resize(size)) => sessions.resized(*size),
         Waited::Message(Message::Cell(cell)) => sessions.measure(*cell),
         _ => {}
     }
+    matches!(
+        waited,
+        Waited::Message(Message::Press(_) | Message::Pointer(..))
+    )
 }
 
 async fn stopped<E: Engine + Clone>(
     sessions: &mut Sessions<E>,
     inbox: &mut dyn Inbox,
     send: &mut dyn FnMut(Update) -> bool,
+    answered: &mut bool,
 ) -> bool {
     loop {
         match sessions.halt().await {
@@ -99,7 +104,7 @@ async fn stopped<E: Engine + Clone>(
                 if waited == Waited::Closed {
                     return false;
                 }
-                quietly(sessions, &waited);
+                *answered |= quietly(sessions, &waited);
             }
             Halted::Quit => {
                 let quit = Update {
@@ -125,10 +130,9 @@ pub async fn serve<E: Engine + Clone>(
     sessions.wake().await;
     loop {
         if sessions.asked() {
-            if !stopped(&mut sessions, inbox, send).await {
+            if !stopped(&mut sessions, inbox, send, &mut answered).await {
                 return;
             }
-            answered = false;
             delivery = Delivery::Delivered;
             changed = true;
         }
@@ -137,7 +141,7 @@ pub async fn serve<E: Engine + Clone>(
         }
         let waited = inbox.wait(sessions.until()).await;
         if sessions.asked() {
-            quietly(&mut sessions, &waited);
+            answered |= quietly(&mut sessions, &waited);
             changed = false;
             continue;
         }

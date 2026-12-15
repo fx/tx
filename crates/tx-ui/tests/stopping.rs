@@ -492,3 +492,32 @@ fn a_plugin_opened_by_a_key_run_the_stop_overtook_is_not_opened() {
     );
     assert_eq!(block_on(sessions.halt()), Halted::Quit);
 }
+
+#[test]
+fn a_key_the_stop_ignores_is_still_answered_so_the_window_takes_the_next_one() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = world.sessions(&notes, &[&notes]);
+    let stopping = Arc::clone(&world.stopping);
+    let plugin = notes.plugin.clone();
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            Box::new(move || {
+                assert!(stopping.reload(&plugin));
+                Waited::Message(Message::Stopping(Duration::ZERO))
+            }) as Step,
+            key("b"),
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    let last = updates.last().expect("an update");
+    assert_eq!(text(last), " 1");
+    assert!(last.answered);
+    assert_eq!(world.stored("notes", "draft"), Some(String::from("\"\"")));
+}
