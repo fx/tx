@@ -1294,7 +1294,7 @@ mod tests {
             (
                 json!({ "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "href": "/full.png" }),
                 String::from(
-                    "root has href \"/full.png\", which is not an address tx opens: it is not an absolute address",
+                    "root has href \"/full.png\", which is not an address tx opens: it is not an address",
                 ),
             ),
             (

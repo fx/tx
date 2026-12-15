@@ -1,14 +1,11 @@
-use url::{ParseError, Url};
+use url::Url;
 
 pub const ADDRESS_BOUND: usize = 2048;
 
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 pub fn address(text: &str) -> Result<String, String> {
-    let parsed = Url::parse(text).map_err(|error| match error {
-        ParseError::RelativeUrlWithoutBase => String::from("it is not an absolute address"),
-        other => format!("it is not an address: {other}"),
-    })?;
+    let parsed = Url::parse(text).map_err(|_| String::from("it is not an address"))?;
     if !SCHEMES.contains(&parsed.scheme()) {
         return Err(format!(
             "its scheme {} is not http, https or mailto",
@@ -62,9 +59,9 @@ mod tests {
                 Ok("https://example.com:8080/x"),
             ),
             ("https://example.com:443/", Ok("https://example.com/")),
-            ("/docs", Err("it is not an absolute address")),
-            ("example.com/docs", Err("it is not an absolute address")),
-            ("", Err("it is not an absolute address")),
+            ("/docs", Err("it is not an address")),
+            ("example.com/docs", Err("it is not an address")),
+            ("", Err("it is not an address")),
             (
                 "javascript:alert(1)",
                 Err("its scheme javascript is not http, https or mailto"),
@@ -97,11 +94,8 @@ mod tests {
                 "https://user:secret@example.com/",
                 Err("it carries a username or a password"),
             ),
-            ("http://", Err("it is not an address: empty host")),
-            (
-                "https://exa mple.com/",
-                Err("it is not an address: invalid international domain name"),
-            ),
+            ("http://", Err("it is not an address")),
+            ("https://exa mple.com/", Err("it is not an address")),
         ];
         for (text, wanted) in table {
             assert_eq!(

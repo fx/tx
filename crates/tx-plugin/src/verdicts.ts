@@ -50,19 +50,18 @@ interface Parsed {
   readonly password: string;
 }
 
-type Parser = new (text: string, base?: string) => Parsed;
+type Parser = new (text: string) => Parsed;
 
 const parser = intrinsic.read(globalThis, "URL") as Parser | undefined;
 
-const BASE = "http://tx.invalid/";
 const SCHEMES: readonly string[] = ["http:", "https:", "mailto:"];
 const FORBIDDEN_HOST = /[%<>^|]/u;
 
-const parsed = (text: string, base?: string): Parsed | undefined => {
+const parsed = (text: string): Parsed | undefined => {
   let address: Parsed | undefined;
   if (parser !== undefined) {
     try {
-      address = new parser(text, base);
+      address = new parser(text);
     } catch {
       address = undefined;
     }
@@ -72,14 +71,8 @@ const parsed = (text: string, base?: string): Parsed | undefined => {
 
 const addressed = (text: string, bound: number): string | undefined => {
   const address = parsed(text);
-  if (address !== undefined && FORBIDDEN_HOST.test(address.hostname)) {
+  if (address === undefined || FORBIDDEN_HOST.test(address.hostname)) {
     return "it is not an address";
-  }
-  if (address === undefined) {
-    if (parsed(text, BASE) === undefined) {
-      return "it is not an address";
-    }
-    return "it is not an absolute address";
   }
   if (!listed(SCHEMES, address.protocol)) {
     const scheme = address.protocol.slice(0, -1);

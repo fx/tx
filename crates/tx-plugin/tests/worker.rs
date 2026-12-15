@@ -46,8 +46,8 @@ const HARNESS: &str = r#"(() => {
   globalThis.postMessage = (text) => send(text);
   const parse = globalThis.parseUrl;
   globalThis.URL = class {
-    constructor(text, base) {
-      const parsed = parse(String(text), base === undefined ? null : String(base));
+    constructor(text) {
+      const parsed = parse(String(text));
       if (parsed === null) {
         throw new TypeError("Invalid URL");
       }
@@ -77,12 +77,8 @@ const HARNESS: &str = r#"(() => {
   };
 })()"#;
 
-fn parsed(text: &str, base: Option<&str>) -> Option<String> {
-    let address = match base {
-        Some(base) => Url::parse(base).and_then(|base| base.join(text)),
-        None => Url::parse(text),
-    }
-    .ok()?;
+fn parsed(text: &str) -> Option<String> {
+    let address = Url::parse(text).ok()?;
     let fields = json!({
         "href": address.as_str(),
         "protocol": format!("{}:", address.scheme()),
@@ -321,10 +317,8 @@ impl Page {
             ctx.globals()
                 .set("send", outgoing)
                 .expect("send is installed");
-            let parser = Function::new(ctx.clone(), |text: String, base: Option<String>| {
-                parsed(&text, base.as_deref())
-            })
-            .expect("a parse function");
+            let parser =
+                Function::new(ctx.clone(), |text: String| parsed(&text)).expect("a parse function");
             ctx.globals()
                 .set("parseUrl", parser)
                 .expect("the parser is installed");
@@ -4422,7 +4416,7 @@ fn an_address_opens_once_for_each_key_on_the_web_as_on_the_desktop() {
         format!(
             "refused: {} / {} / opened / {}",
             unopenable("its scheme file is not http, https or mailto"),
-            unopenable("it is not an absolute address"),
+            unopenable("it is not an address"),
             unopenable("its scheme javascript is not http, https or mailto"),
         )
     );
@@ -4507,11 +4501,7 @@ fn agreed(text: &str, worker: &str, honoured: bool) -> Result<(), String> {
         Ok(_) => format!("Error: {}", tx_plugin::browsed_again()),
         Err(reason) => format!("Error: {}", tx_plugin::unopenable(&reason)),
     };
-    let detailed = worker
-        .strip_prefix("Error: ")
-        .and_then(|refusal| refusal.strip_suffix("it is not an address"))
-        .is_some_and(|_| wanted.starts_with(&format!("{worker}: ")));
-    if worker == wanted || detailed {
+    if worker == wanted {
         Ok(())
     } else {
         Err(format!(

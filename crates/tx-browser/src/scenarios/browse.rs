@@ -93,9 +93,7 @@ fn wanted(text: &str, again: &str) -> String {
 }
 
 fn agrees(text: &str, worker: &str, again: &str) -> bool {
-    let wanted = squashed(&wanted(text, again));
-    let general = squashed(&tx_plugin::unopenable("it is not an address"));
-    worker == wanted || (worker == general && wanted.starts_with(&format!("{general}:")))
+    worker == squashed(&wanted(text, again))
 }
 
 fn tabled(screen: &str) -> Result<String, String> {
