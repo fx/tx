@@ -1,4 +1,3 @@
-let requested = "";
 let sent = 0;
 let answer = "type or paste an address and press Enter to request it";
 
@@ -10,17 +9,17 @@ const reason = (error: unknown): string => {
 };
 
 const request = (url: string): void => {
-  requested = url;
   sent += 1;
+  const mine = sent;
   answer = `requesting ${url}`;
   tx.fetch({ url }).then(
     (response) => {
-      if (requested === url) {
+      if (mine === sent) {
         answer = `HTTP ${response.status} from ${url}`;
       }
     },
     (error: unknown) => {
-      if (requested === url) {
+      if (mine === sent) {
         answer = reason(error);
       }
     },

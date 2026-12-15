@@ -235,3 +235,82 @@ fn the_demonstration_requests_any_address_typed_and_shows_a_refusal() {
     refused.requests("http://127.0.0.1:9/");
     refused.until("tx.fetch is refused: the plugin has not declared the fetch");
 }
+
+fn head(stream: &TcpStream) {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+        line.clear();
+    }
+}
+
+fn racing(late: &'static [u8]) -> (String, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let origin = format!("http://{}", listener.local_addr().expect("an address"));
+    let (heard, hearing) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let Ok((mut first, _)) = listener.accept() else {
+            return;
+        };
+        head(&first);
+        let _ = heard.send(());
+        let Ok((mut second, _)) = listener.accept() else {
+            return;
+        };
+        head(&second);
+        drop(second.write_all(
+            b"HTTP/1.1 418 I'm a teapot\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        ));
+        drop(second);
+        if released.recv().is_ok() {
+            drop(first.write_all(late));
+        }
+    });
+    (origin, hearing, release)
+}
+
+impl Rig {
+    fn settled(&mut self) {
+        while self.woken.try_recv().is_ok() {}
+    }
+
+    fn resumed(&mut self) {
+        self.woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the older request completes");
+        block_on(self.session.resume());
+    }
+}
+
+#[test]
+fn the_demonstration_ignores_an_answer_older_than_the_last_request() {
+    for late in [
+        &b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"[..],
+        &b""[..],
+    ] {
+        let (origin, hearing, release) = racing(late);
+        let mut rig = Rig::launched(
+            SOURCE,
+            Grant {
+                fetch: Origins::Any,
+                ..Grant::default()
+            },
+            "request.ts",
+            &[],
+        );
+        let url = format!("{origin}/same");
+        rig.requests(&url);
+        hearing
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the first request arrives");
+        rig.requests(&url);
+        rig.until(&format!("HTTP 418 from {url}"));
+        rig.settled();
+        release.send(()).expect("the server waits to answer late");
+        rig.resumed();
+        let text = rig.text().join("\n");
+        assert!(text.contains(&format!("HTTP 418 from {url}")), "{text}");
+        assert!(!text.contains("500") && !text.contains("failed"), "{text}");
+    }
+}
