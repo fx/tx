@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use tx_market::manifest::Manifest;
+use tx_market::manifest::{Manifest, Origins};
 use tx_plugin::{
     Admit, Desktop, Effect, Grant, Limits, Plugin, PluginInfo, Shelf, Shelving, Sizes, block_on,
 };
@@ -420,7 +420,24 @@ fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
             ("launcher", true, true),
             ("demo", false, false),
             ("words", false, false),
-            ("wordcount", false, false)
+            ("wordcount", false, false),
+            ("request", false, false)
+        ]
+    );
+    let fetch: Vec<(&str, &Origins)> = manifest
+        .plugins
+        .iter()
+        .filter(|plugin| !plugin.capabilities.fetch.is_empty())
+        .map(|plugin| (plugin.name.as_str(), &plugin.capabilities.fetch))
+        .collect();
+    assert_eq!(
+        fetch,
+        [
+            (
+                "demo",
+                &Origins::Listed(vec![String::from("http://127.0.0.1:7357")])
+            ),
+            ("request", &Origins::Any)
         ]
     );
 }

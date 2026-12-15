@@ -24,6 +24,12 @@
       "entry": "wordcount.ts",
       "description": "Counts the words you type by calling words",
       "uses": { "words": "^1.0.0" }
+    },
+    {
+      "name": "request",
+      "entry": "request.ts",
+      "description": "Requests any address you type and shows the answer",
+      "capabilities": { "fetch": true }
     }
   ]
 }

@@ -11,7 +11,7 @@ use std::{
 
 use tempfile::TempDir;
 use tx_plugin::{Desktop, Grant, Limits, Origins, Plugin, block_on};
-use tx_ui::{Launch, Modifiers, Session, Size, Steady, press};
+use tx_ui::{Launch, Modifiers, Press, Session, Size, Steady, press};
 
 const SIZE: Size = Size {
     columns: 60,
@@ -46,6 +46,10 @@ struct Rig {
 
 impl Rig {
     fn new(source: &str, grant: Grant) -> Self {
+        Self::launched(source, grant, "index.ts", &["stream"])
+    }
+
+    fn launched(source: &str, grant: Grant, entry: &str, args: &[&str]) -> Self {
         let market = copied(source);
         let (wake, woken) = mpsc::channel();
         let engine = Desktop::new("3.0.0-test", Limits::default()).serving(
@@ -59,12 +63,12 @@ impl Rig {
             Launch {
                 plugin: Plugin {
                     marketplace: market.path().to_path_buf(),
-                    entry: String::from("index.ts"),
+                    entry: entry.to_owned(),
                     grant,
                     ..Plugin::default()
                 },
                 name: String::from("demo"),
-                args: vec![String::from("stream")],
+                args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             },
             Rc::new(Steady::started()),
             SIZE,
@@ -180,4 +184,54 @@ fn the_demonstration_shows_a_stream_it_may_not_open_failing() {
     rig.key("c");
     rig.key("s");
     rig.until("failed: tx.fetch is refused");
+}
+
+fn answering() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let origin = format!("http://{}", listener.local_addr().expect("an address"));
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = BufReader::new(&stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+            line.clear();
+        }
+        drop(stream.write_all(
+            b"HTTP/1.1 418 I'm a teapot\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        ));
+    });
+    origin
+}
+
+impl Rig {
+    fn requests(&mut self, url: &str) {
+        block_on(self.session.press(&Press::Paste(url.to_owned())));
+        self.key("enter");
+    }
+}
+
+#[test]
+fn the_demonstration_requests_any_address_typed_and_shows_a_refusal() {
+    let origin = answering();
+    let mut rig = Rig::launched(
+        SOURCE,
+        Grant {
+            fetch: Origins::Any,
+            ..Grant::default()
+        },
+        "request.ts",
+        &[],
+    );
+    rig.until("type or paste an address and press Enter to request it");
+    let url = format!("{origin}/anything");
+    rig.requests(&url);
+    rig.until(&format!("HTTP 418 from {url}"));
+    rig.requests("ftp://example.com/");
+    rig.until("tx.fetch is refused: \"ftp://example.com/\" is not an absolute");
+    rig.until("http or https URL without credentials");
+    let mut refused = Rig::launched(SOURCE, Grant::default(), "request.ts", &[]);
+    refused.requests("http://127.0.0.1:9/");
+    refused.until("tx.fetch is refused: the plugin has not declared the fetch");
 }
