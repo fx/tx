@@ -5,12 +5,12 @@ use std::{
     net::{TcpListener, TcpStream},
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -60,13 +60,12 @@ const orders: Record<string, (order: any) => unknown> = {
     s.close();
     return texts;
   },
-  slow: async (order) => {
+  busy: async () => {
     const texts: string[] = [];
     for await (const chunk of current.body) {
       texts.push(chunk.text);
-      results.slow = { ok: [...texts] };
-      const end = Date.now() + order.ms;
-      while (texts.length === 1 && Date.now() < end) {}
+      results.busy = { ok: [...texts] };
+      if (texts.length === 1) void tx.sleep(1000);
     }
     return texts;
   },
@@ -103,18 +102,58 @@ tx.command(async (invocation) => {
 
 const PARAMETERS: [&str; 5] = ["body", "headers", "method", "ms", "stream"];
 
+type Trip = Box<dyn FnOnce() + Send>;
+
 #[derive(Clone, Default)]
-struct Manual(Arc<AtomicU64>);
+struct Manual {
+    millis: Arc<AtomicU64>,
+    trip: Arc<Mutex<Option<Trip>>>,
+}
+
+impl Manual {
+    fn trip(&self, trip: impl FnOnce() + Send + 'static) {
+        *self.trip.lock().expect("the trip") = Some(Box::new(trip));
+    }
+
+    fn tripped(&self) -> bool {
+        self.trip.lock().expect("the trip").is_none()
+    }
+}
 
 impl Clock for Manual {
     fn now(&self) -> Duration {
-        Duration::from_millis(self.0.load(Ordering::SeqCst))
+        let trip = self.trip.lock().expect("the trip").take();
+        if let Some(trip) = trip {
+            trip();
+        }
+        Duration::from_millis(self.millis.load(Ordering::SeqCst))
+    }
+}
+
+struct Posts {
+    count: Arc<AtomicU64>,
+    woken: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Posts {
+    fn woken(&self) {
+        self.woken
+            .lock()
+            .expect("the wakes")
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a delivery arrives");
+    }
+
+    fn reach(&self, count: u64) {
+        while self.count.load(Ordering::SeqCst) < count {
+            self.woken();
+        }
     }
 }
 
 struct Rig {
     isolate: DesktopIsolate,
-    woken: mpsc::Receiver<()>,
+    posts: Arc<Posts>,
     clock: Manual,
     _market: TempDir,
 }
@@ -124,11 +163,14 @@ impl Rig {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), SOURCE).expect("the entry is written");
         let (wake, woken) = mpsc::channel();
+        let count = Arc::new(AtomicU64::new(0));
+        let posted = Arc::clone(&count);
         let clock = Manual::default();
         let engine = Desktop::new("3.0.0-test", Limits::default())
             .timing(Arc::new(clock.clone()))
             .serving(
                 Some(Arc::new(move || {
+                    posted.fetch_add(1, Ordering::SeqCst);
                     let _ = wake.send(());
                 })),
                 Arc::new(Vec::new),
@@ -143,7 +185,10 @@ impl Rig {
             .expect("the plugin starts");
         Self {
             isolate,
-            woken,
+            posts: Arc::new(Posts {
+                count,
+                woken: Mutex::new(woken),
+            }),
             clock,
             _market: market,
         }
@@ -177,9 +222,7 @@ impl Rig {
             if result != Value::Null {
                 return result;
             }
-            self.woken
-                .recv_timeout(Duration::from_secs(10))
-                .expect("a delivery arrives");
+            self.posts.woken();
         }
     }
 
@@ -194,10 +237,25 @@ impl Rig {
     }
 
     fn delivered(&mut self) {
-        self.woken
-            .recv_timeout(Duration::from_secs(10))
-            .expect("a delivery arrives");
+        self.posts.woken();
         self.isolate.resume().expect("the delivery is taken");
+    }
+
+    fn arrived(&mut self, posts: u64) {
+        self.posts.reach(posts);
+        assert_eq!(self.isolate.resume(), Ok(true));
+    }
+
+    fn grown(&mut self, name: &str, past: u64) -> u64 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.delivered();
+            let now = self.result(name).as_u64().expect("a count");
+            if now > past {
+                return now;
+            }
+            assert!(Instant::now() < deadline, "{name} stayed at {past}");
+        }
     }
 
     fn command(&mut self, order: &Value) -> Value {
@@ -514,14 +572,12 @@ fn closing_after_the_server_ended_discards_the_chunks_still_held() {
         let source = streaming();
         let mut rig = Rig::new(fetching(&source.origin));
         opened(&mut rig, &source);
-        source.write(b"first");
-        rig.delivered();
-        source.write(b"second");
-        rig.delivered();
-        source.write(b"third");
-        rig.delivered();
+        for (posts, piece) in [(2, "first"), (3, "second"), (4, "third")] {
+            source.write(piece.as_bytes());
+            rig.posts.reach(posts);
+        }
         source.say(Say::End);
-        rig.delivered();
+        rig.arrived(5);
         let left = rig.act(&leaving);
         assert_ne!(left, Value::Null);
         assert_eq!(rig.act(&json!({ "next": true })), finished());
@@ -543,9 +599,9 @@ fn a_sleep_that_times_a_silent_stream_out_ends_its_loop_without_an_error() {
         rig.delivered();
     }
     source.write(b"early");
-    rig.delivered();
+    rig.arrived(2);
     assert_eq!(rig.result("timed"), Value::Null);
-    rig.clock.0.store(1000, Ordering::SeqCst);
+    rig.clock.millis.store(1000, Ordering::SeqCst);
     assert_eq!(rig.isolate.resume(), Ok(true));
     assert_eq!(rig.result("timed"), json!({ "ok": ["early"] }));
     source.closed();
@@ -690,9 +746,7 @@ fn held_chunks_wait_for_the_screen_to_be_drawn() {
     rig.press(&json!({ "next": true }));
     rig.isolate.hold(true);
     source.write(b"held");
-    rig.woken
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the piece arrives");
+    rig.posts.reach(2);
     assert_eq!(rig.isolate.resume(), Ok(false));
     assert_eq!(rig.result("next"), Value::Null);
     assert!(!rig.isolate.chunked());
@@ -831,11 +885,9 @@ fn every_chunk_ready_at_a_resume_reaches_the_plugin_in_that_one_resume() {
     opened(&mut rig, &source);
     rig.press(&json!({ "loop": 3 }));
     rig.isolate.hold(true);
-    for piece in [b"one", b"two", b"six"] {
+    for (posts, piece) in [(2, b"one"), (3, b"two"), (4, b"six")] {
         source.write(piece);
-        rig.woken
-            .recv_timeout(Duration::from_secs(10))
-            .expect("the piece arrives");
+        rig.posts.reach(posts);
     }
     assert_eq!(rig.isolate.resume(), Ok(false));
     rig.isolate.hold(false);
@@ -849,25 +901,22 @@ fn a_resume_delivers_only_what_had_arrived_when_it_began() {
     let source = streaming();
     let mut rig = Rig::new(fetching(&source.origin));
     opened(&mut rig, &source);
-    rig.press(&json!({ "slow": true, "ms": 300 }));
+    rig.press(&json!({ "busy": true }));
     source.write(b"first");
-    rig.woken
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the first piece arrives");
+    rig.posts.reach(2);
     let later = source.say.clone();
-    let writer = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(30));
+    let posts = Arc::clone(&rig.posts);
+    rig.clock.trip(move || {
         later
             .send(Say::Write(b"second".to_vec()))
             .expect("the source listens");
+        posts.reach(3);
     });
     assert_eq!(rig.isolate.resume(), Ok(true));
-    writer.join().expect("the writer ends");
-    assert_eq!(rig.result("slow"), json!({ "ok": ["first"] }));
-    let both = json!({ "ok": ["first", "second"] });
-    while rig.result("slow") != both {
-        rig.delivered();
-    }
+    assert!(rig.clock.tripped());
+    assert_eq!(rig.result("busy"), json!({ "ok": ["first"] }));
+    assert_eq!(rig.isolate.resume(), Ok(true));
+    assert_eq!(rig.result("busy"), json!({ "ok": ["first", "second"] }));
 }
 
 #[test]
@@ -880,10 +929,7 @@ fn keys_are_answered_and_views_drawn_between_resumes_while_a_server_writes_witho
     let mut counted = 0;
     for _ in 0..5 {
         assert_eq!(rig.act(&json!({ "same": true })), json!({ "ok": true }));
-        rig.delivered();
-        let now = rig.shown()["counted"].as_u64().expect("bytes were counted");
-        assert!(now > counted, "{now} after {counted}");
-        counted = now;
+        counted = rig.grown("counted", counted);
     }
     assert_eq!(
         rig.act(&json!({ "close": true })),
