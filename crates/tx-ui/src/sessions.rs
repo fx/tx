@@ -239,11 +239,11 @@ impl<E: Engine + Clone> Sessions<E> {
         self.addresses.extend(opens);
         let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
         let mut opened = None;
+        let asked = self.asked();
         for effect in effects {
             match effect {
                 Effect::Clipboard(text) => self.clipboard = Some(text),
-                Effect::Open(name) if !self.asked() => opened = Some(name),
-                Effect::Open(_) => {}
+                Effect::Open(name) => opened = (!asked).then_some(name).or(opened),
                 Effect::Browse(address) => self.addresses.push(address),
             }
         }

@@ -91,11 +91,17 @@ fn quietly<E: Engine + Clone>(sessions: &mut Sessions<E>, waited: &Waited) -> bo
     )
 }
 
+struct Progress {
+    answered: bool,
+    delivery: Delivery,
+    changed: bool,
+}
+
 async fn stopped<E: Engine + Clone>(
     sessions: &mut Sessions<E>,
     inbox: &mut dyn Inbox,
     send: &mut dyn FnMut(Update) -> bool,
-    answered: &mut bool,
+    progress: &mut Progress,
 ) -> bool {
     loop {
         match sessions.halt().await {
@@ -104,7 +110,7 @@ async fn stopped<E: Engine + Clone>(
                 if waited == Waited::Closed {
                     return false;
                 }
-                *answered |= quietly(sessions, &waited);
+                progress.answered |= quietly(sessions, &waited);
             }
             Halted::Quit => {
                 let quit = Update {
@@ -114,8 +120,32 @@ async fn stopped<E: Engine + Clone>(
                 send(quit);
                 return false;
             }
-            Halted::Reload(_) => return true,
+            Halted::Reload(_) => {
+                progress.delivery = Delivery::Delivered;
+                progress.changed = true;
+                return true;
+            }
         }
+    }
+}
+
+async fn next<E: Engine + Clone>(
+    sessions: &mut Sessions<E>,
+    inbox: &mut dyn Inbox,
+    send: &mut dyn FnMut(Update) -> bool,
+    progress: &mut Progress,
+) -> Option<Waited> {
+    loop {
+        (!sessions.asked() || stopped(sessions, inbox, send, progress).await).then_some(())?;
+        let shown =
+            !progress.changed || send(update(sessions, progress.answered, progress.delivery));
+        shown.then_some(())?;
+        let waited = inbox.wait(sessions.until()).await;
+        if !sessions.asked() {
+            return Some(waited);
+        }
+        progress.answered |= quietly(sessions, &waited);
+        progress.changed = false;
     }
 }
 
@@ -124,58 +154,46 @@ pub async fn serve<E: Engine + Clone>(
     inbox: &mut dyn Inbox,
     send: &mut dyn FnMut(Update) -> bool,
 ) {
-    let mut answered = false;
-    let mut delivery = Delivery::Delivered;
-    let mut changed = true;
+    let mut progress = Progress {
+        answered: false,
+        delivery: Delivery::Delivered,
+        changed: true,
+    };
     sessions.wake().await;
-    loop {
-        if sessions.asked() {
-            if !stopped(&mut sessions, inbox, send, &mut answered).await {
-                return;
-            }
-            delivery = Delivery::Delivered;
-            changed = true;
-        }
-        if changed && !send(update(&mut sessions, answered, delivery)) {
-            return;
-        }
-        let waited = inbox.wait(sessions.until()).await;
-        if sessions.asked() {
-            answered |= quietly(&mut sessions, &waited);
-            changed = false;
-            continue;
-        }
+    while let Some(waited) = next(&mut sessions, inbox, send, &mut progress).await {
         if let Waited::Message(message) = &waited
             && sessions.follow(message)
             && !send(update(&mut sessions, false, Delivery::Delivered))
         {
             return;
         }
-        answered = matches!(
+        progress.answered = matches!(
             waited,
             Waited::Message(Message::Press(_) | Message::Pointer(..))
         );
-        delivery = Delivery::Delivered;
-        changed = true;
+        progress.delivery = Delivery::Delivered;
+        progress.changed = true;
         match waited {
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
             Waited::Message(Message::Pointer(screen, pointed)) => {
-                delivery = sessions.point(screen, &pointed).await;
+                progress.delivery = sessions.point(screen, &pointed).await;
             }
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
             Waited::Message(Message::Cell(cell)) => sessions.measure(cell),
             Waited::Message(Message::ImageArrived(image)) => sessions.image_arrived(&image).await,
             Waited::Message(Message::Wake) => sessions.wake().await,
-            Waited::Message(Message::Drawn(mark)) => changed = sessions.drawn(mark).await,
+            Waited::Message(Message::Drawn(mark)) => {
+                progress.changed = sessions.drawn(mark).await;
+            }
             Waited::Message(Message::Stopping(_)) | Waited::Timeout => {}
             Waited::Closed => return,
         }
         if sessions.woken() {
-            changed = true;
+            progress.changed = true;
             sessions.wake().await;
         }
         if sessions.overdue() {
-            changed = true;
+            progress.changed = true;
             sessions.tick().await;
         }
     }
