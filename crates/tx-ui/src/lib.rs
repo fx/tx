@@ -6,9 +6,11 @@ mod grid;
 mod keys;
 mod layout;
 mod link;
+mod loader;
 mod picture;
 mod pointer;
 mod proportions;
+mod remote;
 mod selection;
 mod serve;
 mod session;
@@ -32,16 +34,18 @@ pub use layout::{
     Rect, Region, Run, Size, Spot, Stroke, Target, compose, layout,
 };
 pub use link::{ADDRESS_CELLS, AddressLine, Destinations, ENTER, destinations, shortened};
+pub use loader::{Loader, Wake};
 #[cfg(not(target_family = "wasm"))]
 pub use picture::load;
 pub use picture::{
-    ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Loaded, Picture, Request, State,
-    inline, oversized, rendered,
+    ASSET_BOUND, Assets, Cache, FONT_FAMILY, FONTS, Generation, Loaded, NOT_AN_ASSET, Picture,
+    Request, State, Stated, inline, oversized, rendered, shrunk, stated,
 };
 pub use pointer::{
     Aim, Button, Delivery, Keyed, Pointed, Pointer, Pointing, Reach, Released, Screen,
 };
 pub use proportions::{Arrival, CELL, Dimensions, Fingerprint, PROPORTIONS_BOUND, Proportions};
+pub use remote::{Command, DRAWN_BOUND, Decode, IN_FLIGHT, KEPT_BOUND, Remote, Shown, requested};
 pub use selection::{Selection, Shape};
 pub use serve::{Inbox, Message, Update, Waited, Waiting, serve};
 #[cfg(not(target_family = "wasm"))]

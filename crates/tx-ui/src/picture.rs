@@ -11,13 +11,13 @@ use std::{
     os::unix::fs::OpenOptionsExt,
 };
 
-use image::{ImageFormat, ImageReader, Limits};
+use image::{ImageFormat, ImageReader, Limits, imageops::FilterType};
 use resvg::{
     tiny_skia::{IntSize, Pixmap, Transform},
     usvg::{self, ImageHrefResolver, Options, Tree, fontdb},
 };
 
-use crate::{Dimensions, Source};
+use crate::{Dimensions, Source, layout::whole};
 
 pub const ASSET_BOUND: u64 = 8 * 1024 * 1024;
 pub const FONT_FAMILY: &str = "DejaVu Sans Mono";
@@ -28,6 +28,8 @@ pub const FONTS: [&[u8]; 2] = [
 const PIXEL_BOUND: u32 = 8192;
 const DECODED_BOUND: u64 = 256 * 1024 * 1024;
 const FORMATS: &str = "only PNG, JPEG, WebP, GIF and SVG images are shown";
+pub const NOT_AN_ASSET: &str = "a remote picture is not an asset";
+const REMOTE_FORMATS: &str = "only PNG, JPEG, WebP and GIF pictures are shown from the network";
 
 static FONT_DATABASE: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
     let mut fonts = fontdb::Database::new();
@@ -72,7 +74,11 @@ pub struct Request {
 impl Request {
     #[must_use]
     pub fn new(source: Source, width: u32, height: u32) -> Self {
-        let raster = matches!(&source, Source::Asset(src) if Format::of(src) != Some(Format::Svg));
+        let raster = match &source {
+            Source::Asset(src) => Format::of(src) != Some(Format::Svg),
+            Source::Refused(_) => true,
+            Source::Svg(_) | Source::Remote(_) => false,
+        };
         if raster {
             Self {
                 source,
@@ -216,17 +222,21 @@ fn bounded(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Loaded, String> {
+fn decoded(format: ImageFormat, bytes: &[u8]) -> Result<image::RgbaImage, String> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(PIXEL_BOUND);
     limits.max_image_height = Some(PIXEL_BOUND);
     limits.max_alloc = Some(DECODED_BOUND);
     reader.limits(limits);
-    let image = reader
+    Ok(reader
         .decode()
         .map_err(|error| error.to_string())?
-        .into_rgba8();
+        .into_rgba8())
+}
+
+fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Loaded, String> {
+    let image = decoded(format, bytes)?;
     let length = |pixels: u32| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX));
     let size = Dimensions::new(length(image.width()), length(image.height()))
         .ok_or(String::from("the image has no pixels"))?;
@@ -237,6 +247,91 @@ fn decode(format: ImageFormat, bytes: &[u8]) -> Result<Loaded, String> {
             height: image.height(),
             rgba: image.into_raw(),
         }),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stated {
+    format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Stated {
+    #[must_use]
+    pub fn size(self) -> Option<Dimensions> {
+        let length = |pixels: u32| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX));
+        Dimensions::new(length(self.width), length(self.height))
+    }
+
+    #[must_use]
+    pub fn fitted(self, width: u32, height: u32) -> (u32, u32) {
+        let (own, room) = (
+            (f64::from(self.width), f64::from(self.height)),
+            (f64::from(width), f64::from(height)),
+        );
+        let scale = (room.0 / own.0).min(room.1 / own.1).min(1.0);
+        let side = |length: f64, limit: u32| whole((length * scale).round()).clamp(1, limit);
+        (side(own.0, self.width), side(own.1, self.height))
+    }
+
+    #[must_use]
+    pub fn cost(self, width: u32, height: u32) -> u64 {
+        let (width, height) = self.fitted(width, height);
+        u64::from(width) * u64::from(height) * 4
+    }
+}
+
+fn signature(bytes: &[u8]) -> Option<ImageFormat> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(ImageFormat::Png)
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some(ImageFormat::Jpeg)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(ImageFormat::Gif)
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some(ImageFormat::WebP)
+    } else {
+        None
+    }
+}
+
+pub fn stated(bytes: &[u8]) -> Result<Stated, String> {
+    let format = signature(bytes).ok_or_else(|| String::from(REMOTE_FORMATS))?;
+    let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    let stated = Stated {
+        format,
+        width,
+        height,
+    };
+    stated
+        .size()
+        .ok_or(String::from("the image has no pixels"))?;
+    if width > PIXEL_BOUND
+        || height > PIXEL_BOUND
+        || u64::from(width) * u64::from(height) * 4 > DECODED_BOUND
+    {
+        return Err(format!(
+            "the picture states {width} by {height} pixels, more than the {PIXEL_BOUND} a side and {DECODED_BOUND} bytes decoded a picture may have"
+        ));
+    }
+    Ok(stated)
+}
+
+pub fn shrunk(bytes: &[u8], stated: Stated, width: u32, height: u32) -> Result<Picture, String> {
+    let image = decoded(stated.format, bytes)?;
+    let (fitted_width, fitted_height) = stated.fitted(width, height);
+    let image = if (fitted_width, fitted_height) == image.dimensions() {
+        image
+    } else {
+        image::imageops::resize(&image, fitted_width, fitted_height, FilterType::Triangle)
+    };
+    Ok(Picture {
+        width: image.width(),
+        height: image.height(),
+        rgba: image.into_raw(),
     })
 }
 
@@ -306,6 +401,7 @@ pub fn load(assets: &Assets, request: &Request) -> Result<Loaded, String> {
             let (format, bytes) = assets.read(src)?;
             draw(format, &bytes, request)
         }
+        Source::Remote(_) | Source::Refused(_) => Err(String::from(NOT_AN_ASSET)),
     }
 }
 
@@ -378,6 +474,12 @@ impl<T> Cache<T> {
             .filter(|_| generation == self.generation)
             .map(|state| *state = picture.map_or(State::Failed, State::Ready))
             .is_some()
+    }
+
+    pub fn put(&mut self, request: &Request, state: State<T>) {
+        if let Some(entry) = self.entries.get_mut(request) {
+            *entry = state;
+        }
     }
 
     #[must_use]

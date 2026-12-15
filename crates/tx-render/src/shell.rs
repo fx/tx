@@ -1,4 +1,4 @@
-use std::{borrow::Cow, mem, ops::Range, process::ExitCode, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, mem, ops::Range, process::ExitCode, sync::Arc};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle,
@@ -6,11 +6,12 @@ use gpui::{
     Pixels, Point, TitlebarOptions, UTF16Selection, Window, WindowBounds, WindowOptions, div, font,
     prelude::*, px, rgb, size,
 };
-use tx_plugin::Plugin;
+use tx_plugin::{Pictures, Plugin};
 use tx_ui::{
     Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Fingerprint, Frame, Input,
-    Keyed, Loaded, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released, Request,
-    Reserved, Size, Spot, Target, Theme, layout, lone_modifier, pasted, press,
+    Keyed, Loaded, Loader, Modifier, Modifiers, Node, Pacer, Picture, Pointer, Pointing, Press,
+    Released, Request, Reserved, Size, Source, Spot, State, Target, Theme, layout, lone_modifier,
+    pasted, press,
 };
 
 use crate::{
@@ -28,6 +29,12 @@ struct Shown {
     plugin: Plugin,
     run: u64,
     assets: Arc<Assets>,
+    loader: Loader,
+}
+
+struct Rendered {
+    picture: Arc<Picture>,
+    image: Drawn,
 }
 
 pub(crate) struct Shell {
@@ -37,12 +44,18 @@ pub(crate) struct Shell {
     frame: Option<Frame>,
     size: Option<Size>,
     images: Cache<Drawn>,
+    rendered: HashMap<Request, Rendered>,
+    woken: async_channel::Sender<()>,
     pacer: Pacer,
     answered: bool,
     paced: Option<u64>,
     cell: Option<Cell>,
     measured: Option<Dimensions>,
     pointer: Pointer,
+}
+
+fn remote(request: &Request) -> bool {
+    matches!(request.source, Source::Remote(_))
 }
 
 fn blank(size: Size) -> Frame {
@@ -91,6 +104,16 @@ impl Shell {
             }
         })
         .detach();
+        let (woken, wakes) = async_channel::unbounded();
+        cx.spawn(async move |this, cx| {
+            while wakes.recv().await.is_ok() {
+                while wakes.try_recv().is_ok() {}
+                if this.update(cx, Self::arrived).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             focus,
             link,
@@ -98,6 +121,8 @@ impl Shell {
             frame: None,
             size: None,
             images: Cache::default(),
+            rendered: HashMap::new(),
+            woken,
             pacer: Pacer::default(),
             answered: false,
             paced: None,
@@ -116,8 +141,17 @@ impl Shell {
         };
         if !same {
             self.images.clear();
+            self.rendered.clear();
+            let woken = self.woken.clone();
             self.shown = showing.map(|(plugin, run)| Shown {
                 assets: Arc::new(Assets::new(&plugin.marketplace, &plugin.entry)),
+                loader: Loader::new(
+                    Pictures::new(),
+                    plugin.grant.images.clone(),
+                    Arc::new(move || {
+                        let _ = woken.try_send(());
+                    }),
+                ),
                 plugin,
                 run,
             });
@@ -141,6 +175,10 @@ impl Shell {
         };
         if message == Message::Press(Press::Reserved(Reserved::Reload)) {
             self.images.clear();
+            self.rendered.clear();
+            if let Some(shown) = &mut self.shown {
+                shown.loader.reset();
+            }
         }
         self.link.send(message);
     }
@@ -237,11 +275,12 @@ impl Shell {
     fn load(&mut self, requests: &[Request], cx: &mut Context<Self>) {
         let fresh = self.images.want(requests);
         let generation = self.images.generation();
-        let Some(shown) = &self.shown else {
+        let Some(shown) = &mut self.shown else {
             return;
         };
+        shown.loader.want(requests);
         let run = shown.run;
-        for request in fresh {
+        for request in fresh.into_iter().filter(|request| !remote(request)) {
             let task = target::picture(
                 Arc::clone(&shown.assets),
                 shown.plugin.marketplace.clone(),
@@ -268,6 +307,60 @@ impl Shell {
             })
             .detach();
         }
+        self.pictured(requests);
+    }
+
+    fn pictured(&mut self, requests: &[Request]) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        self.rendered
+            .retain(|request, _| requests.contains(request));
+        for request in requests.iter().filter(|request| remote(request)) {
+            let state = match shown.loader.state(request) {
+                tx_ui::Shown::Loading => State::Loading,
+                tx_ui::Shown::Placeholder => State::Failed,
+                tx_ui::Shown::Drawn(picture) => {
+                    let current = self
+                        .rendered
+                        .get(request)
+                        .filter(|rendered| Arc::ptr_eq(&rendered.picture, picture));
+                    let image = if let Some(rendered) = current {
+                        rendered.image.clone()
+                    } else {
+                        let image = draw::picture(Picture::clone(picture));
+                        self.rendered.insert(
+                            request.clone(),
+                            Rendered {
+                                picture: Arc::clone(picture),
+                                image: image.clone(),
+                            },
+                        );
+                        image
+                    };
+                    image.map_or(State::Failed, |image| State::Ready(Some(image)))
+                }
+            };
+            self.images.put(request, state);
+        }
+    }
+
+    fn arrived(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        if !shown.loader.poll() {
+            return;
+        }
+        let run = shown.run;
+        for (url, size) in shown.loader.arrivals() {
+            self.link.send(Message::ImageArrived(Arrival {
+                run,
+                source: Fingerprint::of(&Source::Remote(url)),
+                size,
+            }));
+        }
+        cx.notify();
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {

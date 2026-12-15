@@ -91,8 +91,8 @@ mod web {
     };
     use tx_plugin::{Body, Deployment};
     use tx_ui::{
-        ASSET_BOUND, AddressLine, Assets, Frame, Loaded, Rect, Request, Source, Target, inline,
-        oversized, rendered,
+        ASSET_BOUND, AddressLine, Assets, Frame, Loaded, NOT_AN_ASSET, Rect, Request, Source,
+        Target, inline, oversized, rendered,
     };
 
     use crate::{
@@ -204,6 +204,7 @@ mod web {
                     Body::Over => Err(oversized()),
                 }
             }
+            Source::Remote(_) | Source::Refused(_) => Err(String::from(NOT_AN_ASSET)),
         }
     }
 

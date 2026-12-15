@@ -1,0 +1,327 @@
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use tx_plugin::Received;
+
+use crate::{
+    Dimensions, Picture, Placement, Request, Source,
+    layout::whole,
+    picture::{Stated, stated},
+};
+
+pub const KEPT_BOUND: u64 = 64 * 1024 * 1024;
+pub const IN_FLIGHT: usize = 6;
+pub const DRAWN_BOUND: u64 = 128 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct Decode {
+    pub ticket: u64,
+    pub request: Request,
+    pub bytes: Arc<[u8]>,
+    pub stated: Stated,
+}
+
+#[derive(Clone, Debug)]
+pub enum Command {
+    Start(String),
+    Cancel(String),
+    Decode(Decode),
+    Arrived(String, Option<Dimensions>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown<'a> {
+    Loading,
+    Drawn(&'a Arc<Picture>),
+    Placeholder,
+}
+
+#[derive(Debug)]
+struct Kept {
+    bytes: Arc<[u8]>,
+    stated: Stated,
+    shown: u64,
+}
+
+#[derive(Debug)]
+struct Drawn {
+    picture: Arc<Picture>,
+    cost: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct Remote {
+    wanted: Vec<Request>,
+    kept: HashMap<String, Kept>,
+    failed: HashSet<String>,
+    flight: Vec<String>,
+    waiting: Vec<String>,
+    granted: Vec<Request>,
+    over: HashSet<Request>,
+    broken: HashSet<Request>,
+    drawn: HashMap<Request, Drawn>,
+    pending: Vec<Request>,
+    decoding: Option<(u64, Request)>,
+    tickets: u64,
+    clock: u64,
+}
+
+fn address(request: &Request) -> Option<&str> {
+    match &request.source {
+        Source::Remote(url) => Some(url),
+        Source::Svg(_) | Source::Asset(_) | Source::Refused(_) => None,
+    }
+}
+
+fn drawable(request: &Request) -> bool {
+    request.width > 0 && request.height > 0
+}
+
+fn device(cells: u32, length: f32, scale: f32) -> u32 {
+    let cells = f32::from(u16::try_from(cells).unwrap_or(u16::MAX));
+    whole(f64::from((cells * length * scale).round()))
+}
+
+#[must_use]
+pub fn requested(placement: &Placement, width: f32, height: f32, scale: f32) -> Request {
+    if !placement.sized {
+        return Request::new(placement.source.clone(), 0, 0);
+    }
+    Request::new(
+        placement.source.clone(),
+        device(placement.area.width, width, scale),
+        device(placement.area.height, height, scale),
+    )
+}
+
+impl Remote {
+    pub fn want(&mut self, wanted: &[Request]) -> Vec<Command> {
+        let wanted: Vec<Request> = wanted
+            .iter()
+            .filter(|request| address(request).is_some())
+            .cloned()
+            .collect();
+        if wanted == self.wanted {
+            return Vec::new();
+        }
+        self.clock += 1;
+        let addresses: HashSet<&str> = wanted.iter().filter_map(address).collect();
+        for (url, kept) in &mut self.kept {
+            if addresses.contains(url.as_str()) {
+                kept.shown = self.clock;
+            }
+        }
+        self.failed.retain(|url| addresses.contains(url.as_str()));
+        self.broken.retain(|request| wanted.contains(request));
+        self.wanted = wanted;
+        let mut commands = self.allot();
+        commands.extend(self.requests());
+        commands
+    }
+
+    pub fn received(&mut self, url: &str, received: Received) -> Vec<Command> {
+        let Some(at) = self.flight.iter().position(|flying| flying == url) else {
+            return Vec::new();
+        };
+        self.flight.remove(at);
+        let kept = received.and_then(|bytes| stated(&bytes).map(|stated| (bytes, stated)));
+        let size = if let Ok((bytes, stated)) = kept {
+            self.keep(url, bytes, stated);
+            stated.size()
+        } else {
+            self.failed.insert(url.to_owned());
+            None
+        };
+        let mut commands = vec![Command::Arrived(url.to_owned(), size)];
+        commands.extend(self.allot());
+        commands.extend(self.started());
+        commands
+    }
+
+    pub fn decoded(&mut self, ticket: u64, picture: Result<Picture, String>) -> Vec<Command> {
+        let Some((_, request)) = self.decoding.take_if(|(current, _)| *current == ticket) else {
+            return Vec::new();
+        };
+        if !self.granted.contains(&request) {
+            return self.decode().into_iter().collect();
+        }
+        match picture {
+            Ok(picture) => {
+                let cost = u64::from(picture.width) * u64::from(picture.height) * 4;
+                let picture = Arc::new(picture);
+                self.drawn.insert(request, Drawn { picture, cost });
+            }
+            Err(_) => {
+                self.broken.insert(request);
+            }
+        }
+        self.decode().into_iter().collect()
+    }
+
+    pub fn reset(&mut self) -> Vec<Command> {
+        let commands = self.flight.drain(..).map(Command::Cancel).collect();
+        let tickets = self.tickets;
+        *self = Self {
+            tickets,
+            ..Self::default()
+        };
+        commands
+    }
+
+    #[must_use]
+    pub fn state(&self, request: &Request) -> Shown<'_> {
+        let failed = address(request).is_some_and(|url| self.failed.contains(url));
+        if failed || self.broken.contains(request) || self.over.contains(request) {
+            return Shown::Placeholder;
+        }
+        self.drawn
+            .get(request)
+            .map_or(Shown::Loading, |drawn| Shown::Drawn(&drawn.picture))
+    }
+
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        !self.flight.is_empty() || !self.waiting.is_empty() || self.decoding.is_some()
+    }
+
+    #[must_use]
+    pub fn kept(&self) -> u64 {
+        self.kept
+            .values()
+            .map(|kept| u64::try_from(kept.bytes.len()).unwrap_or(u64::MAX))
+            .sum()
+    }
+
+    #[must_use]
+    pub fn drawn(&self) -> u64 {
+        self.drawn.values().map(|drawn| drawn.cost).sum()
+    }
+
+    fn keep(&mut self, url: &str, bytes: Vec<u8>, stated: Stated) {
+        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        while self.kept() + length > KEPT_BOUND
+            && let Some(oldest) = self
+                .kept
+                .iter()
+                .min_by_key(|(_, kept)| kept.shown)
+                .map(|(url, _)| url.clone())
+        {
+            self.kept.remove(&oldest);
+        }
+        self.kept.insert(
+            url.to_owned(),
+            Kept {
+                bytes: Arc::from(bytes),
+                stated,
+                shown: self.clock,
+            },
+        );
+    }
+
+    fn allot(&mut self) -> Vec<Command> {
+        let mut left = DRAWN_BOUND;
+        let mut granted: Vec<Request> = Vec::new();
+        let mut over = HashSet::new();
+        let remote = self
+            .wanted
+            .iter()
+            .filter(|request| drawable(request))
+            .filter_map(|request| address(request).map(|url| (request, url)));
+        for (request, url) in remote {
+            if granted.contains(request) || over.contains(request) {
+                continue;
+            }
+            let cost = match (self.drawn.get(request), self.kept.get(url)) {
+                (Some(drawn), _) => drawn.cost,
+                (None, Some(kept)) => kept.stated.cost(request.width, request.height),
+                (None, None) => continue,
+            };
+            if cost <= left {
+                left -= cost;
+                granted.push(request.clone());
+            } else {
+                over.insert(request.clone());
+            }
+        }
+        self.drawn.retain(|request, _| granted.contains(request));
+        self.over = over;
+        self.pending = granted
+            .iter()
+            .filter(|request| {
+                !self.drawn.contains_key(*request)
+                    && !self.broken.contains(*request)
+                    && self
+                        .decoding
+                        .as_ref()
+                        .is_none_or(|(_, decoding)| decoding != *request)
+            })
+            .cloned()
+            .collect();
+        self.granted = granted;
+        self.decode().into_iter().collect()
+    }
+
+    fn decode(&mut self) -> Option<Command> {
+        if self.decoding.is_some() {
+            return None;
+        }
+        let (request, kept) = self.pending.iter().find_map(|request| {
+            let kept = self.kept.get(address(request)?)?;
+            Some((request.clone(), kept))
+        })?;
+        self.tickets += 1;
+        let decode = Decode {
+            ticket: self.tickets,
+            request: request.clone(),
+            bytes: Arc::clone(&kept.bytes),
+            stated: kept.stated,
+        };
+        self.pending.retain(|pending| *pending != request);
+        self.decoding = Some((self.tickets, request));
+        Some(Command::Decode(decode))
+    }
+
+    fn requests(&mut self) -> Vec<Command> {
+        let mut needed: Vec<String> = Vec::new();
+        for url in self.wanted.iter().filter_map(address) {
+            let drawn = self
+                .wanted
+                .iter()
+                .filter(|other| address(other) == Some(url))
+                .all(|other| drawable(other) && self.drawn.contains_key(other));
+            if !needed.iter().any(|known| known == url)
+                && !self.kept.contains_key(url)
+                && !self.failed.contains(url)
+                && !drawn
+            {
+                needed.push(url.to_owned());
+            }
+        }
+        let mut commands: Vec<Command> = Vec::new();
+        self.flight.retain(|url| {
+            let keep = needed.contains(url);
+            if !keep {
+                commands.push(Command::Cancel(url.clone()));
+            }
+            keep
+        });
+        self.waiting = needed
+            .into_iter()
+            .filter(|url| !self.flight.contains(url))
+            .collect();
+        commands.extend(self.started());
+        commands
+    }
+
+    fn started(&mut self) -> Vec<Command> {
+        let mut commands = Vec::new();
+        while self.flight.len() < IN_FLIGHT && !self.waiting.is_empty() {
+            let url = self.waiting.remove(0);
+            self.flight.push(url.clone());
+            commands.push(Command::Start(url));
+        }
+        commands
+    }
+}

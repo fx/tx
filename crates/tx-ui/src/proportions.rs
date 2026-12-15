@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
 
+use tx_plugin::{Origins, Remote, remote};
+
 use crate::Source;
 
 pub const PROPORTIONS_BOUND: usize = 4096;
@@ -54,8 +56,12 @@ impl Fingerprint {
     #[must_use]
     pub fn of(source: &Source) -> Self {
         let (vector, text) = match source {
-            Source::Svg(markup) => (true, markup),
-            Source::Asset(path) => (false, path),
+            Source::Svg(markup) => (true, markup.clone()),
+            Source::Asset(path) | Source::Refused(path) => (false, path.clone()),
+            Source::Remote(url) => match remote(url, &Origins::Any) {
+                Remote::Allowed(serialised) => (false, serialised),
+                Remote::Local | Remote::Refused(_) => (false, url.clone()),
+            },
         };
         Self {
             vector,

@@ -6502,10 +6502,12 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tx-loopback",
  "tx-market",
  "tx-plugin",
  "unicode-segmentation",
  "unicode-width",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

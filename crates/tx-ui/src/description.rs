@@ -1,6 +1,7 @@
 use std::{collections::HashMap, fmt};
 
 use serde_json::{Map, Number, Value};
+use tx_plugin::{Origins, Remote, remote};
 
 use crate::grid::{self, Grid};
 
@@ -86,6 +87,8 @@ pub struct Sizing {
 pub enum Source {
     Svg(String),
     Asset(String),
+    Remote(String),
+    Refused(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -489,9 +492,13 @@ impl Validator<'_> {
         let svg = members
             .string("svg")?
             .map(|svg| Source::Svg(svg.to_owned()));
-        let src = members
-            .string("src")?
-            .map(|src| Source::Asset(src.to_owned()));
+        let src = members.string("src")?.map(|src| {
+            if remote(src, &Origins::Any) == Remote::Local {
+                Source::Asset(src.to_owned())
+            } else {
+                Source::Remote(src.to_owned())
+            }
+        });
         let source = members.required("svg or src", svg.or(src), "an image node")?;
         Ok(Node {
             style: members.link()?,
