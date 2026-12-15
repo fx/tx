@@ -3806,6 +3806,10 @@ fn the_demonstration_wordcount_asks_for_its_greeting_while_it_evaluates_on_the_w
     let steps = [
         Step::Requests,
         Step::Settle(1, Settlement::Fulfil(Some(json!("words greets wordcount")))),
+        Step::Settle(
+            2,
+            Settlement::Fulfil(Some(json!("words has not been stopped yet"))),
+        ),
         Step::View,
     ];
     let on_desktop = stepped(&mut desktop, &steps);
@@ -3813,17 +3817,25 @@ fn the_demonstration_wordcount_asks_for_its_greeting_while_it_evaluates_on_the_w
     assert_eq!(on_the_web, on_desktop);
     assert_eq!(
         on_the_web[0],
-        Seen::Asked(Ok(vec![HostRequest {
-            id: 1,
-            member: String::from("call"),
-            argument: json!({ "provider": "words", "function": "greet", "args": [] }),
-        }]))
+        Seen::Asked(Ok(vec![
+            HostRequest {
+                id: 1,
+                member: String::from("call"),
+                argument: json!({ "provider": "words", "function": "greet", "args": [] }),
+            },
+            HostRequest {
+                id: 2,
+                member: String::from("call"),
+                argument: json!({ "provider": "words", "function": "recall", "args": [] }),
+            },
+        ]))
     );
-    let Seen::Replied(Ok(Reply::Value(view))) = &on_the_web[2] else {
+    let Seen::Replied(Ok(Reply::Value(view))) = &on_the_web[3] else {
         panic!("the view is described, not {on_the_web:?}");
     };
     assert!(
-        view.to_string().contains("words greets wordcount"),
+        view.to_string().contains("words greets wordcount")
+            && view.to_string().contains("words has not been stopped yet"),
         "{view}"
     );
 }

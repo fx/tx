@@ -2,6 +2,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs, future,
+    path::PathBuf,
     rc::Rc,
     sync::{
         Arc, Mutex, PoisonError,
@@ -961,4 +962,147 @@ fn a_quit_before_a_reload_is_driven_names_the_reloaded_plugin_as_not_notified() 
         world.lines(),
         ["tx: notes was stopped before it was notified"]
     );
+}
+
+fn demonstration(name: &str, entry: &str, storage: bool) -> Plugin {
+    Plugin {
+        identity: Identity {
+            marketplace: String::from("demo"),
+            plugin: name.to_owned(),
+        },
+        marketplace: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo"),
+        entry: entry.to_owned(),
+        grant: Grant {
+            storage: storage.then(|| format!("demo/{name}")),
+            ..Grant::default()
+        },
+        ..Plugin::default()
+    }
+}
+
+fn texts(node: &Value, into: &mut Vec<String>) {
+    if let Some(text) = node["text"].as_str() {
+        into.push(text.to_owned());
+    }
+    for child in node["children"].as_array().into_iter().flatten() {
+        texts(child, into);
+    }
+}
+
+fn described(handle: &mut Handle<Counted>) -> Vec<String> {
+    let mut found = Vec::new();
+    match block_on(handle.call(
+        Offer::Screen,
+        "view",
+        &[json!({ "columns": 80, "rows": 24 })],
+    )) {
+        Ok(Reply::Value(Value::Array(nodes))) => {
+            for node in &nodes {
+                texts(node, &mut found);
+            }
+        }
+        Ok(Reply::Value(node)) => texts(&node, &mut found),
+        other => panic!("the view must describe the screen, not {other:?}"),
+    }
+    found
+}
+
+fn showing(world: &World, handle: &mut Handle<Counted>, wanted: &str) -> Vec<String> {
+    loop {
+        block_on(handle.requests()).expect("the requests are taken");
+        block_on(handle.resume()).expect("the plugin resumes");
+        let found = described(handle);
+        if found.iter().any(|text| text == wanted) {
+            return found;
+        }
+        world
+            .woken
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("the screen never shows {wanted:?}: {found:?}"));
+    }
+}
+
+fn typed(handle: &mut Handle<Counted>, char: &str) {
+    let key = json!({ "key": char, "char": char, "ctrl": false, "alt": false, "shift": false, "meta": false });
+    handle
+        .call(Offer::Screen, "key", &[key])
+        .now()
+        .expect("the key is taken");
+    block_on(handle.requests()).expect("the requests are taken");
+}
+
+fn storage_screen(world: &World, plugin: &Plugin) -> Handle<Counted> {
+    let mut handle = world.start(plugin);
+    handle
+        .call(Offer::Screen, "open", &[json!(["storage"])])
+        .now()
+        .expect("the storage screen opens");
+    handle
+}
+
+#[test]
+fn the_demonstration_storage_screen_saves_its_draft_when_stopped_and_shows_it_restored() {
+    let world = world();
+    let demo = demonstration("demo", "index.ts", true);
+    let mut handle = storage_screen(&world, &demo);
+    showing(&world, &mut handle, "no draft was restored");
+    typed(&mut handle, "n");
+    typed(&mut handle, "n");
+    assert!(described(&mut handle).contains(&String::from("draft: kept between")));
+    assert_eq!(world.log.value("demo/demo", "draft"), None);
+    assert!(world.stopping.reload(&demo));
+    assert_eq!(world.settle(None), Halted::Reload(demo.identity.clone()));
+    assert_eq!(world.log.order(), ["demo/demo draft=\"kept between\""]);
+    drop(handle);
+    let mut fresh = block_on(world.routed.reload(&demo)).expect("the demo starts afresh");
+    fresh
+        .call(Offer::Screen, "open", &[json!(["storage"])])
+        .now()
+        .expect("the storage screen opens");
+    let found = showing(
+        &world,
+        &mut fresh,
+        "restored the draft saved when tx last stopped",
+    );
+    assert!(found.contains(&String::from("draft: kept between")));
+    assert_eq!(world.lines(), Vec::<String>::new());
+}
+
+#[test]
+fn a_reload_of_the_demonstration_wordcount_notifies_it_and_the_words_provider() {
+    let world = world();
+    let words = Plugin {
+        provides: true,
+        ..demonstration("words", "words.ts", true)
+    };
+    let mut wordcount = demonstration("wordcount", "wordcount.ts", false);
+    wordcount.grant.uses = vec![String::from("words")];
+    wordcount
+        .uses
+        .insert(String::from("words"), Arc::new(words.clone()));
+    let mut handle = world.start(&wordcount);
+    showing(&world, &mut handle, "words has not been stopped yet");
+    typed(&mut handle, "a");
+    typed(&mut handle, "b");
+    assert!(world.stopping.reload(&wordcount));
+    assert_eq!(
+        world.settle(None),
+        Halted::Reload(wordcount.identity.clone())
+    );
+    assert_eq!(
+        world.log.order(),
+        ["demo/words kept=\"ab\"", "demo/words stops=1"]
+    );
+    drop(handle);
+    let mut fresh = block_on(world.routed.reload(&wordcount)).expect("wordcount starts afresh");
+    showing(
+        &world,
+        &mut fresh,
+        "words was stopped 1 times and kept \"ab\"",
+    );
+    assert_eq!(
+        world.started(),
+        ["wordcount", "words", "wordcount", "words"]
+    );
+    assert_eq!(world.lines(), Vec::<String>::new());
 }

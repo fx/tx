@@ -1486,10 +1486,18 @@ fn the_demonstration_plugin_keeps_reads_lists_and_removes_values_on_a_screen_of_
         SIZE,
     ));
     assert_eq!(session.failure(), None);
+    woken.recv().expect("the draft is looked for");
+    block_on(session.resume());
     assert_eq!(
-        session.frame().text()[2],
-        "│nothing yet                                               │"
+        session.frame().text()[2..5],
+        [
+            "│nothing yet                                               │",
+            "│draft: empty, n adds a word                               │",
+            "│no draft was restored                                     │",
+        ]
     );
+    keys(&mut session, &["n", "n", "n", "n"]);
+    assert!(session.frame().text()[3].starts_with("│draft: kept between runs kept "));
     let mut shown = |name: &str| {
         keys(&mut session, &[name]);
         woken.recv().expect("the storage call completes");

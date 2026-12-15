@@ -21,8 +21,9 @@
     {
       "name": "words",
       "entry": "words.ts",
-      "description": "Counts words for other plugins and says who asked",
-      "provides": { "version": "1.0.0" }
+      "description": "Counts words for other plugins, says who asked, and keeps text for them when tx stops",
+      "provides": { "version": "1.0.0" },
+      "capabilities": { "storage": true }
     },
     {
       "name": "wordcount",

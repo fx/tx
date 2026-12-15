@@ -1,12 +1,15 @@
 interface Words {
   readonly count: (text: string) => Promise<number>;
   readonly greet: () => Promise<string>;
+  readonly keep: (text: string) => Promise<void>;
+  readonly recall: () => Promise<string>;
 }
 
 const words = tx.use<Words>("words");
 let text = "";
 let counted = "type to count words";
 let greeting = "asking words who is calling";
+let recalled = "asking words what it kept";
 
 const recount = (): void => {
   words.count(text).then(
@@ -37,6 +40,19 @@ words.greet().then(
   },
 );
 
+words.recall().then(
+  (answer) => {
+    recalled = answer;
+  },
+  (error: unknown) => {
+    recalled = String(error);
+  },
+);
+
+tx.stopping(async () => {
+  await words.keep(text);
+});
+
 tx.mount({
   view: (): Node => ({
     type: "col",
@@ -45,6 +61,7 @@ tx.mount({
       { type: "box", title: "text", children: [{ type: "text", text }] },
       { type: "text", text: counted },
       { type: "text", text: greeting, variable: "muted" },
+      { type: "text", text: recalled, variable: "muted" },
     ],
   }),
   key: typed,
