@@ -1,3 +1,5 @@
+mod addresses;
+
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
@@ -4308,27 +4310,6 @@ tx.mount({
 tx.provide({ open: () => tries("provided", [home]) });
 "#;
 
-const ADDRESSES: [&str; 18] = [
-    "https://example.com/docs",
-    "http://example.org",
-    "mailto:someone@example.com?subject=Hi",
-    "HTTPS://Example.COM/a b",
-    "https://b\u{fc}cher.example/",
-    "  https://example.com:8080/x  ",
-    "/docs",
-    "example.com/docs",
-    "",
-    "javascript:alert(1)",
-    "file:///etc/passwd",
-    "data:text/html,hi",
-    "https://user@example.com/",
-    "https://:secret@example.com/",
-    "http://",
-    "https://exa mple.com/",
-    "https://exa%20mple.com/",
-    "https://a|b.example/",
-];
-
 #[derive(Clone, Default)]
 struct Still(Arc<std::sync::atomic::AtomicU64>);
 
@@ -4339,10 +4320,7 @@ impl tx_plugin::Clock for Still {
 }
 
 fn table() -> String {
-    let long = format!("https://example.com/{}", "a".repeat(2049 - 20));
-    let mut listed: Vec<String> = ADDRESSES.iter().map(|text| (*text).to_owned()).collect();
-    listed.push(long);
-    Value::from(listed).to_string()
+    Value::from(addresses::addresses()).to_string()
 }
 
 fn browsing(grant: &Grant, clock: &Still) -> (DesktopIsolate, Page) {
@@ -4535,5 +4513,43 @@ fn the_worker_s_address_check_agrees_with_tx_plugin_s_on_one_table() {
     assert_eq!(
         page.effects,
         [Effect::Browse(String::from("https://example.com/docs"))]
+    );
+}
+
+#[test]
+fn the_address_table_holds_every_host_character_the_worker_forbids_and_an_overlong_address() {
+    let verdicts = include_str!("../src/verdicts.ts");
+    let line = verdicts
+        .lines()
+        .find(|line| line.starts_with("const FORBIDDEN_HOST"))
+        .expect("the worker names the host characters it forbids");
+    let characters = line
+        .strip_prefix("const FORBIDDEN_HOST = /[")
+        .and_then(|rest| rest.strip_suffix("]/u;"))
+        .unwrap_or_else(|| panic!("{line} is not a class of literal characters"));
+    assert!(
+        !characters.is_empty()
+            && !characters.starts_with('^')
+            && !characters.contains(['-', '\\', '[', ']']),
+        "{line} is not a class of literal characters"
+    );
+    let forbidden: Vec<char> = characters.chars().collect();
+    let listed = addresses::addresses();
+    let hosts: Vec<&str> = listed
+        .iter()
+        .filter_map(|text| text.split_once("://"))
+        .map(|(_, rest)| rest.split('/').next().unwrap_or_default())
+        .collect();
+    assert_ne!(forbidden, Vec::<char>::new());
+    for character in forbidden {
+        assert!(
+            hosts.iter().any(|host| host.contains(character)),
+            "no address in the table has {character} in its host"
+        );
+    }
+    assert!(
+        listed
+            .iter()
+            .any(|text| text.len() == tx_plugin::ADDRESS_BOUND + 1)
     );
 }

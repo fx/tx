@@ -1,3 +1,6 @@
+#[path = "../../tx-plugin/tests/addresses/mod.rs"]
+pub mod addresses;
+
 use std::{
     fs,
     io::Cursor,
@@ -137,37 +140,6 @@ tx.mount({
 "#;
 
 pub const BROWSING: &str = "browsing";
-
-pub const ADDRESSES: [&str; 18] = [
-    "https://example.com/docs",
-    "http://example.org",
-    "mailto:someone@example.com?subject=Hi",
-    "HTTPS://Example.COM/a b",
-    "https://b\u{fc}cher.example/",
-    "  https://example.com:8080/x  ",
-    "/docs",
-    "example.com/docs",
-    "",
-    "javascript:alert(1)",
-    "file:///etc/passwd",
-    "data:text/html,hi",
-    "https://user@example.com/",
-    "https://:secret@example.com/",
-    "http://",
-    "https://exa mple.com/",
-    "https://exa%20mple.com/",
-    "https://a|b.example/",
-];
-
-#[must_use]
-pub fn addresses() -> Vec<String> {
-    let mut listed: Vec<String> = ADDRESSES.iter().map(|text| (*text).to_owned()).collect();
-    listed.push(format!(
-        "https://example.com/{}",
-        "a".repeat(tx_plugin::ADDRESS_BOUND + 1 - "https://example.com/".len())
-    ));
-    listed
-}
 
 const BROWSING_PLUGIN: &str = r#"const origin = "ORIGIN";
 const to = (name: string): string => `${origin}OPENED${name}`;
@@ -1250,7 +1222,7 @@ impl Deployment {
             { "name": "browsing", "entry": "index.ts", "capabilities": { "browse": true } },
             { "name": "unbrowsing", "entry": "index.ts" },
         ] });
-        let table = serde_json::Value::from(addresses()).to_string();
+        let table = serde_json::Value::from(addresses::addresses()).to_string();
         let plugin = BROWSING_PLUGIN
             .replace("ORIGIN", origin)
             .replace("OPENED", crate::server::OPENED)

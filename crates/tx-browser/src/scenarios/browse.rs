@@ -104,7 +104,7 @@ fn tabled(screen: &str) -> Result<String, String> {
         .map(|(table, _)| table)
         .ok_or_else(|| format!("the screen shows no table: {flat}"))?;
     let results: Vec<&str> = table.split('|').collect();
-    let listed = fixtures::addresses();
+    let listed = fixtures::addresses::addresses();
     if results.len() != listed.len() {
         return Err(format!(
             "the worker answered {} of {} addresses",
