@@ -1,3 +1,6 @@
+#[path = "../../tx-plugin/tests/addresses/mod.rs"]
+pub mod addresses;
+
 use std::{
     fs,
     io::Cursor,
@@ -131,6 +134,48 @@ tx.mount({
     seen.push(happened.type === "click" ? `${happened.id}x${happened.count}` : `${happened.type}:${happened.id}`);
     if (happened.type === "submit") {
       mode = "main";
+    }
+  },
+});
+"#;
+
+pub const BROWSING: &str = "browsing";
+
+const BROWSING_PLUGIN: &str = r#"const origin = "ORIGIN";
+const to = (name: string): string => `${origin}OPENED${name}`;
+const table: string[] = TABLE;
+let keys = 0;
+let note = "none";
+const attempt = (url: string): string => {
+  try {
+    tx.browse(url);
+    return "returned";
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+const lines = (text: string): Node[] => {
+  const chunks: Node[] = [];
+  for (let at = 0; at < text.length; at += 70) {
+    chunks.push({ type: "text", text: text.slice(at, at + 70) });
+  }
+  return chunks;
+};
+tx.mount({
+  view: () => ({ type: "col", children: [{ type: "text", text: `keys ${keys} |` }, ...lines(note)] }),
+  key: (key: Key) => {
+    keys += 1;
+    if (key.key === "o") {
+      note = `o: ${attempt(to("keyed"))}`;
+    }
+    if (key.key === "t") {
+      note = `t: ${attempt(to("twice"))} / ${attempt(to("again"))}`;
+    }
+    if (key.key === "r") {
+      note = `r: ${attempt("file:///etc/passwd")} / ${attempt(to("after"))}`;
+    }
+    if (key.key === "escape") {
+      note = `escape: ${attempt(to("escaped"))} | table: ${table.map(attempt).join("|")} | end`;
     }
   },
 });
@@ -1169,6 +1214,24 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'));
         write(&anywhere.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn browse(&self, origin: &str) -> Result<(), String> {
+        let browsing = self.marketplace(BROWSING);
+        let manifest = json!({ "plugins": [
+            { "name": "browsing", "entry": "index.ts", "capabilities": { "browse": true } },
+            { "name": "unbrowsing", "entry": "index.ts" },
+        ] });
+        let table = serde_json::Value::from(addresses::addresses()).to_string();
+        let plugin = BROWSING_PLUGIN
+            .replace("ORIGIN", origin)
+            .replace("OPENED", crate::server::OPENED)
+            .replace("TABLE", &table);
+        write(
+            &browsing.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        write(&browsing.join("index.ts"), plugin.as_bytes())
     }
 
     pub fn offer_only(&self, offered: &[&str]) -> Result<(), String> {

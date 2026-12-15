@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::{Offer, chunk::HELD_BOUND};
+use crate::{ADDRESS_BOUND, Offer, address, chunk::HELD_BOUND};
 
 pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
 pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
@@ -38,6 +38,7 @@ impl Origins {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grant {
     pub clipboard: bool,
+    pub browse: bool,
     pub storage: Option<String>,
     pub fetch: Origins,
     pub exec: Vec<String>,
@@ -49,6 +50,7 @@ pub struct Grant {
 pub struct Context {
     pub headless: bool,
     pub key: bool,
+    pub browsed: bool,
 }
 
 impl Context {
@@ -66,6 +68,7 @@ impl Context {
         Self {
             headless: false,
             key: offer == Offer::Screen && keyed,
+            browsed: false,
         }
     }
 }
@@ -80,6 +83,7 @@ pub enum Target {
 pub enum Effect {
     Clipboard(String),
     Open(String),
+    Browse(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +156,20 @@ pub fn undeclared(provider: &str) -> String {
 fn unanswered(member: &str) -> String {
     format!(
         "tx.{member} is refused: it is honoured only while the plugin's screen answers a key the user pressed"
+    )
+}
+
+const UNOPENABLE: &str = "tx.browse is refused: the address cannot be opened because ";
+
+#[must_use]
+pub fn unopenable(reason: &str) -> String {
+    format!("{UNOPENABLE}{reason}")
+}
+
+#[must_use]
+pub fn browsed_again() -> String {
+    String::from(
+        "tx.browse is refused: one address is opened for each key the user presses, and this key has opened one",
     )
 }
 
@@ -278,6 +296,31 @@ impl Gate {
         Ok(())
     }
 
+    fn browsing(&self, context: Context) -> Result<(), String> {
+        if !self.grant.browse {
+            return Err(refused("browse"));
+        }
+        if context.headless {
+            return Err(unprovided(
+                "browse",
+                ", because a command has no window to open an address from",
+            ));
+        }
+        if !context.key {
+            return Err(unanswered("browse"));
+        }
+        Ok(())
+    }
+
+    pub fn browse(&self, context: Context, text: &str) -> Result<String, String> {
+        self.browsing(context)?;
+        let serialised = address(text).map_err(|reason| unopenable(&reason))?;
+        if context.browsed {
+            return Err(browsed_again());
+        }
+        Ok(serialised)
+    }
+
     pub fn storage(&self) -> Result<&str, String> {
         self.grant
             .storage
@@ -352,6 +395,11 @@ impl Gate {
         json!({
             "clipboard": verdict(self.clipboard(context, "")),
             "open": verdict(self.open(context)),
+            "browse": verdict(self.browsing(context)),
+            "browsed": context.browsed,
+            "unopenable": UNOPENABLE,
+            "again": browsed_again(),
+            "addressBound": ADDRESS_BOUND,
             "names": if self.grant.plugins { names } else { &[] },
             "uses": self.grant.uses,
             "bound": CLIPBOARD_BOUND,

@@ -5,7 +5,7 @@
 Add `tx.browse(url)`, a host capability beside `tx.clipboard.write` that opens an address in the user's browser, or mail client for `mailto`, from the plugin's own code. It is declared as `browse` and approved, honoured only while the plugin answers a key the user pressed and once for each such key, refused in a headless command as a capability that target does not provide, and held to the check [0069](./0069-open-links-on-nodes.md) defines for links. It returns nothing: the host opens the address as it opens a link, through the renderer on the desktop and in the page on the web, where nothing opens, and nothing fails, when the page holds no user activation. Implements the `browse` capability of [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities) and its member of [Plugin System: Plugin API](../specs/plugin-system/index.md#plugin-api), the opening of an address among the capabilities [UI: Paste](../specs/ui/index.md#paste) and [UI: Pointer Input](../specs/ui/index.md#pointer-input) do not count as a key press for, and the opening of web and mail addresses in [Architecture: Components](../specs/architecture/index.md#components).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0069
 
 ## Motivation
@@ -90,21 +90,21 @@ The capability follows `tx.clipboard.write` through every layer: a manifest memb
 
 ## Tasks
 
-- [ ] The capability in `tx-market`
-  - [ ] Read `browse: true` in a manifest's `capabilities`, refusing any other shape; record it in approvals; show its approval line, marked new when a declaration widens to it; manifest, approval and record tests
-- [ ] The gate and both engines in `tx-plugin`
-  - [ ] Grant and gate `browse` in the order the functional requirements give, with the address check from [0069](./0069-open-links-on-nodes.md) and one honoured call for each key; an effect carrying the serialised address
-  - [ ] Desktop: judge the call when it is made
-  - [ ] Web: verdicts covering `browse` and the key's one call; the worker's address check before forwarding; the host side's second check before the effect
-  - [ ] Refusal tests on both engines: undeclared, unapproved, in a headless command on the desktop, while answering no key — after a sleep, from a click, `enter` or `leave`, from `paste`, and as a provider answering a call — a refused address, and a second call for one key; the address table against the worker's check and the Rust function
-- [ ] Opening
-  - [ ] `tx-ui`: hand an honoured call's address to `tx-render` through the path [0069](./0069-open-links-on-nodes.md) adds; session tests with a fake engine for each Plugin System scenario of `browse`
-  - [ ] Browser scenarios under WebGPU and WebGL 2, opening only addresses the harness serves: a key opens the address, a second call for the key is refused, a refused address throws, a key the browser does not count opens nothing and throws nothing; every point of the verification gate
-- [ ] Declarations, demonstration and manual
-  - [ ] `plugins/api/tx.d.ts`: `browse(url: string): void` on `tx`
-  - [ ] Declare `browse` for a demonstration plugin, with a key that opens the selected address and a key that shows the refusal of an address the check refuses
-  - [ ] Describe `browse` in `docs/manual/plugins.md`
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] The capability in `tx-market`
+  - [x] Read `browse: true` in a manifest's `capabilities`, refusing any other shape; record it in approvals; show its approval line, marked new when a declaration widens to it; manifest, approval and record tests
+- [x] The gate and both engines in `tx-plugin`
+  - [x] Grant and gate `browse` in the order the functional requirements give, with the address check from [0069](./0069-open-links-on-nodes.md) and one honoured call for each key; an effect carrying the serialised address
+  - [x] Desktop: judge the call when it is made
+  - [x] Web: verdicts covering `browse` and the key's one call; the worker's address check before forwarding; the host side's second check before the effect
+  - [x] Refusal tests on both engines: undeclared, unapproved, in a headless command on the desktop, while answering no key — after a sleep, from a click, `enter` or `leave`, from `paste`, and as a provider answering a call — a refused address, and a second call for one key; the address table against the worker's check and the Rust function
+- [x] Opening
+  - [x] `tx-ui`: hand an honoured call's address to `tx-render` through the path [0069](./0069-open-links-on-nodes.md) adds; session tests with a fake engine for each Plugin System scenario of `browse`
+  - [x] Browser scenarios under WebGPU and WebGL 2, opening only addresses the harness serves: a key opens the address, a second call for the key is refused, a refused address throws, a key the browser does not count opens nothing and throws nothing; every point of the verification gate
+- [x] Declarations, demonstration and manual
+  - [x] `plugins/api/tx.d.ts`: `browse(url: string): void` on `tx`
+  - [x] Declare `browse` for a demonstration plugin, with a key that opens the selected address and a key that shows the refusal of an address the check refuses
+  - [x] Describe `browse` in `docs/manual/plugins.md`
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 

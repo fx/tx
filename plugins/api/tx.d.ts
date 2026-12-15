@@ -309,6 +309,7 @@ interface Tx {
   readonly input: (request: InputRequest) => Promise<string | undefined>;
   readonly grid: GridApi;
   readonly clipboard: Clipboard;
+  readonly browse: (url: string) => void;
   readonly storage: Storage;
   readonly fetch: Fetch;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;

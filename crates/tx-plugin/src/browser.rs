@@ -628,6 +628,18 @@ impl Page {
                     self.effects.borrow_mut().push(Effect::Open(text));
                 }
             }
+            "browse" => {
+                let Ok(text) = serde_json::from_str::<String>(&asked.json) else {
+                    return;
+                };
+                if let Ok(address) = self.gate.browse(context, &text) {
+                    self.context.set(Context {
+                        browsed: true,
+                        ..context
+                    });
+                    self.effects.borrow_mut().push(Effect::Browse(address));
+                }
+            }
             "list" => {
                 let outcome = self
                     .gate

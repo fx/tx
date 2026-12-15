@@ -1,3 +1,4 @@
+mod browse;
 mod links;
 
 use std::{
@@ -32,7 +33,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 29] = [
+pub const SCENARIOS: [(&str, Scenario); 30] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -63,6 +64,10 @@ pub const SCENARIOS: [(&str, Scenario); 29] = [
     (
         "a link opens from a click or Enter only as its address line showed it, once for a double click, by the topmost target, from an image drawn or not, as a provided node, on narrow and one-row screens, never typed ahead, under a dialog, from a focused select, without a user activation or as a refused href, and a mail address is recorded and not passed on, in a new page with no opener and no referrer, before a slow click handler returns, with its lines redrawn as the pointer moves them",
         links::links,
+    ),
+    (
+        "tx.browse opens one address for each key the user presses, after the approval request showed it, refuses a second call for the key, an address the check refuses and an undeclared plugin by throwing, and on Escape, which the browser does not count as a user activation, opens nothing and throws nothing, while the worker's address check agrees with tx-plugin's on one table",
+        browse::browse,
     ),
     (
         "dragging, an Alt-drag, a double and a triple click select on any screen and copy on release and on a Ctrl+Shift+C the page receives, leaving drawn lines out and a text node's own lines in, and any other key clears the selection and still reaches the plugin",

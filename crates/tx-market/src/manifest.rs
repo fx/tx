@@ -68,8 +68,13 @@ impl Origins {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a manifest capability declared as true and approved on its own"
+)]
 pub struct Capabilities {
     pub clipboard: bool,
+    pub browse: bool,
     pub storage: bool,
     pub fetch: Origins,
     pub exec: Vec<String>,
@@ -276,6 +281,7 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
         let field = format!("{field}.{name}");
         match name.as_str() {
             "clipboard" => capabilities.clipboard = flag(member, &field)?,
+            "browse" => capabilities.browse = flag(member, &field)?,
             "storage" => capabilities.storage = flag(member, &field)?,
             "plugins" => capabilities.plugins = flag(member, &field)?,
             "fetch" => {

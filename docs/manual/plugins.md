@@ -2,7 +2,7 @@
 
 This guide is for people who install plugins into `tx` 3 and for people who write them. Coming from `tx` 2? Read [Migrating from tx 2](#migrating-from-tx-2) first: no plugin written for `tx` 2 runs under `tx` 3.
 
-A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
+A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, your browser, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
 
 Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser.
 
@@ -423,7 +423,7 @@ type NodeEvent =
 - **What is shown.** Over a click target, `tx` shows the platform's pointing cursor and draws the theme's hover highlight over the topmost target's visible area, rounded when that node sets `round`. A hover region draws nothing of its own; draw what entering it reveals yourself.
 - **When nothing is delivered.** While a dialog from `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, and to a screen that is not shown or has failed, the pointer delivers nothing, shows no highlight and no pointing cursor, and moving it changes no region. The first movement after that delivers the `leave` and `enter` that bring the region up to date.
 - **Order.** Keys and pointer events arrive in the order they happened, each answered and drawn before the next.
-- **Not a key press.** A pointer event is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write` and `tx.plugins.open` are refused while `event` answers a `click`, an `enter` or a `leave`.
+- **Not a key press.** A pointer event is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write`, `tx.plugins.open` and `tx.browse` are refused while `event` answers a `click`, an `enter` or a `leave`.
 
 The keyboard must still operate everything, so give every click target and hover region a key that does the same thing; `tx` cannot know what a click means and does not check. `plugins/demo/pointer.ts` pairs each target and its region with a key.
 
@@ -448,6 +448,7 @@ A `text`, `row`, `col`, `box`, `layer`, `rule`, `spinner` or `image` node with `
 - **Ignored on interactive and grid nodes.** `href` on a `select`, `input`, `grid` or `grid-select` node is ignored, as every member a type does not define is: the node is no link, and keeps its own focus and Enter.
 - **Links from another plugin.** A link in nodes another plugin returned through [provides and uses](#provided-capabilities) opens like any other, running neither plugin.
 - **On the web.** The page opens the address in a new tab with no opener and no referrer, so the opened page gets no handle on `tx` and is not told where the link was. It does so only within your click or key press: if the browser holds no user activation for it, nothing opens.
+- **From code.** A plugin approved for `browse` can open an address from its own code with [`tx.browse`](#browse), under the same check, opened the same way.
 
 ### Paste
 
@@ -458,7 +459,7 @@ You paste text into a screen as into any text field, and the screen receives it 
 - **What arrives.** Each carriage return followed by a line feed, and each carriage return on its own, becomes a line feed; line feeds and tabs are kept; every other control character (U+0000 to U+001F, U+007F and U+0080 to U+009F) is removed. A paste that is empty once that is done is not delivered. Text longer than 1 MiB in UTF-8, once normalised, is dropped silently and whole: you are shown nothing and the plugin is told nothing. Only plain text is pasted; images, files and formatting are not.
 - **When nothing is delivered.** While the approval screen or a diagnostic is shown, and to a screen that is not shown or has failed.
 - **Order and selection.** A paste arrives in order with keys and pointer events, answered and drawn before the next, and clears the [selection](#selecting-and-copying) as a key does.
-- **Not a key press.** A paste is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write` and `tx.plugins.open` are refused while `paste` runs, whichever way you pasted.
+- **Not a key press.** A paste is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write`, `tx.plugins.open` and `tx.browse` are refused while `paste` runs, whichever way you pasted.
 
 ```ts
 let pasted = "";
@@ -498,7 +499,7 @@ interface Invocation {
 
 A command runs until the value it returned settles. A whole number from 0 to 255 is the exit status, and returning nothing is status 0. Any other value, an uncaught exception, or a rejection is written to standard error and exits `1`. The time bound applies to each synchronous run, not to the command's life, so a command may wait on input, a capability or another plugin for as long as it needs.
 
-A command that needs the user hands over to its screen: `invocation.open(args)` ends the command and opens the application on the plugin's screen, whose `open` receives `args`. Calling it when the plugin offers no screen is a failure. A command never draws in the terminal any other way, and the members that show something — `tx.select`, `tx.input`, `tx.grid.select`, `tx.plugins.open` — and `tx.clipboard.write` are refused in it. Commands do not exist on the web.
+A command that needs the user hands over to its screen: `invocation.open(args)` ends the command and opens the application on the plugin's screen, whose `open` receives `args`. Calling it when the plugin offers no screen is a failure. A command never draws in the terminal any other way, and the members that show something — `tx.select`, `tx.input`, `tx.grid.select`, `tx.plugins.open` — and `tx.clipboard.write` and `tx.browse` are refused in it. Commands do not exist on the web.
 
 ```ts
 const words = (text: string): number => text.split(/\s+/u).filter((word) => word.length > 0).length;
@@ -622,6 +623,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
   "entry": "deploy/index.ts",
   "capabilities": {
     "clipboard": true,
+    "browse": true,
     "storage": true,
     "fetch": ["https://api.example.com", "http://localhost:8080"],
     "exec": ["git", "kubectl"],
@@ -633,6 +635,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | Capability | Declared as | Gives |
 |---|---|---|
 | `clipboard` | `true` | `tx.clipboard.write(text)` |
+| `browse` | `true` | `tx.browse(url)` |
 | `storage` | `true` | `tx.storage` |
 | `fetch` | non-empty array of `http` or `https` origins, or `true` | `tx.fetch(request)` to those origins, or to any `http` or `https` origin |
 | `exec` | non-empty array of program names | `tx.exec(request)` for those programs |
@@ -669,7 +672,7 @@ Approving it lets the plugin reach any address it chooses, services on your own 
 
 A plugin that declares a capability or a `uses` does not run until you approve it. Approval is always your explicit act:
 
-- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability, every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` declared as `true` the statement that it can send requests to any address, and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` declared as `true` the statement that it can send requests to any address, and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
 - **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
 - **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
 - **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
@@ -699,6 +702,44 @@ tx.mount({
   },
 });
 ```
+
+### Browse
+
+`tx.browse(url)` opens an address from the plugin's own code: a web address in your browser, a `mailto` address in your mail client. It is what a key needs whose meaning the plugin decides — `o` on the selected row, a row action, a command in a palette — where a [link](#links) covers what you click.
+
+```ts
+const rows = [
+  { label: "the guide", address: "https://example.com/guide" },
+  { label: "write to us", address: "mailto:hello@example.com" },
+];
+let at = 0;
+let refused = "";
+
+tx.mount({
+  view: (): Node => ({ type: "text", text: refused === "" ? `o opens ${rows[at]?.label}` : refused }),
+  key: (pressed: Key): void => {
+    if (pressed.key === "j") {
+      at = (at + 1) % rows.length;
+    }
+    if (pressed.key === "o") {
+      try {
+        tx.browse(rows[at]?.address ?? "");
+        refused = "";
+      } catch (error) {
+        refused = error instanceof Error ? error.message : String(error);
+      }
+    }
+  },
+});
+```
+
+- **A key you press, once.** A call is honoured only while the plugin's screen is shown and answering a key you pressed or an event that key caused, and only once for each such key: a second call while answering the same key is refused. A call after a network response, a sleep or a dialog's result, from `view`, from a [pointer](#pointer) event, from [`paste`](#paste), or from a function another plugin [calls](#provided-capabilities), is refused. A refused call does not use up the key's one call.
+- **The check links use.** The address must pass the check of [Links](#links) — `http`, `https` or `mailto`, no username or password, at most 2,048 characters — and is opened as its serialisation. Any other address is refused with the reason: `tx.browse("file:///etc/passwd")` throws `tx.browse is refused: the address cannot be opened because its scheme file is not http, https or mailto`.
+- **It returns nothing.** `tx.browse` neither waits for the address to open nor says whether it did; a refusal throws when you call it, and nothing is reported afterwards. On the desktop the address is handed to the platform's handler for its scheme; where nothing can open it, nothing fails.
+- **Not in a command.** A command has no window to open an address from, so `tx.browse` is refused there as a capability the target does not provide. A command that needs a browser can run one through `exec`, declared and approved as such.
+- **On the web.** The page opens the address in a new tab with no opener and no referrer, within the user activation your key press gave it. A key the browser does not count as an activation, such as Escape, opens nothing: the call returns without an error as on the desktop, nothing fails, and the plugin is told nothing. The same happens when the activation lapsed while earlier input was being answered.
+
+Approving `browse` trusts the plugin to open addresses of its choosing when you press a key in it, without showing you the address first; what a key means is the plugin's to decide. `plugins/demo/links.ts` opens the focused link with `o` and shows the refusal of an address the check refuses with `x`.
 
 ### Storage
 
@@ -882,7 +923,7 @@ Approving `exec` of a general-purpose program approves whatever that program can
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 

@@ -13,7 +13,7 @@ use tempfile::TempDir;
 use tx_plugin::{
     CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation, Isolate,
     Limits, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo, RESPONSE_BOUND, Reply, Streams,
-    Terminal, block_on,
+    Terminal, block_on, browsed_again, unopenable,
 };
 
 const SCREEN: &str = r#"
@@ -72,6 +72,9 @@ const act = (order: any): Promise<unknown> => {
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
+  if (order.browse) return Promise.resolve(order.browse.map((url: string) => {
+    try { tx.browse(url); return "opened"; } catch (error) { return `${(error as Error).name}: ${(error as Error).message}`; }
+  }));
   if (order.storage) return tx.storage.read("key");
   if (order.hostile) return hostile();
   return Promise.resolve(null);
@@ -399,6 +402,78 @@ fn the_clipboard_is_written_only_while_a_key_is_answered() {
         rig.command(&json!({ "clip": "headless" })),
         [json!({ "error": "tx.clipboard.write is refused in a headless command" }).to_string()]
     );
+}
+
+fn opened(results: &[&str]) -> Value {
+    json!({ "ok": results })
+}
+
+const UNANSWERED: &str = "Error: tx.browse is refused: it is honoured only while the plugin's screen answers a key the user pressed";
+
+#[test]
+fn an_address_opens_once_for_each_key_as_its_serialisation_and_only_if_the_check_accepts_it() {
+    let server = serve(|_| vec![response("200 OK", &[], b"")]);
+    let mut rig = Rig::new(Grant {
+        browse: true,
+        fetch: Origins::Listed(vec![server.origin.clone()]),
+        ..Grant::default()
+    });
+    let again = format!("Error: {}", browsed_again());
+    assert_eq!(
+        rig.act(&json!({ "browse": ["HTTPS://Example.COM/a b", "https://example.com/", "file:///etc/passwd"] })),
+        opened(&["opened", &again, &format!("Error: {}", unopenable("its scheme file is not http, https or mailto"))])
+    );
+    assert_eq!(
+        rig.isolate.effects(),
+        [Effect::Browse(String::from("https://example.com/a%20b"))]
+    );
+    let refused = format!(
+        "Error: {}",
+        unopenable("its scheme file is not http, https or mailto")
+    );
+    assert_eq!(
+        rig.act(&json!({ "browse": ["file:///etc/passwd", "https://example.com/"] })),
+        opened(&[&refused, "opened"])
+    );
+    assert_eq!(
+        rig.isolate.effects(),
+        [Effect::Browse(String::from("https://example.com/"))]
+    );
+    let later = rig.act(&json!({
+        "after": { "url": format!("{}/", server.origin) },
+        "next": { "browse": ["https://example.com/"] },
+    }));
+    assert_eq!(later, opened(&[UNANSWERED]));
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(
+        rig.act(&json!({ "browse": [1] })),
+        opened(&["TypeError: tx.browse expects a string"])
+    );
+    assert_eq!(rig.isolate.effects(), []);
+    assert_eq!(
+        rig.command(&json!({ "browse": ["https://example.com/", "file:///etc/passwd"] })),
+        [json!({ "ok": [
+            "Error: tx.browse is refused: this target does not provide the browse capability, because a command has no window to open an address from",
+            "Error: tx.browse is refused: this target does not provide the browse capability, because a command has no window to open an address from",
+        ] })
+        .to_string()]
+    );
+    assert_eq!(rig.isolate.effects(), []);
+}
+
+#[test]
+fn browse_is_refused_by_name_when_it_is_not_granted_whatever_the_moment() {
+    let mut rig = Rig::new(Grant::default());
+    let undeclared = "Error: tx.browse is refused: the plugin has not declared the browse capability, or it was not approved";
+    assert_eq!(
+        rig.act(&json!({ "browse": ["https://example.com/", "file:///etc/passwd"] })),
+        opened(&[undeclared, undeclared])
+    );
+    assert_eq!(
+        rig.command(&json!({ "browse": ["https://example.com/"] })),
+        [json!({ "ok": [undeclared] }).to_string()]
+    );
+    assert_eq!(rig.isolate.effects(), []);
 }
 
 #[test]

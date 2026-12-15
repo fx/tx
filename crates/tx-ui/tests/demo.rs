@@ -933,7 +933,7 @@ fn the_demonstration_plugin_s_links_screen_opens_its_links_by_pointer_and_by_key
     let mut session = open_on(&Manual::default(), SIZE, &["links"]);
     assert_eq!(session.failure(), None);
     assert_eq!(
-        session.frame().text()[..16],
+        session.frame().text()[..17],
         [
             "╭─links────────────────────────────────────────────────────╮",
             "│ example.com                                              │",
@@ -948,9 +948,10 @@ fn the_demonstration_plugin_s_links_screen_opens_its_links_by_pointer_and_by_key
             "│                                                          │",
             "│                                                          │",
             "│ heard -                                                  │",
+            "│ browse -                                                 │",
             "╰──────────────────────────────────────────────────────────╯",
             "",
-            "j/k focus  enter open  Tab paste",
+            "j/k focus  enter open  o browse  x refused  Tab paste",
         ]
     );
     let mut pointer = Pointer::default();
@@ -1016,6 +1017,80 @@ fn the_demonstration_plugin_s_links_screen_opens_its_links_by_pointer_and_by_key
     assert_eq!(
         text[12],
         "│ heard click row x1                                       │"
+    );
+}
+
+fn browsing_demo(grant: Grant) -> Session<Desktop> {
+    block_on(Session::open(
+        Desktop::new("3.0.0-test", Limits::default()),
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: String::from("index.ts"),
+                grant,
+                ..Plugin::default()
+            },
+            name: String::from("demo"),
+            args: vec![String::from("links")],
+        },
+        Rc::new(Manual::default()),
+        SIZE,
+    ))
+}
+
+fn browse_lines(session: &Session<Desktop>) -> Vec<String> {
+    session.frame().text()[13..16]
+        .iter()
+        .filter(|line| line.starts_with('│'))
+        .map(|line| {
+            line.trim_matches(|character| character == '│' || character == ' ')
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn the_demonstration_plugin_s_links_screen_opens_the_focused_address_from_its_code() {
+    let mut session = browsing_demo(Grant {
+        browse: true,
+        ..Grant::default()
+    });
+    keys(&mut session, &["o"]);
+    assert_eq!(
+        session.effects(),
+        [Effect::Browse(String::from("https://example.com/"))]
+    );
+    keys(&mut session, &["j", "j", "j", "o"]);
+    assert_eq!(
+        session.effects(),
+        [Effect::Browse(String::from(
+            "mailto:links@example.com?subject=tx"
+        ))]
+    );
+    assert_eq!(
+        browse_lines(&session)[0],
+        "browse opened mailto:links@example.com?subject=tx"
+    );
+    keys(&mut session, &["x"]);
+    assert_eq!(session.effects(), []);
+    assert_eq!(
+        browse_lines(&session),
+        [
+            "browse tx.browse is refused: the address cannot be",
+            "opened because its scheme ftp is not http, https or",
+            "mailto",
+        ]
+    );
+    assert_eq!(session.opens(), Vec::<String>::new());
+    let mut refused = browsing_demo(Grant::default());
+    keys(&mut refused, &["o"]);
+    assert_eq!(refused.effects(), []);
+    assert_eq!(
+        browse_lines(&refused),
+        [
+            "browse tx.browse is refused: the plugin has not declared",
+            "the browse capability, or it was not approved",
+        ]
     );
 }
 

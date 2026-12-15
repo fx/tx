@@ -603,7 +603,7 @@ changes:
     path: changes/0070-let-plugins-open-addresses.md
     description: Add tx.browse, a declared and approved browse capability that opens an address a link could name from the plugin's own code, only while it answers a key and once for each key, refused in a headless command, returning nothing
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0069"]
   - id: "0071"
     name: size-images-by-their-proportions

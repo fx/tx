@@ -50,6 +50,7 @@ pub trait Directory {
 pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Grant {
     Grant {
         clipboard: capabilities.clipboard,
+        browse: capabilities.browse,
         storage: capabilities
             .storage
             .then(|| format!("{marketplace}/{plugin}")),

@@ -13,7 +13,7 @@ use crate::{
     server::{OPENED, Server},
 };
 
-const RECORDER: &str = r#"(() => {
+pub const RECORDER: &str = r#"(() => {
   const opened = [];
   const times = [];
   Object.defineProperty(window, "txOpened", { value: opened });
@@ -27,12 +27,12 @@ const RECORDER: &str = r#"(() => {
   };
 })();"#;
 const INACTIVE: &str = r#"Object.defineProperty(UserActivation.prototype, "isActive", { configurable: true, get: () => false });"#;
-const RECORDED: &str = "JSON.stringify(window.txOpened ?? [])";
+pub const RECORDED: &str = "JSON.stringify(window.txOpened ?? [])";
 const OPENED_AT: &str = "(window.txOpenedAt ?? []).at(-1) ?? null";
 const FRAMES: &str =
     "new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(0))))";
 const ISOLATED: &str = "JSON.stringify([window.opener === null, document.referrer])";
-const FEATURES: &str = "_blank noopener,noreferrer active";
+pub const FEATURES: &str = "_blank noopener,noreferrer active";
 const MAIL: &str = "mailto:links@example.com";
 const SETTLE: Duration = Duration::from_millis(400);
 const PATIENCE: Duration = Duration::from_secs(20);

@@ -159,6 +159,12 @@ const capabilities = (link: Link) => ({
       tell(link, "clipboard", text);
     },
   }),
+  browse: (url: string): void => {
+    if (typeof url !== "string") {
+      throw new intrinsic.typeError("tx.browse expects a string");
+    }
+    tell(link, "browse", url);
+  },
   storage: Object.freeze({
     read: (key: string): Promise<unknown> => guarded(() => storing(link, "read", key)),
     write: (key: string, value: unknown): Promise<void> =>

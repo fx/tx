@@ -35,8 +35,8 @@ pub use browser::{Deployment, Listing, Notify, Shelved, Web, WebIsolate};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, RESPONSE_BOUND, Target,
-    is_redirect, joined, listing, origin, overheld, oversized_clipboard, undeclared, unowned,
-    unprovided,
+    browsed_again, is_redirect, joined, listing, origin, overheld, oversized_clipboard, undeclared,
+    unopenable, unowned, unprovided,
 };
 pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};

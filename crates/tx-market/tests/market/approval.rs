@@ -120,6 +120,7 @@ fn declared_origins_are_compared_in_canonical_form() {
     assert!(covers(&canonical, &approved));
     let flags = Capabilities {
         clipboard: true,
+        browse: true,
         storage: true,
         plugins: true,
         ..Capabilities::default()
@@ -232,9 +233,43 @@ fn a_record_holds_the_approved_capabilities_per_plugin() {
 }
 
 #[test]
+fn browse_is_shown_recorded_and_withheld_until_approved() {
+    let manifest = parsed(&declaring(r#"{"browse": true}"#));
+    let mut record = Record::default();
+    let asked = request("tools", &manifest, &record);
+    assert_eq!(
+        asked.text(),
+        [
+            "Marketplace tools declares access that needs your approval:",
+            "  fetcher",
+            "    browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it",
+        ]
+    );
+    assert_ne!(standing(&manifest, 0, &record), Standing::Granted);
+    asked.grant(&mut record);
+    assert_eq!(standing(&manifest, 0, &record), Standing::Granted);
+    let text = record.to_text();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).expect("JSON"),
+        json!({ "plugins": { "fetcher": { "capabilities": { "browse": true } } } })
+    );
+    let read = Record::parse(text.as_bytes()).expect("the record reads back");
+    assert!(read.approved("fetcher").browse);
+    let narrower = parsed(&declaring(r#"{"clipboard": true}"#));
+    let mut clipped = Record::default();
+    request("tools", &narrower, &clipped).grant(&mut clipped);
+    let widened = parsed(&declaring(r#"{"clipboard": true, "browse": true}"#));
+    assert_eq!(
+        request("tools", &widened, &clipped).text()[3],
+        "    browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it (new)"
+    );
+    assert_ne!(standing(&widened, 0, &clipped), Standing::Granted);
+}
+
+#[test]
 fn the_request_marks_only_what_is_new_since_the_last_approval() {
     let everything = declaring(
-        r#"{"clipboard": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "plugins": true}"#,
+        r#"{"clipboard": true, "browse": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "plugins": true}"#,
     );
     let manifest = parsed(&everything);
     let fresh = request("tools", &manifest, &Record::default());
@@ -256,6 +291,7 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
             "Marketplace tools declares access that needs your approval:",
             "  fetcher",
             "    clipboard: write text to the clipboard while you press a key in it (new)",
+            "    browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it (new)",
             "    storage: keep values between runs (new)",
             "    fetch: send HTTP requests to these origins",
             "      https://a.example",
