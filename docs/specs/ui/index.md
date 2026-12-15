@@ -6,7 +6,7 @@ A plugin does not draw. It returns a description of its whole screen — a tree 
 
 This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, links, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; and [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; and [Change 0072](../../changes/0072-show-remote-images.md) plans remote images. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -134,8 +134,6 @@ type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type SpinnerNode = Style & Sizing & { type: "spinner" };
 type ImageNode = Sizing & {
   type: "image";
-  width: number;
-  height: number;
   /** Make the image a link to this address, as on Style. Owned by Links below. */
   href?: string;
   /** Take keys first, as the focused link. Only with href; owned by Links below. */
@@ -655,12 +653,31 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 
 ### Images
 
-- An image node MUST occupy exactly the `width` by `height` cells it declares, and MUST draw its picture scaled to fit inside that space with its proportions kept.
+- An image MUST occupy the cells this section decides, and no others: `grow`, the cross-axis stretch under [Cells and Layout](#cells-and-layout), and a layer's filling under [Description](#description) do not size it.
+  - Given both `width` and `height`, it occupies exactly that many cells.
+  - Given one of them, it occupies that many cells along that axis and, along the other, the number of cells that keeps its picture's proportions, to the nearest whole cell, a half rounding up, and at least one cell unless the given axis is zero.
+  - Given neither, it occupies its picture's own size in cells, to the nearest whole cell and at least one cell along each axis. When that is wider than the width its parent has for it, it occupies that width instead, and as many rows as keep the proportions, as when only `width` is given.
+- A picture's size in cells MUST be its size in pixels measured against a cell's, one pixel of the picture counting as one of the device-independent pixels the host draws cells in, so that it is the same on every display and every target. A raster picture's size is the width and height its file states, which are those it decodes to.
+- A vector picture's size MUST be resolved from the `width`, `height` and `viewBox` of its outermost element as follows. A length in another unit is converted to pixels as CSS converts it, at 96 pixels to the inch; a `width` or `height` that is not a length or a percentage counts as absent; and a `viewBox` whose width or height is zero or less counts as absent.
+  - With a `viewBox`, and neither `width` nor `height`, its size is the `viewBox`'s width and height.
+  - With a `viewBox` and exactly one of them, that one is its length, or, as a percentage, that share of the `viewBox`'s length on the same axis; the other is derived from it with the `viewBox`'s proportions.
+  - With a `viewBox` and both, each is its length, or, as a percentage, that share of the `viewBox`'s length on its axis.
+  - With no `viewBox`, and both a length, its size is those lengths.
+  - With no `viewBox`, and either absent or a percentage, a provisional size is taken first — a length as given, a percentage as that share of 100 pixels, an absent one as 100 pixels. Its size is then the extent of what it draws, from its origin to the furthest it draws to the right and downward, on both axes, replacing even a length that was given; when that extent is zero or less on either axis, the provisional size stands.
+  - A size that is zero or less on either axis — a resolved size, or the provisional size before what is drawn is measured — cannot be drawn, and shows the placeholder.
+- A size the host derives, or takes from a picture, MUST be no more cells along either axis than 8,192 device-independent pixels measure, the picture being fitted inside it as always; a `width` or `height` the plugin gives is not limited by this.
+- Until a picture's proportions are known, while it is loading, and when they never will be, while it shows the placeholder, it MUST count as a square whose side is one cell's height. When they become known, the host asks for a new description under [Screens](#screens), and the image is laid out with them.
+- Once known, a source's proportions MUST be kept for as long as the plugin runs, up to the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets, so that an image that leaves the screen and comes back is laid out with them at once.
+- The picture MUST be drawn scaled to fit inside the cells the image occupies, with its proportions kept.
+- How large a picture is, and whether it has loaded, MUST NOT be told to the plugin: it is asked for a new description, and for nothing else.
+- An image MUST be loaded only while some part of it is visible. One cut off entirely is not loaded, and keeps the size it has until it is.
 - `svg` supplies vector markup inline. It MUST be drawn without access to anything outside the markup itself: an external reference inside it MUST NOT be fetched.
-- `src` names a file by a path relative to the plugin's entry. It MUST resolve inside the plugin's marketplace after symbolic links are resolved; an absolute path, a path with a scheme, or a path that leaves the marketplace MUST be refused, and MUST NOT be read or requested.
-- PNG, JPEG, WebP, GIF and SVG files MUST be supported.
+- `src` names a file by a path relative to the plugin's entry, or an `https` address under [Remote Images](#remote-images). A path MUST resolve inside the plugin's marketplace after symbolic links are resolved; an absolute path, any other string with a scheme, or a path that leaves the marketplace MUST be refused, and MUST NOT be read or requested.
+- PNG, JPEG, WebP, GIF and SVG files MUST be supported. An animated picture is shown as its first frame.
+- A raster picture whose stated width or height, or whose decoded size, exceeds the bound Plugin System: Initial Limits sets MUST show the placeholder, judged from what its file states before it is decoded. A vector picture is drawn at the size it occupies on screen, no more than that bound's width and height, whatever size it resolves to.
+- A file named by `src` whose size exceeds the bound Plugin System: Initial Limits sets for one asset MUST NOT be read past that bound, nor decoded, and MUST show the placeholder, an SVG file as much as a raster one.
 - Reading an asset needs no capability: a plugin may show the files that ship with it.
-- An image that is still loading MUST leave its space empty, and MUST be drawn when it arrives. An image that cannot be loaded or decoded, or that exceeds the size bound, MUST show a placeholder in its space and MUST NOT be a plugin failure.
+- An image that is still loading MUST leave its space empty, and MUST be drawn when it arrives. An image that cannot be loaded or decoded, that exceeds a bound, or whose source is refused MUST show a placeholder in its space and MUST NOT be a plugin failure.
 - Vector images SHOULD be drawn sharp at the size they occupy on screen.
 
 #### Scenario: An asset outside the marketplace
@@ -668,6 +685,190 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - **GIVEN** a description with an image whose `src` is `../../secrets.png`
 - **WHEN** it is drawn
 - **THEN** nothing outside the marketplace is read, and the image's space shows the placeholder
+
+#### Scenario: An asset past its bound
+
+- **GIVEN** a marketplace holding `big.png` and `big.svg`, each one byte larger than the bound Plugin System: Initial Limits sets for one asset
+- **WHEN** a screen shows an image of each, on the desktop and in a browser
+- **THEN** neither file is read past that bound or decoded, and both images show the placeholder
+
+#### Scenario: One axis given
+
+- **GIVEN** an image with `src: "wide.png"` and `width: 20`, whose picture is 10 cells wide and 3 cells tall in the measure above, laid out at the top of a column
+- **WHEN** it is drawn while the picture loads, and again after it has loaded
+- **THEN** while it loads the image is 20 cells wide and as many rows tall as a square 20 cells wide, and nothing is drawn in it; once it has loaded, a new description is asked for and the image occupies 20 by 6 cells, the picture filling them
+
+#### Scenario: The height given
+
+- **GIVEN** an image with `src: "wide.png"` and `height: 3`, whose picture is 10 cells wide and 3 cells tall
+- **WHEN** it is drawn after the picture has loaded
+- **THEN** the image occupies 10 by 3 cells
+
+#### Scenario: Neither axis given
+
+- **GIVEN** a column 40 cells wide holding an image with `src: "badge.png"` and no `width` or `height`, whose picture is 6 cells wide and 2 cells tall, and a column 3 cells wide holding the same image
+- **WHEN** both are drawn after the picture has loaded
+- **THEN** the first image occupies 6 by 2 cells, and the second 3 by 1
+
+#### Scenario: A vector picture's size
+
+- **GIVEN** images with no `width` or `height`, where a cell is drawn 8.4 pixels wide and 20 tall, each holding in `svg` the markup of one row of the table below, the markup without a `viewBox` drawing a rectangle from 0,0 to 84,40 unless the row says otherwise
+- **WHEN** each is drawn
+- **THEN** each occupies the cells its row gives
+
+| Outermost element | Resolved size | Cells |
+|---|---|---|
+| `width="84" height="40"` | 84 by 40 | 10 by 2 |
+| `viewBox="0 0 84 40"` | 84 by 40 | 10 by 2 |
+| `width="42" viewBox="0 0 84 40"` | 42 by 20 | 5 by 1 |
+| `width="50%" viewBox="0 0 168 80"` | 84 by 40 | 10 by 2 |
+| `width="50%" height="50%" viewBox="0 0 168 80"` | 84 by 40 | 10 by 2 |
+| `width="84" height="50%" viewBox="0 0 100 80"` | 84 by 40 | 10 by 2 |
+| `width="auto" height="40" viewBox="0 0 84 40"` | 84 by 40 | 10 by 2 |
+| no `width`, `height` or `viewBox` | 84 by 40, what it draws | 10 by 2 |
+| `width="200"`, no `viewBox` | 84 by 40, what it draws | 10 by 2 |
+| `viewBox="0 0 0 40"` only | 84 by 40, what it draws | 10 by 2 |
+| no `width`, `height` or `viewBox`, drawing nothing | 100 by 100 | 12 by 5 |
+| `width="50%"`, no `viewBox`, drawing nothing | 50 by 100 | 6 by 5 |
+| `width="0" height="40"` | none | the placeholder, over a square |
+| `width="-42" viewBox="0 0 84 40"` | none | the placeholder, over a square |
+
+#### Scenario: A derived size is bounded
+
+- **GIVEN** an image with `width: 20` whose `svg` states `width="1"` and `height="100000000"`
+- **WHEN** it is drawn
+- **THEN** its height is the number of cells 8,192 pixels measure, the picture is fitted inside, and nothing fails
+
+#### Scenario: A picture that never loads
+
+- **GIVEN** an image with `src: "missing.png"` and `width: 10`, where the marketplace holds no such file, and an image with `src: "missing.png"` and no size
+- **WHEN** they are drawn
+- **THEN** each shows the placeholder over the size of a square: the first 10 cells wide and as many rows as a square 10 cells wide, and the second one row tall and as many cells wide as a square one row tall; and the plugin is told nothing
+
+#### Scenario: Growing does not size an image
+
+- **GIVEN** a row 40 cells wide holding an image with `src: "wide.png"`, `height: 3` and `grow: true`, whose picture is 10 cells wide and 3 cells tall, and a text node `end`
+- **WHEN** it is drawn after the picture has loaded
+- **THEN** the image occupies 10 by 3 cells and `end` begins in the eleventh cell
+
+#### Scenario: Proportions are remembered
+
+- **GIVEN** a plugin whose screen shows an image with `src: "wide.png"` and `width: 20` once its picture has loaded, and whose `key` handler removes the image on one key and brings it back on another
+- **WHEN** the user presses the two keys
+- **THEN** the description drawn after the second key lays the image out at 20 by 6 cells at once, with no square in between
+
+#### Scenario: The plugin learns nothing of a picture
+
+- **GIVEN** a plugin that records every call the host makes to it, showing an image with `src: "wide.png"` and `width: 20`
+- **WHEN** the picture loads
+- **THEN** the plugin is asked for one new description, and is called with nothing that names the picture, its size or that it loaded
+
+### Remote Images
+
+A plugin approved for `images` can show pictures from the network by naming their address in `src`. The host fetches, keeps, decodes and draws them itself, so a picture's bytes never reach the plugin and are not fetched again each time the screen is drawn.
+
+- A `src` that the [WHATWG URL Standard](https://url.spec.whatwg.org/) parses as an absolute URL whose scheme is `https` is a remote image. The host MUST request it only when the URL carries no username and no password, its serialisation is no longer than the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets for a remote image's address, and the plugin whose screen holds the image is approved for `images` on its origin, under [Plugin System: Capabilities](../plugin-system/index.md#capabilities). Otherwise the image is refused: nothing is requested, and it shows the placeholder. A URL with any other scheme, `http` included, is a string with a scheme, which [Images](#images) refuses.
+- A remote image in nodes another plugin returned, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities), MUST be judged against the approval of the plugin whose screen holds it, not of the plugin that returned it.
+- The host MUST request the picture with `GET` at the URL's serialisation, and MUST send no cookie, no stored credential, no referrer, and no header that identifies the user or the plugin beyond what the platform adds to every request it makes.
+- On the desktop, a redirect MUST be followed only when its target, resolved against the address that answered with it, passes every check the first bullet makes of a `src` before it is requested — the scheme `https`, no username and no password, a serialisation no longer than the bound on a remote image's address, and an origin the plugin is approved for under `images`, which under `true` is any `https` origin — and no more times than [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) lets one request follow redirects. A redirect whose target fails any of those checks MUST NOT be followed, nothing is requested from it, and the image fails. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all, and the image fails.
+- On the web, the page MUST request the picture itself, and the plugin's worker takes no part. The request is subject to the browser's cross-origin rules: the page can draw only a picture whose server allows the deployment's origin to read it, as it can read a `fetch` response only from such a server, and a picture the browser blocks fails.
+- A response whose status is not in the 200 range fails. A body longer than the bound Plugin System: Initial Limits sets MUST stop being received once it exceeds the bound, and the image fails.
+- The format MUST be recognised from the bytes received, not from the address or the response's headers. PNG, JPEG, WebP and GIF MUST be shown; any other format, SVG included, fails.
+- A picture's bytes and pixels MUST NOT reach the plugin, and drawing the screen again MUST NOT request a picture again.
+- A picture that was received MUST be kept for as long as the plugin runs, up to the bound Plugin System: Initial Limits sets for the bytes kept, the least recently shown dropped first, and MUST NOT be requested again while it is kept, however many images name it and however often. Kept pictures are dropped when the plugin is reloaded, fails or exits, and none is written to disk. Images that name one address while it is being received share that request. The host's own cache is the only one: on the web the page's request MUST NOT be answered from, or stored in, the browser's HTTP cache, so a picture that is not kept is requested again from its server on both targets.
+- No more remote requests than the bound Plugin System: Initial Limits sets MUST be in flight for one plugin at once, on both targets, whatever origins they name. A further request MUST wait, and when one in flight ends, the waiting request whose image comes first in the screen's current description MUST start next. On the web the browser also limits how many connections a page opens to one server; that limit is the browser's own, varies with the server's protocol, and is shared with everything else the page requests, and the host's bound holds whether or not the browser's is reached.
+- A request, waiting or in flight, MUST be cancelled once no visible image names its address — its image was cut off entirely, or left the description — and when the plugin is reloaded, fails or exits. Nothing more is received for it, what was received is discarded rather than kept, and an image that names the address again requests it again.
+- One plugin's remote pictures MUST be decoded no more at once than the bound Plugin System: Initial Limits sets, each from its received bytes, and a picture's decoded pixels MUST be released once it is shrunk to the size it is drawn at. Bytes still being received count against the bound on one remote image, and against the bytes kept only once the picture is received in full.
+- The pixels kept for drawing a remote picture are its pixels shrunk to fit the device pixels of the area its image occupies, never more than the picture's own, counted at four bytes a pixel, once for each address and drawn size however many images share them. One plugin's kept pixels MUST stay within the bound Plugin System: Initial Limits sets for remote pictures drawn, which is apart from the bound on the bytes kept. The visible remote images whose pictures have been received are given that budget in the order of the screen's current description: each whose shrunk picture fits in what is left takes its share, judged from the size the picture's file states before it is decoded, and each whose picture does not fit MUST show the placeholder, while a later one that fits is still drawn. The budget MUST be given out again only when the visible remote images, their addresses or their areas change, or a picture is received, and never when the screen is drawn again without such a change, so a screen over the budget shows the same images drawn and the same placeholders on every redraw, decoding and requesting nothing more. A shrunk picture whose image loses its share or is no longer visible MUST be released, and is made again from the kept bytes when an image naming it is given a share, or requested again when they are no longer kept.
+- Every term of what one plugin's remote images hold is bounded by Plugin System: Initial Limits, whatever its description: the bytes kept, the bytes being received for each request in flight, the pixels of each picture being decoded, and the pixels kept for drawing. Local assets and inline `svg` are drawn as [Images](#images) states and are not counted against these bounds.
+- A request has no time bound of its own: until it is answered, fails, or is cancelled, the image is loading.
+- A remote image that fails or is refused shows the placeholder, as [Images](#images) states, and is never a plugin failure.
+
+#### Scenario: Pictures drawn stay within their budget
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose screen is a layer holding twelve remote images, `/1.png` to `/12.png` in that order, each a cell narrower and shorter than the one before so that part of each is visible, and each picture's file stating a size whose shrunk picture at its image's area takes one eighth of the bound on remote pictures drawn, and all twelve within the bound on the bytes kept
+- **WHEN** every picture has been received, on the desktop and in a browser
+- **THEN** `/1.png` to `/8.png` are drawn and `/9.png` to `/12.png` show the placeholder
+- **WHEN** the plugin returns the same description after each of ten keys
+- **THEN** the same eight are drawn and the same four show the placeholder each time, no picture is decoded again, and nothing is requested
+- **WHEN** the plugin's next description no longer holds `/3.png`
+- **THEN** `/9.png` is drawn, decoded from the kept bytes without a request, and `/10.png` to `/12.png` still show the placeholder
+
+#### Scenario: A remote image is fetched once
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose screen shows an image with `src: "https://img.example.com/cat.png"` and `width: 20`, and whose `key` handler returns a new description on every key
+- **WHEN** the picture arrives, and the user then presses ten keys
+- **THEN** the server received one `GET` for `/cat.png`, carrying no cookie, no credential and no referrer; the picture is drawn; the plugin received nothing of it; and the ten keys requested nothing
+
+#### Scenario: An origin that was not declared
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, and a plugin that declares no `images`
+- **WHEN** each shows an image with `src: "https://img.example.org/cat.png"`
+- **THEN** nothing is requested from `img.example.org`, both images show the placeholder, and neither plugin fails
+
+#### Scenario: An origin that was not approved
+
+- **GIVEN** a running plugin approved for `images` on `https://img.example.com`, whose local source is edited to declare `https://img.example.org` as well
+- **WHEN** it shows an image with `src: "https://img.example.org/cat.png"` before it is reloaded
+- **THEN** nothing is requested and the image shows the placeholder; once reloaded, the plugin is withheld until the user approves the new origin
+
+#### Scenario: An address that is not https
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`
+- **WHEN** it shows images with `src` `http://img.example.com/cat.png` and `https://user@img.example.com/cat.png`
+- **THEN** nothing is requested, and both show the placeholder
+
+#### Scenario: A picture too large
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose server answers `/huge.png` with a body one byte longer than the bound, and `/wide.png` with a small PNG that states a width of 10,000 pixels
+- **WHEN** the plugin shows both
+- **THEN** receiving `/huge.png` stops once it exceeds the bound, `/wide.png` is not decoded, and both show the placeholder
+
+#### Scenario: A picture that cannot be shown
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose server answers `/page.png` with an HTML page, `/logo.png` with an SVG, `/gone.png` with status 404, and `/avatar` with a PNG
+- **WHEN** the plugin shows all four
+- **THEN** the first three show the placeholder, and the fourth is drawn though its address names no format
+
+#### Scenario: Redirects follow the target's rule
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose server redirects `/moved.png` to `/cat.png` on the same origin, `/away.png` to `https://img.example.org/cat.png`, `/userinfo.png` to `https://user@img.example.com/cat.png`, `/edge.png` to an address on the same origin whose serialisation is exactly the bound on a remote image's address, and `/long.png` to one a character longer
+- **WHEN** the plugin shows all five, on the desktop and in a browser
+- **THEN** on the desktop `/moved.png` and `/edge.png` draw the picture their targets serve, and `/away.png`, `/userinfo.png` and `/long.png` show the placeholder with nothing requested at their targets; in the browser all five show the placeholder
+
+#### Scenario: Requests in flight are bounded
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com` and `https://img.example.org`, whose screen shows eight visible remote images, `/1.png` to `/8.png` in that order, alternately on each origin, and whose servers hold every response open until told to answer
+- **WHEN** the screen is drawn, on the desktop and in a browser
+- **THEN** the two servers together have received six requests, for `/1.png` to `/6.png`
+- **WHEN** the server answers `/3.png`
+- **THEN** `/7.png` is requested next, and `/8.png` only when another request ends
+
+#### Scenario: A request no visible image needs is cancelled
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose screen shows `/slow.png`, which its server sends slowly
+- **WHEN** the plugin's next description no longer holds that image before the body is complete, on the desktop and in a browser
+- **THEN** the host closes the request, nothing of `/slow.png` is kept, and a description that shows it again requests `/slow.png` a second time
+- **WHEN** instead the plugin is reloaded while `/slow.png` is in flight
+- **THEN** the host closes the request, and `/slow.png` is requested again only when the reloaded plugin's screen shows it
+
+#### Scenario: A server that does not allow the page
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose server sends no cross-origin permission for `/cat.png`
+- **WHEN** the plugin shows it on the desktop and in a browser
+- **THEN** the desktop draws it, and the browser shows the placeholder
+
+#### Scenario: A kept picture is not fetched again
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose `key` handler removes an image of `https://img.example.com/cat.png` on one key and shows it again on another
+- **WHEN** the picture has arrived and the user presses the two keys, and then reloads the plugin
+- **THEN** the server received no request for the picture while the user pressed the keys, and one more after the reload
+
+#### Scenario: A remote image drawn by another plugin
+
+- **GIVEN** a plugin approved for `images` on `https://img.example.com` that returns an image of `https://img.example.com/cat.png` through `provides`, and a plugin with no `images` approval that uses it and puts that node on its screen
+- **WHEN** the screen is drawn
+- **THEN** nothing is requested, and the image shows the placeholder
 
 ### Failure Screen
 
@@ -777,6 +978,20 @@ Wherever a line cannot be shown, what it would announce does not open, so the ru
 
 An address too long for its line keeps its scheme and its whole host, where they fit, and loses the end of its path, because the host says where the address goes and the path says only what is asked of it there. Cutting at the screen's edge alone would show `https://example.com.attacker.example/` as `https://example.com…` on a narrow screen. When even the host does not fit, the line keeps the end of the host, which names whose it is, and marks what was left out at the start; it never shows the start of a host that could be read as a whole one.
 
+### Why Images Size by Their Proportions
+
+A plugin that names a picture it did not make — a remote one above all — does not know its proportions without reading its header, and could not turn them into cells if it did, because only the host knows a cell's shape and a plugin cannot learn it. So the host derives the axis the plugin leaves out, and the plugin gives the one it cares about: the width of a column, or the height of a row. Given neither, a picture takes its own size, as a browser shows an image it is given no size for, narrowed to what its parent has so that a photograph does not run off the side of the screen. Its pixels are counted as device-independent pixels, so that size is the same on every display and on both targets.
+
+Some size has to be taken before a picture's proportions arrive, and a square is the least wrong guess for a picture nothing is known of; it also gives a picture that never arrives a space in which its placeholder shows. The plugin is not told the size: the need was to choose a height, which layout now does, and telling it would add an event every plugin must handle, a round trip before the picture settles, and a way for a plugin to work out a cell's size in pixels. An image takes no size from `grow` or the stretch, because a picture keeps its proportions and would sit in the middle of empty cells. Proportions are remembered for the plugin's run so that a screen that windows its content does not jump each time an image comes back into view.
+
+### Why Remote Images Are the Host's
+
+The plugin names a picture and the host fetches it, so the picture's bytes never enter the plugin's isolate, are never copied into a description, and are not sent again each time the screen is drawn: the plugin's memory and every redraw stay the size of the text it describes. Pictures have a capability of their own rather than riding on `fetch`, because showing a picture is less than reading a response: a plugin that shows avatars from a service need not be able to read anything else from it, and the user is asked to let it show pictures rather than to let it send requests. The host contacts the origin on the plugin's behalf, which tells that server the picture was shown and whatever the plugin put in the address, as a `fetch` request would; the approval names the origins for that reason, and within them the user is responsible for what they approved, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
+
+What the host guards against is the extremely stupid. Only `https` is requested, because a picture fetched in the clear can be swapped on the way and tells the network what the user looks at; no cookie, credential or referrer is sent, as for `fetch`; the format is read from the bytes, so a server cannot have an SVG document, with its own references, treated as a picture; and every bound applies before the picture is decoded, so a small file cannot claim a picture that fills memory. Redirects follow `fetch`'s rule on each target, so the two network paths of one plugin never differ there. On the web the page decodes and draws the picture itself, and a browser hands a page the bytes of a response from another origin only when that server allows it, so a remote picture on the web needs the same permission from its server as a `fetch` there does.
+
+A refused or failed picture shows the placeholder rather than failing the plugin, as a refused or broken asset already does: whether a picture can be shown is often known only after it has been requested, and one missing picture should not take the rest of the screen with it. Pictures are kept in memory for the plugin's run and no longer: enough that a screen does not fetch a picture again when it scrolls back, bounded so that a plugin cannot make the host hold more than it allows, and gone on a reload, when the user expects to see what the server now has. What one plugin's pictures can take is bounded at every stage by a number of its own, whatever the description: the bytes kept, the requests in flight and what each may receive, one picture decoded at a time, and a budget for the pixels held for drawing. The screen does not bound the last, because a layer can stack any number of pictures over one area; the budget is given out in the description's order, so the pictures a plugin puts first are the ones drawn, and only when what is shown changes, so a screen over it draws the same pictures each time rather than making and dropping them on every redraw. A request no visible image needs is cancelled, so a screen that scrolls quickly past a long list of pictures does not leave a queue behind it. The browser's HTTP cache is left out on the web, as it is for `fetch`, so a reload reaches the server on both targets whatever caching headers it sends, and the host's cache is the one rule a plugin author meets.
+
 ### Why Selection Belongs to the Host
 
 Everything on screen is drawn, so there is no text the platform could select on its own. Selection is the user reading the screen, the same on every screen whoever drew it, so the host owns it: a plugin cannot interfere with it, needs no capability for the user to copy its text, and learns nothing of what the user took. Selecting cells rather than content is what a terminal does and what the cells already are; line glyphs the host drew copy as spaces so that a frame never ends up in copied text while the text beside it keeps its columns, and the same characters written by a plugin copy as themselves.
@@ -807,6 +1022,9 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - A link is a whole node. Part of a run of text cannot be a link; an inline link is a text node of its own in a row. Only `http`, `https` and `mailto` addresses are opened.
 - On a screen narrower than 16 cells no link opens by a click, and on one narrower than 22 none opens by Enter. On a screen of two rows, or of three with the pointer on the middle row, Enter opens no link while the pointer is over a link.
 - The address of a link cannot be copied from an address line, which paints no cell; it can be copied where the plugin also writes it as text.
+- A plugin cannot learn a picture's size or whether it loaded; it lays an image out by giving one axis, both, or neither.
+- A remote image is an `https` raster picture. A remote SVG, a picture over `http`, and a picture whose bytes the plugin supplies are not shown, and an animated picture shows its first frame. Remote pictures are kept in memory for the plugin's run, and never on disk.
+- On the web a remote picture is shown only from a server that allows the deployment's origin to read it, and through no redirect; on the desktop a redirect is followed within the approved origins.
 
 ## Open Questions
 
@@ -836,6 +1054,8 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0068: Paste Into Screens](../../changes/0068-paste-into-screens.md)
 - [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [Change 0070: Let Plugins Open Addresses](../../changes/0070-let-plugins-open-addresses.md)
+- [Change 0071: Size Images by Their Proportions](../../changes/0071-size-images-by-their-proportions.md)
+- [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
 - [WHATWG URL Standard](https://url.spec.whatwg.org/)
 - [HTML: User activation](https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation)
 
@@ -854,3 +1074,5 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-14 | Text the user pastes with Ctrl+V, Ctrl+Shift+V or Shift+Insert, or on the web from the browser's menu, reaches a screen's `paste` handler when no open dialog or focused node consumes it, normalised and bounded, with no capability and never as a key; a paste is not a key press for the clipboard or for opening a plugin | [0068-paste-into-screens](../../changes/0068-paste-into-screens.md) |
 | 2026-12-14 | Add `href`, which makes a node a link the host opens in the user's browser, or a mail address in their mail client, on a click or on Enter while it is focused, without running the plugin and with no capability; only `http`, `https` and `mailto` addresses without credentials and within a bound are accepted, shown and opened as their serialisation; the address of the link under the pointer and, marked `Enter`, of the focused link are shown on the bottom rows, or the top rows while the pointer is on one of them, with a long address's scheme and host kept whole where they fit, and otherwise cut to `…` and their end, so that no part of a host is shown as if it were the whole of it, painting no cell; a click or Enter opens a link only if its full address equals the one its line was showing as the key or button was pressed; a line needs 16 cells for the address and is not shown on a narrower screen, and on short screens only the pointer line is kept; an image may be a link too, ordered among click targets by its place in the description; an `href` on an interactive or grid node is ignored; on the web the page opens nothing when it holds no user activation | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
 | 2026-12-14 | `tx.browse` applies the check links do and opens an address as a link is opened; opening an address joins the capabilities a paste and a pointer event do not count as a key press for | [0070-let-plugins-open-addresses](../../changes/0070-let-plugins-open-addresses.md) |
+| 2026-12-14 | An image's `width` and `height` become optional: given one, the host derives the other from the picture's proportions and the cell's shape; given neither, the image takes its picture's own size, narrowed to its parent; until the proportions are known it counts as a square; a vector picture's size is resolved from its markup, its `viewBox` included; a derived or own size is at most 8,192 pixels along either axis; `grow` and the stretch do not size an image; proportions are remembered for the plugin's run and never told to the plugin | [0071-size-images-by-their-proportions](../../changes/0071-size-images-by-their-proportions.md) |
+| 2026-12-14 | `src` may name an `https` address, shown for a plugin approved for `images` on its origin: the host requests it with no cookie, credential or referrer, follows redirects as `fetch` does on each target, each target checked as its `src` is, needs the server's cross-origin permission on the web, recognises PNG, JPEG, WebP and GIF from the bytes, keeps it in memory for the plugin's run as the only cache on both targets, the browser's HTTP cache bypassed, holds six requests in flight for one plugin, decodes one picture at a time and draws within a budget of 128 MiB of pixels, given in the description's order, cancels a request no visible image needs, and shows the placeholder for every refusal and failure; a raster picture is bounded before it is decoded, and an asset past its bound is read no further | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |

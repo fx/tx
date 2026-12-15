@@ -166,7 +166,7 @@ This section applies to the desktop executable. The web target has no command li
 - The host owns installed marketplaces, capability approvals, the persisted document, and the storage in which plugin values are kept. A plugin owns only the values it stores through [Config](../config/), and MUST NOT be able to read or change another plugin's values or any host state.
 - Removing state that references a directory the user owns MUST remove only the reference.
 - On the web, persisted state — stored values and approvals — MUST be kept in browser storage, MUST be kept apart per deployment, and MUST NOT be sent anywhere by the host. A deployment is identified by the address its application is served from: the origin and path, without query or fragment. Two deployments on one origin therefore share no state, and a deployment updated at the same address keeps its state.
-- The host itself MUST contact a remote only while running a marketplace or update command the user invoked, or while fetching the files of a web deployment from its own origin. It MUST NOT collect or transmit usage data. Handing an address to the user's browser or mail client, under [UI: Links](../ui/index.md#links), is not the host contacting a remote: whatever that program sends, it sends on the user's behalf.
+- The host itself MUST contact a remote only while running a marketplace or update command the user invoked, or while fetching the files of a web deployment from its own origin. It MUST NOT collect or transmit usage data. Handing an address to the user's browser or mail client, under [UI: Links](../ui/index.md#links), is not the host contacting a remote: whatever that program sends, it sends on the user's behalf. Nor is a request the host makes for a plugin within what the user approved — a `fetch` request, or a picture requested for an approved `images` origin under [UI: Remote Images](../ui/index.md#remote-images): it is the plugin's request, made through the host.
 
 #### Scenario: Fresh state
 
@@ -293,7 +293,7 @@ The host has six responsibilities and nothing else:
 1. **Shell** — the window or page, the approval screen, the reserved keys, and the diagnostic screens.
 2. **Renderer** — turning a screen description into drawn cells, input events into keys and pointer events, and a link the user follows into an address handed to the platform. It is the only component that knows the UI framework.
 3. **Plugin runtime** — stripping types, running each plugin in its own isolate, enforcing its budgets, exposing the plugin API, and carrying calls between plugins.
-4. **Capabilities** — the clipboard, storage, network and process access a plugin may be granted, the opening of web and mail addresses, and the record of what the user approved.
+4. **Capabilities** — the clipboard, storage, network, picture and process access a plugin may be granted, the opening of web and mail addresses, and the record of what the user approved.
 5. **Marketplaces and updates** — installing, validating, listing, pinning, and updating marketplaces and the executable.
 6. **Command line** — resolving the first argument, running host commands, and running plugin commands headless.
 
@@ -385,6 +385,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0064: Move Plugin Storage Out of the Document](../../changes/0064-move-plugin-storage-out-of-the-document.md)
 - [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [Change 0070: Let Plugins Open Addresses](../../changes/0070-let-plugins-open-addresses.md)
+- [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
 
@@ -402,3 +403,4 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-14 | By the maintainer's decision, record the trust posture: `tx` is primarily for building and running your own plugins, the user is responsible for what they install, there is no secure marketplace and no hand-holding, security work is limited to not doing anything extremely stupid, and declaration and approval stay; the host also owns the storage in which plugin values are kept | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
 | 2026-12-14 | The renderer hands the address of a link the user follows to the platform; doing so is not the host contacting a remote | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
 | 2026-12-14 | Capabilities include opening a web address in the user's browser or a mail address in their mail client | [0070-let-plugins-open-addresses](../../changes/0070-let-plugins-open-addresses.md) |
+| 2026-12-14 | Capabilities include showing pictures from the network; a request the host makes for a plugin within its approved `fetch` or `images` is the plugin's, not the host contacting a remote | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
