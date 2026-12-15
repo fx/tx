@@ -765,7 +765,8 @@ mod tests {
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
         capability::{
-            Context, Delivery, Effect, Gate, Grant, PluginInfo, Target, UNKNOWN, unprovided,
+            Context, Delivery, Effect, Gate, Grant, Origins, PluginInfo, Target, UNKNOWN,
+            unprovided,
         },
         flow::{Arrival, Flow},
         sleep::Clock,
@@ -895,10 +896,10 @@ mod tests {
                 Grant {
                     clipboard: true,
                     plugins: true,
-                    fetch: vec![
+                    fetch: Origins::Listed(vec![
                         String::from("https://api.example.com"),
                         String::from("http://127.0.0.1:1"),
-                    ],
+                    ]),
                     exec: vec![String::from("printf")],
                     ..Grant::default()
                 },

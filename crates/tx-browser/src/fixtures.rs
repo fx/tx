@@ -28,6 +28,7 @@ pub const SELECTED: &str = "selected";
 pub const PASTED: &str = "pasted";
 pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
+pub const ANYWHERE: &str = "anywhere";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
 const DEMO_MODULES: [&str; 10] = [
     "index.ts",
@@ -320,6 +321,34 @@ const UNSTREAMED: &str = r#"let shown = "unstreamed ready";
 tx.mount({
   view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
   key: () => tx.fetch({ url: "ORIGIN", stream: true }).then(() => { shown = "opened"; }, (error: unknown) => { shown = `refused: ${String(error)}`; }),
+});
+"#;
+
+const ANYWHERE_PLUGIN: &str = r#"const base = "ORIGIN";
+const other = "OTHER";
+let shown = "anywhere ready";
+const show = (label: string, text: string): void => {
+  shown = `${label}: ${text}`;
+};
+const failed = (label: string) => (error: unknown): void => show(label, String(error));
+const plain = (label: string, url: string): Promise<void> =>
+  tx.fetch({ url }).then((response) => show(label, `${response.status} ${response.text}`), failed(label));
+const streamed = async (): Promise<void> => {
+  const response = await tx.fetch({ url: `${base}ECHO`, stream: true });
+  let text = "";
+  for await (const chunk of response.body) text += chunk.text;
+  show("streamed", `${response.status} ${text}`);
+};
+tx.mount({
+  view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
+  key: (key: { key: string }) => {
+    if (key.key === "f") return plain("fetched", `${base}ECHO`);
+    if (key.key === "s") return streamed().catch(failed("streamed"));
+    if (key.key === "r") return plain("bounced", `${base}BOUNCE`);
+    if (key.key === "x") return plain("blocked", `${other}ECHO`);
+    if (key.key === "t") return plain("schemed", "ftp://example.com/");
+    if (key.key === "c") return plain("credentialed", "https://user@example.com/");
+  },
 });
 "#;
 
@@ -979,6 +1008,7 @@ impl Deployment {
             "stream.ts",
             "words.ts",
             "wordcount.ts",
+            "request.ts",
             "assets/disc.png",
         ] {
             let bytes = fs::read(source.join(name)).map_err(|error| error.to_string())?;
@@ -1076,6 +1106,23 @@ impl Deployment {
             write(&linked.join(name), &bytes)?;
         }
         Ok(())
+    }
+
+    pub fn anywhere(&self, origin: &str, other: &str) -> Result<(), String> {
+        let anywhere = self.marketplace(ANYWHERE);
+        let manifest = json!({ "plugins": [
+            { "name": "anywhere", "entry": "index.ts", "capabilities": { "fetch": true } },
+        ] });
+        write(
+            &anywhere.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        let plugin = ANYWHERE_PLUGIN
+            .replace("ORIGIN", &format!("{origin}/"))
+            .replace("OTHER", &format!("{other}/"))
+            .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
+            .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'));
+        write(&anywhere.join("index.ts"), plugin.as_bytes())
     }
 
     pub fn offer_only(&self, offered: &[&str]) -> Result<(), String> {

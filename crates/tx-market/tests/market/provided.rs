@@ -2,7 +2,7 @@ use serde_json::json;
 use tx_market::{
     approval::{Admission, Approved, Record, Request, Standing, Used, admit},
     launch::{Found, Offering},
-    manifest::{Capabilities, MANIFEST, Manifest},
+    manifest::{Capabilities, MANIFEST, Manifest, Origins},
     provided::{Graph, dependents},
 };
 
@@ -144,7 +144,7 @@ fn approval_shows_each_used_plugin_its_marketplace_and_what_it_can_reach_through
                     "github",
                     approved(
                         Capabilities {
-                            fetch: vec![String::from("https://api.github.com")],
+                            fetch: Origins::Listed(vec![String::from("https://api.github.com")]),
                             ..Capabilities::default()
                         },
                         &[("auth", "tools", exec("security"))],
@@ -280,7 +280,7 @@ fn a_provider_that_widens_stops_its_users_until_one_approval_covers_both() {
         r#"{"name": "notes", "entry": "n.ts", "uses": {"github": "^1.0.0"}},{"name": "other", "entry": "o.ts", "uses": {"github": "^1.0.0"}}"#,
     );
     let fetch = Capabilities {
-        fetch: vec![String::from("https://api.github.com")],
+        fetch: Origins::Listed(vec![String::from("https://api.github.com")]),
         ..Capabilities::default()
     };
     let stored = std::cell::RefCell::new(std::collections::BTreeMap::from([
@@ -784,4 +784,63 @@ fn approving_a_user_of_a_withheld_or_blocked_provider_records_only_what_was_show
         panic!("notes runs once the request that showed it the wider reach is approved");
     };
     assert_eq!(granted.uses[0].1.capabilities.exec, ["gh"]);
+}
+
+#[test]
+fn a_used_plugin_that_can_reach_any_address_is_shown_plainly_and_widens_past_a_list() {
+    let tools = parsed(
+        r#"{"name": "feeds", "entry": "f.ts", "provides": {"version": "1.0.0"}, "capabilities": {"fetch": true}},{"name": "reader", "entry": "r.ts", "uses": {"feeds": "^1.0.0"}}"#,
+    );
+    let offerings = [offering("tools", &tools)];
+    let any = Capabilities {
+        fetch: Origins::Any,
+        ..Capabilities::default()
+    };
+    let listed = Capabilities {
+        fetch: Origins::Listed(vec![String::from("https://feeds.example.com")]),
+        ..Capabilities::default()
+    };
+    let first = |_: &str| Ok(record(&[("feeds", approved(any.clone(), &[]))]));
+    assert_eq!(
+        Graph::new(&offerings, &first).request("tools").text(),
+        [
+            "Marketplace tools declares access that needs your approval:",
+            "  reader",
+            "    uses feeds ^1.0.0 of marketplace tools, which can reach:",
+            "      fetch: send HTTP requests to any address, including ones on your own machine and network",
+        ]
+    );
+    let reader = Found {
+        marketplace: 0,
+        plugin: &tools.plugins[1],
+    };
+    let narrower = |_: &str| {
+        Ok(record(&[
+            ("feeds", approved(any.clone(), &[])),
+            (
+                "reader",
+                approved(
+                    Capabilities::default(),
+                    &[("feeds", "tools", listed.clone())],
+                ),
+            ),
+        ]))
+    };
+    assert_eq!(
+        Graph::new(&offerings, &narrower).standing(reader),
+        Standing::Withheld
+    );
+    let recorded = |_: &str| {
+        Ok(record(&[
+            ("feeds", approved(any.clone(), &[])),
+            (
+                "reader",
+                approved(Capabilities::default(), &[("feeds", "tools", any.clone())]),
+            ),
+        ]))
+    };
+    assert_eq!(
+        Graph::new(&offerings, &recorded).standing(reader),
+        Standing::Granted
+    );
 }

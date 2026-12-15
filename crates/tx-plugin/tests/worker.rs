@@ -20,8 +20,8 @@ use tx_plugin::{
 use tx_plugin::{
     Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
     DesktopIsolate, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant, HostRequest,
-    Limits, Offer, Offered, Plugin, PluginInfo, Position, Reply, Script, Settlement, Target,
-    block_on, listing, oversized_clipboard,
+    Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position, Reply, Script, Settlement,
+    Target, block_on, listing, oversized_clipboard,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -2036,7 +2036,7 @@ fn on_the_web_the_clipboard_and_open_are_asked_of_the_page_only_from_a_key() {
 #[test]
 fn on_the_web_a_fetch_is_asked_of_the_page_and_settled_with_its_response() {
     let mut page = asking(Grant {
-        fetch: vec![String::from("https://api.example.com")],
+        fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
         ..Grant::default()
     });
     let request = json!({ "url": "https://api.example.com/a", "method": "POST", "headers": { "x": "y" }, "body": "text" });
@@ -2137,7 +2137,7 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
 fn on_the_web_a_key_that_awaits_capabilities_one_after_another_sees_each_result() {
     let mut page = asking(Grant {
         plugins: true,
-        fetch: vec![String::from("https://api.example.com")],
+        fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
         ..Grant::default()
     });
     let link = json!({ "url": "https://api.example.com/" });
@@ -2247,7 +2247,7 @@ fn on_the_web_an_entry_module_may_await_each_capability_before_it_offers_a_scree
         Grant {
             plugins: true,
             exec: vec![String::from("printf")],
-            fetch: vec![String::from("https://api.example.com")],
+            fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
             ..Grant::default()
         },
     )
@@ -4020,7 +4020,7 @@ fn streaming() -> Page {
         Limits::default(),
         Gate::new(
             Grant {
-                fetch: vec![String::from("https://api.example.com")],
+                fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
                 ..Grant::default()
             },
             Target::Web,
@@ -4152,7 +4152,7 @@ tx.mount({ view: () => ({ type: "text", text: JSON.stringify(text) }) });
 #[test]
 fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_finishes() {
     let grant = Grant {
-        fetch: vec![String::from("https://api.example.com")],
+        fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
         ..Grant::default()
     };
     let files = Files(HashMap::from([(

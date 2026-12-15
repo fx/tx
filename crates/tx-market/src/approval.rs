@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     launch::{Found, Offering, Resolution, resolve},
-    manifest::{Capabilities, capabilities},
+    manifest::{Capabilities, Origins, capabilities},
     name::is_name,
     provided::{Granted, Graph},
 };
@@ -47,12 +47,56 @@ fn sorted(items: impl Iterator<Item = String>) -> Vec<String> {
     items
 }
 
+fn canonical_origins(declared: &Origins) -> Origins {
+    match declared {
+        Origins::Listed(listed) => {
+            Origins::Listed(sorted(listed.iter().map(|declared| origin(declared))))
+        }
+        Origins::Any => Origins::Any,
+    }
+}
+
+fn origins_beyond(declared: Origins, approved: &Origins) -> Origins {
+    match (declared, approved) {
+        (_, Origins::Any) => Origins::default(),
+        (Origins::Any, Origins::Listed(_)) => Origins::Any,
+        (Origins::Listed(listed), approved) => Origins::Listed(
+            listed
+                .into_iter()
+                .filter(|origin| !approved.contains(origin))
+                .collect(),
+        ),
+    }
+}
+
+fn origins_union(one: &Origins, other: &Origins) -> Origins {
+    match (one, other) {
+        (Origins::Listed(one), Origins::Listed(other)) => {
+            Origins::Listed(one.iter().chain(other).cloned().collect())
+        }
+        _ => Origins::Any,
+    }
+}
+
+fn origins_within(declared: Origins, approved: Origins) -> Origins {
+    match (declared, approved) {
+        (Origins::Any, approved) => approved,
+        (declared, Origins::Any) => declared,
+        (Origins::Listed(listed), approved) => Origins::Listed(
+            listed
+                .into_iter()
+                .filter(|origin| approved.contains(origin))
+                .collect(),
+        ),
+    }
+}
+
 #[must_use]
 pub fn canonical(declared: &Capabilities) -> Capabilities {
     Capabilities {
         clipboard: declared.clipboard,
         storage: declared.storage,
-        fetch: sorted(declared.fetch.iter().map(|declared| origin(declared))),
+        fetch: canonical_origins(&declared.fetch),
         exec: sorted(declared.exec.iter().cloned()),
         plugins: declared.plugins,
     }
@@ -65,11 +109,7 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
     Capabilities {
         clipboard: declared.clipboard && !approved.clipboard,
         storage: declared.storage && !approved.storage,
-        fetch: declared
-            .fetch
-            .into_iter()
-            .filter(|origin| !approved.fetch.contains(origin))
-            .collect(),
+        fetch: origins_beyond(declared.fetch, &approved.fetch),
         exec: declared
             .exec
             .into_iter()
@@ -86,8 +126,7 @@ pub fn covers(approved: &Capabilities, declared: &Capabilities) -> bool {
 
 #[must_use]
 pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
-    let mut fetch = one.fetch.clone();
-    fetch.extend(other.fetch.iter().cloned());
+    let fetch = origins_union(&one.fetch, &other.fetch);
     let mut exec = one.exec.clone();
     exec.extend(other.exec.iter().cloned());
     canonical(&Capabilities {
@@ -106,11 +145,7 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
     Capabilities {
         clipboard: declared.clipboard && approved.clipboard,
         storage: declared.storage && approved.storage,
-        fetch: declared
-            .fetch
-            .into_iter()
-            .filter(|origin| approved.fetch.contains(origin))
-            .collect(),
+        fetch: origins_within(declared.fetch, approved.fetch),
         exec: declared
             .exec
             .into_iter()
@@ -147,8 +182,14 @@ fn shape(capabilities: &Capabilities) -> Value {
     flag("clipboard", capabilities.clipboard);
     flag("storage", capabilities.storage);
     flag("plugins", capabilities.plugins);
-    if !capabilities.fetch.is_empty() {
-        members.insert("fetch".to_owned(), Value::from(capabilities.fetch.clone()));
+    match &capabilities.fetch {
+        Origins::Listed(listed) if listed.is_empty() => {}
+        Origins::Listed(listed) => {
+            members.insert("fetch".to_owned(), Value::from(listed.clone()));
+        }
+        Origins::Any => {
+            members.insert("fetch".to_owned(), Value::Bool(true));
+        }
     }
     if !capabilities.exec.is_empty() {
         members.insert("exec".to_owned(), Value::from(capabilities.exec.clone()));
@@ -343,16 +384,23 @@ fn capability_lines(
             marker(new, |new| new.storage)
         ));
     }
-    if !declared.fetch.is_empty() {
-        lines.push(format!(
-            "{indent}fetch: send HTTP requests to these origins"
-        ));
-        for origin in &declared.fetch {
+    match &declared.fetch {
+        Origins::Listed(listed) if listed.is_empty() => {}
+        Origins::Listed(listed) => {
             lines.push(format!(
-                "{indent}  {origin}{}",
-                marker(new, |new| new.fetch.contains(origin))
+                "{indent}fetch: send HTTP requests to these origins"
             ));
+            for origin in listed {
+                lines.push(format!(
+                    "{indent}  {origin}{}",
+                    marker(new, |new| new.fetch.contains(origin))
+                ));
+            }
         }
+        Origins::Any => lines.push(format!(
+            "{indent}fetch: send HTTP requests to any address, including ones on your own machine and network{}",
+            marker(new, |new| new.fetch == Origins::Any)
+        )),
     }
     if !declared.exec.is_empty() {
         lines.push(format!(

@@ -4,14 +4,18 @@ use serde_json::json;
 use tx_market::{
     approval::{
         Admission, Record, Request, Standing, admit, approve_with, beyond, canonical, covers,
-        origin,
+        origin, union, within,
     },
     launch::{Found, Offering},
-    manifest::{Capabilities, MANIFEST, Manifest},
+    manifest::{Capabilities, MANIFEST, Manifest, Origins},
     provided::Graph,
 };
 
 use crate::support::{Sandbox, manifest};
+
+fn listed(origins: &[&str]) -> Origins {
+    Origins::Listed(origins.iter().map(|origin| (*origin).to_owned()).collect())
+}
 
 const STATEMENT: &str =
     "    exec: run these programs from PATH; each runs with your permissions and environment";
@@ -90,25 +94,28 @@ fn declared_origins_are_compared_in_canonical_form() {
         "https://[fe80::zone]:444"
     );
     let declared = Capabilities {
-        fetch: vec![
+        fetch: Origins::Listed(vec![
             "https://B.example".to_owned(),
             "https://a.example:443".to_owned(),
             "https://b.example".to_owned(),
-        ],
+        ]),
         exec: vec!["git".to_owned(), "Git".to_owned(), "git".to_owned()],
         ..Capabilities::default()
     };
     let canonical = canonical(&declared);
-    assert_eq!(canonical.fetch, ["https://a.example", "https://b.example"]);
+    assert_eq!(
+        canonical.fetch,
+        listed(&["https://a.example", "https://b.example"])
+    );
     assert_eq!(canonical.exec, ["Git", "git"]);
     let approved = Capabilities {
-        fetch: vec!["https://a.example".to_owned()],
+        fetch: listed(&["https://a.example"]),
         exec: vec!["git".to_owned()],
         ..Capabilities::default()
     };
     assert!(!covers(&approved, &canonical));
     let wider = beyond(&canonical, &approved);
-    assert_eq!(wider.fetch, ["https://b.example"]);
+    assert_eq!(wider.fetch, listed(&["https://b.example"]));
     assert_eq!(wider.exec, ["Git"]);
     assert!(covers(&canonical, &approved));
     let flags = Capabilities {
@@ -119,6 +126,77 @@ fn declared_origins_are_compared_in_canonical_form() {
     };
     assert_eq!(beyond(&flags, &Capabilities::default()), flags);
     assert!(beyond(&flags, &flags).is_empty());
+}
+
+const ANYWHERE: &str =
+    "    fetch: send HTTP requests to any address, including ones on your own machine and network";
+
+#[test]
+fn any_origin_covers_every_list_and_no_list_covers_it() {
+    let any = Capabilities {
+        fetch: Origins::Any,
+        ..Capabilities::default()
+    };
+    let list = Capabilities {
+        fetch: listed(&["https://API.example.com:443"]),
+        ..Capabilities::default()
+    };
+    let canonical_list = listed(&["https://api.example.com"]);
+    assert_eq!(canonical(&any), any);
+    assert!(covers(&any, &list));
+    assert!(covers(&any, &any));
+    assert!(!covers(&list, &any));
+    assert!(beyond(&list, &any).is_empty());
+    assert_eq!(beyond(&any, &list).fetch, Origins::Any);
+    assert_eq!(within(&any, &list).fetch, canonical_list);
+    assert_eq!(within(&list, &any).fetch, canonical_list);
+    assert_eq!(within(&any, &any).fetch, Origins::Any);
+    assert_eq!(union(&list, &any).fetch, Origins::Any);
+    assert_eq!(union(&any, &list).fetch, Origins::Any);
+    assert_eq!(union(&list, &list).fetch, canonical_list);
+}
+
+#[test]
+fn fetch_declared_as_true_is_shown_plainly_recorded_and_wider_than_its_list() {
+    let list = parsed(&declaring(r#"{"fetch": ["https://api.example.com"]}"#));
+    let open = parsed(&declaring(r#"{"fetch": true}"#));
+    let header = "Marketplace tools declares access that needs your approval:";
+    assert_eq!(standing(&open, 0, &Record::default()), Standing::Withheld);
+    assert_eq!(
+        request("tools", &open, &Record::default()).text(),
+        [header, "  fetcher", ANYWHERE]
+    );
+    let mut record = Record::default();
+    request("tools", &list, &record).grant(&mut record);
+    assert_eq!(standing(&list, 0, &record), Standing::Granted);
+    assert_eq!(standing(&open, 0, &record), Standing::Withheld);
+    let widened = request("tools", &open, &record);
+    assert_eq!(
+        widened.text(),
+        [header, "  fetcher", &format!("{ANYWHERE} (new)")]
+    );
+    let shown = Request::from_value(&widened.to_value()).expect("the request reads back");
+    assert_eq!(shown.plugins[0].declared.fetch, Origins::Any);
+    widened.grant(&mut record);
+    let text = record.to_text();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).expect("JSON"),
+        json!({ "plugins": { "fetcher": { "capabilities": { "fetch": true } } } })
+    );
+    assert_eq!(Record::parse(text.as_bytes()), Ok(record.clone()));
+    assert_eq!(standing(&open, 0, &record), Standing::Granted);
+    assert_eq!(standing(&list, 0, &record), Standing::Granted);
+    assert!(request("tools", &list, &record).is_empty());
+    let earlier = Record::parse(
+        br#"{"plugins": {"fetcher": {"capabilities": {"fetch": ["https://api.example.com"]}}}}"#,
+    )
+    .expect("a record written before any origin");
+    assert_eq!(
+        earlier.approved("fetcher").fetch,
+        listed(&["https://api.example.com"])
+    );
+    assert_eq!(standing(&list, 0, &earlier), Standing::Granted);
+    assert_eq!(standing(&open, 0, &earlier), Standing::Withheld);
 }
 
 #[test]
@@ -339,7 +417,7 @@ fn approve_on_the_command_approves_without_asking() {
     assert!(outcome.out.contains("Approved fetcher.\n"), "{outcome:?}");
     assert_eq!(
         approved_record(&sandbox, "tools").approved("fetcher").fetch,
-        ["http://[::1]:8080", "https://api.example.com"]
+        listed(&["http://[::1]:8080", "https://api.example.com"])
     );
     local(
         &sandbox,
@@ -419,7 +497,7 @@ fn approve_shows_what_is_new_and_needs_a_terminal_or_the_option() {
     assert_eq!(flagged.code, 0, "{flagged:?}");
     assert_eq!(
         approved_record(&sandbox, "tools").approved("fetcher").fetch,
-        ["https://third.example"]
+        listed(&["https://third.example"])
     );
     assert_eq!(approve_with("tools"), "tx marketplace approve tools");
 }

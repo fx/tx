@@ -1,6 +1,6 @@
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-use tx_market::manifest::{Capabilities, MANIFEST, Manifest, ManifestError};
+use tx_market::manifest::{Capabilities, MANIFEST, Manifest, ManifestError, Origins};
 
 use crate::support::{Sandbox, manifest, plugin};
 
@@ -121,6 +121,48 @@ fn optional_plugin_members_are_typed() {
 }
 
 #[test]
+fn fetch_is_true_for_any_origin_and_nothing_else_stands_for_it() {
+    let parsed = Manifest::parse(with_plugin(r#", "capabilities": {"fetch": true}"#).as_bytes())
+        .expect("fetch may be true");
+    let fetch = &parsed.plugins[0].capabilities.fetch;
+    assert_eq!(fetch, &Origins::Any);
+    assert!(!fetch.is_empty());
+    assert!(fetch.contains("http://localhost:8080"));
+    assert!(Origins::default().is_empty());
+    assert!(!Origins::default().contains("https://api.example.com"));
+    let refused = [
+        (
+            r#"{"fetch": false}"#,
+            "plugins[0].capabilities.fetch: must be true or a non-empty array of http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": "*"}"#,
+            "plugins[0].capabilities.fetch: must be true or a non-empty array of http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": {}}"#,
+            "plugins[0].capabilities.fetch: must be true or a non-empty array of http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": ["*"]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"fetch": [true]}"#,
+            "plugins[0].capabilities.fetch[0]: must be http or https origins with nothing after the host and port",
+        ),
+    ];
+    for (capabilities, expected) in refused {
+        assert_eq!(
+            content_error(&with_plugin(&format!(
+                r#", "capabilities": {capabilities}"#
+            ))),
+            expected
+        );
+    }
+}
+
+#[test]
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
@@ -134,11 +176,11 @@ fn capabilities_are_validated_for_shape() {
         Capabilities {
             clipboard: true,
             storage: true,
-            fetch: vec![
+            fetch: Origins::Listed(vec![
                 "https://api.example.com".to_owned(),
                 "http://[::1]:8080".to_owned(),
                 "http://localhost".to_owned()
-            ],
+            ]),
             exec: vec!["git".to_owned()],
             plugins: true,
         }
@@ -163,11 +205,15 @@ fn capabilities_are_validated_for_shape() {
         ),
         (
             r#"{"fetch": []}"#,
-            "plugins[0].capabilities.fetch: must be a non-empty array of http or https origins with nothing after the host and port",
+            "plugins[0].capabilities.fetch: must be true or a non-empty array of http or https origins with nothing after the host and port",
         ),
         (
             r#"{"fetch": "https://a.example"}"#,
-            "plugins[0].capabilities.fetch: must be a non-empty array of http or https origins with nothing after the host and port",
+            "plugins[0].capabilities.fetch: must be true or a non-empty array of http or https origins with nothing after the host and port",
+        ),
+        (
+            r#"{"exec": true}"#,
+            "plugins[0].capabilities.exec: must be a non-empty array of program names without a path separator",
         ),
         (
             r#"{"fetch": ["https://a.example/"]}"#,

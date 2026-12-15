@@ -223,7 +223,7 @@ The order of `plugins` is the order plugins are listed in. A manifest that break
 
 - an element carrying a `package` member, with a diagnostic stating that the plugin targets an earlier major version of `tx` (`tx` 3 installs no dependencies and runs no install scripts);
 - a capability `tx` does not know, so that a plugin written for a later `tx` never runs with less than it declared;
-- a `fetch` origin with anything after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
+- a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
 - a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself.
 
 `tx` writes nothing into a marketplace when it loads a plugin.
@@ -621,22 +621,47 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 |---|---|---|
 | `clipboard` | `true` | `tx.clipboard.write(text)` |
 | `storage` | `true` | `tx.storage` |
-| `fetch` | non-empty array of `http` or `https` origins | `tx.fetch(request)` to those origins |
+| `fetch` | non-empty array of `http` or `https` origins, or `true` | `tx.fetch(request)` to those origins, or to any `http` or `https` origin |
 | `exec` | non-empty array of program names | `tx.exec(request)` for those programs |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
 
 `uses`, under [Provided capabilities](#provided-capabilities), is approved the same way. Nothing a plugin does at run time can widen what it may reach.
 
+### Any origin
+
+Declare the origins your plugin needs whenever you know them: a list is what lets the person approving it see where it sends what it sends. A plugin that cannot know its origins in advance — a feed reader, a client for a service its user hosts at an address only they know — declares `fetch` as `true` instead:
+
+```json
+{ "name": "reader", "entry": "reader.ts", "capabilities": { "fetch": true } }
+```
+
+`true` allows every origin a list could name: any `http` or `https` origin, and nothing else. It changes where the plugin may reach and nothing more. A URL with another scheme or with credentials in it is still refused before anything is sent; `tx` still sends only what the plugin put in the request; the 4 MiB bound and the bounds on a stream are the same; on the desktop a redirect is still followed up to ten times, now to any `http` or `https` origin; and on the web no redirect is followed and the browser's cross-origin rules still apply. A wildcard inside a list, such as `["*"]`, is not an origin and makes the manifest invalid; `false` does too.
+
+Approval shows the two forms differently. An origin list shows its origins:
+
+```text
+    fetch: send HTTP requests to these origins
+      https://api.example.com
+```
+
+`true` shows one plain line instead:
+
+```text
+    fetch: send HTTP requests to any address, including ones on your own machine and network
+```
+
+Approving it lets the plugin reach any address it chooses, services on your own machine and network included, such as a router's page or a development server. `true` is a wider declaration than any list: a plugin whose list becomes `true` is withheld until you approve it, and the line is marked `(new)`, while a plugin whose `true` becomes a list again needs nothing.
+
 ### Approval
 
 A plugin that declares a capability or a `uses` does not run until you approve it. Approval is always your explicit act:
 
-- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability, every origin and program (with the reminder that a program runs with your permissions and environment), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability, every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` declared as `true` the statement that it can send requests to any address, and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
 - **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
 - **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
 - **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
 
-What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin, another program, a new capability, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
+What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin, `true` in place of an origin list, another program, a new capability, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
 
 A withheld plugin stays listed and says how to approve it wherever it is asked for: `tx <plugin>` exits `1` naming `tx marketplace approve`, and the application shows the approval request.
 
@@ -739,7 +764,7 @@ interface FetchRequest {
 }
 ```
 
-`tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over 4 MiB, rejects.
+`tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — or, when `fetch` is declared as `true`, to [any `http` or `https` origin](#any-origin), and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, which for `true` is every `http` or `https` origin, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over 4 MiB, rejects.
 
 #### Streamed responses
 
@@ -1195,7 +1220,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Exit codes
 

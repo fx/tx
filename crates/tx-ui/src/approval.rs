@@ -3,10 +3,10 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use serde_json::Value;
 use tx_market::{
     approval::{Admission, Request},
-    manifest::Capabilities,
+    manifest::{self, Capabilities},
     provided::Granted,
 };
-use tx_plugin::{Cause, Failure, Grant, Identity, Plugin};
+use tx_plugin::{Cause, Failure, Grant, Identity, Origins, Plugin};
 
 use crate::{
     Launch, Node, Size, Style, Variable,
@@ -53,7 +53,10 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
         storage: capabilities
             .storage
             .then(|| format!("{marketplace}/{plugin}")),
-        fetch: capabilities.fetch.clone(),
+        fetch: match &capabilities.fetch {
+            manifest::Origins::Listed(listed) => Origins::Listed(listed.clone()),
+            manifest::Origins::Any => Origins::Any,
+        },
         exec: capabilities.exec.clone(),
         plugins: capabilities.plugins,
         uses: Vec::new(),
