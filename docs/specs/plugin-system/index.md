@@ -1014,8 +1014,8 @@ These are starting values, most of them taken from the prototype. They are desig
 | One `fetch` response | 4 MiB |
 | Redirects one `fetch` request or remote image follows, on the desktop | 10 |
 | One remote image | An address of 2,048 characters of its serialisation, and 8 MiB received, per [UI: Remote Images](../ui/index.md#remote-images) |
-| Remote images kept for one plugin | 64 MiB received |
-| Remote image requests in flight for one plugin | 6, the rest waiting, per [UI: Remote Images](../ui/index.md#remote-images) |
+| Remote images kept for one plugin | 64 MiB received, pictures that requests still in flight received in full included |
+| Remote image requests in flight for one plugin | 6, the rest waiting, each in flight until its picture is decoded, per [UI: Remote Images](../ui/index.md#remote-images) |
 | Remote pictures decoded at once for one plugin | 1 |
 | Remote pictures drawn for one plugin | 128 MiB of pixels, at four bytes a pixel, per [UI: Remote Images](../ui/index.md#remote-images) |
 | One raster picture, decoded | 8,192 pixels on each side, and 256 MiB of pixels |
@@ -1125,3 +1125,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-14 | Proportions remembered for one plugin's images are bounded at 4,096 sources | [0071-size-images-by-their-proportions](../../changes/0071-size-images-by-their-proportions.md) |
 | 2026-12-14 | Add the `images` capability: pictures from its `https` origins, requested and kept by the host and never given to the plugin; approval of a list shows every declared origin, and approval of `true` says plainly that the plugin can load and show pictures from any `https` address; a remote image is bounded at an address of 2,048 characters and 8 MiB received, 64 MiB are kept for one plugin, six requests are in flight for one plugin, one picture decoded at a time, and 128 MiB of pixels drawn, and a decoded raster picture at 8,192 pixels a side and 256 MiB; the ten redirects a desktop `fetch` follows are stated as a limit and bind remote images too | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
 | 2026-12-14 | `fetch`, streamed requests included, and `images` accept `true` in place of an origin list, allowing every origin a list could name, with every other rule unchanged; the list stays the default; approval of a list still shows every declared origin, and approval of `true` says plainly which addresses the plugin can then reach, any address for `fetch` and any `https` address for `images`, the user's own machine and network included; a list replaced by `true` is a wider declaration | [0073-let-a-plugin-allow-any-origin](../../changes/0073-let-a-plugin-allow-any-origin.md) |
+| 2026-12-15 | A remote image request counts as in flight until its picture is decoded, and the 64 MiB kept for one plugin include pictures that requests still in flight received in full | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
