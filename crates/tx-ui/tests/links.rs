@@ -1115,3 +1115,35 @@ fn enter_remembers_the_focus_line_drawn_not_a_focus_not_yet_drawn() {
     driven.key("enter");
     assert_eq!(driven.opened, [B]);
 }
+
+#[test]
+fn the_lines_are_redrawn_when_the_pointer_moves_them_and_only_then() {
+    let mut driven = Driven::new(
+        &format!(
+            r#"{{ type: "col", children: [{{ type: "text", text: "focused", href: "{A}", focus: true }}, {{ type: "col", height: 8, href: "{B}", children: [] }}, status()] }}"#
+        ),
+        SIZE,
+    );
+    let frame = driven.session.frame().clone();
+    driven.moved(spot(20, 4));
+    assert_eq!(driven.lines(), [(8, enter(A)), (9, B.to_owned())]);
+    assert!(!driven.pointer.outdated(&frame));
+    driven.pointer.moved(Some(spot(21, 5)));
+    assert!(!driven.pointer.outdated(&frame));
+    driven.pointer.moved(Some(spot(21, 8)));
+    assert!(driven.pointer.outdated(&frame));
+    assert_eq!(
+        driven.pointer.show(&frame).lines,
+        driven.pointer.destinations(&frame).lines
+    );
+    assert_eq!(driven.lines(), [(0, enter(A)), (1, B.to_owned())]);
+    assert!(!driven.pointer.outdated(&frame));
+    driven.pointer.moved(Some(spot(21, 9)));
+    assert!(driven.pointer.outdated(&frame));
+    driven.pointer.show(&frame);
+    assert_eq!(driven.lines(), line(0, &enter(A)));
+    driven.pointer.moved(Some(spot(22, 9)));
+    assert!(!driven.pointer.outdated(&frame));
+    driven.pointer.moved(Some(spot(22, 4)));
+    assert!(driven.pointer.outdated(&frame));
+}

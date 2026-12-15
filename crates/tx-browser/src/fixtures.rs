@@ -89,6 +89,7 @@ const views: Record<string, () => Node[]> = {
     { type: "select", id: "pick", focus: true, href: to("select"), request: { message: "Pick", options: [{ label: "a", value: 1 }] } } as unknown as Node,
   ],
   refused: () => [{ type: "text", text: "refused", href: "javascript:void 0" }],
+  tall: () => [link("first", "first"), { type: "col", grow: true, href: to("tall"), children: [] }, status()],
 };
 const moves: Record<string, () => void> = {
   x: () => { mode = "main"; },
@@ -96,6 +97,7 @@ const moves: Record<string, () => void> = {
   l: () => { mode = "listed"; },
   c: () => { mode = "chosen"; },
   b: () => { mode = "refused"; },
+  t: () => { mode = "tall"; },
   f: () => { focused = "plain"; },
   p: () => { focused = "picture"; },
   m: () => { focused = "mail"; },

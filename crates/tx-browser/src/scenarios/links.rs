@@ -338,6 +338,29 @@ fn placed(
     Ok(notes)
 }
 
+fn within(linked: &mut Linked<'_>, pointer: &Pointer, rows: u64) -> Result<String, String> {
+    let (first, tall) = (linked.address("first"), linked.address("tall"));
+    linked.pressed(&["t", "o"])?;
+    linked.page.mouse("mouseMoved", pointer.at(10, 3), 0)?;
+    linked.lines(
+        "both lines below a tall link",
+        &[
+            (rows - 2, format!("Enter {first}")),
+            (rows - 1, tall.clone()),
+        ],
+    )?;
+    let row = u16::try_from(rows - 2).unwrap_or(0);
+    linked.page.mouse("mouseMoved", pointer.at(10, row), 0)?;
+    linked.lines(
+        "both lines moved to the top within the same link",
+        &[(0, format!("Enter {first}")), (1, tall)],
+    )?;
+    linked.pressed(&["x", "u"])?;
+    Ok(String::from(
+        "the address lines are redrawn as the pointer moves them within one link",
+    ))
+}
+
 fn ahead(
     linked: &mut Linked<'_>,
     pointer: &Pointer,
@@ -561,6 +584,7 @@ fn followed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let pointer = linked.page.pointer("the pointer probe", |_| true)?;
     let mut notes = clicks(&mut linked, &pointer, rows)?;
     notes.extend(placed(&mut linked, &pointer, (columns, rows))?);
+    notes.push(within(&mut linked, &pointer, rows)?);
     notes.extend(ahead(&mut linked, &pointer, (columns, rows))?);
     notes.push(slowed(&mut linked, &pointer, rows)?);
     notes.extend(alike(&mut linked, pointer.cell, (columns, rows))?);

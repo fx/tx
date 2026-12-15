@@ -354,6 +354,11 @@ impl Pointer {
     }
 
     #[must_use]
+    pub fn outdated(&self, frame: &Frame) -> bool {
+        self.destinations(frame) != self.shown
+    }
+
+    #[must_use]
     pub fn noticed(&self, press: Press) -> Press {
         match press {
             Press::Key(key) => Press::Key(Key {

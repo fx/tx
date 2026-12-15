@@ -185,7 +185,11 @@ impl Shell {
         }
         let aim = self.pointer.moved(at);
         self.pace(aim);
-        if (self.highlighted(), self.pointer.selection()) != before {
+        let outdated = self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| self.pointer.outdated(frame));
+        if outdated || (self.highlighted(), self.pointer.selection()) != before {
             cx.notify();
         }
     }
