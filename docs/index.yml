@@ -630,7 +630,7 @@ changes:
   - id: "0074"
     name: give-plugins-a-stop-notice
     path: changes/0074-give-plugins-a-stop-notice.md
-    description: Let a plugin register one handler that tx calls when it stops the plugin on purpose — quitting, a closed window, reloading, a command ending, SIGINT or SIGTERM — waiting at most 2 seconds for the whole stop and landing storage writes made meanwhile, with no notice on leaving a screen or after a failure, and a notice at web page close that is sent without waiting
+    description: Let a plugin register one handler that tx calls when it stops the plugin on purpose — quitting, a closed window, reloading, a command ending, SIGINT or SIGTERM — calling handlers in turn and giving plugin code at most 2 seconds for the whole stop while storage writes already asked for still land, with no notice on leaving a screen or after a failure, and a notice at web page close that is sent without waiting
     spec: plugin-system
     status: draft
     depends_on: ["0050", "0060", "0064", "0066"]

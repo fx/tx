@@ -6,7 +6,7 @@
 
 This spec owns that document, the plugin storage beside it, and the `storage` capability, `tx.storage`, through which a plugin reads, writes and lists its own values and nothing else. [Plugin System: Capabilities](../plugin-system/index.md#capabilities) names the capability and gates it: a plugin MUST declare `storage` in its manifest, and the user MUST have approved it, before any call succeeds.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0054](../../changes/0054-add-plugin-storage.md) plans the work; [Change 0064](../../changes/0064-move-plugin-storage-out-of-the-document.md) moves plugin values out of the document into storage of their own, adds `list`, raises the bounds, and lets a plugin keep a credential there.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0054](../../changes/0054-add-plugin-storage.md) plans the work; [Change 0064](../../changes/0064-move-plugin-storage-out-of-the-document.md) moves plugin values out of the document into storage of their own, adds `list`, raises the bounds, and lets a plugin keep a credential there; [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) states that a write or removal replaces a value whole.
 
 ## Background
 
@@ -168,6 +168,7 @@ type Storage = {
 - `write` MUST store the value so that a later `read` of that key, in the same run or a later one, resolves with a value equivalent to what was written.
 - A value MUST be plain data that JSON represents exactly: `null`, booleans, finite numbers, strings, and arrays and plain objects of these. Anything else — `undefined`, a function, a symbol, a non-finite number, a structure that refers to itself — MUST make `write` reject without touching anything, rather than being stored as something else.
 - `remove` MUST delete the key and its value, and MUST resolve whether or not the key existed. A `read` after it resolves with `undefined`.
+- A write and a removal MUST each replace the key's value whole: a process that ends while one is being performed MUST leave the key with its previous value or its new one, never part of either, on the desktop and on the web. [Plugin System: Stopping](../plugin-system/index.md#stopping) relies on this for writes performed as `tx` stops.
 - `list` MUST resolve with every key the plugin has a value under, each once, sorted by Unicode code point, the same on every target. Given a `prefix`, it MUST resolve with only the keys that begin with it, code point for code point; an empty `prefix` lists every key. A `prefix` that is not a string, or that contains an unpaired UTF-16 surrogate, MUST make `list` reject.
 - A key MUST be an opaque string compared by exact equality. The host MUST NOT normalize, parse, trim, or otherwise interpret it.
 - A key that contains an unpaired UTF-16 surrogate MUST make the call it is passed to reject, without reading, listing or changing anything, the same on every target. Such a string has no UTF-8 form, so it can name no file and cannot be measured or compared alike on both targets.
@@ -316,6 +317,7 @@ A key is measured as its length in UTF-8 bytes, and a value as its length as sto
 - [Updates](../updates/)
 - [Change 0054: Add Plugin Storage](../../changes/0054-add-plugin-storage.md)
 - [Change 0064: Move Plugin Storage Out of the Document](../../changes/0064-move-plugin-storage-out-of-the-document.md)
+- [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
 - [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/)
 - [IndexedDB](https://www.w3.org/TR/IndexedDB/)
 
@@ -326,3 +328,4 @@ A key is measured as its length in UTF-8 bytes, and a value as its length as sto
 | 2026-12-12 | Initial spec for `tx` 3 | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-13 | Set the per-plugin size bound to 1 MiB | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-14 | Plugin values move out of `config.json` into a storage directory of one file per key on the desktop and into IndexedDB on the web; add `list`; bound a key to 80 bytes, a value to 4 MiB, a plugin to 10,000 keys and 64 MiB; values are unencrypted and a plugin may keep a credential among them; removing a marketplace moves its values aside first and deletes them last, and a later removal deletes only what a completed removal left; a key with an unpaired surrogate is refused; resolve whether a plugin can list its keys and whether there is a capability for secrets | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
+| 2026-12-15 | A write or removal replaces the key's value whole, so a process that ends while one is performed leaves the previous value or the new one, on both targets | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |

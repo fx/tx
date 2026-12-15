@@ -54,7 +54,7 @@ type NodeEvent =
 - The host MAY ask for a description at any other time, and MAY ask more than once for the same state. `view` MUST therefore be free of side effects the user could observe; a plugin that changes its state in `view` has undefined presentation.
 - When a screen is opened with arguments — from the command line or by its own command — `open` MUST be called with them before the first `view`. A screen with no `open` ignores arguments.
 - A plugin whose screen is not being shown MUST NOT be asked for a description.
-- A plugin being stopped, under [Plugin System: Stopping](../plugin-system/index.md#stopping), MUST NOT be asked for a description either, whatever is delivered to it meanwhile; its screen keeps the last description drawn until the stop ends.
+- A plugin being stopped, under [Plugin System: Stopping](../plugin-system/index.md#stopping), MUST NOT be asked for a description either, whatever is delivered to it meanwhile; its screen keeps the last description drawn until the stop ends. Because nothing is drawn for it, the chunks of a streamed response that arrive for it MUST NOT be held for a description to be drawn: they are delivered as they arrive, as for a plugin whose screen is not shown.
 
 #### Scenario: The screen follows the plugin's state
 
