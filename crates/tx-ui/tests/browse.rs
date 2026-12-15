@@ -409,6 +409,7 @@ impl Isolate for Gated {
             screen: true,
             command: false,
             provider: false,
+            stopping: false,
         }
     }
 

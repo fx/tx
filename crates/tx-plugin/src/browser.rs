@@ -4,7 +4,8 @@ use std::{
     future::{Future, poll_fn},
     path::{Component, Path},
     pin::pin,
-    rc::Rc,
+    rc::{Rc, Weak},
+    sync::Arc,
     task::{Poll, Waker},
     time::Duration,
 };
@@ -20,7 +21,7 @@ use web_sys::{
 
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer,
-    Offered, Plugin, Reply, Script, Settlement, Value,
+    Offered, Plugin, Reply, Script, Settlement, Stopping, Value,
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
@@ -30,6 +31,7 @@ use crate::{
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
+    stop::{Stop, stopped},
     storage::{Shelf, stored},
     worker::misunderstood,
 };
@@ -49,6 +51,21 @@ impl Clock for Measured {
     }
 }
 
+pub struct PageClock;
+
+impl Clock for PageClock {
+    fn now(&self) -> Duration {
+        Measured(web_sys::window().and_then(|window| window.performance())).now()
+    }
+}
+
+struct Notice {
+    worker: Worker,
+    message: String,
+    stopping: Cell<bool>,
+    notified: Cell<bool>,
+}
+
 #[derive(Clone)]
 pub struct Web {
     version: String,
@@ -57,6 +74,9 @@ pub struct Web {
     listing: Listing,
     shelf: Option<Shelved>,
     clock: Rc<dyn Clock>,
+    stopping: Option<Arc<Stopping>>,
+    writes: Rc<Cell<usize>>,
+    notices: Rc<RefCell<Vec<Weak<Notice>>>>,
 }
 
 impl Web {
@@ -70,6 +90,38 @@ impl Web {
             listing: Rc::new(Vec::new),
             shelf: None,
             clock: Rc::new(Measured(performance)),
+            stopping: None,
+            writes: Rc::default(),
+            notices: Rc::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn stopping(self, stopping: Arc<Stopping>) -> Self {
+        Self {
+            stopping: Some(stopping),
+            ..self
+        }
+    }
+
+    pub fn discarded(&self) {
+        if let Some(stopping) = &self.stopping {
+            stopping.discard();
+        }
+        let notices: Vec<Rc<Notice>> = self
+            .notices
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        for notice in notices {
+            if notice.stopping.get() && !notice.notified.replace(true) {
+                drop(
+                    notice
+                        .worker
+                        .post_message(&JsValue::from_str(&notice.message)),
+                );
+            }
         }
     }
 
@@ -536,6 +588,8 @@ fn arrived(completions: &Completions, arrival: Arrival, notify: Option<&Notify>)
 
 struct Page {
     gate: Gate,
+    stop: Option<Stop>,
+    writes: Rc<Cell<usize>>,
     context: Cell<Context>,
     completions: Completions,
     arrivals: RefCell<Arrivals<Rc<Tap>>>,
@@ -559,8 +613,15 @@ impl Page {
             .collect()
     }
 
+    fn moment(&self) -> Context {
+        Context {
+            stopping: self.stop.as_ref().is_some_and(Stop::ends),
+            ..self.context.get()
+        }
+    }
+
     fn verdicts(&self) -> Value {
-        self.gate.verdicts(self.context.get(), &self.names())
+        self.gate.verdicts(self.moment(), &self.names())
     }
 
     fn complete(&self, id: u32, outcome: Result<Delivery, String>) {
@@ -701,7 +762,7 @@ impl Page {
     }
 
     fn handle(&self, asked: Asked) {
-        let context = self.context.get();
+        let context = self.moment();
         match asked.kind.as_str() {
             "clipboard" | "open" => {
                 let Ok(text) = serde_json::from_str::<String>(&asked.json) else {
@@ -749,9 +810,12 @@ impl Page {
                 let store = self.shelf.clone();
                 let completions = Rc::clone(&self.completions);
                 let notify = self.notify.clone();
+                let writes = Rc::clone(&self.writes);
                 let id = asked.id;
+                writes.set(writes.get() + 1);
                 spawn_local(async move {
                     let outcome = stored(&gate, store.as_deref(), &asked.json).await;
+                    writes.set(writes.get().saturating_sub(1));
                     completed(&completions, Completion { id, outcome }, notify.as_ref());
                 });
             }
@@ -771,6 +835,7 @@ pub struct WebIsolate {
     page: Page,
     script: Script,
     worker: Worker,
+    notice: Rc<Notice>,
     url: String,
     mailbox: Shared,
     limits: Limits,
@@ -811,10 +876,26 @@ fn spawn(script: Script, limits: Limits, page: Page) -> Result<WebIsolate, Failu
         deliver(&inbox, Err(event.message()));
     });
     worker.set_onerror(Some(error.as_ref().unchecked_ref()));
+    let quiet = Context {
+        stopping: true,
+        ..Context::default()
+    };
+    let notice = Rc::new(Notice {
+        worker: worker.clone(),
+        message: Script::request(
+            Offer::Stop,
+            "",
+            &[],
+            &page.gate.verdicts(quiet, &page.names()),
+        ),
+        stopping: Cell::new(false),
+        notified: Cell::new(false),
+    });
     Ok(WebIsolate {
         page,
         script,
         worker,
+        notice,
         url,
         mailbox,
         limits,
@@ -856,12 +937,23 @@ impl WebIsolate {
         let Ok(window) = window() else {
             return Answer::Failed(Script::crashed("the page has no window"));
         };
-        let remaining = (deadline - js_sys::Date::now()).max(0.0);
+        let stop = self.page.stop.clone();
+        let stopping = stop
+            .as_ref()
+            .and_then(|stop| stop.stopping.remaining(Some(&stop.identity)))
+            .map_or(f64::INFINITY, |remaining| remaining.as_secs_f64() * 1000.0);
+        let remaining = (deadline - js_sys::Date::now()).max(0.0).min(stopping);
         let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
         let (promise, handle) = sleep(&window, milliseconds);
         let mut timer = pin!(JsFuture::from(promise));
         let mailbox = &self.mailbox;
         let outcome = poll_fn(|context| {
+            if let Some(stop) = &stop {
+                if stop.cut() {
+                    return Poll::Ready(None);
+                }
+                stop.stopping.wake_on(context.waker());
+            }
             let mut mailbox = mailbox.borrow_mut();
             if let Some(message) = mailbox.messages.pop_front() {
                 return Poll::Ready(Some(message));
@@ -878,9 +970,24 @@ impl WebIsolate {
             Some(Err(message)) => Answer::Failed(Script::crashed(&message)),
             None => {
                 self.worker.terminate();
-                Answer::Failed(late)
+                self.mailbox.borrow_mut().messages.clear();
+                if stop.as_ref().is_some_and(Stop::cut) {
+                    Answer::Failed(stopped())
+                } else {
+                    Answer::Failed(late)
+                }
             }
         }
+    }
+
+    fn cut(&mut self) -> Result<(), Failure> {
+        if let Some(failure) = &self.failed {
+            return Err(failure.clone());
+        }
+        if self.page.stop.as_ref().is_some_and(Stop::cut) {
+            return self.failing(Err(stopped()));
+        }
+        Ok(())
     }
 
     fn deadline(&self) -> f64 {
@@ -912,9 +1019,7 @@ impl WebIsolate {
     }
 
     async fn sent(&mut self, request: &str) -> Result<Reply, Failure> {
-        if let Some(failure) = &self.failed {
-            return Err(failure.clone());
-        }
+        self.cut()?;
         let outcome = self.exchange(request).await;
         self.failing(outcome)
     }
@@ -951,6 +1056,7 @@ impl WebIsolate {
             self.failed = Some(failure.clone());
             self.page.forget();
             self.worker.terminate();
+            self.mailbox.borrow_mut().messages.clear();
         }
         outcome
     }
@@ -959,10 +1065,19 @@ impl WebIsolate {
 impl Engine for Web {
     type Isolate = WebIsolate;
 
+    fn writing(&self) -> bool {
+        self.writes.get() > 0
+    }
+
     async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
         let deployment = Deployment::at(&plugin.marketplace);
         let page = Page {
             gate: Gate::new(plugin.grant.clone(), Target::Web),
+            stop: self.stopping.as_ref().map(|stopping| Stop {
+                stopping: Arc::clone(stopping),
+                identity: plugin.identity.clone(),
+            }),
+            writes: Rc::clone(&self.writes),
             context: Cell::new(Context::default()),
             completions: Completions::default(),
             arrivals: RefCell::default(),
@@ -1002,6 +1117,13 @@ impl Engine for Web {
                 }
                 Answer::Started(offered) => {
                     isolate.offered = offered;
+                    isolate.notice.stopping.set(offered.stopping);
+                    self.notices
+                        .borrow_mut()
+                        .retain(|notice| notice.strong_count() > 0);
+                    self.notices
+                        .borrow_mut()
+                        .push(Rc::downgrade(&isolate.notice));
                     return Ok(isolate);
                 }
                 Answer::Failed(failure) => return Err(failure),
@@ -1022,8 +1144,9 @@ impl Isolate for WebIsolate {
         member: &str,
         arguments: &[Value],
     ) -> Result<Reply, Failure> {
-        if let Some(failure) = &self.failed {
-            return Err(failure.clone());
+        self.cut()?;
+        if offer == Offer::Stop {
+            self.notice.notified.set(true);
         }
         self.page
             .context
@@ -1050,9 +1173,7 @@ impl Isolate for WebIsolate {
     }
 
     async fn resume(&mut self) -> Result<bool, Failure> {
-        if let Some(failure) = &self.failed {
-            return Err(failure.clone());
-        }
+        self.cut()?;
         let outcome = self.resumed().await;
         self.failing(outcome)
     }

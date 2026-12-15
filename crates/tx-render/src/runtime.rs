@@ -1,8 +1,12 @@
+use std::sync::Arc;
+
+use tx_plugin::Stopping;
 pub use tx_ui::{Message, Update};
 
 pub struct Window {
     pub(crate) link: Link,
     pub(crate) updates: async_channel::Receiver<Update>,
+    pub(crate) stopping: Arc<Stopping>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -17,7 +21,7 @@ mod target {
         time::Duration,
     };
 
-    use tx_plugin::{Engine, Notify, block_on};
+    use tx_plugin::{Engine, Listener, Notify, Stopping, block_on};
     use tx_ui::{Directory, Inbox, Message, Sessions, Start, Steady, Update, Waited, Waiting};
 
     use super::Window;
@@ -34,6 +38,7 @@ mod target {
         messages: mpsc::Receiver<Message>,
         frames: async_channel::Sender<Update>,
         wake: mpsc::Sender<Message>,
+        _stopped: Listener,
     }
 
     impl Server {
@@ -62,18 +67,23 @@ mod target {
     }
 
     #[must_use]
-    pub fn channels() -> (Window, Server) {
+    pub fn channels(stopping: Arc<Stopping>) -> (Window, Server) {
         let (sender, messages) = mpsc::channel();
         let (frames, updates) = async_channel::unbounded();
+        let told = sender.clone();
+        let stopped: Listener = Arc::new(move |at| drop(told.send(Message::Stopping(at))));
+        stopping.listen(&stopped);
         (
             Window {
                 link: Link(sender.clone()),
                 updates,
+                stopping,
             },
             Server {
                 messages,
                 frames,
                 wake: sender,
+                _stopped: stopped,
             },
         )
     }
@@ -115,7 +125,9 @@ mod target {
         time::Duration,
     };
 
-    use tx_plugin::{Engine, Notify};
+    use std::sync::Arc;
+
+    use tx_plugin::{Engine, Listener, Notify, Stopping};
     use tx_ui::{Clock, Directory, Inbox, Message, Sessions, Start, Update, Waited, Waiting};
     use wasm_bindgen_futures::JsFuture;
 
@@ -133,6 +145,7 @@ mod target {
         messages: async_channel::Receiver<Message>,
         frames: async_channel::Sender<Update>,
         wake: async_channel::Sender<Message>,
+        _stopped: Listener,
     }
 
     impl Server {
@@ -197,18 +210,23 @@ mod target {
     }
 
     #[must_use]
-    pub fn channels() -> (Window, Server) {
+    pub fn channels(stopping: Arc<Stopping>) -> (Window, Server) {
         let (sender, messages) = async_channel::unbounded();
         let (frames, updates) = async_channel::unbounded();
+        let told = sender.clone();
+        let stopped: Listener = Arc::new(move |at| drop(told.try_send(Message::Stopping(at))));
+        stopping.listen(&stopped);
         (
             Window {
                 link: Link(sender.clone()),
                 updates,
+                stopping,
             },
             Server {
                 messages,
                 frames,
                 wake: sender,
+                _stopped: stopped,
             },
         )
     }

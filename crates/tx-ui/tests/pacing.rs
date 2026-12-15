@@ -1,9 +1,11 @@
-use std::{cell::RefCell, collections::VecDeque, future, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell, collections::VecDeque, future, path::PathBuf, rc::Rc, sync::Arc, time::Duration,
+};
 
 use serde_json::{Value, json};
 use tx_plugin::{
-    Cause, Effect, Engine, Failure, HostRequest, Isolate, Offer, Offered, Plugin, Reply,
-    Settlement, block_on,
+    Cause, Clock, Effect, Engine, Failure, Halted, HostRequest, Isolate, Offer, Offered, Plugin,
+    Reply, Settlement, Stopping, block_on,
 };
 use tx_ui::{
     Approval, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening, Session,
@@ -63,6 +65,7 @@ impl Isolate for Streamed {
             screen: true,
             command: false,
             provider: false,
+            stopping: false,
         }
     }
 
@@ -166,7 +169,7 @@ impl Streaming {
     }
 }
 
-fn first(session: &Session<Streaming>) -> String {
+fn first<E: Engine>(session: &Session<E>) -> String {
     session
         .frame()
         .text()
@@ -276,6 +279,68 @@ fn a_stream_that_fails_its_plugin_or_its_view_stops_pacing() {
     assert!(block_on(session.resume()));
     assert_eq!(session.paced(), None);
     assert!(session.failure().is_some());
+}
+
+struct Zero;
+
+impl Clock for Zero {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+#[derive(Clone)]
+struct Stopped {
+    inner: Streaming,
+    stopping: Arc<Stopping>,
+}
+
+impl Engine for Stopped {
+    type Isolate = Streamed;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        Some(Arc::clone(&self.stopping))
+    }
+
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Streamed, Failure>> {
+        self.inner.start(plugin)
+    }
+}
+
+#[test]
+fn a_plugin_being_stopped_takes_its_chunks_as_they_arrive_and_is_asked_for_no_description() {
+    let engine = Streaming::default();
+    let stopping = Arc::new(Stopping::new(Arc::new(Zero), Box::new(|_| {})));
+    let stopped = Stopped {
+        inner: engine.clone(),
+        stopping: Arc::clone(&stopping),
+    };
+    assert_eq!(block_on(stopped.halt(None)), Halted::Quit);
+    let mut session = block_on(Session::open(
+        stopped,
+        launch(),
+        Rc::new(Steady::started()),
+        SIZE,
+    ));
+    engine.arrive(1);
+    assert!(block_on(session.resume()));
+    assert!(session.paced().is_some());
+    engine.arrive(2);
+    stopping.quit(None);
+    session.halted();
+    assert_eq!(session.paced(), None);
+    let viewed = engine.views();
+    assert!(block_on(session.resume()));
+    assert_eq!(engine.held(), 0);
+    assert_eq!(session.paced(), None);
+    assert_eq!(engine.views(), viewed);
+    assert_eq!(first(&session), "0");
+    engine.0.borrow_mut().trouble = Trouble::Resume;
+    engine.arrive(1);
+    let before = session.frame().clone();
+    assert!(block_on(session.resume()));
+    assert!(session.failure().is_some());
+    assert_eq!(session.frame(), &before);
 }
 
 struct Only;

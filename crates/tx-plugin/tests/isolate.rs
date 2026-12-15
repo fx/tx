@@ -106,6 +106,7 @@ fn typescript_runs_without_a_build_and_enums_keep_their_values() {
             screen: true,
             command: true,
             provider: false,
+            stopping: false,
         }
     );
     let view = isolate
@@ -361,6 +362,7 @@ fn the_tx_object_carries_the_version_and_the_offered_entries() {
             screen: true,
             command: true,
             provider: false,
+            stopping: false,
         }
     );
     assert_eq!(value(&mut isolate), json!(VERSION));
@@ -389,6 +391,7 @@ fn a_screen_alone_or_a_command_alone_is_enough() {
             screen: true,
             command: false,
             provider: false,
+            stopping: false,
         }
     );
     let mut screen = screen;

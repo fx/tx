@@ -763,6 +763,7 @@ fn a_plugin_runs_on_the_web_as_it_runs_on_the_desktop() {
             screen: true,
             command: true,
             provider: false,
+            stopping: false,
         })
     );
     assert_eq!(
@@ -1806,6 +1807,8 @@ fn the_page_reads_only_messages_it_understands() {
         r#"{"started":{"screen":true}}"#,
         r#"{"started":{"screen":1,"command":true,"provider":false}}"#,
         r#"{"started":{"screen":true,"command":false}}"#,
+        r#"{"started":{"screen":true,"command":false,"provider":false}}"#,
+        r#"{"started":{"screen":true,"command":false,"provider":false,"stopping":0}}"#,
         r#"{"waiting":false}"#,
         r#"{"failure":{"refused":0}}"#,
         r#"{"failure":{"refused":-1}}"#,
@@ -1820,7 +1823,7 @@ fn the_page_reads_only_messages_it_understands() {
     }
     assert_eq!(
         script.answer(
-            r#"{"started":{"screen":false,"command":false,"provider":false}}"#,
+            r#"{"started":{"screen":false,"command":false,"provider":false,"stopping":true}}"#,
             SOURCE
         ),
         Answer::Failed(Failure {

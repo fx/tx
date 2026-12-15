@@ -1,7 +1,6 @@
 use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    os::unix::process::ExitStatusExt,
     process::Stdio,
 };
 
@@ -197,8 +196,7 @@ fn an_interrupt_ends_a_command_waiting_for_input() {
     stdout.read_line(&mut line).expect("the command is ready");
     assert_eq!(line, "ready\n");
     kill_process(Pid::from_child(&child), Signal::INT).expect("the interrupt is sent");
-    let status = child.wait().expect("tx exits");
-    assert_eq!(status.signal(), Some(Signal::INT.as_raw()));
+    assert_eq!(child.wait().expect("tx exits").code(), Some(130));
 }
 
 #[test]

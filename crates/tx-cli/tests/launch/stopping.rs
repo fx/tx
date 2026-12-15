@@ -1,0 +1,238 @@
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufRead, BufReader, Read},
+    os::unix::process::ExitStatusExt,
+    path::Path,
+    process::{Child, Command, Stdio},
+};
+
+use rustix::{
+    process::{Pid, Signal, kill_process},
+    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
+};
+use tx_plugin::Value;
+
+use crate::support::Sandbox;
+
+const VAULT: &str = "tx.provide({ keep: async (_call: Call, value: string) => { await tx.storage.write(\"kept\", value); return value; } });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+
+fn installed(tool: &str) -> Sandbox {
+    let sandbox = Sandbox::new();
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true, "exec": ["cat"]}, "uses": {"vault": "^1.0.0"}}, {"name": "vault", "entry": "vault.ts", "provides": {"version": "1.0.0"}, "capabilities": {"storage": true}}"#,
+        &[("tool.ts", tool), ("vault.ts", VAULT)],
+    );
+    let approved = sandbox.run(&["marketplace", "approve", "tools", "--approve"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    sandbox
+}
+
+fn stored(sandbox: &Sandbox, plugin: &str, key: &str) -> Option<Value> {
+    let path = sandbox
+        .data()
+        .join(format!("tx/storage/tools/{plugin}/{key}.json"));
+    let text = fs::read_to_string(path).ok()?;
+    Some(serde_json::from_str(&text).expect("a stored value is JSON"))
+}
+
+fn ready(child: &mut Child) -> BufReader<std::process::ChildStdout> {
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("the command is ready");
+    assert_eq!(line, "ready\n");
+    stdout
+}
+
+fn errors(child: &mut Child) -> String {
+    let mut text = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr is piped")
+        .read_to_string(&mut text)
+        .expect("stderr is read");
+    text
+}
+
+const WAITING: &str = "type Vault = { keep: (value: string) => Promise<string> };\nconst vault = tx.use<Vault>(\"vault\");\ntx.command(async (invocation: Invocation) => {\n  await vault.keep(\"kept\");\n  invocation.out(\"ready\\n\");\n  await invocation.read();\n  return 0;\n});\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+
+#[test]
+fn a_command_saves_in_its_stop_handler_and_exits_with_its_own_status() {
+    let sandbox = installed(
+        "tx.command(async () => 3);\ntx.stopping(async () => { await tx.storage.write(\"draft\", \"saved\"); });\n",
+    );
+    let ran = sandbox.run(&["tool"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(3), ""), "{ran:?}");
+    assert_eq!(
+        stored(&sandbox, "tool", "draft"),
+        Some(Value::from("saved"))
+    );
+    assert_eq!(stored(&sandbox, "vault", "stopped"), None);
+}
+
+#[test]
+fn a_signal_during_a_command_notifies_it_and_the_provider_it_called_and_sets_the_status() {
+    for (signal, status) in [(Signal::INT, 130), (Signal::TERM, 143)] {
+        let sandbox = installed(WAITING);
+        let mut child = sandbox.spawn(&["tool"]);
+        let _stdout = ready(&mut child);
+        kill_process(Pid::from_child(&child), signal).expect("the signal is sent");
+        let exited = child.wait().expect("tx exits");
+        assert_eq!(exited.code(), Some(status));
+        assert_eq!(errors(&mut child), "");
+        assert_eq!(stored(&sandbox, "tool", "stopped"), Some(Value::Bool(true)));
+        assert_eq!(stored(&sandbox, "vault", "kept"), Some(Value::from("kept")));
+        assert_eq!(
+            stored(&sandbox, "vault", "stopped"),
+            Some(Value::Bool(true))
+        );
+    }
+}
+
+#[test]
+fn a_second_signal_ends_the_wait_once_the_write_taken_up_has_landed() {
+    let sandbox = Sandbox::new();
+    let fifo = sandbox.path("signal.fifo");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let tool = format!(
+        "tx.command(async (invocation: Invocation) => {{\n  invocation.out(\"ready\\n\");\n  await invocation.read();\n  return 0;\n}});\ntx.stopping(async () => {{\n  void tx.storage.write(\"draft\", \"saved\");\n  await tx.exec({{ program: \"cat\", args: [{}] }});\n}});\n",
+        serde_json::to_string(&fifo).expect("the path is JSON")
+    );
+    let sandbox = reinstalled(sandbox, &tool);
+    let mut child = sandbox.spawn(&["tool"]);
+    let _stdout = ready(&mut child);
+    kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
+    let writer = OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the handler opens the pipe");
+    kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent again");
+    let exited = child.wait().expect("tx exits");
+    drop(writer);
+    assert_eq!(exited.code(), Some(143));
+    assert_eq!(errors(&mut child), "tx: tool did not finish stopping\n");
+    assert_eq!(
+        stored(&sandbox, "tool", "draft"),
+        Some(Value::from("saved"))
+    );
+}
+
+fn reinstalled(sandbox: Sandbox, tool: &str) -> Sandbox {
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true, "exec": ["cat"]}}"#,
+        &[("tool.ts", tool)],
+    );
+    let approved = sandbox.run(&["marketplace", "approve", "tools", "--approve"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    sandbox
+}
+
+#[test]
+fn a_handler_that_throws_leaves_the_status_and_writes_one_line() {
+    let sandbox = installed(
+        "tx.command(() => 0);\ntx.stopping(() => { throw new Error(\"disk full\"); });\n",
+    );
+    let ran = sandbox.run(&["tool"]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+    assert_eq!(ran.err.lines().count(), 1, "{ran:?}");
+    assert!(
+        ran.err.starts_with("tx: tool failed while stopping: "),
+        "{ran:?}"
+    );
+    assert!(ran.err.contains("disk full"), "{ran:?}");
+}
+
+#[test]
+fn a_command_that_rejects_after_a_signal_began_the_stop_keeps_the_signals_status() {
+    let sandbox = installed(
+        "tx.command(async (invocation: Invocation) => {\n  invocation.out(\"ready\\n\");\n  await tx.sleep(50);\n  throw new Error(\"late\");\n});\ntx.stopping(async () => { await tx.sleep(400); });\n",
+    );
+    let mut child = sandbox.spawn(&["tool"]);
+    let _stdout = ready(&mut child);
+    kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
+    let exited = child.wait().expect("tx exits");
+    let said = errors(&mut child);
+    assert_eq!(exited.code(), Some(143), "{said}");
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(
+        said.starts_with("tx: tool failed while stopping: "),
+        "{said}"
+    );
+    assert!(said.contains("late"), "{said}");
+}
+
+#[test]
+fn a_command_that_fails_notifies_the_providers_it_called_but_not_its_own_plugin() {
+    let sandbox = installed(
+        "type Vault = { keep: (value: string) => Promise<string> };\nconst vault = tx.use<Vault>(\"vault\");\ntx.command(async () => {\n  await vault.keep(\"kept\");\n  throw new Error(\"broken\");\n});\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n",
+    );
+    let ran = sandbox.run(&["tool"]);
+    assert_eq!(ran.code, Some(1), "{ran:?}");
+    assert!(ran.err.starts_with("tx: tool failed: "), "{ran:?}");
+    assert_eq!(ran.err.lines().count(), 1, "{ran:?}");
+    assert_eq!(stored(&sandbox, "tool", "stopped"), None);
+    assert_eq!(
+        stored(&sandbox, "vault", "stopped"),
+        Some(Value::Bool(true))
+    );
+}
+
+#[test]
+fn a_host_command_keeps_the_default_effect_of_sigint() {
+    let sandbox = Sandbox::new();
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true}}"#,
+        &[("tool.ts", "tx.command(() => 0);\n")],
+    );
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a pseudo-terminal");
+    grantpt(&master).expect("the terminal is granted");
+    unlockpt(&master).expect("the terminal is unlocked");
+    let name = ptsname(&master, Vec::new()).expect("the terminal has a name");
+    let secondary =
+        File::open(Path::new(name.to_string_lossy().as_ref())).expect("the terminal opens");
+    let mut child = sandbox
+        .command(&["marketplace", "approve", "tools"])
+        .stdin(Stdio::from(secondary))
+        .spawn()
+        .expect("tx starts");
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut asked = Vec::new();
+    let mut byte = [0; 1];
+    while !String::from_utf8_lossy(&asked).contains("Approve? [y/N] ") {
+        let read = stdout.read(&mut byte).expect("the prompt is read");
+        assert_eq!(read, 1, "{}", String::from_utf8_lossy(&asked));
+        asked.push(byte[0]);
+    }
+    kill_process(Pid::from_child(&child), Signal::INT).expect("the interrupt is sent");
+    let exited = child.wait().expect("tx exits");
+    assert_eq!(exited.signal(), Some(Signal::INT.as_raw()));
+    drop(master);
+}
+
+#[test]
+fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
+    for (returned, lines) in [("0", 0), ("\"not a status\"", 1)] {
+        let sandbox = installed(&format!(
+            "tx.command(async (invocation: Invocation) => {{\n  invocation.out(\"ready\\n\");\n  await tx.sleep(100);\n  return {returned};\n}});\ntx.stopping(async () => {{ await tx.sleep(300); }});\n"
+        ));
+        let mut child = sandbox.spawn(&["tool"]);
+        let _stdout = ready(&mut child);
+        kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
+        let exited = child.wait().expect("tx exits");
+        let said = errors(&mut child);
+        assert_eq!(exited.code(), Some(143), "{said}");
+        assert_eq!(said.lines().count(), lines, "{said}");
+        assert!(
+            said.lines()
+                .all(|line| line.starts_with("tx: tool failed while stopping: ")),
+            "{said}"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 use std::{future::Future, pin::Pin, time::Duration};
 
-use tx_plugin::{Engine, Plugin};
+use tx_plugin::{Engine, Halted, Plugin};
 
 use crate::{Arrival, Delivery, Dimensions, Frame, Pointed, Press, Reach, Screen, Sessions, Size};
 
@@ -13,6 +13,7 @@ pub enum Message {
     ImageArrived(Arrival),
     Wake,
     Drawn(u64),
+    Stopping(Duration),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub struct Update {
     pub open: Vec<String>,
     pub reach: Reach,
     pub paced: Option<u64>,
+    pub quit: bool,
 }
 
 impl Update {
@@ -48,6 +50,7 @@ impl Update {
             clipboard: newer.clipboard.or(self.clipboard),
             open: [self.open, newer.open].concat(),
             reach: self.reach.merged(newer.reach),
+            quit: self.quit || newer.quit,
             ..newer
         }
     }
@@ -72,6 +75,42 @@ fn update<E: Engine + Clone>(
             behind: delivery == Delivery::Behind,
         },
         paced: sessions.paced(),
+        quit: false,
+    }
+}
+
+fn quietly<E: Engine + Clone>(sessions: &mut Sessions<E>, waited: &Waited) {
+    match waited {
+        Waited::Message(Message::Resize(size)) => sessions.resized(*size),
+        Waited::Message(Message::Cell(cell)) => sessions.measure(*cell),
+        _ => {}
+    }
+}
+
+async fn stopped<E: Engine + Clone>(
+    sessions: &mut Sessions<E>,
+    inbox: &mut dyn Inbox,
+    send: &mut dyn FnMut(Update) -> bool,
+) -> bool {
+    loop {
+        match sessions.halt().await {
+            Halted::Waiting(until) => {
+                let waited = inbox.wait(until).await;
+                if waited == Waited::Closed {
+                    return false;
+                }
+                quietly(sessions, &waited);
+            }
+            Halted::Quit => {
+                let quit = Update {
+                    quit: true,
+                    ..update(sessions, false, Delivery::Delivered)
+                };
+                send(quit);
+                return false;
+            }
+            Halted::Reload(_) => return true,
+        }
     }
 }
 
@@ -85,10 +124,23 @@ pub async fn serve<E: Engine + Clone>(
     let mut changed = true;
     sessions.wake().await;
     loop {
+        if sessions.asked() {
+            if !stopped(&mut sessions, inbox, send).await {
+                return;
+            }
+            answered = false;
+            delivery = Delivery::Delivered;
+            changed = true;
+        }
         if changed && !send(update(&mut sessions, answered, delivery)) {
             return;
         }
         let waited = inbox.wait(sessions.until()).await;
+        if sessions.asked() {
+            quietly(&mut sessions, &waited);
+            changed = false;
+            continue;
+        }
         if let Waited::Message(message) = &waited
             && sessions.follow(message)
             && !send(update(&mut sessions, false, Delivery::Delivered))
@@ -111,7 +163,7 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::ImageArrived(image)) => sessions.image_arrived(&image).await,
             Waited::Message(Message::Wake) => sessions.wake().await,
             Waited::Message(Message::Drawn(mark)) => changed = sessions.drawn(mark).await,
-            Waited::Timeout => {}
+            Waited::Message(Message::Stopping(_)) | Waited::Timeout => {}
             Waited::Closed => return,
         }
         if sessions.woken() {

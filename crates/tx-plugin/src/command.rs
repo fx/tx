@@ -43,4 +43,5 @@ pub trait Streams {
 pub enum Ending {
     Status(u8),
     Open(Vec<String>),
+    Interrupted,
 }

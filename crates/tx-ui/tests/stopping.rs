@@ -1,0 +1,494 @@
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fs, future,
+    rc::Rc,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use tempfile::TempDir;
+use tx_plugin::{
+    Admit, Clock, Desktop, Grant, Halted, Identity, Limits, Plugin, PluginInfo, Routed, Shelf,
+    Shelving, Sizes, Stopping, block_on,
+};
+use tx_ui::{
+    Approval, Dimensions, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening,
+    Press, Reserved, Sessions, Size, Start, Steady, Update, Waited, Waiting, press, serve,
+};
+
+const VERSION: &str = "3.0.0-test";
+const SIZE: Size = Size {
+    columns: 40,
+    rows: 4,
+};
+
+#[derive(Clone, Default)]
+struct Manual(Arc<AtomicU64>);
+
+impl Manual {
+    fn at(&self, milliseconds: u64) {
+        self.0.store(milliseconds, Ordering::SeqCst);
+    }
+
+    fn advance(&self, by: Duration) {
+        self.0.fetch_add(
+            by.as_millis().try_into().unwrap_or(u64::MAX),
+            Ordering::SeqCst,
+        );
+    }
+}
+
+impl Clock for Manual {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+type Hook = Box<dyn Fn(&str) + Send + Sync>;
+
+#[derive(Clone, Default)]
+struct Log {
+    values: Arc<Mutex<BTreeMap<(String, String), String>>>,
+    order: Arc<Mutex<Vec<String>>>,
+    hook: Arc<Mutex<Option<Hook>>>,
+}
+
+fn answered<T: 'static>(value: Result<T, String>) -> Shelving<T> {
+    Box::pin(future::ready(value))
+}
+
+impl Shelf for Log {
+    fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
+        answered(Ok(self
+            .values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(scope.to_owned(), key.to_owned()))
+            .cloned()))
+    }
+
+    fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
+        if let Some(hook) = self
+            .hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            hook(key);
+        }
+        let admitted = admit(Sizes::default());
+        self.values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((scope.to_owned(), key.to_owned()), value.to_owned());
+        self.order
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(format!("{scope} {key}={value}"));
+        answered(admitted)
+    }
+
+    fn remove(&self, _: &str, _: &str) -> Shelving<()> {
+        answered(Ok(()))
+    }
+
+    fn keys(&self, _: &str) -> Shelving<Vec<String>> {
+        answered(Ok(Vec::new()))
+    }
+}
+
+struct Named(BTreeMap<String, Launch>);
+
+impl Directory for Named {
+    fn open(&self, name: &str) -> Opening {
+        Opening::Launch(self.0[name].clone())
+    }
+
+    fn approve(&self, _: &Approval) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct World {
+    directory: TempDir,
+    clock: Manual,
+    log: Log,
+    lines: Arc<Mutex<Vec<String>>>,
+    stopping: Arc<Stopping>,
+    routed: Routed<Desktop>,
+}
+
+fn world(limits: Limits) -> World {
+    let clock = Manual::default();
+    let log = Log::default();
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = Arc::clone(&lines);
+    let stopping = Arc::new(Stopping::new(
+        Arc::new(clock.clone()),
+        Box::new(move |line| {
+            heard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(line.to_owned());
+        }),
+    ));
+    let desktop = Desktop::new(VERSION, limits)
+        .serving(
+            None,
+            Arc::new(|| {
+                vec![PluginInfo {
+                    name: String::from("other"),
+                    marketplace: String::from("tools"),
+                    description: None,
+                }]
+            }),
+        )
+        .timing(Arc::new(clock.clone()))
+        .storing(Arc::new(log.clone()))
+        .stopping(Arc::clone(&stopping));
+    World {
+        directory: tempfile::tempdir().expect("a temporary directory"),
+        clock,
+        log,
+        lines,
+        routed: Routed::new(desktop).halting(Arc::clone(&stopping)),
+        stopping,
+    }
+}
+
+impl World {
+    fn launch(&self, name: &str, source: &str) -> Launch {
+        fs::write(self.directory.path().join(format!("{name}.ts")), source)
+            .expect("the module is written");
+        Launch {
+            plugin: Plugin {
+                identity: Identity {
+                    marketplace: String::from("tools"),
+                    plugin: name.to_owned(),
+                },
+                marketplace: self.directory.path().to_path_buf(),
+                entry: format!("{name}.ts"),
+                grant: Grant {
+                    storage: Some(format!("tools/{name}")),
+                    ..Grant::default()
+                },
+                ..Plugin::default()
+            },
+            name: name.to_owned(),
+            args: Vec::new(),
+        }
+    }
+
+    fn sessions(&self, first: &Launch, launches: &[&Launch]) -> Sessions<Routed<Desktop>> {
+        let named = launches
+            .iter()
+            .map(|launch| (launch.name.clone(), (*launch).clone()))
+            .collect();
+        block_on(Sessions::start(
+            self.routed.clone(),
+            Start {
+                home: Home::Unclaimed,
+                first: First::Plugin(first.clone()),
+            },
+            Rc::new(Steady::started()),
+            Box::new(Named(named)),
+            SIZE,
+        ))
+    }
+
+    fn stored(&self, plugin: &str, key: &str) -> Option<String> {
+        self.log
+            .values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(format!("tools/{plugin}"), key.to_owned()))
+            .cloned()
+    }
+
+    fn order(&self) -> Vec<String> {
+        self.log
+            .order
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+type Step = Box<dyn FnOnce() -> Waited>;
+
+struct Scripted {
+    steps: VecDeque<Step>,
+    clock: Manual,
+    stopping: Arc<Stopping>,
+}
+
+impl Inbox for Scripted {
+    fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+        let waited = match (self.steps.pop_front(), timeout) {
+            (Some(step), _) => step(),
+            (None, Some(timeout)) if self.stopping.asked() => {
+                self.clock.advance(timeout);
+                Waited::Timeout
+            }
+            (None, _) => Waited::Closed,
+        };
+        Box::pin(future::ready(waited))
+    }
+}
+
+fn key(name: &str) -> Step {
+    let pressed = press(name, Some(name), Modifiers::default()).expect("a key");
+    Box::new(move || Waited::Message(Message::Press(pressed)))
+}
+
+fn text(update: &Update) -> String {
+    update.frame.text().into_iter().next().unwrap_or_default()
+}
+
+const NOTES: &str = "let draft = \"\";\nlet views = 0;\ntx.mount({\n  view: () => { views += 1; return { type: \"text\", text: `${draft} ${views}` }; },\n  key: (key: Key) => { draft += key.key; },\n});\ntx.stopping(async () => {\n  void tx.storage.write(\"draft\", draft);\n  void tx.storage.write(\"views\", views);\n  await tx.sleep(100);\n  void tx.storage.write(\"slept\", true);\n});\n";
+
+#[test]
+fn a_quit_saves_withholds_input_asks_for_no_description_and_then_quits() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = world.sessions(&notes, &[]);
+    let stopping = Arc::clone(&world.stopping);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            key("a"),
+            Box::new(move || Waited::Message(Message::Stopping(stopping.quit(None)))) as Step,
+            key("b"),
+            Box::new(|| {
+                Waited::Message(Message::Resize(Size {
+                    columns: 60,
+                    rows: 5,
+                }))
+            }),
+            Box::new(|| {
+                Waited::Message(Message::Cell(Dimensions::new(9.0, 18.0).expect("a cell")))
+            }),
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    let last = updates.last().expect("an update");
+    assert!(last.quit);
+    assert!(
+        updates[..updates.len() - 1]
+            .iter()
+            .all(|update| !update.quit)
+    );
+    let before = &updates[updates.len() - 2];
+    assert_eq!(text(before), "a 2");
+    assert_eq!(text(last), "a 2");
+    assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
+    assert_eq!(world.stored("notes", "views"), Some(String::from("2")));
+    assert_eq!(world.stored("notes", "slept"), Some(String::from("true")));
+    assert!(!world.stopping.asked());
+    assert_eq!(world.lines(), Vec::<String>::new());
+}
+
+#[test]
+fn a_reload_notifies_the_plugin_and_starts_it_afresh_once_the_stop_has_finished() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = world.sessions(&notes, &[&notes]);
+    let stopping = Arc::clone(&world.stopping);
+    let plugin = notes.plugin.clone();
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            key("a"),
+            Box::new(move || {
+                assert!(stopping.reload(&plugin));
+                Waited::Message(Message::Stopping(Duration::ZERO))
+            }) as Step,
+            key("b"),
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    assert!(updates.iter().all(|update| !update.quit));
+    assert_eq!(
+        updates.last().map(text),
+        Some(String::from(" 1")),
+        "{:?}",
+        updates.iter().map(text).collect::<Vec<_>>()
+    );
+    assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
+    assert_eq!(world.stored("notes", "slept"), Some(String::from("true")));
+    assert!(!world.stopping.asked());
+}
+
+#[test]
+fn a_closed_inbox_during_a_stop_ends_the_loop_without_quitting() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = world.sessions(&notes, &[]);
+    world.stopping.quit(None);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([Box::new(|| Waited::Closed) as Step]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    assert!(updates.iter().all(|update| !update.quit));
+    assert!(world.stopping.asked());
+}
+
+#[test]
+fn leaving_a_screen_is_not_a_stop_and_the_plugin_on_screen_is_notified_first() {
+    let world = world(Limits::default());
+    let counting = |name: &str| {
+        format!(
+            "let calls = 0;\ntx.mount({{ view: () => ({{ type: \"text\", text: \"{name}\" }}) }});\ntx.stopping(() => {{ calls += 1; void tx.storage.write(\"calls\", calls); }});\n"
+        )
+    };
+    let clock = world.launch("clock", &counting("clock"));
+    let notes = world.launch("notes", &counting("notes"));
+    let mut sessions = world.sessions(&clock, &[&clock, &notes]);
+    block_on(sessions.press(&Press::Reserved(Reserved::Home)));
+    block_on(sessions.open(notes.clone()));
+    block_on(sessions.press(&Press::Reserved(Reserved::Home)));
+    block_on(sessions.open(clock.clone()));
+    block_on(sessions.open(notes.clone()));
+    assert_eq!(world.order(), Vec::<String>::new());
+    world.stopping.quit(None);
+    assert!(sessions.asked());
+    assert_eq!(block_on(sessions.halt()), Halted::Quit);
+    assert_eq!(
+        world.order(),
+        ["tools/notes calls=1", "tools/clock calls=1"]
+    );
+}
+
+#[test]
+fn a_run_stopped_with_the_stop_keeps_the_last_frame_and_shows_no_diagnostic() {
+    let world = world(Limits::default());
+    let busy = world.launch(
+        "busy",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"working\" }), key: () => { void tx.storage.write(\"pressed\", true); for (;;) {} } });\ntx.stopping(() => undefined);\n",
+    );
+    let mut sessions = world.sessions(&busy, &[]);
+    let stopping = Arc::clone(&world.stopping);
+    let clock = world.clock.clone();
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |_| {
+        stopping.quit(None);
+        clock.at(2_000);
+    }));
+    let before = sessions.frame().clone();
+    block_on(sessions.press(&press("x", Some("x"), Modifiers::default()).expect("a key")));
+    assert_eq!(sessions.frame(), &before);
+    assert_eq!(block_on(sessions.halt()), Halted::Quit);
+    assert_eq!(sessions.frame(), &before);
+    assert_eq!(
+        world.lines(),
+        ["tx: busy was stopped before it was notified"]
+    );
+}
+
+#[test]
+fn a_plugin_a_reload_leaves_running_fails_as_usual_and_shows_its_diagnostic() {
+    let world = world(Limits {
+        time: Duration::from_millis(100),
+        ..Limits::default()
+    });
+    let clock = world.launch(
+        "clock",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"ticking\" }), key: () => { void (async () => { await tx.sleep(50); for (;;) {} })(); } });\n",
+    );
+    let notes = world.launch(
+        "notes",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"notes\" }) });\ntx.stopping(() => new Promise<void>(() => undefined));\n",
+    );
+    let mut sessions = world.sessions(&clock, &[&clock, &notes]);
+    block_on(sessions.press(&press("x", Some("x"), Modifiers::default()).expect("a key")));
+    block_on(sessions.open(notes.clone()));
+    assert!(world.stopping.reload(&notes.plugin));
+    assert_eq!(
+        block_on(sessions.halt()),
+        Halted::Waiting(Some(Duration::from_millis(50)))
+    );
+    world.clock.at(50);
+    assert_eq!(
+        block_on(sessions.halt()),
+        Halted::Waiting(Some(Duration::from_millis(1_950)))
+    );
+    world.clock.at(2_000);
+    assert_eq!(
+        block_on(sessions.halt()),
+        Halted::Reload(notes.plugin.identity.clone())
+    );
+    assert_eq!(world.lines(), ["tx: notes did not finish stopping"]);
+    assert_eq!(
+        sessions.frame().text().into_iter().next(),
+        Some(String::from("notes"))
+    );
+    block_on(sessions.open(clock.clone()));
+    let shown = sessions.frame().text().join("\n");
+    assert!(shown.contains("clock"), "{shown}");
+    assert_ne!(
+        sessions.frame().text().into_iter().next(),
+        Some(String::from("ticking"))
+    );
+}
+
+#[test]
+fn a_plugin_opened_by_a_key_run_the_stop_overtook_is_not_opened() {
+    let world = world(Limits::default());
+    let mut opener = world.launch(
+        "opener",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"opener\" }), key: () => { tx.plugins.open(\"other\"); void tx.storage.write(\"pressed\", true); } });\n",
+    );
+    opener.plugin.grant.plugins = true;
+    let other = world.launch(
+        "other",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"other\" }) });\n",
+    );
+    let mut sessions = world.sessions(&opener, &[&opener, &other]);
+    let stopping = Arc::clone(&world.stopping);
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |_| {
+        stopping.quit(None);
+    }));
+    block_on(sessions.press(&press("x", Some("x"), Modifiers::default()).expect("a key")));
+    assert_eq!(
+        world.stored("opener", "pressed"),
+        Some(String::from("true"))
+    );
+    assert_eq!(
+        sessions.frame().text().into_iter().next(),
+        Some(String::from("opener"))
+    );
+    assert_eq!(block_on(sessions.halt()), Halted::Quit);
+}

@@ -1,11 +1,11 @@
-use std::{path::Path, rc::Rc};
+use std::{path::Path, rc::Rc, sync::Arc};
 
 use js_sys::Reflect;
 use serde_json::json;
 use tx_market::approval::Record;
-use tx_plugin::{Deployment, Limits, Routed, Web};
-use wasm_bindgen::{JsValue, closure::Closure, prelude::wasm_bindgen};
-use web_sys::Storage;
+use tx_plugin::{Deployment, Limits, PageClock, Routed, Stopping, Web};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bindgen};
+use web_sys::{PageTransitionEvent, Storage};
 
 use crate::{DEPLOYMENT, Ledger, approvals_key, indexed::Indexed, opening, storage_database};
 
@@ -102,6 +102,27 @@ fn probe(name: &str, read: fn() -> JsValue) {
     }
 }
 
+fn console(line: &str) {
+    web_sys::console::error_1(&JsValue::from_str(line));
+}
+
+fn discarding(web: Web) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let hidden = Closure::<dyn Fn(PageTransitionEvent)>::new(move |event: PageTransitionEvent| {
+        if !event.persisted() {
+            web.discarded();
+        }
+    });
+    if window
+        .add_event_listener_with_callback("pagehide", hidden.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        hidden.forget();
+    }
+}
+
 #[wasm_bindgen(start)]
 pub fn start() {
     std::panic::set_hook(Box::new(report));
@@ -117,14 +138,17 @@ pub fn start() {
         };
         let shelf = Rc::new(Indexed::new(storage_database(&ledger.deployment)));
         let (start, deployed) = opening(&deployment, &query, Box::new(ledger)).await;
-        let (window, server) = tx_render::channels();
+        let stopping = Arc::new(Stopping::new(Arc::new(PageClock), Box::new(console)));
+        let (window, server) = tx_render::channels(Arc::clone(&stopping));
         let plugins = deployed.plugins();
-        let engine = Routed::new(
-            Web::new(VERSION, Limits::default())
-                .serving(Some(server.waker()), Rc::new(move || plugins.clone()))
-                .storing(shelf),
-        )
-        .waking(server.waker(), None);
+        let web = Web::new(VERSION, Limits::default())
+            .serving(Some(server.waker()), Rc::new(move || plugins.clone()))
+            .storing(shelf)
+            .stopping(Arc::clone(&stopping));
+        discarding(web.clone());
+        let engine = Routed::new(web)
+            .halting(stopping)
+            .waking(server.waker(), None);
         wasm_bindgen_futures::spawn_local(tx_render::serve(
             engine,
             start,

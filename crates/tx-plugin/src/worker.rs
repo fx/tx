@@ -359,12 +359,7 @@ impl Script {
 
     #[must_use]
     pub fn request(offer: Offer, member: &str, arguments: &[Value], verdicts: &Value) -> String {
-        let target = match offer {
-            Offer::Screen => "screen",
-            Offer::Command => "command",
-            Offer::Provider => "provider",
-        };
-        json!([target, member, arguments, verdicts]).to_string()
+        json!([offer.target(), member, arguments, verdicts]).to_string()
     }
 
     #[must_use]
@@ -468,6 +463,7 @@ impl Script {
                     screen: payload.get("screen")?.as_bool()?,
                     command: payload.get("command")?.as_bool()?,
                     provider: payload.get("provider")?.as_bool()?,
+                    stopping: payload.get("stopping")?.as_bool()?,
                 };
                 Some(
                     offered

@@ -10,15 +10,19 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    Cause, Engine, Failure, HostRequest, Identity, Isolate, Offer, Offered, Plugin, Reply,
-    Settlement,
+    Cause, Engine, Failure, Halted, HostRequest, Identity, Isolate, Kind, Offer, Offered, Plugin,
+    Reply, Request, Settlement, Stopping,
     capability::{Effect, undeclared},
+    stop::{
+        failed_while_stopping, refused_while_stopping, stopped, unfinished, unnotified, unstarted,
+    },
 };
 
 pub const CALL_BOUND: usize = 1024 * 1024;
 const ROUNDS: usize = 1024;
 const STALE: &str =
     "the plugin was started afresh for a plugin that uses it; reload to show it again";
+const DIALOGS: [&str; 3] = ["select", "input", "grid.select"];
 
 #[derive(Default)]
 pub struct Signal {
@@ -81,6 +85,23 @@ struct Entry<I> {
     plugin: Plugin,
     dirty: bool,
     touched: bool,
+    offered: Offered,
+    notice: Notice,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    Unnotified,
+    Pending,
+    Settled,
+    Missed,
+}
+
+#[derive(Default)]
+struct Halting {
+    serial: u64,
+    reload: Option<Identity>,
+    queue: VecDeque<Caller>,
 }
 
 struct Pool<E: Engine> {
@@ -92,6 +113,8 @@ struct Pool<E: Engine> {
     latest: BTreeMap<Identity, Arc<Plugin>>,
     wake: Option<Rc<dyn Fn()>>,
     signal: Option<Arc<Signal>>,
+    stopping: Option<Arc<Stopping>>,
+    halting: Halting,
 }
 
 type Shared<E> = Rc<RefCell<Pool<E>>>;
@@ -181,7 +204,27 @@ impl<E: Engine> Pool<E> {
         }
     }
 
+    fn ending(&self, identity: &Identity) -> bool {
+        self.stopping
+            .as_ref()
+            .is_some_and(|stopping| stopping.ends(identity))
+    }
+
     fn fail(&mut self, caller: &Caller, failure: &Failure) {
+        let live = self
+            .entry(caller)
+            .is_some_and(|entry| entry.failure.is_none());
+        let reported = self
+            .stopping
+            .as_ref()
+            .filter(|stopping| live && failure.cause != Cause::Stopped && stopping.ends(&caller.0));
+        if let Some(stopping) = reported {
+            stopping.report(&failed_while_stopping(&caller.0.plugin, failure));
+        }
+        self.discard(caller, failure);
+    }
+
+    fn discard(&mut self, caller: &Caller, failure: &Failure) {
         let Some(entry) = self.entry(caller) else {
             return;
         };
@@ -238,6 +281,7 @@ impl<E: Engine> Pool<E> {
     }
 
     fn insert(&mut self, plugin: &Plugin, isolate: E::Isolate) -> Caller {
+        let offered = isolate.offered();
         self.generations += 1;
         let identity = plugin.identity.clone();
         let caller = (identity.clone(), self.generations);
@@ -261,6 +305,8 @@ impl<E: Engine> Pool<E> {
                 plugin: plugin.clone(),
                 dirty: true,
                 touched: false,
+                offered,
+                notice: Notice::Unnotified,
             },
         );
         caller
@@ -277,6 +323,16 @@ impl<E: Engine> Pool<E> {
         match request.member.as_str() {
             "call" => self.called(caller, &request),
             "answer" => self.answered(caller, &request.argument),
+            "stopped" => {
+                self.noted(caller, Notice::Settled);
+            }
+            member if DIALOGS.contains(&member) && self.ending(&caller.0) => {
+                self.outbox.push_back((
+                    caller.clone(),
+                    request.id,
+                    Settlement::Reject(refused_while_stopping(&format!("tx.{member}"))),
+                ));
+            }
             _ => {
                 if let Some(entry) = self.entry(caller) {
                     entry.stashed.push(request);
@@ -405,8 +461,20 @@ async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
         let name = call.provider.identity.plugin.clone();
         let label = format!("{name}.{}", call.function);
         let live = pool.borrow().live(&call.provider.identity);
+        let halted = pool
+            .borrow()
+            .stopping
+            .as_ref()
+            .is_some_and(|stopping| stopping.asked());
         let provider = if let Some(provider) = live {
             Ok(provider)
+        } else if halted {
+            pool.borrow_mut().outbox.push_back((
+                call.caller,
+                call.request,
+                Settlement::Reject(unstarted(&name)),
+            ));
+            continue;
         } else {
             let definition = pool.borrow().definition(&call.provider);
             started(pool, &definition).await
@@ -500,6 +568,179 @@ async fn pump<E: Engine + Clone>(pool: &Shared<E>) -> bool {
     false
 }
 
+impl<E: Engine> Pool<E> {
+    fn notifiable(stopping: &Stopping, identity: &Identity, entry: &Entry<E::Isolate>) -> bool {
+        entry.offered.stopping
+            && entry.notice == Notice::Unnotified
+            && entry
+                .failure
+                .as_ref()
+                .is_none_or(|failure| failure.cause == Cause::Stopped)
+            && stopping.ends(identity)
+    }
+
+    fn noted(&mut self, caller: &Caller, notice: Notice) -> Option<()> {
+        self.entry(caller)?.notice = notice;
+        Some(())
+    }
+
+    fn missed(&mut self, stopping: &Stopping, cut: impl Fn(&Identity) -> bool) {
+        let mut missed = Vec::new();
+        for (identity, entry) in &mut self.entries {
+            let line = match entry.notice {
+                Notice::Unnotified => unnotified(&identity.plugin),
+                Notice::Pending => unfinished(&identity.plugin),
+                Notice::Settled | Notice::Missed => continue,
+            };
+            let stopped = entry
+                .failure
+                .as_ref()
+                .is_none_or(|failure| failure.cause == Cause::Stopped);
+            if entry.offered.stopping && stopped && cut(identity) {
+                entry.notice = Notice::Missed;
+                missed.push((entry.generation, line));
+            }
+        }
+        missed.sort();
+        for (_, line) in missed {
+            stopping.report(&line);
+        }
+    }
+
+    fn begin(&mut self, stopping: &Stopping, request: &Request, about: Option<&Identity>) {
+        if self.halting.serial == request.serial {
+            return;
+        }
+        let cut = stopping.cut_short();
+        self.missed(stopping, |identity| cut.contains(identity));
+        let gone: Vec<Caller> = cut
+            .iter()
+            .filter_map(|identity| self.live(identity))
+            .collect();
+        for caller in gone {
+            self.discard(&caller, &stopped());
+        }
+        let about = request.about.as_ref().or(about);
+        let mut queue: Vec<(bool, u64, Caller)> = self
+            .entries
+            .iter()
+            .filter(|(identity, entry)| {
+                !cut.contains(*identity) && Self::notifiable(stopping, identity, entry)
+            })
+            .map(|(identity, entry)| {
+                (
+                    about != Some(identity),
+                    entry.generation,
+                    (identity.clone(), entry.generation),
+                )
+            })
+            .collect();
+        queue.sort();
+        self.halting = Halting {
+            serial: request.serial,
+            reload: (request.kind == Kind::Reload)
+                .then(|| request.about.clone())
+                .flatten(),
+            queue: queue.into_iter().map(|(_, _, caller)| caller).collect(),
+        };
+    }
+
+    fn next_notified(&mut self, stopping: &Stopping) -> Option<(Caller, E::Isolate)> {
+        loop {
+            let caller = self.halting.queue.front()?.clone();
+            if stopping.cut(&caller.0) {
+                return None;
+            }
+            self.halting.queue.pop_front();
+            if let Claim::Ready(isolate) = self.claim(&caller) {
+                self.noted(&caller, Notice::Pending);
+                return Some((caller, isolate));
+            }
+        }
+    }
+
+    fn halting_state(&self) -> (bool, bool) {
+        let settled = self
+            .entries
+            .values()
+            .all(|entry| entry.notice != Notice::Pending || entry.failure.is_some());
+        (!self.halting.queue.is_empty(), settled)
+    }
+
+    fn ended(&mut self, stopping: &Stopping) {
+        self.missed(stopping, |identity| stopping.ends(identity));
+        let ended: Vec<Caller> = self
+            .entries
+            .iter()
+            .filter(|(identity, entry)| entry.failure.is_none() && stopping.ends(identity))
+            .map(|(identity, entry)| (identity.clone(), entry.generation))
+            .collect();
+        for caller in ended {
+            let failure = match &self.halting.reload {
+                Some(about) if *about != caller.0 => Failure::new(
+                    Cause::Exception,
+                    format!(
+                        "it was started afresh because {} was reloaded",
+                        about.plugin
+                    ),
+                ),
+                _ => stopped(),
+            };
+            self.discard(&caller, &failure);
+        }
+    }
+}
+
+async fn notify<E: Engine + Clone>(pool: &Shared<E>, caller: Caller, mut isolate: E::Isolate) {
+    let answered = isolate.call(Offer::Stop, "", &[]).await.map(|_| true);
+    let outcome = gathered(&mut isolate, answered).await;
+    pool.borrow_mut().absorb(&caller, isolate, outcome, false);
+}
+
+async fn halt<E: Engine + Clone>(pool: &Shared<E>, about: Option<Identity>) -> Halted {
+    let asked = pool.borrow().stopping.as_ref().and_then(|stopping| {
+        let request = stopping.current()?;
+        Some((Arc::clone(stopping), request))
+    });
+    let Some((stopping, request)) = asked else {
+        return Halted::Quit;
+    };
+    pool.borrow_mut().begin(&stopping, &request, about.as_ref());
+    loop {
+        let next = pool.borrow_mut().next_notified(&stopping);
+        if let Some((caller, isolate)) = next {
+            notify(pool, caller, isolate).await;
+        }
+        if stopping.over() {
+            break;
+        }
+        resumed(pool).await;
+        pump(pool).await;
+        let (queued, settled) = pool.borrow().halting_state();
+        if queued {
+            continue;
+        }
+        if settled {
+            stopping.end();
+            break;
+        }
+        let until = pool
+            .borrow()
+            .until()
+            .into_iter()
+            .chain(stopping.remaining(None))
+            .min();
+        return Halted::Waiting(until);
+    }
+    pool.borrow_mut().ended(&stopping);
+    if pool.borrow().engine.writing() {
+        return Halted::Waiting(None);
+    }
+    let halting = mem::take(&mut pool.borrow_mut().halting);
+    stopping.finish();
+    halting.reload.map_or(Halted::Quit, Halted::Reload)
+}
+
 pub struct Routed<E: Engine> {
     pool: Shared<E>,
 }
@@ -525,8 +766,16 @@ impl<E: Engine + Clone> Routed<E> {
                 latest: BTreeMap::new(),
                 wake: None,
                 signal: None,
+                stopping: None,
+                halting: Halting::default(),
             })),
         }
+    }
+
+    #[must_use]
+    pub fn halting(self, stopping: Arc<Stopping>) -> Self {
+        self.pool.borrow_mut().stopping = Some(stopping);
+        self
     }
 
     #[must_use]
@@ -577,6 +826,19 @@ impl<E: Engine> Pool<E> {
 
 impl<E: Engine + Clone> Engine for Routed<E> {
     type Isolate = Handle<E>;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        self.pool.borrow().stopping.clone()
+    }
+
+    fn writing(&self) -> bool {
+        self.pool.borrow().engine.writing()
+    }
+
+    fn halt(&self, about: Option<Identity>) -> impl Future<Output = Halted> {
+        let pool = Rc::clone(&self.pool);
+        async move { halt(&pool, about).await }
+    }
 
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Handle<E>, Failure>> {
         let routed = self.clone();
@@ -737,10 +999,10 @@ impl<E: Engine + Clone> Isolate for Handle<E> {
 mod desktop {
     use std::{rc::Rc, sync::Arc, time::Duration};
 
-    use super::{Caller, Handle, Pool, Routed, Shared, Signal, pump, resumed};
+    use super::{Caller, Handle, Pool, Routed, Shared, Signal, halt, pump, resumed};
     use crate::{
-        DesktopIsolate, Ending, Engine, Failure, Invocation, Notify, Streams, block_on,
-        desktop::Router,
+        DesktopIsolate, Ending, Engine, Failure, Halted, Identity, Invocation, Notify, Streams,
+        block_on, desktop::Router,
     };
 
     pub(super) fn waiting_on<E: Engine>(pool: &Pool<E>, caller: &Caller) -> bool {
@@ -754,6 +1016,13 @@ mod desktop {
         #[must_use]
         pub fn notifying(self, notify: Notify, signal: Arc<Signal>) -> Self {
             self.waking(Rc::new(move || notify()), Some(signal))
+        }
+
+        pub fn stop(&self, about: Option<&Identity>) {
+            let signal = self.pool.borrow().signal.clone().unwrap_or_default();
+            while let Halted::Waiting(until) = block_on(halt(&self.pool, about.cloned())) {
+                signal.wait_for(until);
+            }
         }
     }
 
@@ -846,13 +1115,62 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Claim, Routed, STALE, Signal, Waiter, collect, deliver, desktop::waiting_on, flush, pump,
-        stale, text,
+        Claim, Notice, Routed, STALE, Signal, Waiter, collect, deliver, desktop::waiting_on, flush,
+        pump, stale, text,
     };
     use crate::{
-        Cause, Engine, Failure, HostRequest, Identity, Isolate, Offer, Offered, Plugin, Reply,
-        Settlement, block_on, capability::Effect,
+        Cause, Clock, Engine, Failure, Halted, HostRequest, Identity, Isolate, Offer, Offered,
+        Plugin, Reply, Settlement, Stopping, block_on, capability::Effect,
     };
+
+    struct Still;
+
+    impl Clock for Still {
+        fn now(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+    }
+
+    #[derive(Clone)]
+    struct Writing(Rc<Cell<bool>>);
+
+    impl Engine for Writing {
+        type Isolate = Scripted;
+
+        fn writing(&self) -> bool {
+            self.0.get()
+        }
+
+        fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Scripted, Failure>> {
+            Fake.start(plugin)
+        }
+    }
+
+    #[test]
+    fn a_stop_finishes_only_once_the_storage_work_is_done() {
+        let writing = Rc::new(Cell::new(true));
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = Arc::clone(&lines);
+        let stopping = Arc::new(Stopping::new(
+            Arc::new(Still),
+            Box::new(move |line: &str| heard.lock().expect("lines").push(line.to_owned())),
+        ));
+        let routed = Routed::new(Writing(Rc::clone(&writing))).halting(Arc::clone(&stopping));
+        let _a = block_on(routed.start(&plugin("a", "a.ts", &[]))).expect("a starts");
+        stopping.quit(None);
+        assert!(routed.writing());
+        assert_eq!(block_on(routed.halt(None)), Halted::Waiting(None));
+        assert!(stopping.over());
+        assert!(stopping.asked());
+        assert_eq!(block_on(routed.halt(None)), Halted::Waiting(None));
+        writing.set(false);
+        assert_eq!(block_on(routed.halt(None)), Halted::Quit);
+        assert!(!stopping.asked());
+        let me = (Identity::default(), 7);
+        assert_eq!(routed.pool.borrow_mut().noted(&me, Notice::Settled), None);
+        stopping.report("tx: a line");
+        assert_eq!(*lines.lock().expect("lines"), ["tx: a line"]);
+    }
 
     #[derive(Clone)]
     struct Fake;

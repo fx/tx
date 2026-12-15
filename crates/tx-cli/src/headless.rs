@@ -1,10 +1,13 @@
 use std::{
     env,
     io::{self, IsTerminal, Read, Stdout, Write},
+    sync::{Arc, mpsc},
+    thread,
 };
 
 use tx_plugin::{
-    Ending, Engine, Failure, Handle, Invocation, Isolate, Streams, Terminal, Value, block_on,
+    Ending, Engine, Failure, Handle, Invocation, Isolate, Listener, Stopping, Streams, Terminal,
+    Value, block_on,
 };
 use tx_ui::{First, Launch, printed};
 
@@ -19,6 +22,47 @@ pub enum Outcome {
 
 struct Standard {
     terminal: Terminal,
+    sender: mpsc::Sender<Option<Vec<u8>>>,
+    fed: mpsc::Receiver<Option<Vec<u8>>>,
+    reading: bool,
+    _stopped: Listener,
+}
+
+fn chunk() -> Option<Vec<u8>> {
+    let mut buffer = vec![0; CHUNK];
+    match io::stdin().lock().read(&mut buffer) {
+        Ok(0) | Err(_) => None,
+        Ok(read) => {
+            buffer.truncate(read);
+            Some(buffer)
+        }
+    }
+}
+
+fn feed(sender: &mpsc::Sender<Option<Vec<u8>>>) {
+    loop {
+        let read = chunk();
+        let ended = read.is_none();
+        if sender.send(read).is_err() || ended {
+            return;
+        }
+    }
+}
+
+impl Standard {
+    fn new(terminal: Terminal, stopping: &Stopping) -> Self {
+        let (sender, fed) = mpsc::channel();
+        let told = sender.clone();
+        let stopped: Listener = Arc::new(move |_| drop(told.send(None)));
+        stopping.listen(&stopped);
+        Self {
+            terminal,
+            sender,
+            fed,
+            reading: false,
+            _stopped: stopped,
+        }
+    }
 }
 
 impl Streams for Standard {
@@ -39,14 +83,12 @@ impl Streams for Standard {
     }
 
     fn read(&mut self) -> Option<Vec<u8>> {
-        let mut buffer = vec![0; CHUNK];
-        match io::stdin().lock().read(&mut buffer) {
-            Ok(0) | Err(_) => None,
-            Ok(read) => {
-                buffer.truncate(read);
-                Some(buffer)
-            }
+        if !self.reading {
+            self.reading = true;
+            let sender = self.sender.clone();
+            thread::spawn(move || feed(&sender));
         }
+        self.fed.recv().ok().flatten()
     }
 }
 
@@ -84,7 +126,7 @@ fn failed(name: &str, failure: &Failure) -> Outcome {
     Outcome::Exit(1)
 }
 
-pub fn run(engine: &Routing, launch: Launch) -> Outcome {
+pub fn run(engine: &Routing, launch: Launch, stopping: &Stopping) -> Outcome {
     let mut isolate = match block_on(engine.start(&launch.plugin)) {
         Ok(isolate) => isolate,
         Err(failure) => return failed(&launch.name, &failure),
@@ -93,15 +135,23 @@ pub fn run(engine: &Routing, launch: Launch) -> Outcome {
         return Outcome::Open(Box::new(First::Running { launch, isolate }));
     }
     let invocation = invocation(&launch.args);
-    let streams = Standard {
-        terminal: invocation.terminal,
+    let streams = Standard::new(invocation.terminal, stopping);
+    let code = match isolate.command(&invocation, Box::new(streams)) {
+        Ok(Ending::Open(args)) if !stopping.asked() => {
+            return Outcome::Open(Box::new(First::Running {
+                launch: Launch { args, ..launch },
+                isolate,
+            }));
+        }
+        Ok(Ending::Status(code)) => Some(code),
+        Err(failure) if !stopping.asked() => {
+            eprintln!("tx: {} failed: {failure}", launch.name);
+            Some(1)
+        }
+        Ok(_) | Err(_) => None,
     };
-    match isolate.command(&invocation, Box::new(streams)) {
-        Ok(Ending::Status(code)) => Outcome::Exit(code),
-        Ok(Ending::Open(args)) => Outcome::Open(Box::new(First::Running {
-            launch: Launch { args, ..launch },
-            isolate,
-        })),
-        Err(failure) => failed(&launch.name, &failure),
-    }
+    let about = launch.plugin.identity;
+    stopping.command(&about);
+    engine.stop(Some(&about));
+    Outcome::Exit(stopping.status().or(code).unwrap_or(1))
 }
