@@ -624,5 +624,5 @@ changes:
     path: changes/0073-let-a-plugin-allow-any-origin.md
     description: Let fetch, streamed requests included, and images be declared as true for any origin a list could name, keeping the list as the default and every other rule unchanged, with an approval that shows every declared origin for a list and says plainly for true that the plugin can reach any address, or any https address for images
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0053", "0065"]

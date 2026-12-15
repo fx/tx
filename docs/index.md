@@ -43,7 +43,7 @@
 | 0070 | [Let Plugins Open Addresses](changes/0070-let-plugins-open-addresses.md) | [Plugin System](specs/plugin-system/) | draft | 0069 |
 | 0071 | [Size Images by Their Proportions](changes/0071-size-images-by-their-proportions.md) | [UI](specs/ui/) | draft | 0049 |
 | 0072 | [Show Remote Images](changes/0072-show-remote-images.md) | [UI](specs/ui/) | draft | 0069, 0071, 0073 |
-| 0073 | [Let a Plugin Allow Any Origin](changes/0073-let-a-plugin-allow-any-origin.md) | [Plugin System](specs/plugin-system/) | draft | 0053, 0065 |
+| 0073 | [Let a Plugin Allow Any Origin](changes/0073-let-a-plugin-allow-any-origin.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0065 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

@@ -5,7 +5,7 @@
 Let every capability that takes an origin list also be declared as `true`, allowing every origin a list for it could name: `fetch`, streamed requests included, any `http` or `https` origin; and `images`, which [0072](./0072-show-remote-images.md) adds, any `https` origin. The origin list stays the default and the first form the manual shows. Everything but where the plugin may reach stays as it is for a list: what is sent, what is refused before anything is sent, the bounds, the redirect rule on the web, and the browser's cross-origin rules. The approval of a list still shows every declared origin, and the approval of `true` says plainly which addresses the plugin can then reach — for `fetch`, any address, and for `images`, any `https` address, including addresses on the user's own machine and network in both; a list replaced by `true` is a wider declaration that withholds the plugin until approved, and `true` replaced by a list needs nothing. Implements the origin-list rules, the member shapes and the any-origin scenarios of [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities), what [Plugin System: Approval](../specs/plugin-system/index.md#approval) shows for `true` and its widening rule, and the matching bullet of the Plugin System's Constraints.
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0053, 0065
 
 ## Motivation
@@ -77,15 +77,15 @@ Today a declared and a granted `fetch` are each a list of origins, and the gate 
 
 ## Tasks
 
-- [ ] Origins in `tx-market`
-  - [ ] One origins type, a list or any origin, for `fetch`; read `true`, refuse `false` and every other non-list shape; record `true`; compare any origin as covering every list and no list as covering it; read records written before the change; show the any-origin approval line, marked new when the declaration widens, and in a used plugin's reach; manifest, record, comparison and approval tests
-- [ ] The grant and the gate in `tx-plugin`
-  - [ ] Carry any origin in the grant and answer the one origin check for every `http` and `https` origin under it, for the request and each redirect on the desktop, plain and streamed; refusal tests that a URL with credentials, another scheme, an undeclared and an unapproved `fetch` are still refused, and that no cookie, credential or identifying header is sent
-  - [ ] Browser scenarios under WebGPU and WebGL 2 against the loopback server: a plain and a streamed request to an origin no list names, a redirect still failing, and a response without cross-origin permission still blocked
-- [ ] Demonstration and manual
-  - [ ] Declare `fetch` as `true` for one demonstration plugin that requests an address the user types and shows the status or the refusal
-  - [ ] Describe `true` for origin lists in `docs/manual/plugins.md`, after the list, with the approval line of each form
-  - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
+- [x] Origins in `tx-market`
+  - [x] One origins type, a list or any origin, for `fetch`; read `true`, refuse `false` and every other non-list shape; record `true`; compare any origin as covering every list and no list as covering it; read records written before the change; show the any-origin approval line, marked new when the declaration widens, and in a used plugin's reach; manifest, record, comparison and approval tests
+- [x] The grant and the gate in `tx-plugin`
+  - [x] Carry any origin in the grant and answer the one origin check for every `http` and `https` origin under it, for the request and each redirect on the desktop, plain and streamed; refusal tests that a URL with credentials, another scheme, an undeclared and an unapproved `fetch` are still refused, and that no cookie, credential or identifying header is sent
+  - [x] Browser scenarios under WebGPU and WebGL 2 against the loopback server: a plain and a streamed request to an origin no list names, a redirect still failing, and a response without cross-origin permission still blocked
+- [x] Demonstration and manual
+  - [x] Declare `fetch` as `true` for one demonstration plugin that requests an address the user types and shows the status or the refusal
+  - [x] Describe `true` for origin lists in `docs/manual/plugins.md`, after the list, with the approval line of each form
+  - [x] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions
 
