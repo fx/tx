@@ -136,6 +136,79 @@ tx.mount({
 });
 "#;
 
+pub const BROWSING: &str = "browsing";
+
+pub const ADDRESSES: [&str; 18] = [
+    "https://example.com/docs",
+    "http://example.org",
+    "mailto:someone@example.com?subject=Hi",
+    "HTTPS://Example.COM/a b",
+    "https://b\u{fc}cher.example/",
+    "  https://example.com:8080/x  ",
+    "/docs",
+    "example.com/docs",
+    "",
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "data:text/html,hi",
+    "https://user@example.com/",
+    "https://:secret@example.com/",
+    "http://",
+    "https://exa mple.com/",
+    "https://exa%20mple.com/",
+    "https://a|b.example/",
+];
+
+#[must_use]
+pub fn addresses() -> Vec<String> {
+    let mut listed: Vec<String> = ADDRESSES.iter().map(|text| (*text).to_owned()).collect();
+    listed.push(format!(
+        "https://example.com/{}",
+        "a".repeat(tx_plugin::ADDRESS_BOUND + 1 - "https://example.com/".len())
+    ));
+    listed
+}
+
+const BROWSING_PLUGIN: &str = r#"const origin = "ORIGIN";
+const to = (name: string): string => `${origin}OPENED${name}`;
+const table: string[] = TABLE;
+let keys = 0;
+let note = "none";
+const attempt = (url: string): string => {
+  try {
+    tx.browse(url);
+    return "returned";
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+const lines = (text: string): Node[] => {
+  const chunks: Node[] = [];
+  for (let at = 0; at < text.length; at += 70) {
+    chunks.push({ type: "text", text: text.slice(at, at + 70) });
+  }
+  return chunks;
+};
+tx.mount({
+  view: () => ({ type: "col", children: [{ type: "text", text: `keys ${keys} |` }, ...lines(note)] }),
+  key: (key: Key) => {
+    keys += 1;
+    if (key.key === "o") {
+      note = `o: ${attempt(to("keyed"))}`;
+    }
+    if (key.key === "t") {
+      note = `t: ${attempt(to("twice"))} / ${attempt(to("again"))}`;
+    }
+    if (key.key === "r") {
+      note = `r: ${attempt("file:///etc/passwd")} / ${attempt(to("after"))}`;
+    }
+    if (key.key === "escape") {
+      note = `escape: ${attempt(to("escaped"))} | table: ${table.map(attempt).join("|")} | end`;
+    }
+  },
+});
+"#;
+
 const LINKER: &str = r#"tx.provide({
   nodes: (): Node => ({ type: "text", text: "provided", href: "ORIGINOPENEDprovided" }),
 });
@@ -1169,6 +1242,24 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'));
         write(&anywhere.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn browse(&self, origin: &str) -> Result<(), String> {
+        let browsing = self.marketplace(BROWSING);
+        let manifest = json!({ "plugins": [
+            { "name": "browsing", "entry": "index.ts", "capabilities": { "browse": true } },
+            { "name": "unbrowsing", "entry": "index.ts" },
+        ] });
+        let table = serde_json::Value::from(addresses()).to_string();
+        let plugin = BROWSING_PLUGIN
+            .replace("ORIGIN", origin)
+            .replace("OPENED", crate::server::OPENED)
+            .replace("TABLE", &table);
+        write(
+            &browsing.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        write(&browsing.join("index.ts"), plugin.as_bytes())
     }
 
     pub fn offer_only(&self, offered: &[&str]) -> Result<(), String> {
