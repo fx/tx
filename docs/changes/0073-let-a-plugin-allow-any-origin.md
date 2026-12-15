@@ -2,7 +2,7 @@
 
 ## Summary
 
-Let every capability that takes an origin list also be declared as `true`, allowing every origin a list for it could name: `fetch`, streamed requests included, any `http` or `https` origin; and `images`, which [0072](./0072-show-remote-images.md) adds, any `https` origin. The origin list stays the default and the first form the manual shows. Everything but where the plugin may reach stays as it is for a list: what is sent, what is refused before anything is sent, the bounds, the redirect rule on the web, and the browser's cross-origin rules. The approval says plainly which addresses the plugin can then reach — for `fetch`, any address, and for `images`, any `https` address, including addresses on the user's own machine and network in both; a list replaced by `true` is a wider declaration that withholds the plugin until approved, and `true` replaced by a list needs nothing. Implements the origin-list rules, the member shapes and the any-origin scenarios of [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities), what [Plugin System: Approval](../specs/plugin-system/index.md#approval) shows for `true` and its widening rule, and the matching bullet of the Plugin System's Constraints.
+Let every capability that takes an origin list also be declared as `true`, allowing every origin a list for it could name: `fetch`, streamed requests included, any `http` or `https` origin; and `images`, which [0072](./0072-show-remote-images.md) adds, any `https` origin. The origin list stays the default and the first form the manual shows. Everything but where the plugin may reach stays as it is for a list: what is sent, what is refused before anything is sent, the bounds, the redirect rule on the web, and the browser's cross-origin rules. The approval of a list still shows every declared origin, and the approval of `true` says plainly which addresses the plugin can then reach — for `fetch`, any address, and for `images`, any `https` address, including addresses on the user's own machine and network in both; a list replaced by `true` is a wider declaration that withholds the plugin until approved, and `true` replaced by a list needs nothing. Implements the origin-list rules, the member shapes and the any-origin scenarios of [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities), what [Plugin System: Approval](../specs/plugin-system/index.md#approval) shows for `true` and its widening rule, and the matching bullet of the Plugin System's Constraints.
 
 **Spec:** [Plugin System](../specs/plugin-system/)
 **Status:** draft
@@ -38,11 +38,11 @@ The member shapes, the origin-list bullet, the `fetch` bullet and the any-origin
 
 - `tx-market` MUST represent a capability's origins as one type that is either a list or any origin, used by `fetch` now and by `images` when [0072](./0072-show-remote-images.md) adds it, so that both read, record, compare and show origins through the same code. It MUST read `true` as any origin and refuse `false` and every other non-list shape, as it refuses them today.
 - The approval record MUST hold `true` for a capability approved as any origin. Comparing a declaration with a record MUST treat any origin as covering every list and no list as covering any origin, so that a list replaced by `true` is shown as new and withholds the plugin, and `true` replaced by a list needs no approval. A record written before this change, holding a list, MUST read as it did.
-- `tx-market` MUST show `fetch` declared as `true` on every approval request as `fetch: send HTTP requests to any address, including ones on your own machine and network`, marked new when the declaration widens to it, and MUST show it the same way in the reach of a plugin that is used.
+- `tx-market` MUST show `fetch` declared as `true` on every approval request as `fetch: send HTTP requests to any address, including ones on your own machine and network`, marked new when the declaration widens to it, and MUST show it the same way in the reach of a plugin that is used. `fetch` declared as a list keeps the line it has, followed by every declared origin.
 - `tx-plugin`'s grant MUST carry any origin as such, and the gate MUST check a request's origin against it, and each redirect's on the desktop, through the one function that checks origins today, so that a streamed request and a plain one are judged alike and no other rule of `fetch` changes.
 - `plugins/api/tx.d.ts` needs no change: the manifest is not declared there.
 - The demonstration marketplace MUST declare `fetch` as `true` for one plugin, which requests an address the user types and shows the status or the refusal, while its other plugins keep their origin lists.
-- `docs/manual/plugins.md` MUST describe `true` for `fetch` after the origin list, as the form for a plugin that cannot know its origins, what it allows and what stays the same, its approval line, that it is a wider declaration than any list, and that approving it lets the plugin reach the user's own machine and network.
+- `docs/manual/plugins.md` MUST describe `true` for `fetch` after the origin list, as the form for a plugin that cannot know its origins, what it allows and what stays the same, its approval line beside the list's, which shows every declared origin, that it is a wider declaration than any list, and that approving it lets the plugin reach the user's own machine and network.
 
 ## Design
 
@@ -84,7 +84,7 @@ Today a declared and a granted `fetch` are each a list of origins, and the gate 
   - [ ] Browser scenarios under WebGPU and WebGL 2 against the loopback server: a plain and a streamed request to an origin no list names, a redirect still failing, and a response without cross-origin permission still blocked
 - [ ] Demonstration and manual
   - [ ] Declare `fetch` as `true` for one demonstration plugin that requests an address the user types and shows the status or the refusal
-  - [ ] Describe `true` for origin lists in `docs/manual/plugins.md`, after the list
+  - [ ] Describe `true` for origin lists in `docs/manual/plugins.md`, after the list, with the approval line of each form
   - [ ] Classify every new file in `lint/files.toml`, and re-record `web/size.json` if the bundle grows, saying so in the pull request
 
 ## Open Questions

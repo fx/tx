@@ -675,7 +675,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - `src` names a file by a path relative to the plugin's entry, or an `https` address under [Remote Images](#remote-images). A path MUST resolve inside the plugin's marketplace after symbolic links are resolved; an absolute path, any other string with a scheme, or a path that leaves the marketplace MUST be refused, and MUST NOT be read or requested.
 - PNG, JPEG, WebP, GIF and SVG files MUST be supported. An animated picture is shown as its first frame.
 - A raster picture whose stated width or height, or whose decoded size, exceeds the bound Plugin System: Initial Limits sets MUST show the placeholder, judged from what its file states before it is decoded. A vector picture is drawn at the size it occupies on screen, no more than that bound's width and height, whatever size it resolves to.
-- A file `src` names whose size exceeds the bound Plugin System: Initial Limits sets for one asset MUST NOT be read past that bound, nor decoded, and MUST show the placeholder, an SVG file as much as a raster one.
+- A file named by `src` whose size exceeds the bound Plugin System: Initial Limits sets for one asset MUST NOT be read past that bound, nor decoded, and MUST show the placeholder, an SVG file as much as a raster one.
 - Reading an asset needs no capability: a plugin may show the files that ship with it.
 - An image that is still loading MUST leave its space empty, and MUST be drawn when it arrives. An image that cannot be loaded or decoded, that exceeds a bound, or whose source is refused MUST show a placeholder in its space and MUST NOT be a plugin failure.
 - Vector images SHOULD be drawn sharp at the size they occupy on screen.
