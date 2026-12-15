@@ -16,9 +16,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Admit, Cause, Clock, Desktop, DesktopIsolate, Engine, Failure, Grant, Halted, Handle, Identity,
-    Isolate, Limits, Offer, Plugin, Reply, Routed, STOP_BOUND, Shelf, Shelving, Sizes, Stopping,
-    block_on, unstarted,
+    Admit, Cause, Clock, Desktop, DesktopIsolate, Ending, Engine, Failure, Grant, Halted, Handle,
+    Identity, Invocation, Isolate, Limits, Offer, Plugin, Reply, Routed, STOP_BOUND, Shelf,
+    Shelving, Sizes, Stopping, Streams, block_on, unstarted,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -964,6 +964,62 @@ fn a_quit_before_a_reload_is_driven_names_the_reloaded_plugin_as_not_notified() 
     );
 }
 
+#[test]
+fn a_plugin_a_reload_leaves_running_keeps_its_dialogs() {
+    let world = world();
+    let plugin = world.plugin("notes", &screen("async () => { await tx.sleep(1000); }"));
+    let clock = world.plugin(
+        "clock",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"clock\" }), key: () => { void tx.select({ message: \"pick\", options: [{ label: \"one\", value: 1 }] }); } });\n",
+    );
+    let mut clock_handle = world.start(&clock);
+    let _notes = world.start(&plugin);
+    block_on(clock_handle.show(true)).expect("clock is shown");
+    assert!(world.stopping.reload(&plugin));
+    assert!(matches!(world.halt(None), Halted::Waiting(_)));
+    let key = json!({ "key": "x", "ctrl": false, "alt": false, "shift": false, "meta": false });
+    clock_handle
+        .call(Offer::Screen, "key", &[key])
+        .now()
+        .expect("clock takes the key");
+    let requests = block_on(clock_handle.requests()).expect("clock asks");
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| request.member.as_str())
+            .collect::<Vec<_>>(),
+        ["select"]
+    );
+}
+
+#[test]
+fn a_provider_that_fails_to_start_after_a_reload_rejects_the_call() {
+    let world = world();
+    let vault = world.provider("vault", "throw new Error(\"broken on purpose\");\n");
+    let plugin = world.user("notes", &notes("async () => undefined"), &vault);
+    let _notes = world.start(&plugin);
+    assert!(world.stopping.reload(&plugin));
+    assert_eq!(world.settle(None), Halted::Reload(plugin.identity.clone()));
+    let mut fresh = block_on(world.routed.reload(&plugin)).expect("notes starts afresh");
+    press(&mut fresh, "ping").expect("the call is made");
+    let shown = loop {
+        let shown = shown(&mut fresh);
+        if shown != "none" {
+            break shown;
+        }
+        world
+            .woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the rejection arrives");
+        block_on(fresh.resume()).expect("notes resumes");
+    };
+    assert!(
+        shown.starts_with("rejected the provider vault failed: "),
+        "{shown}"
+    );
+    assert_eq!(world.started(), ["notes", "notes", "vault"]);
+}
+
 fn demonstration(name: &str, entry: &str, storage: bool) -> Plugin {
     Plugin {
         identity: Identity {
@@ -1105,4 +1161,63 @@ fn a_reload_of_the_demonstration_wordcount_notifies_it_and_the_words_provider() 
         ["wordcount", "words", "wordcount", "words"]
     );
     assert_eq!(world.lines(), Vec::<String>::new());
+}
+
+struct Signalled(Arc<Stopping>);
+
+impl Streams for Signalled {
+    fn out(&mut self, _: &str) {}
+
+    fn err(&mut self, _: &str) {}
+
+    fn print(&mut self, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn read(&mut self) -> Option<Vec<u8>> {
+        self.0.quit(Some(130));
+        None
+    }
+}
+
+#[test]
+fn a_command_stopped_while_it_reads_stays_unsettled_while_its_plugin_is_notified() {
+    let world = world();
+    let tool = world.plugin(
+        "tool",
+        &format!(
+            "tx.command(async (invocation: Invocation) => {{ await invocation.read(); return 0; }});\ntx.stopping({});\n",
+            "async () => { await tx.storage.write(\"stopped\", true); }"
+        ),
+    );
+    let mut handle = world.start(&tool);
+    let ending = handle.command(
+        &Invocation::default(),
+        Box::new(Signalled(Arc::clone(&world.stopping))),
+    );
+    assert_eq!(ending, Ok(Ending::Interrupted));
+    world.stopping.command(&tool.identity);
+    assert_eq!(world.settle(Some(&tool)), Halted::Quit);
+    assert_eq!(world.stored("tool", "stopped").as_deref(), Some("true"));
+    assert_eq!(world.stopping.status(), Some(130));
+}
+
+#[test]
+fn a_command_started_after_the_stop_began_is_interrupted_and_what_it_returned_is_judged() {
+    let world = world();
+    let tool = world.plugin(
+        "tool",
+        "tx.command(() => 3);\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n",
+    );
+    let mut handle = world.start(&tool);
+    world.stopping.quit(Some(143));
+    let ending = handle.command(
+        &Invocation::default(),
+        Box::new(Signalled(Arc::clone(&world.stopping))),
+    );
+    assert_eq!(ending, Ok(Ending::Interrupted));
+    world.stopping.command(&tool.identity);
+    assert_eq!(world.settle(Some(&tool)), Halted::Quit);
+    assert_eq!(world.stored("tool", "stopped").as_deref(), Some("true"));
+    assert_eq!(world.stopping.status(), Some(143));
 }
