@@ -2,6 +2,7 @@ use std::{
     cell::Cell,
     collections::VecDeque,
     fs,
+    future::ready,
     rc::Rc,
     sync::{
         Arc,
@@ -12,8 +13,8 @@ use std::{
 
 use tempfile::TempDir;
 use tx_plugin::{
-    Desktop, DesktopIsolate, Effect, Engine, Failure, Grant, HostRequest, Identity, Isolate,
-    Limits, Offer, Offered, Plugin, Reply, Settlement, Value, block_on,
+    Context, Desktop, DesktopIsolate, Effect, Engine, Failure, Gate, Grant, HostRequest, Identity,
+    Isolate, Limits, Offer, Offered, Plugin, Reply, Settlement, Target, Value, block_on,
 };
 use tx_ui::{
     Approval, Clock, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening, Press,
@@ -352,6 +353,184 @@ fn an_engine_s_addresses_reach_the_renderer_with_the_update_that_answers_beside_
         [
             "refused: the address cannot be opened because its scheme file is not http, https or mailto / opened",
             "escape: opened",
+        ]
+    );
+}
+
+#[derive(Clone)]
+struct Gating;
+
+struct Gated {
+    gate: Gate,
+    log: Vec<String>,
+    effects: Vec<Effect>,
+    browsed: bool,
+    sleeping: bool,
+}
+
+impl Gated {
+    fn tries(&mut self, context: Context, label: &str, urls: &[&str]) {
+        let mut results = Vec::new();
+        for url in urls {
+            let moment = Context {
+                browsed: self.browsed,
+                ..context
+            };
+            results.push(match self.gate.browse(moment, url) {
+                Ok(address) => {
+                    self.browsed = true;
+                    self.effects.push(Effect::Browse(address));
+                    String::from("opened")
+                }
+                Err(message) => message.replacen("tx.browse is refused: ", "", 1),
+            });
+        }
+        self.log.push(format!("{label}: {}", results.join(" / ")));
+    }
+}
+
+impl Engine for Gating {
+    type Isolate = Gated;
+
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Gated, Failure>> {
+        ready(Ok(Gated {
+            gate: Gate::new(plugin.grant.clone(), Target::Desktop),
+            log: Vec::new(),
+            effects: Vec::new(),
+            browsed: false,
+            sleeping: false,
+        }))
+    }
+}
+
+impl Isolate for Gated {
+    fn offered(&self) -> Offered {
+        Offered {
+            screen: true,
+            command: false,
+            provider: false,
+        }
+    }
+
+    fn call(
+        &mut self,
+        offer: Offer,
+        member: &str,
+        arguments: &[Value],
+    ) -> impl Future<Output = Result<Reply, Failure>> {
+        let context = Context::answering(offer, member, arguments);
+        self.browsed = false;
+        if member == "view" {
+            let lines: Vec<Value> = self.log[self.log.len().saturating_sub(3)..]
+                .iter()
+                .map(|text| serde_json::json!({ "type": "text", "text": text }))
+                .collect();
+            return ready(Ok(Reply::Value(
+                serde_json::json!({ "type": "col", "children": lines }),
+            )));
+        }
+        let pressed = arguments
+            .first()
+            .and_then(|key| key.get("key"))
+            .and_then(Value::as_str);
+        match pressed {
+            Some("k") => {
+                self.tries(context, "key", &[HOME, HOME]);
+                self.sleeping = true;
+            }
+            Some("r") => self.tries(context, "refused", &["file:///etc/passwd", HOME]),
+            Some("escape") => self.tries(context, "escape", &[HOME]),
+            _ => {}
+        }
+        ready(Ok(Reply::Value(Value::Null)))
+    }
+
+    fn requests(&mut self) -> impl Future<Output = Result<Vec<HostRequest>, Failure>> {
+        ready(Ok(Vec::new()))
+    }
+
+    fn settle(&mut self, _: u64, _: Settlement) -> impl Future<Output = Result<(), Failure>> {
+        ready(Ok(()))
+    }
+
+    fn show(&mut self, _: bool) -> impl Future<Output = Result<(), Failure>> {
+        ready(Ok(()))
+    }
+
+    fn resume(&mut self) -> impl Future<Output = Result<bool, Failure>> {
+        let slept = self.sleeping;
+        if slept {
+            self.sleeping = false;
+            self.browsed = false;
+            self.tries(Context::default(), "slept", &[HOME]);
+        }
+        ready(Ok(slept))
+    }
+
+    fn effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    fn until(&self) -> Option<Duration> {
+        self.sleeping.then_some(Duration::ZERO)
+    }
+}
+
+fn gated(browse: bool, waited: Vec<Waited>) -> Vec<Update> {
+    let market = Market::new();
+    let launch = market.launch(browse);
+    served(Gating, Manual::default(), &launch, waited)
+}
+
+#[test]
+fn a_fake_engine_s_key_opens_one_address_and_a_second_call_or_one_after_a_sleep_is_refused() {
+    let updates = gated(true, vec![key("k"), Waited::Timeout]);
+    assert_eq!(opened(&updates), [HOME]);
+    let first = updates
+        .iter()
+        .position(|update| !update.open.is_empty())
+        .expect("an update opens the address");
+    assert!(updates[first].answered);
+    assert_eq!(
+        shown(&updates),
+        [
+            String::from(
+                "key: opened / one address is opened for each key the user presses, and this key has opened one"
+            ),
+            format!("slept: {NO_KEY}"),
+            String::new(),
+        ]
+    );
+}
+
+#[test]
+fn a_fake_engine_s_refused_address_opens_nothing_and_leaves_the_key_its_call() {
+    let updates = gated(true, vec![key("r")]);
+    assert_eq!(opened(&updates), [HOME]);
+    assert_eq!(
+        shown(&updates)[0],
+        "refused: the address cannot be opened because its scheme file is not http, https or mailto / opened"
+    );
+}
+
+#[test]
+fn a_fake_engine_s_escape_opens_an_address_on_the_desktop() {
+    let updates = gated(true, vec![key("escape")]);
+    assert_eq!(opened(&updates), [HOME]);
+    assert_eq!(shown(&updates)[0], "escape: opened");
+}
+
+#[test]
+fn a_fake_engine_whose_plugin_was_not_granted_browse_opens_nothing() {
+    let updates = gated(false, vec![key("k"), Waited::Timeout, key("r")]);
+    assert_eq!(opened(&updates), Vec::<String>::new());
+    let refused = "the plugin has not declared the browse capability, or it was not approved";
+    assert_eq!(
+        shown(&updates),
+        [
+            format!("key: {refused} / {refused}"),
+            format!("slept: {refused}"),
+            format!("refused: {refused} / {refused}"),
         ]
     );
 }
