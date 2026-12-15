@@ -149,7 +149,7 @@ The protocol:
 - A connection MUST carry one command: one line of UTF-8 ending in a line feed, of at most 4 MiB. The reply MUST be a status line — `ok`, `busy`, or `error` followed by a space and a message — then the reply's lines, each ending in a line feed, and then the connection MUST be closed. A line past the bound, or that is not UTF-8, MUST be answered with `error`.
 - A command is a verb and its arguments, separated by single spaces; a text argument is the rest of the line after the verb and one space. Every argument MUST be decoded: `\\` is a backslash, `\n` a line feed, `\r` a carriage return and `\t` a tab, and any other backslash, or one that ends the line, MUST be refused.
 - A command that is refused MUST be answered with `error` and MUST change nothing: no press is queued, the size is unchanged, and nothing is reset.
-- Each connection MUST be served on its own, so that no connection, whatever its client does or fails to do, delays the driven application, another connection's reply, or the acceptance of a new connection. Commands MUST take effect in the order their lines were received in full.
+- Each connection MUST be served on its own, so that no connection, whatever its client does or fails to do, delays the driven application, another connection's reply, or the acceptance of a new connection. Commands MUST take effect in the order in which the driver receives them, each once its connection has read its whole line; commands of connections that overlap in time have no order beyond that, so which of two lines sent at about the same time takes effect first is not defined. A command's reply MUST NOT be sent before the command has taken effect as the table below states, `quit` alone excepted, which replies before it acts. A client that waits for each reply before sending its next command therefore has its commands take effect in the order it sent them, as successive `tx drive send` invocations do.
 - A client that has not sent its whole line within 10 seconds of connecting MUST have its connection closed without a reply, and nothing it sent takes effect. A reply that the client has not taken in full within 10 seconds of its being ready MUST be abandoned and the connection closed; what the command did stands. A client that closes its connection before its reply is ready, during a `wait` included, MUST have its reply dropped and nothing else changed.
 - At most 64 connections MUST be open at once; a connection beyond them MUST be closed at once without a reply, and the ones open are unaffected.
 
@@ -183,7 +183,7 @@ The socket:
 #### Scenario: Keys are answered one at a time
 
 - **GIVEN** a driven plugin whose key handler records each key and takes a while to answer
-- **WHEN** the user sends `type abc` and then `wait`
+- **WHEN** the user sends `type abc` and, once it is answered, `wait`
 - **THEN** the plugin recorded `a`, `b` and `c` in that order, each delivered only after the description that answered the one before it, and `stats` reports three keys, the later ones queued behind the earlier
 
 #### Scenario: A file in the way is left alone
@@ -479,7 +479,7 @@ It is a host command rather than an environment variable because host commands a
 
 The socket is a keyboard for an application whose plugins the user approved, so it answers only the user who started it: the file is owner-only, every connection's user is checked, and the client checks the server's. Checking peers guards connections, not the file system: removing a stale socket, binding, and removing the socket at exit each look at a name and then act on it, and another user who could change a directory on the way could turn the action onto something else between the two. So the directory must be the user's alone, and the server opens it once and does everything through that open directory, never through the path again; no other user can then change what any step reaches, and only the user's own processes could, which can already read and write the application's memory. No line narrower than the user is drawn, under [Trust Posture](#trust-posture). Within that directory `tx` never follows a link and never removes anything but a stale socket of the user's that nothing answers on, the leftover of a `tx` that was killed, and at exit it removes the socket only if the name still names it.
 
-Each connection is served on its own and bounded in time, because a driver that tests and agents depend on must not be stopped by one client that connects and never finishes, never reads, or goes away. Commands still take effect in the order they arrived, so serving them apart changes nothing a single client sees.
+Each connection is served on its own and bounded in time, because a driver that tests and agents depend on must not be stopped by one client that connects and never finishes, never reads, or goes away. Commands take effect in the order the driver receives them and are answered only once they have, so a client that sends one command at a time and waits for its reply, as successive `tx drive send` invocations do, sees them take effect in the order it sent them. Serving connections apart leaves only commands that overlap in time unordered, and no order between them is promised, because with a reader for each connection nothing observes which line was sent first.
 
 ### Why the Trace Is Not an Interface
 
