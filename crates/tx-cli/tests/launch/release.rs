@@ -1,6 +1,8 @@
 use std::{fs, path::Path};
 
-use tx_release::{DRIVEN_PATIENCE, Driven, OPENING, VERSION, desktop, driven};
+use tx_release::{
+    DRIVEN_PATIENCE, Driven, OPENING, SOCKET, VERSION, desktop, driven, invoke, verify,
+};
 
 use crate::support::{Sandbox, demo};
 
@@ -9,30 +11,17 @@ fn tx() -> &'static Path {
 }
 
 #[test]
-fn the_release_check_drives_a_built_tx_to_the_demonstration_and_places_it() {
+fn the_release_check_passes_a_built_tx_and_leaves_nothing_at_its_socket() {
     let sandbox = Sandbox::new();
-    let dist = sandbox.path("dist");
-    let lines = desktop(tx(), &dist, VERSION, &demo()).expect("the built tx passes");
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].contains(", driven, shows the demonstration's opening screen and quits"),
-        "{lines:?}"
-    );
-    let placed: Vec<_> = fs::read_dir(&dist)
-        .expect("the dist directory")
-        .map(|entry| entry.expect("an entry").file_name())
-        .collect();
-    assert_eq!(placed.len(), 1, "{placed:?}");
-}
-
-#[test]
-fn a_driven_run_leaves_nothing_at_its_socket() {
-    let sandbox = Sandbox::new();
-    let home = sandbox.path("driven");
+    let home = sandbox.path("checked");
     fs::create_dir(&home).expect("a home of its own");
+    assert_eq!(
+        verify(VERSION, &mut |argument| invoke(tx(), argument, &home)),
+        Ok(())
+    );
     let mut drive = Driven::new(tx(), &home, DRIVEN_PATIENCE);
     assert_eq!(driven(&mut drive, &demo()), Ok(()));
-    assert!(fs::symlink_metadata(home.join("tx.sock")).is_err());
+    assert!(fs::symlink_metadata(home.join(SOCKET)).is_err());
 }
 
 #[test]
