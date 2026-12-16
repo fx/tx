@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use tx_plugin::{
     Admit, Desktop, DesktopIsolate, Ending, Gate, Grant, Invocation, KEY_BOUND, KEYS_BOUND, Limits,
     Offer, Plugin, Reply, Shelf, Shelving, Sizes, Streams, TOTAL_BOUND, Target, Terminal,
-    VALUE_BOUND, admit, block_on, large_total, large_value, long_key, many_keys, stored,
+    VALUE_BOUND, admit, alters, block_on, large_total, large_value, long_key, many_keys, stored,
 };
 
 const SCREEN: &str = r#"
@@ -862,4 +862,13 @@ fn a_value_too_deep_for_the_isolate_to_parse_rejects_the_read_and_the_plugin_con
         error("Maximum call stack size exceeded", "RangeError")
     );
     assert_eq!(rig.act(&json!({ "nested": "shallow" })), ok(&json!(true)));
+}
+
+#[test]
+fn only_a_write_or_a_removal_alters_what_is_stored() {
+    assert!(alters(r#"{"op":"write","key":"draft","value":"saved"}"#));
+    assert!(alters(r#"{"op":"remove","key":"draft"}"#));
+    assert!(!alters(r#"{"op":"read","key":"draft"}"#));
+    assert!(!alters(r#"{"op":"list"}"#));
+    assert!(!alters(r#"{"op":"write"}"#));
 }

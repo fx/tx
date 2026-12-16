@@ -71,6 +71,11 @@ fn parse(json: &str) -> Result<Stored, String> {
     }
 }
 
+#[must_use]
+pub fn alters(json: &str) -> bool {
+    matches!(parse(json), Ok(Stored::Write(..) | Stored::Remove(_)))
+}
+
 fn whole(member: &str, name: &Name, what: &str) -> Result<String, String> {
     String::from_utf16(name.units()).map_err(|_| {
         format!("tx.storage.{member} is refused: the {what} contains an unpaired UTF-16 surrogate")

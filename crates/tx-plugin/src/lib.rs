@@ -60,7 +60,7 @@ pub use stop::{
     refused_while_stopping, unfinished, unnotified, unstarted,
 };
 pub use storage::{
-    Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit,
+    Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit, alters,
     large_total, large_value, long_key, many_keys, stored,
 };
 pub use tx_json::Name;
