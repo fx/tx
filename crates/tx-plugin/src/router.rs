@@ -210,6 +210,17 @@ impl<E: Engine> Pool<E> {
             .is_some_and(|stopping| stopping.ends(identity))
     }
 
+    fn starting_failed(&self, plugin: &Plugin, failure: &Failure) {
+        let identity = &plugin.identity;
+        let reported = self
+            .stopping
+            .as_ref()
+            .filter(|stopping| failure.cause != Cause::Stopped && stopping.ends(identity));
+        if let Some(stopping) = reported {
+            stopping.report(&failed_while_stopping(&identity.plugin, failure));
+        }
+    }
+
     fn fail(&mut self, caller: &Caller, failure: &Failure) {
         let live = self
             .entry(caller)
@@ -418,7 +429,8 @@ impl<E: Engine> Pool<E> {
 
 async fn started<E: Engine + Clone>(pool: &Shared<E>, plugin: &Plugin) -> Result<Caller, Failure> {
     let engine = pool.borrow().engine.clone();
-    let isolate = engine.start(plugin).await?;
+    let started = engine.start(plugin).await;
+    let isolate = started.inspect_err(|failure| pool.borrow().starting_failed(plugin, failure))?;
     Ok(pool.borrow_mut().insert(plugin, isolate))
 }
 

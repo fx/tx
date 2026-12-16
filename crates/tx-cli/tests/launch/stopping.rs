@@ -236,3 +236,64 @@ fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
         );
     }
 }
+
+fn evaluating(tool: &str) -> (Sandbox, std::path::PathBuf) {
+    let sandbox = Sandbox::new();
+    let fifo = sandbox.path("evaluating.fifo");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let path = serde_json::to_string(&fifo).expect("the path is JSON");
+    let tool = tool.replace("FIFO", &path);
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true, "exec": ["cat"]}, "uses": {"vault": "^1.0.0"}}, {"name": "vault", "entry": "vault.ts", "provides": {"version": "1.0.0"}, "capabilities": {"storage": true}}"#,
+        &[("tool.ts", &tool), ("vault.ts", VAULT)],
+    );
+    let approved = sandbox.run(&["marketplace", "approve", "tools", "--approve"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    (sandbox, fifo)
+}
+
+fn signalled_while_evaluating(tool: &str, signal: Signal) -> (Sandbox, Option<i32>, String) {
+    let (sandbox, fifo) = evaluating(tool);
+    let mut child = sandbox.spawn(&["tool"]);
+    let writer = OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the entry module opens the pipe");
+    kill_process(Pid::from_child(&child), signal).expect("the signal is sent");
+    drop(writer);
+    let exited = child.wait().expect("tx exits");
+    let said = errors(&mut child);
+    (sandbox, exited.code(), said)
+}
+
+const FAILING_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\ntx.command(() => 0);\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\nthrow new Error(\"late\");\n";
+
+#[test]
+fn a_signal_during_an_entry_module_that_then_fails_sets_the_status_and_writes_one_line() {
+    for (signal, status) in [(Signal::INT, 130), (Signal::TERM, 143)] {
+        let (sandbox, code, said) = signalled_while_evaluating(FAILING_ENTRY, signal);
+        assert_eq!(code, Some(status), "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(
+            said.starts_with("tx: tool failed while stopping: "),
+            "{said}"
+        );
+        assert!(said.contains("late"), "{said}");
+        assert_eq!(stored(&sandbox, "tool", "stopped"), None);
+    }
+}
+
+const SCREEN_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\ntx.mount({ view: () => ({ type: \"text\", text: \"screen\" }) });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+
+#[test]
+fn a_signal_while_a_plugin_without_a_command_starts_stops_it_without_opening_a_window() {
+    let (sandbox, code, said) = signalled_while_evaluating(SCREEN_ENTRY, Signal::INT);
+    assert_eq!(code, Some(130), "{said}");
+    assert_eq!(said, "");
+    assert_eq!(stored(&sandbox, "tool", "stopped"), Some(Value::Bool(true)));
+}

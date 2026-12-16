@@ -617,15 +617,29 @@ impl Host {
     }
 
     pub(crate) fn wait(&self) -> Option<Completion> {
+        self.waited(false)
+    }
+
+    pub(crate) fn evaluating(&self) -> Option<Completion> {
+        self.waited(true)
+    }
+
+    fn remaining(&self) -> Option<Duration> {
+        let stop = self.stop.as_ref()?;
+        stop.stopping.remaining(Some(&stop.identity))
+    }
+
+    fn waited(&self, evaluating: bool) -> Option<Completion> {
         let mut early = None;
         loop {
             if let Some(ready) = self.arrived(&mut early) {
                 return Some(ready);
             }
-            if self.ending() {
+            if self.ending() && (!evaluating || self.stop.as_ref().is_some_and(Stop::cut)) {
                 return None;
             }
-            let arrival = match self.until() {
+            let bound = evaluating.then(|| self.remaining()).flatten();
+            let arrival = match self.until().into_iter().chain(bound).min() {
                 None => self.receiver.recv().ok()?,
                 Some(until) => match self.receiver.recv_timeout(until) {
                     Ok(arrival) => arrival,

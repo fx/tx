@@ -6,8 +6,8 @@ use std::{
 };
 
 use tx_plugin::{
-    Ending, Engine, Failure, Handle, Invocation, Isolate, Listener, Stopping, Streams, Terminal,
-    Value, block_on,
+    Ending, Engine, Failure, Handle, Identity, Invocation, Isolate, Listener, Stopping, Streams,
+    Terminal, Value, block_on,
 };
 use tx_ui::{First, Launch, printed};
 
@@ -126,11 +126,25 @@ fn failed(name: &str, failure: &Failure) -> Outcome {
     Outcome::Exit(1)
 }
 
+fn finished(
+    engine: &Routing,
+    stopping: &Stopping,
+    about: Option<&Identity>,
+    code: Option<u8>,
+) -> Outcome {
+    engine.stop(about);
+    Outcome::Exit(stopping.status().or(code).unwrap_or(1))
+}
+
 pub fn run(engine: &Routing, launch: Launch, stopping: &Stopping) -> Outcome {
     let mut isolate = match block_on(engine.start(&launch.plugin)) {
         Ok(isolate) => isolate,
-        Err(failure) => return failed(&launch.name, &failure),
+        Err(failure) if !stopping.asked() => return failed(&launch.name, &failure),
+        Err(_) => return finished(engine, stopping, None, None),
     };
+    if !isolate.offered().command && stopping.asked() {
+        return finished(engine, stopping, None, None);
+    }
     if !isolate.offered().command {
         return Outcome::Open(Box::new(First::Running { launch, isolate }));
     }
@@ -152,6 +166,5 @@ pub fn run(engine: &Routing, launch: Launch, stopping: &Stopping) -> Outcome {
     };
     let about = launch.plugin.identity;
     stopping.command(&about);
-    engine.stop(Some(&about));
-    Outcome::Exit(stopping.status().or(code).unwrap_or(1))
+    finished(engine, stopping, Some(&about), code)
 }

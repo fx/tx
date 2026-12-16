@@ -508,11 +508,12 @@ fn evaluated<'js>(
     while sandbox.settle(ctx, evaluation)?.is_none() {
         let completion = capabilities
             .outstanding()
-            .then(|| capabilities.wait())
+            .then(|| capabilities.evaluating())
             .flatten();
         let _again = sandbox.arm();
         match completion {
             Some(completion) => delivered(sandbox, ctx, host, completion)?,
+            None if sandbox.watch.cut() => return Err(stopped()),
             None => {
                 if !sandbox.run(ctx, || {
                     host.get::<_, Function>("refuse")?.call::<_, bool>(())

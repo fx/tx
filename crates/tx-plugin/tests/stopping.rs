@@ -1221,3 +1221,41 @@ fn a_command_started_after_the_stop_began_is_interrupted_and_what_it_returned_is
     assert_eq!(world.stored("tool", "stopped").as_deref(), Some("true"));
     assert_eq!(world.stopping.status(), Some(143));
 }
+
+#[test]
+fn an_entry_module_that_fails_while_a_stop_ends_it_is_named_on_the_line() {
+    let world = world();
+    let broken = world.plugin(
+        "broken",
+        "tx.command(() => 0);\nthrow new Error(\"late\");\n",
+    );
+    world.stopping.quit(None);
+    let started = block_on(world.routed.start(&broken));
+    assert_eq!(
+        started.err().map(|failure| failure.cause),
+        Some(Cause::Exception)
+    );
+    let lines = world.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("tx: broken failed while stopping: "),
+        "{lines:?}"
+    );
+    assert!(lines[0].contains("late"), "{lines:?}");
+}
+
+#[test]
+fn an_entry_module_still_waiting_when_the_stop_ends_is_stopped_without_a_line() {
+    let world = world();
+    let waiting = world.plugin("waiting", "await tx.sleep(60000);\ntx.command(() => 0);\n");
+    world.stopping.quit(None);
+    let stopping = Arc::clone(&world.stopping);
+    let repeated = thread::spawn(move || stopping.quit(None));
+    let started = block_on(world.routed.start(&waiting));
+    repeated.join().expect("the repeated request is made");
+    assert_eq!(
+        started.err().map(|failure| failure.cause),
+        Some(Cause::Stopped)
+    );
+    assert_eq!(world.lines(), Vec::<String>::new());
+}
