@@ -108,7 +108,13 @@ fn answer(stream: &UnixStream, receiver: &mpsc::Receiver<Reply>) -> Option<Reply
     }
 }
 
-fn connection(stream: &UnixStream, user: u32, bounds: Bounds, events: &mpsc::Sender<Event>) {
+fn connection(
+    stream: &UnixStream,
+    user: u32,
+    bounds: Bounds,
+    events: &mpsc::Sender<Event>,
+    client: u64,
+) {
     let deadline = Instant::now() + bounds.line;
     let peer = socket_peercred(stream).map(|credentials| credentials.uid.as_raw());
     if !peer.is_ok_and(|peer| admitted(peer, user)) {
@@ -136,8 +142,10 @@ fn connection(stream: &UnixStream, user: u32, bounds: Bounds, events: &mpsc::Sen
         command,
         line,
         reply,
+        client,
     }));
     let Some(reply) = answer(stream, &receiver) else {
+        drop(events.send(Event::Left(client)));
         return;
     };
     write(stream, &reply.encode(), Instant::now() + bounds.reply);
@@ -149,7 +157,7 @@ fn connection(stream: &UnixStream, user: u32, bounds: Bounds, events: &mpsc::Sen
 pub fn accept(listener: UnixListener, user: u32, bounds: Bounds, events: mpsc::Sender<Event>) {
     thread::spawn(move || {
         let open = Arc::new(AtomicUsize::new(0));
-        for stream in listener.incoming().flatten() {
+        for (client, stream) in (0..).zip(listener.incoming().flatten()) {
             let counted = Open(Arc::clone(&open));
             if open.fetch_add(1, Ordering::SeqCst) >= bounds.open {
                 continue;
@@ -157,7 +165,7 @@ pub fn accept(listener: UnixListener, user: u32, bounds: Bounds, events: mpsc::S
             let events = events.clone();
             let _ = thread::Builder::new().spawn(move || {
                 let _counted = counted;
-                connection(&stream, user, bounds, &events);
+                connection(&stream, user, bounds, &events, client);
             });
         }
     });

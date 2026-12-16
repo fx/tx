@@ -522,3 +522,43 @@ fn the_client_reports_a_line_it_could_not_send() {
         "{failed}"
     );
 }
+
+#[test]
+fn a_client_that_leaves_during_a_wait_is_reported_as_gone_long_before_its_wait_would_end() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("tx.sock");
+    let (_bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
+    let (events, received) = mpsc::channel();
+    accept(listener, user(), bounds(64), events);
+    let patience = Duration::from_secs(5);
+    for _ in 0..100 {
+        let mut leaving = UnixStream::connect(&path).expect("the socket answers");
+        leaving
+            .write_all(b"wait 250 60000\n")
+            .expect("the wait is sent");
+        let Ok(Event::Command { client, reply, .. }) = received.recv_timeout(patience) else {
+            panic!("the wait reaches the driver");
+        };
+        drop(leaving);
+        let Ok(Event::Left(gone)) = received.recv_timeout(patience) else {
+            panic!("the departure is reported");
+        };
+        assert_eq!(gone, client);
+        drop(reply);
+    }
+}
+
+#[test]
+fn many_clients_that_leave_during_long_waits_leave_the_driver_answering() {
+    let served = served(Runtime::Spinning, bounds(64), user());
+    for _ in 0..100 {
+        let mut leaving = served.connected();
+        leaving
+            .write_all(b"wait 250 60000\n")
+            .expect("the wait is sent");
+        drop(leaving);
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert!(served.says("wait 0 5000").starts_with("ok\nkeys\n"));
+    assert!(served.says("screen").starts_with("ok\nkeys\n"));
+}

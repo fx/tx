@@ -82,12 +82,17 @@ fn update(frame: Frame, answered: bool) -> Update {
 
 impl Rig {
     fn ask(&mut self, line: &str) -> mpsc::Receiver<Reply> {
+        self.asked_by(line, 0)
+    }
+
+    fn asked_by(&mut self, line: &str, client: u64) -> mpsc::Receiver<Reply> {
         let command = parse(line).expect("a command the protocol takes");
         let (reply, answer) = mpsc::channel();
         let flow = self.driver.handle(Event::Command {
             command,
             line: line.to_owned(),
             reply,
+            client,
         });
         assert_eq!(flow, Flow::Continue);
         self.driver.settle();
@@ -417,6 +422,7 @@ fn the_loop_answers_commands_gives_up_waits_on_time_and_ends_with_the_applicatio
             },
             line: String::from("wait 0 30"),
             reply,
+            client: 0,
         })
         .expect("the loop runs");
     assert_eq!(
@@ -454,4 +460,29 @@ fn updates_are_forwarded_in_order_and_their_end_is_reported() {
     frames
         .send_blocking(update(frame("unread", START), false))
         .expect("the forwarder takes it");
+}
+
+#[test]
+fn the_wait_of_a_client_that_left_is_dropped_at_once_and_a_live_wait_still_settles() {
+    let mut rig = rig();
+    rig.shows("first", false);
+    rig.answered("key x");
+    let left: Vec<mpsc::Receiver<Reply>> = (1..=100)
+        .map(|client| rig.asked_by("wait 250 60000", client))
+        .collect();
+    assert_eq!(rig.driver.deadline(), Some(Duration::from_secs(60)));
+    for client in 1..=100 {
+        assert_eq!(rig.driver.handle(Event::Left(client)), Flow::Continue);
+    }
+    assert_eq!(rig.driver.deadline(), None);
+    for dropped in &left {
+        assert_eq!(dropped.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+    let live = rig.asked_by("wait 0 1000", 101);
+    assert_eq!(rig.driver.handle(Event::Left(7)), Flow::Continue);
+    assert_eq!(rig.driver.deadline(), Some(Duration::from_secs(1)));
+    rig.shows("answered", true);
+    let settled = live.try_recv().expect("the live wait settles");
+    assert_eq!(settled.status, tx_control::Status::Ok);
+    assert_eq!(settled.lines[0], "answered");
 }

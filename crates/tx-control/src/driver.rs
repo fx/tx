@@ -29,7 +29,9 @@ pub enum Event {
         command: Command,
         line: String,
         reply: mpsc::Sender<Reply>,
+        client: u64,
     },
+    Left(u64),
     Quit,
 }
 
@@ -43,6 +45,7 @@ struct Wait {
     quiet: Duration,
     until: Duration,
     reply: mpsc::Sender<Reply>,
+    client: u64,
 }
 
 pub struct Driver {
@@ -133,7 +136,9 @@ impl Driver {
                 command,
                 line,
                 reply,
-            } => self.command(command, line, reply),
+                client,
+            } => self.command(command, line, reply, client),
+            Event::Left(client) => self.waits.retain(|wait| wait.client != client),
             Event::Quit => {
                 self.stopping.quit(None);
             }
@@ -216,7 +221,7 @@ impl Driver {
         self.frame.as_ref().map(Frame::text)
     }
 
-    fn command(&mut self, command: Command, line: String, reply: mpsc::Sender<Reply>) {
+    fn command(&mut self, command: Command, line: String, reply: mpsc::Sender<Reply>, client: u64) {
         let answer = match command {
             Command::Press(presses) => {
                 let label: Rc<str> = Rc::from(line);
@@ -241,6 +246,7 @@ impl Driver {
                     quiet,
                     until,
                     reply,
+                    client,
                 });
                 return;
             }
