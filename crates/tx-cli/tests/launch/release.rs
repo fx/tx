@@ -1,8 +1,6 @@
 use std::{fs, path::Path};
 
-use tx_release::{
-    DRIVEN_PATIENCE, Driven, OPENING, SOCKET, VERSION, desktop, driven, invoke, verify,
-};
+use tx_release::{Driven, OPENING, PATIENCE, SOCKET, VERSION, desktop, driven, invoke, verify};
 
 use crate::support::{Sandbox, demo};
 
@@ -16,10 +14,15 @@ fn the_release_check_passes_a_built_tx_and_leaves_nothing_at_its_socket() {
     let home = sandbox.path("checked");
     fs::create_dir(&home).expect("a home of its own");
     assert_eq!(
-        verify(VERSION, &mut |argument| invoke(tx(), argument, &home)),
+        verify(VERSION, &mut |argument| invoke(
+            tx(),
+            argument,
+            &home,
+            PATIENCE
+        )),
         Ok(())
     );
-    let mut drive = Driven::new(tx(), &home, DRIVEN_PATIENCE);
+    let mut drive = Driven::new(tx(), &home, PATIENCE);
     assert_eq!(driven(&mut drive, &demo()), Ok(()));
     assert!(fs::symlink_metadata(home.join(SOCKET)).is_err());
 }

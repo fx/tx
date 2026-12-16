@@ -3,10 +3,10 @@ use std::{
     ffi::OsStr,
     fmt::{self, Write as _},
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -28,7 +28,7 @@ pub const DEMO: &str = "plugins/demo";
 pub const OPENING: &str = "> [x] describe a screen as a tree of nodes";
 pub const SOCKET: &str = "tx.sock";
 pub const SERVED_LOG: &str = "served.log";
-pub const DRIVEN_PATIENCE: Duration = Duration::from_secs(30);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 pub const SETTLED: [&str; 3] = ["wait", "250", "30000"];
 const STEP: Duration = Duration::from_millis(10);
 const EXECUTABLE_MODE: u32 = 0o755;
@@ -150,27 +150,75 @@ fn command(executable: &Path, home: &Path) -> Command {
     command
 }
 
-pub fn invoked(executable: &Path, arguments: &[&OsStr], home: &Path) -> Result<Vec<u8>, String> {
-    let output = command(executable, home).args(arguments).output();
-    let output = describe(output, format_args!("cannot run {}", executable.display()))?;
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
+fn drained(mut file: File) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    drop(
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| file.read_to_end(&mut bytes)),
+    );
+    bytes
+}
+
+fn kept<T>(result: io::Result<T>, what: &str) -> Result<T, String> {
+    describe(result, format_args!("cannot keep the output of {what}"))
+}
+
+pub fn finished(command: &mut Command, patience: Duration, what: &str) -> Result<Output, String> {
+    let out = kept(tempfile::tempfile(), what)?;
+    let err = kept(tempfile::tempfile(), what)?;
+    command
+        .stdout(kept(out.try_clone(), what)?)
+        .stderr(kept(err.try_clone(), what)?);
+    let mut child = describe(command.spawn(), format_args!("cannot run {what}"))?;
+    let mut status = None;
+    within(patience, &mut || {
+        status = child.try_wait().ok().flatten();
+        status.is_some()
+    });
+    let Some(status) = status else {
+        drop(child.kill());
+        drop(child.wait());
+        return Err(format!(
+            "{what} did not finish within {} seconds",
+            patience.as_secs_f64()
+        ));
+    };
+    Ok(Output {
+        status,
+        stdout: drained(out),
+        stderr: drained(err),
+    })
+}
+
+pub fn invoked(
+    executable: &Path,
+    arguments: &[&OsStr],
+    home: &Path,
+    patience: Duration,
+) -> Result<Vec<u8>, String> {
     let shown: Vec<_> = arguments
         .iter()
         .map(|argument| argument.to_string_lossy())
         .collect();
+    let what = format!("{} {}", executable.display(), shown.join(" "));
+    let output = finished(command(executable, home).args(arguments), patience, &what)?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
     Err(format!(
-        "{} {} failed with {}: {}",
-        executable.display(),
-        shown.join(" "),
+        "{what} failed with {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     ))
 }
 
-pub fn invoke(executable: &Path, argument: &str, home: &Path) -> Result<Vec<u8>, String> {
-    invoked(executable, &[OsStr::new(argument)], home)
+pub fn invoke(
+    executable: &Path,
+    argument: &str,
+    home: &Path,
+    patience: Duration,
+) -> Result<Vec<u8>, String> {
+    invoked(executable, &[OsStr::new(argument)], home, patience)
 }
 
 pub fn within(patience: Duration, probe: &mut dyn FnMut() -> bool) -> bool {
@@ -283,7 +331,7 @@ impl Drive for Driven<'_> {
             OsStr::new("--approve"),
             demo.as_os_str(),
         ];
-        invoked(self.executable, &arguments, self.home).map(drop)
+        invoked(self.executable, &arguments, self.home, self.patience).map(drop)
     }
 
     fn serve(&mut self) -> Result<(), String> {
@@ -323,7 +371,7 @@ impl Drive for Driven<'_> {
             self.socket.as_os_str(),
         ];
         arguments.extend(command.iter().map(OsStr::new));
-        let printed = invoked(self.executable, &arguments, self.home)?;
+        let printed = invoked(self.executable, &arguments, self.home, self.patience)?;
         Ok(String::from_utf8_lossy(&printed).into_owned())
     }
 
@@ -422,13 +470,8 @@ pub fn desktop(
         dist,
         version,
         Arch::host(),
-        &mut |argument| invoke(executable, argument, home.path()),
-        &mut || {
-            driven(
-                &mut Driven::new(executable, home.path(), DRIVEN_PATIENCE),
-                demo,
-            )
-        },
+        &mut |argument| invoke(executable, argument, home.path(), PATIENCE),
+        &mut || driven(&mut Driven::new(executable, home.path(), PATIENCE), demo),
     )
 }
 

@@ -16,9 +16,10 @@ use serde_json::json;
 use tempfile::TempDir;
 use tx_release::{
     ASSETS, Arch, DECLARATIONS, DEMO, DIGEST_SUFFIX, Drive, Driven, OPENING, PACKAGE_FILES,
-    SETTLED, SOCKET, SUMS, USAGE, VERSION, agree, agreed, appeared, archive_name, checked_desktop,
-    desktop, digest, driven, entries, invoke, invoked, manifest_version, native, opening, package,
-    packed, quitted, release_version, run, seal, stamped, sums, verify, within,
+    PATIENCE, SETTLED, SOCKET, SUMS, USAGE, VERSION, agree, agreed, appeared, archive_name,
+    checked_desktop, desktop, digest, driven, entries, finished, invoke, invoked, manifest_version,
+    native, opening, package, packed, quitted, release_version, run, seal, stamped, sums, verify,
+    within,
 };
 
 const USAGE_TEXT: &str = "usage: tx [<plugin> [arguments...]]\n\nhost commands:\n  marketplace  add, list\n  update       update tx\n";
@@ -214,14 +215,24 @@ fn an_executable_runs_only_on_its_own_architecture() {
 #[test]
 fn an_invocation_runs_with_nothing_but_an_empty_home() {
     let place = Place::new();
-    let printed =
-        invoke(&this_executable(), "--help", place.0.path()).expect("libtest prints its usage");
+    let printed = invoke(&this_executable(), "--help", place.0.path(), PATIENCE)
+        .expect("libtest prints its usage");
     assert!(String::from_utf8_lossy(&printed).contains("--list"));
-    let failed = invoke(&this_executable(), "--no-such-option", place.0.path())
-        .expect_err("an unknown option");
+    let failed = invoke(
+        &this_executable(),
+        "--no-such-option",
+        place.0.path(),
+        PATIENCE,
+    )
+    .expect_err("an unknown option");
     assert!(failed.contains("--no-such-option failed with "), "{failed}");
-    let missing =
-        invoke(&place.path("missing"), "--version", place.0.path()).expect_err("no executable");
+    let missing = invoke(
+        &place.path("missing"),
+        "--version",
+        place.0.path(),
+        PATIENCE,
+    )
+    .expect_err("no executable");
     assert!(missing.starts_with("cannot run "), "{missing}");
 }
 
@@ -770,10 +781,12 @@ fn each_command_reports_through_its_exit_code() {
 
 #[test]
 fn the_binary_runs_the_tool() {
-    let output = Command::new(env!("CARGO_BIN_EXE_tx-release"))
-        .env_remove("TX_RELEASE_VERSION")
-        .output()
-        .expect("the binary runs");
+    let output = finished(
+        Command::new(env!("CARGO_BIN_EXE_tx-release")).env_remove("TX_RELEASE_VERSION"),
+        PATIENCE,
+        "tx-release",
+    )
+    .expect("the binary runs");
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -950,6 +963,7 @@ fn an_invocation_names_every_argument_when_it_fails() {
         &this_executable(),
         &[OsStr::new("--no-such-option"), OsStr::new("demo")],
         place.0.path(),
+        PATIENCE,
     )
     .expect_err("an unknown option");
     assert!(
@@ -1012,4 +1026,80 @@ fn an_executable_that_is_not_tx_fails_each_driven_step() {
             .expect_err("no home")
             .starts_with("cannot create ")
     );
+}
+
+const SHORT: Duration = Duration::from_millis(100);
+
+fn stall() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_tx-release-stall"))
+}
+
+#[test]
+fn the_stand_in_finishes_when_given_the_time() {
+    let ran = finished(
+        &mut Command::new(stall()),
+        Duration::from_secs(30),
+        "the stand-in",
+    )
+    .expect("the stand-in finishes");
+    assert!(ran.status.success());
+    assert!(ran.stdout.is_empty() && ran.stderr.is_empty());
+}
+
+#[test]
+fn an_invocation_that_does_not_finish_in_time_is_stopped() {
+    let place = Place::new();
+    let stalled =
+        invoke(&stall(), "--version", place.0.path(), SHORT).expect_err("the version never comes");
+    assert_eq!(
+        stalled,
+        format!(
+            "{} --version did not finish within 0.1 seconds",
+            stall().display()
+        )
+    );
+    let stalled = invoke(&stall(), "--help", place.0.path(), SHORT).expect_err("no usage");
+    assert!(
+        stalled.ends_with(" --help did not finish within 0.1 seconds"),
+        "{stalled}"
+    );
+    let unkept = finished(&mut Command::new(place.path("missing")), SHORT, "nothing")
+        .expect_err("no executable");
+    assert!(unkept.starts_with("cannot run nothing: "), "{unkept}");
+}
+
+#[test]
+fn each_driven_step_that_does_not_finish_in_time_is_stopped() {
+    let place = Place::new();
+    let home = place.0.path();
+    let stall = stall();
+    let mut stalled = Driven::new(&stall, home, SHORT);
+    let added = stalled
+        .add(&place.path("demo"))
+        .expect_err("the marketplace never installs");
+    assert_eq!(
+        added,
+        format!(
+            "{} marketplace add --approve {} did not finish within 0.1 seconds",
+            stall.display(),
+            place.path("demo").display()
+        )
+    );
+    let served = stalled.serve().expect_err("the socket never appears");
+    assert_eq!(
+        served,
+        format!(
+            "tx drive serve did not create {} in time: ",
+            place.path(SOCKET).display()
+        )
+    );
+    let sent = stalled.send(&SETTLED).expect_err("the screen never comes");
+    assert!(
+        sent.contains(" drive send ")
+            && sent.ends_with(" wait 250 30000 did not finish within 0.1 seconds"),
+        "{sent}"
+    );
+    let ended = stalled.ended().expect_err("the server never exits");
+    assert_eq!(ended, "tx drive serve did not exit after quit: ");
+    drop(stalled);
 }
