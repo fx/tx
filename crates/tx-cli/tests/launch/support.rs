@@ -1,6 +1,7 @@
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    io::{Read, Write},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     thread,
@@ -155,6 +156,16 @@ impl Drop for Running {
     }
 }
 
+fn answers(socket: &Path) -> bool {
+    let mut reply = String::new();
+    UnixStream::connect(socket)
+        .and_then(|mut stream| {
+            stream.write_all(b"screen\n")?;
+            stream.read_to_string(&mut reply)
+        })
+        .is_ok_and(|read| read > 0)
+}
+
 pub fn demo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo")
 }
@@ -197,7 +208,7 @@ impl Served {
         command.envs(vars.iter().copied()).stdin(Stdio::piped());
         let mut child = command.spawn().expect("tx starts");
         let started = Instant::now();
-        while !socket.exists() {
+        while !answers(&socket) {
             if let Some(status) = child.try_wait().expect("the server is checked") {
                 let output = child.wait_with_output().expect("the server's output");
                 panic!("tx drive serve exited {status}: {:?}", Ran::from(output));
