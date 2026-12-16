@@ -1,6 +1,6 @@
 # Plugins
 
-This guide is for people who install plugins into `tx` 3 and for people who write them. Coming from `tx` 2? Read [Migrating from tx 2](#migrating-from-tx-2) first: no plugin written for `tx` 2 runs under `tx` 3.
+This guide is for people who install plugins into `tx` 3 and for people who write them. Coming from `tx` 2? Read [Migrating from tx 2](#migrating-from-tx-2) first: no plugin written for `tx` 2 runs under `tx` 3. Writing a plugin, or having an agent write one? [Develop a plugin](#develop-a-plugin) shows how to run, reload, read and measure it, with or without a window.
 
 A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, your browser, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
 
@@ -1403,14 +1403,14 @@ Fix the file and press F8. A command that fails writes `tx: <plugin> failed: <me
 
 ```sh
 sock="$XDG_RUNTIME_DIR/tx-hello.sock"
-tx drive serve "$sock" hello 2> serve.log &
+tx drive serve "$sock" hello > serve.log 2>&1 &
 until [ -S "$sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
 tx drive send "$sock" size 40 8
 tx drive send "$sock" key enter
 tx drive send "$sock" wait
 ```
 
-The `until` line waits for the socket to appear, and stops waiting if `tx drive serve` exits, when `serve.log` says why. The last command prints:
+The `until` line waits for the socket to appear, and stops waiting if `tx drive serve` exits, when `serve.log` says why. A `tx drive serve` started in the background keeps the standard output and standard error it inherited open until it exits, so anything that reads them to their end — a tool that captures a command's output, or `$( … )` — waits for the server to quit. That is why both go to `serve.log` here: send both to a file or to `/dev/null`, not standard error alone. The last command prints:
 
 ```text
 ┌─hello────────────────────────────────┐
@@ -1437,6 +1437,10 @@ key key enter queued 0.0 answered 0.4 total 0.4
 keys 1 median 0.4 worst 0.4
 ```
 
+Keys you send one after another without a `wait` between them wait behind each other, so each one's `queued`, and with it its `total`, includes the time taken to answer the keys before it, and grows with the length of the queue. `answered` is what one key costs: read it, or send `wait` after each key, when you judge how fast a plugin answers.
+
+`answered` runs from the key reaching the application to the frame that answers it. It covers your plugin's handler and `view`, laying out the screen, and the [`tx.use`](#provided-capabilities) calls the plugin makes on the way together with the providers' answers to them when those answers settle at once. A provider that waits — on `tx.sleep`, a request, or anything else that does not settle at once — answers after that frame, and what your plugin draws from its result arrives in a later redraw that `answered` does not count: time such a path with `Date.now()` on the screen, as described below, or with `wait` until the result shows. Arguments and results of a call cross as copies, as [Provided capabilities](#provided-capabilities) says under "Plain data, copied", so description nodes a provider returns for its caller's screen cost in proportion to their number, and so does laying them out. A description with fewer nodes answers sooner: one `text` node for each run of identically styled text, say, rather than one for each word or cell.
+
 In the window, start `tx` with `TX_TRACE=1` and it writes one line to standard error for each second in which it drew, and nothing while it draws nothing: the frames drawn with the average and longest time preparing one, the updates received from the application, the keys answered with the average and longest time from each key reaching the window to the frame that showed its answer, and the keys still waiting. A line looks like this one, with the numbers of your own session:
 
 ```text
@@ -1445,6 +1449,8 @@ tx: trace: frames 42 (prepare avg 1.2 ms, max 3.4 ms), updates 40, keys 5 (to fr
 
 The trace is for you to watch, not for a program to read: what follows `tx: trace:` may change in any release. Only exactly `TX_TRACE=1` turns it on, and a window without it takes no time stamps at all. It applies to the window only; the driver, commands and the web ignore it, and a program that measures `tx` reads `stats`.
 
+Neither measure looks inside your plugin. To see where its own time goes, read `Date.now()` before and after the part in question and show the difference on its screen, in a status line, say; then read it with `screen` or `wait`. A plugin has no `console`, so its screen is where such a figure shows. Take it out when you are done.
+
 ### The loop an agent follows
 
 An agent, or a script, writes a plugin in a loop of edit, reload, read. Serve once, in a directory only you can write, and keep the socket's path:
@@ -1452,17 +1458,21 @@ An agent, or a script, writes a plugin in a loop of edit, reload, read. Serve on
 ```sh
 tx marketplace add --approve ./my-plugins
 sock="$XDG_RUNTIME_DIR/tx-hello.sock"
-tx drive serve "$sock" hello 2> serve.log &
+tx drive serve "$sock" hello > serve.log 2>&1 &
 until [ -S "$sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
 tx drive send "$sock" wait
 ```
+
+Send the server's standard output to `serve.log` as well as its standard error, as [Read the screen as text](#read-the-screen-as-text) explains, or whatever runs these commands and reads their output waits for the server to quit.
+
+A driven `tx` uses the same [data directory](#the-data-directory) as your window: the same marketplaces, approvals and stored values. To keep an agent's session apart from yours, give it a directory of its own by setting `XDG_DATA_HOME` to an absolute path for both `tx marketplace add --approve` and `tx drive serve`, for example by running `export XDG_DATA_HOME="$HOME/.tx-agent"` first. What it then approves and stores stays there.
 
 Then, for each change:
 
 1. Edit the plugin's files.
 2. Check the types with `tsc -p ./my-plugins`, and fix what it reports before going on.
 3. Reload with `tx drive send "$sock" key f8`.
-4. Read the screen with `tx drive send "$sock" wait`. A failure screen names the file and position to fix; `serve.log` holds anything written to standard error.
+4. Read the screen with `tx drive send "$sock" wait`. A failure screen names the file and position to fix; `serve.log` holds anything written to standard output or standard error.
 5. Exercise the change with `key`, `type` and `paste`, each followed by `wait`, and compare what the screen says with what it should say. A `tx drive send` that exits `1` says why on standard error.
 6. When it is slow to answer, read `stats` around the keys that matter.
 
@@ -1473,7 +1483,7 @@ Finish with `tx drive send "$sock" quit`, which stops the plugins as quitting th
 `tx drive serve` runs the application with no window and takes commands on a Unix socket, so you, a script or an agent can read a plugin's screen as text and press keys in it on a machine with no display. `tx drive send` sends one command and prints the reply. This is the desktop executable only; the web has no command line.
 
 ```sh
-tx drive serve "$XDG_RUNTIME_DIR/tx.sock" hello &
+tx drive serve "$XDG_RUNTIME_DIR/tx.sock" hello > serve.log 2>&1 &
 until [ -S "$XDG_RUNTIME_DIR/tx.sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
 tx drive send "$XDG_RUNTIME_DIR/tx.sock" wait
 tx drive send "$XDG_RUNTIME_DIR/tx.sock" key enter
