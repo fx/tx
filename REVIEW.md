@@ -15,12 +15,12 @@
 
 Request changes for any of these:
 
+- Significant changes for more than one platform — today the desktop and the web — in one pull request, instead of one pull request per platform after the shared work (AGENTS.md § Pull Requests). Mechanical edits that keep another target building and its tests passing are not significant.
 - A crate other than `tx-render` that depends on the UI framework, or renderer types that leak into the runtime, marketplaces, capabilities, updates or the command line. Only the renderer and the shell use the UI framework.
 - A capability whose refusal paths are untested. Every capability is tested refusing what was not declared, what was declared but not approved, and what the target cannot provide, as well as granting what was approved.
 - Any code path that builds a shell command string or runs a program through a shell. A program runs with its arguments as separate values.
 - A path by which a plugin reaches anything beyond its declared and approved capabilities: plugins are untrusted, and isolation plus approval is the boundary.
 - A change to the plugin API declarations without the matching host change, or the reverse.
-- Significant changes for both the desktop and the web in one pull request, instead of one pull request per platform after the shared work (AGENTS.md § Pull Requests). Mechanical edits that keep the other target building and its tests passing are not significant.
 
 ## Linting and Comments
 

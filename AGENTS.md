@@ -40,9 +40,9 @@ These rules come from [Architecture: Linting and Comments](docs/specs/architectu
 
 ## Pull Requests
 
-- A change with significant work for both platforms is split into pull requests by platform, so each platform's specifics stay isolated and each pull request stays small. The desktop is `tx-cli`, the window, the command line and the embedded engine; the web is `tx-web`, `tx-bundle`, `tx-browser`, `web/` and the worker.
-- Significant means platform-specific behaviour or code. The small mechanical edits that keep the other target building and its tests passing are not significant and ride with the pull request that needs them.
-- Shared work — specs and the crates both targets use, such as `tx-ui` and `tx-render` — lands first, on its own or with the first platform's pull request; then one pull request follows per platform.
+- A change with significant work for more than one platform is split into pull requests by platform, so each platform's specifics stay isolated and each pull request stays small. Today's platforms are the desktop and the web: the desktop is `tx-cli`, the window, the command line and the embedded engine; the web is `tx-web`, `tx-bundle`, `tx-browser`, `web/` and the worker.
+- Significant means platform-specific behaviour or code. The small mechanical edits that keep another target building and its tests passing are not significant and ride with the pull request that needs them.
+- Shared work — specs and the crates more than one target uses, such as `tx-ui` and `tx-render` — lands first, on its own or with the first platform's pull request; then one pull request follows per platform.
 - A change document that plans such work names the split in its tasks, one group of tasks per pull request.
 - Every pull request of a split passes `mise run check` on its own.
 - The declarations and the host still change together across a split: the declarations land with the first platform's pull request, and each target whose pull request has not landed is marked pending in the change document's tasks and refuses a new capability as unavailable on the target. That allowance ends when the change document's last pull request lands; after it, a declaration a target does not implement is a defect.
