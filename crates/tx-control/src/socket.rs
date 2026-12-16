@@ -6,10 +6,15 @@ use std::{
         unix::{ffi::OsStrExt, net::UnixListener},
     },
     path::{Path, PathBuf},
+    process,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use rustix::{
-    fs::{AtFlags, CWD, FileType, Mode, OFlags, fchmod, fstat, openat, statat, unlinkat},
+    fs::{
+        AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, fchmod, fstat, openat, renameat_with,
+        statat, unlinkat,
+    },
     io::Errno,
     net::{
         AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, connect, listen, socket_with,
@@ -18,6 +23,13 @@ use rustix::{
 
 pub const MODE: u32 = 0o600;
 const BACKLOG: i32 = 128;
+
+static TEMPORARY: AtomicU64 = AtomicU64::new(0);
+
+fn temporary() -> OsString {
+    let serial = TEMPORARY.fetch_add(1, Ordering::SeqCst);
+    OsString::from(format!(".tx-drive-{}-{serial}", process::id()))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -139,6 +151,11 @@ impl Failure {
             Self::Io(error) if error.raw_os_error() == Some(Errno::NAMETOOLONG.raw_os_error()) => {
                 String::from("the name is too long for a socket")
             }
+            Self::Io(error) if error.raw_os_error() == Some(Errno::EXIST.raw_os_error()) => {
+                String::from(
+                    "something took the name before the socket was moved there; it is left as it was",
+                )
+            }
             Self::Io(error) => error.to_string(),
             Self::Refused(reason) => reason,
         }
@@ -199,23 +216,33 @@ impl Bound {
             .map_err(|reason| Failure::Refused(format!("{reason}; it is left as it was")))?;
             unlinkat(&directory, &name, AtFlags::empty())?;
         }
+        through(&directory, &name)?;
         let socket = unix()?;
         fchmod(&socket, Mode::from_raw_mode(MODE))?;
-        bind(&socket, &through(&directory, &name)?)?;
-        let created = statat(&directory, &name, AtFlags::SYMLINK_NOFOLLOW)?;
-        let bound = Self {
+        let hidden = temporary();
+        bind(&socket, &through(&directory, &hidden)?)?;
+        let created = statat(&directory, &hidden, AtFlags::SYMLINK_NOFOLLOW)?;
+        let mut bound = Self {
             directory,
-            name,
+            name: hidden,
             device: created.st_dev,
             inode: created.st_ino,
         };
-        listening(&socket)?;
         let mode = created.st_mode & 0o777;
         if mode != MODE {
             return Err(Failure::Refused(format!(
                 "the socket was created with mode {mode:o}, not {MODE:o}"
             )));
         }
+        listening(&socket)?;
+        renameat_with(
+            &bound.directory,
+            &bound.name,
+            &bound.directory,
+            &name,
+            RenameFlags::NOREPLACE,
+        )?;
+        bound.name = name;
         Ok((bound, UnixListener::from(socket)))
     }
 

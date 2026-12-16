@@ -24,6 +24,12 @@ fn mode_under(mask: u32) -> Result<u32, String> {
             & 0o777
     });
     assert!(!path.exists(), "nothing is left at {}", path.display());
+    assert_eq!(
+        fs::read_dir(directory.path())
+            .expect("the directory")
+            .count(),
+        0
+    );
     mode
 }
 

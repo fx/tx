@@ -1,8 +1,12 @@
 use std::{
+    cell::RefCell,
     fs, io,
-    os::unix::{
-        fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
-        net::{UnixListener, UnixStream},
+    os::{
+        fd::OwnedFd,
+        unix::{
+            fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
+            net::{UnixListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
 };
@@ -321,8 +325,23 @@ fn the_decisions_are_functions_of_plain_values() {
     assert_eq!(Kind::of(0o010_644), Kind::Other);
 }
 
+fn entries(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .expect("the directory is read")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 #[test]
-fn a_failure_after_binding_removes_the_socket_it_created_and_nothing_else() {
+fn a_failure_after_binding_leaves_nothing_of_the_socket_behind() {
     let root = private();
     let failed = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &|_| {
         Err(Errno::NOMEM.into())
@@ -330,17 +349,56 @@ fn a_failure_after_binding_removes_the_socket_it_created_and_nothing_else() {
     .err()
     .expect("a failure after binding is reported");
     assert!(failed.starts_with("cannot serve tx.sock: "), "{failed}");
-    assert!(fs::symlink_metadata(root.path().join("tx.sock")).is_err());
+    assert_eq!(entries(root.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_name_taken_before_the_socket_is_moved_there_is_left_and_nothing_of_ours_stays() {
+    let root = private();
     let path = root.path().join("tx.sock");
-    let replaced = |_: &std::os::fd::OwnedFd| -> io::Result<()> {
-        fs::remove_file(&path)?;
-        fs::write(&path, "put there by someone else")?;
-        Err(Errno::NOMEM.into())
+    let filed = |socket: &OwnedFd| -> io::Result<()> {
+        fs::write(&path, "put there by another process")?;
+        started(socket)
     };
-    let failed = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &replaced);
-    assert!(failed.is_err());
+    let refused = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &filed)
+        .err()
+        .expect("a taken name is refused");
     assert_eq!(
-        fs::read_to_string(&path).expect("what replaced the socket is left"),
-        "put there by someone else"
+        refused,
+        "cannot serve tx.sock: something took the name before the socket was moved there; it is left as it was"
     );
+    assert_eq!(
+        fs::read_to_string(&path).expect("the file"),
+        "put there by another process"
+    );
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    fs::remove_file(&path).expect("the file is cleared");
+    let other: RefCell<Option<UnixListener>> = RefCell::new(None);
+    let socketed = |socket: &OwnedFd| -> io::Result<()> {
+        *other.borrow_mut() = Some(UnixListener::bind(&path)?);
+        started(socket)
+    };
+    let refused = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &socketed);
+    assert!(refused.is_err());
+    let inode = fs::symlink_metadata(&path).expect("the other socket").ino();
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    drop(other);
+    assert_eq!(
+        fs::symlink_metadata(&path)
+            .expect("the other socket is left")
+            .ino(),
+        inode
+    );
+}
+
+#[test]
+fn a_served_socket_appears_only_at_its_name_and_only_it_is_removed_at_exit() {
+    let root = private();
+    let (bound, _listener) =
+        Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &started)
+            .expect("the socket is bound");
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    UnixStream::connect(root.path().join("tx.sock")).expect("it answers at its name");
+    drop(bound);
+    assert_eq!(entries(root.path()), Vec::<String>::new());
 }
