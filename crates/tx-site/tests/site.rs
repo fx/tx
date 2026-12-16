@@ -252,10 +252,62 @@ fn a_build_replaces_only_a_plain_output_directory_inside_the_working_directory()
     let refusal = build(&root, place.path(), place.path(), out("site")).expect_err("the sources");
     assert_eq!(
         refusal,
-        "refusing to replace site: it holds the site sources"
+        format!(
+            "refusing to replace site: it is or holds {}, which the build reads",
+            root.display()
+        )
     );
     assert!(root.join("index.md").exists());
     assert!(build(&root, place.path(), place.path(), out("target/site")).is_ok());
+}
+
+fn intact(place: &TempDir) {
+    assert!(place.path().join("site/index.md").exists());
+    assert!(place.path().join(GUIDE).exists());
+    for name in ["ui", "architecture"] {
+        assert!(
+            place
+                .path()
+                .join(SPECS)
+                .join(name)
+                .join("index.md")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn a_build_refuses_to_replace_what_it_reads_from_the_repository() {
+    let place = site();
+    for (name, read) in [
+        ("docs", GUIDE),
+        ("docs/manual", GUIDE),
+        ("docs/specs", SPECS),
+    ] {
+        let refusal = built(&place, name).expect_err("a repository input");
+        assert_eq!(
+            refusal,
+            format!(
+                "refusing to replace {name}: it is or holds {}, which the build reads",
+                place.path().join(read).display()
+            )
+        );
+        intact(&place);
+    }
+    let parent = place.path().parent().expect("a parent directory");
+    let name = place.path().file_name().expect("a name").to_string_lossy();
+    let refusal = build(&place.path().join("site"), place.path(), parent, out(&name))
+        .expect_err("the repository");
+    assert_eq!(
+        refusal,
+        format!(
+            "refusing to replace {name}: it is or holds {}, which the build reads",
+            place.path().display()
+        )
+    );
+    intact(&place);
+    assert!(built(&place, "target/site").is_ok());
+    intact(&place);
 }
 
 #[test]

@@ -323,18 +323,20 @@ pub fn confined(root: &Path, out: &Path) -> Result<PathBuf, String> {
     Ok(base.join(out))
 }
 
-fn clear(site: &Path, root: &Path, out: &Path) -> Result<PathBuf, String> {
+fn clear(inputs: &[PathBuf], root: &Path, out: &Path) -> Result<PathBuf, String> {
     let target = confined(root, out)?;
     if fs::symlink_metadata(&target).is_err() {
         return Ok(target);
     }
-    if fs::canonicalize(site)
-        .ok()
-        .is_none_or(|site| site.starts_with(&target))
-    {
+    if let Some(input) = inputs.iter().find(|input| {
+        fs::canonicalize(input)
+            .ok()
+            .is_none_or(|input| input.starts_with(&target))
+    }) {
         return Err(format!(
-            "refusing to replace {}: it holds the site sources",
-            out.display()
+            "refusing to replace {}: it is or holds {}, which the build reads",
+            out.display(),
+            input.display()
         ));
     }
     describe(
@@ -361,8 +363,18 @@ pub fn build(
         fs::read_to_string(&guide_path),
         format_args!("cannot read {}", guide_path.display()),
     )?;
-    let index = llms(&summary(&markdown)?, &guide, &specs(repository)?);
-    let out = clear(site, root, out)?;
+    let specs = specs(repository)?;
+    let index = llms(&summary(&markdown)?, &guide, &specs);
+    let inputs: Vec<PathBuf> = [
+        repository.to_path_buf(),
+        site.to_path_buf(),
+        guide_path,
+        repository.join(SPECS),
+    ]
+    .into_iter()
+    .chain(specs.iter().map(|spec| repository.join(&spec.path)))
+    .collect();
+    let out = clear(&inputs, root, out)?;
     describe(
         fs::create_dir_all(&out),
         format_args!("cannot create {}", out.display()),
