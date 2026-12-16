@@ -45,7 +45,7 @@
 | 0072 | [Show Remote Images](changes/0072-show-remote-images.md) | [UI](specs/ui/) | complete | 0069, 0071, 0073 |
 | 0073 | [Let a Plugin Allow Any Origin](changes/0073-let-a-plugin-allow-any-origin.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0065 |
 | 0074 | [Give Plugins a Stop Notice](changes/0074-give-plugins-a-stop-notice.md) | [Plugin System](specs/plugin-system/) | complete | 0050, 0060, 0064, 0066 |
-| 0075 | [Drive tx Without a Window](changes/0075-drive-tx-without-a-window.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0052, 0053, 0054, 0061, 0062, 0063, 0064, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0074 |
+| 0075 | [Drive tx Without a Window](changes/0075-drive-tx-without-a-window.md) | [Architecture](specs/architecture/) | complete | 0047, 0048, 0049, 0050, 0052, 0053, 0054, 0061, 0062, 0063, 0064, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0074 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
