@@ -918,6 +918,34 @@ const KEEPER: &str = r#"tx.provide({ ping: (): string => "keeper pong" });
 tx.stopping(() => undefined);
 "#;
 
+const SLOW: &str = r#"await tx.sleep(20000);
+tx.provide({ ping: (): string => "slow pong" });
+tx.stopping(() => undefined);
+"#;
+
+const CALLER: &str = r#"const slow = tx.use<{ readonly ping: () => Promise<string> }>("slow");
+const born = Math.floor(Math.random() * 1000000000);
+let pinged = "nothing";
+tx.mount({
+  view: () => ({ type: "text", text: `caller born ${born} pinged ${pinged}` }),
+  key: (key: Key) => {
+    if (key.key === "k") {
+      slow.ping().then(
+        (value) => {
+          pinged = value;
+        },
+        (error: unknown) => {
+          pinged = `refused ${error instanceof Error ? error.message : String(error)}`;
+        },
+      );
+    }
+  },
+});
+tx.stopping(async () => {
+  await tx.storage.write("stopped", born);
+});
+"#;
+
 const WATCHER: &str = r#"const born = Math.floor(Math.random() * 1000000000);
 let ticks = 0;
 const loop = async (): Promise<void> => {
@@ -1247,6 +1275,8 @@ impl Deployment {
             { "name": "saver", "entry": "saver.ts", "capabilities": { "storage": true, "plugins": true } },
             { "name": "busy", "entry": "busy.ts", "capabilities": { "storage": true }, "uses": { "keeper": "^1.0.0" } },
             { "name": "keeper", "entry": "keeper.ts", "provides": { "version": "1.0.0" } },
+            { "name": "slow", "entry": "slow.ts", "provides": { "version": "1.0.0" } },
+            { "name": "caller", "entry": "caller.ts", "capabilities": { "storage": true }, "uses": { "slow": "^1.0.0" } },
             { "name": "watcher", "entry": "watcher.ts", "capabilities": { "plugins": true } },
             { "name": "holder", "entry": "holder.ts", "capabilities": { "storage": true } },
         ] });
@@ -1255,6 +1285,8 @@ impl Deployment {
             ("saver.ts", SAVER.to_owned()),
             ("busy.ts", format!("{SPINNER}{BUSY}")),
             ("keeper.ts", KEEPER.to_owned()),
+            ("slow.ts", SLOW.to_owned()),
+            ("caller.ts", CALLER.to_owned()),
             ("watcher.ts", format!("{SPINNER}{WATCHER}")),
             ("holder.ts", format!("{SPINNER}{HOLDER}")),
         ];

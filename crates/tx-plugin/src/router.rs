@@ -442,6 +442,17 @@ async fn begun<E: Engine + Clone>(
     started.inspect_err(|failure| pool.borrow().starting_failed(plugin, failure))
 }
 
+async fn provided<E: Engine + Clone>(
+    pool: &Shared<E>,
+    plugin: &Plugin,
+) -> Result<E::Isolate, Failure> {
+    let stopping = pool.borrow().stopping.clone();
+    let _starting = stopping
+        .as_deref()
+        .map(|stopping| stopping.starting(&plugin.identity));
+    begun(pool, plugin).await
+}
+
 async fn started<E: Engine + Clone>(pool: &Shared<E>, plugin: &Plugin) -> Result<Caller, Failure> {
     let isolate = begun(pool, plugin).await?;
     Ok(pool.borrow_mut().insert(plugin, isolate))
@@ -496,7 +507,7 @@ async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
             let begun = if pool.borrow().halted() {
                 None
             } else {
-                Some(begun(pool, &definition).await)
+                Some(provided(pool, &definition).await)
             };
             let Some(begun) = begun.filter(|_| !pool.borrow().halted()) else {
                 pool.borrow_mut().outbox.push_back((

@@ -38,7 +38,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 40] = [
+pub const SCENARIOS: [(&str, Scenario); 41] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -166,6 +166,10 @@ pub const SCENARIOS: [(&str, Scenario); 40] = [
     (
         "closing the page fires pagehide with persisted false, posts the notice without waiting and keeps a resolved write, and closing it during a reload's wait posts the notice to every plugin the reload left running and not again to the reloaded one nor to a provider the reload cut before notifying it",
         stopping::closed,
+    ),
+    (
+        "F8 while a provider's entry module waits for a call of the reloaded plugin cuts the provider's start without notifying it, so the reloaded plugin is notified and started afresh within the bound",
+        stopping::overtaken,
     ),
     (
         "a page frozen and resumed, and told it was hidden and shown again as a tab switch tells it, gives no notice",

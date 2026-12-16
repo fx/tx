@@ -15,12 +15,13 @@ const EARLY: Duration = Duration::from_millis(100);
 const NOTICES: &str = "tx-test.notices";
 const HIDDEN: &str = "tx-test.pagehide";
 const VISIBILITY: &str = "tx-test.visibility";
+const WORKERS: &str = "tx-test.workers";
 
 const RECORDER: &str = r#"(() => {
   const names = new WeakMap();
   const blobs = new Map();
   const Original = window.Worker;
-  const markers = [["saver draft", "saver"], ["busy draft", "busy"], ["watcher born", "watcher"], ["keeper pong", "keeper"]];
+  const markers = [["saver draft", "saver"], ["busy draft", "busy"], ["watcher born", "watcher"], ["keeper pong", "keeper"], ["caller born", "caller"], ["slow pong", "slow"]];
   const create = URL.createObjectURL;
   URL.createObjectURL = (object) => {
     const url = create.call(URL, object);
@@ -41,6 +42,7 @@ const RECORDER: &str = r#"(() => {
         blob.text().then((text) => {
           const found = markers.find(([marker]) => text.includes(marker));
           names.set(this, found === undefined ? "other" : found[1]);
+          noted("tx-test.workers", found === undefined ? "other" : found[1]);
         });
       }
     }
@@ -186,7 +188,7 @@ fn listed(page: &mut Page<'_>, key: &str) -> Result<Value, String> {
 }
 
 fn forget(page: &mut Page<'_>) -> Result<(), String> {
-    for key in [NOTICES, HIDDEN, VISIBILITY] {
+    for key in [NOTICES, HIDDEN, VISIBILITY, WORKERS] {
         page.evaluate(&format!("localStorage.removeItem({})", json!(key)))?;
     }
     Ok(())
@@ -293,6 +295,59 @@ pub fn cut(context: &mut Context<'_>) -> Result<Vec<String>, String> {
                 repeated.as_millis()
             ),
         ])
+    })
+}
+
+fn caller(page: &mut Page<'_>) -> Result<Option<String>, String> {
+    Ok(page.screen()?.and_then(|screen| {
+        let flat = screen.flat();
+        let words: Vec<&str> = flat.split_whitespace().collect();
+        let at = words
+            .windows(2)
+            .position(|pair| pair == ["caller", "born"])?;
+        words.get(at + 2).map(|birth| (*birth).to_owned())
+    }))
+}
+
+pub fn overtaken(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    offered(context, |context| {
+        let mut page = recorded(context, "?plugin=caller")?;
+        forget(&mut page)?;
+        approved(&mut page, "caller born")?;
+        let birth = waiting(&mut page, "the caller's birth", caller)?;
+        page.click()?;
+        page.key(&letter("k").down)?;
+        waiting(&mut page, "the slow provider's worker", |page| {
+            let workers = listed(page, WORKERS)?;
+            Ok(workers
+                .as_array()
+                .is_some_and(|workers| workers.contains(&json!("slow")))
+                .then_some(()))
+        })?;
+        let asked = Instant::now();
+        page.key(&function(8).down)?;
+        let again = waiting(&mut page, "the fresh start", |page| {
+            Ok(caller(page)?.filter(|again| *again != birth))
+        })?;
+        let took = asked.elapsed();
+        let notices = listed(&mut page, NOTICES)?;
+        let saved = stored(&mut page, "caller", "stopped")?;
+        let reported = lines(&page, "tx: ");
+        forget(&mut page)?;
+        page.close()?;
+        if took > Duration::from_secs(10)
+            || notices != json!(["caller"])
+            || saved.as_deref() != Some(birth.as_str())
+            || reported > 0
+        {
+            return Err(format!(
+                "F8 while the slow provider's entry module waited started the caller afresh after {took:?}, born {again}, with notices {notices}, its write {saved:?} and {reported} lines on the console"
+            ));
+        }
+        Ok(vec![format!(
+            "F8 while the slow provider's entry module waited cut its start, notified the caller born {birth}, whose write landed, and started it afresh after {} ms",
+            took.as_millis()
+        )])
     })
 }
 

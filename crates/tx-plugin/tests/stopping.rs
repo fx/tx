@@ -1461,3 +1461,107 @@ fn a_stop_asked_for_while_a_provider_starts_keeps_it_out_and_refuses_the_call() 
     assert_eq!(world.stored("vault", "stopped"), None);
     assert_eq!(world.lines(), Vec::<String>::new());
 }
+
+fn overtaken_start(
+    reloads_the_caller: bool,
+) -> (
+    String,
+    Halted,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    Vec<String>,
+) {
+    let world = world();
+    let vault = world.provider(
+        "vault",
+        &format!("await tx.storage.write(\"began\", true);\nawait tx.sleep(60000);\nawait tx.storage.write(\"evaluated\", true);\n{VAULT}"),
+    );
+    let plugin = world.user(
+        "notes",
+        &notes("async () => { await tx.storage.write(\"stopped\", 0); }"),
+        &vault,
+    );
+    let clock = world.plugin("clock", &screen(&writes("stopped")));
+    let _clock = world.start(&clock);
+    let mut handle = world.start(&plugin);
+    let reloaded = if reloads_the_caller {
+        plugin.clone()
+    } else {
+        clock.clone()
+    };
+    let stopping = Arc::clone(&world.stopping);
+    let asked = reloaded.clone();
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |_, written| {
+        if written == "began" {
+            assert!(stopping.reload(&asked));
+        }
+        Ok(())
+    }));
+    press(&mut handle, "ping").expect("notes keeps running");
+    let shown = shown(&mut handle);
+    let halted = world.settle(Some(&reloaded));
+    (
+        shown,
+        halted,
+        world.stored("vault", "evaluated"),
+        world.stored(&reloaded.identity.plugin, "stopped"),
+        world.started(),
+        world.lines(),
+    )
+}
+
+fn overtaken_in_time(
+    reloads_the_caller: bool,
+) -> (
+    String,
+    Halted,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    Vec<String>,
+) {
+    let (sent, received) = mpsc::channel();
+    thread::spawn(move || drop(sent.send(overtaken_start(reloads_the_caller))));
+    received
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the provider's start does not hold the stop")
+}
+
+#[test]
+fn a_reload_cuts_the_start_of_a_provider_it_overtook_and_notifies_its_plugin() {
+    let (shown, halted, evaluated, stopped, started, lines) = overtaken_in_time(true);
+    assert_eq!(shown, format!("rejected {}", unstarted("vault")));
+    assert_eq!(
+        halted,
+        Halted::Reload(Identity {
+            marketplace: String::from("tools"),
+            plugin: String::from("notes"),
+        })
+    );
+    assert_eq!(evaluated, None);
+    assert_eq!(stopped.as_deref(), Some("0"));
+    assert_eq!(started, ["clock", "notes", "vault"]);
+    assert_eq!(lines, Vec::<String>::new());
+}
+
+#[test]
+fn a_reload_of_another_plugin_cuts_a_provider_start_it_overtook() {
+    let (shown, halted, evaluated, stopped, started, lines) = overtaken_in_time(false);
+    assert_eq!(shown, format!("rejected {}", unstarted("vault")));
+    assert_eq!(
+        halted,
+        Halted::Reload(Identity {
+            marketplace: String::from("tools"),
+            plugin: String::from("clock"),
+        })
+    );
+    assert_eq!(evaluated, None);
+    assert_eq!(stopped.as_deref(), Some("0"));
+    assert_eq!(started, ["clock", "notes", "vault"]);
+    assert_eq!(lines, Vec::<String>::new());
+}

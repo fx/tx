@@ -55,6 +55,7 @@ impl Current {
 struct State {
     current: Option<Current>,
     cut: BTreeSet<Identity>,
+    starting: BTreeSet<Identity>,
     serial: u64,
     status: Option<u8>,
 }
@@ -115,11 +116,22 @@ pub(crate) struct Stop {
 
 impl Stop {
     pub(crate) fn ends(&self) -> bool {
-        self.stopping.ends(&self.identity)
+        self.stopping.ends(&self.identity) || self.stopping.outrun(&self.identity)
     }
 
     pub(crate) fn cut(&self) -> bool {
-        self.stopping.cut(&self.identity)
+        self.stopping.cut(&self.identity) || self.stopping.outrun(&self.identity)
+    }
+}
+
+pub(crate) struct Starting<'a> {
+    stopping: &'a Stopping,
+    identity: Identity,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        locked(&self.stopping.state).starting.remove(&self.identity);
     }
 }
 
@@ -307,6 +319,19 @@ impl Stopping {
                 .saturating_add(STOP_BOUND)
                 .saturating_sub(self.now()),
         )
+    }
+
+    pub(crate) fn starting(&self, identity: &Identity) -> Starting<'_> {
+        locked(&self.state).starting.insert(identity.clone());
+        Starting {
+            stopping: self,
+            identity: identity.clone(),
+        }
+    }
+
+    fn outrun(&self, identity: &Identity) -> bool {
+        let state = locked(&self.state);
+        state.current.is_some() && state.starting.contains(identity)
     }
 
     #[must_use]

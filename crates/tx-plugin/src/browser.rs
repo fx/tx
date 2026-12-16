@@ -737,12 +737,20 @@ impl Page {
         }
     }
 
-    async fn next(&self) -> Completion {
+    async fn next(&self) -> Option<Completion> {
         loop {
             if let Some(completion) = self.taken() {
-                return completion;
+                return Some(completion);
             }
-            self.arrival(self.until()).await;
+            if self.stop.as_ref().is_some_and(Stop::cut) {
+                return None;
+            }
+            let bound = self
+                .stop
+                .as_ref()
+                .and_then(|stop| stop.stopping.remaining(Some(&stop.identity)));
+            self.arrival(self.until().into_iter().chain(bound).min())
+                .await;
         }
     }
 
@@ -754,6 +762,12 @@ impl Page {
         let handle = armed.as_ref().and_then(|(_, handle)| *handle);
         let mut timer = armed.map(|(promise, _)| Box::pin(JsFuture::from(promise)));
         poll_fn(|context| {
+            if let Some(stop) = &self.stop {
+                if stop.cut() {
+                    return Poll::Ready(());
+                }
+                stop.stopping.wake_on(context.waker());
+            }
             let mut queue = self.completions.borrow_mut();
             if !queue.completions.is_empty() {
                 return Poll::Ready(());
@@ -1123,7 +1137,7 @@ impl Engine for Web {
             match isolate.bounded(deadline).await {
                 Answer::Asked(asked) => isolate.page.handle(asked),
                 Answer::Loading => {
-                    let completion = isolate.page.next().await;
+                    let completion = isolate.page.next().await.ok_or_else(stopped)?;
                     let message = settlement(completion)?;
                     isolate.post(&message)?;
                     deadline = isolate.deadline();
