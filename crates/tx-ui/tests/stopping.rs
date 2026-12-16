@@ -303,6 +303,76 @@ fn a_quit_saves_withholds_input_asks_for_no_description_and_then_quits() {
     assert_eq!(world.lines(), Vec::<String>::new());
 }
 
+struct Queued {
+    batches: VecDeque<Vec<Step>>,
+    queue: VecDeque<Step>,
+    clock: Manual,
+    stopping: Arc<Stopping>,
+}
+
+impl Inbox for Queued {
+    fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+        if self.queue.is_empty() {
+            self.queue = self.batches.pop_front().unwrap_or_default().into();
+        }
+        let waited = match (self.queue.pop_front(), timeout) {
+            (Some(step), _) => step(),
+            (None, Some(timeout)) if self.stopping.asked() => {
+                self.clock.advance(timeout);
+                Waited::Timeout
+            }
+            (None, _) => Waited::Closed,
+        };
+        Box::pin(future::ready(waited))
+    }
+
+    fn take(&mut self) -> Waited {
+        self.queue
+            .pop_front()
+            .map_or(Waited::Timeout, |step| step())
+    }
+}
+
+#[test]
+fn a_quit_behind_a_run_of_wake_ups_is_handled_in_its_place() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = world.sessions(&notes, &[]);
+    let stopping = Arc::clone(&world.stopping);
+    let mut run: Vec<Step> = (0..40)
+        .map(|_| Box::new(|| Waited::Message(Message::Wake)) as Step)
+        .collect();
+    run.push(key("b"));
+    run.push(Box::new(move || {
+        Waited::Message(Message::Stopping(stopping.quit(None)))
+    }));
+    run.push(key("c"));
+    let mut inbox = Queued {
+        batches: VecDeque::from([vec![key("a")], run]),
+        queue: VecDeque::new(),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push((text(&update), update.answered, update.quit));
+        true
+    }));
+    assert_eq!(
+        updates,
+        [
+            (String::from(" 1"), false, false),
+            (String::from("a 2"), true, false),
+            (String::from("a 2"), false, false),
+            (String::from("ab 3"), true, false),
+            (String::from("ab 3"), false, true),
+        ]
+    );
+    assert_eq!(world.stored("notes", "draft"), Some(String::from("\"ab\"")));
+    assert_eq!(world.stored("notes", "views"), Some(String::from("3")));
+    assert!(inbox.queue.is_empty() && inbox.batches.is_empty());
+}
+
 #[test]
 fn a_reload_notifies_the_plugin_and_starts_it_afresh_once_the_stop_has_finished() {
     let world = world(Limits::default());

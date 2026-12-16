@@ -27,6 +27,37 @@ pub type Waiting<'a> = Pin<Box<dyn Future<Output = Waited> + 'a>>;
 
 pub trait Inbox {
     fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_>;
+
+    fn take(&mut self) -> Waited {
+        Waited::Timeout
+    }
+}
+
+struct Held<'a> {
+    inbox: &'a mut dyn Inbox,
+    kept: Option<Waited>,
+}
+
+impl Held<'_> {
+    fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
+        match self.kept.take() {
+            Some(waited) => Box::pin(std::future::ready(waited)),
+            None => self.inbox.wait(timeout),
+        }
+    }
+
+    fn combine(&mut self) {
+        loop {
+            match self.inbox.take() {
+                Waited::Message(Message::Wake) => {}
+                Waited::Timeout => return,
+                waited => {
+                    self.kept = Some(waited);
+                    return;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,7 +130,7 @@ struct Progress {
 
 async fn stopped<E: Engine + Clone>(
     sessions: &mut Sessions<E>,
-    inbox: &mut dyn Inbox,
+    inbox: &mut Held<'_>,
     send: &mut dyn FnMut(Update) -> bool,
     progress: &mut Progress,
 ) -> bool {
@@ -131,7 +162,7 @@ async fn stopped<E: Engine + Clone>(
 
 async fn next<E: Engine + Clone>(
     sessions: &mut Sessions<E>,
-    inbox: &mut dyn Inbox,
+    inbox: &mut Held<'_>,
     send: &mut dyn FnMut(Update) -> bool,
     progress: &mut Progress,
 ) -> Option<Waited> {
@@ -159,8 +190,9 @@ pub async fn serve<E: Engine + Clone>(
         delivery: Delivery::Delivered,
         changed: true,
     };
+    let mut inbox = Held { inbox, kept: None };
     sessions.wake().await;
-    while let Some(waited) = next(&mut sessions, inbox, send, &mut progress).await {
+    while let Some(waited) = next(&mut sessions, &mut inbox, send, &mut progress).await {
         if let Waited::Message(message) = &waited
             && sessions.follow(message)
             && !send(update(&mut sessions, false, Delivery::Delivered))
@@ -181,7 +213,10 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
             Waited::Message(Message::Cell(cell)) => sessions.measure(cell),
             Waited::Message(Message::ImageArrived(image)) => sessions.image_arrived(&image).await,
-            Waited::Message(Message::Wake) => sessions.wake().await,
+            Waited::Message(Message::Wake) => {
+                inbox.combine();
+                sessions.wake().await;
+            }
             Waited::Message(Message::Drawn(mark)) => {
                 progress.changed = sessions.drawn(mark).await;
             }
