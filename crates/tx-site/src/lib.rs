@@ -328,16 +328,22 @@ fn clear(inputs: &[PathBuf], root: &Path, out: &Path) -> Result<PathBuf, String>
     if fs::symlink_metadata(&target).is_err() {
         return Ok(target);
     }
-    if let Some(input) = inputs.iter().find(|input| {
-        fs::canonicalize(input)
-            .ok()
-            .is_none_or(|input| input.starts_with(&target))
-    }) {
-        return Err(format!(
-            "refusing to replace {}: it is or holds {}, which the build reads",
-            out.display(),
-            input.display()
-        ));
+    for input in inputs {
+        let resolved = describe(
+            fs::canonicalize(input),
+            format_args!(
+                "refusing to replace {}: cannot resolve {}",
+                out.display(),
+                input.display()
+            ),
+        )?;
+        if resolved.starts_with(&target) {
+            return Err(format!(
+                "refusing to replace {}: the build reads {}, which is or lies inside it",
+                out.display(),
+                input.display()
+            ));
+        }
     }
     describe(
         fs::remove_dir_all(&target),
@@ -368,10 +374,12 @@ pub fn build(
     let inputs: Vec<PathBuf> = [
         repository.to_path_buf(),
         site.to_path_buf(),
+        source,
         guide_path,
         repository.join(SPECS),
     ]
     .into_iter()
+    .chain(COPIED.iter().map(|name| site.join(name)))
     .chain(specs.iter().map(|spec| repository.join(&spec.path)))
     .collect();
     let out = clear(&inputs, root, out)?;

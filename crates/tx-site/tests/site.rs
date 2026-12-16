@@ -190,6 +190,16 @@ fn a_build_that_cannot_complete_fails() {
             .expect_err("missing file")
             .starts_with("cannot copy ")
     );
+    let refusal = build(&root, place.path(), place.path(), out("fresh"))
+        .expect_err("a missing input with an output in place");
+    assert!(
+        refusal.starts_with(&format!(
+            "refusing to replace fresh: cannot resolve {}: ",
+            root.join("CNAME").display()
+        )),
+        "{refusal}"
+    );
+    assert!(place.path().join("fresh").join(PAGE).exists());
     fs::write(root.join("index.md"), "no heading\n").expect("the page source");
     assert!(
         build(&root, place.path(), place.path(), out("fresh"))
@@ -253,7 +263,7 @@ fn a_build_replaces_only_a_plain_output_directory_inside_the_working_directory()
     assert_eq!(
         refusal,
         format!(
-            "refusing to replace site: it is or holds {}, which the build reads",
+            "refusing to replace site: the build reads {}, which is or lies inside it",
             root.display()
         )
     );
@@ -288,7 +298,7 @@ fn a_build_refuses_to_replace_what_it_reads_from_the_repository() {
         assert_eq!(
             refusal,
             format!(
-                "refusing to replace {name}: it is or holds {}, which the build reads",
+                "refusing to replace {name}: the build reads {}, which is or lies inside it",
                 place.path().join(read).display()
             )
         );
@@ -301,10 +311,45 @@ fn a_build_refuses_to_replace_what_it_reads_from_the_repository() {
     assert_eq!(
         refusal,
         format!(
-            "refusing to replace {name}: it is or holds {}, which the build reads",
+            "refusing to replace {name}: the build reads {}, which is or lies inside it",
             place.path().display()
         )
     );
+    intact(&place);
+    assert!(built(&place, "target/site").is_ok());
+    intact(&place);
+}
+
+#[test]
+fn a_build_refuses_to_replace_a_file_an_input_links_to() {
+    let place = site();
+    let output = place.path().join("target/site");
+    fs::create_dir_all(&output).expect("an output directory");
+    let held = output.join("held");
+    for read in [
+        "site/index.md".to_owned(),
+        "site/CNAME".to_owned(),
+        "site/site.css".to_owned(),
+        GUIDE.to_owned(),
+        format!("{SPECS}/ui/index.md"),
+    ] {
+        let input = place.path().join(&read);
+        let kept = fs::read(&input).expect("the input");
+        fs::write(&held, &kept).expect("the linked file");
+        fs::remove_file(&input).expect("the input is replaced");
+        symlink(&held, &input).expect("a link into the output");
+        let refusal = built(&place, "target/site").expect_err("a linked input");
+        assert_eq!(
+            refusal,
+            format!(
+                "refusing to replace target/site: the build reads {}, which is or lies inside it",
+                input.display()
+            )
+        );
+        assert_eq!(fs::read(&held).expect("the linked file is kept"), kept);
+        fs::remove_file(&input).expect("the link is removed");
+        fs::write(&input, &kept).expect("the input is restored");
+    }
     intact(&place);
     assert!(built(&place, "target/site").is_ok());
     intact(&place);
