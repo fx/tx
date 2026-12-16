@@ -1381,7 +1381,7 @@ tx hello
 
 ### When it fails
 
-A plugin that fails to load, throws, exceeds a [bound](#bounds-and-failures) or describes an invalid screen does not take `tx` down. Its screen is replaced by the failure screen: the plugin's name, the message, the file and position when known, and the keys that reload, go home and quit.
+A plugin that fails to load, throws, exceeds a [bound](#bounds-and-failures) or describes an invalid screen does not take `tx` down. Its screen is replaced by the failure screen: the plugin's name, the message, the file and position when known, and the keys that reload, go home and quit. Add `throw new Error("enter broke");` to the [hello plugin](#write-a-plugin) on the line after `presses += 1;`, its line 16, press F8 to reload it and Enter to reach the new line, and the screen reads as follows, with the rows below it blank:
 
 ```text
 hello failed
@@ -1399,7 +1399,18 @@ Fix the file and press F8. A command that fails writes `tx: <plugin> failed: <me
 
 ### Read the screen as text
 
-[`tx drive serve`](#drive-tx-without-a-window) runs the same application with no window, and `tx drive send` presses keys and reads the screen back as text, so you can see a plugin from a script, over a remote shell, or as an agent with no display. The screen above, read with `tx drive send "$sock" wait` at 40 by 8 cells, is:
+[`tx drive serve`](#drive-tx-without-a-window) runs the same application with no window, and `tx drive send` presses keys and reads the screen back as text, so you can see a plugin from a script, over a remote shell, or as an agent with no display. With the [hello plugin](#write-a-plugin) in a marketplace you have added, these commands serve it, make the screen 40 by 8 cells, press Enter once and read the screen:
+
+```sh
+sock="$XDG_RUNTIME_DIR/tx-hello.sock"
+tx drive serve "$sock" hello 2> serve.log &
+until [ -S "$sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
+tx drive send "$sock" size 40 8
+tx drive send "$sock" key enter
+tx drive send "$sock" wait
+```
+
+The `until` line waits for the socket to appear, and stops waiting if `tx drive serve` exits, when `serve.log` says why. The last command prints:
 
 ```text
 ┌─hello────────────────────────────────┐
@@ -1412,21 +1423,21 @@ Fix the file and press F8. A command that fails writes `tx: <plugin> failed: <me
 └──────────────────────────────────────┘
 ```
 
-`wait` answers once every key you sent has been answered and the screen has not changed for 250 milliseconds. A screen that animates, such as one with a spinner, keeps changing, so `wait` there replies `busy` with the screen when its bound passes; `wait 0` answers as soon as every key has been answered, and `screen` reads the screen at once. Run `tx drive serve` with its standard error sent to a file to keep the lines described above. What the driver does not show — pictures, highlights, the pointer — is listed in [What the driver does not do](#what-the-driver-does-not-do).
+`wait` answers once every key you sent has been answered and the screen has not changed for 250 milliseconds. A screen that animates, such as one with a spinner, keeps changing, so `wait` there replies `busy` with the screen when its bound passes; `wait 0` answers as soon as every key has been answered, and `screen` reads the screen at once. `serve.log` keeps what the plugins write to standard error, the lines [When it fails](#when-it-fails) describes. What the driver does not show — pictures, highlights, the pointer — is listed in [What the driver does not do](#what-the-driver-does-not-do).
 
 ### Measure it
 
 Each key reaches a plugin only after the screen has answered the one before it, as [Keys](#keys) describes, so a slow `view` or a flood of redraws makes keys wait. Two measures show where the time goes.
 
-`tx drive send "$sock" stats` reports, since it was last read, the frames the application sent and the longest gap between two, the keys still waiting, and for each key answered how long it waited behind earlier keys, how long the application took to answer it once sent, and the sum; then the count, median and worst of those sums. Its format is fixed in [Sending](#sending), so a script or a test may read it, and reading it starts the count afresh, so you can measure one interaction at a time:
+`tx drive send "$sock" stats` reports, since it was last read, the frames the application sent and the longest gap between two, the keys still waiting, and for each key answered how long it waited behind earlier keys, how long the application took to answer it once sent, and the sum; then the count, median and worst of those sums. Its format is fixed in [Sending](#sending), so a script or a test may read it, and reading it starts the count afresh, so you can measure one interaction at a time. Sent right after the commands in [Read the screen as text](#read-the-screen-as-text), it prints the following, with times that differ from run to run:
 
 ```text
-updates 3 gap 253.9 pending 0
-key key enter queued 0.0 answered 0.9 total 0.9
-keys 1 median 0.9 worst 0.9
+updates 3 gap 38.8 pending 0
+key key enter queued 0.0 answered 0.4 total 0.4
+keys 1 median 0.4 worst 0.4
 ```
 
-In the window, start `tx` with `TX_TRACE=1` and it writes one line to standard error for each second in which it drew, and nothing while it draws nothing: the frames drawn with the average and longest time preparing one, the updates received from the application, the keys answered with the average and longest time from each key reaching the window to the frame that showed its answer, and the keys still waiting.
+In the window, start `tx` with `TX_TRACE=1` and it writes one line to standard error for each second in which it drew, and nothing while it draws nothing: the frames drawn with the average and longest time preparing one, the updates received from the application, the keys answered with the average and longest time from each key reaching the window to the frame that showed its answer, and the keys still waiting. A line looks like this one, with the numbers of your own session:
 
 ```text
 tx: trace: frames 42 (prepare avg 1.2 ms, max 3.4 ms), updates 40, keys 5 (to frame avg 8.1 ms, max 12.0 ms), waiting 0
@@ -1442,6 +1453,7 @@ An agent, or a script, writes a plugin in a loop of edit, reload, read. Serve on
 tx marketplace add --approve ./my-plugins
 sock="$XDG_RUNTIME_DIR/tx-hello.sock"
 tx drive serve "$sock" hello 2> serve.log &
+until [ -S "$sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
 tx drive send "$sock" wait
 ```
 
@@ -1462,6 +1474,7 @@ Finish with `tx drive send "$sock" quit`, which stops the plugins as quitting th
 
 ```sh
 tx drive serve "$XDG_RUNTIME_DIR/tx.sock" hello &
+until [ -S "$XDG_RUNTIME_DIR/tx.sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
 tx drive send "$XDG_RUNTIME_DIR/tx.sock" wait
 tx drive send "$XDG_RUNTIME_DIR/tx.sock" key enter
 tx drive send "$XDG_RUNTIME_DIR/tx.sock" wait
