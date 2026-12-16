@@ -164,10 +164,10 @@ Every existing layer stays: each covers something the driver cannot, and the ses
 
 Three pull requests, in this order.
 
-- [ ] Pull request 1: combine wake-ups
-  - [ ] `tx-ui`: a non-blocking take on `Inbox`; in `serve`, after a wake-up, take and drop the wake-ups directly behind it and handle the first other message next; tests with a scripted inbox that forty queued wake-ups and a key give two updates, that a wake-up after a key is not combined with one before it, that a key, a paste, a resize, a drawn acknowledgement and a picture's arrival behind a run keep their order, and that a closed inbox behind a run ends the loop
-  - [ ] Both runtimes in `tx-render` implement the take on their channels
-  - [ ] Session tests for the UI: Screens scenario on combined wake-ups
+- [x] Pull request 1: combine wake-ups
+  - [x] `tx-ui`: a non-blocking take on `Inbox`; in `serve`, after a wake-up, take and drop the wake-ups directly behind it and handle the first other message next; tests with a scripted inbox that forty queued wake-ups and a key give two updates, that a wake-up after a key is not combined with one before it, that a key, a paste, a resize, a drawn acknowledgement and a picture's arrival behind a run keep their order, and that a closed inbox behind a run ends the loop
+  - [x] Both runtimes in `tx-render` implement the take on their channels
+  - [x] Session tests for the UI: Screens scenario on combined wake-ups
 - [ ] Pull request 2: drive tx without a window
   - [ ] `tx-control`: the protocol — reading one bounded line, the escapes, every verb and its arguments, the status line, refusals changing nothing — with tests for each verb, each refusal, each escape and a line past the bound
   - [ ] `tx-control`: the driver loop over the runtime's channels — pacing through `tx_ui::Pacer`, the drawn acknowledgement, the latest frame, `screen` before and after the first frame, `wait` settling and timing out, `stats` and its reset, `effects` and its reset, `quit` — with tests over a scripted runtime and a clock the test sets

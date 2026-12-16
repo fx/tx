@@ -16,7 +16,7 @@ mod target {
         rc::Rc,
         sync::{
             Arc,
-            mpsc::{self, RecvTimeoutError},
+            mpsc::{self, RecvTimeoutError, TryRecvError},
         },
         time::Duration,
     };
@@ -63,6 +63,14 @@ mod target {
                 Err(RecvTimeoutError::Disconnected) => Waited::Closed,
             };
             Box::pin(ready(waited))
+        }
+
+        fn take(&mut self) -> Waited {
+            match self.0.try_recv() {
+                Ok(message) => Waited::Message(message),
+                Err(TryRecvError::Empty) => Waited::Timeout,
+                Err(TryRecvError::Disconnected) => Waited::Closed,
+            }
         }
     }
 
@@ -112,6 +120,29 @@ mod target {
             })
             .await;
         });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::mpsc;
+
+        use tx_ui::{Inbox, Message, Waited};
+
+        use super::Queue;
+
+        #[test]
+        fn a_take_hands_over_what_is_queued_without_waiting_and_then_reports_the_close() {
+            let (sender, messages) = mpsc::channel();
+            let mut queue = Queue(messages);
+            assert_eq!(queue.take(), Waited::Timeout);
+            sender.send(Message::Wake).expect("a wake-up is queued");
+            sender.send(Message::Drawn(1)).expect("a mark is queued");
+            assert_eq!(queue.take(), Waited::Message(Message::Wake));
+            assert_eq!(queue.take(), Waited::Message(Message::Drawn(1)));
+            assert_eq!(queue.take(), Waited::Timeout);
+            drop(sender);
+            assert_eq!(queue.take(), Waited::Closed);
+        }
     }
 }
 
@@ -206,6 +237,14 @@ mod target {
     impl Inbox for Queue {
         fn wait(&mut self, timeout: Option<Duration>) -> Waiting<'_> {
             Box::pin(waited(&self.0, timeout))
+        }
+
+        fn take(&mut self) -> Waited {
+            match self.0.try_recv() {
+                Ok(message) => Waited::Message(message),
+                Err(async_channel::TryRecvError::Empty) => Waited::Timeout,
+                Err(async_channel::TryRecvError::Closed) => Waited::Closed,
+            }
         }
     }
 
