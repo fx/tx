@@ -310,6 +310,7 @@ interface Tx {
   readonly mount: (screen: Screen) => void;
   readonly command: (run: Command) => void;
   readonly provide: (functions: Provided) => void;
+  readonly stopping: (handler: () => void | Promise<void>) => void;
   readonly use: <T>(provider: string) => T;
   readonly select: <T>(request: SelectRequest<T>) => Promise<SelectResult<T> | undefined>;
   readonly input: (request: InputRequest) => Promise<string | undefined>;

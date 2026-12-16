@@ -1,6 +1,6 @@
 use std::{path::Path, rc::Rc, time::Duration};
 
-use tx_plugin::{Effect, Engine, Failure, Plugin};
+use tx_plugin::{Effect, Engine, Failure, Halted, Plugin};
 
 use crate::{
     Approval, Arrival, CELL, Clock, Delivery, Dimensions, Directory, Frame, Launch, Message,
@@ -132,6 +132,31 @@ impl<E: Engine + Clone> Sessions<E> {
         std::mem::take(&mut self.addresses)
     }
 
+    #[must_use]
+    pub fn asked(&self) -> bool {
+        self.engine
+            .stopping()
+            .is_some_and(|stopping| stopping.asked())
+    }
+
+    pub async fn halt(&mut self) -> Halted {
+        for session in &mut self.opened {
+            session.halted();
+        }
+        let about = self
+            .current()
+            .map(|session| session.launch().plugin.identity.clone());
+        let halted = self.engine.halt(about).await;
+        if let Halted::Reload(_) = halted {
+            self.reload().await;
+        }
+        halted
+    }
+
+    pub fn resized(&mut self, size: Size) {
+        self.size = size;
+    }
+
     pub fn follow(&mut self, message: &Message) -> bool {
         let Some(session) = self.current_mut() else {
             return false;
@@ -214,10 +239,11 @@ impl<E: Engine + Clone> Sessions<E> {
         self.addresses.extend(opens);
         let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
         let mut opened = None;
+        let asked = self.asked();
         for effect in effects {
             match effect {
                 Effect::Clipboard(text) => self.clipboard = Some(text),
-                Effect::Open(name) => opened = Some(name),
+                Effect::Open(name) => opened = (!asked).then_some(name).or(opened),
                 Effect::Browse(address) => self.addresses.push(address),
             }
         }

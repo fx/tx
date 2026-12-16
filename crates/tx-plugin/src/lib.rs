@@ -20,6 +20,7 @@ mod perform;
 mod picture;
 mod router;
 mod sleep;
+mod stop;
 mod storage;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
@@ -33,7 +34,9 @@ pub use address::{ADDRESS_BOUND, PICTURE_BOUND, Received, Remote, address, remot
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
 #[cfg(target_family = "wasm")]
-pub use browser::{Deployment, Listing, Notify, Pictures, Shelved, Transfer, Web, WebIsolate};
+pub use browser::{
+    Deployment, Listing, Notify, PageClock, Pictures, Shelved, Transfer, Web, WebIsolate,
+};
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, RESPONSE_BOUND, Target,
@@ -52,8 +55,12 @@ pub use picture::{Pictures, Transfer};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
 pub use sleep::{Clock, SHORTEST_SLEEP};
+pub use stop::{
+    Halted, Kind, Listener, Report, Request, STOP_BOUND, Stopping, failed_while_stopping,
+    refused_while_stopping, unfinished, unnotified, unstarted,
+};
 pub use storage::{
-    Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit,
+    Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit, alters,
     large_total, large_value, long_key, many_keys, stored,
 };
 pub use tx_json::Name;
@@ -97,13 +104,31 @@ pub enum Offer {
     Screen,
     Command,
     Provider,
+    Stop,
+}
+
+impl Offer {
+    #[must_use]
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::Screen => "screen",
+            Self::Command => "command",
+            Self::Provider => "provider",
+            Self::Stop => "stop",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one registration the plugin's entry module made, recorded on its own"
+)]
 pub struct Offered {
     pub screen: bool,
     pub command: bool,
     pub provider: bool,
+    pub stopping: bool,
 }
 
 impl Offered {
@@ -156,6 +181,18 @@ pub enum Reply {
 
 pub trait Engine {
     type Isolate: Isolate;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        None
+    }
+
+    fn writing(&self) -> bool {
+        false
+    }
+
+    fn halt(&self, _about: Option<Identity>) -> impl Future<Output = Halted> {
+        std::future::ready(Halted::Quit)
+    }
 
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>>;
 

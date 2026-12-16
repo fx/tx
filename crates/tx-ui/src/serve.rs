@@ -1,6 +1,6 @@
 use std::{future::Future, pin::Pin, time::Duration};
 
-use tx_plugin::{Engine, Plugin};
+use tx_plugin::{Engine, Halted, Plugin};
 
 use crate::{Arrival, Delivery, Dimensions, Frame, Pointed, Press, Reach, Screen, Sessions, Size};
 
@@ -13,6 +13,7 @@ pub enum Message {
     ImageArrived(Arrival),
     Wake,
     Drawn(u64),
+    Stopping(Duration),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub struct Update {
     pub open: Vec<String>,
     pub reach: Reach,
     pub paced: Option<u64>,
+    pub quit: bool,
 }
 
 impl Update {
@@ -48,6 +50,7 @@ impl Update {
             clipboard: newer.clipboard.or(self.clipboard),
             open: [self.open, newer.open].concat(),
             reach: self.reach.merged(newer.reach),
+            quit: self.quit || newer.quit,
             ..newer
         }
     }
@@ -72,6 +75,77 @@ fn update<E: Engine + Clone>(
             behind: delivery == Delivery::Behind,
         },
         paced: sessions.paced(),
+        quit: false,
+    }
+}
+
+fn quietly<E: Engine + Clone>(sessions: &mut Sessions<E>, waited: &Waited) -> bool {
+    match waited {
+        Waited::Message(Message::Resize(size)) => sessions.resized(*size),
+        Waited::Message(Message::Cell(cell)) => sessions.measure(*cell),
+        _ => {}
+    }
+    matches!(
+        waited,
+        Waited::Message(Message::Press(_) | Message::Pointer(..))
+    )
+}
+
+struct Progress {
+    answered: bool,
+    delivery: Delivery,
+    changed: bool,
+}
+
+async fn stopped<E: Engine + Clone>(
+    sessions: &mut Sessions<E>,
+    inbox: &mut dyn Inbox,
+    send: &mut dyn FnMut(Update) -> bool,
+    progress: &mut Progress,
+) -> bool {
+    loop {
+        match sessions.halt().await {
+            Halted::Waiting(until) => {
+                let waited = inbox.wait(until).await;
+                if waited == Waited::Closed {
+                    return false;
+                }
+                progress.answered |= quietly(sessions, &waited);
+            }
+            Halted::Quit => {
+                let quit = Update {
+                    quit: true,
+                    ..update(sessions, false, Delivery::Delivered)
+                };
+                send(quit);
+                return false;
+            }
+            Halted::Reload(_) => {
+                progress.delivery = Delivery::Delivered;
+                progress.changed = true;
+                return true;
+            }
+        }
+    }
+}
+
+async fn next<E: Engine + Clone>(
+    sessions: &mut Sessions<E>,
+    inbox: &mut dyn Inbox,
+    send: &mut dyn FnMut(Update) -> bool,
+    progress: &mut Progress,
+) -> Option<Waited> {
+    loop {
+        (!sessions.asked() || stopped(sessions, inbox, send, progress).await).then_some(())?;
+        let shown =
+            !progress.changed || send(update(sessions, progress.answered, progress.delivery));
+        shown.then_some(())?;
+        let waited = inbox.wait(sessions.until()).await;
+        if !sessions.asked() {
+            return Some(waited);
+        }
+        progress.answered |= quietly(sessions, &waited);
+        progress.changed = false;
     }
 }
 
@@ -80,46 +154,46 @@ pub async fn serve<E: Engine + Clone>(
     inbox: &mut dyn Inbox,
     send: &mut dyn FnMut(Update) -> bool,
 ) {
-    let mut answered = false;
-    let mut delivery = Delivery::Delivered;
-    let mut changed = true;
+    let mut progress = Progress {
+        answered: false,
+        delivery: Delivery::Delivered,
+        changed: true,
+    };
     sessions.wake().await;
-    loop {
-        if changed && !send(update(&mut sessions, answered, delivery)) {
-            return;
-        }
-        let waited = inbox.wait(sessions.until()).await;
+    while let Some(waited) = next(&mut sessions, inbox, send, &mut progress).await {
         if let Waited::Message(message) = &waited
             && sessions.follow(message)
             && !send(update(&mut sessions, false, Delivery::Delivered))
         {
             return;
         }
-        answered = matches!(
+        progress.answered = matches!(
             waited,
             Waited::Message(Message::Press(_) | Message::Pointer(..))
         );
-        delivery = Delivery::Delivered;
-        changed = true;
+        progress.delivery = Delivery::Delivered;
+        progress.changed = true;
         match waited {
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
             Waited::Message(Message::Pointer(screen, pointed)) => {
-                delivery = sessions.point(screen, &pointed).await;
+                progress.delivery = sessions.point(screen, &pointed).await;
             }
             Waited::Message(Message::Resize(size)) => sessions.resize(size).await,
             Waited::Message(Message::Cell(cell)) => sessions.measure(cell),
             Waited::Message(Message::ImageArrived(image)) => sessions.image_arrived(&image).await,
             Waited::Message(Message::Wake) => sessions.wake().await,
-            Waited::Message(Message::Drawn(mark)) => changed = sessions.drawn(mark).await,
-            Waited::Timeout => {}
+            Waited::Message(Message::Drawn(mark)) => {
+                progress.changed = sessions.drawn(mark).await;
+            }
+            Waited::Message(Message::Stopping(_)) | Waited::Timeout => {}
             Waited::Closed => return,
         }
         if sessions.woken() {
-            changed = true;
+            progress.changed = true;
             sessions.wake().await;
         }
         if sessions.overdue() {
-            changed = true;
+            progress.changed = true;
             sessions.tick().await;
         }
     }

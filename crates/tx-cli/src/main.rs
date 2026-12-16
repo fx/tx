@@ -14,6 +14,8 @@ use std::{
     thread,
 };
 
+use async_signal::{Signal, Signals};
+use futures_lite::StreamExt;
 use tx_market::{
     catalog::{Catalog, State},
     command::{self, Context},
@@ -21,13 +23,13 @@ use tx_market::{
     git::{Environment, SystemGit},
     launch,
 };
-use tx_plugin::{Cause, Failure};
-use tx_ui::{First, Home, Launch, Opening, Start};
+use tx_plugin::{Cause, Clocked, Failure, Stopping};
+use tx_ui::{First, Home, Launch, Opening, Start, Steady};
 
 use crate::{
     directory::{Catalogued, admission, catalog, plugins, withheld},
     headless::Outcome,
-    host::Storage,
+    host::{Storage, Wiring},
     usage::{Listed, usage},
 };
 
@@ -155,6 +157,23 @@ enum Decision {
     Open,
 }
 
+fn status(signal: Signal) -> u8 {
+    if signal == Signal::Int { 130 } else { 143 }
+}
+
+fn signals(stopping: &Arc<Stopping>) {
+    let mut signals = Signals::new([Signal::Int, Signal::Term]).ok();
+    let stopping = Arc::clone(stopping);
+    thread::spawn(move || {
+        while let Some(Ok(signal)) = signals
+            .as_mut()
+            .and_then(|signals| async_io::block_on(signals.next()))
+        {
+            stopping.quit(Some(status(signal)));
+        }
+    });
+}
+
 fn start(
     environment: &Environment,
     catalog: &Result<Catalog, String>,
@@ -162,18 +181,32 @@ fn start(
 ) -> ExitCode {
     let home = home(environment, catalog);
     let warnings = overridden(catalog);
-    let (window, server) = tx_render::channels();
+    let clock: Clocked = Arc::new(Steady::started());
+    let stopping = Arc::new(Stopping::new(
+        Arc::clone(&clock),
+        Box::new(|line| eprintln!("{line}")),
+    ));
+    signals(&stopping);
+    let (window, server) = tx_render::channels(Arc::clone(&stopping));
     let (decided, decision) = mpsc::channel();
     let waker = server.waker();
     let listed = environment.clone();
     let directory = Catalogued(environment.clone());
     let shelf = Arc::new(Storage::locate(environment));
+    let stopped = Arc::clone(&stopping);
     let spawned = thread::Builder::new()
         .name(String::from("tx-plugin"))
         .stack_size(STACK)
         .spawn(move || {
-            let engine = host::routed(warnings, waker, Arc::new(move || plugins(&listed)), shelf);
-            let first = match target.map(|launch| headless::run(&engine, launch)) {
+            let engine = host::routed(Wiring {
+                warnings,
+                waker,
+                listing: Arc::new(move || plugins(&listed)),
+                shelf,
+                stopping: Arc::clone(&stopped),
+                clock,
+            });
+            let first = match target.map(|launch| headless::run(&engine, launch, &stopped)) {
                 None => First::Home,
                 Some(Outcome::Open(first)) => *first,
                 Some(Outcome::Exit(code)) => {
@@ -187,7 +220,10 @@ fn start(
     drop(spawned);
     match decision.recv().unwrap_or(Decision::Exit(1)) {
         Decision::Exit(code) => ExitCode::from(code),
-        Decision::Open => tx_render::run(window),
+        Decision::Open => {
+            let code = tx_render::run(window);
+            stopping.status().map_or(code, ExitCode::from)
+        }
     }
 }
 

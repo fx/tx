@@ -12,6 +12,7 @@ interface Invoked {
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
+  readonly opening: () => void;
 }
 
 interface Verdict {
@@ -65,6 +66,7 @@ const strings = (args: unknown): readonly string[] => {
 };
 
 const opening = (invoked: Invoked, run: Run, args: unknown): void => {
+  invoked.opening();
   if (invoked.screen === undefined) {
     const found = "invocation.open was called, but the plugin offers no screen to open";
     invoked.problem ??= found;

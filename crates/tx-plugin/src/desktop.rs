@@ -20,7 +20,7 @@ use rquickjs::{
 
 use crate::{
     Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
-    Settlement, Streams, Value,
+    Settlement, Stopping, Streams, Value,
     capability::{Completion, Context as Moment, Effect, Gate, Target},
     failure::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
@@ -28,6 +28,7 @@ use crate::{
     marketplace::Marketplace,
     perform::{Clocked, Host, Listing, Notify, Shelved},
     sleep::Clock,
+    stop::{Stop, stopped},
     strip::{Language, Stripped, strip},
     text::Utf8,
 };
@@ -47,6 +48,7 @@ const PROVIDED_NAME: &str = "tx:provided";
 const INVOCATION: &str = include_str!("invocation.ts");
 const INVOCATION_NAME: &str = "tx:invocation";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
+const CUT: &str = "tx stopped the plugin";
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const UNFINISHED: &str =
     "the entry module did not finish evaluating: it awaits something that never settles";
@@ -85,6 +87,7 @@ pub struct Desktop {
     listing: Listing,
     shelf: Option<Shelved>,
     clock: Clocked,
+    stopping: Option<Arc<Stopping>>,
 }
 
 impl Desktop {
@@ -97,6 +100,15 @@ impl Desktop {
             listing: Arc::new(Vec::new),
             shelf: None,
             clock: Arc::new(Started(Instant::now())),
+            stopping: None,
+        }
+    }
+
+    #[must_use]
+    pub fn stopping(self, stopping: Arc<Stopping>) -> Self {
+        Self {
+            stopping: Some(stopping),
+            ..self
         }
     }
 
@@ -203,10 +215,11 @@ fn thrown(described: Thrown, error: &Error) -> Thrown {
     }
 }
 
-#[derive(Default)]
 struct Watch {
     deadline: Cell<Option<Instant>>,
     expired: Cell<bool>,
+    stopped: Cell<bool>,
+    stop: Option<Stop>,
 }
 
 struct Armed<'a>(&'a Watch);
@@ -224,7 +237,31 @@ impl Watch {
         Armed(self)
     }
 
+    fn cut(&self) -> bool {
+        let cut = self.stop.as_ref().is_some_and(Stop::cut);
+        if cut {
+            self.stopped.set(true);
+        }
+        cut
+    }
+
+    fn asked(&self) -> bool {
+        self.stop.as_ref().is_some_and(Stop::ends)
+    }
+
+    fn new(stop: Option<Stop>) -> Rc<Self> {
+        Rc::new(Self {
+            deadline: Cell::new(None),
+            expired: Cell::new(false),
+            stopped: Cell::new(false),
+            stop,
+        })
+    }
+
     fn interrupt(&self) -> bool {
+        if self.cut() {
+            return true;
+        }
         let expired = self
             .deadline
             .get()
@@ -344,7 +381,9 @@ impl Sandbox {
             .stack
             .as_deref()
             .and_then(|stack| self.modules.borrow().locate(stack));
-        let failure = if self.watch.expired.get() {
+        let failure = if self.watch.stopped.get() {
+            stopped()
+        } else if self.watch.expired.get() {
             overtime(self.limits)
         } else if thrown.exhausted {
             exhausted(self.limits)
@@ -369,6 +408,9 @@ impl Sandbox {
         ctx: &Ctx<'_>,
         work: impl FnOnce() -> rquickjs::Result<T>,
     ) -> Result<T, Failure> {
+        if self.watch.cut() {
+            return Err(stopped());
+        }
         self.modules.borrow_mut().refusal = None;
         self.rejections.borrow_mut().clear();
         let outcome = work().and_then(|value| Self::drain(ctx).map(|()| value));
@@ -466,11 +508,12 @@ fn evaluated<'js>(
     while sandbox.settle(ctx, evaluation)?.is_none() {
         let completion = capabilities
             .outstanding()
-            .then(|| capabilities.wait())
+            .then(|| capabilities.evaluating())
             .flatten();
         let _again = sandbox.arm();
         match completion {
             Some(completion) => delivered(sandbox, ctx, host, completion)?,
+            None if sandbox.watch.cut() => return Err(stopped()),
             None => {
                 if !sandbox.run(ctx, || {
                     host.get::<_, Function>("refuse")?.call::<_, bool>(())
@@ -524,12 +567,27 @@ fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
     ))
 }
 
-fn requester<'js>(ctx: &Ctx<'js>, capabilities: &Rc<Host>) -> rquickjs::Result<Function<'js>> {
+fn requester<'js>(
+    ctx: &Ctx<'js>,
+    capabilities: &Rc<Host>,
+    watch: &Rc<Watch>,
+) -> rquickjs::Result<Function<'js>> {
     let capabilities = Rc::clone(capabilities);
+    let watch = Rc::clone(watch);
     Function::new(
         ctx.clone(),
-        move |id: u32, kind: String, json: String, bytes: Option<Vec<u8>>| {
-            capabilities.request(id, &kind, &json, bytes)
+        move |ctx: Ctx<'js>, id: u32, kind: String, json: String, bytes: Option<Vec<u8>>| {
+            let uncut = || {
+                if watch.cut() {
+                    Err(Exception::throw_internal(&ctx, CUT))
+                } else {
+                    Ok(())
+                }
+            };
+            uncut()?;
+            let refused = capabilities.request(id, &kind, &json, bytes);
+            uncut()?;
+            Ok::<_, rquickjs::Error>(refused)
         },
     )
 }
@@ -565,12 +623,17 @@ pub struct DesktopIsolate {
     failed: Option<Failure>,
     streams: Slot,
     capabilities: Rc<Host>,
+    abandoned: Option<Persistent<JsValue<'static>>>,
     context: Context,
     _runtime: Runtime,
 }
 
 impl Engine for Desktop {
     type Isolate = DesktopIsolate;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        self.stopping.clone()
+    }
 
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<DesktopIsolate, Failure>> {
         future::ready(Desktop::start(self, plugin))
@@ -592,7 +655,11 @@ impl Desktop {
             })
             .map_err(|_| exhausted(self.limits))?;
         runtime.set_max_stack_size(STACK);
-        let watch = Rc::new(Watch::default());
+        let stop = self.stopping.as_ref().map(|stopping| Stop {
+            stopping: Arc::clone(stopping),
+            identity: plugin.identity.clone(),
+        });
+        let watch = Watch::new(stop.clone());
         let interrupt = Rc::clone(&watch);
         runtime.set_interrupt_handler(Some(Box::new(move || interrupt.interrupt())));
         let rejections = tracking(&runtime);
@@ -623,6 +690,7 @@ impl Desktop {
             Arc::clone(&self.listing),
             self.shelf.clone(),
             Arc::clone(&self.clock),
+            stop,
         ));
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
@@ -635,8 +703,8 @@ impl Desktop {
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let fetching = exported(&ctx, FETCH_NAME, &fetch.code, "fetching")?;
-                let connection: Object =
-                    connect.call((requester(&ctx, &capabilities)?, stored, fetching))?;
+                let request = requester(&ctx, &capabilities, &sandbox.watch)?;
+                let connection: Object = connect.call((request, stored, fetching))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;
@@ -666,6 +734,7 @@ impl Desktop {
             failed: None,
             streams,
             capabilities,
+            abandoned: None,
             context,
             _runtime: runtime,
         })
@@ -685,6 +754,7 @@ fn offered_by<'js>(
                 screen: offered.get("screen")?,
                 command: offered.get("command")?,
                 provider: offered.get("provider")?,
+                stopping: offered.get("stopping")?,
             };
             Ok((offered, problem))
         })
@@ -769,11 +839,7 @@ impl DesktopIsolate {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }
-        let target = match offer {
-            Offer::Screen => "screen",
-            Offer::Command => "command",
-            Offer::Provider => "provider",
-        };
+        let target = offer.target();
         let moment = Moment::answering(offer, member, arguments);
         let arguments = Value::Array(arguments.to_vec()).to_string();
         let sandbox = &self.sandbox;
@@ -863,7 +929,10 @@ impl DesktopIsolate {
         });
         let outcome = self.drive(invocation, router);
         drop(during);
-        capabilities.forget();
+        let handed = matches!(outcome, Ok(Ending::Open(_)));
+        if handed || self.sandbox.watch.stop.is_none() {
+            capabilities.forget();
+        }
         self.streams.replace(None);
         if let Err(failure) = &outcome {
             self.fail(failure);
@@ -884,7 +953,42 @@ impl DesktopIsolate {
                 return Err(failure);
             }
         }
+        let abandoned = self.abandoned.take();
+        if let Some(result) = abandoned {
+            match self.judged(&result) {
+                Ok(true) => {}
+                Ok(false) => self.abandoned = Some(result),
+                Err(failure) => {
+                    self.fail(&failure);
+                    return Err(failure);
+                }
+            }
+        }
         Ok(resumed)
+    }
+
+    fn judged(&self, result: &Persistent<JsValue<'static>>) -> Result<bool, Failure> {
+        let sandbox = &self.sandbox;
+        self.context.with(|ctx| {
+            let _armed = sandbox.arm();
+            let host = sandbox.run(&ctx, || self.host.clone().restore(&ctx))?;
+            let value = sandbox.run(&ctx, || result.clone().restore(&ctx))?;
+            let settled = match value.as_promise() {
+                Some(promise) => sandbox.settle(&ctx, promise)?,
+                None => Some(value.clone()),
+            };
+            let Some(value) = settled else {
+                return Ok(false);
+            };
+            let verdict = || -> rquickjs::Result<Option<String>> {
+                let verdict: Object = host.get::<_, Function>("verdict")?.call((value,))?;
+                verdict.get("problem")
+            };
+            let problem = sandbox.run(&ctx, verdict)?;
+            problem.map_or(Ok(true), |problem| {
+                Err(Failure::new(Cause::Exception, problem))
+            })
+        })
     }
 
     fn complete(&self, completion: Completion) -> Result<(), Failure> {
@@ -916,11 +1020,16 @@ impl DesktopIsolate {
         })?;
         let mut input = Input::default();
         loop {
+            if self.sandbox.watch.asked() {
+                self.abandoned = Some(result);
+                return Ok(Ending::Interrupted);
+            }
             let step = self.step(&result)?;
             if !matches!(step, Step::Ended(_))
                 && (self.completed(self.capabilities.ready())?
                     || router.route(self)?
-                    || self.completed(self.blocking())?)
+                    || self.completed(self.blocking())?
+                    || self.sandbox.watch.asked())
             {
                 continue;
             }
@@ -929,6 +1038,10 @@ impl DesktopIsolate {
                 Step::Stuck => return Err(Failure::new(Cause::Exception, UNSETTLED)),
                 Step::Reading => {
                     let text = self.input(&mut input);
+                    if self.sandbox.watch.asked() {
+                        self.abandoned = Some(result);
+                        return Ok(Ending::Interrupted);
+                    }
                     let sandbox = &self.sandbox;
                     let host = &self.host;
                     self.context.with(|ctx| {

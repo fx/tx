@@ -5,7 +5,7 @@ import { imagesView } from "./images.ts";
 import { linksEvent, linksKey, linksView } from "./links.ts";
 import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
-import { storageKey, storageView } from "./storage.ts";
+import { restoreDraft, saveDraft, storageKey, storageView } from "./storage.ts";
 import { streamKey, streamView } from "./stream.ts";
 import { timerKey, timerView } from "./timer.ts";
 
@@ -283,3 +283,5 @@ const command = (invocation: Invocation): number | undefined => {
 
 tx.mount({ view, key, event, open, paste });
 tx.command(command);
+tx.stopping(saveDraft);
+restoreDraft();

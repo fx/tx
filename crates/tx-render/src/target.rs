@@ -8,6 +8,7 @@ mod desktop {
     };
 
     use gpui::{AnyElement, App, AppContext, Entity, FocusHandle, WindowingModes};
+    use tx_plugin::Stopping;
     use tx_ui::{AddressLine, Assets, Frame, Loaded, Rect, Request, Target, load};
 
     use crate::{
@@ -18,6 +19,10 @@ mod desktop {
 
     pub fn quit(cx: &mut App) {
         cx.quit();
+    }
+
+    pub fn closing(stopping: &Stopping) {
+        stopping.quit(None);
     }
 
     pub const WAITS_FOR_PASTE: bool = false;
@@ -117,6 +122,8 @@ mod web {
     }
 
     pub fn quit(_: &mut App) {}
+
+    pub fn closing(_: &tx_plugin::Stopping) {}
 
     pub const WAITS_FOR_PASTE: bool = true;
 
@@ -229,9 +236,9 @@ mod web {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use desktop::{WAITS_FOR_PASTE, fail, follow, pasting, picture, quit, run, shown};
+pub use desktop::{WAITS_FOR_PASTE, closing, fail, follow, pasting, picture, quit, run, shown};
 #[cfg(target_family = "wasm")]
 pub use web::{
-    Pointed, WAITS_FOR_PASTE, drawn, fail, follow, pasting, picture, pictures, pointed, quit, run,
-    screen, shown,
+    Pointed, WAITS_FOR_PASTE, closing, drawn, fail, follow, pasting, picture, pictures, pointed,
+    quit, run, screen, shown,
 };

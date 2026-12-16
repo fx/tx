@@ -2,8 +2,8 @@ use std::{cell::RefCell, future, path::PathBuf, rc::Rc, sync::Arc};
 
 use tx_market::{git::Environment, storage, store::Store};
 use tx_plugin::{
-    Admit, Desktop, DesktopIsolate, Engine, Failure, Limits, Listing, Notify, Plugin, Routed,
-    Shelf, Shelved, Shelving, Signal, Sizes,
+    Admit, Clocked, Desktop, DesktopIsolate, Engine, Failure, Limits, Listener, Listing, Notify,
+    Plugin, Routed, Shelf, Shelved, Shelving, Signal, Sizes, Stopping,
 };
 
 pub struct Storage(Result<Store, String>);
@@ -62,42 +62,46 @@ impl Shelf for Storage {
 
 pub type Routing = Routed<Host>;
 
-pub fn routed(
-    warnings: Vec<(PathBuf, String)>,
-    waker: Notify,
-    listing: Listing,
-    shelf: Shelved,
-) -> Routing {
+pub struct Wiring {
+    pub warnings: Vec<(PathBuf, String)>,
+    pub waker: Notify,
+    pub listing: Listing,
+    pub shelf: Shelved,
+    pub stopping: Arc<Stopping>,
+    pub clock: Clocked,
+}
+
+pub fn routed(wiring: Wiring) -> Routing {
     let signal = Arc::new(Signal::default());
     let raised = Arc::clone(&signal);
-    let woken = Arc::clone(&waker);
+    let woken = Arc::clone(&wiring.waker);
     let notify: Notify = Arc::new(move || {
         raised.raise();
         woken();
     });
-    Routed::new(Host::new(warnings, notify, listing, shelf)).notifying(waker, signal)
+    let told = Arc::clone(&signal);
+    let stopped: Listener = Arc::new(move |_| told.raise());
+    wiring.stopping.listen(&stopped);
+    let desktop = Desktop::new(crate::VERSION, Limits::default())
+        .serving(Some(notify), wiring.listing)
+        .storing(wiring.shelf)
+        .timing(wiring.clock)
+        .stopping(Arc::clone(&wiring.stopping));
+    let host = Host {
+        desktop,
+        warnings: Rc::new(RefCell::new(wiring.warnings)),
+        _stopped: stopped,
+    };
+    Routed::new(host)
+        .halting(wiring.stopping)
+        .notifying(wiring.waker, signal)
 }
 
 #[derive(Clone)]
 pub struct Host {
     desktop: Desktop,
     warnings: Rc<RefCell<Vec<(PathBuf, String)>>>,
-}
-
-impl Host {
-    pub fn new(
-        warnings: Vec<(PathBuf, String)>,
-        notify: Notify,
-        listing: Listing,
-        shelf: Shelved,
-    ) -> Self {
-        Self {
-            desktop: Desktop::new(crate::VERSION, Limits::default())
-                .serving(Some(notify), listing)
-                .storing(shelf),
-            warnings: Rc::new(RefCell::new(warnings)),
-        }
-    }
+    _stopped: Listener,
 }
 
 impl Engine for Host {

@@ -292,6 +292,16 @@ impl<E: Engine> Session<E> {
         std::mem::take(&mut self.opens)
     }
 
+    fn stopping(&self) -> bool {
+        self.engine
+            .stopping()
+            .is_some_and(|stopping| stopping.ends(&self.launch.plugin.identity))
+    }
+
+    pub fn halted(&mut self) {
+        self.unpaced();
+    }
+
     fn takes(&self, key: &Key) -> Option<&str> {
         let answering = matches!(&self.shown, Shown::Running(running) if running.asked.is_none());
         let enter = key.key == "enter" && key.modifiers == Modifiers::default();
@@ -436,10 +446,11 @@ impl<E: Engine> Session<E> {
     }
 
     fn pace(&mut self) {
+        let stopping = self.stopping();
         let Shown::Running(running) = &mut self.shown else {
             return;
         };
-        if running.isolate.chunked() && !self.hidden {
+        if running.isolate.chunked() && !self.hidden && !stopping {
             self.pacing = Some(mark());
             running.isolate.hold(true);
         }
@@ -755,7 +766,7 @@ impl<E: Engine> Session<E> {
     }
 
     async fn view(&mut self) {
-        if self.hidden {
+        if self.hidden || self.stopping() {
             return;
         }
         let now = self.clock.now();
@@ -837,11 +848,14 @@ impl<E: Engine> Session<E> {
     }
 
     fn fail(&mut self, failure: Failure) {
+        let stopping = self.stopping();
         let marketplace = &self.launch.plugin.marketplace;
         let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
         self.shown = Shown::Failed(failure);
         self.pacing = None;
-        self.frame = layout(&shown, self.size, &Theme::DEFAULT);
+        if !stopping {
+            self.frame = layout(&shown, self.size, &Theme::DEFAULT);
+        }
     }
 }
 

@@ -34,10 +34,12 @@ use crate::capability::{
     origin, overheld, too_large, unowned,
 };
 use crate::{
+    Listener,
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
+    stop::{Stop, refused_while_stopping},
     storage::{Shelf, stored},
 };
 
@@ -381,14 +383,14 @@ impl Stream<'_> {
 
 #[derive(Clone)]
 struct Post {
-    sender: mpsc::Sender<Arrival>,
+    sender: mpsc::Sender<Option<Arrival>>,
     sent: Arc<AtomicU64>,
     notify: Option<Notify>,
 }
 
 impl Post {
     fn post(&self, arrival: Arrival) {
-        drop(self.sender.send(arrival));
+        drop(self.sender.send(Some(arrival)));
         self.sent.fetch_add(1, Ordering::SeqCst);
         if let Some(notify) = &self.notify {
             notify();
@@ -489,7 +491,7 @@ pub(crate) struct Host {
     context: Cell<Context>,
     outstanding: Cell<usize>,
     post: Post,
-    receiver: mpsc::Receiver<Arrival>,
+    receiver: mpsc::Receiver<Option<Arrival>>,
     received: Cell<u64>,
     arrivals: RefCell<Arrivals<Arc<Tap>>>,
     effects: RefCell<Vec<Effect>>,
@@ -498,6 +500,8 @@ pub(crate) struct Host {
     client: OnceCell<Result<Client, String>>,
     sleeps: RefCell<Sleeps>,
     clock: Clocked,
+    stop: Option<Stop>,
+    _poke: Option<Listener>,
 }
 
 pub(crate) struct During<'a>(&'a Host, Context);
@@ -521,8 +525,15 @@ impl Host {
         listing: Listing,
         shelf: Option<Shelved>,
         clock: Clocked,
+        stop: Option<Stop>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
+        let poke = stop.as_ref().map(|stop| {
+            let sender = sender.clone();
+            let poke: Listener = Arc::new(move |_| drop(sender.send(None)));
+            stop.stopping.listen(&poke);
+            poke
+        });
         Self {
             gate,
             context: Cell::new(Context::default()),
@@ -541,7 +552,13 @@ impl Host {
             client: OnceCell::new(),
             sleeps: RefCell::default(),
             clock,
+            stop,
+            _poke: poke,
         }
+    }
+
+    fn ending(&self) -> bool {
+        self.stop.as_ref().is_some_and(Stop::ends)
     }
 
     pub(crate) fn during(&self, context: Context) -> During<'_> {
@@ -571,7 +588,7 @@ impl Host {
     }
 
     fn polled(&self) -> Option<Arrival> {
-        let arrival = self.receiver.try_recv().ok()?;
+        let arrival = self.receiver.try_iter().flatten().next()?;
         self.counted();
         Some(arrival)
     }
@@ -600,19 +617,36 @@ impl Host {
     }
 
     pub(crate) fn wait(&self) -> Option<Completion> {
+        self.waited(false)
+    }
+
+    pub(crate) fn evaluating(&self) -> Option<Completion> {
+        self.waited(true)
+    }
+
+    fn remaining(&self) -> Option<Duration> {
+        let stop = self.stop.as_ref()?;
+        stop.stopping.remaining(Some(&stop.identity))
+    }
+
+    fn waited(&self, evaluating: bool) -> Option<Completion> {
         let mut early = None;
         loop {
             if let Some(ready) = self.arrived(&mut early) {
                 return Some(ready);
             }
-            early = Some(match self.until() {
+            if self.ending() && (!evaluating || self.stop.as_ref().is_some_and(Stop::cut)) {
+                return None;
+            }
+            let bound = evaluating.then(|| self.remaining()).flatten();
+            let arrival = match self.until().into_iter().chain(bound).min() {
                 None => self.receiver.recv().ok()?,
                 Some(until) => match self.receiver.recv_timeout(until) {
                     Ok(arrival) => arrival,
                     Err(_) => continue,
                 },
-            });
-            self.counted();
+            };
+            early = arrival.inspect(|_| self.counted());
         }
     }
 
@@ -686,7 +720,10 @@ impl Host {
         json: &str,
         bytes: Option<Vec<u8>>,
     ) -> Option<String> {
-        let context = self.context.get();
+        let context = Context {
+            stopping: self.ending(),
+            ..self.context.get()
+        };
         let outcome = match kind {
             "clipboard" | "open" => self.effect(context, kind, json),
             "browse" => self.browse(context, json),
@@ -706,6 +743,8 @@ impl Host {
             ))
             .map(|delivery| self.complete(id, move || Ok(delivery))),
             "sleep" => self.sleeps.borrow_mut().sleep(id, json, self.clock.now()),
+            "opening" if context.stopping => Err(refused_while_stopping("invocation.open")),
+            "opening" => Ok(()),
             "use" => serde_json::from_str::<String>(json)
                 .map_err(|_| UNKNOWN.to_owned())
                 .and_then(|provider| self.gate.uses(&provider)),
@@ -777,7 +816,7 @@ impl Host {
 mod tests {
     use std::{
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc,
         },
@@ -786,12 +825,14 @@ mod tests {
 
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
+        Identity, Stopping,
         capability::{
             Context, Delivery, Effect, Gate, Grant, Origins, PluginInfo, Target, UNKNOWN,
             unprovided,
         },
         flow::{Arrival, Flow},
         sleep::Clock,
+        stop::Stop,
     };
 
     #[derive(Default)]
@@ -817,7 +858,60 @@ mod tests {
             Arc::new(Vec::new),
             None,
             clock,
+            None,
         )
+    }
+
+    #[test]
+    fn a_plugin_being_stopped_is_refused_what_answers_a_key_and_its_wait_is_woken() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&lines);
+        let stopping = Arc::new(Stopping::new(
+            still(),
+            Box::new(move |line: &str| heard.lock().expect("lines").push(line.to_owned())),
+        ));
+        let host = Host::new(
+            Gate::new(
+                Grant {
+                    clipboard: true,
+                    browse: true,
+                    plugins: true,
+                    ..Grant::default()
+                },
+                Target::Desktop,
+            ),
+            None,
+            Arc::new(Vec::new),
+            None,
+            still(),
+            Some(Stop {
+                stopping: Arc::clone(&stopping),
+                identity: Identity::default(),
+            }),
+        );
+        let _key = host.during(Context {
+            key: true,
+            ..Context::default()
+        });
+        assert_eq!(host.request(0, "opening", "null", None), None);
+        assert_eq!(host.request(1, "sleep", "100000", None), None);
+        stopping.quit(None);
+        assert_eq!(host.wait(), None);
+        for (kind, member) in [
+            ("clipboard", "tx.clipboard.write"),
+            ("browse", "tx.browse"),
+            ("open", "tx.plugins.open"),
+            ("opening", "invocation.open"),
+        ] {
+            assert_eq!(
+                host.request(0, kind, "\"https://example.com/\"", None),
+                Some(format!("{member} is refused: tx is stopping the plugin")),
+                "{kind}"
+            );
+        }
+        assert_eq!(host.effects(), Vec::new());
+        stopping.report("tx: a line");
+        assert_eq!(*lines.lock().expect("lines"), ["tx: a line"]);
     }
 
     fn host(grant: Grant) -> Host {
@@ -935,6 +1029,7 @@ mod tests {
             Arc::new(board),
             None,
             still(),
+            None,
         );
         let _key = host.during(Context {
             key: true,
@@ -1026,7 +1121,10 @@ mod tests {
         host.post.post(once(1));
         host.post.post(once(2));
         for id in 3..=5 {
-            host.post.sender.send(once(id)).expect("the host receives");
+            host.post
+                .sender
+                .send(Some(once(id)))
+                .expect("the host receives");
         }
         host.gather();
         let gathered: Vec<u32> = std::iter::from_fn(|| host.gathered())

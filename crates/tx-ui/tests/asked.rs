@@ -43,6 +43,7 @@ impl Isolate for Asking {
             screen: true,
             command: false,
             provider: false,
+            stopping: false,
         }
     }
 

@@ -6,7 +6,7 @@ import { intrinsic } from "./intrinsic.ts";
 import { invocations } from "./invocation.ts";
 import { lockdown } from "./lockdown.ts";
 import { carried, copied, stored } from "./plain.ts";
-import { install } from "./prelude.ts";
+import { install, type Offer, type Offered } from "./prelude.ts";
 import { provision } from "./provided.ts";
 import { requests } from "./requests.ts";
 import { type Configuration, Runner, type Unit } from "./runner.ts";
@@ -41,7 +41,7 @@ const asker =
     if (refused === undefined && kind === "browse") {
       state.browsed = true;
     }
-    if (refused === undefined && kind !== "use") {
+    if (refused === undefined && kind !== "use" && kind !== "opening") {
       channel.send("request", intrinsic.stringify([id, kind, json, bytes ?? null]));
     }
     return refused;
@@ -108,7 +108,7 @@ const answer = (channel: Channel, host: Host, outcomeOf: () => Settled, limit: n
   }
 };
 
-type Called = readonly ["screen" | "command" | "provider", string, readonly unknown[], Verdicts];
+type Called = readonly [Offer, string, readonly unknown[], Verdicts];
 
 type Request =
   | Called
@@ -246,14 +246,11 @@ function started(channel: Channel, host: Host, state: State): void {
     return;
   }
   const offered = host.offered();
-  const fields = record<{
-    screen: unknown;
-    command: unknown;
-    provider: unknown;
-  }>();
+  const fields = record<Record<keyof Offered, unknown>>();
   fields.screen = offered.screen;
   fields.command = offered.command;
   fields.provider = offered.provider;
+  fields.stopping = offered.stopping;
   channel.send("started", intrinsic.stringify(fields));
 }
 

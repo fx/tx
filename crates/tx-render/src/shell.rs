@@ -6,7 +6,7 @@ use gpui::{
     Pixels, Point, RenderImage, TitlebarOptions, UTF16Selection, Window, WindowBounds,
     WindowOptions, div, font, prelude::*, px, rgb, size,
 };
-use tx_plugin::{Pictures, Plugin};
+use tx_plugin::{Pictures, Plugin, Stopping};
 use tx_ui::{
     Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Fingerprint, Frame, Input,
     Keyed, Loaded, Loader, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released,
@@ -35,6 +35,8 @@ struct Shown {
 pub(crate) struct Shell {
     focus: FocusHandle,
     link: Link,
+    stopping: Arc<Stopping>,
+    on_screen: Option<Plugin>,
     shown: Option<Shown>,
     frame: Option<Frame>,
     size: Option<Size>,
@@ -76,7 +78,16 @@ impl Shell {
     fn new(connection: runtime::Window, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let runtime::Window { link, updates } = connection;
+        let runtime::Window {
+            link,
+            updates,
+            stopping,
+        } = connection;
+        let closing = Arc::clone(&stopping);
+        window.on_window_should_close(cx, move |_, _| {
+            target::closing(&closing);
+            false
+        });
         cx.spawn(async move |this, cx| {
             while let Ok(mut update) = updates.recv().await {
                 while let Ok(newer) = updates.try_recv() {
@@ -88,6 +99,10 @@ impl Shell {
                     }
                     for address in mem::take(&mut update.open) {
                         target::follow(&address, cx);
+                    }
+                    if update.quit {
+                        target::quit(cx);
+                        return;
                     }
                     this.receive(update);
                     cx.notify();
@@ -111,6 +126,8 @@ impl Shell {
         Self {
             focus,
             link,
+            stopping,
+            on_screen: None,
             shown: None,
             frame: None,
             size: None,
@@ -126,6 +143,7 @@ impl Shell {
     }
 
     fn receive(&mut self, update: Update) {
+        self.on_screen.clone_from(&update.plugin);
         let showing = update.plugin.zip(update.run);
         let same = match (&self.shown, &showing) {
             (Some(shown), Some((plugin, run))) => shown.plugin == *plugin && shown.run == *run,
@@ -175,6 +193,13 @@ impl Shell {
         self.link.send(message);
     }
 
+    fn reloading(&self) -> bool {
+        self.on_screen.as_ref().map_or_else(
+            || self.stopping.asked(),
+            |plugin| self.stopping.reload(plugin) || self.stopping.asked(),
+        )
+    }
+
     fn pace(&mut self, aim: Option<Aim>) {
         if let Some(aim) = aim {
             let now = self.pacer.input(Input::Pointer(aim));
@@ -214,6 +239,9 @@ impl Shell {
     }
 
     fn moved(&mut self, at: Option<Spot>, lifted: bool, cx: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let before = (self.highlighted(), self.pointer.selection());
         if lifted {
             self.pointer.lifted();
@@ -239,6 +267,9 @@ impl Shell {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let pointing = self.pointing(
             event.position,
             event.button,
@@ -249,6 +280,9 @@ impl Shell {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let pointing = self.pointing(
             event.position,
             event.button,
@@ -340,8 +374,12 @@ impl Shell {
             return;
         }
         let typed = keystroke.key_char.as_deref();
-        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers))
-            .map(|pressed| self.pointer.noticed(pressed));
+        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers));
+        if self.stopping.asked() {
+            self.waiting(pressed.as_ref(), cx);
+            return;
+        }
+        let pressed = pressed.map(|pressed| self.pointer.noticed(pressed));
         let keyed = self.pointer.key(self.frame.as_ref(), pressed.as_ref());
         cx.notify();
         let Some(pressed) = pressed else {
@@ -358,7 +396,11 @@ impl Shell {
             return;
         }
         if pressed == Press::Reserved(Reserved::Quit) {
-            target::quit(cx);
+            target::closing(&self.stopping);
+            return;
+        }
+        if pressed == Press::Reserved(Reserved::Reload) && self.reloading() || self.stopping.asked()
+        {
             return;
         }
         let pressed = pasted(pressed, || {
@@ -368,7 +410,27 @@ impl Shell {
         self.deliver(now);
     }
 
+    fn waiting(&self, pressed: Option<&Press>, cx: &mut Context<Self>) {
+        let Some(pressed) = pressed else {
+            return;
+        };
+        if target::WAITS_FOR_PASTE && *pressed == Press::Pasting {
+            return;
+        }
+        cx.stop_propagation();
+        match pressed {
+            Press::Reserved(Reserved::Quit) => target::closing(&self.stopping),
+            Press::Reserved(Reserved::Reload) => {
+                self.reloading();
+            }
+            _ => {}
+        }
+    }
+
     fn paste(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let pasted = Press::Paste(text);
         self.pointer.key(self.frame.as_ref(), Some(&pasted));
         cx.notify();

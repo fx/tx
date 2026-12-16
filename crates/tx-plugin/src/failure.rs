@@ -56,6 +56,7 @@ pub enum Cause {
     Time,
     Memory,
     Registration,
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

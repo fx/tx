@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::{ADDRESS_BOUND, Offer, address, chunk::HELD_BOUND};
+use crate::{ADDRESS_BOUND, Offer, address, chunk::HELD_BOUND, stop::refused_while_stopping};
 
 pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
 pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
@@ -48,10 +48,15 @@ pub struct Grant {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent fact about the moment a plugin asks for a capability"
+)]
 pub struct Context {
     pub headless: bool,
     pub key: bool,
     pub browsed: bool,
+    pub stopping: bool,
 }
 
 impl Context {
@@ -70,6 +75,7 @@ impl Context {
             headless: false,
             key: offer == Offer::Screen && keyed,
             browsed: false,
+            stopping: false,
         }
     }
 }
@@ -275,6 +281,9 @@ impl Gate {
         if context.headless {
             return Err(headless("clipboard.write"));
         }
+        if context.stopping {
+            return Err(refused_while_stopping("tx.clipboard.write"));
+        }
         if !context.key {
             return Err(unanswered("clipboard.write"));
         }
@@ -291,6 +300,9 @@ impl Gate {
         if context.headless {
             return Err(headless("plugins.open"));
         }
+        if context.stopping {
+            return Err(refused_while_stopping("tx.plugins.open"));
+        }
         if !context.key {
             return Err(unanswered("plugins.open"));
         }
@@ -306,6 +318,9 @@ impl Gate {
                 "browse",
                 ", because a command has no window to open an address from",
             ));
+        }
+        if context.stopping {
+            return Err(refused_while_stopping("tx.browse"));
         }
         if !context.key {
             return Err(unanswered("browse"));

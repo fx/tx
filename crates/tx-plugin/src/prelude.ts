@@ -3,12 +3,13 @@ import type { Emit, Invocations, Run, Verdict } from "./invocation.ts";
 import type { Provision } from "./provided.ts";
 import type { Asking, Copier, Requests } from "./requests.ts";
 
-type Offer = "screen" | "command" | "provider";
+type Offer = "screen" | "command" | "provider" | "stop";
 
 interface Offered {
   readonly screen: boolean;
   readonly command: boolean;
   readonly provider: boolean;
+  readonly stopping: boolean;
 }
 
 interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
@@ -31,12 +32,14 @@ interface Offers {
   screen: Screen | undefined;
   command: Command | undefined;
   provided: object | undefined;
+  stopping: (() => unknown) | undefined;
   sealed: boolean;
   refusable: boolean;
   problem: string | undefined;
   run: Run;
   readonly emit: Emit;
   readonly requests: Requests;
+  readonly opening: () => void;
 }
 
 const intrinsic = Object.freeze({
@@ -45,6 +48,8 @@ const intrinsic = Object.freeze({
   freeze: Object.freeze,
   create: Object.create,
   assign: Object.assign,
+  promise: Promise,
+  chain: Promise.prototype.then,
 });
 
 const admit = (offers: Offers, what: string, already: boolean): void => {
@@ -84,6 +89,13 @@ const api = (version: string, offers: Offers, hooks: Hooks): Tx =>
       admit(offers, "provide", offers.provided !== undefined);
       offers.provided = provided;
     },
+    stopping: (handler: () => void | Promise<void>): void => {
+      admit(offers, "stopping", offers.stopping !== undefined);
+      if (typeof handler !== "function") {
+        throw new TypeError("tx.stopping expects a function");
+      }
+      offers.stopping = handler;
+    },
     use: hooks.provision.use(offers.requests, hooks.connection),
     select: offers.requests.select,
     input: offers.requests.input,
@@ -116,9 +128,34 @@ const screened = (offers: Offers, member: string, args: readonly unknown[]): unk
   return undefined;
 };
 
+const stopped = (offers: Offers): void => {
+  offers.requests.post("stopped", null);
+};
+
+const notified = (offers: Offers): unknown => {
+  const handler = offers.stopping;
+  if (handler === undefined) {
+    throw new Error("the plugin registered no stop handler");
+  }
+  const result: unknown = intrinsic.apply(handler, undefined, []);
+  if (result instanceof intrinsic.promise) {
+    intrinsic.apply(intrinsic.chain, result, [
+      (): void => {
+        stopped(offers);
+      },
+    ]);
+  } else {
+    stopped(offers);
+  }
+  return undefined;
+};
+
 const caller =
   (offers: Offers, hooks: Hooks) =>
   (target: Offer, member: string, args: readonly unknown[]): unknown => {
+    if (target === "stop") {
+      return notified(offers);
+    }
     if (target === "provider") {
       return hooks.provision.deliver(offers.requests, offers.provided, args);
     }
@@ -149,12 +186,14 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     screen: undefined,
     command: undefined,
     provided: undefined,
+    stopping: undefined,
     sealed: false,
     refusable: true,
     problem: undefined,
     run: { readers: [], opened: undefined },
     emit,
     requests: ask(copied, () => offers.screen !== undefined, emit),
+    opening: connection.opening,
   });
   Object.defineProperty(globalThis, "tx", { value: api(version, offers, hooks) });
   return Object.freeze({
@@ -167,6 +206,7 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
       screen: offers.screen !== undefined,
       command: offers.command !== undefined,
       provider: offers.provided !== undefined,
+      stopping: offers.stopping !== undefined,
     }),
     problem: (): string | undefined => offers.problem,
     seal: (): void => {
@@ -191,3 +231,5 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     show: offers.requests.show,
   });
 }
+
+export type { Offer, Offered };
