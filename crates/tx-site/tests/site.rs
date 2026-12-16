@@ -263,7 +263,7 @@ fn a_build_replaces_only_a_plain_output_directory_inside_the_working_directory()
     assert_eq!(
         refusal,
         format!(
-            "refusing to replace site: the build reads {}, which is or lies inside it",
+            "refusing to replace site: reading {0} passes through {0}, which is or lies inside it",
             root.display()
         )
     );
@@ -298,7 +298,7 @@ fn a_build_refuses_to_replace_what_it_reads_from_the_repository() {
         assert_eq!(
             refusal,
             format!(
-                "refusing to replace {name}: the build reads {}, which is or lies inside it",
+                "refusing to replace {name}: reading {0} passes through {0}, which is or lies inside it",
                 place.path().join(read).display()
             )
         );
@@ -311,13 +311,83 @@ fn a_build_refuses_to_replace_what_it_reads_from_the_repository() {
     assert_eq!(
         refusal,
         format!(
-            "refusing to replace {name}: the build reads {}, which is or lies inside it",
+            "refusing to replace {name}: reading {0} passes through {0}, which is or lies inside it",
             place.path().display()
         )
     );
     intact(&place);
     assert!(built(&place, "target/site").is_ok());
     intact(&place);
+}
+
+fn moved(place: &TempDir, from: &str, to: &Path) {
+    let at = place.path().join(from);
+    fs::create_dir_all(to.parent().expect("a parent")).expect("the destination's parent");
+    fs::rename(&at, to).expect("the input is moved");
+    symlink(to, &at).expect("a link to the moved input");
+}
+
+fn refused(place: &TempDir, name: &str, input: &Path, through: &Path) {
+    assert_eq!(
+        built(place, name).expect_err("an input read through the output"),
+        format!(
+            "refusing to replace {name}: reading {} passes through {}, which is or lies inside it",
+            input.display(),
+            through.display()
+        )
+    );
+}
+
+#[test]
+fn a_build_refuses_to_replace_a_link_inside_it_that_an_input_is_read_through() {
+    let place = site();
+    let guide = place.path().join(GUIDE);
+    let elsewhere = place.path().join("elsewhere");
+    moved(&place, GUIDE, &elsewhere.join("plugins.md"));
+    refused(&place, "docs/manual", &guide, &guide);
+    assert_eq!(
+        fs::read_link(&guide).expect("the link is kept"),
+        elsewhere.join("plugins.md")
+    );
+    assert!(elsewhere.join("plugins.md").exists());
+    let specs = place.path().join(SPECS);
+    moved(&place, "docs/manual", &elsewhere.join("manual"));
+    moved(&place, SPECS, &elsewhere.join("specs"));
+    refused(&place, "docs", &guide, &guide);
+    assert!(fs::read_link(place.path().join("docs/manual")).is_ok());
+    assert!(fs::read_link(&specs).is_ok());
+    intact(&place);
+    assert!(built(&place, "target/site").is_ok());
+    intact(&place);
+}
+
+#[test]
+fn a_build_refuses_to_replace_a_link_in_a_chain_an_input_is_read_through() {
+    let place = site();
+    let output = place.path().join("target/site");
+    fs::create_dir_all(&output).expect("an output directory");
+    let guide = place.path().join(GUIDE);
+    fs::rename(&guide, place.path().join("plugins.md")).expect("the guide is moved");
+    symlink("../../plugins.md", output.join("chained")).expect("a link out of the output");
+    symlink(output.join("chained"), &guide).expect("a link into the output");
+    refused(&place, "target/site", &guide, &output);
+    assert!(fs::read_link(output.join("chained")).is_ok());
+    intact(&place);
+    fs::remove_file(&guide).expect("the link is removed");
+    fs::rename(place.path().join("plugins.md"), &guide).expect("the guide is restored");
+    let cname = place.path().join("site/CNAME");
+    fs::remove_file(&cname).expect("the domain file is replaced");
+    symlink(place.path().join("loop"), &cname).expect("a link into a loop");
+    symlink("loop", place.path().join("loop")).expect("a looping link");
+    let refusal = built(&place, "target/site").expect_err("a looping input");
+    assert_eq!(
+        refusal,
+        format!(
+            "refusing to replace target/site: cannot resolve {}: too many symbolic links",
+            cname.display()
+        )
+    );
+    assert!(fs::read_link(output.join("chained")).is_ok());
 }
 
 #[test]
@@ -342,8 +412,9 @@ fn a_build_refuses_to_replace_a_file_an_input_links_to() {
         assert_eq!(
             refusal,
             format!(
-                "refusing to replace target/site: the build reads {}, which is or lies inside it",
-                input.display()
+                "refusing to replace target/site: reading {} passes through {}, which is or lies inside it",
+                input.display(),
+                output.display()
             )
         );
         assert_eq!(fs::read(&held).expect("the linked file is kept"), kept);

@@ -17,6 +17,7 @@ pub const SPECS: &str = "docs/specs";
 pub const SPEC: &str = "index.md";
 pub const LLMS: &str = "llms.txt";
 pub const LLMS_FULL: &str = "llms-full.txt";
+const LINKS: usize = 40;
 
 fn describe<T>(result: io::Result<T>, context: fmt::Arguments<'_>) -> Result<T, String> {
     match result {
@@ -323,25 +324,63 @@ pub fn confined(root: &Path, out: &Path) -> Result<PathBuf, String> {
     Ok(base.join(out))
 }
 
+fn parts(path: &Path) -> Vec<PathBuf> {
+    path.components()
+        .filter(|component| *component != Component::CurDir)
+        .rev()
+        .map(|component| PathBuf::from(component.as_os_str()))
+        .collect()
+}
+
+fn passed(input: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut passed = vec![input.to_path_buf()];
+    let mut pending = parts(input);
+    let mut current = PathBuf::new();
+    let mut links = 0;
+    while let Some(part) = pending.pop() {
+        if part.as_os_str() == ".." {
+            current.pop();
+            continue;
+        }
+        let next = current.join(&part);
+        passed.push(next.clone());
+        if fs::symlink_metadata(&next)?.file_type().is_symlink() {
+            links += 1;
+            if links > LINKS {
+                return Err(io::Error::other("too many symbolic links"));
+            }
+            pending.extend(parts(&fs::read_link(&next)?));
+        } else {
+            current = next;
+        }
+    }
+    Ok(passed)
+}
+
 fn clear(inputs: &[PathBuf], root: &Path, out: &Path) -> Result<PathBuf, String> {
     let target = confined(root, out)?;
     if fs::symlink_metadata(&target).is_err() {
         return Ok(target);
     }
+    let given = root.join(out);
     for input in inputs {
-        let resolved = describe(
-            fs::canonicalize(input),
+        let passed = describe(
+            passed(input),
             format_args!(
                 "refusing to replace {}: cannot resolve {}",
                 out.display(),
                 input.display()
             ),
         )?;
-        if resolved.starts_with(&target) {
+        if let Some(inside) = passed
+            .iter()
+            .find(|path| path.starts_with(&target) || path.starts_with(&given))
+        {
             return Err(format!(
-                "refusing to replace {}: the build reads {}, which is or lies inside it",
+                "refusing to replace {}: reading {} passes through {}, which is or lies inside it",
                 out.display(),
-                input.display()
+                input.display(),
+                inside.display()
             ));
         }
     }
