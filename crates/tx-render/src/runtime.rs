@@ -65,6 +65,13 @@ mod target {
         }
     }
 
+    impl Window {
+        #[must_use]
+        pub fn into_channels(self) -> (mpsc::Sender<Message>, async_channel::Receiver<Update>) {
+            (self.link.0, self.updates)
+        }
+    }
+
     pub struct Server {
         messages: mpsc::Receiver<Message>,
         frames: async_channel::Sender<Update>,
