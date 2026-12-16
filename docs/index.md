@@ -4,7 +4,7 @@
 
 | Spec | Description | Status |
 |------|-------------|--------|
-| [Architecture](specs/architecture/) | Product shape, command line, application shell, platforms and distribution, state ownership, trust posture, and development and release conventions of tx. | active |
+| [Architecture](specs/architecture/) | Product shape, command line, application shell, driving without a window and tracing the window, platforms and distribution, state ownership, trust posture, and development and release conventions of tx. | active |
 | [Config](specs/config/) | The per-user settings document, plugin storage kept one file per key, and the storage capability scoped to one plugin, on the desktop and in the browser. | active |
 | [Dialogs](specs/dialogs/) | Host-owned select and input dialogs as promise forms and description nodes, covering type-to-filter, a bounded viewport, sub-dialog columns, per-column multi-select, user-provided options, and the Norton Commander presentation. | active |
 | [Grid](specs/grid/) | Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations. | active |
@@ -29,7 +29,7 @@
 | 0056 | [Add Select and Input Nodes](changes/0056-add-select-and-input-nodes.md) | [Dialogs](specs/dialogs/) | complete | 0049, 0055 |
 | 0057 | [Add Grid Nodes and Printing](changes/0057-add-grid-nodes-and-printing.md) | [Grid](specs/grid/) | complete | 0052, 0055, 0056 |
 | 0058 | [Add Updates](changes/0058-add-updates.md) | [Updates](specs/updates/) | complete | 0051, 0053 |
-| 0059 | [Release 3.0.0](changes/0059-release-3-0-0.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058, 0060, 0061, 0062, 0063, 0064, 0065, 0066, 0067, 0068, 0069, 0070, 0071, 0072, 0073, 0074 |
+| 0059 | [Release 3.0.0](changes/0059-release-3-0-0.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0051, 0052, 0053, 0054, 0055, 0056, 0057, 0058, 0060, 0061, 0062, 0063, 0064, 0065, 0066, 0067, 0068, 0069, 0070, 0071, 0072, 0073, 0074, 0075 |
 | 0060 | [Let Plugins Provide Capabilities](changes/0060-let-plugins-provide-capabilities.md) | [Plugin System](specs/plugin-system/) | complete | 0052, 0053 |
 | 0061 | [Draw Shapes and Layers](changes/0061-draw-shapes-and-layers.md) | [UI](specs/ui/) | complete | 0049, 0050, 0055 |
 | 0062 | [Deliver Pointer Events](changes/0062-deliver-pointer-events.md) | [UI](specs/ui/) | complete | 0053, 0056, 0061 |
@@ -45,6 +45,7 @@
 | 0072 | [Show Remote Images](changes/0072-show-remote-images.md) | [UI](specs/ui/) | complete | 0069, 0071, 0073 |
 | 0073 | [Let a Plugin Allow Any Origin](changes/0073-let-a-plugin-allow-any-origin.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0065 |
 | 0074 | [Give Plugins a Stop Notice](changes/0074-give-plugins-a-stop-notice.md) | [Plugin System](specs/plugin-system/) | draft | 0050, 0060, 0064, 0066 |
+| 0075 | [Drive tx Without a Window](changes/0075-drive-tx-without-a-window.md) | [Architecture](specs/architecture/) | draft | 0047, 0048, 0049, 0050, 0052, 0053, 0054, 0061, 0062, 0063, 0064, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0074 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

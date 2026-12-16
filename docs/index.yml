@@ -4,7 +4,7 @@
 specs:
   - name: architecture
     path: specs/architecture/
-    description: Product shape, command line, application shell, platforms and distribution, state ownership, trust posture, and development and release conventions of tx.
+    description: Product shape, command line, application shell, driving without a window and tracing the window, platforms and distribution, state ownership, trust posture, and development and release conventions of tx.
     status: active
   - name: config
     path: specs/config/
@@ -529,6 +529,7 @@ changes:
       - "0072"
       - "0073"
       - "0074"
+      - "0075"
   - id: "0060"
     name: let-plugins-provide-capabilities
     path: changes/0060-let-plugins-provide-capabilities.md
@@ -634,3 +635,10 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0050", "0060", "0064", "0066"]
+  - id: "0075"
+    name: drive-tx-without-a-window
+    path: changes/0075-drive-tx-without-a-window.md
+    description: Add tx drive serve, which runs the application without a window and takes commands on an owner-only Unix socket that is never put over anything but a stale socket of the user's, and tx drive send, which sends keys, text, pastes, sizes and reads the screen as text, waits, timings and recorded effects; TX_TRACE=1 for the window's unstable timing line; one frame for a run of wake-ups; driven end-to-end tests and release check; and an llms.txt generated from the plugin guide
+    spec: architecture
+    status: draft
+    depends_on: ["0047", "0048", "0049", "0050", "0052", "0053", "0054", "0061", "0062", "0063", "0064", "0065", "0068", "0069", "0070", "0071", "0072", "0073", "0074"]
