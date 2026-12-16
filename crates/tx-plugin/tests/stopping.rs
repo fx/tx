@@ -10,7 +10,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use tempfile::TempDir;
 use tx_plugin::{
     Admit, Cause, Clock, Desktop, DesktopIsolate, Ending, Engine, Failure, Grant, Halted, Handle,
     Identity, Invocation, Isolate, Limits, Offer, Plugin, Reply, Routed, STOP_BOUND, Shelf,
-    Shelving, Sizes, Stopping, Streams, block_on, unstarted,
+    Shelving, Sizes, Stopping, Streams, block_on, unnotified, unstarted,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -146,11 +146,31 @@ fn world() -> World {
 
 fn world_with(limits: Limits) -> World {
     let clock = Manual::default();
+    assembled(limits, clock.clone(), Arc::new(clock))
+}
+
+struct Real(Instant);
+
+impl Clock for Real {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+fn world_in_real_time() -> World {
+    assembled(
+        Limits::default(),
+        Manual::default(),
+        Arc::new(Real(Instant::now())),
+    )
+}
+
+fn assembled(limits: Limits, clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
     let log = Log::default();
     let lines: Arc<Mutex<Vec<String>>> = Arc::default();
     let heard = Arc::clone(&lines);
     let stopping = Arc::new(Stopping::new(
-        Arc::new(clock.clone()),
+        Arc::clone(&timing),
         Box::new(move |line| {
             heard
                 .lock()
@@ -166,7 +186,7 @@ fn world_with(limits: Limits) -> World {
             })),
             Arc::new(Vec::new),
         )
-        .timing(Arc::new(clock.clone()))
+        .timing(timing)
         .storing(Arc::new(log.clone()))
         .stopping(Arc::clone(&stopping));
     let engine = Counted {
@@ -1462,106 +1482,61 @@ fn a_stop_asked_for_while_a_provider_starts_keeps_it_out_and_refuses_the_call() 
     assert_eq!(world.lines(), Vec::<String>::new());
 }
 
-fn overtaken_start(
-    reloads_the_caller: bool,
-) -> (
-    String,
-    Halted,
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    Vec<String>,
-) {
-    let world = world();
+#[test]
+fn a_reload_cuts_a_provider_it_ends_that_is_starting_at_the_deadline_not_before() {
+    let world = world_in_real_time();
     let vault = world.provider(
         "vault",
-        &format!("await tx.storage.write(\"began\", true);\nawait tx.sleep(60000);\nawait tx.storage.write(\"evaluated\", true);\n{VAULT}"),
+        &format!(
+            "await tx.storage.write(\"began\", true);\nawait tx.sleep(60000);\nawait tx.storage.write(\"evaluated\", true);\n{VAULT}"
+        ),
     );
     let plugin = world.user(
         "notes",
         &notes("async () => { await tx.storage.write(\"stopped\", 0); }"),
         &vault,
     );
-    let clock = world.plugin("clock", &screen(&writes("stopped")));
-    let _clock = world.start(&clock);
-    let mut handle = world.start(&plugin);
-    let reloaded = if reloads_the_caller {
-        plugin.clone()
-    } else {
-        clock.clone()
-    };
+    let pager = world.user("pager", &notes("() => undefined"), &vault);
+    let _notes = world.start(&plugin);
+    let mut handle = world.start(&pager);
     let stopping = Arc::clone(&world.stopping);
-    let asked = reloaded.clone();
+    let asked: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let stamped = Arc::clone(&asked);
+    let reloaded = plugin.clone();
     *world
         .log
         .hook
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |_, written| {
         if written == "began" {
-            assert!(stopping.reload(&asked));
+            *stamped.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            assert!(stopping.reload(&reloaded));
         }
         Ok(())
     }));
-    press(&mut handle, "ping").expect("notes keeps running");
-    let shown = shown(&mut handle);
-    let halted = world.settle(Some(&reloaded));
-    (
-        shown,
-        halted,
-        world.stored("vault", "evaluated"),
-        world.stored(&reloaded.identity.plugin, "stopped"),
-        world.started(),
-        world.lines(),
-    )
-}
-
-fn overtaken_in_time(
-    reloads_the_caller: bool,
-) -> (
-    String,
-    Halted,
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    Vec<String>,
-) {
-    let (sent, received) = mpsc::channel();
-    thread::spawn(move || drop(sent.send(overtaken_start(reloads_the_caller))));
-    received
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the provider's start does not hold the stop")
-}
-
-#[test]
-fn a_reload_cuts_the_start_of_a_provider_it_overtook_and_notifies_its_plugin() {
-    let (shown, halted, evaluated, stopped, started, lines) = overtaken_in_time(true);
-    assert_eq!(shown, format!("rejected {}", unstarted("vault")));
+    press(&mut handle, "ping").expect("pager keeps running");
+    let asked = asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .expect("the reload was asked for while vault started");
+    let cut = asked.elapsed();
     assert_eq!(
-        halted,
-        Halted::Reload(Identity {
-            marketplace: String::from("tools"),
-            plugin: String::from("notes"),
-        })
+        shown(&mut handle),
+        format!("rejected {}", unstarted("vault"))
     );
-    assert_eq!(evaluated, None);
-    assert_eq!(stopped.as_deref(), Some("0"));
-    assert_eq!(started, ["clock", "notes", "vault"]);
-    assert_eq!(lines, Vec::<String>::new());
-}
-
-#[test]
-fn a_reload_of_another_plugin_cuts_a_provider_start_it_overtook() {
-    let (shown, halted, evaluated, stopped, started, lines) = overtaken_in_time(false);
-    assert_eq!(shown, format!("rejected {}", unstarted("vault")));
     assert_eq!(
-        halted,
-        Halted::Reload(Identity {
-            marketplace: String::from("tools"),
-            plugin: String::from("clock"),
-        })
+        world.settle(Some(&plugin)),
+        Halted::Reload(plugin.identity.clone())
     );
-    assert_eq!(evaluated, None);
-    assert_eq!(stopped.as_deref(), Some("0"));
-    assert_eq!(started, ["clock", "notes", "vault"]);
-    assert_eq!(lines, Vec::<String>::new());
+    let ended = asked.elapsed();
+    assert!(cut >= STOP_BOUND, "vault was cut {cut:?} after the reload");
+    assert!(
+        ended < STOP_BOUND * 3,
+        "the reload's stop ended {ended:?} after it was asked for"
+    );
+    assert_eq!(world.stored("vault", "began").as_deref(), Some("true"));
+    assert_eq!(world.stored("vault", "evaluated"), None);
+    assert_eq!(world.stored("notes", "stopped"), None);
+    assert_eq!(world.started(), ["notes", "pager", "vault"]);
+    assert_eq!(world.lines(), [unnotified("notes")]);
 }

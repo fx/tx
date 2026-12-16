@@ -168,7 +168,7 @@ pub const SCENARIOS: [(&str, Scenario); 41] = [
         stopping::closed,
     ),
     (
-        "F8 while a provider's entry module waits for a call of the reloaded plugin cuts the provider's start without notifying it, so the reloaded plugin is notified and started afresh within the bound",
+        "F8 while a provider's entry module waits for a call of the reloaded plugin cuts the provider's start at the deadline without notifying it, and starts the reloaded plugin afresh within the bound",
         stopping::overtaken,
     ),
     (

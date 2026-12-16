@@ -333,19 +333,22 @@ pub fn overtaken(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         let notices = listed(&mut page, NOTICES)?;
         let saved = stored(&mut page, "caller", "stopped")?;
         let reported = lines(&page, "tx: ");
+        let unnotified = lines(&page, "tx: caller was stopped before it was notified");
         forget(&mut page)?;
         page.close()?;
-        if took > Duration::from_secs(10)
-            || notices != json!(["caller"])
-            || saved.as_deref() != Some(birth.as_str())
-            || reported > 0
+        if took < Duration::from_secs(2)
+            || took > Duration::from_secs(10)
+            || notices != json!([])
+            || saved.is_some()
+            || reported != 1
+            || unnotified != 1
         {
             return Err(format!(
                 "F8 while the slow provider's entry module waited started the caller afresh after {took:?}, born {again}, with notices {notices}, its write {saved:?} and {reported} lines on the console"
             ));
         }
         Ok(vec![format!(
-            "F8 while the slow provider's entry module waited cut its start, notified the caller born {birth}, whose write landed, and started it afresh after {} ms",
+            "F8 while the slow provider's entry module waited cut its start at the deadline, so the caller born {birth} was stopped unnotified and started afresh after {} ms",
             took.as_millis()
         )])
     })
