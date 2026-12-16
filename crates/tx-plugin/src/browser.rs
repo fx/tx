@@ -21,7 +21,7 @@ use web_sys::{
 
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Identity, Isolate, Limits,
-    Offer, Offered, Plugin, Reply, Script, Settlement, Stopping, Value,
+    Offer, Offered, Plugin, Reply, Request, Script, Settlement, Stopping, Value,
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
@@ -745,16 +745,17 @@ impl Page {
             if self.stop.as_ref().is_some_and(Stop::cut) {
                 return None;
             }
+            let asked = self.stop.as_ref().and_then(|stop| stop.stopping.current());
             let bound = self
                 .stop
                 .as_ref()
                 .and_then(|stop| stop.stopping.remaining(Some(&stop.identity)));
-            self.arrival(self.until().into_iter().chain(bound).min())
+            self.arrival(self.until().into_iter().chain(bound).min(), asked.as_ref())
                 .await;
         }
     }
 
-    async fn arrival(&self, until: Option<Duration>) {
+    async fn arrival(&self, until: Option<Duration>, asked: Option<&Request>) {
         let window = window().ok();
         let armed = until
             .zip(window.as_ref())
@@ -763,7 +764,7 @@ impl Page {
         let mut timer = armed.map(|(promise, _)| Box::pin(JsFuture::from(promise)));
         poll_fn(|context| {
             if let Some(stop) = &self.stop {
-                if stop.cut() {
+                if stop.cut() || stop.stopping.current().as_ref() != asked {
                     return Poll::Ready(());
                 }
                 stop.stopping.wake_on(context.waker());
@@ -963,35 +964,44 @@ impl WebIsolate {
             return Answer::Failed(Script::crashed("the page has no window"));
         };
         let stop = self.page.stop.clone();
-        let stopping = stop
-            .as_ref()
-            .and_then(|stop| stop.stopping.remaining(Some(&stop.identity)))
-            .map_or(f64::INFINITY, |remaining| remaining.as_secs_f64() * 1000.0);
-        let left = (deadline - js_sys::Date::now()).max(0.0);
-        let cutting = stopping <= left;
-        let remaining = left.min(stopping).ceil();
-        let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
-        let (promise, handle) = sleep(&window, milliseconds);
-        let mut timer = pin!(JsFuture::from(promise));
         let mailbox = &self.mailbox;
-        let outcome = poll_fn(|context| {
-            if let Some(stop) = &stop {
-                if stop.cut() {
-                    return Poll::Ready(None);
+        let (outcome, cutting) = loop {
+            let asked = stop.as_ref().and_then(|stop| stop.stopping.current());
+            let stopping = stop
+                .as_ref()
+                .and_then(|stop| stop.stopping.remaining(Some(&stop.identity)))
+                .map_or(f64::INFINITY, |remaining| remaining.as_secs_f64() * 1000.0);
+            let left = (deadline - js_sys::Date::now()).max(0.0);
+            let cutting = stopping <= left;
+            let remaining = left.min(stopping).ceil();
+            let milliseconds = format!("{remaining:.0}").parse::<i32>().unwrap_or(i32::MAX);
+            let (promise, handle) = sleep(&window, milliseconds);
+            let mut timer = pin!(JsFuture::from(promise));
+            let waited = poll_fn(|context| {
+                if let Some(stop) = &stop {
+                    if stop.cut() {
+                        return Poll::Ready(Some(None));
+                    }
+                    if stop.stopping.current() != asked {
+                        return Poll::Ready(None);
+                    }
+                    stop.stopping.wake_on(context.waker());
                 }
-                stop.stopping.wake_on(context.waker());
+                let mut mailbox = mailbox.borrow_mut();
+                if let Some(message) = mailbox.messages.pop_front() {
+                    return Poll::Ready(Some(Some(message)));
+                }
+                mailbox.waker = Some(context.waker().clone());
+                timer.as_mut().poll(context).map(|_| Some(None))
+            })
+            .await;
+            if let Some(handle) = handle {
+                window.clear_timeout_with_handle(handle);
             }
-            let mut mailbox = mailbox.borrow_mut();
-            if let Some(message) = mailbox.messages.pop_front() {
-                return Poll::Ready(Some(message));
+            if let Some(outcome) = waited {
+                break (outcome, cutting);
             }
-            mailbox.waker = Some(context.waker().clone());
-            timer.as_mut().poll(context).map(|_| None)
-        })
-        .await;
-        if let Some(handle) = handle {
-            window.clear_timeout_with_handle(handle);
-        }
+        };
         match outcome {
             Some(Ok(text)) => self.script.answer(&text, &self.url),
             Some(Err(message)) => Answer::Failed(Script::crashed(&message)),
