@@ -10,8 +10,8 @@ use tx_plugin::{Pictures, Plugin, Stopping};
 use tx_ui::{
     Aim, Arrival, Assets, Button, Cache, Dimensions, FONT_FAMILY, FONTS, Fingerprint, Frame, Input,
     Keyed, Loaded, Loader, Modifier, Modifiers, Node, Pacer, Pointer, Pointing, Press, Released,
-    Request, Reserved, Size, Source, Spot, State, Target, Theme, layout, lone_modifier, pasted,
-    press,
+    Request, Reserved, Size, Source, Spot, State, TRACE_PERIOD, Target, Theme, Trace, layout,
+    lone_modifier, pasted, press,
 };
 
 use crate::{
@@ -48,6 +48,7 @@ pub(crate) struct Shell {
     cell: Option<Cell>,
     measured: Option<Dimensions>,
     pointer: Pointer,
+    trace: Option<Trace>,
 }
 
 fn remote(request: &Request) -> bool {
@@ -90,10 +91,18 @@ impl Shell {
         });
         cx.spawn(async move |this, cx| {
             while let Ok(mut update) = updates.recv().await {
+                let mut received = 1;
                 while let Ok(newer) = updates.try_recv() {
                     update = update.merged(newer);
+                    received += 1;
                 }
                 let shown = this.update(cx, |this, cx| {
+                    if let Some(trace) = &mut this.trace {
+                        for _ in 1..received {
+                            trace.updated(false);
+                        }
+                        trace.updated(update.answered);
+                    }
                     if let Some(text) = update.clipboard.take() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
@@ -123,6 +132,22 @@ impl Shell {
             }
         })
         .detach();
+        let trace = target::trace();
+        if trace.is_some() {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(TRACE_PERIOD).await;
+                    let traced =
+                        this.update(cx, |this, _| this.trace.as_mut().and_then(Trace::line));
+                    match traced {
+                        Ok(Some(line)) => eprintln!("{line}"),
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                }
+            })
+            .detach();
+        }
         Self {
             focus,
             link,
@@ -139,6 +164,7 @@ impl Shell {
             cell: None,
             measured: None,
             pointer: Pointer::default(),
+            trace,
         }
     }
 
@@ -184,6 +210,9 @@ impl Shell {
         let Some(message) = message else {
             return;
         };
+        if let (Some(trace), Message::Press(_)) = (&mut self.trace, &message) {
+            trace.sent();
+        }
         if message == Message::Press(Press::Reserved(Reserved::Reload)) {
             self.images.clear();
             if let Some(shown) = &mut self.shown {
@@ -406,8 +435,19 @@ impl Shell {
         let pressed = pasted(pressed, || {
             cx.read_from_clipboard().and_then(|item| item.text())
         });
+        self.queued(&pressed);
         let now = self.pacer.input(Input::Press(pressed));
         self.deliver(now);
+    }
+
+    fn queued(&mut self, pressed: &Press) {
+        let Some(trace) = &mut self.trace else {
+            return;
+        };
+        if *pressed == Press::Reserved(Reserved::Reload) {
+            trace.cleared();
+        }
+        trace.queued();
     }
 
     fn waiting(&self, pressed: Option<&Press>, cx: &mut Context<Self>) {
@@ -434,6 +474,7 @@ impl Shell {
         let pasted = Press::Paste(text);
         self.pointer.key(self.frame.as_ref(), Some(&pasted));
         cx.notify();
+        self.queued(&pasted);
         let now = self.pacer.input(Input::Press(pasted));
         self.deliver(now);
     }
@@ -512,6 +553,9 @@ impl EntityInputHandler for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(trace) = &mut self.trace {
+            trace.preparing();
+        }
         let text_system = window.text_system();
         let font_id = text_system.resolve_font(&font(FONT_FAMILY));
         let advance = text_system
@@ -589,6 +633,9 @@ impl Render for Shell {
         }
         if let Some(mark) = self.paced.take() {
             self.link.send(Message::Drawn(mark));
+        }
+        if let Some(trace) = &mut self.trace {
+            trace.prepared();
         }
 
         div()

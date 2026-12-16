@@ -17,6 +17,7 @@ mod session;
 mod sessions;
 mod theme;
 mod timing;
+mod trace;
 mod width;
 
 pub use approval::{Approval, Directory, Located, Opening, admitted, fits, grant, refusal, screen};
@@ -55,4 +56,5 @@ pub use session::{Clock, KEYS, Launch, Session, diagnostic, unclaimed, unclaimed
 pub use sessions::{First, Home, Sessions, Start};
 pub use theme::{Appearance, Highlight, Highlights, Hue, Hues, Ink, Theme, Variable, Variables};
 pub use timing::{Answer, Report, Timings};
+pub use trace::{TRACE, TRACE_PERIOD, Trace, traced};
 pub use width::{clusters, width};

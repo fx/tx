@@ -182,8 +182,8 @@ Three pull requests, in this order.
   - [x] `AGENTS.md`: `tx-control` in the crate layout
   - [x] Classify every new file in `lint/files.toml`
 - [ ] Pull request 3: trace the window, publish `llms.txt`, and document plugin development
-  - [ ] `tx-render`: `TX_TRACE` read once when the window opens; the shell calling the shared accounting for each frame drawn, each update received and each key sent and answered, and writing the line to standard error at most once a second for a second in which it drew; no time stamp taken when the variable is not exactly `1`
-  - [ ] `tx-ui`: the trace line's composition from the accounting, with tests over a set clock for a second with frames and keys, a second with none, and keys still waiting
+  - [x] `tx-render`: `TX_TRACE` read once when the window opens; the shell calling the shared accounting for each frame drawn, each update received and each key sent and answered, and writing the line to standard error at most once a second for a second in which it drew; no time stamp taken when the variable is not exactly `1`
+  - [x] `tx-ui`: the trace line's composition from the accounting, with tests over a set clock for a second with frames and keys, a second with none, and keys still waiting
   - [ ] `tx-site`: `llms.txt` and `llms-full.txt` generated as decided, with tests that a section added to a guide fixture appears in `llms.txt`, that `llms-full.txt` equals the guide, and that the heading and summary come from the site's title and description
   - [ ] `.github/workflows/pages.yml`: rebuild on changes to `docs/manual/**` and `docs/specs/**`
   - [ ] `tx-release desktop`: drive the executable to the demonstration's opening screen and quit it, with tests against a built `tx` and against an executable whose driven run fails

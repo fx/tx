@@ -4,12 +4,16 @@ mod desktop {
         panic::{self, AssertUnwindSafe},
         path::PathBuf,
         process::ExitCode,
+        rc::Rc,
         sync::Arc,
     };
 
     use gpui::{AnyElement, App, AppContext, Entity, FocusHandle, WindowingModes};
     use tx_plugin::Stopping;
-    use tx_ui::{AddressLine, Assets, Frame, Loaded, Rect, Request, Target, load};
+    use tx_ui::{
+        AddressLine, Assets, Frame, Loaded, Rect, Request, Steady, TRACE, Target, Trace, load,
+        traced,
+    };
 
     use crate::{
         Cell,
@@ -26,6 +30,10 @@ mod desktop {
     }
 
     pub const WAITS_FOR_PASTE: bool = false;
+
+    pub fn trace() -> Option<Trace> {
+        traced(std::env::var_os(TRACE).as_deref()).then(|| Trace::new(Rc::new(Steady::started())))
+    }
 
     pub fn pasting(_: &FocusHandle, _: Entity<Shell>) -> Vec<AnyElement> {
         Vec::new()
@@ -126,6 +134,10 @@ mod web {
     pub fn closing(_: &tx_plugin::Stopping) {}
 
     pub const WAITS_FOR_PASTE: bool = true;
+
+    pub fn trace() -> Option<tx_ui::Trace> {
+        None
+    }
 
     pub fn pasting(focus: &FocusHandle, shell: Entity<Shell>) -> Vec<AnyElement> {
         let focus = focus.clone();
@@ -236,9 +248,11 @@ mod web {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use desktop::{WAITS_FOR_PASTE, closing, fail, follow, pasting, picture, quit, run, shown};
+pub use desktop::{
+    WAITS_FOR_PASTE, closing, fail, follow, pasting, picture, quit, run, shown, trace,
+};
 #[cfg(target_family = "wasm")]
 pub use web::{
     Pointed, WAITS_FOR_PASTE, closing, drawn, fail, follow, pasting, picture, pictures, pointed,
-    quit, run, screen, shown,
+    quit, run, screen, shown, trace,
 };
