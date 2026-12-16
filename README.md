@@ -61,6 +61,20 @@ tx marketplace remove repository
 
 A plugin starts with no access to files, the network, processes or the clipboard. It declares what it needs in its marketplace's manifest, and `tx marketplace add` asks you to approve those declarations; anything undeclared or unapproved is refused. See the [plugin guide](docs/manual/plugins.md) for managing marketplaces, writing plugins, capabilities, and web deployments.
 
+## Write a plugin
+
+A plugin is TypeScript in a marketplace directory, with nothing to build. Whether you write one yourself or an agent writes it for you, the [plugin guide](docs/manual/plugins.md) is where to start:
+
+- [Write a plugin](docs/manual/plugins.md#write-a-plugin): the manifest, a first plugin, its screens, keys and commands.
+- [Develop a plugin](docs/manual/plugins.md#develop-a-plugin): run it from a local marketplace, reload it with F8, read why it failed, and check its types.
+- [The loop an agent follows](docs/manual/plugins.md#the-loop-an-agent-follows): edit, type-check, reload with F8 and read the screen, with no window.
+- [Drive tx without a window](docs/manual/plugins.md#drive-tx-without-a-window): `tx drive serve` and `tx drive send` press keys and read the screen as text on a machine with no display.
+- [Measure it](docs/manual/plugins.md#measure-it): `stats` from the driver and `TX_TRACE=1` in the window.
+- [`plugins/api/tx.d.ts`](plugins/api/tx.d.ts): the declarations of the whole API.
+- [`plugins/demo`](plugins/demo): working plugins that use every node and capability.
+
+Outside a checkout, an agent can read the same guide from the project site: [`llms.txt`](https://tx.fx.gd/llms.txt) links its sections and the specs, and [`llms-full.txt`](https://tx.fx.gd/llms-full.txt) is the whole guide in one file.
+
 ## Update
 
 `tx update` updates every installed marketplace and then `tx` itself; `tx update --dry-run` reports the same thing and changes nothing. `tx` never checks for updates on any other invocation. See [Update what is installed](docs/manual/plugins.md#update-what-is-installed).
