@@ -106,7 +106,7 @@ run = [
 ]
 
 [tasks."release:desktop"]
-description = "Build the release executable for this machine's architecture with TX_RELEASE=1, check that it reports the version and prints usage natively, and place it in target/dist"
+description = "Build the release executable for this machine's architecture with TX_RELEASE=1, check natively that it reports the version, prints usage and, driven with no display, shows the demonstration's opening screen and quits, and place it in target/dist"
 env = { TX_RELEASE = "1" }
 run = [
   "cargo build --release --locked --package tx-cli",

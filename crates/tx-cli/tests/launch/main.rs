@@ -2,6 +2,7 @@ mod driven;
 mod grid;
 mod headless;
 mod offline;
+mod release;
 mod resolution;
 mod serving;
 mod stopping;

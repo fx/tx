@@ -186,7 +186,7 @@ Three pull requests, in this order.
   - [x] `tx-ui`: the trace line's composition from the accounting, with tests over a set clock for a second with frames and keys, a second with none, and keys still waiting
   - [x] `tx-site`: `llms.txt` and `llms-full.txt` generated as decided, with tests that a section added to a guide fixture appears in `llms.txt`, that `llms-full.txt` equals the guide, and that the heading and summary come from the site's title and description
   - [x] `.github/workflows/pages.yml`: rebuild on changes to `docs/manual/**` and `docs/specs/**`
-  - [ ] `tx-release desktop`: drive the executable to the demonstration's opening screen and quit it, with tests against a built `tx` and against an executable whose driven run fails
+  - [x] `tx-release desktop`: drive the executable to the demonstration's opening screen and quit it, with tests against a built `tx` and against an executable whose driven run fails
   - [ ] `docs/manual/plugins.md`: the rest of the development section — running and reloading, the failure screen and diagnostics, type-checking, reading the screen as text, `stats` and `TX_TRACE` with the trace's wording stated as unstable, and the loop an agent follows
   - [ ] Mark this change complete in its status, its tasks, `docs/index.yml` and `docs/index.md`
 
