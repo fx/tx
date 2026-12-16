@@ -59,7 +59,7 @@ By default a Git source is retrieved partially: only the manifest and the direct
 
 ### Plugin names
 
-A plugin's name is what you type after `tx`. When two installed marketplaces declare the same name, the plugin of the marketplace whose name sorts first (by code unit) owns it; the other is unreachable by that name, is left out of `tx --help` and of what a launcher lists, and is reported by `add` and `list`. The names `marketplace` and `update` belong to `tx`.
+A plugin's name is what you type after `tx`. When two installed marketplaces declare the same name, the plugin of the marketplace whose name sorts first (by code unit) owns it; the other is unreachable by that name, is left out of `tx --help` and of what a launcher lists, and is reported by `add` and `list`. The names `marketplace`, `update` and `drive` belong to `tx`.
 
 ### Removing
 
@@ -211,7 +211,7 @@ The manifest is a JSON object with a non-empty `plugins` array, and may carry `v
 
 | Member | Required | Meaning |
 |---|---|---|
-| `name` | yes | The plugin's name: an ASCII letter or digit, then letters, digits, `.`, `_` or `-`. Unique in the manifest, and not `marketplace` or `update`. |
+| `name` | yes | The plugin's name: an ASCII letter or digit, then letters, digits, `.`, `_` or `-`. Unique in the manifest, and not `marketplace`, `update` or `drive`. |
 | `entry` | yes | Path of the entry module relative to the marketplace root. It must resolve, after symbolic links, to a regular file inside the marketplace. |
 | `description` | no | One line, shown by `tx --help`, `tx marketplace list` and launchers. |
 | `home` | no | `true` claims the [home screen](#the-home-screen). |
@@ -1364,17 +1364,65 @@ tx launcher
 
 `demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, `words` declares `storage`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
+## Drive tx without a window
+
+`tx drive serve` runs the application with no window and takes commands on a Unix socket, so you, a script or an agent can read a plugin's screen as text and press keys in it on a machine with no display. `tx drive send` sends one command and prints the reply. This is the desktop executable only; the web has no command line.
+
+```sh
+tx drive serve "$XDG_RUNTIME_DIR/tx.sock" hello &
+tx drive send "$XDG_RUNTIME_DIR/tx.sock" wait
+tx drive send "$XDG_RUNTIME_DIR/tx.sock" key enter
+tx drive send "$XDG_RUNTIME_DIR/tx.sock" wait
+tx drive send "$XDG_RUNTIME_DIR/tx.sock" quit
+```
+
+### Serving
+
+`tx drive serve <socket> [<plugin> [arguments...]]` takes the same arguments as `tx [<plugin> [arguments...]]` and opens what that would open: the home screen with no plugin, a plugin's screen with its arguments, the approval screen for a plugin that is withheld, a refusal for one that cannot run. A plugin command that does not open its screen runs as it would in your shell and exits with its status, and nothing is left at the socket. Everything after the screen opens is the application as the window runs it: the same sessions, plugins, approval screen, failure screen, reserved keys F8, F9 and F10, data directory and stored values, the [stop](#stopping) on quitting and on SIGINT or SIGTERM, and the [exit codes](#exit-codes). It starts at 80 columns by 24 rows and serves until the application exits.
+
+The socket is created before any plugin runs, so a path that is refused fails before anything starts. These rules keep the socket yours alone:
+
+- The directory the path names must be owned by you and writable by neither its group nor others. `$XDG_RUNTIME_DIR` is such a directory; `/tmp` is not, and is refused. `tx` opens the directory once and does everything later through what it opened, so renaming or relinking the directory while it serves redirects nothing.
+- When nothing is at the name, the socket is created there. When something is, it is left exactly as it was and `tx` exits `1` naming the path, unless it is a socket you own that nothing answers on, left by a `tx` that was killed; that one is replaced. A file, a directory, a symbolic link and a socket another `tx` serves are never touched.
+- The socket can be read and written by you only, from the moment it exists.
+- Only a process running as you is served; any other connection is closed unread.
+- At exit, after a quit, a signal, a plugin command or a failure, the socket is removed, and only while the name still names the socket this `tx` created.
+
+### Sending
+
+`tx drive send <socket> <command> [arguments...]` joins its arguments with single spaces, escapes each argument's backslashes, line feeds, carriage returns and tabs as `\\`, `\n`, `\r` and `\t`, sends the line, and writes the lines of the reply after its status line to standard output. It exits `0` when the reply is `ok` and `1` otherwise, saying why on standard error: the reply was `busy` or `error`, nothing answers at the path, the socket is served by another user, or the connection ended without a whole reply. It gives up after 10 seconds without a whole reply, or for `wait` after its `<most>` and 10 seconds more. It keeps the default effect of SIGINT and SIGTERM.
+
+A connection carries one command: one line of UTF-8 ending in a line feed, of at most 4 MiB. The reply is a status line, `ok`, `busy`, or `error` and a message, then its lines, and then the connection is closed. Arguments are unescaped as above, and any other backslash is refused. A refused command is answered with `error` and changes nothing. Each connection is served on its own: a client that is slow to send, to read or to leave holds up no other, a client that has not sent its line within 10 seconds is closed without a reply, a reply not read within 10 seconds is abandoned, and at most 64 connections are open at once. Commands take effect in the order they arrive, so successive `tx drive send` invocations take effect in the order you run them.
+
+| Command | What it does | Reply |
+|---|---|---|
+| `key <name> [ctrl] [alt] [shift] [meta]` | Presses the key a plugin would receive as `<name>` under [Keys](#keys): a single character, `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `space`, an arrow, `home`, `end`, `pageup`, `pagedown`, or `f1` to `f24`, with each modifier named at most once. A character pressed with neither `ctrl`, `alt` nor `meta` types itself, in upper case with `shift`. F8, F9 and F10 act as in the window. | `ok` at once |
+| `type <text>` | Presses one key for each character, in order: a letter as its lower-case key with `shift` when it is upper case, a space as `space`, a line feed as `enter`, a tab as `tab`. Any other control character refuses the whole text. | `ok` at once |
+| `paste <text>` | Pastes the text, as [Paste](#paste) delivers a paste. | `ok` at once |
+| `size <columns> <rows>` | Resizes the screen, each from 1 to 1,000. | `ok` at once |
+| `screen` | Reads the screen: one line per row, the characters of its cells with trailing blanks removed, and nothing of images, styles or highlights. | `ok` and the screen, or `busy` before the first frame |
+| `wait [<quiet> [<most>]]` | Waits until a frame has arrived, no key is waiting or being answered, and no frame has arrived for `<quiet>` milliseconds, 250 unless given; at most `<most>` milliseconds, 10,000 unless given, each up to 600,000. It holds up no other command. | `ok` and the screen, or `busy` and the screen when `<most>` passed first |
+| `stats` | Reads, since the last `stats`: `updates <count> gap <ms> pending <count>`, then `key <command> queued <ms> answered <ms> total <ms>` for each key answered, then `keys <count> median <ms> worst <ms>` when any was; then starts counting afresh. | `ok` and the counts |
+| `effects` | Reads, in order since the last `effects`, `clipboard <text>` for each text a plugin copied and `open <address>` for each address that would have opened; then forgets them. | `ok` and the effects |
+| `quit` | Closes the application as closing the window does, once the reply is sent. | `ok`, before the stop begins |
+
+Keys, pastes and typed text reach the plugin one at a time, each after the screen that answered the one before, exactly as in the window. A `wait` after a key therefore shows the plugin's answer to it, and a `wait` after F8 shows the reloaded plugin.
+
+### What the driver does not do
+
+A driven `tx` draws nothing, opens no window and needs no display. It never reads or writes the system clipboard and never hands an address to your browser or mail client: a permitted `tx.clipboard.write`, a permitted `tx.browse` and a link opened by Enter are recorded for `effects` instead, under every rule that decides whether they are permitted, and they return to the plugin as honoured ones do. A paste shortcut pastes nothing; use `paste`. Ctrl+Shift+C copies nothing. It loads, requests and decodes no picture, local or remote, so every image is laid out as one whose proportions are not known: a square one row tall on each axis it does not size itself. There is no pointer, so nothing is clicked, hovered or selected. `fetch`, `exec`, `storage` and `plugins` act as they do with a window. It listens on no network address.
+
 ## Exit codes
 
 | Status | When |
 |---|---|
-| `0` | A host command succeeded; `tx --help` or `tx --version`; an application session you ended normally; a plugin command that returned nothing. |
+| `0` | A host command succeeded, including a `tx drive send` answered `ok`; `tx --help` or `tx --version`; an application session you ended normally; a plugin command that returned nothing. |
 | `0`–`255` | A plugin command returned that number: it becomes the exit status. |
-| `1` | A host failure: an unknown command or plugin, a usage error, a failed `marketplace` command, a plugin that is withheld, refused or fails to load, a failing `tx update`, or a window that could not open. Also a plugin command that throws, rejects, or returns anything but a whole number from 0 to 255. |
+| `1` | A host failure: an unknown command or plugin, a usage error, a failed `marketplace` command, a plugin that is withheld, refused or fails to load, a failing `tx update`, a window that could not open, a socket `tx drive serve` refused, or a `tx drive send` that was answered `busy` or `error`, reached nothing, or had no whole reply in time. Also a plugin command that throws, rejects, or returns anything but a whole number from 0 to 255. |
 | `130` | SIGINT stopped the application or a plugin command, once the [stop](#stopping) has finished. A host command keeps the default effect of SIGINT. |
 | `143` | SIGTERM stopped the application or a plugin command, once the stop has finished. |
 
-`tx update` exits `1` when anything failed to gather or apply, and a dry run exits `0` whenever gathering succeeded. `tx marketplace install` exits `1` when any entry failed, after trying the rest. `tx marketplace add` exits `0` when the marketplace was installed, even if you declined to approve it.
+A driven application exits as the application does. `tx update` exits `1` when anything failed to gather or apply, and a dry run exits `0` whenever gathering succeeded. `tx marketplace install` exits `1` when any entry failed, after trying the rest. `tx marketplace add` exits `0` when the marketplace was installed, even if you declined to approve it.
 
 ## Migrating from tx 2
 
