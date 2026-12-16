@@ -120,6 +120,7 @@ impl Market {
         block_on(Sessions::start(
             Desktop::new("3.0.0-test", Limits::default()),
             Start {
+                driven: false,
                 home: Home::Unclaimed,
                 first,
             },
@@ -873,6 +874,7 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
             .iter()
             .map(|text| format!("https://example.com/{text}"))
             .collect(),
+        recorded: Vec::new(),
         reach: Reach {
             screen: None,
             held,

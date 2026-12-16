@@ -140,7 +140,11 @@ fn start_with(
 ) -> Sessions<Desktop> {
     block_on(Sessions::start(
         engine(),
-        Start { home, first },
+        Start {
+            home,
+            first,
+            driven: false,
+        },
         Rc::new(Steady::started()),
         Box::new(directory.clone()),
         SIZE,
@@ -455,6 +459,7 @@ fn a_session_left_for_another_is_not_shown_until_it_is_selected_again() {
     let mut sessions = block_on(Sessions::start(
         tapped.clone(),
         Start {
+            driven: false,
             home: Home::Claimed(market.launch("home", &[])),
             first: First::Plugin(market.launch("asker", &[])),
         },
@@ -506,6 +511,14 @@ fn names() -> Vec<PluginInfo> {
         .collect()
 }
 
+fn windowed<I>(first: First<I>) -> Start<I> {
+    Start {
+        home: Home::Unclaimed,
+        first,
+        driven: false,
+    }
+}
+
 #[test]
 fn a_plugin_on_screen_writes_the_clipboard_and_opens_plugins_through_the_shell() {
     let market = Market::new();
@@ -529,10 +542,7 @@ fn a_plugin_on_screen_writes_the_clipboard_and_opens_plugins_through_the_shell()
     );
     let mut sessions = block_on(Sessions::start(
         engine,
-        Start {
-            home: Home::Unclaimed,
-            first: First::Plugin(directory.launch("opener")),
-        },
+        windowed(First::Plugin(directory.launch("opener"))),
         Rc::new(Steady::started()),
         Box::new(directory.clone()),
         SIZE,
@@ -687,6 +697,7 @@ fn a_session_left_for_the_home_screen_takes_its_completions_but_is_not_asked_for
     let mut sessions = block_on(Sessions::start(
         engine,
         Start {
+            driven: false,
             home: Home::Claimed(directory.launch("home")),
             first: First::Plugin(directory.launch("watcher")),
         },

@@ -215,7 +215,12 @@ fn start(
                 }
             };
             let _ = decided.send(Decision::Open);
-            tx_render::serve(engine, Start { home, first }, Box::new(directory), server);
+            let start = Start {
+                home,
+                first,
+                driven: false,
+            };
+            tx_render::serve(engine, start, Box::new(directory), server);
         });
     drop(spawned);
     match decision.recv().unwrap_or(Decision::Exit(1)) {

@@ -93,6 +93,7 @@ impl Market {
         block_on(Sessions::start(
             Desktop::new("3.0.0-test", Limits::default()),
             Start {
+                driven: false,
                 home: Home::Unclaimed,
                 first: First::Plugin(self.launch(&[])),
             },
@@ -1432,6 +1433,7 @@ fn the_loop_wakes_a_plugin_whose_sleep_has_ended_and_draws_it() {
     let sessions = block_on(Sessions::start(
         Desktop::new("3.0.0-test", Limits::default()).timing(Arc::new(engine.clone())),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(market.launch(&[])),
         },
@@ -1468,6 +1470,7 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
     let sessions = block_on(Sessions::start(
         Desktop::new("3.0.0-test", Limits::default()),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Approval(approval),
         },
@@ -1509,6 +1512,7 @@ fn a_host_notice_has_no_deadline_and_a_tick_leaves_it_alone() {
     let mut sessions = block_on(Sessions::start(
         Desktop::new("3.0.0-test", Limits::default()),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Home,
         },

@@ -4,8 +4,8 @@ use tx_plugin::{Effect, Engine, Failure, Halted, Plugin};
 
 use crate::{
     Approval, Arrival, CELL, Clock, Delivery, Dimensions, Directory, Frame, Launch, Message,
-    Modifiers, Node, Opening, Pointed, Press, Reserved, Screen, Session, Size, Theme, approval,
-    diagnostic, layout,
+    Modifiers, Node, Opening, Pointed, Press, Recorded, Reserved, Screen, Session, Size, Theme,
+    approval, diagnostic, layout,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,7 @@ pub enum First<I> {
 pub struct Start<I> {
     pub home: Home,
     pub first: First<I>,
+    pub driven: bool,
 }
 
 enum Showing {
@@ -60,6 +61,8 @@ pub struct Sessions<E: Engine> {
     notice: Frame,
     clipboard: Option<String>,
     addresses: Vec<String>,
+    driven: bool,
+    recorded: Vec<Recorded>,
 }
 
 impl<E: Engine + Clone> Sessions<E> {
@@ -82,6 +85,8 @@ impl<E: Engine + Clone> Sessions<E> {
             notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
             clipboard: None,
             addresses: Vec::new(),
+            driven: start.driven,
+            recorded: Vec::new(),
         };
         match start.first {
             First::Home => sessions.home().await,
@@ -132,6 +137,27 @@ impl<E: Engine + Clone> Sessions<E> {
         std::mem::take(&mut self.addresses)
     }
 
+    pub fn recorded(&mut self) -> Vec<Recorded> {
+        std::mem::take(&mut self.recorded)
+    }
+
+    fn copy(&mut self, text: String) {
+        if self.driven {
+            self.recorded.push(Recorded::Clipboard(text));
+        } else {
+            self.clipboard = Some(text);
+        }
+    }
+
+    fn address(&mut self, addresses: Vec<String>) {
+        if self.driven {
+            self.recorded
+                .extend(addresses.into_iter().map(Recorded::Open));
+        } else {
+            self.addresses.extend(addresses);
+        }
+    }
+
     #[must_use]
     pub fn asked(&self) -> bool {
         self.engine
@@ -163,7 +189,7 @@ impl<E: Engine + Clone> Sessions<E> {
         };
         let followed = session.follow(message);
         let opens = session.opens();
-        self.addresses.extend(opens);
+        self.address(opens);
         followed
     }
 
@@ -236,15 +262,15 @@ impl<E: Engine + Clone> Sessions<E> {
 
     async fn effects(&mut self) {
         let opens = self.current_mut().map_or_else(Vec::new, Session::opens);
-        self.addresses.extend(opens);
+        self.address(opens);
         let effects = self.current_mut().map_or_else(Vec::new, Session::effects);
         let mut opened = None;
         let asked = self.asked();
         for effect in effects {
             match effect {
-                Effect::Clipboard(text) => self.clipboard = Some(text),
+                Effect::Clipboard(text) => self.copy(text),
                 Effect::Open(name) => opened = (!asked).then_some(name).or(opened),
-                Effect::Browse(address) => self.addresses.push(address),
+                Effect::Browse(address) => self.address(vec![address]),
             }
         }
         if let Some(name) = opened {

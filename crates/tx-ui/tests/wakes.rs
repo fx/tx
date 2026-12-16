@@ -59,6 +59,7 @@ impl Market {
         block_on(Sessions::start(
             Desktop::new("3.0.0-test", Limits::default()).serving(notify, Arc::new(Vec::new)),
             Start {
+                driven: false,
                 home: Home::Unclaimed,
                 first: First::Plugin(self.launch()),
             },
