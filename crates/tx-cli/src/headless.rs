@@ -104,9 +104,8 @@ impl Streams for Standard {
     }
 
     fn read(&mut self) -> Option<Vec<u8>> {
-        if self.stopped.load(Ordering::SeqCst) || !self.ask() {
-            return None;
-        }
+        let asked = !self.stopped.load(Ordering::SeqCst) && self.ask();
+        asked.then_some(())?;
         match self.fed.recv().ok()? {
             Fed::Chunk(chunk) => chunk,
             Fed::Stopped => None,
