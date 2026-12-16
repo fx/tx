@@ -6393,11 +6393,24 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tx-control",
  "tx-market",
  "tx-plugin",
  "tx-render",
  "tx-ui",
  "tx-update",
+]
+
+[[package]]
+name = "tx-control"
+version = "3.0.0"
+dependencies = [
+ "async-channel",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tx-plugin",
+ "tx-ui",
 ]
 
 [[package]]

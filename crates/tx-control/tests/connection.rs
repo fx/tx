@@ -1,0 +1,575 @@
+use std::{
+    fs,
+    io::{ErrorKind, Read, Write},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use tempfile::TempDir;
+use tx_control::{Bound, Bounds, Driver, Event, LINE_BOUND, accept, forward, run, send, user};
+use tx_plugin::Stopping;
+use tx_ui::{Message, Node, Press, Reach, Size, Steady, Theme, Update, layout};
+
+const SHORT: Duration = Duration::from_millis(300);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Runtime {
+    Still,
+    Spinning,
+    Full,
+}
+
+struct Served {
+    _directory: TempDir,
+    path: PathBuf,
+    keys: Arc<Mutex<Vec<String>>>,
+    stopping: Arc<Stopping>,
+    events: mpsc::Sender<Event>,
+    _bound: Bound,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        drop(self.events.send(Event::Closed));
+    }
+}
+
+fn screen(runtime: Runtime, size: Size, keys: &[String]) -> Node {
+    if runtime == Runtime::Full {
+        let row = "x".repeat(usize::from(size.columns));
+        return Node::col((0..size.rows).map(|_| Node::text(row.clone())).collect());
+    }
+    Node::text(format!("keys {}", keys.join(",")))
+}
+
+fn runtime(
+    kind: Runtime,
+    messages: &mpsc::Receiver<Message>,
+    frames: &async_channel::Sender<Update>,
+    keys: &Mutex<Vec<String>>,
+) {
+    let mut size = Size {
+        columns: 1,
+        rows: 1,
+    };
+    loop {
+        let message = if kind == Runtime::Spinning {
+            match messages.recv_timeout(Duration::from_millis(40)) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            let Ok(message) = messages.recv() else {
+                return;
+            };
+            Some(message)
+        };
+        let answered = match message {
+            Some(Message::Resize(resized)) => {
+                size = resized;
+                false
+            }
+            Some(Message::Press(Press::Key(key))) => {
+                keys.lock().expect("the keys").push(key.key);
+                true
+            }
+            Some(Message::Press(_)) => true,
+            _ => false,
+        };
+        let shown = keys.lock().expect("the keys").clone();
+        let update = Update {
+            frame: layout(&screen(kind, size, &shown), size, &Theme::DEFAULT),
+            answered,
+            plugin: None,
+            run: None,
+            clipboard: None,
+            open: Vec::new(),
+            recorded: Vec::new(),
+            reach: Reach::default(),
+            paced: None,
+            quit: false,
+        };
+        if frames.send_blocking(update).is_err() {
+            return;
+        }
+    }
+}
+
+fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+        .expect("the directory is the user's alone");
+    let path = directory.path().join("tx.sock");
+    let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
+    let (events, received) = mpsc::channel();
+    accept(listener, admitting, bounds, events.clone());
+    let (frames, updates) = async_channel::unbounded();
+    forward(updates, events.clone());
+    let keys = Arc::new(Mutex::new(Vec::new()));
+    let (to_runtime, messages) = mpsc::channel();
+    let recorded = Arc::clone(&keys);
+    thread::spawn(move || runtime(kind, &messages, &frames, &recorded));
+    let stopping = Arc::new(Stopping::new(Arc::new(Steady::started()), Box::new(|_| {})));
+    let stopped = Arc::clone(&stopping);
+    thread::spawn(move || {
+        let driver = Driver::new(
+            Rc::new(Steady::started()),
+            Box::new(move |message| drop(to_runtime.send(message))),
+            stopped,
+        );
+        run(driver, &received);
+    });
+    Served {
+        _directory: directory,
+        path,
+        keys,
+        stopping,
+        events,
+        _bound: bound,
+    }
+}
+
+fn bounds(open: usize) -> Bounds {
+    Bounds {
+        line: SHORT,
+        reply: SHORT,
+        open,
+    }
+}
+
+impl Served {
+    fn raw(&self, line: &[u8]) -> Vec<u8> {
+        let mut stream = self.connected();
+        stream.write_all(line).expect("the line is sent");
+        let mut reply = Vec::new();
+        stream
+            .read_to_end(&mut reply)
+            .expect("the reply is read to its end");
+        reply
+    }
+
+    fn says(&self, line: &str) -> String {
+        String::from_utf8(self.raw(format!("{line}\n").as_bytes())).expect("a UTF-8 reply")
+    }
+
+    fn connected(&self) -> UnixStream {
+        bounded(&self.path)
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.keys.lock().expect("the keys").clone()
+    }
+
+    fn settled(&self) {
+        assert!(self.says("wait 50 5000").starts_with("ok\n"));
+    }
+}
+
+fn bounded(path: &Path) -> UnixStream {
+    let stream = UnixStream::connect(path).expect("the socket answers");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("a read timeout");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .expect("a write timeout");
+    stream
+}
+
+fn closed_without_reply(mut stream: UnixStream) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("a read timeout");
+    let mut reply = Vec::new();
+    let read = stream.read_to_end(&mut reply);
+    assert!(
+        read.as_ref()
+            .map_or_else(|error| error.kind() == ErrorKind::ConnectionReset, |_| true),
+        "{read:?}"
+    );
+    assert_eq!(reply, b"");
+}
+
+fn timed<T>(act: impl FnOnce() -> T) -> (T, Duration) {
+    let started = Instant::now();
+    let result = act();
+    (result, started.elapsed())
+}
+
+#[test]
+fn commands_sent_one_at_a_time_take_effect_in_the_order_sent() {
+    let served = served(Runtime::Still, bounds(64), user());
+    served.settled();
+    assert_eq!(served.says("type a"), "ok\n");
+    assert_eq!(served.says("key b"), "ok\n");
+    assert_eq!(served.says("type cd"), "ok\n");
+    served.settled();
+    assert_eq!(served.keys(), ["a", "b", "c", "d"]);
+    let screen = served.says("screen");
+    assert!(screen.starts_with("ok\nkeys a,b,c,d\n"), "{screen}");
+    assert_eq!(screen.lines().count(), 25);
+}
+
+#[test]
+fn a_refused_command_a_long_line_and_one_that_is_not_utf8_are_answered_with_an_error() {
+    let served = served(Runtime::Still, bounds(64), user());
+    served.settled();
+    assert_eq!(
+        served.says("key enter hyper"),
+        "error unknown modifier \"hyper\"\n"
+    );
+    assert_eq!(served.says("size 0 24"), "error 0 is outside 1 to 1000\n");
+    assert_eq!(
+        served.says("paste a\\qb"),
+        "error \\q is not an escape: write \\\\, \\n, \\r or \\t\n"
+    );
+    let mut long = vec![b'a'; LINE_BOUND + 1];
+    long.push(b'\n');
+    let mut stream = served.connected();
+    drop(stream.write_all(&long));
+    let mut reply = Vec::new();
+    drop(stream.read_to_end(&mut reply));
+    assert_eq!(reply, b"error the line is longer than 4 MiB\n");
+    assert_eq!(served.raw(b"type \xff\n"), b"error the line is not UTF-8\n");
+    assert_eq!(served.keys(), Vec::<String>::new());
+    let screen = served.says("screen");
+    assert!(screen.starts_with("ok\nkeys\n"), "{screen}");
+}
+
+#[test]
+fn a_client_that_never_finishes_its_line_is_closed_and_stalls_no_one() {
+    let served = served(Runtime::Still, bounds(64), user());
+    served.settled();
+    let mut stalled = served.connected();
+    stalled.write_all(b"key a").expect("part of a line");
+    let (answer, took) = timed(|| served.says("key enter"));
+    assert_eq!(answer, "ok\n");
+    assert!(took < SHORT, "{took:?}");
+    let ((), waited) = timed(|| closed_without_reply(stalled));
+    assert!(waited <= SHORT + Duration::from_secs(1), "{waited:?}");
+    served.settled();
+    assert_eq!(served.keys(), ["enter"]);
+}
+
+#[test]
+fn a_client_that_never_reads_a_large_screen_is_abandoned_and_stalls_no_one() {
+    let served = served(Runtime::Full, bounds(64), user());
+    assert_eq!(served.says("size 1000 1000"), "ok\n");
+    assert_eq!(served.says("key a"), "ok\n");
+    let settled = served.says("wait 50 5000");
+    assert_eq!(settled.lines().count(), 1001);
+    let mut unread = served.connected();
+    unread.write_all(b"screen\n").expect("the line is sent");
+    let (answer, took) = timed(|| served.says("key enter"));
+    assert_eq!(answer, "ok\n");
+    assert!(took < SHORT, "{took:?}");
+    thread::sleep(SHORT + Duration::from_millis(200));
+    let mut partial = Vec::new();
+    unread
+        .read_to_end(&mut partial)
+        .expect("what was written before it was abandoned");
+    assert!(partial.starts_with(b"ok\n"));
+    assert!(partial.len() < 1000 * 1001, "{}", partial.len());
+}
+
+#[test]
+fn a_client_that_leaves_during_a_wait_frees_its_connection_and_changes_nothing() {
+    let served = served(Runtime::Spinning, bounds(1), user());
+    let mut leaving = served.connected();
+    leaving
+        .write_all(b"wait 250 60000\n")
+        .expect("the wait is sent");
+    thread::sleep(Duration::from_millis(100));
+    drop(leaving);
+    thread::sleep(Duration::from_millis(100));
+    let (screen, took) = timed(|| served.says("screen"));
+    assert!(screen.starts_with("ok\nkeys\n"), "{screen}");
+    assert!(took < SHORT, "{took:?}");
+}
+
+#[test]
+fn a_wait_holds_no_other_command_and_many_waits_are_answered_each_on_its_own() {
+    let served = served(Runtime::Spinning, bounds(64), user());
+    let mut first = served.connected();
+    first.write_all(b"wait 250 1500\n").expect("the first wait");
+    thread::sleep(Duration::from_millis(100));
+    for line in ["screen", "key enter", "effects"] {
+        let (answer, took) = timed(|| served.says(line));
+        assert!(answer.starts_with("ok\n"), "{line}: {answer}");
+        assert!(took < SHORT, "{line}: {took:?}");
+    }
+    let waiting: Vec<_> = (0..8)
+        .map(|_| {
+            let mut stream = served.connected();
+            stream.write_all(b"wait 250 400\n").expect("a wait");
+            stream
+        })
+        .collect();
+    for mut stream in waiting {
+        let mut reply = String::new();
+        stream
+            .read_to_string(&mut reply)
+            .expect("the wait is answered");
+        assert!(reply.starts_with("busy\nkeys enter\n"), "{reply}");
+    }
+    let mut reply = String::new();
+    first
+        .read_to_string(&mut reply)
+        .expect("the first wait is answered");
+    assert!(reply.starts_with("busy\n"), "{reply}");
+    assert_eq!(served.keys(), ["enter"]);
+}
+
+#[test]
+fn a_connection_past_the_bound_is_closed_at_once_and_the_open_ones_are_unaffected() {
+    let served = served(Runtime::Still, bounds(2), user());
+    served.settled();
+    let mut first = served.connected();
+    let second = served.connected();
+    thread::sleep(Duration::from_millis(50));
+    let ((), took) = timed(|| closed_without_reply(served.connected()));
+    assert!(took < SHORT, "{took:?}");
+    first
+        .write_all(b"screen\n")
+        .expect("the first finishes its line");
+    let mut reply = String::new();
+    first
+        .read_to_string(&mut reply)
+        .expect("the first is answered");
+    assert!(reply.starts_with("ok\n"), "{reply}");
+    drop(second);
+    thread::sleep(SHORT + Duration::from_millis(100));
+    assert!(served.says("screen").starts_with("ok\n"));
+}
+
+#[test]
+fn a_connection_from_another_user_is_closed_unread() {
+    let served = served(Runtime::Still, bounds(64), user() + 1);
+    let mut stream = served.connected();
+    drop(stream.write_all(b"key a\n"));
+    closed_without_reply(stream);
+    assert_eq!(served.keys(), Vec::<String>::new());
+}
+
+#[test]
+fn quit_is_answered_before_the_stop_is_asked_for() {
+    let served = served(Runtime::Still, bounds(64), user());
+    served.settled();
+    assert_eq!(served.says("quit"), "ok\n");
+    let started = Instant::now();
+    while !served.stopping.asked() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_wait_left_pending_when_the_driver_ends_is_closed_without_a_reply() {
+    let served = served(Runtime::Spinning, bounds(64), user());
+    let mut waiting = served.connected();
+    waiting.write_all(b"wait 250 60000\n").expect("the wait");
+    thread::sleep(Duration::from_millis(100));
+    served.events.send(Event::Closed).expect("the driver runs");
+    closed_without_reply(waiting);
+}
+
+fn words(line: &[&str]) -> Vec<String> {
+    line.iter().map(|word| (*word).to_owned()).collect()
+}
+
+#[test]
+fn the_client_prints_what_follows_the_status_and_reports_busy_and_errors() {
+    let served = served(Runtime::Still, bounds(64), user());
+    let mut out = Vec::new();
+    let patience = Duration::from_secs(5);
+    send(
+        &served.path,
+        &words(&["wait", "50", "5000"]),
+        user(),
+        patience,
+        &mut out,
+    )
+    .expect("the wait settles");
+    assert!(out.starts_with(b"keys\n"));
+    let mut out = Vec::new();
+    send(
+        &served.path,
+        &words(&["paste", "a\nb"]),
+        user(),
+        patience,
+        &mut out,
+    )
+    .expect("ok");
+    assert_eq!(out, b"");
+    let refused = send(
+        &served.path,
+        &words(&["key", "enter", "hyper"]),
+        user(),
+        patience,
+        &mut out,
+    );
+    assert_eq!(refused, Err(String::from("unknown modifier \"hyper\"")));
+    let (_busy, path) = fake(b"busy\nkeys\n", Duration::ZERO);
+    let mut out = Vec::new();
+    let busy = send(
+        &path,
+        &words(&["wait", "0", "0"]),
+        user(),
+        patience,
+        &mut out,
+    );
+    assert_eq!(busy, Err(String::from("the screen did not settle in time")));
+    assert_eq!(out, b"keys\n");
+}
+
+#[test]
+fn the_client_refuses_a_socket_of_another_user_and_reports_one_that_does_not_answer() {
+    let served = served(Runtime::Still, bounds(64), user());
+    let mut out = Vec::new();
+    let patience = Duration::from_secs(5);
+    let foreign = send(
+        &served.path,
+        &words(&["key", "a"]),
+        user() + 1,
+        patience,
+        &mut out,
+    );
+    assert_eq!(
+        foreign,
+        Err(format!(
+            "the socket at {} is served by another user; nothing was sent",
+            served.path.display()
+        ))
+    );
+    served.settled();
+    assert_eq!(served.keys(), Vec::<String>::new());
+    let missing = served.path.with_file_name("missing.sock");
+    let nothing = send(&missing, &words(&["screen"]), user(), patience, &mut out)
+        .expect_err("nothing answers");
+    assert!(
+        nothing.starts_with(&format!("nothing answers at {}: ", missing.display())),
+        "{nothing}"
+    );
+}
+
+fn fake(reply: &'static [u8], hold: Duration) -> (TempDir, PathBuf) {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("fake.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).expect("a fake server");
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut byte = [0; 1];
+            while stream
+                .read(&mut byte)
+                .is_ok_and(|count| count == 1 && byte[0] != b'\n')
+            {}
+            drop(stream.write_all(reply));
+            thread::sleep(hold);
+        }
+    });
+    (directory, path)
+}
+
+#[test]
+fn the_client_gives_up_on_a_reply_that_is_not_whole_or_not_a_reply_or_too_late() {
+    let mut out = Vec::new();
+    let screen = words(&["screen"]);
+    let (_cut, path) = fake(b"ok\npartial", Duration::ZERO);
+    let ended = send(&path, &screen, user(), SHORT, &mut out);
+    assert_eq!(
+        ended,
+        Err(format!(
+            "the connection to {} ended without a whole reply",
+            path.display()
+        ))
+    );
+    let (_empty, path) = fake(b"", Duration::ZERO);
+    assert!(send(&path, &screen, user(), SHORT, &mut out).is_err());
+    let (_strange, path) = fake(b"maybe\n", Duration::ZERO);
+    assert_eq!(
+        send(&path, &screen, user(), SHORT, &mut out),
+        Err(format!(
+            "{} answered with something that is not a reply",
+            path.display()
+        ))
+    );
+    let (_busy, path) = fake(b"busy\n", Duration::ZERO);
+    assert_eq!(
+        send(&path, &screen, user(), SHORT, &mut out),
+        Err(String::from("the application has not shown a frame yet"))
+    );
+    let (_slow, path) = fake(b"", Duration::from_secs(5));
+    let (late, took) = timed(|| send(&path, &screen, user(), SHORT, &mut out));
+    assert!(late.is_err());
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    let (_none, path) = fake(b"ok\n", Duration::ZERO);
+    assert!(send(&path, &screen, user(), Duration::ZERO, &mut out).is_err());
+}
+
+#[test]
+fn the_client_reports_a_line_it_could_not_send() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("closing.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).expect("a server that hangs up");
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            drop(stream);
+        }
+    });
+    let mut out = Vec::new();
+    let huge = vec![String::from("paste"), "x".repeat(8 * 1024 * 1024)];
+    let failed = send(&path, &huge, user(), SHORT, &mut out).expect_err("the line is not sent");
+    assert!(
+        failed.starts_with(&format!("cannot send to {}: ", path.display())),
+        "{failed}"
+    );
+}
+
+#[test]
+fn a_client_that_leaves_during_a_wait_is_reported_as_gone_long_before_its_wait_would_end() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("tx.sock");
+    let (_bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
+    let (events, received) = mpsc::channel();
+    accept(listener, user(), bounds(64), events);
+    let patience = Duration::from_secs(5);
+    for _ in 0..100 {
+        let mut leaving = bounded(&path);
+        leaving
+            .write_all(b"wait 250 60000\n")
+            .expect("the wait is sent");
+        let Ok(Event::Command { client, reply, .. }) = received.recv_timeout(patience) else {
+            panic!("the wait reaches the driver");
+        };
+        drop(leaving);
+        let Ok(Event::Left(gone)) = received.recv_timeout(patience) else {
+            panic!("the departure is reported");
+        };
+        assert_eq!(gone, client);
+        drop(reply);
+    }
+}
+
+#[test]
+fn many_clients_that_leave_during_long_waits_leave_the_driver_answering() {
+    let served = served(Runtime::Spinning, bounds(64), user());
+    for _ in 0..100 {
+        let mut leaving = served.connected();
+        leaving
+            .write_all(b"wait 250 60000\n")
+            .expect("the wait is sent");
+        drop(leaving);
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert!(served.says("wait 0 5000").starts_with("ok\nkeys\n"));
+    assert!(served.says("screen").starts_with("ok\nkeys\n"));
+}

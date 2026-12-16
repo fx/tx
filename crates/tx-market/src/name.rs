@@ -1,6 +1,6 @@
 use std::path::Path;
 
-pub const RESERVED: [&str; 2] = ["marketplace", "update"];
+pub const RESERVED: [&str; 3] = ["marketplace", "update", "drive"];
 
 #[must_use]
 pub fn is_name(name: &str) -> bool {

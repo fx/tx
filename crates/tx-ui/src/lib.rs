@@ -16,6 +16,7 @@ mod serve;
 mod session;
 mod sessions;
 mod theme;
+mod timing;
 mod width;
 
 pub use approval::{Approval, Directory, Located, Opening, admitted, fits, grant, refusal, screen};
@@ -47,10 +48,11 @@ pub use pointer::{
 pub use proportions::{Arrival, CELL, Dimensions, Fingerprint, PROPORTIONS_BOUND, Proportions};
 pub use remote::{Command, DRAWN_BOUND, Decode, IN_FLIGHT, KEPT_BOUND, Remote, Shown, requested};
 pub use selection::{Selection, Shape};
-pub use serve::{Inbox, Message, Update, Waited, Waiting, serve};
+pub use serve::{Inbox, Message, Recorded, Update, Waited, Waiting, serve};
 #[cfg(not(target_family = "wasm"))]
 pub use session::Steady;
 pub use session::{Clock, KEYS, Launch, Session, diagnostic, unclaimed, unclaimed_on_the_web};
 pub use sessions::{First, Home, Sessions, Start};
 pub use theme::{Appearance, Highlight, Highlights, Hue, Hues, Ink, Theme, Variable, Variables};
+pub use timing::{Answer, Report, Timings};
 pub use width::{clusters, width};

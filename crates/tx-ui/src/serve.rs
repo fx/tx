@@ -61,6 +61,12 @@ impl Held<'_> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recorded {
+    Clipboard(String),
+    Open(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Update {
     pub frame: Frame,
     pub answered: bool,
@@ -68,6 +74,7 @@ pub struct Update {
     pub run: Option<u64>,
     pub clipboard: Option<String>,
     pub open: Vec<String>,
+    pub recorded: Vec<Recorded>,
     pub reach: Reach,
     pub paced: Option<u64>,
     pub quit: bool,
@@ -80,6 +87,7 @@ impl Update {
             answered: self.answered || newer.answered,
             clipboard: newer.clipboard.or(self.clipboard),
             open: [self.open, newer.open].concat(),
+            recorded: [self.recorded, newer.recorded].concat(),
             reach: self.reach.merged(newer.reach),
             quit: self.quit || newer.quit,
             ..newer
@@ -99,6 +107,7 @@ fn update<E: Engine + Clone>(
         run: sessions.run(),
         clipboard: sessions.clipboard(),
         open: sessions.opens(),
+        recorded: sessions.recorded(),
         reach: Reach {
             screen: sessions.screen(),
             held: sessions.holds_pointer(),

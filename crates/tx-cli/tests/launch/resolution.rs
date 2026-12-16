@@ -61,7 +61,12 @@ fn help_lists_the_host_commands_and_every_plugin_that_owns_its_name() {
             plugins,
             "  notes     Notes kept beside the code\n  b\n  launcher  Pick a plugin\n\nkeys in the application: F8 reload   F9 home   F10 quit\n"
         );
-        for command in ["  marketplace  ", "  update  "] {
+        for command in [
+            "  marketplace  ",
+            "  update  ",
+            "  drive  ",
+            "tx drive serve <socket>",
+        ] {
             assert!(ran.out.contains(command), "{ran:?}");
         }
     }
@@ -164,6 +169,19 @@ fn update_is_reserved_for_the_host() {
     let ran = sandbox.run(&["update", "--bogus"]);
     assert_eq!(ran.code, Some(1));
     assert!(ran.err.starts_with("usage: tx update"), "{ran:?}");
+}
+
+#[test]
+fn drive_is_reserved_for_the_host() {
+    let sandbox = Sandbox::new();
+    sandbox.marketplace(
+        "drive",
+        &plugin("drive", "n.ts"),
+        &[("n.ts", "tx.command(() => 0);\n")],
+    );
+    let ran = sandbox.run(&["drive", "--bogus"]);
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.starts_with("usage: tx drive serve"), "{ran:?}");
 }
 
 #[test]

@@ -143,6 +143,7 @@ fn served<E: Engine + Clone>(
     let sessions = block_on(Sessions::start(
         engine,
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(launch.clone()),
         },

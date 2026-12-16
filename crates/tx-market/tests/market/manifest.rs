@@ -67,6 +67,7 @@ fn plugin_names_are_checked() {
     );
     assert!(content_error(&manifest(&plugin("marketplace", "a.ts"))).contains("reserved"));
     assert!(content_error(&manifest(&plugin("update", "a.ts"))).contains("reserved"));
+    assert!(content_error(&manifest(&plugin("drive", "a.ts"))).contains("reserved"));
     assert_eq!(
         content_error(&manifest(&format!(
             "{},{}",

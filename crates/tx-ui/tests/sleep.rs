@@ -280,6 +280,7 @@ fn served(source: &str, script: Vec<Waited>) -> (Vec<String>, Paced) {
     let sessions = block_on(Sessions::start(
         engine(&clock, &Kept::default()),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(market.launch()),
         },

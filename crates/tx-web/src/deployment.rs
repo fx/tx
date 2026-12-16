@@ -270,6 +270,7 @@ pub async fn opening<F: Fetch, I>(
 ) -> (Start<I>, Deployed) {
     let deployed = Deployed::read(fetch, ledger).await;
     let start = Start {
+        driven: false,
         home: deployed.home(),
         first: first(&deployed, query),
     };

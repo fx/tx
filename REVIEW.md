@@ -44,3 +44,7 @@ Use the [plugin guide](docs/manual/plugins.md) as the practical reference. For c
 - A failing or refused plugin shows a diagnostic with its reason and remedy, and does not stop another plugin from running.
 - Marketplace names and plugin names are safe and unique, and every entry, module and asset resolves inside its marketplace.
 - Observable behaviour has tests, on both targets where it differs, coverage stays at 100% outside the excluded crates, and `mise run check` passes.
+
+## Driving Without a Window
+
+- Removing a driven socket — the socket at exit, a stale socket being replaced, or the temporary name the socket is bound under — is a comparison of device and inode against an entry the server holds open, followed by `unlinkat` through the opened directory, exactly as [Architecture: Driving Without a Window](docs/specs/architecture/index.md#driving-without-a-window) sets the standard. Linux has no atomic unlink-if-same-inode call, and processes of the same user are inside the trust boundary: the socket's directory must be owned by the user and writable by neither its group nor others, so only a process with the user's own file access can act in the window between the comparison and the `unlinkat`. That window is not a finding. This does not exempt removing, renaming or replacing anything whose identity was not compared against an entry the server holds open at the moment of comparison, and it does not exempt anything another user could reach.

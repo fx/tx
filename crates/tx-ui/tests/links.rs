@@ -894,6 +894,7 @@ fn opens_leave_the_session_with_the_next_update() {
     let sessions = block_on(Sessions::start(
         Desktop::new("3.0.0-test", Limits::default()),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(market.launch()),
         },
@@ -1003,6 +1004,7 @@ fn stalled(view: &str) -> (Market, Sessions<Stalled>) {
     let sessions = block_on(Sessions::start(
         Stalled(Desktop::new("3.0.0-test", Limits::default())),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(market.launch()),
         },
@@ -1104,6 +1106,7 @@ fn nothing_opens_while_no_plugin_s_screen_is_shown() {
     let mut sessions = block_on(Sessions::start(
         Desktop::new("3.0.0-test", Limits::default()),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Home,
         },

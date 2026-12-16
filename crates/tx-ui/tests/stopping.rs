@@ -190,6 +190,7 @@ impl World {
         block_on(Sessions::start(
             self.routed.clone(),
             Start {
+                driven: false,
                 home: Home::Unclaimed,
                 first: First::Plugin(first.clone()),
             },
@@ -600,6 +601,7 @@ fn an_engine_that_stops_its_plugins_itself_quits_at_once() {
     let sessions = block_on(Sessions::start(
         desktop,
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(notes),
         },

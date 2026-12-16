@@ -391,6 +391,7 @@ fn the_loop_sends_one_update_per_drawn_frame_and_none_for_a_frame_that_delivered
     let sessions = block_on(Sessions::start(
         engine.clone(),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Plugin(launch()),
         },
@@ -438,6 +439,7 @@ fn a_frame_drawn_while_no_plugin_is_shown_delivers_nothing() {
     let mut sessions = block_on(Sessions::start(
         Streaming::default(),
         Start {
+            driven: false,
             home: Home::Unclaimed,
             first: First::Home,
         },
