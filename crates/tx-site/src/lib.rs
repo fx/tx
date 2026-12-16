@@ -253,11 +253,21 @@ pub fn specs(repository: &Path) -> Result<Vec<Spec>, String> {
         fs::read_dir(&directory),
         format_args!("cannot read {}", directory.display()),
     )?;
-    let mut names: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_dir())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = describe(
+            entry,
+            format_args!("cannot read an entry of {}", directory.display()),
+        )?;
+        let path = entry.path();
+        let metadata = describe(
+            fs::metadata(&path),
+            format_args!("cannot read {}", path.display()),
+        )?;
+        if metadata.is_dir() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
     names.sort_unstable();
     names
         .into_iter()

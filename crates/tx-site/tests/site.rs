@@ -508,6 +508,19 @@ fn the_specs_are_listed_by_directory_with_their_titles() {
     );
     fs::write(place.path().join(SPECS).join("ui/index.md"), "#\n").expect("a spec");
     assert!(specs(place.path()).is_err());
+    let dangling = place.path().join(SPECS).join("gone");
+    symlink(place.path().join("nowhere"), &dangling).expect("a dangling link");
+    let unreadable = specs(place.path()).expect_err("an entry that cannot be read");
+    assert!(
+        unreadable.starts_with(&format!("cannot read {}: ", dangling.display())),
+        "{unreadable}"
+    );
+    assert!(
+        built(&place, "out")
+            .expect_err("an entry that cannot be read")
+            .starts_with("cannot read ")
+    );
+    fs::remove_file(&dangling).expect("the link is removed");
     fs::remove_file(place.path().join(SPECS).join("ui/index.md")).expect("the spec is removed");
     assert!(
         specs(place.path())
