@@ -40,7 +40,7 @@ fn the_mode_set_before_binding_is_masked_by_the_umask_and_checked_after() {
     assert_eq!(mode_under(0o000), Ok(0o600));
     let refused = mode_under(0o277).expect_err("a socket its owner cannot write is refused");
     assert!(
-        refused.ends_with("the socket was created with mode 400, not 600"),
+        refused.ends_with("the umask would create the socket with mode 400, not 600"),
         "{refused}"
     );
 }

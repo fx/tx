@@ -1,14 +1,12 @@
 use std::{
     cell::RefCell,
     fs, io,
-    os::{
-        fd::OwnedFd,
-        unix::{
-            fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
-            net::{UnixListener, UnixStream},
-        },
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
+        net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
+    slice,
 };
 
 use rustix::{
@@ -16,7 +14,7 @@ use rustix::{
     io::Errno,
 };
 use tempfile::TempDir;
-use tx_control::{Bound, Kind, acceptable, admitted, replaceable, started, user};
+use tx_control::{Bound, Kind, Step, acceptable, admitted, replaceable, temporary, user};
 
 fn private() -> TempDir {
     let directory = tempfile::tempdir().expect("a temporary directory");
@@ -86,14 +84,17 @@ fn binding_and_connecting_go_through_the_open_directory_however_its_path_changes
     let directory = opened(&first);
     let moved = root.path().join("moved");
     fs::rename(&first, &moved).expect("the directory is renamed after it was opened");
-    let (bound, _listener) = Bound::within(directory, "tx.sock".as_ref(), user(), &started)
+    let (bound, _listener) =
+        Bound::within(directory, "tx.sock".as_ref(), user(), &temporary, &|_| {
+            Ok(())
+        })
         .expect("the socket is bound");
     assert!(moved.join("tx.sock").exists());
     assert!(!first.exists());
     UnixStream::connect(moved.join("tx.sock")).expect("the socket answers at its new path");
     let again = opened(&moved);
     fs::rename(&moved, root.path().join("again")).expect("the directory moves once more");
-    let live = Bound::within(again, "tx.sock".as_ref(), user(), &started)
+    let live = Bound::within(again, "tx.sock".as_ref(), user(), &temporary, &|_| Ok(()))
         .err()
         .expect("a live socket is refused");
     assert_eq!(
@@ -343,9 +344,16 @@ fn entries(directory: &Path) -> Vec<String> {
 #[test]
 fn a_failure_after_binding_leaves_nothing_of_the_socket_behind() {
     let root = private();
-    let failed = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &|_| {
-        Err(Errno::NOMEM.into())
-    })
+    let failed = Bound::within(
+        opened(root.path()),
+        "tx.sock".as_ref(),
+        user(),
+        &temporary,
+        &|step| match step {
+            Step::Listening(_) => Err(Errno::NOMEM.into()),
+            _ => Ok(()),
+        },
+    )
     .err()
     .expect("a failure after binding is reported");
     assert!(failed.starts_with("cannot serve tx.sock: "), "{failed}");
@@ -353,19 +361,27 @@ fn a_failure_after_binding_leaves_nothing_of_the_socket_behind() {
 }
 
 #[test]
-fn a_name_taken_before_the_socket_is_moved_there_is_left_and_nothing_of_ours_stays() {
+fn a_name_taken_before_the_socket_is_put_there_is_left_and_nothing_of_ours_stays() {
     let root = private();
     let path = root.path().join("tx.sock");
-    let filed = |socket: &OwnedFd| -> io::Result<()> {
-        fs::write(&path, "put there by another process")?;
-        started(socket)
+    let filed = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(_) = step {
+            fs::write(&path, "put there by another process")?;
+        }
+        Ok(())
     };
-    let refused = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &filed)
-        .err()
-        .expect("a taken name is refused");
+    let refused = Bound::within(
+        opened(root.path()),
+        "tx.sock".as_ref(),
+        user(),
+        &temporary,
+        &filed,
+    )
+    .err()
+    .expect("a taken name is refused");
     assert_eq!(
         refused,
-        "cannot serve tx.sock: something took the name before the socket was moved there; it is left as it was"
+        "cannot serve tx.sock: something took the name before the socket was put there; it is left as it was"
     );
     assert_eq!(
         fs::read_to_string(&path).expect("the file"),
@@ -374,11 +390,19 @@ fn a_name_taken_before_the_socket_is_moved_there_is_left_and_nothing_of_ours_sta
     assert_eq!(entries(root.path()), ["tx.sock"]);
     fs::remove_file(&path).expect("the file is cleared");
     let other: RefCell<Option<UnixListener>> = RefCell::new(None);
-    let socketed = |socket: &OwnedFd| -> io::Result<()> {
-        *other.borrow_mut() = Some(UnixListener::bind(&path)?);
-        started(socket)
+    let socketed = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(_) = step {
+            *other.borrow_mut() = Some(UnixListener::bind(&path)?);
+        }
+        Ok(())
     };
-    let refused = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &socketed);
+    let refused = Bound::within(
+        opened(root.path()),
+        "tx.sock".as_ref(),
+        user(),
+        &temporary,
+        &socketed,
+    );
     assert!(refused.is_err());
     let inode = fs::symlink_metadata(&path).expect("the other socket").ino();
     assert_eq!(entries(root.path()), ["tx.sock"]);
@@ -394,11 +418,238 @@ fn a_name_taken_before_the_socket_is_moved_there_is_left_and_nothing_of_ours_sta
 #[test]
 fn a_served_socket_appears_only_at_its_name_and_only_it_is_removed_at_exit() {
     let root = private();
-    let (bound, _listener) =
-        Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &started)
-            .expect("the socket is bound");
+    let (bound, _listener) = Bound::within(
+        opened(root.path()),
+        "tx.sock".as_ref(),
+        user(),
+        &temporary,
+        &|_| Ok(()),
+    )
+    .expect("the socket is bound");
     assert_eq!(entries(root.path()), ["tx.sock"]);
     UnixStream::connect(root.path().join("tx.sock")).expect("it answers at its name");
     drop(bound);
+    assert_eq!(entries(root.path()), Vec::<String>::new());
+}
+
+fn served(
+    root: &Path,
+    between: &dyn Fn(Step<'_>) -> io::Result<()>,
+) -> Result<(Bound, UnixListener), String> {
+    Bound::within(
+        opened(root),
+        "tx.sock".as_ref(),
+        user(),
+        &temporary,
+        between,
+    )
+}
+
+const UNCONFIRMED: &str = "cannot serve tx.sock: the socket made under a temporary name could not be confirmed as this process's own; what is there is left as it was";
+
+#[test]
+fn a_temporary_name_replaced_by_a_file_after_binding_is_left_and_nothing_is_linked() {
+    let root = private();
+    let hidden = RefCell::new(String::new());
+    let replaced = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(name) = step {
+            let path = root.path().join(name);
+            fs::remove_file(&path)?;
+            fs::write(&path, "put there by another process")?;
+            *hidden.borrow_mut() = name.to_string_lossy().into_owned();
+        }
+        Ok(())
+    };
+    assert_eq!(
+        served(root.path(), &replaced).err().expect("refused"),
+        UNCONFIRMED
+    );
+    let hidden = hidden.into_inner();
+    assert_eq!(entries(root.path()), slice::from_ref(&hidden));
+    assert_eq!(
+        fs::read_to_string(root.path().join(&hidden)).expect("the file is left"),
+        "put there by another process"
+    );
+}
+
+#[test]
+fn a_temporary_name_replaced_by_another_socket_after_binding_is_left_and_nothing_is_linked() {
+    let root = private();
+    let other: RefCell<Option<(UnixListener, UnixStream, u64, String)>> = RefCell::new(None);
+    let replaced = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(name) = step {
+            let path = root.path().join(name);
+            let waiting = UnixStream::connect(&path)?;
+            fs::remove_file(&path)?;
+            let listener = UnixListener::bind(&path)?;
+            let inode = fs::symlink_metadata(&path)?.ino();
+            let name = name.to_string_lossy().into_owned();
+            *other.borrow_mut() = Some((listener, waiting, inode, name));
+        }
+        Ok(())
+    };
+    assert_eq!(
+        served(root.path(), &replaced).err().expect("refused"),
+        UNCONFIRMED
+    );
+    let (listener, _waiting, inode, hidden) = other.into_inner().expect("the name was replaced");
+    assert_eq!(entries(root.path()), slice::from_ref(&hidden));
+    assert_eq!(
+        fs::symlink_metadata(root.path().join(&hidden))
+            .expect("the other socket is left")
+            .ino(),
+        inode
+    );
+    drop(listener);
+}
+
+#[test]
+fn a_temporary_name_swapped_once_the_socket_is_confirmed_changes_nothing_that_is_linked() {
+    let root = private();
+    let hidden = RefCell::new(String::new());
+    let swapped = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Proven(name) = step {
+            let path = root.path().join(name);
+            fs::rename(&path, root.path().join("elsewhere"))?;
+            fs::write(&path, "put there by another process")?;
+            *hidden.borrow_mut() = name.to_string_lossy().into_owned();
+        }
+        Ok(())
+    };
+    let (bound, _listener) = served(root.path(), &swapped).expect("the confirmed socket is served");
+    let hidden = hidden.into_inner();
+    let socket = root.path().join("tx.sock");
+    assert_eq!(
+        fs::symlink_metadata(&socket).expect("the socket").ino(),
+        fs::symlink_metadata(root.path().join("elsewhere"))
+            .expect("the socket under the name it was moved to")
+            .ino()
+    );
+    UnixStream::connect(&socket).expect("it answers at its name");
+    drop(bound);
+    assert!(!socket.exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join(&hidden)).expect("the file is left"),
+        "put there by another process"
+    );
+    let mut left = vec![String::from("elsewhere"), hidden];
+    left.sort();
+    assert_eq!(entries(root.path()), left);
+}
+
+#[test]
+fn a_temporary_name_already_taken_is_passed_over_and_none_is_used_without_limit() {
+    let root = private();
+    let taken = root.path().join(".taken");
+    fs::write(&taken, "left over").expect("a file under the first name tried");
+    let tried = RefCell::new(0);
+    let names = || -> io::Result<std::ffi::OsString> {
+        *tried.borrow_mut() += 1;
+        Ok(if *tried.borrow() == 1 {
+            ".taken"
+        } else {
+            ".fresh"
+        }
+        .into())
+    };
+    let (bound, _listener) = Bound::within(
+        opened(root.path()),
+        "tx.sock".as_ref(),
+        user(),
+        &names,
+        &|_| Ok(()),
+    )
+    .expect("a fresh name is used");
+    assert_eq!(*tried.borrow(), 2);
+    assert_eq!(entries(root.path()), [".taken", "tx.sock"]);
+    drop(bound);
+    let always = || -> io::Result<std::ffi::OsString> { Ok(".taken".into()) };
+    let refusal = Bound::within(
+        opened(root.path()),
+        "tx.sock".as_ref(),
+        user(),
+        &always,
+        &|_| Ok(()),
+    )
+    .err()
+    .expect("a name that is always taken is refused");
+    assert_eq!(
+        refusal,
+        "cannot serve tx.sock: every temporary name tried for the socket was taken; each is left as it was"
+    );
+    assert_eq!(entries(root.path()), [".taken"]);
+    assert_eq!(fs::read_to_string(&taken).expect("the file"), "left over");
+}
+
+#[test]
+fn temporary_names_are_hidden_and_unpredictable() {
+    let first = temporary().expect("a name");
+    let second = temporary().expect("another name");
+    assert_ne!(first, second);
+    for name in [first, second] {
+        let name = name.into_string().expect("a readable name");
+        let random = name.strip_prefix(".tx-drive-").expect("a hidden name");
+        assert_eq!(random.len(), 32);
+        assert!(random.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+}
+
+#[test]
+fn connections_already_waiting_neither_confirm_the_socket_nor_stop_it_being_confirmed() {
+    let root = private();
+    let waiting: RefCell<Vec<UnixStream>> = RefCell::new(Vec::new());
+    let early = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(name) = step {
+            let path = root.path().join(name);
+            let mut silent = waiting.borrow_mut();
+            silent.push(UnixStream::connect(&path)?);
+            let mut guessing = UnixStream::connect(&path)?;
+            io::Write::write_all(&mut guessing, &[0; 16])?;
+            silent.push(guessing);
+        }
+        Ok(())
+    };
+    let (bound, _listener) = served(root.path(), &early).expect("the socket is confirmed");
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    drop(bound);
+    assert_eq!(entries(root.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_stale_socket_replaced_while_it_is_checked_is_left() {
+    let root = private();
+    let path = root.path().join("tx.sock");
+    stale(&path);
+    let replaced = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Checked(_) = step {
+            fs::remove_file(&path)?;
+            fs::write(&path, "put there by another process")?;
+        }
+        Ok(())
+    };
+    assert_eq!(
+        served(root.path(), &replaced).err().expect("refused"),
+        "cannot serve tx.sock: what is there changed while it was checked; it is left as it was"
+    );
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    assert_eq!(
+        fs::read_to_string(&path).expect("the file is left"),
+        "put there by another process"
+    );
+}
+
+#[test]
+fn a_socket_whose_mode_is_not_owner_only_once_confirmed_is_refused_and_removed() {
+    let root = private();
+    let loosened = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(name) = step {
+            fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(0o200))?;
+        }
+        Ok(())
+    };
+    assert_eq!(
+        served(root.path(), &loosened).err().expect("refused"),
+        "cannot serve tx.sock: the socket was created with mode 200, not 600"
+    );
     assert_eq!(entries(root.path()), Vec::<String>::new());
 }
