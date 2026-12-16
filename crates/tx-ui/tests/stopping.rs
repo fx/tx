@@ -597,3 +597,43 @@ fn a_write_still_being_performed_when_the_stop_ends_lands_before_the_quit_is_sen
     );
     assert_eq!(world.lines(), ["tx: notes did not finish stopping"]);
 }
+
+#[test]
+fn a_quit_while_the_reloaded_plugins_handler_runs_quits_instead_of_starting_it_afresh() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = world.sessions(&notes, &[&notes]);
+    let quitting = Arc::clone(&world.stopping);
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |key| {
+        if key == "draft" {
+            quitting.quit(Some(130));
+        }
+    }));
+    let stopping = Arc::clone(&world.stopping);
+    let plugin = notes.plugin.clone();
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            key("a"),
+            Box::new(move || {
+                assert!(stopping.reload(&plugin));
+                Waited::Message(Message::Stopping(Duration::ZERO))
+            }) as Step,
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    let last = updates.last().expect("an update");
+    assert!(last.quit);
+    assert_eq!(text(last), "a 2");
+    assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
+    assert_eq!(world.stopping.status(), Some(130));
+}

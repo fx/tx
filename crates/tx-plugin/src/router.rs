@@ -660,6 +660,14 @@ impl<E: Engine> Pool<E> {
         };
     }
 
+    fn renewed(&mut self, stopping: &Stopping, about: Option<&Identity>) -> bool {
+        stopping.current().is_some_and(|request| {
+            let changed = request.serial != self.halting.serial;
+            self.begin(stopping, &request, about);
+            changed
+        })
+    }
+
     fn next_notified(&mut self, stopping: &Stopping) -> Option<(Caller, E::Isolate)> {
         loop {
             let caller = self.halting.queue.front()?.clone();
@@ -725,12 +733,18 @@ async fn halt<E: Engine + Clone>(pool: &Shared<E>, about: Option<Identity>) -> H
         let next = pool.borrow_mut().next_notified(&stopping);
         if let Some((caller, isolate)) = next {
             notify(pool, caller, isolate).await;
+            if pool.borrow_mut().renewed(&stopping, about.as_ref()) {
+                continue;
+            }
         }
         if stopping.over() {
             break;
         }
         resumed(pool).await;
         pump(pool).await;
+        if pool.borrow_mut().renewed(&stopping, about.as_ref()) {
+            continue;
+        }
         let (queued, settled) = pool.borrow().halting_state();
         if queued {
             continue;

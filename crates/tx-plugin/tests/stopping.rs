@@ -1259,3 +1259,95 @@ fn an_entry_module_still_waiting_when_the_stop_ends_is_stopped_without_a_line() 
     );
     assert_eq!(world.lines(), Vec::<String>::new());
 }
+
+fn quit_on_write(world: &World, key: &'static str, status: Option<u8>) {
+    let stopping = Arc::clone(&world.stopping);
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |_, written| {
+        if written == key {
+            stopping.quit(status);
+        }
+        Ok(())
+    }));
+}
+
+fn writes_of(world: &World, scope: &str) -> usize {
+    world
+        .log
+        .order()
+        .iter()
+        .filter(|line| line.starts_with(scope))
+        .count()
+}
+
+#[test]
+fn a_quit_while_a_reloaded_plugins_handler_runs_notifies_every_other_plugin_once_and_quits() {
+    for status in [None, Some(143)] {
+        let world = world();
+        let notes = world.plugin("notes", &screen(&writes("draft")));
+        let clock = world.plugin("clock", &screen(&writes("stopped")));
+        let timer = world.plugin("timer", &screen(&writes("stopped")));
+        let _clock = world.start(&clock);
+        let _notes = world.start(&notes);
+        let _timer = world.start(&timer);
+        quit_on_write(&world, "draft", status);
+        assert!(world.stopping.reload(&notes));
+        assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+        assert_eq!(world.stored("notes", "draft").as_deref(), Some("0"));
+        assert_eq!(writes_of(&world, "tools/clock stopped="), 1);
+        assert_eq!(writes_of(&world, "tools/timer stopped="), 1);
+        assert_eq!(writes_of(&world, "tools/notes "), 1);
+        assert_eq!(world.started(), ["clock", "notes", "timer"]);
+        assert_eq!(world.stopping.status(), status);
+        assert!(!world.stopping.asked());
+    }
+}
+
+#[test]
+fn a_reload_asked_for_during_the_quit_that_took_over_a_reload_is_ignored() {
+    let world = world();
+    let notes = world.plugin("notes", &screen(&writes("draft")));
+    let clock = world.plugin(
+        "clock",
+        &screen("async () => { await tx.sleep(800); await tx.storage.write(\"stopped\", count); }"),
+    );
+    let _clock = world.start(&clock);
+    let _notes = world.start(&notes);
+    quit_on_write(&world, "draft", None);
+    assert!(world.stopping.reload(&notes));
+    assert!(matches!(world.halt(Some(&notes)), Halted::Waiting(_)));
+    assert!(!world.stopping.reload(&notes));
+    world.clock.at(800);
+    assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+    assert_eq!(writes_of(&world, "tools/clock stopped="), 1);
+    assert_eq!(world.started(), ["clock", "notes"]);
+}
+
+#[test]
+fn a_second_quit_during_the_quit_that_took_over_a_reload_ends_the_wait_at_once() {
+    let world = world();
+    let notes = world.plugin("notes", &screen(&writes("draft")));
+    let clock = world.plugin(
+        "clock",
+        &screen("async () => { await tx.sleep(800); await tx.storage.write(\"stopped\", count); }"),
+    );
+    let _clock = world.start(&clock);
+    let _notes = world.start(&notes);
+    quit_on_write(&world, "draft", None);
+    assert!(world.stopping.reload(&notes));
+    assert!(matches!(world.halt(Some(&notes)), Halted::Waiting(_)));
+    world.stopping.quit(None);
+    assert_eq!(world.halt(Some(&notes)), Halted::Quit);
+    assert_eq!(world.stored("clock", "stopped"), None);
+    assert_eq!(
+        world.lines(),
+        [
+            "tx: notes did not finish stopping",
+            "tx: clock did not finish stopping"
+        ]
+    );
+    assert_eq!(world.started(), ["clock", "notes"]);
+}
