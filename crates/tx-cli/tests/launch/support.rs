@@ -1,12 +1,17 @@
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
+use rustix::process::Pid;
 use tempfile::TempDir;
 
 pub const WINDOW_FAILED: &str = "tx: failed to open a window";
+const READY: Duration = Duration::from_secs(30);
 
 pub struct Sandbox {
     root: TempDir,
@@ -131,4 +136,116 @@ pub fn git(directory: &Path, arguments: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+pub struct Served {
+    pub sandbox: Sandbox,
+    pub socket: PathBuf,
+    child: Running,
+}
+
+struct Running(Option<Child>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            drop(child.kill());
+            drop(child.wait());
+        }
+    }
+}
+
+pub fn demo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo")
+}
+
+impl Sandbox {
+    pub fn runtime(&self) -> PathBuf {
+        let runtime = self.path("runtime");
+        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))
+            .expect("the runtime directory is the user's alone");
+        runtime
+    }
+
+    pub fn approved(&self, marketplace: &str) {
+        let ran = self.run(&["marketplace", "approve", marketplace, "--approve"]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+
+    pub fn with_demo(&self) {
+        let path = demo().display().to_string();
+        let ran = self.run(&["marketplace", "add", "--approve", &path]);
+        assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+
+    pub fn serve(self, args: &[&str]) -> Served {
+        let socket = self.runtime().join("tx.sock");
+        Served::at(self, socket, args)
+    }
+}
+
+impl Served {
+    pub fn at(sandbox: Sandbox, socket: PathBuf, args: &[&str]) -> Self {
+        Self::with(sandbox, socket, args, &[])
+    }
+
+    pub fn with(sandbox: Sandbox, socket: PathBuf, args: &[&str], vars: &[(&str, &str)]) -> Self {
+        let path = socket.display().to_string();
+        let mut serving = vec!["drive", "serve", path.as_str()];
+        serving.extend_from_slice(args);
+        let mut command = sandbox.command(&serving);
+        command.envs(vars.iter().copied()).stdin(Stdio::piped());
+        let mut child = command.spawn().expect("tx starts");
+        let started = Instant::now();
+        while !socket.exists() {
+            if let Some(status) = child.try_wait().expect("the server is checked") {
+                let output = child.wait_with_output().expect("the server's output");
+                panic!("tx drive serve exited {status}: {:?}", Ran::from(output));
+            }
+            assert!(started.elapsed() < READY, "the socket did not appear");
+            thread::sleep(Duration::from_millis(10));
+        }
+        Self {
+            sandbox,
+            socket,
+            child: Running(Some(child)),
+        }
+    }
+
+    pub fn send(&self, args: &[&str]) -> Ran {
+        let path = self.socket.display().to_string();
+        let mut sending = vec!["drive", "send", path.as_str()];
+        sending.extend_from_slice(args);
+        self.sandbox.run(&sending)
+    }
+
+    pub fn ok(&self, args: &[&str]) -> String {
+        let ran = self.send(args);
+        assert_eq!(
+            (ran.code, ran.err.as_str()),
+            (Some(0), ""),
+            "{args:?}: {ran:?}"
+        );
+        ran.out
+    }
+
+    pub fn screen(&self) -> String {
+        self.ok(&["wait"])
+    }
+
+    pub fn pid(&self) -> Pid {
+        Pid::from_child(self.child.0.as_ref().expect("the server runs"))
+    }
+
+    pub fn exited(&mut self) -> Ran {
+        let child = self.child.0.take().expect("the server runs");
+        child.wait_with_output().expect("the server exits").into()
+    }
+}
+
+pub fn exited(sandbox: &Sandbox, socket: &Path, args: &[&str]) -> Ran {
+    let path = socket.display().to_string();
+    let mut serving = vec!["drive", "serve", path.as_str()];
+    serving.extend_from_slice(args);
+    sandbox.run(&serving)
 }
