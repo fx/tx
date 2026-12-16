@@ -2,6 +2,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     process::Stdio,
+    thread,
 };
 
 use rustix::{
@@ -228,4 +229,69 @@ fn a_screen_only_plugin_opens_the_application_with_its_arguments() {
         .run(&["tool", "sprint-12"]);
     window_failed(&ran);
     assert_eq!(ran.out, "");
+}
+
+fn executing(source: &str) -> Sandbox {
+    let sandbox = Sandbox::new();
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "tool", "entry": "index.ts", "capabilities": {"exec": ["cat"]}}"#,
+        &[("index.ts", source)],
+    );
+    let approved = sandbox.run(&["marketplace", "approve", "tools", "--approve"]);
+    assert_eq!(approved.code, Some(0), "{approved:?}");
+    sandbox
+}
+
+#[test]
+fn input_is_read_only_when_the_command_asks_so_a_fast_producer_is_held_back() {
+    let sandbox = installed(
+        "tx.command(async (invocation: Invocation) => {\n  await invocation.read();\n  invocation.out(\"read\\n\");\n  await tx.sleep(500);\n  return 0;\n});\n",
+    );
+    let mut child = sandbox.spawn(&["tool"]);
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let producer = thread::spawn(move || {
+        let block = vec![b'x'; 64 * 1024];
+        let mut written = 0_usize;
+        while stdin.write_all(&block).is_ok() {
+            written += block.len();
+        }
+        written
+    });
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("the command reads once");
+    assert_eq!(line, "read\n");
+    assert_eq!(child.wait().expect("tx exits").code(), Some(0));
+    let written = producer.join().expect("the producer stops");
+    assert!(
+        written < 1024 * 1024,
+        "{written} bytes were taken from the pipe"
+    );
+}
+
+#[test]
+fn a_program_attached_after_a_read_receives_the_input_the_command_did_not_read() {
+    let sandbox = executing(
+        "tx.command(async (invocation: Invocation) => {\n  const first = await invocation.read();\n  invocation.out(`got ${first ?? \"\"}`);\n  const ran = await tx.exec({ program: \"cat\", attach: true });\n  return ran.status ?? 1;\n});\n",
+    );
+    let mut child = sandbox.spawn(&["tool"]);
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    stdin
+        .write_all(b"first\n")
+        .expect("the first line is written");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
+    let mut line = String::new();
+    stdout
+        .read_line(&mut line)
+        .expect("the command reads the first line");
+    assert_eq!(line, "got first\n");
+    stdin.write_all(b"rest\n").expect("the rest is written");
+    drop(stdin);
+    let mut rest = String::new();
+    stdout
+        .read_to_string(&mut rest)
+        .expect("the program writes");
+    assert_eq!(rest, "rest\n");
+    assert_eq!(child.wait().expect("tx exits").code(), Some(0));
 }

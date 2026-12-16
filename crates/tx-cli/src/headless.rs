@@ -1,7 +1,12 @@
 use std::{
     env,
-    io::{self, IsTerminal, Read, Stdout, Write},
-    sync::{Arc, mpsc},
+    io::{self, IsTerminal, Stdout, Write},
+    os::fd::AsFd,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
 };
 
@@ -20,48 +25,64 @@ pub enum Outcome {
     Open(Box<First<Handle<Host>>>),
 }
 
+enum Fed {
+    Chunk(Option<Vec<u8>>),
+    Stopped,
+}
+
 struct Standard {
     terminal: Terminal,
-    sender: mpsc::Sender<Option<Vec<u8>>>,
-    fed: mpsc::Receiver<Option<Vec<u8>>>,
-    reading: bool,
+    sender: mpsc::Sender<Fed>,
+    fed: mpsc::Receiver<Fed>,
+    reader: Option<mpsc::Sender<()>>,
+    stopped: Arc<AtomicBool>,
     _stopped: Listener,
 }
 
 fn chunk() -> Option<Vec<u8>> {
     let mut buffer = vec![0; CHUNK];
-    match io::stdin().lock().read(&mut buffer) {
-        Ok(0) | Err(_) => None,
-        Ok(read) => {
-            buffer.truncate(read);
-            Some(buffer)
-        }
-    }
+    let read = rustix::io::read(io::stdin().as_fd(), &mut buffer)
+        .ok()
+        .filter(|read| *read > 0)?;
+    buffer.truncate(read);
+    Some(buffer)
 }
 
-fn feed(sender: &mpsc::Sender<Option<Vec<u8>>>) {
-    loop {
-        let read = chunk();
-        let ended = read.is_none();
-        if sender.send(read).is_err() || ended {
-            return;
-        }
-    }
+fn reader(sender: mpsc::Sender<Fed>) -> mpsc::Sender<()> {
+    let (ask, asked) = mpsc::channel::<()>();
+    thread::spawn(
+        move || {
+            while asked.recv().is_ok() && sender.send(Fed::Chunk(chunk())).is_ok() {}
+        },
+    );
+    ask
 }
 
 impl Standard {
     fn new(terminal: Terminal, stopping: &Stopping) -> Self {
         let (sender, fed) = mpsc::channel();
         let told = sender.clone();
-        let stopped: Listener = Arc::new(move |_| drop(told.send(None)));
-        stopping.listen(&stopped);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let marked = Arc::clone(&stopped);
+        let listener: Listener = Arc::new(move |_| {
+            marked.store(true, Ordering::SeqCst);
+            drop(told.send(Fed::Stopped));
+        });
+        stopping.listen(&listener);
         Self {
             terminal,
             sender,
             fed,
-            reading: false,
-            _stopped: stopped,
+            reader: None,
+            stopped,
+            _stopped: listener,
         }
+    }
+
+    fn ask(&mut self) -> bool {
+        let sender = self.sender.clone();
+        let reader = self.reader.get_or_insert_with(|| reader(sender));
+        reader.send(()).is_ok()
     }
 }
 
@@ -83,12 +104,13 @@ impl Streams for Standard {
     }
 
     fn read(&mut self) -> Option<Vec<u8>> {
-        if !self.reading {
-            self.reading = true;
-            let sender = self.sender.clone();
-            thread::spawn(move || feed(&sender));
+        if self.stopped.load(Ordering::SeqCst) || !self.ask() {
+            return None;
         }
-        self.fed.recv().ok().flatten()
+        match self.fed.recv().ok()? {
+            Fed::Chunk(chunk) => chunk,
+            Fed::Stopped => None,
+        }
     }
 }
 
