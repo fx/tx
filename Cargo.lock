@@ -6393,6 +6393,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tx-control",
  "tx-market",
  "tx-plugin",
  "tx-render",

@@ -8,14 +8,17 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, IsTerminal, Write},
+    os::unix::net::UnixListener,
     path::PathBuf,
     process::ExitCode,
+    rc::Rc,
     sync::{Arc, mpsc},
     thread,
 };
 
 use async_signal::{Signal, Signals};
 use futures_lite::StreamExt;
+use tx_control::{BOUNDS, Bound, Invocation, PATIENCE, USAGE, invocation, user};
 use tx_market::{
     catalog::{Catalog, State},
     command::{self, Context},
@@ -157,6 +160,11 @@ enum Decision {
     Open,
 }
 
+enum Front {
+    Window,
+    Driven(UnixListener),
+}
+
 fn status(signal: Signal) -> u8 {
     if signal == Signal::Int { 130 } else { 143 }
 }
@@ -178,6 +186,7 @@ fn start(
     environment: &Environment,
     catalog: &Result<Catalog, String>,
     target: Option<Launch>,
+    front: Front,
 ) -> ExitCode {
     let home = home(environment, catalog);
     let warnings = overridden(catalog);
@@ -194,6 +203,7 @@ fn start(
     let directory = Catalogued(environment.clone());
     let shelf = Arc::new(Storage::locate(environment));
     let stopped = Arc::clone(&stopping);
+    let driven = matches!(front, Front::Driven(_));
     let spawned = thread::Builder::new()
         .name(String::from("tx-plugin"))
         .stack_size(STACK)
@@ -218,7 +228,7 @@ fn start(
             let start = Start {
                 home,
                 first,
-                driven: false,
+                driven,
             };
             tx_render::serve(engine, start, Box::new(directory), server);
         });
@@ -226,13 +236,21 @@ fn start(
     match decision.recv().unwrap_or(Decision::Exit(1)) {
         Decision::Exit(code) => ExitCode::from(code),
         Decision::Open => {
-            let code = tx_render::run(window);
+            let code = match front {
+                Front::Window => tx_render::run(window),
+                Front::Driven(listener) => {
+                    let clock = Rc::new(Steady::started());
+                    let channels = window.into_channels();
+                    tx_control::drive(listener, channels, Arc::clone(&stopping), clock, BOUNDS);
+                    ExitCode::SUCCESS
+                }
+            };
             stopping.status().map_or(code, ExitCode::from)
         }
     }
 }
 
-fn plugin(environment: &Environment, name: &OsStr, args: &[OsString]) -> ExitCode {
+fn plugin(environment: &Environment, name: &OsStr, args: &[OsString], front: Front) -> ExitCode {
     let catalog = catalog(environment);
     let found = match &catalog {
         Ok(catalog) => {
@@ -253,14 +271,49 @@ fn plugin(environment: &Environment, name: &OsStr, args: &[OsString]) -> ExitCod
         }
         Err(message) => return fail(message),
     };
-    start(environment, &catalog, Some(found))
+    start(environment, &catalog, Some(found), front)
+}
+
+fn open(environment: &Environment, arguments: &[OsString], front: Front) -> ExitCode {
+    match arguments.split_first() {
+        None => start(environment, &catalog(environment), None, front),
+        Some((name, args)) => plugin(environment, name, args, front),
+    }
+}
+
+fn drive(arguments: &[OsString], environment: &Environment) -> ExitCode {
+    match invocation(arguments) {
+        Invocation::Help => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Invocation::Usage => {
+            eprintln!("{USAGE}");
+            ExitCode::FAILURE
+        }
+        Invocation::Unreadable => fail("the command to send is not valid UTF-8"),
+        Invocation::Send { socket, command } => {
+            let mut out = io::stdout().lock();
+            let sent = tx_control::send(&socket, &command, user(), PATIENCE, &mut out);
+            let _ = out.flush();
+            sent.map_or_else(|message| fail(&message), |()| ExitCode::SUCCESS)
+        }
+        Invocation::Serve { socket, rest } => match Bound::bind(&socket, user()) {
+            Ok((bound, listener)) => {
+                let code = open(environment, &rest, Front::Driven(listener));
+                drop(bound);
+                code
+            }
+            Err(message) => fail(&message),
+        },
+    }
 }
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     let environment: Environment = env::vars_os().collect();
     let Some((first, rest)) = arguments.split_first() else {
-        return start(&environment, &catalog(&environment), None);
+        return open(&environment, &arguments, Front::Window);
     };
     match first.to_str() {
         Some("--help" | "-h") => help(&environment),
@@ -270,6 +323,7 @@ fn main() -> ExitCode {
         }
         Some("marketplace") => marketplace(rest, environment),
         Some("update") => update(rest, environment),
-        _ => plugin(&environment, first, rest),
+        Some("drive") => drive(rest, &environment),
+        _ => open(&environment, &arguments, Front::Window),
     }
 }

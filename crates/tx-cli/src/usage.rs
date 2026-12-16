@@ -10,6 +10,8 @@ pub struct Listed {
 const HEAD: &str = "usage: tx [<plugin> [arguments...]]
        tx marketplace <command> [arguments...]
        tx update
+       tx drive serve <socket> [<plugin> [arguments...]]
+       tx drive send <socket> <command> [arguments...]
        tx --help | --version
 
 Run tx with no arguments to open the application on the home screen. Every argument after a
@@ -18,6 +20,7 @@ plugin's name belongs to that plugin.
 host commands:
   marketplace  add, list, remove, install and export marketplaces
   update       update tx and the installed marketplaces
+  drive        run tx without a window and send it commands over a Unix socket
 
 plugins:
 ";
