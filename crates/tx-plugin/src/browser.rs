@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     future::{Future, poll_fn},
     path::{Component, Path},
     pin::pin,
@@ -20,8 +20,8 @@ use web_sys::{
 };
 
 use crate::{
-    Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Isolate, Limits, Offer,
-    Offered, Plugin, Reply, Script, Settlement, Stopping, Value,
+    Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Identity, Isolate, Limits,
+    Offer, Offered, Plugin, Reply, Script, Settlement, Stopping, Value,
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
@@ -61,6 +61,7 @@ impl Clock for PageClock {
 
 struct Notice {
     worker: Worker,
+    identity: Option<Identity>,
     message: String,
     stopping: Cell<bool>,
     notified: Cell<bool>,
@@ -108,6 +109,10 @@ impl Web {
         if let Some(stopping) = &self.stopping {
             stopping.discard();
         }
+        let cut = self
+            .stopping
+            .as_ref()
+            .map_or_else(BTreeSet::new, |stopping| stopping.cut_short());
         let notices: Vec<Rc<Notice>> = self
             .notices
             .borrow()
@@ -115,7 +120,11 @@ impl Web {
             .filter_map(Weak::upgrade)
             .collect();
         for notice in notices {
-            if notice.stopping.get() && !notice.notified.replace(true) {
+            let kept = notice
+                .identity
+                .as_ref()
+                .is_none_or(|identity| !cut.contains(identity));
+            if notice.stopping.get() && kept && !notice.notified.replace(true) {
                 drop(
                     notice
                         .worker
@@ -883,6 +892,7 @@ fn spawn(script: Script, limits: Limits, page: Page) -> Result<WebIsolate, Failu
     };
     let notice = Rc::new(Notice {
         worker: worker.clone(),
+        identity: page.stop.as_ref().map(|stop| stop.identity.clone()),
         message: Script::request(
             Offer::Stop,
             "",

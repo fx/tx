@@ -878,16 +878,22 @@ const SPINNER: &str = r"const spin = (milliseconds: number): void => {
 };
 ";
 
-const BUSY: &str = r#"let draft = "";
+const BUSY: &str = r#"const keeper = tx.use<{ readonly ping: () => Promise<string> }>("keeper");
+let draft = "";
 let restored = "nothing";
+let pinged = "nothing";
 void tx.storage.read("draft").then((value) => {
   if (value !== undefined) {
     restored = String(value);
   }
 });
 tx.mount({
-  view: () => ({ type: "text", text: `busy draft [${draft}] restored ${restored}` }),
+  view: () => ({ type: "text", text: `busy draft [${draft}] restored ${restored} pinged ${pinged}` }),
   key: async (key: Key) => {
+    if (key.key === "k") {
+      pinged = await keeper.ping();
+      return;
+    }
     if (key.key === "s") {
       for (;;) {
         spin(800);
@@ -906,6 +912,10 @@ tx.stopping(async () => {
     await tx.sleep(16);
   }
 });
+"#;
+
+const KEEPER: &str = r#"tx.provide({ ping: (): string => "keeper pong" });
+tx.stopping(() => undefined);
 "#;
 
 const WATCHER: &str = r#"const born = Math.floor(Math.random() * 1000000000);
@@ -1235,7 +1245,8 @@ impl Deployment {
         let stops = self.marketplace(STOPS);
         let declared = json!({ "plugins": [
             { "name": "saver", "entry": "saver.ts", "capabilities": { "storage": true, "plugins": true } },
-            { "name": "busy", "entry": "busy.ts", "capabilities": { "storage": true } },
+            { "name": "busy", "entry": "busy.ts", "capabilities": { "storage": true }, "uses": { "keeper": "^1.0.0" } },
+            { "name": "keeper", "entry": "keeper.ts", "provides": { "version": "1.0.0" } },
             { "name": "watcher", "entry": "watcher.ts", "capabilities": { "plugins": true } },
             { "name": "holder", "entry": "holder.ts", "capabilities": { "storage": true } },
         ] });
@@ -1243,6 +1254,7 @@ impl Deployment {
             (".tx/config.json", declared.to_string()),
             ("saver.ts", SAVER.to_owned()),
             ("busy.ts", format!("{SPINNER}{BUSY}")),
+            ("keeper.ts", KEEPER.to_owned()),
             ("watcher.ts", format!("{SPINNER}{WATCHER}")),
             ("holder.ts", format!("{SPINNER}{HOLDER}")),
         ];

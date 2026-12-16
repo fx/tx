@@ -164,7 +164,7 @@ pub const SCENARIOS: [(&str, Scenario); 40] = [
         stopping::alone,
     ),
     (
-        "closing the page fires pagehide with persisted false, posts the notice without waiting and keeps a resolved write, and closing it during a reload's wait posts the notice to every plugin the reload left running and not again to the reloaded one",
+        "closing the page fires pagehide with persisted false, posts the notice without waiting and keeps a resolved write, and closing it during a reload's wait posts the notice to every plugin the reload left running and not again to the reloaded one nor to a provider the reload cut before notifying it",
         stopping::closed,
     ),
     (

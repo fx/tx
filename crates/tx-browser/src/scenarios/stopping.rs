@@ -20,7 +20,7 @@ const RECORDER: &str = r#"(() => {
   const names = new WeakMap();
   const blobs = new Map();
   const Original = window.Worker;
-  const markers = [["saver draft", "saver"], ["busy draft", "busy"], ["watcher born", "watcher"]];
+  const markers = [["saver draft", "saver"], ["busy draft", "busy"], ["watcher born", "watcher"], ["keeper pong", "keeper"]];
   const create = URL.createObjectURL;
   URL.createObjectURL = (object) => {
     const url = create.call(URL, object);
@@ -381,6 +381,8 @@ pub fn closed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         page.shows("watcher born")?;
         page.key(&letter("p").down)?;
         approved(&mut page, "busy draft []")?;
+        page.key(&letter("k").down)?;
+        page.shows("pinged keeper pong")?;
         page.key(&function(8).down)?;
         waiting(&mut page, "the notice to busy", |page| {
             Ok((listed(page, NOTICES)? == json!(["busy"])).then_some(()))
@@ -401,7 +403,7 @@ pub fn closed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
                 "pagehide fired with persisted false, the notice was posted to saver, and its resolved write was read back",
             ),
             String::from(
-                "a page closed during busy's reload posted the notice to the watcher and the saver it left running, in the order they started, and not again to busy",
+                "a page closed during busy's reload posted the notice to the watcher and the saver it left running, in the order they started, and not again to busy nor to keeper, the provider the reload cut unnotified",
             ),
         ])
     })
