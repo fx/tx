@@ -201,9 +201,6 @@ impl Shell {
     }
 
     fn pace(&mut self, aim: Option<Aim>) {
-        if self.stopping.asked() {
-            return;
-        }
         if let Some(aim) = aim {
             let now = self.pacer.input(Input::Pointer(aim));
             self.deliver(now);
@@ -242,6 +239,9 @@ impl Shell {
     }
 
     fn moved(&mut self, at: Option<Spot>, lifted: bool, cx: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let before = (self.highlighted(), self.pointer.selection());
         if lifted {
             self.pointer.lifted();
@@ -267,6 +267,9 @@ impl Shell {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let pointing = self.pointing(
             event.position,
             event.button,
@@ -277,6 +280,9 @@ impl Shell {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.stopping.asked() {
+            return;
+        }
         let pointing = self.pointing(
             event.position,
             event.button,
@@ -368,8 +374,12 @@ impl Shell {
             return;
         }
         let typed = keystroke.key_char.as_deref();
-        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers))
-            .map(|pressed| self.pointer.noticed(pressed));
+        let pressed = press(&keystroke.key, typed, modifiers(keystroke.modifiers));
+        if self.stopping.asked() {
+            self.waiting(pressed.as_ref(), cx);
+            return;
+        }
+        let pressed = pressed.map(|pressed| self.pointer.noticed(pressed));
         let keyed = self.pointer.key(self.frame.as_ref(), pressed.as_ref());
         cx.notify();
         let Some(pressed) = pressed else {
@@ -398,6 +408,23 @@ impl Shell {
         });
         let now = self.pacer.input(Input::Press(pressed));
         self.deliver(now);
+    }
+
+    fn waiting(&self, pressed: Option<&Press>, cx: &mut Context<Self>) {
+        let Some(pressed) = pressed else {
+            return;
+        };
+        if target::WAITS_FOR_PASTE && *pressed == Press::Pasting {
+            return;
+        }
+        cx.stop_propagation();
+        match pressed {
+            Press::Reserved(Reserved::Quit) => target::closing(&self.stopping),
+            Press::Reserved(Reserved::Reload) => {
+                self.reloading();
+            }
+            _ => {}
+        }
     }
 
     fn paste(&mut self, text: String, cx: &mut Context<Self>) {
