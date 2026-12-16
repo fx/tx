@@ -1351,3 +1351,24 @@ fn a_second_quit_during_the_quit_that_took_over_a_reload_ends_the_wait_at_once()
     );
     assert_eq!(world.started(), ["clock", "notes"]);
 }
+
+#[test]
+fn a_quit_while_a_reloaded_plugins_handler_resumes_takes_over_the_stop() {
+    let world = world();
+    let notes = world.plugin(
+        "notes",
+        &screen("async () => { await tx.sleep(100); await tx.storage.write(\"draft\", count); }"),
+    );
+    let clock = world.plugin("clock", &screen(&writes("stopped")));
+    let _clock = world.start(&clock);
+    let _notes = world.start(&notes);
+    quit_on_write(&world, "draft", Some(130));
+    assert!(world.stopping.reload(&notes));
+    assert!(matches!(world.halt(Some(&notes)), Halted::Waiting(_)));
+    world.clock.at(100);
+    assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+    assert_eq!(world.stored("notes", "draft").as_deref(), Some("0"));
+    assert_eq!(writes_of(&world, "tools/clock stopped="), 1);
+    assert_eq!(world.started(), ["clock", "notes"]);
+    assert_eq!(world.stopping.status(), Some(130));
+}
