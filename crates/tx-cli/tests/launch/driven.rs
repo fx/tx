@@ -15,7 +15,7 @@ use rustix::{
 };
 use tx_plugin::Value;
 
-use crate::support::{Sandbox, Served, exited, plugin, window_failed};
+use crate::support::{Sandbox, Served, exited, finished, plugin, window_failed};
 
 const COUNTER: &str = "let presses = 0;\ntx.mount({\n  view: () => ({ type: \"text\", text: `Enter pressed ${presses} times` }),\n  key: (key: Key) => {\n    if (key.key === \"enter\") {\n      presses += 1;\n    }\n  },\n});\n";
 
@@ -579,7 +579,7 @@ impl Displays {
             );
             thread::sleep(Duration::from_millis(10));
         }
-        let ran: crate::support::Ran = child.wait_with_output().expect("tx exits").into();
+        let ran = finished(child);
         window_failed(&ran);
     }
 }

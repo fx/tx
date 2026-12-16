@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -147,7 +147,7 @@ fn bounds(open: usize) -> Bounds {
 
 impl Served {
     fn raw(&self, line: &[u8]) -> Vec<u8> {
-        let mut stream = UnixStream::connect(&self.path).expect("the socket answers");
+        let mut stream = self.connected();
         stream.write_all(line).expect("the line is sent");
         let mut reply = Vec::new();
         stream
@@ -161,7 +161,7 @@ impl Served {
     }
 
     fn connected(&self) -> UnixStream {
-        UnixStream::connect(&self.path).expect("the socket answers")
+        bounded(&self.path)
     }
 
     fn keys(&self) -> Vec<String> {
@@ -171,6 +171,17 @@ impl Served {
     fn settled(&self) {
         assert!(self.says("wait 50 5000").starts_with("ok\n"));
     }
+}
+
+fn bounded(path: &Path) -> UnixStream {
+    let stream = UnixStream::connect(path).expect("the socket answers");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("a read timeout");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .expect("a write timeout");
+    stream
 }
 
 fn closed_without_reply(mut stream: UnixStream) {
@@ -532,7 +543,7 @@ fn a_client_that_leaves_during_a_wait_is_reported_as_gone_long_before_its_wait_w
     accept(listener, user(), bounds(64), events);
     let patience = Duration::from_secs(5);
     for _ in 0..100 {
-        let mut leaving = UnixStream::connect(&path).expect("the socket answers");
+        let mut leaving = bounded(&path);
         leaving
             .write_all(b"wait 250 60000\n")
             .expect("the wait is sent");

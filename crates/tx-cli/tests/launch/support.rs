@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{Read, Write},
+    io::{self, Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
@@ -13,6 +13,8 @@ use tempfile::TempDir;
 
 pub const WINDOW_FAILED: &str = "tx: failed to open a window";
 const READY: Duration = Duration::from_secs(30);
+const PROBE: Duration = Duration::from_secs(5);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 pub struct Sandbox {
     root: TempDir,
@@ -156,14 +158,38 @@ impl Drop for Running {
     }
 }
 
+pub fn bounded(socket: &Path, patience: Duration) -> io::Result<UnixStream> {
+    let stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(patience))?;
+    stream.set_write_timeout(Some(patience))?;
+    Ok(stream)
+}
+
+pub fn connected(socket: &Path) -> UnixStream {
+    bounded(socket, PATIENCE).expect("the socket answers")
+}
+
 fn answers(socket: &Path) -> bool {
     let mut reply = String::new();
-    UnixStream::connect(socket)
+    bounded(socket, PROBE)
         .and_then(|mut stream| {
             stream.write_all(b"screen\n")?;
             stream.read_to_string(&mut reply)
         })
         .is_ok_and(|read| read > 0)
+}
+
+pub fn finished(mut child: Child) -> Ran {
+    let started = Instant::now();
+    while child.try_wait().expect("tx is checked").is_none() {
+        if started.elapsed() > PATIENCE {
+            drop(child.kill());
+            let output = child.wait_with_output().expect("tx is stopped");
+            panic!("tx did not exit: {:?}", Ran::from(output));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().expect("tx exits").into()
 }
 
 pub fn demo() -> PathBuf {
@@ -249,8 +275,7 @@ impl Served {
     }
 
     pub fn exited(&mut self) -> Ran {
-        let child = self.child.0.take().expect("the server runs");
-        child.wait_with_output().expect("the server exits").into()
+        finished(self.child.0.take().expect("the server runs"))
     }
 }
 
@@ -258,5 +283,5 @@ pub fn exited(sandbox: &Sandbox, socket: &Path, args: &[&str]) -> Ran {
     let path = socket.display().to_string();
     let mut serving = vec!["drive", "serve", path.as_str()];
     serving.extend_from_slice(args);
-    sandbox.run(&serving)
+    finished(sandbox.command(&serving).spawn().expect("tx starts"))
 }

@@ -5,7 +5,7 @@ use std::{
     os::unix::{
         ffi::OsStrExt,
         fs::{FileTypeExt, PermissionsExt, symlink},
-        net::{UnixListener, UnixStream},
+        net::UnixListener,
     },
     path::{Path, PathBuf},
     process,
@@ -14,7 +14,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::support::{Ran, Sandbox, Served, exited, plugin};
+use crate::support::{Ran, Sandbox, Served, connected, exited, plugin};
 
 const STARTED: &str = "void tx.storage.write(\"started\", true);\nlet presses = 0;\ntx.mount({\n  view: () => ({ type: \"text\", text: `Enter pressed ${presses} times` }),\n  key: (key: Key) => {\n    if (key.key === \"enter\") {\n      presses += 1;\n    }\n  },\n});\n";
 
@@ -49,7 +49,7 @@ fn started(sandbox: &Sandbox) -> bool {
 }
 
 fn raw(socket: &Path, line: &[u8]) -> String {
-    let mut stream = UnixStream::connect(socket).expect("the socket answers");
+    let mut stream = connected(socket);
     stream.write_all(line).expect("the line is sent");
     let mut reply = String::new();
     stream
@@ -267,12 +267,12 @@ fn a_directory_moved_while_serving_does_not_redirect_the_removal() {
 fn stalled_clients_stall_no_one() {
     let mut served = installed().serve(&["spinning"]);
     served.ok(&["wait", "0"]);
-    let mut partial = UnixStream::connect(&served.socket).expect("the socket answers");
+    let mut partial = connected(&served.socket);
     partial.write_all(b"scr").expect("part of a line");
     served.ok(&["size", "1000", "1000"]);
     served.ok(&["key", "x"]);
     assert_eq!(served.ok(&["wait", "0"]).lines().count(), 1000);
-    let mut unread = UnixStream::connect(&served.socket).expect("the socket answers");
+    let mut unread = connected(&served.socket);
     unread.write_all(b"screen\n").expect("the line is sent");
     assert_eq!(served.ok(&["key", "enter"]), "");
     assert!(
@@ -290,7 +290,7 @@ fn stalled_clients_stall_no_one() {
 fn a_client_that_leaves_during_a_wait_changes_nothing() {
     let served = installed().serve(&["spinning"]);
     served.ok(&["wait", "0"]);
-    let mut leaving = UnixStream::connect(&served.socket).expect("the socket answers");
+    let mut leaving = connected(&served.socket);
     leaving
         .write_all(b"wait 250 60000\n")
         .expect("the wait is sent");
