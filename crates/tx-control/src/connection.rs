@@ -155,7 +155,7 @@ pub fn accept(listener: UnixListener, user: u32, bounds: Bounds, events: mpsc::S
                 continue;
             }
             let events = events.clone();
-            thread::spawn(move || {
+            let _ = thread::Builder::new().spawn(move || {
                 let _counted = counted;
                 connection(&stream, user, bounds, &events);
             });
