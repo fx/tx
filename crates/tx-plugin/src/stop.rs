@@ -193,16 +193,13 @@ impl Stopping {
         let at = self.now();
         {
             let mut state = locked(&self.state);
+            state.status = state.status.or(status);
             match state.current.as_mut() {
-                None => {
-                    state.status = status;
-                    Self::begin(&mut state, Kind::Quit, None, None, at);
-                }
+                None => Self::begin(&mut state, Kind::Quit, None, None, at),
                 Some(current) if current.request.kind != Kind::Reload => current.ended = true,
                 Some(current) => {
                     let ended = current.plugins.take().unwrap_or_default();
                     state.cut.extend(ended);
-                    state.status = status;
                     Self::begin(&mut state, Kind::Quit, None, None, at);
                 }
             }
@@ -521,6 +518,25 @@ mod tests {
         assert!(stopping.cut_short().is_empty());
         stopping.end();
         assert_eq!(stopping.status(), None);
+    }
+
+    #[test]
+    fn the_first_signal_sets_the_status_whichever_stop_it_ends() {
+        let (_, quitting, _) = stopping();
+        quitting.quit(None);
+        quitting.quit(Some(130));
+        quitting.quit(Some(143));
+        assert_eq!(quitting.status(), Some(130));
+        let (_, commanding, _) = stopping();
+        commanding.command(&identity("a"));
+        commanding.quit(Some(143));
+        assert!(commanding.over());
+        assert_eq!(commanding.status(), Some(143));
+        let (_, reloading, _) = stopping();
+        assert!(reloading.reload(&plugin("a", &[])));
+        reloading.quit(Some(130));
+        reloading.quit(Some(143));
+        assert_eq!(reloading.status(), Some(130));
     }
 
     #[test]

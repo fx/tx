@@ -297,3 +297,55 @@ fn a_signal_while_a_plugin_without_a_command_starts_stops_it_without_opening_a_w
     assert_eq!(said, "");
     assert_eq!(stored(&sandbox, "tool", "stopped"), Some(Value::Bool(true)));
 }
+
+fn signalled_during_the_stop(
+    command: &str,
+    before: Option<Signal>,
+    during: Signal,
+) -> (Option<i32>, String) {
+    let sandbox = Sandbox::new();
+    let fifo = sandbox.path("stopping.fifo");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let tool = format!(
+        "tx.command({command});\ntx.stopping(async () => {{\n  await tx.exec({{ program: \"cat\", args: [{}] }});\n}});\n",
+        serde_json::to_string(&fifo).expect("the path is JSON")
+    );
+    let sandbox = reinstalled(sandbox, &tool);
+    let mut child = sandbox.spawn(&["tool"]);
+    let streams = before.map(|signal| {
+        let streams = ready(&mut child);
+        kill_process(Pid::from_child(&child), signal).expect("the first signal is sent");
+        streams
+    });
+    let writer = OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the handler opens the pipe");
+    kill_process(Pid::from_child(&child), during).expect("the signal is sent");
+    let exited = child.wait().expect("tx exits");
+    drop(writer);
+    drop(streams);
+    (exited.code(), errors(&mut child))
+}
+
+#[test]
+fn a_signal_during_the_stop_after_a_command_ends_sets_the_status() {
+    let (code, said) = signalled_during_the_stop("() => 0", None, Signal::TERM);
+    assert_eq!(code, Some(143), "{said}");
+    assert_eq!(said, "tx: tool did not finish stopping\n");
+}
+
+#[test]
+fn the_first_of_two_signals_sets_the_status() {
+    let (code, said) = signalled_during_the_stop(
+        "async (invocation: Invocation) => {\n  invocation.out(\"ready\\n\");\n  await invocation.read();\n  return 0;\n}",
+        Some(Signal::INT),
+        Signal::TERM,
+    );
+    assert_eq!(code, Some(130), "{said}");
+    assert_eq!(said, "tx: tool did not finish stopping\n");
+}
