@@ -163,8 +163,8 @@ pub fn run(engine: &Routing, launch: Launch, stopping: &Stopping) -> Outcome {
         Err(failure) if !stopping.asked() => return failed(&launch.name, &failure),
         Err(_) => return finished(engine, stopping, None, None),
     };
-    if !isolate.offered().command && stopping.asked() {
-        return finished(engine, stopping, None, None);
+    if stopping.asked() {
+        return finished(engine, stopping, Some(&launch.plugin.identity), None);
     }
     if !isolate.offered().command {
         return Outcome::Open(Box::new(First::Running { launch, isolate }));

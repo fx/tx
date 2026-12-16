@@ -349,3 +349,14 @@ fn the_first_of_two_signals_sets_the_status() {
     assert_eq!(code, Some(130), "{said}");
     assert_eq!(said, "tx: tool did not finish stopping\n");
 }
+
+const COMMAND_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\nawait tx.sleep(500);\ntx.command(async () => { await tx.storage.write(\"ran\", true); return 0; });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+
+#[test]
+fn a_signal_while_a_command_plugin_starts_stops_it_without_running_the_command() {
+    let (sandbox, code, said) = signalled_while_evaluating(COMMAND_ENTRY, Signal::INT);
+    assert_eq!(code, Some(130), "{said}");
+    assert_eq!(said, "");
+    assert_eq!(stored(&sandbox, "tool", "ran"), None);
+    assert_eq!(stored(&sandbox, "tool", "stopped"), Some(Value::Bool(true)));
+}
