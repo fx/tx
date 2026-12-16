@@ -610,10 +610,11 @@ impl<E: Engine> Session<E> {
         launch: &Launch,
         started: Result<E::Isolate, Failure>,
         shown: bool,
+        stopping: bool,
     ) -> Result<E::Isolate, Failure> {
         let mut isolate = started?;
         isolate.show(shown).await?;
-        if !launch.args.is_empty() {
+        if !launch.args.is_empty() && !stopping {
             let args = Value::from(launch.args.clone());
             isolate.call(Offer::Screen, "open", &[args]).await?;
         }
@@ -635,7 +636,7 @@ impl<E: Engine> Session<E> {
         self.proportions.forget();
         self.run = mark();
         self.pacing = None;
-        match Self::opened(&self.launch, started, !self.hidden).await {
+        match Self::opened(&self.launch, started, !self.hidden, self.stopping()).await {
             Ok(isolate) => {
                 let mut running = Box::new(Running {
                     isolate,

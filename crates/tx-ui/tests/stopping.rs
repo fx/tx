@@ -637,3 +637,19 @@ fn a_quit_while_the_reloaded_plugins_handler_runs_quits_instead_of_starting_it_a
     assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
     assert_eq!(world.stopping.status(), Some(130));
 }
+
+#[test]
+fn a_screen_started_after_a_stop_was_asked_for_is_not_given_its_arguments() {
+    let world = world(Limits::default());
+    let opener = Launch {
+        args: vec![String::from("draft")],
+        ..world.launch(
+            "opener",
+            "tx.mount({\n  view: () => ({ type: \"text\", text: \"opener\" }),\n  open: (args: readonly string[]) => { void tx.storage.write(\"opened\", args); },\n});\n",
+        )
+    };
+    world.stopping.quit(None);
+    let _sessions = world.sessions(&opener, &[]);
+    assert_eq!(world.stored("opener", "opened"), None);
+    assert_eq!(world.lines(), Vec::<String>::new());
+}
