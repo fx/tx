@@ -273,6 +273,12 @@ impl Failure {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    name: &'a OsStr,
+    stale: Option<Identity>,
+}
+
 type Names<'a> = &'a dyn Fn() -> io::Result<OsString>;
 type Between<'a> = &'a dyn Fn(Step<'_>) -> io::Result<()>;
 
@@ -331,25 +337,14 @@ impl Bound {
         acceptable(stat.st_uid, stat.st_mode, user).map_err(|reason| {
             Failure::Refused(format!("the directory {} {reason}", parent.display()))
         })?;
-        if let Ok(existing) = entry(&directory, &name) {
-            let found = fstat(&existing)?;
-            replaceable(Kind::of(found.st_mode), found.st_uid, user, &|| {
-                reach(&existing).map(drop)
-            })
-            .map_err(|reason| Failure::Refused(format!("{reason}; it is left as it was")))?;
-            between(Step::Checked(&name))?;
-            if !removed(&directory, &name, identity(&found))? {
-                return Err(Failure::Refused(String::from(
-                    "what is there changed while it was checked; it is left as it was",
-                )));
-            }
-        }
         through(&directory, &name)?;
         masked()?;
+        let stale = Self::inspected(&directory, &name, user)?;
         let socket = unix(SocketFlags::empty())?;
         fchmod(&socket, Mode::from_raw_mode(MODE))?;
         let hidden = Self::claimed(&directory, &socket, names)?;
-        match Self::placed(&directory, &socket, &hidden, &name, between) {
+        let target = Target { name: &name, stale };
+        match Self::placed(&directory, &socket, &hidden, target, between) {
             Ok(created) => {
                 let _ = removed(&directory, &hidden, created);
                 let bound = Self {
@@ -364,6 +359,22 @@ impl Bound {
                 Err(failure)
             }
         }
+    }
+
+    fn inspected(
+        directory: &OwnedFd,
+        name: &OsStr,
+        user: u32,
+    ) -> Result<Option<Identity>, Failure> {
+        let Ok(existing) = entry(directory, name) else {
+            return Ok(None);
+        };
+        let found = fstat(&existing)?;
+        replaceable(Kind::of(found.st_mode), found.st_uid, user, &|| {
+            reach(&existing).map(drop)
+        })
+        .map_err(|reason| Failure::Refused(format!("{reason}; it is left as it was")))?;
+        Ok(Some(identity(&found)))
     }
 
     fn claimed(
@@ -388,7 +399,7 @@ impl Bound {
         directory: &OwnedFd,
         socket: &OwnedFd,
         hidden: &OsStr,
-        name: &OsStr,
+        target: Target<'_>,
         between: Between<'_>,
     ) -> Result<Identity, Failure> {
         listen(socket, BACKLOG)?;
@@ -402,11 +413,19 @@ impl Bound {
             )));
         }
         between(Step::Proven(hidden))?;
+        if let Some(stale) = target.stale {
+            between(Step::Checked(target.name))?;
+            if !removed(directory, target.name, stale).unwrap_or(true) {
+                return Err(Failure::Refused(String::from(
+                    "what is there changed while it was checked; it is left as it was",
+                )));
+            }
+        }
         linkat(
             CWD,
             descriptor(&entry),
             directory,
-            name,
+            target.name,
             AtFlags::SYMLINK_FOLLOW,
         )?;
         Ok(identity(&created))

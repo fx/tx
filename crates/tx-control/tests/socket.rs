@@ -653,3 +653,43 @@ fn a_socket_whose_mode_is_not_owner_only_once_confirmed_is_refused_and_removed()
     );
     assert_eq!(entries(root.path()), Vec::<String>::new());
 }
+
+#[test]
+fn a_stale_socket_is_left_as_it_was_when_serving_fails_before_the_socket_is_in_place() {
+    let root = private();
+    let path = root.path().join("tx.sock");
+    stale(&path);
+    let inode = fs::symlink_metadata(&path).expect("the stale socket").ino();
+    let failing = |step: Step<'_>| -> io::Result<()> {
+        match step {
+            Step::Listening(_) => Err(Errno::NOMEM.into()),
+            _ => Ok(()),
+        }
+    };
+    assert!(served(root.path(), &failing).is_err());
+    let replaced = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Listening(name) = step {
+            let hidden = root.path().join(name);
+            fs::remove_file(&hidden)?;
+            fs::write(&hidden, "put there by another process")?;
+            fs::remove_file(&hidden)?;
+        }
+        Ok(())
+    };
+    assert_eq!(
+        served(root.path(), &replaced).err().expect("refused"),
+        UNCONFIRMED
+    );
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    let left = fs::symlink_metadata(&path).expect("the stale socket is still there");
+    assert!(left.file_type().is_socket());
+    assert_eq!(left.ino(), inode);
+    let (bound, _listener) =
+        served(root.path(), &|_| Ok(())).expect("the stale socket is then replaced");
+    assert_ne!(
+        fs::symlink_metadata(&path).expect("the new socket").ino(),
+        inode
+    );
+    drop(bound);
+    assert_eq!(entries(root.path()), Vec::<String>::new());
+}
