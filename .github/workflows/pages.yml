@@ -12,6 +12,8 @@ name: Pages
       - Cargo.toml
       - crates/*/Cargo.toml
       - crates/tx-site/**
+      - docs/manual/**
+      - docs/specs/**
       - lint/Cargo.toml
       - mise.lock
       - mise.toml

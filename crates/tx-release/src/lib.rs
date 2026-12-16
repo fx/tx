@@ -1,11 +1,14 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fmt::{self, Write as _},
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     os::unix::fs::PermissionsExt,
-    path::Path,
-    process::{Command, Stdio},
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use flate2::read::GzDecoder;
@@ -21,6 +24,13 @@ pub const PACKAGE: &str = "@fx/tx";
 pub const PACKAGE_FILES: [&str; 5] = ["LICENSE", "README.md", "bin/tx", "package.json", "tx.d.ts"];
 pub const DECLARATIONS: &str = "plugins/api/tx.d.ts";
 pub const DIGEST_SUFFIX: &str = ".sha256";
+pub const DEMO: &str = "plugins/demo";
+pub const OPENING: &str = "> [x] describe a screen as a tree of nodes";
+pub const SOCKET: &str = "tx.sock";
+pub const SERVED_LOG: &str = "served.log";
+pub const PATIENCE: Duration = Duration::from_secs(60);
+pub const SETTLED: [&str; 3] = ["wait", "250", "30000"];
+const STEP: Duration = Duration::from_millis(10);
 const EXECUTABLE_MODE: u32 = 0o755;
 const ELF_HEADER: u64 = 20;
 const MACHINE_X64: u16 = 62;
@@ -126,9 +136,9 @@ pub fn native(built: Arch, host: Option<Arch>) -> Result<(), String> {
     ))
 }
 
-pub fn invoke(executable: &Path, argument: &str, home: &Path) -> Result<Vec<u8>, String> {
-    let output = Command::new(executable)
-        .arg(argument)
+fn command(executable: &Path, home: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command
         .env_clear()
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
@@ -136,18 +146,258 @@ pub fn invoke(executable: &Path, argument: &str, home: &Path) -> Result<Vec<u8>,
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("XDG_STATE_HOME", home.join("state"))
         .current_dir(home)
-        .stdin(Stdio::null())
-        .output();
-    let output = describe(output, format_args!("cannot run {}", executable.display()))?;
+        .stdin(Stdio::null());
+    command
+}
+
+fn drained(mut file: File) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    drop(
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| file.read_to_end(&mut bytes)),
+    );
+    bytes
+}
+
+fn kept<T>(result: io::Result<T>, what: &str) -> Result<T, String> {
+    describe(result, format_args!("cannot keep the output of {what}"))
+}
+
+pub fn finished(command: &mut Command, patience: Duration, what: &str) -> Result<Output, String> {
+    let out = kept(tempfile::tempfile(), what)?;
+    let err = kept(tempfile::tempfile(), what)?;
+    command
+        .stdout(kept(out.try_clone(), what)?)
+        .stderr(kept(err.try_clone(), what)?);
+    let mut child = describe(command.spawn(), format_args!("cannot run {what}"))?;
+    let mut status = None;
+    within(patience, &mut || {
+        status = child.try_wait().ok().flatten();
+        status.is_some()
+    });
+    let Some(status) = status else {
+        drop(child.kill());
+        drop(child.wait());
+        return Err(format!(
+            "{what} did not finish within {} seconds",
+            patience.as_secs_f64()
+        ));
+    };
+    Ok(Output {
+        status,
+        stdout: drained(out),
+        stderr: drained(err),
+    })
+}
+
+pub fn invoked(
+    executable: &Path,
+    arguments: &[&OsStr],
+    home: &Path,
+    patience: Duration,
+) -> Result<Vec<u8>, String> {
+    let shown: Vec<_> = arguments
+        .iter()
+        .map(|argument| argument.to_string_lossy())
+        .collect();
+    let what = format!("{} {}", executable.display(), shown.join(" "));
+    let output = finished(command(executable, home).args(arguments), patience, &what)?;
     if output.status.success() {
         return Ok(output.stdout);
     }
     Err(format!(
-        "{} {argument} failed with {}: {}",
-        executable.display(),
+        "{what} failed with {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     ))
+}
+
+pub fn invoke(
+    executable: &Path,
+    argument: &str,
+    home: &Path,
+    patience: Duration,
+) -> Result<Vec<u8>, String> {
+    invoked(executable, &[OsStr::new(argument)], home, patience)
+}
+
+pub fn within(patience: Duration, probe: &mut dyn FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    loop {
+        if probe() {
+            return true;
+        }
+        if started.elapsed() >= patience {
+            return false;
+        }
+        thread::sleep(STEP);
+    }
+}
+
+pub trait Drive {
+    fn add(&mut self, demo: &Path) -> Result<(), String>;
+    fn serve(&mut self) -> Result<(), String>;
+    fn send(&mut self, command: &[&str]) -> Result<String, String>;
+    fn ended(&mut self) -> Result<(), String>;
+}
+
+pub fn opening(screen: &str) -> Result<(), String> {
+    if screen.lines().any(|line| line.contains(OPENING)) {
+        return Ok(());
+    }
+    Err(format!(
+        "driven, the demonstration's opening screen did not show {OPENING:?}: {screen:?}"
+    ))
+}
+
+pub fn driven(drive: &mut dyn Drive, demo: &Path) -> Result<(), String> {
+    drive.add(demo)?;
+    drive.serve()?;
+    opening(&drive.send(&SETTLED)?)?;
+    drive.send(&["quit"])?;
+    drive.ended()
+}
+
+pub fn appeared(
+    outcome: Option<Option<ExitStatus>>,
+    socket: &Path,
+    log: &str,
+) -> Result<(), String> {
+    match outcome {
+        Some(None) => Ok(()),
+        Some(Some(status)) => Err(format!(
+            "tx drive serve exited with {status} before {} appeared: {log}",
+            socket.display()
+        )),
+        None => Err(format!(
+            "tx drive serve did not create {} in time: {log}",
+            socket.display()
+        )),
+    }
+}
+
+pub fn quitted(
+    status: Option<ExitStatus>,
+    left: bool,
+    socket: &Path,
+    log: &str,
+) -> Result<(), String> {
+    match status {
+        None => Err(format!("tx drive serve did not exit after quit: {log}")),
+        Some(status) if !status.success() => Err(format!(
+            "tx drive serve exited with {status} after quit: {log}"
+        )),
+        Some(_) if left => Err(format!(
+            "tx drive serve left {} behind after quit",
+            socket.display()
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+pub struct Driven<'a> {
+    executable: &'a Path,
+    home: &'a Path,
+    socket: PathBuf,
+    patience: Duration,
+    child: Option<Child>,
+}
+
+impl<'a> Driven<'a> {
+    #[must_use]
+    pub fn new(executable: &'a Path, home: &'a Path, patience: Duration) -> Self {
+        Self {
+            executable,
+            home,
+            socket: home.join(SOCKET),
+            patience,
+            child: None,
+        }
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.home.join(SERVED_LOG))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    }
+}
+
+impl Drive for Driven<'_> {
+    fn add(&mut self, demo: &Path) -> Result<(), String> {
+        let arguments = [
+            OsStr::new("marketplace"),
+            OsStr::new("add"),
+            OsStr::new("--approve"),
+            demo.as_os_str(),
+        ];
+        invoked(self.executable, &arguments, self.home, self.patience).map(drop)
+    }
+
+    fn serve(&mut self) -> Result<(), String> {
+        let path = self.home.join(SERVED_LOG);
+        let log = describe(
+            File::create(&path),
+            format_args!("cannot create {}", path.display()),
+        )?;
+        let spawned = command(self.executable, self.home)
+            .args([OsStr::new("drive"), OsStr::new("serve")])
+            .arg(&self.socket)
+            .arg("demo")
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn();
+        let child = describe(
+            spawned,
+            format_args!("cannot run {}", self.executable.display()),
+        )?;
+        let socket = &self.socket;
+        let child = self.child.insert(child);
+        let mut exited = None;
+        let decided = within(self.patience, &mut || {
+            if fs::symlink_metadata(socket).is_ok() {
+                return true;
+            }
+            exited = child.try_wait().ok().flatten();
+            exited.is_some()
+        });
+        appeared(decided.then_some(exited), socket, &self.log())
+    }
+
+    fn send(&mut self, command: &[&str]) -> Result<String, String> {
+        let mut arguments = vec![
+            OsStr::new("drive"),
+            OsStr::new("send"),
+            self.socket.as_os_str(),
+        ];
+        arguments.extend(command.iter().map(OsStr::new));
+        let printed = invoked(self.executable, &arguments, self.home, self.patience)?;
+        Ok(String::from_utf8_lossy(&printed).into_owned())
+    }
+
+    fn ended(&mut self) -> Result<(), String> {
+        let mut status = None;
+        if let Some(child) = self.child.as_mut() {
+            within(self.patience, &mut || {
+                status = child.try_wait().ok().flatten();
+                status.is_some()
+            });
+        }
+        if status.is_some() {
+            self.child = None;
+        }
+        let left = fs::symlink_metadata(&self.socket).is_ok();
+        quitted(status, left, &self.socket, &self.log())
+    }
+}
+
+impl Drop for Driven<'_> {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            drop(child.kill());
+            drop(child.wait());
+        }
+    }
 }
 
 pub fn verify(
@@ -190,27 +440,39 @@ pub fn checked_desktop(
     version: &str,
     host: Option<Arch>,
     run: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+    drive: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<String>, String> {
     let built = Arch::of_file(executable)?;
     native(built, host)?;
     verify(version, run)?;
+    drive()?;
     let asset = dist.join(built.asset());
     place(executable, &asset)?;
     Ok(vec![format!(
-        "{} reports tx {version} and prints root usage natively; placed at {}",
+        "{} reports tx {version}, prints root usage and, driven, shows the demonstration's opening screen and quits natively; placed at {}",
         built.asset(),
         asset.display()
     )])
 }
 
-pub fn desktop(executable: &Path, dist: &Path, version: &str) -> Result<Vec<String>, String> {
+pub fn desktop(
+    executable: &Path,
+    dist: &Path,
+    version: &str,
+    demo: &Path,
+) -> Result<Vec<String>, String> {
     let home = describe(
         tempfile::tempdir(),
         format_args!("cannot create an empty home directory"),
     )?;
-    checked_desktop(executable, dist, version, Arch::host(), &mut |argument| {
-        invoke(executable, argument, home.path())
-    })
+    checked_desktop(
+        executable,
+        dist,
+        version,
+        Arch::host(),
+        &mut |argument| invoke(executable, argument, home.path(), PATIENCE),
+        &mut || driven(&mut Driven::new(executable, home.path(), PATIENCE), demo),
+    )
 }
 
 fn read(path: &Path) -> Result<String, String> {
@@ -444,7 +706,12 @@ pub fn agreed(published: &Path, dist: &Path, version: &str) -> Result<Vec<String
 
 fn dispatch(arguments: &[&str], root: &Path, version: &str) -> Result<Vec<String>, String> {
     match arguments {
-        ["desktop", executable, dist] => desktop(&root.join(executable), &root.join(dist), version),
+        ["desktop", executable, dist] => desktop(
+            &root.join(executable),
+            &root.join(dist),
+            version,
+            &root.join(DEMO),
+        ),
         ["package", executable, staging] => {
             package(root, &root.join(executable), &root.join(staging), version)
         }
