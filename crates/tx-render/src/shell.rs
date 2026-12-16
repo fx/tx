@@ -89,16 +89,20 @@ impl Shell {
             target::closing(&closing);
             false
         });
+        let trace = target::trace();
+        let traced = trace.is_some();
         cx.spawn(async move |this, cx| {
             while let Ok(mut update) = updates.recv().await {
-                let mut received = 1;
+                let mut merged: Option<u64> = traced.then_some(0);
                 while let Ok(newer) = updates.try_recv() {
                     update = update.merged(newer);
-                    received += 1;
+                    if let Some(merged) = &mut merged {
+                        *merged += 1;
+                    }
                 }
                 let shown = this.update(cx, |this, cx| {
-                    if let Some(trace) = &mut this.trace {
-                        for _ in 1..received {
+                    if let (Some(trace), Some(merged)) = (&mut this.trace, merged) {
+                        for _ in 0..merged {
                             trace.updated(false);
                         }
                         trace.updated(update.answered);
@@ -132,14 +136,13 @@ impl Shell {
             }
         })
         .detach();
-        let trace = target::trace();
-        if trace.is_some() {
+        if traced {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(TRACE_PERIOD).await;
-                    let traced =
+                    let written =
                         this.update(cx, |this, _| this.trace.as_mut().and_then(Trace::line));
-                    match traced {
+                    match written {
                         Ok(Some(line)) => eprintln!("{line}"),
                         Ok(None) => {}
                         Err(_) => break,
