@@ -19,7 +19,7 @@ pub use protocol::{
     Command, LINE_BOUND, MOST, QUIET, Reply, SIDE_BOUND, Status, WAIT_BOUND, escape, line, most,
     parse, unescape,
 };
-pub use socket::{Bound, Kind, MODE, acceptable, admitted, replaceable};
+pub use socket::{Bound, Kind, MODE, acceptable, admitted, replaceable, started};
 use tx_plugin::Stopping;
 use tx_ui::{Clock, Message, Update};
 

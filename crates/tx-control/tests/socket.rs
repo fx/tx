@@ -12,7 +12,7 @@ use rustix::{
     io::Errno,
 };
 use tempfile::TempDir;
-use tx_control::{Bound, Kind, acceptable, admitted, replaceable, user};
+use tx_control::{Bound, Kind, acceptable, admitted, replaceable, started, user};
 
 fn private() -> TempDir {
     let directory = tempfile::tempdir().expect("a temporary directory");
@@ -82,14 +82,14 @@ fn binding_and_connecting_go_through_the_open_directory_however_its_path_changes
     let directory = opened(&first);
     let moved = root.path().join("moved");
     fs::rename(&first, &moved).expect("the directory is renamed after it was opened");
-    let (bound, _listener) =
-        Bound::within(directory, "tx.sock".as_ref(), user()).expect("the socket is bound");
+    let (bound, _listener) = Bound::within(directory, "tx.sock".as_ref(), user(), &started)
+        .expect("the socket is bound");
     assert!(moved.join("tx.sock").exists());
     assert!(!first.exists());
     UnixStream::connect(moved.join("tx.sock")).expect("the socket answers at its new path");
     let again = opened(&moved);
     fs::rename(&moved, root.path().join("again")).expect("the directory moves once more");
-    let live = Bound::within(again, "tx.sock".as_ref(), user())
+    let live = Bound::within(again, "tx.sock".as_ref(), user(), &started)
         .err()
         .expect("a live socket is refused");
     assert_eq!(
@@ -319,4 +319,28 @@ fn the_decisions_are_functions_of_plain_values() {
     assert_eq!(Kind::of(0o040_700), Kind::Directory);
     assert_eq!(Kind::of(0o100_644), Kind::File);
     assert_eq!(Kind::of(0o010_644), Kind::Other);
+}
+
+#[test]
+fn a_failure_after_binding_removes_the_socket_it_created_and_nothing_else() {
+    let root = private();
+    let failed = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &|_| {
+        Err(Errno::NOMEM.into())
+    })
+    .err()
+    .expect("a failure after binding is reported");
+    assert!(failed.starts_with("cannot serve tx.sock: "), "{failed}");
+    assert!(fs::symlink_metadata(root.path().join("tx.sock")).is_err());
+    let path = root.path().join("tx.sock");
+    let replaced = |_: &std::os::fd::OwnedFd| -> io::Result<()> {
+        fs::remove_file(&path)?;
+        fs::write(&path, "put there by someone else")?;
+        Err(Errno::NOMEM.into())
+    };
+    let failed = Bound::within(opened(root.path()), "tx.sock".as_ref(), user(), &replaced);
+    assert!(failed.is_err());
+    assert_eq!(
+        fs::read_to_string(&path).expect("what replaced the socket is left"),
+        "put there by someone else"
+    );
 }

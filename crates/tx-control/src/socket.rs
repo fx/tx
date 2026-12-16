@@ -107,6 +107,10 @@ fn unix() -> io::Result<OwnedFd> {
     socket_with(family, SocketType::STREAM, SocketFlags::CLOEXEC, None).map_err(io::Error::from)
 }
 
+pub fn started(socket: &OwnedFd) -> io::Result<()> {
+    Ok(listen(socket, BACKLOG)?)
+}
+
 fn probe(directory: &OwnedFd, name: &OsStr) -> io::Result<()> {
     let probe = unix()?;
     Ok(connect(&probe, &through(directory, name)?)?)
@@ -163,16 +167,17 @@ impl Bound {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
         )?;
-        Self::inside(directory, &parent, name, user)
+        Self::inside(directory, &parent, name, user, &started)
     }
 
     pub fn within(
         directory: OwnedFd,
         name: &OsStr,
         user: u32,
+        listening: &dyn Fn(&OwnedFd) -> io::Result<()>,
     ) -> Result<(Self, UnixListener), String> {
         let shown = Path::new(name).display().to_string();
-        Self::inside(directory, Path::new("."), name.to_owned(), user)
+        Self::inside(directory, Path::new("."), name.to_owned(), user, listening)
             .map_err(|failure| format!("cannot serve {shown}: {}", failure.explained()))
     }
 
@@ -181,6 +186,7 @@ impl Bound {
         parent: &Path,
         name: OsString,
         user: u32,
+        listening: &dyn Fn(&OwnedFd) -> io::Result<()>,
     ) -> Result<(Self, UnixListener), Failure> {
         let stat = fstat(&directory)?;
         acceptable(stat.st_uid, stat.st_mode, user).map_err(|reason| {
@@ -193,7 +199,9 @@ impl Bound {
             .map_err(|reason| Failure::Refused(format!("{reason}; it is left as it was")))?;
             unlinkat(&directory, &name, AtFlags::empty())?;
         }
-        let listener = Self::listen(&directory, &name)?;
+        let socket = unix()?;
+        fchmod(&socket, Mode::from_raw_mode(MODE))?;
+        bind(&socket, &through(&directory, &name)?)?;
         let created = statat(&directory, &name, AtFlags::SYMLINK_NOFOLLOW)?;
         let bound = Self {
             directory,
@@ -201,21 +209,14 @@ impl Bound {
             device: created.st_dev,
             inode: created.st_ino,
         };
+        listening(&socket)?;
         let mode = created.st_mode & 0o777;
         if mode != MODE {
             return Err(Failure::Refused(format!(
                 "the socket was created with mode {mode:o}, not {MODE:o}"
             )));
         }
-        Ok((bound, listener))
-    }
-
-    fn listen(directory: &OwnedFd, name: &OsStr) -> io::Result<UnixListener> {
-        let socket = unix()?;
-        fchmod(&socket, Mode::from_raw_mode(MODE))?;
-        bind(&socket, &through(directory, name)?)?;
-        listen(&socket, BACKLOG)?;
-        Ok(UnixListener::from(socket))
+        Ok((bound, UnixListener::from(socket)))
     }
 
     pub fn remove(&self) {
