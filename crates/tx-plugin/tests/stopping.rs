@@ -1372,3 +1372,25 @@ fn a_quit_while_a_reloaded_plugins_handler_resumes_takes_over_the_stop() {
     assert_eq!(world.started(), ["clock", "notes"]);
     assert_eq!(world.stopping.status(), Some(130));
 }
+
+#[test]
+fn a_stop_asked_for_while_a_provider_starts_keeps_it_out_and_refuses_the_call() {
+    let world = world();
+    let vault = world.provider(
+        "vault",
+        &format!("await tx.storage.write(\"began\", true);\n{VAULT}"),
+    );
+    let plugin = world.user("notes", &notes("() => undefined"), &vault);
+    let mut handle = world.start(&plugin);
+    quit_on_write(&world, "began", None);
+    press(&mut handle, "ping").expect("notes keeps running");
+    assert_eq!(
+        shown(&mut handle),
+        format!("rejected {}", unstarted("vault"))
+    );
+    assert_eq!(world.started(), ["notes", "vault"]);
+    assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
+    assert_eq!(world.stored("vault", "began").as_deref(), Some("true"));
+    assert_eq!(world.stored("vault", "stopped"), None);
+    assert_eq!(world.lines(), Vec::<String>::new());
+}

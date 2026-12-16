@@ -204,6 +204,12 @@ impl<E: Engine> Pool<E> {
         }
     }
 
+    fn halted(&self) -> bool {
+        self.stopping
+            .as_ref()
+            .is_some_and(|stopping| stopping.asked())
+    }
+
     fn ending(&self, identity: &Identity) -> bool {
         self.stopping
             .as_ref()
@@ -427,10 +433,17 @@ impl<E: Engine> Pool<E> {
     }
 }
 
-async fn started<E: Engine + Clone>(pool: &Shared<E>, plugin: &Plugin) -> Result<Caller, Failure> {
+async fn begun<E: Engine + Clone>(
+    pool: &Shared<E>,
+    plugin: &Plugin,
+) -> Result<E::Isolate, Failure> {
     let engine = pool.borrow().engine.clone();
     let started = engine.start(plugin).await;
-    let isolate = started.inspect_err(|failure| pool.borrow().starting_failed(plugin, failure))?;
+    started.inspect_err(|failure| pool.borrow().starting_failed(plugin, failure))
+}
+
+async fn started<E: Engine + Clone>(pool: &Shared<E>, plugin: &Plugin) -> Result<Caller, Failure> {
+    let isolate = begun(pool, plugin).await?;
     Ok(pool.borrow_mut().insert(plugin, isolate))
 }
 
@@ -476,23 +489,24 @@ async fn deliver<E: Engine + Clone>(pool: &Shared<E>) -> bool {
         let name = call.provider.identity.plugin.clone();
         let label = format!("{name}.{}", call.function);
         let live = pool.borrow().live(&call.provider.identity);
-        let halted = pool
-            .borrow()
-            .stopping
-            .as_ref()
-            .is_some_and(|stopping| stopping.asked());
         let provider = if let Some(provider) = live {
             Ok(provider)
-        } else if halted {
-            pool.borrow_mut().outbox.push_back((
-                call.caller,
-                call.request,
-                Settlement::Reject(unstarted(&name)),
-            ));
-            continue;
         } else {
             let definition = pool.borrow().definition(&call.provider);
-            started(pool, &definition).await
+            let begun = if pool.borrow().halted() {
+                None
+            } else {
+                Some(begun(pool, &definition).await)
+            };
+            let Some(begun) = begun.filter(|_| !pool.borrow().halted()) else {
+                pool.borrow_mut().outbox.push_back((
+                    call.caller,
+                    call.request,
+                    Settlement::Reject(unstarted(&name)),
+                ));
+                continue;
+            };
+            begun.map(|isolate| pool.borrow_mut().insert(&definition, isolate))
         };
         let taken = provider.and_then(|provider| {
             let mut shared = pool.borrow_mut();
