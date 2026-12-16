@@ -892,20 +892,21 @@ fn the_opening_screen_is_known_by_its_first_item() {
 }
 
 #[test]
-fn a_wait_ends_with_what_it_waited_for_or_nothing_once_its_patience_runs_out() {
-    assert_eq!(within(Duration::ZERO, || Some(1)), Some(1));
+fn a_wait_ends_once_its_probe_holds_or_its_patience_runs_out() {
+    assert!(within(Duration::ZERO, &mut || true));
     let mut tries = 0;
-    let found = within(Duration::from_secs(10), || {
+    let held = within(Duration::from_secs(10), &mut || {
         tries += 1;
-        (tries == 3).then_some(tries)
+        tries == 3
     });
-    assert_eq!(found, Some(3));
+    assert!(held);
+    assert_eq!(tries, 3);
     let mut tries = 0;
-    let found: Option<()> = within(Duration::from_millis(30), || {
+    let held = within(Duration::from_millis(30), &mut || {
         tries += 1;
-        None
+        false
     });
-    assert_eq!(found, None);
+    assert!(!held);
     assert!(tries >= 2, "{tries}");
 }
 

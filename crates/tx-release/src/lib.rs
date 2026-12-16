@@ -173,14 +173,14 @@ pub fn invoke(executable: &Path, argument: &str, home: &Path) -> Result<Vec<u8>,
     invoked(executable, &[OsStr::new(argument)], home)
 }
 
-pub fn within<T>(patience: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+pub fn within(patience: Duration, probe: &mut dyn FnMut() -> bool) -> bool {
     let started = Instant::now();
     loop {
-        if let Some(found) = probe() {
-            return Some(found);
+        if probe() {
+            return true;
         }
         if started.elapsed() >= patience {
-            return None;
+            return false;
         }
         thread::sleep(STEP);
     }
@@ -305,13 +305,15 @@ impl Drive for Driven<'_> {
         )?;
         let socket = &self.socket;
         let child = self.child.insert(child);
-        let outcome = within(self.patience, || {
+        let mut exited = None;
+        let decided = within(self.patience, &mut || {
             if fs::symlink_metadata(socket).is_ok() {
-                return Some(None);
+                return true;
             }
-            child.try_wait().ok().flatten().map(Some)
+            exited = child.try_wait().ok().flatten();
+            exited.is_some()
         });
-        appeared(outcome, socket, &self.log())
+        appeared(decided.then_some(exited), socket, &self.log())
     }
 
     fn send(&mut self, command: &[&str]) -> Result<String, String> {
@@ -326,11 +328,13 @@ impl Drive for Driven<'_> {
     }
 
     fn ended(&mut self) -> Result<(), String> {
-        let patience = self.patience;
-        let status = self
-            .child
-            .as_mut()
-            .and_then(|child| within(patience, || child.try_wait().ok().flatten()));
+        let mut status = None;
+        if let Some(child) = self.child.as_mut() {
+            within(self.patience, &mut || {
+                status = child.try_wait().ok().flatten();
+                status.is_some()
+            });
+        }
         if status.is_some() {
             self.child = None;
         }
