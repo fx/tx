@@ -142,8 +142,8 @@ description = "Write target/dist/SHA256SUMS over both executables and the web bu
 run = "cargo run --quiet --locked --package tx-release -- sums target/dist"
 
 [tasks."site:build"]
-description = "Build the project description site from site/ into target/site"
-run = "cargo run --quiet --locked --package tx-site -- site target/site"
+description = "Build the project description site from site/, with llms.txt and llms-full.txt from the plugin guide and the specs, into target/site"
+run = "cargo run --quiet --locked --package tx-site -- site . target/site"
 
 [tasks."demo:desktop"]
 description = "Open the demonstration marketplace in the desktop window, with a data directory of its own under target/demo"
