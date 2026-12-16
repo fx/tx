@@ -336,6 +336,10 @@ pub fn closed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         forget(&mut page)?;
         approved(&mut page, "watcher born")?;
         page.click()?;
+        page.key(&letter("o").down)?;
+        approved(&mut page, "saver draft [")?;
+        page.key(&letter("o").down)?;
+        page.shows("watcher born")?;
         page.key(&letter("p").down)?;
         approved(&mut page, "busy draft []")?;
         page.key(&function(8).down)?;
@@ -348,7 +352,7 @@ pub fn closed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         let notices_again = listed(&mut page, NOTICES)?;
         forget(&mut page)?;
         page.close()?;
-        if hidden_again != json!([false]) || notices_again != json!(["busy", "watcher"]) {
+        if hidden_again != json!([false]) || notices_again != json!(["busy", "watcher", "saver"]) {
             return Err(format!(
                 "closing the page during a reload's wait recorded pagehide {hidden_again} and notices {notices_again}"
             ));
@@ -358,7 +362,7 @@ pub fn closed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
                 "pagehide fired with persisted false, the notice was posted to saver, and its resolved write was read back",
             ),
             String::from(
-                "a page closed during busy's reload posted the notice to the watcher it left running and not again to busy",
+                "a page closed during busy's reload posted the notice to the watcher and the saver it left running, in the order they started, and not again to busy",
             ),
         ])
     })
