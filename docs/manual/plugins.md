@@ -1423,7 +1423,7 @@ The `until` line waits for the socket to appear, and stops waiting if `tx drive 
 └──────────────────────────────────────┘
 ```
 
-`wait` answers once every key you sent has been answered and the screen has not changed for 250 milliseconds. A screen that animates, such as one with a spinner, keeps changing, so `wait` there replies `busy` with the screen when its bound passes; `wait 0` answers as soon as every key has been answered, and `screen` reads the screen at once. `serve.log` keeps what the plugins write to standard error, the lines [When it fails](#when-it-fails) describes. What the driver does not show — pictures, highlights, the pointer — is listed in [What the driver does not do](#what-the-driver-does-not-do).
+`wait` answers once every key you sent has been answered and the screen has not changed for 250 milliseconds. A screen that animates, such as one with a spinner, keeps changing, so `wait` there replies `busy` with the screen when its bound passes; `wait 0` answers as soon as every key has been answered, and `screen` reads the screen at once. `serve.log` keeps what the plugins write to standard error, the lines [When it fails](#when-it-fails) describe. What the driver does not show — pictures, highlights, the pointer — is listed in [What the driver does not do](#what-the-driver-does-not-do).
 
 ### Measure it
 
