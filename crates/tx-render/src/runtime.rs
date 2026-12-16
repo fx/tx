@@ -9,6 +9,37 @@ pub struct Window {
     pub(crate) stopping: Arc<Stopping>,
 }
 
+#[cfg(any(target_family = "wasm", test))]
+fn taken(messages: &async_channel::Receiver<Message>) -> tx_ui::Waited {
+    match messages.try_recv() {
+        Ok(message) => tx_ui::Waited::Message(message),
+        Err(async_channel::TryRecvError::Empty) => tx_ui::Waited::Timeout,
+        Err(async_channel::TryRecvError::Closed) => tx_ui::Waited::Closed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tx_ui::{Message, Waited};
+
+    use super::taken;
+
+    #[test]
+    fn the_web_take_hands_over_what_is_queued_without_waiting_and_then_reports_the_close() {
+        let (sender, messages) = async_channel::unbounded();
+        assert_eq!(taken(&messages), Waited::Timeout);
+        sender.try_send(Message::Wake).expect("a wake-up is queued");
+        sender
+            .try_send(Message::Drawn(1))
+            .expect("a mark is queued");
+        assert_eq!(taken(&messages), Waited::Message(Message::Wake));
+        assert_eq!(taken(&messages), Waited::Message(Message::Drawn(1)));
+        assert_eq!(taken(&messages), Waited::Timeout);
+        drop(sender);
+        assert_eq!(taken(&messages), Waited::Closed);
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 mod target {
     use std::{
@@ -240,11 +271,7 @@ mod target {
         }
 
         fn take(&mut self) -> Waited {
-            match self.0.try_recv() {
-                Ok(message) => Waited::Message(message),
-                Err(async_channel::TryRecvError::Empty) => Waited::Timeout,
-                Err(async_channel::TryRecvError::Closed) => Waited::Closed,
-            }
+            super::taken(&self.0)
         }
     }
 
