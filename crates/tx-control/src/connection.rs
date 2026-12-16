@@ -1,0 +1,164 @@
+use std::{
+    io::{Read as _, Write as _},
+    os::unix::net::{UnixListener, UnixStream},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    net::sockopt::socket_peercred,
+};
+
+use crate::{
+    driver::Event,
+    protocol::{Command, LINE_BOUND, Reply, parse},
+    socket::admitted,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    pub line: Duration,
+    pub reply: Duration,
+    pub open: usize,
+}
+
+pub const BOUNDS: Bounds = Bounds {
+    line: Duration::from_secs(10),
+    reply: Duration::from_secs(10),
+    open: 64,
+};
+
+const LOOK: Duration = Duration::from_millis(20);
+const CHUNK: usize = 64 * 1024;
+
+enum Read {
+    Line(String),
+    Refused(&'static str),
+    Unfinished,
+}
+
+struct Open(Arc<AtomicUsize>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn left(deadline: Instant) -> Duration {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_micros(1))
+}
+
+fn read(mut stream: &UnixStream, deadline: Instant) -> Read {
+    let mut line = Vec::new();
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        drop(stream.set_read_timeout(Some(left(deadline))));
+        let count = match stream.read(&mut chunk) {
+            Ok(count) if count > 0 && Instant::now() <= deadline => count,
+            _ => return Read::Unfinished,
+        };
+        let end = chunk[..count].iter().position(|byte| *byte == b'\n');
+        line.extend_from_slice(&chunk[..end.unwrap_or(count)]);
+        if line.len() > LINE_BOUND {
+            return Read::Refused("the line is longer than 4 MiB");
+        }
+        if end.is_some() {
+            return String::from_utf8(line)
+                .map_or(Read::Refused("the line is not UTF-8"), Read::Line);
+        }
+    }
+}
+
+fn write(mut stream: &UnixStream, mut bytes: &[u8], deadline: Instant) {
+    while !bytes.is_empty() {
+        drop(stream.set_write_timeout(Some(left(deadline))));
+        match stream.write(bytes) {
+            Ok(count) if count > 0 && Instant::now() <= deadline => bytes = &bytes[count..],
+            _ => return,
+        }
+    }
+}
+
+fn hung_up(stream: &UnixStream) -> bool {
+    let mut watched = [PollFd::new(stream, PollFlags::empty())];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let _ = poll(&mut watched, Some(&now));
+    watched[0].revents().contains(PollFlags::HUP)
+}
+
+fn answer(stream: &UnixStream, receiver: &mpsc::Receiver<Reply>) -> Option<Reply> {
+    loop {
+        match receiver.recv_timeout(LOOK) {
+            Ok(reply) => return Some(reply),
+            Err(RecvTimeoutError::Timeout) if !hung_up(stream) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+fn connection(stream: &UnixStream, user: u32, bounds: Bounds, events: &mpsc::Sender<Event>) {
+    let deadline = Instant::now() + bounds.line;
+    let peer = socket_peercred(stream).map(|credentials| credentials.uid.as_raw());
+    if !peer.is_ok_and(|peer| admitted(peer, user)) {
+        return;
+    }
+    let parsed = match read(stream, deadline) {
+        Read::Line(line) => parse(&line).map(|command| (command, line)),
+        Read::Refused(message) => Err(message.to_owned()),
+        Read::Unfinished => return,
+    };
+    let (command, line) = match parsed {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            write(
+                stream,
+                &Reply::error(&message).encode(),
+                Instant::now() + bounds.reply,
+            );
+            return;
+        }
+    };
+    let quit = command == Command::Quit;
+    let (reply, receiver) = mpsc::channel();
+    drop(events.send(Event::Command {
+        command,
+        line,
+        reply,
+    }));
+    let Some(reply) = answer(stream, &receiver) else {
+        return;
+    };
+    write(stream, &reply.encode(), Instant::now() + bounds.reply);
+    if quit {
+        drop(events.send(Event::Quit));
+    }
+}
+
+pub fn accept(listener: UnixListener, user: u32, bounds: Bounds, events: mpsc::Sender<Event>) {
+    thread::spawn(move || {
+        let open = Arc::new(AtomicUsize::new(0));
+        for stream in listener.incoming().flatten() {
+            let counted = Open(Arc::clone(&open));
+            if open.fetch_add(1, Ordering::SeqCst) >= bounds.open {
+                continue;
+            }
+            let events = events.clone();
+            thread::spawn(move || {
+                let _counted = counted;
+                connection(&stream, user, bounds, &events);
+            });
+        }
+    });
+}

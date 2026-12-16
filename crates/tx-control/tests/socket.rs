@@ -1,0 +1,322 @@
+use std::{
+    fs, io,
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt, PermissionsExt, symlink},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+};
+
+use rustix::{
+    fs::{CWD, Mode, OFlags, openat},
+    io::Errno,
+};
+use tempfile::TempDir;
+use tx_control::{Bound, Kind, acceptable, admitted, replaceable, user};
+
+fn private() -> TempDir {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+        .expect("the directory is the user's alone");
+    directory
+}
+
+fn subdirectory(root: &Path, name: &str, mode: u32) -> PathBuf {
+    let path = root.join(name);
+    fs::create_dir(&path).expect("a directory");
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("its mode is set");
+    path
+}
+
+fn refused(path: &Path) -> String {
+    let refusal = Bound::bind(path, user())
+        .err()
+        .expect("the path is refused");
+    assert!(
+        refusal.starts_with(&format!("cannot serve {}: ", path.display())),
+        "{refusal}"
+    );
+    refusal
+}
+
+fn opened(path: &Path) -> rustix::fd::OwnedFd {
+    openat(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("the directory opens")
+}
+
+fn stale(path: &Path) {
+    drop(UnixListener::bind(path).expect("a socket nothing will answer on"));
+    assert!(
+        fs::symlink_metadata(path)
+            .expect("a stale socket")
+            .file_type()
+            .is_socket()
+    );
+}
+
+#[test]
+fn the_socket_is_owner_only_answers_while_bound_and_is_removed_when_dropped() {
+    let directory = private();
+    let path = directory.path().join("tx.sock");
+    let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
+    let metadata = fs::symlink_metadata(&path).expect("the socket exists");
+    assert!(metadata.file_type().is_socket());
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    assert_eq!(metadata.uid(), user());
+    let client = UnixStream::connect(&path).expect("the socket answers");
+    let (accepted, _) = listener.accept().expect("the connection is accepted");
+    drop((client, accepted));
+    drop(bound);
+    assert!(!path.exists());
+}
+
+#[test]
+fn binding_and_connecting_go_through_the_open_directory_however_its_path_changes() {
+    let root = private();
+    let first = subdirectory(root.path(), "first", 0o700);
+    let directory = opened(&first);
+    let moved = root.path().join("moved");
+    fs::rename(&first, &moved).expect("the directory is renamed after it was opened");
+    let (bound, _listener) =
+        Bound::within(directory, "tx.sock".as_ref(), user()).expect("the socket is bound");
+    assert!(moved.join("tx.sock").exists());
+    assert!(!first.exists());
+    UnixStream::connect(moved.join("tx.sock")).expect("the socket answers at its new path");
+    let again = opened(&moved);
+    fs::rename(&moved, root.path().join("again")).expect("the directory moves once more");
+    let live = Bound::within(again, "tx.sock".as_ref(), user())
+        .err()
+        .expect("a live socket is refused");
+    assert_eq!(
+        live,
+        "cannot serve tx.sock: a socket that something answers on is there; it is left as it was"
+    );
+    drop(bound);
+    assert!(!root.path().join("again/tx.sock").exists());
+}
+
+#[test]
+fn a_name_that_fits_through_the_open_directory_binds_and_a_longer_one_is_refused() {
+    let directory = private();
+    let fits = directory.path().join("a".repeat(80));
+    let (bound, _listener) = Bound::bind(&fits, user()).expect("an 80-byte name binds");
+    drop(bound);
+    let long = directory.path().join("b".repeat(93));
+    assert!(refused(&long).ends_with(": the name is too long for a socket"));
+    assert!(!long.exists());
+}
+
+#[test]
+fn a_file_a_directory_and_links_in_the_way_are_left_as_they_were() {
+    let directory = private();
+    let file = directory.path().join("notes.sock");
+    fs::write(&file, "notes").expect("a regular file");
+    assert!(
+        refused(&file).ends_with(": a file that is not a socket is there; it is left as it was")
+    );
+    assert_eq!(fs::read_to_string(&file).expect("the file"), "notes");
+    let inner = subdirectory(directory.path(), "inner.sock", 0o700);
+    assert!(refused(&inner).ends_with(": a directory is there; it is left as it was"));
+    assert!(inner.is_dir());
+    let target = directory.path().join("target.sock");
+    stale(&target);
+    let link = directory.path().join("link.sock");
+    symlink(&target, &link).expect("a link to a socket");
+    assert!(refused(&link).ends_with(": a symbolic link is there; it is left as it was"));
+    assert_eq!(fs::read_link(&link).expect("the link"), target);
+    assert!(
+        fs::symlink_metadata(&target)
+            .expect("its target")
+            .file_type()
+            .is_socket()
+    );
+    let dangling = directory.path().join("dangling.sock");
+    symlink(directory.path().join("nothing"), &dangling).expect("a link to nothing");
+    assert!(refused(&dangling).ends_with(": a symbolic link is there; it is left as it was"));
+    assert!(fs::symlink_metadata(&dangling).is_ok());
+    assert!(!directory.path().join("nothing").exists());
+}
+
+#[test]
+fn a_live_socket_is_left_and_a_stale_one_is_replaced_owner_only() {
+    let directory = private();
+    let live = directory.path().join("live.sock");
+    let (_served, _listener) = Bound::bind(&live, user()).expect("another tx serves it");
+    let inode = fs::symlink_metadata(&live).expect("the live socket").ino();
+    assert!(
+        refused(&live)
+            .ends_with(": a socket that something answers on is there; it is left as it was")
+    );
+    assert_eq!(
+        fs::symlink_metadata(&live).expect("still there").ino(),
+        inode
+    );
+    let path = directory.path().join("tx.sock");
+    stale(&path);
+    let old = fs::symlink_metadata(&path).expect("the stale socket").ino();
+    let (_bound, _listener) = Bound::bind(&path, user()).expect("the stale socket is replaced");
+    let replaced = fs::symlink_metadata(&path).expect("the new socket");
+    assert_ne!(replaced.ino(), old);
+    assert_eq!(replaced.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_directory_that_is_missing_shared_or_not_the_users_is_refused_and_nothing_is_created() {
+    let root = private();
+    let missing = root.path().join("missing/tx.sock");
+    assert!(refused(&missing).ends_with(": No such file or directory (os error 2)"));
+    let shared = subdirectory(root.path(), "shared", 0o770);
+    let path = shared.join("tx.sock");
+    assert_eq!(
+        refused(&path),
+        format!(
+            "cannot serve {}: the directory {} can be written by its group or others",
+            path.display(),
+            shared.display()
+        )
+    );
+    assert!(!path.exists());
+    let open = subdirectory(root.path(), "open", 0o757);
+    assert!(refused(&open.join("tx.sock")).ends_with("can be written by its group or others"));
+    let theirs = subdirectory(root.path(), "theirs", 0o700);
+    let foreign = Bound::bind(&theirs.join("tx.sock"), user() + 1)
+        .err()
+        .expect("a directory of another user is refused");
+    assert!(foreign.ends_with(&format!(
+        "the directory {} is not owned by you",
+        theirs.display()
+    )));
+    assert!(!theirs.join("tx.sock").exists());
+    let tmp = Bound::bind(Path::new("/tmp/tx-control-test.sock"), user())
+        .err()
+        .expect("/tmp is refused");
+    assert!(
+        tmp.ends_with("the directory /tmp can be written by its group or others")
+            || tmp.ends_with("the directory /tmp is not owned by you"),
+        "{tmp}"
+    );
+}
+
+#[test]
+fn a_path_that_names_no_socket_is_refused() {
+    for path in ["", "dir/", "dir/.", "dir/..", "/"] {
+        let refusal = Bound::bind(Path::new(path), user())
+            .err()
+            .expect("the path is refused");
+        assert_eq!(
+            refusal,
+            format!("cannot serve {path}: it does not name a socket")
+        );
+    }
+}
+
+#[test]
+fn a_relative_path_and_one_at_the_root_resolve_their_directory() {
+    let refusal = Bound::bind(Path::new("/tx-control-test.sock"), user())
+        .err()
+        .expect("the root is not the user's");
+    assert!(refusal.contains("the directory /"), "{refusal}");
+    let relative = Bound::bind(Path::new("tx-control-test-missing/tx.sock"), user())
+        .err()
+        .expect("a missing relative directory is refused");
+    assert!(relative.ends_with("No such file or directory (os error 2)"));
+    let current = Bound::bind(Path::new("tx-control-test.sock"), user() + 1)
+        .err()
+        .expect("the working directory is checked as the socket's directory");
+    assert!(
+        current.ends_with("the directory . is not owned by you"),
+        "{current}"
+    );
+}
+
+#[test]
+fn at_exit_the_socket_is_removed_only_while_its_name_still_names_it() {
+    let directory = private();
+    let path = directory.path().join("tx.sock");
+    let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
+    drop(listener);
+    fs::remove_file(&path).expect("something removes the socket");
+    fs::write(&path, "kept").expect("and puts a file at its name");
+    drop(bound);
+    assert_eq!(fs::read_to_string(&path).expect("the file is kept"), "kept");
+    fs::remove_file(&path).expect("the file is removed");
+    let (bound, _listener) = Bound::bind(&path, user()).expect("the socket is bound again");
+    fs::remove_file(&path).expect("something removes the socket");
+    bound.remove();
+    drop(bound);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_directory_relinked_while_serving_does_not_redirect_the_removal() {
+    let root = private();
+    let real = subdirectory(root.path(), "real", 0o700);
+    let other = subdirectory(root.path(), "other", 0o700);
+    stale(&other.join("tx.sock"));
+    let run = root.path().join("run");
+    symlink(&real, &run).expect("run links to real");
+    let (bound, _listener) =
+        Bound::bind(&run.join("tx.sock"), user()).expect("served through the link");
+    fs::remove_file(&run).expect("the link is removed");
+    symlink(&other, &run).expect("and points at the other directory");
+    drop(bound);
+    assert!(!real.join("tx.sock").exists());
+    assert!(
+        fs::symlink_metadata(other.join("tx.sock"))
+            .expect("left as it was")
+            .file_type()
+            .is_socket()
+    );
+}
+
+#[test]
+fn the_decisions_are_functions_of_plain_values() {
+    assert!(admitted(1000, 1000));
+    assert!(!admitted(1001, 1000));
+    assert_eq!(acceptable(1000, 0o40700, 1000), Ok(()));
+    assert_eq!(acceptable(1000, 0o40755, 1000), Ok(()));
+    assert_eq!(acceptable(1001, 0o40700, 1000), Err("is not owned by you"));
+    assert_eq!(
+        acceptable(1000, 0o40720, 1000),
+        Err("can be written by its group or others")
+    );
+    assert_eq!(
+        acceptable(1000, 0o41777, 1000),
+        Err("can be written by its group or others")
+    );
+    let unreached = || -> io::Result<()> { panic!("only a socket of the user's is tried") };
+    assert_eq!(
+        replaceable(Kind::File, 1000, 1000, &unreached),
+        Err(String::from("a file that is not a socket is there"))
+    );
+    assert_eq!(
+        replaceable(Kind::Other, 1000, 1000, &unreached),
+        Err(String::from("something that is not a socket is there"))
+    );
+    assert_eq!(
+        replaceable(Kind::Socket, 1001, 1000, &unreached),
+        Err(String::from("a socket of another user is there"))
+    );
+    assert_eq!(
+        replaceable(Kind::Socket, 1000, 1000, &|| Err(Errno::CONNREFUSED.into())),
+        Ok(())
+    );
+    assert_eq!(
+        replaceable(Kind::Socket, 1000, 1000, &|| Ok(())),
+        Err(String::from("a socket that something answers on is there"))
+    );
+    assert_eq!(
+        replaceable(Kind::Socket, 1000, 1000, &|| Err(Errno::ACCESS.into())),
+        Err(String::from("a socket that cannot be reached is there"))
+    );
+    assert_eq!(Kind::of(0o140_600), Kind::Socket);
+    assert_eq!(Kind::of(0o120_777), Kind::Link);
+    assert_eq!(Kind::of(0o040_700), Kind::Directory);
+    assert_eq!(Kind::of(0o100_644), Kind::File);
+    assert_eq!(Kind::of(0o010_644), Kind::Other);
+}
