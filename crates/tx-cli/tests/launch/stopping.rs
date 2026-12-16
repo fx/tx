@@ -271,7 +271,7 @@ fn signalled_while_evaluating(tool: &str, signal: Signal) -> (Sandbox, Option<i3
     (sandbox, exited.code(), said)
 }
 
-const FAILING_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\ntx.command(() => 0);\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\nthrow new Error(\"late\");\n";
+const FAILING_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\nawait tx.sleep(500);\ntx.command(() => 0);\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\nthrow new Error(\"late\");\n";
 
 #[test]
 fn a_signal_during_an_entry_module_that_then_fails_sets_the_status_and_writes_one_line() {
@@ -288,7 +288,7 @@ fn a_signal_during_an_entry_module_that_then_fails_sets_the_status_and_writes_on
     }
 }
 
-const SCREEN_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\ntx.mount({ view: () => ({ type: \"text\", text: \"screen\" }) });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+const SCREEN_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\nawait tx.sleep(500);\ntx.mount({ view: () => ({ type: \"text\", text: \"screen\" }) });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
 
 #[test]
 fn a_signal_while_a_plugin_without_a_command_starts_stops_it_without_opening_a_window() {
