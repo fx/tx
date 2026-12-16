@@ -1364,6 +1364,98 @@ tx launcher
 
 `demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, and streams a response that `s` starts and `c` closes (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused. `demo` declares `storage` and `fetch` to `http://127.0.0.1:7357`, `words` declares `storage`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
+## Develop a plugin
+
+This section is for you while you write a plugin, and for an agent writing one for you: how to run it, see why it failed, check its types, read its screen without a window, and measure how fast it answers.
+
+### Run and reload
+
+A plugin needs no build step. `tx` reads its TypeScript, strips the types and runs it; there is nothing to compile, bundle or install. Keep the marketplace in a directory and add it once as a [local source](#sources), which `tx` reads in place:
+
+```sh
+tx marketplace add ./my-plugins
+tx hello
+```
+
+`tx hello` opens the window on the plugin's screen, or runs its [command](#commands) when it offers one; `tx hello some arguments` hands it arguments. After you edit a file, press F8: the plugin on screen is [stopped](#stopping) and started afresh from what is on disk, without restarting `tx`, and every other plugin keeps running. A command reads what is on disk each time you run it. `tx marketplace add` asks you to [approve](#approval) what the manifest declares; off a terminal it asks nothing and approves only with `--approve`, which is what a script or an agent passes. When you edit the manifest to declare more, the plugin is withheld until you approve the addition with `tx marketplace approve <name>`, again with `--approve` off a terminal, or with `y` on its approval screen.
+
+### When it fails
+
+A plugin that fails to load, throws, exceeds a [bound](#bounds-and-failures) or describes an invalid screen does not take `tx` down. Its screen is replaced by the failure screen: the plugin's name, the message, the file and position when known, and the keys that reload, go home and quit.
+
+```text
+hello failed
+Error: enter broke
+at hello/index.ts:16:15
+
+F8 reload   F9 home   F10 quit
+```
+
+Fix the file and press F8. A command that fails writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Failures while a plugin is being stopped are lines on standard error, as [Stopping](#stopping) lists, in the window as in a command. When `tx` will not run a plugin at all — withheld, refused as incompatible, or unknown — `tx <plugin>` says why and what to do on standard error and exits `1`, and one the application opens from its home screen shows its approval request or a screen saying why. A plugin has no `console`: show what you want to see on its screen, or in a command write it with `invocation.err`.
+
+### Check its types
+
+`tx` strips types without checking them, so a type error shows only as whatever it breaks when the plugin runs. Check before you run: put the declarations and the `tsconfig.json` that [Type-check a plugin](#type-check-a-plugin) shows at the marketplace's root and run the TypeScript compiler over it, `tsc -p ./my-plugins`, which writes nothing and fails on any error.
+
+### Read the screen as text
+
+[`tx drive serve`](#drive-tx-without-a-window) runs the same application with no window, and `tx drive send` presses keys and reads the screen back as text, so you can see a plugin from a script, over a remote shell, or as an agent with no display. The screen above, read with `tx drive send "$sock" wait` at 40 by 8 cells, is:
+
+```text
+┌─hello────────────────────────────────┐
+│Hello from tx 3.0.0                   │
+│Enter pressed 1 times                 │
+│40x8 cells                            │
+│                                      │
+│                                      │
+│                                      │
+└──────────────────────────────────────┘
+```
+
+`wait` answers once every key you sent has been answered and the screen has not changed for 250 milliseconds. A screen that animates, such as one with a spinner, keeps changing, so `wait` there replies `busy` with the screen when its bound passes; `wait 0` answers as soon as every key has been answered, and `screen` reads the screen at once. Run `tx drive serve` with its standard error sent to a file to keep the lines described above. What the driver does not show — pictures, highlights, the pointer — is listed in [What the driver does not do](#what-the-driver-does-not-do).
+
+### Measure it
+
+Each key reaches a plugin only after the screen has answered the one before it, as [Keys](#keys) describes, so a slow `view` or a flood of redraws makes keys wait. Two measures show where the time goes.
+
+`tx drive send "$sock" stats` reports, since it was last read, the frames the application sent and the longest gap between two, the keys still waiting, and for each key answered how long it waited behind earlier keys, how long the application took to answer it once sent, and the sum; then the count, median and worst of those sums. Its format is fixed in [Sending](#sending), so a script or a test may read it, and reading it starts the count afresh, so you can measure one interaction at a time:
+
+```text
+updates 3 gap 253.9 pending 0
+key key enter queued 0.0 answered 0.9 total 0.9
+keys 1 median 0.9 worst 0.9
+```
+
+In the window, start `tx` with `TX_TRACE=1` and it writes one line to standard error for each second in which it drew, and nothing while it draws nothing: the frames drawn with the average and longest time preparing one, the updates received from the application, the keys answered with the average and longest time from each key reaching the window to the frame that showed its answer, and the keys still waiting.
+
+```text
+tx: trace: frames 42 (prepare avg 1.2 ms, max 3.4 ms), updates 40, keys 5 (to frame avg 8.1 ms, max 12.0 ms), waiting 0
+```
+
+The trace is for you to watch, not for a program to read: what follows `tx: trace:` may change in any release. Only exactly `TX_TRACE=1` turns it on, and a window without it takes no time stamps at all. It applies to the window only; the driver, commands and the web ignore it, and a program that measures `tx` reads `stats`.
+
+### The loop an agent follows
+
+An agent, or a script, writes a plugin in a loop of edit, reload, read. Serve once, in a directory only you can write, and keep the socket's path:
+
+```sh
+tx marketplace add --approve ./my-plugins
+sock="$XDG_RUNTIME_DIR/tx-hello.sock"
+tx drive serve "$sock" hello 2> serve.log &
+tx drive send "$sock" wait
+```
+
+Then, for each change:
+
+1. Edit the plugin's files.
+2. Check the types with `tsc -p ./my-plugins`, and fix what it reports before going on.
+3. Reload with `tx drive send "$sock" key f8`.
+4. Read the screen with `tx drive send "$sock" wait`. A failure screen names the file and position to fix; `serve.log` holds anything written to standard error.
+5. Exercise the change with `key`, `type` and `paste`, each followed by `wait`, and compare what the screen says with what it should say. A `tx drive send` that exits `1` says why on standard error.
+6. When it is slow to answer, read `stats` around the keys that matter.
+
+Finish with `tx drive send "$sock" quit`, which stops the plugins as quitting the window does and removes the socket. Where `$XDG_RUNTIME_DIR` is not set, make a directory of your own first, `mkdir -m 700 "$HOME/.tx-drive"`, and put the socket there.
+
 ## Drive tx without a window
 
 `tx drive serve` runs the application with no window and takes commands on a Unix socket, so you, a script or an agent can read a plugin's screen as text and press keys in it on a machine with no display. `tx drive send` sends one command and prints the reply. This is the desktop executable only; the web has no command line.
