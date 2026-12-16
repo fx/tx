@@ -201,13 +201,12 @@ fn confirmed(directory: &OwnedFd, listener: &OwnedFd, name: &OsStr) -> Option<(O
         .then_some((entry, found))
 }
 
-type Identity = (u64, u64);
-
-fn identity(stat: &Stat) -> Identity {
+fn identity(stat: &Stat) -> (u64, u64) {
     (stat.st_dev, stat.st_ino)
 }
 
-fn removed(directory: &OwnedFd, name: &OsStr, known: Identity) -> io::Result<bool> {
+fn removed(directory: &OwnedFd, name: &OsStr, held: &OwnedFd) -> io::Result<bool> {
+    let known = identity(&fstat(held)?);
     let found = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
     let same = identity(&found) == known;
     if same {
@@ -217,8 +216,8 @@ fn removed(directory: &OwnedFd, name: &OsStr, known: Identity) -> io::Result<boo
 }
 
 fn discard(directory: &OwnedFd, listener: &OwnedFd, name: &OsStr) {
-    if let Some((_, found)) = confirmed(directory, listener, name) {
-        let _ = removed(directory, name, identity(&found));
+    if let Some((entry, _)) = confirmed(directory, listener, name) {
+        let _ = removed(directory, name, &entry);
     }
 }
 
@@ -276,7 +275,7 @@ impl Failure {
 #[derive(Clone, Copy)]
 struct Target<'a> {
     name: &'a OsStr,
-    stale: Option<Identity>,
+    stale: Option<&'a OwnedFd>,
 }
 
 type Names<'a> = &'a dyn Fn() -> io::Result<OsString>;
@@ -285,7 +284,7 @@ type Between<'a> = &'a dyn Fn(Step<'_>) -> io::Result<()>;
 pub struct Bound {
     directory: OwnedFd,
     name: OsString,
-    created: Identity,
+    entry: OwnedFd,
 }
 
 impl Bound {
@@ -343,14 +342,17 @@ impl Bound {
         let socket = unix(SocketFlags::empty())?;
         fchmod(&socket, Mode::from_raw_mode(MODE))?;
         let hidden = Self::claimed(&directory, &socket, names)?;
-        let target = Target { name: &name, stale };
+        let target = Target {
+            name: &name,
+            stale: stale.as_ref(),
+        };
         match Self::placed(&directory, &socket, &hidden, target, between) {
-            Ok(created) => {
-                let _ = removed(&directory, &hidden, created);
+            Ok(entry) => {
+                let _ = removed(&directory, &hidden, &entry);
                 let bound = Self {
                     directory,
                     name,
-                    created,
+                    entry,
                 };
                 Ok((bound, UnixListener::from(socket)))
             }
@@ -361,11 +363,7 @@ impl Bound {
         }
     }
 
-    fn inspected(
-        directory: &OwnedFd,
-        name: &OsStr,
-        user: u32,
-    ) -> Result<Option<Identity>, Failure> {
+    fn inspected(directory: &OwnedFd, name: &OsStr, user: u32) -> Result<Option<OwnedFd>, Failure> {
         let Ok(existing) = entry(directory, name) else {
             return Ok(None);
         };
@@ -374,7 +372,7 @@ impl Bound {
             reach(&existing).map(drop)
         })
         .map_err(|reason| Failure::Refused(format!("{reason}; it is left as it was")))?;
-        Ok(Some(identity(&found)))
+        Ok(Some(existing))
     }
 
     fn claimed(
@@ -401,7 +399,7 @@ impl Bound {
         hidden: &OsStr,
         target: Target<'_>,
         between: Between<'_>,
-    ) -> Result<Identity, Failure> {
+    ) -> Result<OwnedFd, Failure> {
         listen(socket, BACKLOG)?;
         between(Step::Listening(hidden))?;
         let (entry, created) = confirmed(directory, socket, hidden)
@@ -428,11 +426,11 @@ impl Bound {
             target.name,
             AtFlags::SYMLINK_FOLLOW,
         )?;
-        Ok(identity(&created))
+        Ok(entry)
     }
 
     pub fn remove(&self) {
-        let _ = removed(&self.directory, &self.name, self.created);
+        let _ = removed(&self.directory, &self.name, &self.entry);
     }
 }
 

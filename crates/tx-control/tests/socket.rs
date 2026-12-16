@@ -693,3 +693,61 @@ fn a_stale_socket_is_left_as_it_was_when_serving_fails_before_the_socket_is_in_p
     drop(bound);
     assert_eq!(entries(root.path()), Vec::<String>::new());
 }
+
+fn held(directory: &Path) -> Vec<String> {
+    let prefix = format!("{}/", directory.display());
+    let mut found: Vec<String> = fs::read_dir("/proc/self/fd")
+        .expect("this process's descriptors")
+        .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+        .map(|target| target.to_string_lossy().into_owned())
+        .filter(|target| target.starts_with(&prefix) && target.ends_with(" (deleted)"))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn a_stale_socket_removed_while_it_is_checked_stays_held_so_its_inode_cannot_be_reused() {
+    let root = private();
+    let path = root.path().join("tx.sock");
+    stale(&path);
+    let seen = RefCell::new(Vec::new());
+    let renewed = |step: Step<'_>| -> io::Result<()> {
+        if let Step::Checked(_) = step {
+            fs::remove_file(&path)?;
+            drop(UnixListener::bind(&path)?);
+            *seen.borrow_mut() = held(root.path());
+        }
+        Ok(())
+    };
+    assert_eq!(
+        served(root.path(), &renewed).err().expect("refused"),
+        "cannot serve tx.sock: what is there changed while it was checked; it is left as it was"
+    );
+    assert_eq!(seen.into_inner(), [format!("{} (deleted)", path.display())]);
+    assert_eq!(entries(root.path()), ["tx.sock"]);
+    assert!(
+        fs::symlink_metadata(&path)
+            .expect("the new socket is left")
+            .file_type()
+            .is_socket()
+    );
+    assert_eq!(held(root.path()), Vec::<String>::new());
+}
+
+#[test]
+fn the_served_socket_stays_held_until_it_is_removed_at_exit() {
+    let root = private();
+    let path = root.path().join("tx.sock");
+    let (bound, listener) = served(root.path(), &|_| Ok(())).expect("the socket is bound");
+    drop(listener);
+    let pinned = held(root.path());
+    assert_eq!(pinned.len(), 1, "{pinned:?}");
+    assert!(
+        pinned[0].starts_with(&format!("{}/.tx-drive-", root.path().display())),
+        "{pinned:?}"
+    );
+    drop(bound);
+    assert!(!path.exists());
+    assert_eq!(held(root.path()), Vec::<String>::new());
+}
