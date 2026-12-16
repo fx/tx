@@ -932,6 +932,35 @@ tx.mount({
 tx.stopping(() => undefined);
 "#;
 
+const HOLDER: &str = r#"let draft = "";
+let restored = "nothing";
+void tx.storage.read("draft").then((value) => {
+  if (value !== undefined) {
+    restored = String(value);
+  }
+});
+tx.mount({
+  view: () => ({ type: "text", text: `holder draft [${draft}] restored ${restored}` }),
+  key: (key: Key) => {
+    if (key.char !== undefined) {
+      draft += key.char;
+    }
+  },
+});
+tx.stopping(async () => {
+  if (draft.startsWith("r")) {
+    void tx.storage.read("draft");
+    void tx.storage.list();
+  } else {
+    void tx.storage.write("draft", draft);
+  }
+  for (;;) {
+    spin(100);
+    await tx.sleep(16);
+  }
+});
+"#;
+
 const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
 
 const SPIN: &str = r#"let spins = 0;
@@ -1208,12 +1237,14 @@ impl Deployment {
             { "name": "saver", "entry": "saver.ts", "capabilities": { "storage": true, "plugins": true } },
             { "name": "busy", "entry": "busy.ts", "capabilities": { "storage": true } },
             { "name": "watcher", "entry": "watcher.ts", "capabilities": { "plugins": true } },
+            { "name": "holder", "entry": "holder.ts", "capabilities": { "storage": true } },
         ] });
         let files = [
             (".tx/config.json", declared.to_string()),
             ("saver.ts", SAVER.to_owned()),
             ("busy.ts", format!("{SPINNER}{BUSY}")),
             ("watcher.ts", format!("{SPINNER}{WATCHER}")),
+            ("holder.ts", format!("{SPINNER}{HOLDER}")),
         ];
         for (name, text) in files {
             write(&stops.join(name), text.as_bytes())?;

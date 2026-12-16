@@ -38,7 +38,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 39] = [
+pub const SCENARIOS: [(&str, Scenario); 40] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -170,6 +170,10 @@ pub const SCENARIOS: [(&str, Scenario); 39] = [
     (
         "a page frozen and resumed, and told it was hidden and shown again as a tab switch tells it, gives no notice",
         stopping::hidden,
+    ),
+    (
+        "a write a reload's handler began, held by the page's storage past the bound, lands before the fresh start, while a held read or list does not hold the fresh start",
+        stopping::held,
     ),
 ];
 

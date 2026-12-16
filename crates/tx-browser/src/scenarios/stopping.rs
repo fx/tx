@@ -97,6 +97,45 @@ const STORED: &str = r#"indexedDB.databases().then((found) => Promise.all(found
     };
   }))).then((all) => all.find((value) => value !== null) ?? null))"#;
 
+const BLOCK: &str = r#"indexedDB.databases().then((found) => {
+  const name = found.map((database) => database.name).find((name) => name.startsWith('["tx.storage"'));
+  if (name === undefined) {
+    return false;
+  }
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open(name);
+    opening.onerror = () => reject(String(opening.error));
+    opening.onsuccess = () => {
+      const database = opening.result;
+      if (!database.objectStoreNames.contains("values")) {
+        database.close();
+        resolve(false);
+        return;
+      }
+      window.txHold = true;
+      const store = database.transaction("values", "readwrite").objectStore("values");
+      let first = true;
+      const keep = () => {
+        const asked = store.get(0);
+        asked.onsuccess = () => {
+          if (first) {
+            first = false;
+            resolve(true);
+          }
+          if (window.txHold) {
+            keep();
+          } else {
+            database.close();
+          }
+        };
+      };
+      keep();
+    };
+  });
+})"#;
+
+const RELEASE: &str = "(() => { window.txHold = false; return 0; })()";
+
 fn waiting<T>(
     page: &mut Page<'_>,
     what: &str,
@@ -403,5 +442,72 @@ pub fn hidden(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         Ok(vec![String::from(
             "the headless browser cannot hide a page, so it was frozen and resumed, then told it was hidden and shown again as a tab switch tells it, and posted no notice while the plugin went on",
         )])
+    })
+}
+
+fn holding(page: &mut Page<'_>) -> Result<(), String> {
+    waiting(page, "the storage database to hold", |page| {
+        Ok(page.evaluate(BLOCK)?.as_bool().filter(|held| *held))
+    })
+    .map(drop)
+}
+
+pub fn held(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    offered(context, |context| {
+        let mut page = open(context, "?plugin=holder", HEIGHT)?;
+        approved(&mut page, "holder draft []")?;
+        page.click()?;
+        page.key(&letter("r").down)?;
+        page.shows("holder draft [r]")?;
+        holding(&mut page)?;
+        let asked = Instant::now();
+        page.key(&function(8).down)?;
+        page.shows("holder draft []")?;
+        let fresh = asked.elapsed();
+        page.evaluate(RELEASE)?;
+        if fresh > BOUND * 3 {
+            return Err(format!(
+                "a held read and list kept the fresh start waiting {} ms after F8",
+                fresh.as_millis()
+            ));
+        }
+        page.key(&letter("w").down)?;
+        page.shows("holder draft [w]")?;
+        holding(&mut page)?;
+        let asked = Instant::now();
+        page.key(&function(8).down)?;
+        let mut restarted = false;
+        while asked.elapsed() < BOUND + BOUND / 2 {
+            restarted |= page
+                .screen()?
+                .is_some_and(|screen| screen.shows("holder draft []"));
+            thread::sleep(STEP);
+        }
+        let still = page
+            .screen()?
+            .is_some_and(|screen| screen.shows("holder draft [w]"));
+        page.evaluate(RELEASE)?;
+        if restarted || !still {
+            return Err(format!(
+                "the fresh start did not wait for the held write {} ms after F8",
+                asked.elapsed().as_millis()
+            ));
+        }
+        page.shows("restored w")?;
+        let kept = stored(&mut page, "holder", "draft")?;
+        page.close()?;
+        if kept.as_deref() != Some("\"w\"") {
+            return Err(format!("the held write read back as {kept:?}"));
+        }
+        Ok(vec![
+            format!(
+                "a read and a list held by the page's storage did not hold the fresh start, which came {} ms after F8",
+                fresh.as_millis()
+            ),
+            format!(
+                "a write held by the page's storage for {} ms past the bound kept the fresh start waiting, and landed before it",
+                (BOUND / 2).as_millis()
+            ),
+        ])
     })
 }
