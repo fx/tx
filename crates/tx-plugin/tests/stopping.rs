@@ -872,6 +872,73 @@ fn a_quit_during_a_reload_ends_it_and_stops_the_plugins_still_running() {
 }
 
 #[test]
+fn a_discarded_page_is_a_stop_that_starts_no_provider_and_refuses_the_members_a_key_gates() {
+    let world = world();
+    let vault = world.provider("vault", VAULT);
+    let mut plugin = world.user(
+        "notes",
+        &notes(
+            "async () => {\n  const refusals: string[] = [];\n  const attempt = async (work: () => unknown): Promise<void> => { try { await work(); refusals.push(\"allowed\"); } catch (error) { refusals.push(error instanceof Error ? error.message : String(error)); } };\n  await attempt(() => vault.keep(\"draft\"));\n  await attempt(() => tx.clipboard.write(\"copied\"));\n  await attempt(() => tx.browse(\"https://example.com/\"));\n  await attempt(() => tx.plugins.open(\"other\"));\n  await tx.storage.write(\"refusals\", refusals);\n}",
+        ),
+        &vault,
+    );
+    plugin.grant.clipboard = true;
+    plugin.grant.browse = true;
+    plugin.grant.plugins = true;
+    let mut handle = world.start(&plugin);
+    block_on(handle.show(true)).expect("the screen is shown");
+    world.stopping.discard();
+    assert!(world.stopping.asked());
+    assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
+    let refusals: Value = serde_json::from_str(
+        &world
+            .stored("notes", "refusals")
+            .expect("the refusals are written"),
+    )
+    .expect("the refusals are JSON");
+    assert_eq!(
+        refusals,
+        json!([
+            unstarted("vault"),
+            "tx.clipboard.write is refused: tx is stopping the plugin",
+            "tx.browse is refused: tx is stopping the plugin",
+            "tx.plugins.open is refused: tx is stopping the plugin",
+        ])
+    );
+    assert_eq!(handle.effects(), []);
+    assert_eq!(world.started(), ["notes"]);
+}
+
+#[test]
+fn a_discarded_page_during_a_reload_ends_it_and_starts_nothing_afresh() {
+    let world = world();
+    let plugin = world.plugin(
+        "notes",
+        &screen(&format!(
+            "async () => {{ void tx.storage.write(\"draft\", \"saved\"); {FOREVER} }}"
+        )),
+    );
+    let clock = world.plugin("clock", &screen(&writes("stopped")));
+    let _clock = world.start(&clock);
+    let _notes = world.start(&plugin);
+    assert!(world.stopping.reload(&plugin));
+    assert_eq!(
+        world.halt(Some(&plugin)),
+        Halted::Waiting(Some(Duration::from_secs(2)))
+    );
+    world.clock.at(500);
+    world.stopping.discard();
+    assert!(world.stopping.ends(&plugin.identity));
+    assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
+    assert_eq!(
+        world.log.order(),
+        ["tools/notes draft=\"saved\"", "tools/clock stopped=0"]
+    );
+    assert_eq!(world.lines(), ["tx: notes did not finish stopping"]);
+    assert_eq!(world.started(), ["clock", "notes"]);
+}
+
+#[test]
 fn a_reload_leaves_another_plugins_run_alone() {
     let world = world();
     let plugin = world.plugin("notes", &screen(&writes("stopped")));

@@ -1158,8 +1158,8 @@ impl Isolate for WebIsolate {
         arguments: &[Value],
     ) -> Result<Reply, Failure> {
         self.cut()?;
-        if offer == Offer::Stop {
-            self.notice.notified.set(true);
+        if offer == Offer::Stop && self.notice.notified.replace(true) {
+            return Ok(Reply::Value(Value::Null));
         }
         self.page
             .context

@@ -189,6 +189,15 @@ impl Stopping {
         });
     }
 
+    fn overtaken(state: &mut State, at: Duration) {
+        let ended = state
+            .current
+            .as_mut()
+            .and_then(|current| current.plugins.take());
+        state.cut.extend(ended.into_iter().flatten());
+        Self::begin(state, Kind::Quit, None, None, at);
+    }
+
     pub fn quit(&self, status: Option<u8>) -> Duration {
         let at = self.now();
         {
@@ -197,11 +206,7 @@ impl Stopping {
             match state.current.as_mut() {
                 None => Self::begin(&mut state, Kind::Quit, None, None, at),
                 Some(current) if current.request.kind != Kind::Reload => current.ended = true,
-                Some(current) => {
-                    let ended = current.plugins.take().unwrap_or_default();
-                    state.cut.extend(ended);
-                    Self::begin(&mut state, Kind::Quit, None, None, at);
-                }
+                Some(_) => Self::overtaken(&mut state, at),
             }
         }
         self.told(at);
@@ -310,19 +315,18 @@ impl Stopping {
     }
 
     pub fn discard(&self) {
+        let at = self.now();
         {
             let mut state = locked(&self.state);
-            let reloaded = state
-                .current
-                .as_mut()
-                .filter(|current| current.request.kind == Kind::Reload)
-                .and_then(|current| {
-                    current.ended = true;
-                    current.plugins.clone()
-                });
-            state.cut.extend(reloaded.unwrap_or_default());
+            match state.current.as_mut() {
+                None => Self::begin(&mut state, Kind::Quit, None, None, at),
+                Some(current) if current.request.kind == Kind::Reload => {
+                    Self::overtaken(&mut state, at);
+                }
+                Some(_) => {}
+            }
         }
-        self.told(self.now());
+        self.told(at);
     }
 
     pub fn end(&self) {
@@ -453,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn discarding_the_page_ends_a_reload_and_cuts_its_plugins_and_tells_the_listeners() {
+    fn discarding_the_page_is_a_quit_that_takes_over_a_reload_and_tells_the_listeners() {
         let (_, stopping, _) = stopping();
         let heard = Arc::new(AtomicUsize::new(0));
         let kept = Arc::clone(&heard);
@@ -462,26 +466,33 @@ mod tests {
         });
         stopping.listen(&listener);
         stopping.discard();
-        assert!(!stopping.asked());
+        let request = stopping.current().expect("the discard is a stop");
+        assert_eq!((request.kind, request.serial), (Kind::Quit, 1));
+        assert!(stopping.ends(&identity("c")));
+        assert!(!stopping.over());
         assert_eq!(heard.load(Ordering::SeqCst), 1);
+        stopping.finish();
         let used = plugin("b", &[]);
         assert!(stopping.reload(&plugin("a", &[used])));
         stopping.discard();
-        assert!(stopping.over());
+        let request = stopping.current().expect("the discard takes over");
+        assert_eq!((request.kind, request.serial), (Kind::Quit, 3));
+        assert!(!stopping.over());
         assert!(stopping.cut(&identity("b")));
+        assert!(!stopping.cut(&identity("c")));
+        assert!(stopping.ends(&identity("c")));
+        assert!(!stopping.reload(&plugin("a", &[])));
         assert_eq!(
             stopping.cut_short().into_iter().collect::<Vec<_>>(),
             [identity("a"), identity("b")]
         );
-        stopping.quit(None);
-        assert!(stopping.cut(&identity("a")));
-        assert!(!stopping.cut(&identity("c")));
-        assert!(stopping.ends(&identity("c")));
-        assert_eq!(heard.load(Ordering::SeqCst), 4);
+        assert_eq!(heard.load(Ordering::SeqCst), 3);
         stopping.finish();
         assert_eq!(stopping.cut_short().len(), 0);
         stopping.command(&identity("c"));
         stopping.discard();
+        let request = stopping.current().expect("the command's stop goes on");
+        assert_eq!((request.kind, request.serial), (Kind::Command, 4));
         assert!(!stopping.over());
     }
 
