@@ -1,0 +1,35 @@
+id: project-paginated-list
+valid:
+  - |
+    steps:
+      - run: |
+          gh api --paginate "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
+            --jq '.artifacts[].id'
+  - |
+    steps:
+      - run: |
+          runs=$(gh api "/repos/${GH_REPO}/actions/artifacts?per_page=100" --paginate --jq '.artifacts[].id')
+  - |
+    steps:
+      - run: gh api "/repos/${GH_REPO}/actions/workflows/ci.yml/runs?branch=main&per_page=20" --jq '.workflow_runs[].id'
+  - |
+    steps:
+      - run: curl "https://example.com/items?per_page=100"
+  - |
+    steps:
+      - name: gh api "/repos/o/r/issues?per_page=100"
+        run: echo listed
+invalid:
+  - |
+    steps:
+      - run: |
+          runs=$(gh api "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
+            --jq '.artifacts[].id')
+  - |
+    steps:
+      - run: gh api "/repos/${GH_REPO}/releases?per_page=100" --jq '.[].id'
+  - |
+    steps:
+      - run: >-
+          gh api
+          "/repos/o/r/issues?state=open&per_page=100"

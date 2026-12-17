@@ -171,7 +171,7 @@ jobs:
           [[ "$tree" =~ ^[0-9a-f]{40}$ ]]
           workflow_id=$(gh api "/repos/${GH_REPO}/actions/workflows/release-build.yml" --jq .id)
           [[ "$workflow_id" =~ ^[0-9]+$ ]]
-          runs=$(gh api "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
+          runs=$(gh api --paginate "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
             --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | [.workflow_run.id, .workflow_run.head_sha] | @tsv')
           while read -r run_id head_sha; do
             [[ "$run_id" =~ ^[0-9]+$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]] || continue
