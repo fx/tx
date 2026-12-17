@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         mpsc::{self, RecvTimeoutError},
     },
     thread,
@@ -14,7 +14,9 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tempfile::TempDir;
-use tx_control::{Bound, Bounds, Driver, Event, LINE_BOUND, accept, forward, run, send, user};
+use tx_control::{
+    Bound, Bounds, Command, Driver, Event, LINE_BOUND, accept, forward, run, send, user,
+};
 use tx_plugin::Stopping;
 use tx_ui::{Message, Node, Press, Reach, Size, Steady, Theme, Update, layout};
 
@@ -31,12 +33,25 @@ enum Runtime {
     Full,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Tally {
+    waits: usize,
+    left: usize,
+}
+
+#[derive(Default)]
+struct Relayed {
+    tally: Mutex<Tally>,
+    changed: Condvar,
+}
+
 struct Served {
     _directory: TempDir,
     path: PathBuf,
     keys: Arc<Mutex<Vec<String>>>,
     stopping: Arc<Stopping>,
     events: mpsc::Sender<Event>,
+    relayed: Arc<Relayed>,
     _bound: Bound,
 }
 
@@ -110,6 +125,25 @@ fn runtime(
     }
 }
 
+fn relay(accepted: &mpsc::Receiver<Event>, driver: &mpsc::Sender<Event>, relayed: &Relayed) {
+    loop {
+        let event = accepted.recv().expect("the listener accepts");
+        let (waits, left) = match &event {
+            Event::Command {
+                command: Command::Wait { .. },
+                ..
+            } => (1, 0),
+            Event::Left(_) => (0, 1),
+            _ => (0, 0),
+        };
+        drop(driver.send(event));
+        let mut tally = relayed.tally.lock().expect("the tally");
+        tally.waits += waits;
+        tally.left += left;
+        relayed.changed.notify_all();
+    }
+}
+
 fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
     let directory = tempfile::tempdir().expect("a temporary directory");
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
@@ -117,7 +151,12 @@ fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
     let path = directory.path().join("tx.sock");
     let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
     let (events, received) = mpsc::channel();
-    accept(listener, admitting, bounds, events.clone());
+    let (accepting, accepted) = mpsc::channel();
+    accept(listener, admitting, bounds, accepting);
+    let relayed = Arc::new(Relayed::default());
+    let relaying = Arc::clone(&relayed);
+    let driving = events.clone();
+    thread::spawn(move || relay(&accepted, &driving, &relaying));
     let (frames, updates) = async_channel::unbounded();
     forward(updates, events.clone());
     let keys = Arc::new(Mutex::new(Vec::new()));
@@ -140,6 +179,7 @@ fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
         keys,
         stopping,
         events,
+        relayed,
         _bound: bound,
     }
 }
@@ -208,7 +248,26 @@ impl Served {
         (!reply.is_empty()).then(|| String::from_utf8(reply).expect("a UTF-8 reply"))
     }
 
-    fn admitted(&self, line: &str, mut leaving: Option<UnixStream>) -> (String, Duration) {
+    fn counted(&self) -> Tally {
+        *self.relayed.tally.lock().expect("the tally")
+    }
+
+    fn reached(&self, wanted: Tally) {
+        let tally = self.relayed.tally.lock().expect("the tally");
+        let (tally, timeout) = self
+            .relayed
+            .changed
+            .wait_timeout_while(tally, PATIENCE, |tally| {
+                tally.waits < wanted.waits || tally.left < wanted.left
+            })
+            .expect("the tally");
+        assert!(
+            !timeout.timed_out(),
+            "the driver received {tally:?}, not {wanted:?}, within {PATIENCE:?}"
+        );
+    }
+
+    fn admitted(&self, line: &str) -> (String, Duration) {
         let deadline = Instant::now() + PATIENCE;
         loop {
             let (reply, took) = timed(|| self.attempt(line));
@@ -219,7 +278,6 @@ impl Served {
                 Instant::now() < deadline,
                 "no connection for {line:?} was admitted within {PATIENCE:?}"
             );
-            drop(leaving.take());
             thread::sleep(PAUSE);
         }
     }
@@ -387,12 +445,22 @@ fn a_client_that_never_reads_a_large_screen_is_abandoned_and_stalls_no_one() {
 fn a_client_that_leaves_during_a_wait_frees_its_connection_and_changes_nothing() {
     let served = served(Runtime::Spinning, bounds(1), user());
     served.shown();
+    let before = served.counted();
     let mut leaving = served.connected();
     leaving
         .write_all(b"wait 60000 60000\n")
         .expect("the wait is sent");
+    served.reached(Tally {
+        waits: before.waits + 1,
+        ..before
+    });
     closed_without_reply(served.connected());
-    let (screen, took) = served.admitted("screen", Some(leaving));
+    drop(leaving);
+    served.reached(Tally {
+        waits: before.waits + 1,
+        left: before.left + 1,
+    });
+    let (screen, took) = served.admitted("screen");
     assert!(screen.starts_with("ok\nkeys\n"), "{screen}");
     assert!(took < PATIENCE, "{took:?}");
 }
@@ -401,11 +469,15 @@ fn a_client_that_leaves_during_a_wait_frees_its_connection_and_changes_nothing()
 fn a_wait_holds_no_other_command_and_many_waits_are_answered_each_on_its_own() {
     let served = served(Runtime::Spinning, bounds(64), user());
     served.shown();
+    let before = served.counted();
     let mut first = served.connected();
     first
         .write_all(b"wait 60000 60000\n")
         .expect("the first wait");
-    thread::sleep(Duration::from_millis(100));
+    served.reached(Tally {
+        waits: before.waits + 1,
+        ..before
+    });
     for line in ["screen", "key enter", "effects"] {
         let answer = served.says(line);
         assert!(answer.starts_with("ok\n"), "{line}: {answer}");
@@ -453,7 +525,7 @@ fn a_connection_past_the_bound_is_closed_at_once_and_the_open_ones_are_unaffecte
         .expect("the first is answered");
     assert!(reply.starts_with("ok\n"), "{reply}");
     drop(second);
-    let (screen, _) = served.admitted("screen", None);
+    let (screen, _) = served.admitted("screen");
     assert!(screen.starts_with("ok\n"), "{screen}");
 }
 
@@ -481,9 +553,13 @@ fn quit_is_answered_before_the_stop_is_asked_for() {
 #[test]
 fn a_wait_left_pending_when_the_driver_ends_is_closed_without_a_reply() {
     let served = served(Runtime::Spinning, bounds(64), user());
+    let before = served.counted();
     let mut waiting = served.connected();
     waiting.write_all(b"wait 60000 60000\n").expect("the wait");
-    thread::sleep(Duration::from_millis(100));
+    served.reached(Tally {
+        waits: before.waits + 1,
+        ..before
+    });
     served.events.send(Event::Closed).expect("the driver runs");
     closed_without_reply(waiting);
 }
@@ -665,13 +741,27 @@ fn a_client_that_leaves_during_a_wait_is_reported_as_gone_long_before_its_wait_w
 
 #[test]
 fn many_clients_that_leave_during_long_waits_leave_the_driver_answering() {
-    let served = served(Runtime::Spinning, bounds(64), user());
-    for _ in 0..100 {
-        let mut leaving = served.connected();
-        drop(leaving.write_all(b"wait 250 60000\n"));
-        drop(leaving);
-    }
-    let (settled, _) = served.admitted("wait 0 5000", None);
+    let served = served(Runtime::Spinning, bounds(128), user());
+    let before = served.counted();
+    let leaving: Vec<_> = (0..100)
+        .map(|_| {
+            let mut leaving = served.connected();
+            leaving
+                .write_all(b"wait 60000 60000\n")
+                .expect("the wait is sent");
+            leaving
+        })
+        .collect();
+    served.reached(Tally {
+        waits: before.waits + 100,
+        ..before
+    });
+    drop(leaving);
+    served.reached(Tally {
+        waits: before.waits + 100,
+        left: before.left + 100,
+    });
+    let settled = served.says("wait 0 10000");
     assert!(settled.starts_with("ok\nkeys\n"), "{settled}");
     assert!(served.says("screen").starts_with("ok\nkeys\n"));
 }
