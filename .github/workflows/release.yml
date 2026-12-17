@@ -65,6 +65,12 @@ jobs:
               --jq '[.workflow_runs[].id] | max // 0')
             [[ "$previous_run_id" =~ ^[0-9]+$ ]]
             gh workflow run ci.yml --repo "$GH_REPO" --ref "$branch"
+            # Release Please's GITHUB_TOKEN events start no workflows, so the
+            # release build whose candidates the release reuses is dispatched
+            # here too. It is not awaited: without its candidates the release
+            # builds them itself.
+            gh workflow run release-build.yml --repo "$GH_REPO" --ref "$branch" ||
+              echo "::warning::Could not dispatch the release build on ${branch}; the release will build its own candidates."
             run_id=""
             for _ in {1..30}; do
               run_id=$(gh api \

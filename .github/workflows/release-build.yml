@@ -2,10 +2,11 @@ name: Release build
 
 # Builds every release asset and runs the pre-publication checks, and publishes
 # nothing. A manual run, or a pull request that changes the release tooling,
-# exercises the build and checks as a dry run. The Release workflow publishes
-# the candidates of a successful run in this repository whose tree is the
-# released commit's, such as the release pull request's, and otherwise calls
-# this workflow itself and publishes what it produced.
+# exercises the build and checks as a dry run. The Release workflow dispatches
+# it on each release pull request, publishes the candidates of a successful
+# run in this repository whose tree is the released commit's, such as the
+# release pull request's, and otherwise calls this workflow itself and
+# publishes what it produced.
 "on":
   workflow_call:
     inputs:
@@ -207,4 +208,4 @@ jobs:
             target/dist/fx-tx-*.tgz
             target/dist/fx-tx-*.tgz.sha256
           if-no-files-found: error
-          retention-days: ${{ startsWith(github.head_ref, 'release-please--') && 30 || 3 }}
+          retention-days: ${{ startsWith(github.head_ref || github.ref_name, 'release-please--') && 30 || 3 }}
