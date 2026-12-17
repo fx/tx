@@ -6,6 +6,7 @@ source = [
   "plugins/api/*.ts",
   "plugins/api/fixture/*.ts",
   "plugins/demo/*.ts",
+  "script/linux",
   "site/*.css",
   "web/*.css",
   "web/*.js",

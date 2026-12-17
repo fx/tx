@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+if [ "$(id -u)" -eq 0 ]
+then maysudo=''
+else maysudo="$(command -v sudo || command -v doas || true)"
+fi
+
+apt=$(command -v apt-get || true)
+if [[ -n $apt ]]; then
+  deps=(
+    gcc
+    g++
+    libc6-dev
+    pkg-config
+    libfontconfig-dev
+    libfreetype-dev
+    libxcb1-dev
+    libxkbcommon-dev
+    libxkbcommon-x11-dev
+  )
+  $maysudo env DEBIAN_FRONTEND=noninteractive "$apt" update
+  $maysudo env DEBIAN_FRONTEND=noninteractive "$apt" install -y --no-install-recommends "${deps[@]}"
+  exit 0
+fi
+
+dnf=$(command -v dnf || true)
+yum=$(command -v yum || true)
+if [[ -n $dnf ]] || [[ -n $yum ]]; then
+  pkg_cmd="${dnf:-$yum}"
+  deps=(
+    gcc
+    gcc-c++
+    pkgconf-pkg-config
+    fontconfig-devel
+    freetype-devel
+    libxcb-devel
+    libxkbcommon-devel
+    libxkbcommon-x11-devel
+  )
+  $maysudo "$pkg_cmd" install -y "${deps[@]}"
+  exit 0
+fi
+
+zyp=$(command -v zypper || true)
+if [[ -n $zyp ]]; then
+  deps=(
+    gcc
+    gcc-c++
+    pkg-config
+    fontconfig-devel
+    freetype2-devel
+    libxcb-devel
+    libxkbcommon-devel
+    libxkbcommon-x11-devel
+  )
+  $maysudo "$zyp" install -y "${deps[@]}"
+  exit 0
+fi
+
+pacman=$(command -v pacman || true)
+if [[ -n $pacman ]]; then
+  deps=(
+    gcc
+    pkgconf
+    fontconfig
+    freetype2
+    libxcb
+    libxkbcommon
+    libxkbcommon-x11
+  )
+  $maysudo "$pacman" -Syu --needed --noconfirm "${deps[@]}"
+  exit 0
+fi
+
+xbps=$(command -v xbps-install || true)
+if [[ -n $xbps ]]; then
+  deps=(
+    gcc
+    pkg-config
+    fontconfig-devel
+    freetype-devel
+    libxcb-devel
+    libxkbcommon-devel
+  )
+  $maysudo "$xbps" -Syu "${deps[@]}"
+  exit 0
+fi
+
+emerge=$(command -v emerge || true)
+if [[ -n $emerge ]]; then
+  deps=(
+    dev-util/pkgconf
+    media-libs/fontconfig
+    media-libs/freetype
+    x11-libs/libxcb
+    x11-libs/libxkbcommon
+  )
+  $maysudo "$emerge" -u "${deps[@]}"
+  exit 0
+fi
+
+echo "script/linux: no supported package manager found; looked for apt-get, dnf, yum, zypper, pacman, xbps-install and emerge" >&2
+exit 1

@@ -65,19 +65,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - name: Install the UI framework's system libraries
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libfontconfig-dev \
-            libfreetype-dev \
-            libwayland-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            pkg-config
+      - name: Install the Linux system packages
+        run: ./script/linux
       # The desktop build needs only the Rust toolchain.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
@@ -104,19 +93,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - name: Install the UI framework's system libraries
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libfontconfig-dev \
-            libfreetype-dev \
-            libwayland-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            pkg-config
+      - name: Install the Linux system packages
+        run: ./script/linux
       # mise installs `npm:` tools with npm.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
