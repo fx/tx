@@ -1,0 +1,19 @@
+id: comment-syntax-bash
+language: Bash
+severity: error
+message: Source carries no comments. Say it with a name, a type, a test, or in a spec.
+# Permitted directives, each with the tool that requires it:
+#   `#!/usr/bin/env bash` as the whole first line: the kernel's program loader
+#   (execve) reads it to run the file with Bash. Anything else on that line, or
+#   a shebang anywhere else, is a comment.
+rule:
+  kind: comment
+  not:
+    regex: ^#!/usr/bin/env bash$
+    range:
+      start:
+        line: 0
+        column: 0
+      end:
+        line: 0
+        column: 19

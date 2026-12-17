@@ -20,10 +20,10 @@ Run the demonstration plugin with `mise run demo:desktop` (the window) or `mise 
 
 These rules come from [Architecture: Linting and Comments](docs/specs/architecture/index.md#linting-and-comments). They bind every source file — everything `lint/files.toml` classifies as source — in product code, tests, fixtures, build steps and tooling alike. No file is excluded as awaiting removal.
 
-- Source carries no comments: no line, block or documentation comment, and no `doc` attribute. What a name, a type or a test cannot say belongs in a spec, a change document or the manual.
+- Source carries no comments: no line, block or documentation comment, and no `doc` attribute. What a name, a type or a test cannot say belongs in a spec, a change document or the manual. The one permitted directive is `#!/usr/bin/env bash` as the whole first line of a Bash file.
 - Every diagnostic of the compiler, the formatter and the linter fails validation, and none is suppressed by a comment or switched off by an attribute such as `#[allow]`, `#[warn]`, `#[rustfmt::skip]` or `coverage(off)`. The only exception is `#[expect(<lint>, reason = "<why>")]`, written as an outer attribute on one item that contains no other item and no statement-position macro. A pull request that adds an exception, removes a rule or lowers its level says so in its description, with the reason.
 - A review finding that a lint rule can express is closed by adding or tightening that rule — an existing compiler or Clippy lint where one fits, otherwise a project rule under `lint/` with a fixture it rejects and one it accepts — and by fixing every instance the rule then reports. When no rule can express it, the reply to the finding says so.
-- Every file is classified in `lint/files.toml`; a file that is not fails validation. Write no shell scripts: build and check steps are `mise` tasks or Rust.
+- Every file is classified in `lint/files.toml`; a file that is not fails validation. Write no shell scripts: build and check steps are `mise` tasks or Rust. The one exception is `script/linux`, which installs the Linux system packages the build needs before any toolchain exists, as Zed's does.
 - Run `mise run check` before pushing. CI runs the same task.
 
 ## Testing

@@ -308,6 +308,110 @@ fn a_rule_engine_failure_is_an_error() {
     assert!(report.starts_with("tx-lint: ast-grep failed"));
 }
 
+const SHELL_CLASSES: &str = r#"
+source = ["**/*.rs", "script/*", "tools/*"]
+rejected-fixture = []
+configuration = ["lint/**"]
+documentation = []
+asset = []
+"#;
+
+fn with_shell() -> Repository {
+    let repository = Repository::with_rules().write("lint/files.toml", SHELL_CLASSES);
+    repository.copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("shellcheckrc"),
+        "lint/shellcheckrc",
+    );
+    repository
+}
+
+#[test]
+fn a_bash_source_is_found_by_its_shebang_or_extension_and_checked_for_comments() {
+    let repository = with_shell()
+        .write(
+            "script/setup",
+            "#!/usr/bin/env bash\necho \"a # b\" \"${value#prefix}\" \"$#\"\n",
+        )
+        .write("tools/install.sh", "echo ready\n");
+    assert_eq!(repository.check("comments"), (Verdict::Pass, String::new()));
+    let repository = repository
+        .write("script/setup", "#!/bin/bash\n# prose\necho ready\n")
+        .write("tools/install.sh", "echo ready # trailing\n");
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Fail);
+    let mut lines: Vec<&str> = report.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines.len(), 3, "{report}");
+    for (line, location) in lines.iter().zip([
+        "script/setup:1:1",
+        "script/setup:2:1",
+        "tools/install.sh:1:12",
+    ]) {
+        assert!(
+            line.starts_with(&format!("{location}: error[comment-syntax-bash]")),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn a_source_in_a_language_without_a_comment_check_fails() {
+    let repository = with_shell()
+        .write("tools/build", "#!/usr/bin/env python3\nprint('ready')\n")
+        .write("tools/notes", "ready\n")
+        .write("tools/run.py", "print('ready')\n");
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        ["tools/build", "tools/notes", "tools/run.py"]
+            .map(|path| format!("{path}: no comment check covers the language of this source file"))
+            .join("\n")
+    );
+    assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn nothing_is_formatted_or_linted_without_bash_sources() {
+    assert_eq!(with_shell().check("shell"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_formatted_and_linted_bash_source_passes() {
+    let repository = with_shell().write(
+        "script/setup",
+        "#!/usr/bin/env bash\n\nset -euo pipefail\n\nif [[ -n ${1:-} ]]; then\n  echo \"${1}\"\nfi\n",
+    );
+    assert_eq!(repository.check("shell"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn an_unformatted_bash_source_fails() {
+    let repository = with_shell().write(
+        "script/setup",
+        "#!/usr/bin/env bash\nif [[ -n ${1:-} ]]\nthen echo \"${1}\"\nfi\n",
+    );
+    let (verdict, report) = repository.check("shell");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("--- script/setup.orig"), "{report}");
+    assert!(report.contains("+++ script/setup"), "{report}");
+}
+
+#[test]
+fn a_bash_source_fails_every_check_of_the_linter() {
+    let repository = with_shell()
+        .write("script/setup", "#!/usr/bin/env bash\necho $1\n")
+        .write("tools/install.sh", "[ -n \"${1:-}\" ] && echo ready\n");
+    let (verdict, report) = repository.check("shell");
+    assert_eq!(verdict, Verdict::Fail);
+    for expected in [
+        "script/setup:2:6: note: Double quote to prevent globbing and word splitting. [SC2086]",
+        "tools/install.sh:1:1: note: Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox. [SC2292]",
+    ] {
+        assert!(report.contains(expected), "{expected}\n{report}");
+    }
+}
+
 #[test]
 fn the_rule_engines_own_suppression_does_not_hide_a_comment() {
     let directives =

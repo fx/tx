@@ -81,13 +81,13 @@ Outside a checkout, an agent can read the same guide from the project site: [`ll
 
 ## Development
 
-Every tool is pinned in `mise.toml`. One task runs the complete validation CI runs:
+Every tool is pinned in `mise.toml`. On Linux, run `./script/linux` first to install the system libraries the build needs; it uses `sudo` or `doas` when not run as root. macOS and Windows are not supported targets yet. One task runs the complete validation CI runs:
 
 ```sh
 mise run check
 ```
 
-It checks formatting, Clippy, the TypeScript and CSS linters, plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, and the web bundle in headless Chromium under WebGPU and WebGL 2 with its size held to `web/size.json`. Read [AGENTS.md](AGENTS.md) before contributing.
+It checks formatting, Clippy, the TypeScript and CSS linters, the Bash formatter and linter (shfmt and ShellCheck), plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, and the web bundle in headless Chromium under WebGPU and WebGL 2 with its size held to `web/size.json`. Read [AGENTS.md](AGENTS.md) before contributing.
 
 The repository:
 

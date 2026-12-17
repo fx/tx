@@ -9,6 +9,11 @@ token = "@generated"
 fixture = "rustfmt.rs"
 
 [[directive]]
+tool = "shellcheck"
+token = "shellcheck disable"
+fixture = "shellcheck.bash"
+
+[[directive]]
 tool = "biome"
 token = "biome-ignore"
 fixture = "biome.ts"

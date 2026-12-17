@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "tx-lint"
 
 [dependencies]
 globset = { version = "=0.4.22", default-features = false }

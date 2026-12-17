@@ -56,20 +56,9 @@ jobs:
             echo "Documentation-only change; skipping the quality commands."
             echo "documentation_only=true" >>"$GITHUB_OUTPUT"
           fi
-      - name: Install the UI framework's system libraries
+      - name: Install the Linux system packages
         if: steps.scope.outputs.documentation_only != 'true'
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libfontconfig-dev \
-            libfreetype-dev \
-            libwayland-dev \
-            libxcb1-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            pkg-config
+        run: ./script/linux
       # mise installs `npm:` tools with npm, which not every runner ships.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: steps.scope.outputs.documentation_only != 'true'
