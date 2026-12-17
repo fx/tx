@@ -41,7 +41,7 @@ fn scripts(root: &Path) -> Result<Vec<String>, Failure> {
     sources_with(root, &EXTENSIONS)
 }
 
-fn lines(output: &Output) -> Vec<String> {
+pub fn lines(output: &Output) -> Vec<String> {
     [&output.stdout, &output.stderr]
         .into_iter()
         .flat_map(|stream| {

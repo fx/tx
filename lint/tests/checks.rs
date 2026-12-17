@@ -317,7 +317,12 @@ asset = []
 "#;
 
 fn with_shell() -> Repository {
-    Repository::with_rules().write("lint/files.toml", SHELL_CLASSES)
+    let repository = Repository::with_rules().write("lint/files.toml", SHELL_CLASSES);
+    repository.copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("shellcheckrc"),
+        "lint/shellcheckrc",
+    );
+    repository
 }
 
 #[test]
@@ -364,6 +369,47 @@ fn a_source_in_a_language_without_a_comment_check_fails() {
             .join("\n")
     );
     assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn nothing_is_formatted_or_linted_without_bash_sources() {
+    assert_eq!(with_shell().check("shell"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn a_formatted_and_linted_bash_source_passes() {
+    let repository = with_shell().write(
+        "script/setup",
+        "#!/usr/bin/env bash\n\nset -euo pipefail\n\nif [[ -n ${1:-} ]]; then\n  echo \"${1}\"\nfi\n",
+    );
+    assert_eq!(repository.check("shell"), (Verdict::Pass, String::new()));
+}
+
+#[test]
+fn an_unformatted_bash_source_fails() {
+    let repository = with_shell().write(
+        "script/setup",
+        "#!/usr/bin/env bash\nif [[ -n ${1:-} ]]\nthen echo \"${1}\"\nfi\n",
+    );
+    let (verdict, report) = repository.check("shell");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("--- script/setup.orig"), "{report}");
+    assert!(report.contains("+++ script/setup"), "{report}");
+}
+
+#[test]
+fn a_bash_source_fails_every_check_of_the_linter() {
+    let repository = with_shell()
+        .write("script/setup", "#!/usr/bin/env bash\necho $1\n")
+        .write("tools/install.sh", "[ -n \"${1:-}\" ] && echo ready\n");
+    let (verdict, report) = repository.check("shell");
+    assert_eq!(verdict, Verdict::Fail);
+    for expected in [
+        "script/setup:2:6: note: Double quote to prevent globbing and word splitting. [SC2086]",
+        "tools/install.sh:1:1: note: Prefer [[ ]] over [ ] for tests in Bash/Ksh/Busybox. [SC2292]",
+    ] {
+        assert!(report.contains(expected), "{expected}\n{report}");
+    }
 }
 
 #[test]

@@ -2,13 +2,15 @@
 
 set -euo pipefail
 
-if [ "$(id -u)" -eq 0 ]
-then maysudo=''
-else maysudo="$(command -v sudo || command -v doas || true)"
+uid=$(id -u)
+if [[ ${uid} -eq 0 ]]; then
+  maysudo=''
+else
+  maysudo="$(command -v sudo || command -v doas || true)"
 fi
 
 apt=$(command -v apt-get || true)
-if [[ -n $apt ]]; then
+if [[ -n ${apt} ]]; then
   deps=(
     gcc
     g++
@@ -20,15 +22,15 @@ if [[ -n $apt ]]; then
     libxkbcommon-dev
     libxkbcommon-x11-dev
   )
-  $maysudo env DEBIAN_FRONTEND=noninteractive "$apt" update
-  $maysudo env DEBIAN_FRONTEND=noninteractive "$apt" install -y --no-install-recommends "${deps[@]}"
+  ${maysudo} env DEBIAN_FRONTEND=noninteractive "${apt}" update
+  ${maysudo} env DEBIAN_FRONTEND=noninteractive "${apt}" install -y --no-install-recommends "${deps[@]}"
   exit 0
 fi
 
 dnf=$(command -v dnf || true)
 yum=$(command -v yum || true)
-if [[ -n $dnf ]] || [[ -n $yum ]]; then
-  pkg_cmd="${dnf:-$yum}"
+if [[ -n ${dnf} ]] || [[ -n ${yum} ]]; then
+  pkg_cmd="${dnf:-${yum}}"
   deps=(
     gcc
     gcc-c++
@@ -39,12 +41,12 @@ if [[ -n $dnf ]] || [[ -n $yum ]]; then
     libxkbcommon-devel
     libxkbcommon-x11-devel
   )
-  $maysudo "$pkg_cmd" install -y "${deps[@]}"
+  ${maysudo} "${pkg_cmd}" install -y "${deps[@]}"
   exit 0
 fi
 
 zyp=$(command -v zypper || true)
-if [[ -n $zyp ]]; then
+if [[ -n ${zyp} ]]; then
   deps=(
     gcc
     gcc-c++
@@ -55,12 +57,12 @@ if [[ -n $zyp ]]; then
     libxkbcommon-devel
     libxkbcommon-x11-devel
   )
-  $maysudo "$zyp" install -y "${deps[@]}"
+  ${maysudo} "${zyp}" install -y "${deps[@]}"
   exit 0
 fi
 
 pacman=$(command -v pacman || true)
-if [[ -n $pacman ]]; then
+if [[ -n ${pacman} ]]; then
   deps=(
     gcc
     pkgconf
@@ -70,12 +72,12 @@ if [[ -n $pacman ]]; then
     libxkbcommon
     libxkbcommon-x11
   )
-  $maysudo "$pacman" -Syu --needed --noconfirm "${deps[@]}"
+  ${maysudo} "${pacman}" -Syu --needed --noconfirm "${deps[@]}"
   exit 0
 fi
 
 xbps=$(command -v xbps-install || true)
-if [[ -n $xbps ]]; then
+if [[ -n ${xbps} ]]; then
   deps=(
     gcc
     pkg-config
@@ -84,12 +86,12 @@ if [[ -n $xbps ]]; then
     libxcb-devel
     libxkbcommon-devel
   )
-  $maysudo "$xbps" -Syu "${deps[@]}"
+  ${maysudo} "${xbps}" -Syu "${deps[@]}"
   exit 0
 fi
 
 emerge=$(command -v emerge || true)
-if [[ -n $emerge ]]; then
+if [[ -n ${emerge} ]]; then
   deps=(
     dev-util/pkgconf
     media-libs/fontconfig
@@ -97,7 +99,7 @@ if [[ -n $emerge ]]; then
     x11-libs/libxcb
     x11-libs/libxkbcommon
   )
-  $maysudo "$emerge" -u "${deps[@]}"
+  ${maysudo} "${emerge}" -u "${deps[@]}"
   exit 0
 fi
 

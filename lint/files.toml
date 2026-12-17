@@ -28,6 +28,7 @@ configuration = [
   "deny.toml",
   "lint/Cargo.toml",
   "lint/biome.jsonc",
+  "lint/shellcheckrc",
   "lint/files.toml",
   "lint/rules/*.yml",
   "lint/sgconfig.yml",

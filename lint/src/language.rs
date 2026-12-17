@@ -69,3 +69,11 @@ pub fn sources(root: &Path) -> Result<Vec<(String, Option<Language>)>, Failure> 
         })
         .collect()
 }
+
+pub fn files(root: &Path, language: Language) -> Result<Vec<String>, Failure> {
+    Ok(sources(root)?
+        .into_iter()
+        .filter(|(_, found)| *found == Some(language))
+        .map(|(path, _)| path)
+        .collect())
+}
