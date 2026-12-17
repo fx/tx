@@ -153,7 +153,8 @@ jobs:
   # A release build that already ran on this tree, such as the release pull
   # request's, made and checked the very files this run would build. The CI
   # run that started this workflow has already run the validation task on the
-  # released commit.
+  # released commit. Reuse is only a shortcut: if this job fails for any
+  # reason, the build job builds the candidates instead.
   reuse:
     name: Find candidates built from the released tree
     needs: release
@@ -181,11 +182,12 @@ jobs:
             --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | [.workflow_run.id, .workflow_run.head_sha] | @tsv')
           while read -r run_id head_sha; do
             [[ "$run_id" =~ ^[0-9]+$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]] || continue
-            [[ "$(gh api "/repos/${GH_REPO}/git/commits/${head_sha}" --jq .tree.sha)" == "$tree" ]] || continue
-            run=$(gh api "/repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.workflow_id, .conclusion] | @tsv')
+            head_tree=$(gh api "/repos/${GH_REPO}/git/commits/${head_sha}" --jq .tree.sha) || continue
+            [[ "$head_tree" == "$tree" ]] || continue
+            run=$(gh api "/repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.workflow_id, .conclusion] | @tsv') || continue
             [[ "$run" == "${workflow_id}"$'\t'"success" ]] || continue
             rm -rf candidates
-            gh run download "$run_id" --name release-candidates --dir candidates
+            gh run download "$run_id" --name release-candidates --dir candidates || continue
             [[ -f candidates/SOURCE_TREE && "$(< candidates/SOURCE_TREE)" == "$tree" ]] || continue
             echo "Publishing the candidates of release build ${run_id}, built from tree ${tree}."
             echo "reused=true" >> "$GITHUB_OUTPUT"
@@ -206,7 +208,10 @@ jobs:
     needs:
       - release
       - reuse
-    if: needs.release.outputs.publish == 'true' && needs.reuse.outputs.reused != 'true'
+    if: >-
+      !cancelled() &&
+      needs.release.outputs.publish == 'true' &&
+      (needs.reuse.result != 'success' || needs.reuse.outputs.reused != 'true')
     permissions:
       contents: read
     uses: ./.github/workflows/release-build.yml
@@ -226,9 +231,10 @@ jobs:
     if: >-
       !cancelled() &&
       needs.release.outputs.publish == 'true' &&
-      needs.reuse.result == 'success' &&
       (needs.build.result == 'success' ||
-      (needs.build.result == 'skipped' && needs.reuse.outputs.reused == 'true'))
+      (needs.build.result == 'skipped' &&
+      needs.reuse.result == 'success' &&
+      needs.reuse.outputs.reused == 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
