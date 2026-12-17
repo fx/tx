@@ -1,5 +1,51 @@
 # Changelog
 
+## [3.0.0](https://github.com/fx/tx/compare/v2.2.1...v3.0.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* tx 2 is removed. The @fx/tx package ships the tx 3 executable for x64 Linux and tx.d.ts, and no longer exports the tx 2 subpaths; tx 2 plugins must be rewritten for tx 3 (see docs/manual/plugins.md, "Migrating from tx 2").
+
+### Features
+
+* bootstrap the tx 3 rust host and its validation gates ([#103](https://github.com/fx/tx/issues/103)) ([fe005d4](https://github.com/fx/tx/commit/fe005d48e8d1fae0f674efdb0ed14549e58bd3b2))
+* **cli:** launch tx from the command line and open on the home screen ([#111](https://github.com/fx/tx/issues/111)) ([a76f5dc](https://github.com/fx/tx/commit/a76f5dcf5d4801a773a3938049ae2c3ad928185d))
+* **control:** drive tx without a window ([#143](https://github.com/fx/tx/issues/143)) ([f4d739c](https://github.com/fx/tx/commit/f4d739cb2de2979651f84d5a0019b59c4ba2014c))
+* **market:** add, list, remove, install and export marketplaces ([#106](https://github.com/fx/tx/issues/106)) ([21ab913](https://github.com/fx/tx/commit/21ab913d269f96b7f823d81fef41fc15d18462b1))
+* **market:** let a plugin allow any origin ([#134](https://github.com/fx/tx/issues/134)) ([3e864fc](https://github.com/fx/tx/commit/3e864fc95b546b77de394c7ad7d9737918fb52c5))
+* **plugin:** give plugins a stop notice ([#140](https://github.com/fx/tx/issues/140)) ([b080cc3](https://github.com/fx/tx/commit/b080cc3019ae79f567ffdb0d1728eecf7983ae1a))
+* **plugin:** grant declared capabilities after approval ([#113](https://github.com/fx/tx/issues/113)) ([bf017a7](https://github.com/fx/tx/commit/bf017a740517131432554072d585ff8e40ecc362))
+* **plugin:** keep plugin values out of the config document ([#127](https://github.com/fx/tx/issues/127)) ([dcd8469](https://github.com/fx/tx/commit/dcd8469a18df905d30fce8f2be0909f5f36e6e57))
+* **plugin:** let plugins keep values between runs ([#116](https://github.com/fx/tx/issues/116)) ([1385fc7](https://github.com/fx/tx/commit/1385fc7efbeb32dd9148adae6637639282fa8cb9))
+* **plugin:** let plugins open addresses with tx.browse ([#136](https://github.com/fx/tx/issues/136)) ([1babf87](https://github.com/fx/tx/commit/1babf87a5912445f4bc6aafcc8ce0af6834673eb))
+* **plugin:** let plugins provide capabilities that other plugins use ([#117](https://github.com/fx/tx/issues/117)) ([a39c563](https://github.com/fx/tx/commit/a39c5635cdbd030a1ab9381f0588ca85de43486c))
+* **plugin:** let plugins sleep with tx.sleep ([#126](https://github.com/fx/tx/issues/126)) ([9459e85](https://github.com/fx/tx/commit/9459e85637a3061208b266ffe7f8d6c8208dc6a0))
+* **plugin:** run each plugin from TypeScript source in its own bounded isolate ([#107](https://github.com/fx/tx/issues/107)) ([d570f5c](https://github.com/fx/tx/commit/d570f5c1ce9613ea5ba895bb078406b60fee7d1d))
+* **plugin:** stream fetch responses ([#129](https://github.com/fx/tx/issues/129)) ([fe94cf5](https://github.com/fx/tx/commit/fe94cf5de8359a409224ea962b73d383ee32e1b8))
+* prepare the tx 3 release and remove tx 2 ([#119](https://github.com/fx/tx/issues/119)) ([495e9e2](https://github.com/fx/tx/commit/495e9e29bd98042c7ab6b2a82db8e0b0f1714d20))
+* trace the window, publish llms.txt and drive the release check ([#144](https://github.com/fx/tx/issues/144)) ([bb82d51](https://github.com/fx/tx/commit/bb82d5159455cc1fd58da43280a574f81a779c65))
+* **ui:** add a spinner node the host turns on its clock ([#128](https://github.com/fx/tx/issues/128)) ([a3fca36](https://github.com/fx/tx/commit/a3fca36cab3d27d50434ad8d15b7b8e2ecbd2ebd))
+* **ui:** deliver clicks and hovering to the nodes that ask for them ([#122](https://github.com/fx/tx/issues/122)) ([73f1d1f](https://github.com/fx/tx/commit/73f1d1f5f4599699dd12d60b2d83ef94e364129a))
+* **ui:** deliver pasted text to a screen's paste handler ([#125](https://github.com/fx/tx/issues/125)) ([7d5d58b](https://github.com/fx/tx/commit/7d5d58bfd07605b2facf16de81365968addea0c6))
+* **ui:** draw rules, layers, rounding, outlines and padding ([#121](https://github.com/fx/tx/issues/121)) ([57c00b5](https://github.com/fx/tx/commit/57c00b50394d077b89dab429aa9fb62cf56a2ce9))
+* **ui:** lay out, select and print grids ([#114](https://github.com/fx/tx/issues/114)) ([d4b4676](https://github.com/fx/tx/commit/d4b4676442654a7ade5eef03d1e779dd274c6475))
+* **ui:** let plugins ask through select and input dialogs ([#112](https://github.com/fx/tx/issues/112)) ([6804805](https://github.com/fx/tx/commit/680480575fa511d7510a7e32ac79865a6b77bb65))
+* **ui:** open links on nodes ([#133](https://github.com/fx/tx/issues/133)) ([ee14c41](https://github.com/fx/tx/commit/ee14c415e452d37e45268e4e7de175d3b4c5c57c))
+* **ui:** render a plugin's description as a drawn desktop screen ([#108](https://github.com/fx/tx/issues/108)) ([df2fb08](https://github.com/fx/tx/commit/df2fb086c0928d8bbcba2c0d691604b48d08e35c))
+* **ui:** select cells with the pointer and copy them as text ([#123](https://github.com/fx/tx/issues/123)) ([6c07b0d](https://github.com/fx/tx/commit/6c07b0dc5900d74b95325811de282b495432a2db))
+* **ui:** show remote images from approved https origins ([#137](https://github.com/fx/tx/issues/137)) ([de99e03](https://github.com/fx/tx/commit/de99e030e2852066822e4349e5a346939629b9fd))
+* **ui:** size images by their proportions ([#135](https://github.com/fx/tx/issues/135)) ([bced8be](https://github.com/fx/tx/commit/bced8bea90b1d198fc7d038c67d41231de2e7cd2))
+* **ui:** theme the application through named colour variables ([#109](https://github.com/fx/tx/issues/109)) ([9a15536](https://github.com/fx/tx/commit/9a155361bea577e119d9c81bd105291919226a70))
+* **update:** keep tx and its marketplaces current with tx update ([#115](https://github.com/fx/tx/issues/115)) ([2d02adc](https://github.com/fx/tx/commit/2d02adc7350c00741c2fa7d66543dbfefaacc3ee))
+* **web:** run tx in the browser with plugins in a locked-down worker ([#110](https://github.com/fx/tx/issues/110)) ([e450232](https://github.com/fx/tx/commit/e45023249b7fd25f253ddaea78484e5a1f85b6c6))
+
+
+### Bug Fixes
+
+* **plugin:** stop charging web worker start-up to the plugin time bound ([#118](https://github.com/fx/tx/issues/118)) ([98d7fc4](https://github.com/fx/tx/commit/98d7fc45383c417de517cc42be411a813989dbc1))
+* **ui:** answer a run of queued wake-ups with one frame ([#142](https://github.com/fx/tx/issues/142)) ([538d8b1](https://github.com/fx/tx/commit/538d8b1a8c1555c4a5e901d795827383601fcffd))
+
 ## [2.2.1](https://github.com/fx/tx/compare/v2.2.0...v2.2.1) (2026-10-28)
 
 
