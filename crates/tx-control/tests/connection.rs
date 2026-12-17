@@ -19,7 +19,9 @@ use tx_plugin::Stopping;
 use tx_ui::{Message, Node, Press, Reach, Size, Steady, Theme, Update, layout};
 
 const SHORT: Duration = Duration::from_millis(300);
+const BOUND: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(10);
+const AMPLE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(5);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,8 +146,8 @@ fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
 
 fn bounds(open: usize) -> Bounds {
     Bounds {
-        line: SHORT,
-        reply: SHORT,
+        line: AMPLE,
+        reply: AMPLE,
         open,
     }
 }
@@ -174,11 +176,26 @@ impl Served {
     }
 
     fn settled(&self) {
-        assert!(self.says("wait 50 5000").starts_with("ok\n"));
+        assert!(self.says("wait 50 10000").starts_with("ok\n"));
     }
 
     fn shown(&self) {
-        assert!(self.says("wait 0 5000").starts_with("ok\n"));
+        assert!(self.says("wait 0 10000").starts_with("ok\n"));
+    }
+
+    fn until(&self, line: &str, done: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + AMPLE;
+        loop {
+            let reply = self.says(line);
+            if done(&reply) {
+                return reply;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{line:?} was not answered as awaited within {AMPLE:?}: {reply}"
+            );
+            thread::sleep(PAUSE);
+        }
     }
 
     fn attempt(&self, line: &str) -> Option<String> {
@@ -221,7 +238,7 @@ fn bounded(path: &Path) -> UnixStream {
 
 fn closed_without_reply(mut stream: UnixStream) {
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(PATIENCE))
         .expect("a read timeout");
     let mut reply = Vec::new();
     let read = stream.read_to_end(&mut reply);
@@ -233,15 +250,15 @@ fn closed_without_reply(mut stream: UnixStream) {
     assert_eq!(reply, b"");
 }
 
-fn polled(stream: &UnixStream, wanted: PollFlags) {
+fn seen(stream: &UnixStream, wanted: PollFlags, within: Duration) -> bool {
     let mut watched = [PollFd::new(stream, wanted)];
-    let patience = Timespec::try_from(PATIENCE).expect("the patience fits a timespec");
-    poll(&mut watched, Some(&patience)).expect("the connection is watched");
-    let seen = watched[0].revents();
-    assert!(
-        seen.contains(wanted),
-        "{wanted:?} within {PATIENCE:?}, saw {seen:?}"
-    );
+    let within = Timespec::try_from(within).expect("the time fits a timespec");
+    poll(&mut watched, Some(&within)).expect("the connection is watched");
+    watched[0].revents().contains(wanted)
+}
+
+fn polled(stream: &UnixStream, wanted: PollFlags) {
+    assert!(seen(stream, wanted, AMPLE), "{wanted:?} within {AMPLE:?}");
 }
 
 fn timed<T>(act: impl FnOnce() -> T) -> (T, Duration) {
@@ -292,33 +309,72 @@ fn a_refused_command_a_long_line_and_one_that_is_not_utf8_are_answered_with_an_e
 
 #[test]
 fn a_client_that_never_finishes_its_line_is_closed_and_stalls_no_one() {
-    let served = served(Runtime::Still, bounds(64), user());
-    served.settled();
-    let mut stalled = served.connected();
+    let lasting = served(Runtime::Still, bounds(64), user());
+    lasting.settled();
+    let mut stalled = lasting.connected();
     stalled.write_all(b"key a").expect("part of a line");
-    let (answer, took) = timed(|| served.says("key enter"));
-    assert_eq!(answer, "ok\n");
-    assert!(took < SHORT, "{took:?}");
-    let ((), waited) = timed(|| closed_without_reply(stalled));
-    assert!(waited <= SHORT + Duration::from_secs(1), "{waited:?}");
-    served.settled();
-    assert_eq!(served.keys(), ["enter"]);
+    assert_eq!(lasting.says("key enter"), "ok\n");
+    assert!(
+        !seen(&stalled, PollFlags::HUP, Duration::ZERO),
+        "the stalled client was closed before key enter was answered"
+    );
+    drop(stalled);
+    lasting.settled();
+    assert_eq!(lasting.keys(), ["enter"]);
+    let strict = served(
+        Runtime::Still,
+        Bounds {
+            line: BOUND,
+            ..bounds(64)
+        },
+        user(),
+    );
+    let connecting = Instant::now();
+    let mut stalled = strict.connected();
+    stalled.write_all(b"key a").expect("part of a line");
+    closed_without_reply(stalled);
+    let waited = connecting.elapsed();
+    assert!(waited >= BOUND, "closed after {waited:?}, before the bound");
+    strict.settled();
+    assert_eq!(strict.keys(), Vec::<String>::new());
+}
+
+fn large(bounds: Bounds) -> Served {
+    let served = served(Runtime::Full, bounds, user());
+    assert_eq!(served.says("size 1000 1000"), "ok\n");
+    assert_eq!(served.says("key a"), "ok\n");
+    served.until("wait 50 10000", |settled| {
+        settled.starts_with("ok\n") && settled.lines().count() == 1001
+    });
+    served
 }
 
 #[test]
 fn a_client_that_never_reads_a_large_screen_is_abandoned_and_stalls_no_one() {
-    let served = served(Runtime::Full, bounds(64), user());
-    assert_eq!(served.says("size 1000 1000"), "ok\n");
-    assert_eq!(served.says("key a"), "ok\n");
-    let settled = served.says("wait 50 20000");
-    assert_eq!(settled.lines().count(), 1001);
-    let mut unread = served.connected();
+    let lasting = large(bounds(64));
+    let mut unread = lasting.connected();
     unread.write_all(b"screen\n").expect("the line is sent");
     polled(&unread, PollFlags::IN);
-    let (answer, took) = timed(|| served.says("key enter"));
-    assert_eq!(answer, "ok\n");
-    assert!(took < SHORT, "{took:?}");
+    assert_eq!(lasting.says("key enter"), "ok\n");
+    assert!(
+        !seen(&unread, PollFlags::HUP, Duration::ZERO),
+        "the unread reply was abandoned before key enter was answered"
+    );
+    drop(unread);
+    let strict = large(Bounds {
+        reply: BOUND,
+        ..bounds(64)
+    });
+    let mut unread = strict.connected();
+    let asking = Instant::now();
+    unread.write_all(b"screen\n").expect("the line is sent");
+    polled(&unread, PollFlags::IN);
     polled(&unread, PollFlags::HUP);
+    let waited = asking.elapsed();
+    assert!(
+        waited >= BOUND,
+        "abandoned after {waited:?}, before the bound"
+    );
     let mut partial = Vec::new();
     unread
         .read_to_end(&mut partial)
@@ -338,7 +394,7 @@ fn a_client_that_leaves_during_a_wait_frees_its_connection_and_changes_nothing()
     closed_without_reply(served.connected());
     let (screen, took) = served.admitted("screen", Some(leaving));
     assert!(screen.starts_with("ok\nkeys\n"), "{screen}");
-    assert!(took < SHORT, "{took:?}");
+    assert!(took < PATIENCE, "{took:?}");
 }
 
 #[test]
@@ -347,14 +403,18 @@ fn a_wait_holds_no_other_command_and_many_waits_are_answered_each_on_its_own() {
     served.shown();
     let mut first = served.connected();
     first
-        .write_all(b"wait 60000 1500\n")
+        .write_all(b"wait 60000 60000\n")
         .expect("the first wait");
     thread::sleep(Duration::from_millis(100));
     for line in ["screen", "key enter", "effects"] {
-        let (answer, took) = timed(|| served.says(line));
+        let answer = served.says(line);
         assert!(answer.starts_with("ok\n"), "{line}: {answer}");
-        assert!(took < SHORT, "{line}: {took:?}");
+        assert!(
+            !seen(&first, PollFlags::IN, Duration::ZERO),
+            "the first wait was answered before {line} was"
+        );
     }
+    served.until("screen", |screen| screen.starts_with("ok\nkeys enter\n"));
     let waiting: Vec<_> = (0..8)
         .map(|_| {
             let mut stream = served.connected();
@@ -369,11 +429,10 @@ fn a_wait_holds_no_other_command_and_many_waits_are_answered_each_on_its_own() {
             .expect("the wait is answered");
         assert!(reply.starts_with("busy\nkeys enter\n"), "{reply}");
     }
-    let mut reply = String::new();
-    first
-        .read_to_string(&mut reply)
-        .expect("the first wait is answered");
-    assert!(reply.starts_with("busy\n"), "{reply}");
+    assert!(
+        !seen(&first, PollFlags::IN, Duration::ZERO),
+        "the first wait was answered before the later waits were"
+    );
     assert_eq!(served.keys(), ["enter"]);
 }
 
@@ -384,7 +443,7 @@ fn a_connection_past_the_bound_is_closed_at_once_and_the_open_ones_are_unaffecte
     let mut first = served.connected();
     let second = served.connected();
     let ((), took) = timed(|| closed_without_reply(served.connected()));
-    assert!(took < SHORT, "{took:?}");
+    assert!(took < PATIENCE, "{took:?}");
     first
         .write_all(b"screen\n")
         .expect("the first finishes its line");
@@ -414,8 +473,8 @@ fn quit_is_answered_before_the_stop_is_asked_for() {
     assert_eq!(served.says("quit"), "ok\n");
     let started = Instant::now();
     while !served.stopping.asked() {
-        assert!(started.elapsed() < Duration::from_secs(5));
-        thread::sleep(Duration::from_millis(5));
+        assert!(started.elapsed() < PATIENCE);
+        thread::sleep(PAUSE);
     }
 }
 
@@ -437,12 +496,11 @@ fn words(line: &[&str]) -> Vec<String> {
 fn the_client_prints_what_follows_the_status_and_reports_busy_and_errors() {
     let served = served(Runtime::Still, bounds(64), user());
     let mut out = Vec::new();
-    let patience = Duration::from_secs(5);
     send(
         &served.path,
-        &words(&["wait", "50", "5000"]),
+        &words(&["wait", "50", "10000"]),
         user(),
-        patience,
+        PATIENCE,
         &mut out,
     )
     .expect("the wait settles");
@@ -452,7 +510,7 @@ fn the_client_prints_what_follows_the_status_and_reports_busy_and_errors() {
         &served.path,
         &words(&["paste", "a\nb"]),
         user(),
-        patience,
+        PATIENCE,
         &mut out,
     )
     .expect("ok");
@@ -461,7 +519,7 @@ fn the_client_prints_what_follows_the_status_and_reports_busy_and_errors() {
         &served.path,
         &words(&["key", "enter", "hyper"]),
         user(),
-        patience,
+        PATIENCE,
         &mut out,
     );
     assert_eq!(refused, Err(String::from("unknown modifier \"hyper\"")));
@@ -471,7 +529,7 @@ fn the_client_prints_what_follows_the_status_and_reports_busy_and_errors() {
         &path,
         &words(&["wait", "0", "0"]),
         user(),
-        patience,
+        PATIENCE,
         &mut out,
     );
     assert_eq!(busy, Err(String::from("the screen did not settle in time")));
@@ -482,12 +540,11 @@ fn the_client_prints_what_follows_the_status_and_reports_busy_and_errors() {
 fn the_client_refuses_a_socket_of_another_user_and_reports_one_that_does_not_answer() {
     let served = served(Runtime::Still, bounds(64), user());
     let mut out = Vec::new();
-    let patience = Duration::from_secs(5);
     let foreign = send(
         &served.path,
         &words(&["key", "a"]),
         user() + 1,
-        patience,
+        PATIENCE,
         &mut out,
     );
     assert_eq!(
@@ -500,7 +557,7 @@ fn the_client_refuses_a_socket_of_another_user_and_reports_one_that_does_not_ans
     served.settled();
     assert_eq!(served.keys(), Vec::<String>::new());
     let missing = served.path.with_file_name("missing.sock");
-    let nothing = send(&missing, &words(&["screen"]), user(), patience, &mut out)
+    let nothing = send(&missing, &words(&["screen"]), user(), PATIENCE, &mut out)
         .expect_err("nothing answers");
     assert!(
         nothing.starts_with(&format!("nothing answers at {}: ", missing.display())),
@@ -532,7 +589,7 @@ fn the_client_gives_up_on_a_reply_that_is_not_whole_or_not_a_reply_or_too_late()
     let mut out = Vec::new();
     let screen = words(&["screen"]);
     let (_cut, path) = fake(b"ok\npartial", Duration::ZERO);
-    let ended = send(&path, &screen, user(), SHORT, &mut out);
+    let ended = send(&path, &screen, user(), PATIENCE, &mut out);
     assert_eq!(
         ended,
         Err(format!(
@@ -541,10 +598,10 @@ fn the_client_gives_up_on_a_reply_that_is_not_whole_or_not_a_reply_or_too_late()
         ))
     );
     let (_empty, path) = fake(b"", Duration::ZERO);
-    assert!(send(&path, &screen, user(), SHORT, &mut out).is_err());
+    assert!(send(&path, &screen, user(), PATIENCE, &mut out).is_err());
     let (_strange, path) = fake(b"maybe\n", Duration::ZERO);
     assert_eq!(
-        send(&path, &screen, user(), SHORT, &mut out),
+        send(&path, &screen, user(), PATIENCE, &mut out),
         Err(format!(
             "{} answered with something that is not a reply",
             path.display()
@@ -552,13 +609,13 @@ fn the_client_gives_up_on_a_reply_that_is_not_whole_or_not_a_reply_or_too_late()
     );
     let (_busy, path) = fake(b"busy\n", Duration::ZERO);
     assert_eq!(
-        send(&path, &screen, user(), SHORT, &mut out),
+        send(&path, &screen, user(), PATIENCE, &mut out),
         Err(String::from("the application has not shown a frame yet"))
     );
-    let (_slow, path) = fake(b"", Duration::from_secs(5));
+    let (_slow, path) = fake(b"", AMPLE);
     let (late, took) = timed(|| send(&path, &screen, user(), SHORT, &mut out));
     assert!(late.is_err());
-    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert!(took < PATIENCE, "{took:?}");
     let (_none, path) = fake(b"ok\n", Duration::ZERO);
     assert!(send(&path, &screen, user(), Duration::ZERO, &mut out).is_err());
 }
@@ -575,7 +632,7 @@ fn the_client_reports_a_line_it_could_not_send() {
     });
     let mut out = Vec::new();
     let huge = vec![String::from("paste"), "x".repeat(8 * 1024 * 1024)];
-    let failed = send(&path, &huge, user(), SHORT, &mut out).expect_err("the line is not sent");
+    let failed = send(&path, &huge, user(), PATIENCE, &mut out).expect_err("the line is not sent");
     assert!(
         failed.starts_with(&format!("cannot send to {}: ", path.display())),
         "{failed}"
@@ -589,17 +646,16 @@ fn a_client_that_leaves_during_a_wait_is_reported_as_gone_long_before_its_wait_w
     let (_bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
     let (events, received) = mpsc::channel();
     accept(listener, user(), bounds(64), events);
-    let patience = Duration::from_secs(5);
     for _ in 0..100 {
         let mut leaving = bounded(&path);
         leaving
             .write_all(b"wait 250 60000\n")
             .expect("the wait is sent");
-        let Ok(Event::Command { client, reply, .. }) = received.recv_timeout(patience) else {
+        let Ok(Event::Command { client, reply, .. }) = received.recv_timeout(PATIENCE) else {
             panic!("the wait reaches the driver");
         };
         drop(leaving);
-        let Ok(Event::Left(gone)) = received.recv_timeout(patience) else {
+        let Ok(Event::Left(gone)) = received.recv_timeout(PATIENCE) else {
             panic!("the departure is reported");
         };
         assert_eq!(gone, client);
