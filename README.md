@@ -81,7 +81,7 @@ Outside a checkout, an agent can read the same guide from the project site: [`ll
 
 ## Development
 
-Every tool is pinned in `mise.toml`. One task runs the complete validation CI runs:
+Every tool is pinned in `mise.toml`. On Linux, run `./script/linux` first to install the system libraries the build needs; it uses `sudo` or `doas` when not run as root. macOS and Windows are not supported targets yet. One task runs the complete validation CI runs:
 
 ```sh
 mise run check
