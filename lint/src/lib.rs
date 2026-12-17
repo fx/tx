@@ -1,5 +1,6 @@
 mod ast_grep;
 mod classification;
+mod language;
 mod manifest;
 mod repository;
 mod suppressions;

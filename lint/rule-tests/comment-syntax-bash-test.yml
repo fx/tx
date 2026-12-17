@@ -1,0 +1,84 @@
+id: comment-syntax-bash
+valid:
+  - |
+    #!/usr/bin/env bash
+    echo ready
+  - |
+    #!/usr/bin/env bash
+
+    set -euo pipefail
+  - |
+    echo "https://example.com/#anchor" 'single # quoted' $'ansi # quoted'
+  - |
+    echo "${value#prefix}" "${value##*/}" "${value%#suffix}" "$#"
+  - |
+    echo a#b c# \#escaped
+  - |
+    echo $((16#ff)) $((2#1010))
+  - |
+    [[ ${count} -eq 0 ]] && echo "#none"
+  - |
+    cat <<END
+    # inside a here-document
+    END
+  - |
+    deps=(
+      gcc
+      "g++#"
+    )
+invalid:
+  - |
+    # line
+    echo ready
+  - |
+    echo ready # trailing
+  - |
+    #
+    echo ready
+  - |
+    echo ready
+    #!/usr/bin/env bash
+  - |
+
+    #!/usr/bin/env bash
+    echo ready
+  - |
+    #!/bin/bash
+    echo ready
+  - |
+    #!/usr/bin/env bash -e
+    echo ready
+  - |
+    #!/usr/bin/env sh
+    echo ready
+  - |
+    # shellcheck disable=SC2086
+    echo $value
+  - |
+    deps=(
+      gcc # compiler
+      g++
+    )
+  - |
+    value=$(
+      # inside a substitution
+      echo ready
+    )
+  - |
+    run() {
+      # inside a function
+      echo ready
+    }
+  - |
+    case "${1}" in
+      start) # inside a case
+        echo ready
+        ;;
+    esac
+  - |
+    if true; then
+      echo ready
+    fi # after a compound command
+  - |
+    echo ready \
+      --flag # after a continuation

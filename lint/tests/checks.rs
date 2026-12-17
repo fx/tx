@@ -308,6 +308,64 @@ fn a_rule_engine_failure_is_an_error() {
     assert!(report.starts_with("tx-lint: ast-grep failed"));
 }
 
+const SHELL_CLASSES: &str = r#"
+source = ["**/*.rs", "script/*", "tools/*"]
+rejected-fixture = []
+configuration = ["lint/**"]
+documentation = []
+asset = []
+"#;
+
+fn with_shell() -> Repository {
+    Repository::with_rules().write("lint/files.toml", SHELL_CLASSES)
+}
+
+#[test]
+fn a_bash_source_is_found_by_its_shebang_or_extension_and_checked_for_comments() {
+    let repository = with_shell()
+        .write(
+            "script/setup",
+            "#!/usr/bin/env bash\necho \"a # b\" \"${value#prefix}\" \"$#\"\n",
+        )
+        .write("tools/install.sh", "echo ready\n");
+    assert_eq!(repository.check("comments"), (Verdict::Pass, String::new()));
+    let repository = repository
+        .write("script/setup", "#!/bin/bash\n# prose\necho ready\n")
+        .write("tools/install.sh", "echo ready # trailing\n");
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Fail);
+    let mut lines: Vec<&str> = report.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines.len(), 3, "{report}");
+    for (line, location) in lines.iter().zip([
+        "script/setup:1:1",
+        "script/setup:2:1",
+        "tools/install.sh:1:12",
+    ]) {
+        assert!(
+            line.starts_with(&format!("{location}: error[comment-syntax-bash]")),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn a_source_in_a_language_without_a_comment_check_fails() {
+    let repository = with_shell()
+        .write("tools/build", "#!/usr/bin/env python3\nprint('ready')\n")
+        .write("tools/notes", "ready\n")
+        .write("tools/run.py", "print('ready')\n");
+    let (verdict, report) = repository.check("comments");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(
+        report,
+        ["tools/build", "tools/notes", "tools/run.py"]
+            .map(|path| format!("{path}: no comment check covers the language of this source file"))
+            .join("\n")
+    );
+    assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+}
+
 #[test]
 fn the_rule_engines_own_suppression_does_not_hide_a_comment() {
     let directives =
