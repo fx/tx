@@ -144,43 +144,63 @@ jobs:
             echo "version=${RELEASE_VERSION}"
           } >> "$GITHUB_OUTPUT"
 
-  validate:
-    name: Validate
+  # A release build that already ran on this tree, such as the release pull
+  # request's, made and checked the very files this run would build. The CI
+  # run that started this workflow has already run the validation task on the
+  # released commit.
+  reuse:
+    name: Find candidates built from the released tree
     needs: release
     if: needs.release.outputs.publish == 'true'
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
+    outputs:
+      reused: ${{ steps.find.outputs.reused }}
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_SHA: ${{ needs.release.outputs.sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ needs.release.outputs.sha }}
-      - name: Install the Linux system packages
-        run: ./script/linux
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
-        with:
-          version: 2026.8.11
-          install: true
-          cache: true
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Install the headless browser and its system libraries
-        env:
-          DEBIAN_FRONTEND: noninteractive
+      - name: Download the candidates of a release build of this tree
+        id: find
         run: |
           set -euo pipefail
-          mise run web:browser
-          deps="$(paste -sd, target/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64/deb.deps)"
-          sudo apt-get satisfy -y --no-install-recommends "$deps"
-      - name: Validate the released commit with no display server
-        run: env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET mise run check
+          tree=$(gh api "/repos/${GH_REPO}/git/commits/${RELEASE_SHA}" --jq .tree.sha)
+          [[ "$tree" =~ ^[0-9a-f]{40}$ ]]
+          workflow_id=$(gh api "/repos/${GH_REPO}/actions/workflows/release-build.yml" --jq .id)
+          [[ "$workflow_id" =~ ^[0-9]+$ ]]
+          runs=$(gh api "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
+            --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | [.workflow_run.id, .workflow_run.head_sha] | @tsv')
+          while read -r run_id head_sha; do
+            [[ "$run_id" =~ ^[0-9]+$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]] || continue
+            [[ "$(gh api "/repos/${GH_REPO}/git/commits/${head_sha}" --jq .tree.sha)" == "$tree" ]] || continue
+            run=$(gh api "/repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.workflow_id, .conclusion] | @tsv')
+            [[ "$run" == "${workflow_id}"$'\t'"success" ]] || continue
+            rm -rf candidates
+            gh run download "$run_id" --name release-candidates --dir candidates
+            [[ -f candidates/SOURCE_TREE && "$(< candidates/SOURCE_TREE)" == "$tree" ]] || continue
+            echo "Publishing the candidates of release build ${run_id}, built from tree ${tree}."
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          done <<<"$runs"
+          echo "No release build of tree ${tree} has candidates left; building them now."
+      - name: Hand the candidates to the publish job
+        if: steps.find.outputs.reused == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-candidates
+          path: candidates/
+          if-no-files-found: error
+          retention-days: 3
 
   build:
     name: Build
-    needs: release
-    if: needs.release.outputs.publish == 'true'
+    needs:
+      - release
+      - reuse
+    if: needs.release.outputs.publish == 'true' && needs.reuse.outputs.reused != 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/release-build.yml
@@ -188,16 +208,21 @@ jobs:
       ref: ${{ needs.release.outputs.sha }}
       version: ${{ needs.release.outputs.version }}
 
-  # Gated on validation and on every pre-publication check of the build, so a
-  # release is published everywhere or nowhere: the package version cannot be
-  # republished later.
+  # Gated on every pre-publication check of the build that made the
+  # candidates, so a release is published everywhere or nowhere: the package
+  # version cannot be republished later.
   publish:
     name: Publish
     needs:
       - release
-      - validate
+      - reuse
       - build
-    if: needs.release.outputs.publish == 'true'
+    if: >-
+      !cancelled() &&
+      needs.release.outputs.publish == 'true' &&
+      needs.reuse.result == 'success' &&
+      (needs.build.result == 'success' ||
+      (needs.build.result == 'skipped' && needs.reuse.outputs.reused == 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -237,6 +262,7 @@ jobs:
           set -euo pipefail
           [[ "$RELEASE_TAG" == "v${RELEASE_VERSION}" ]]
           [[ "$(gh api "/repos/${GH_REPO}/commits/${RELEASE_TAG}" --jq .sha)" == "$RELEASE_SHA" ]]
+          [[ "$(< SOURCE_TREE)" == "$(git rev-parse 'HEAD^{tree}')" ]]
           sha256sum --check --strict SHA256SUMS
           [[ "$(wc -l < SHA256SUMS)" == 3 ]]
           sha256sum --check --strict "fx-tx-${RELEASE_VERSION}.tgz.sha256"

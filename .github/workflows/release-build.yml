@@ -1,9 +1,11 @@
 name: Release build
 
 # Builds every release asset and runs the pre-publication checks, and publishes
-# nothing. The Release workflow calls it for a release and publishes only what
-# it produced; a manual run, or a pull request that changes the release
-# tooling, exercises the same build and checks as a dry run.
+# nothing. A manual run, or a pull request that changes the release tooling,
+# exercises the build and checks as a dry run. The Release workflow publishes
+# the candidates of a successful run in this repository whose tree is the
+# released commit's, such as the release pull request's, and otherwise calls
+# this workflow itself and publishes what it produced.
 "on":
   workflow_call:
     inputs:
@@ -188,6 +190,11 @@ jobs:
           merge-multiple: true
       - name: Write SHA256SUMS
         run: mise run release:sums
+      # The Release workflow publishes these candidates, instead of building
+      # again, when the commit it releases has the tree recorded here. A
+      # release pull request's are kept until it is likely to be merged.
+      - name: Record the tree the candidates were built from
+        run: git rev-parse 'HEAD^{tree}' > target/dist/SOURCE_TREE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-candidates
@@ -196,7 +203,8 @@ jobs:
             target/dist/tx-linux-arm64
             target/dist/tx-web.tar.gz
             target/dist/SHA256SUMS
+            target/dist/SOURCE_TREE
             target/dist/fx-tx-*.tgz
             target/dist/fx-tx-*.tgz.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ startsWith(github.head_ref, 'release-please--') && 30 || 3 }}
