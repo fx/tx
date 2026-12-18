@@ -128,14 +128,21 @@ const spawned = (wire: Wire, process: number, quoted: string): Spawned => {
     released = true;
     wire.notify("release", id);
   };
+  const ended = (result: unknown): unknown => {
+    release();
+    return result;
+  };
+  const failed = (reason: unknown): never => {
+    release();
+    throw reason;
+  };
   const awaited = (): Promise<ExecResult> => {
     const asked = guarded(() => wire.asking("wait", id));
-    intrinsic.apply(intrinsic.settle, asked, [release, release]);
-    return asked as Promise<ExecResult>;
+    return intrinsic.apply(intrinsic.settle, asked, [ended, failed]) as Promise<ExecResult>;
   };
   return intrinsic.freeze({
     write: (data: string | Uint8Array): Promise<void> => {
-      if (released) {
+      if (released && (typeof data === "string" || data instanceof intrinsic.bytes)) {
         const unread = `tx.spawn failed: ${quoted} no longer reads its standard input`;
         return intrinsic.promise.reject(new intrinsic.error(unread));
       }

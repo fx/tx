@@ -244,11 +244,13 @@ fn a_killed_program_ends_without_a_status_and_takes_no_more_input() {
             &["cat", "true"],
             r#"
     const copied = await tx.spawn({ program: "cat" });
+    const typedBefore = await settled(copied.write(42 as unknown as string));
     await copied.write("partial");
     copied.kill();
     const empty = await settled(copied.write(""));
     const killed = await copied.wait();
     const after = await settled(copied.write("more"));
+    const typedAfter = await settled(copied.write(42 as unknown as string));
     copied.kill();
     copied.close();
     const closedAfter = await settled(copied.write("more"));
@@ -260,13 +262,15 @@ fn a_killed_program_ends_without_a_status_and_takes_no_more_input() {
     const exited = await quick.wait();
     const late = await settled(quick.write("late"));
     quick.close();
-    return { killed: killed.status, empty, after, closedAfter, closed, exited, late, lateClosed: await settled(quick.write("")) };
+    return { killed: killed.status, empty, after, typedBefore, typedAfter, closedAfter, closed, exited, late, lateClosed: await settled(quick.write("")) };
 "#
         ),
         json!({ "ok": {
             "killed": null,
             "empty": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
             "after": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
+            "typedBefore": "TypeError: tx.spawn expects write to be given a string or a Uint8Array",
+            "typedAfter": "TypeError: tx.spawn expects write to be given a string or a Uint8Array",
             "closedAfter": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
             "closed": "Error: tx.spawn failed: the standard input of \"cat\" is closed",
             "exited": { "status": 0, "stdout": "", "stderr": "" },
@@ -388,6 +392,42 @@ fn output_beyond_the_bound_stops_the_program_and_rejects_wait() {
             )
         ),
         json!({ "error": format!("Error: tx.spawn failed: \"cat\" wrote more than {OUTPUT_BOUND} bytes to one stream, and was stopped") })
+    );
+}
+
+#[test]
+fn a_wait_rejection_nobody_handles_fails_the_command() {
+    let mut rig = rig(
+        granted(&["cat"]),
+        &format!(
+            r#"
+tx.command(async () => {{
+  const copied = await tx.spawn({{ program: "cat" }});
+  void copied.wait();
+  await settled(copied.write(big({OUTPUT_BOUND} + 1)));
+  copied.close();
+  await tx.sleep(60000);
+  return 0;
+}});
+"#
+        ),
+    );
+    let failure = rig
+        .isolate
+        .command(
+            &Invocation {
+                args: Vec::new(),
+                cwd: String::from("/"),
+                terminal: Terminal::default(),
+            },
+            Box::new(Recorded::default()),
+        )
+        .map_err(|failure| failure.message);
+    assert_eq!(
+        failure,
+        Err(format!(
+            "Error: tx.spawn failed: \"cat\" wrote more than {OUTPUT_BOUND} bytes to one stream, and was stopped"
+        ))
     );
 }
 
