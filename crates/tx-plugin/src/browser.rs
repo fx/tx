@@ -31,8 +31,8 @@ use crate::{
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
+    output::{Output, Respond},
     sleep::{Clock, Sleeps},
-    sound::AudioRequest,
     stop::{Stop, stopped},
     storage::{Shelf, alters, stored},
     worker::misunderstood,
@@ -610,6 +610,7 @@ struct Page {
     shelf: Option<Shelved>,
     sleeps: RefCell<Sleeps>,
     clock: Rc<dyn Clock>,
+    output: Output,
 }
 
 fn milliseconds(until: Duration) -> i32 {
@@ -668,6 +669,7 @@ impl Page {
 
     fn forget(&self) {
         self.sleeps.borrow_mut().clear();
+        self.output.forget();
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
@@ -837,12 +839,14 @@ impl Page {
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }
-            "play" => {
-                let outcome = AudioRequest::parse(&asked.json)
-                    .and_then(|_| self.gate.audio())
-                    .map(|()| Delivery::value(Value::Null));
-                self.complete(asked.id, outcome);
-            }
+            "play" => self
+                .output
+                .play(asked.id, &self.gate, &asked.json, asked.bytes),
+            "audio.write" => self.output.write(asked.id, &asked.json, asked.bytes),
+            "audio.close" => self.output.close(&asked.json),
+            "audio.stop" => self.output.stop(&asked.json),
+            "audio.wait" => self.output.wait(asked.id, &asked.json),
+            "audio.release" => self.output.release(&asked.json),
             "storage" => {
                 let gate = self.gate.clone();
                 let store = self.shelf.clone();
@@ -1122,6 +1126,12 @@ impl Engine for Web {
 
     async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
         let deployment = Deployment::at(&plugin.marketplace);
+        let completions = Completions::default();
+        let answered = Rc::clone(&completions);
+        let notify = self.notify.clone();
+        let reply: Respond = Rc::new(move |completion| {
+            completed(&answered, completion, notify.as_ref());
+        });
         let page = Page {
             gate: Gate::new(plugin.grant.clone(), Target::Web),
             stop: self.stopping.as_ref().map(|stopping| Stop {
@@ -1130,7 +1140,7 @@ impl Engine for Web {
             }),
             writes: Rc::clone(&self.writes),
             context: Cell::new(Context::default()),
-            completions: Completions::default(),
+            completions,
             arrivals: RefCell::default(),
             effects: RefCell::default(),
             notify: self.notify.clone(),
@@ -1138,6 +1148,7 @@ impl Engine for Web {
             shelf: self.shelf.clone(),
             sleeps: RefCell::default(),
             clock: Rc::clone(&self.clock),
+            output: Output::new(reply),
         };
         let script = Script::prepare(
             &deployment,

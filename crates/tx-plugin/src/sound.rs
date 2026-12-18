@@ -269,6 +269,11 @@ impl Decoder {
     }
 
     #[must_use]
+    pub fn framing(&self) -> bool {
+        matches!(self.stage, Stage::Data(..))
+    }
+
+    #[must_use]
     pub fn held(&self) -> usize {
         self.held.len()
     }

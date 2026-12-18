@@ -48,7 +48,7 @@
 | 0075 | [Drive tx Without a Window](changes/0075-drive-tx-without-a-window.md) | [Architecture](specs/architecture/) | complete | 0047, 0048, 0049, 0050, 0052, 0053, 0054, 0061, 0062, 0063, 0064, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0074 |
 | 0076 | [Pass Bytes to Exec Stdin](changes/0076-pass-bytes-to-exec-stdin.md) | [Plugin System](specs/plugin-system/) | complete | 0053 |
 | 0077 | [Spawn Running Programs](changes/0077-spawn-running-programs.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0076 |
-| 0078 | [Play Audio](changes/0078-play-audio.md) | [Plugin System](specs/plugin-system/) | draft | 0053, 0077 |
+| 0078 | [Play Audio](changes/0078-play-audio.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0077 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

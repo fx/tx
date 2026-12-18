@@ -659,7 +659,7 @@ changes:
   - id: "0078"
     name: play-audio
     path: changes/0078-play-audio.md
-    description: Add tx.audio under a capability of its own, playing WAV or raw PCM on the desktop's default output through a handle with write, close, stop and wait, playbacks mixed and ended with their plugin; refused on the web until a later pull request
+    description: Add tx.audio under a capability of its own, playing WAV or raw PCM on the system's default output on the desktop and through Web Audio on the web, through a handle with write, close, stop and wait, playbacks mixed and ended with their plugin
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0053", "0077"]

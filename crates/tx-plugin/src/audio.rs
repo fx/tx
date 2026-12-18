@@ -18,7 +18,8 @@ use crate::{
     capability::{Delivery, UNKNOWN},
     flow::{Arrival, Flow},
     perform::Post,
-    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Format, Layout, narrowed},
+    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout},
+    track::{CLOSED, ENDED, OVER, STOPPED, blended, finished, over_bound, stepped},
 };
 
 pub type Task = Box<dyn FnOnce() + Send>;
@@ -94,18 +95,8 @@ struct Device {
     lost: Lost,
 }
 
-const ENDED: &str = "ended";
-const STOPPED: &str = "stopped";
-const OVER: &str = "tx.audio failed: the playback has ended";
-const CLOSED: &str = "tx.audio failed: the input of the playback is closed";
 const PAD_DIVISOR: u32 = 5;
 const GAP_DIVISOR: u32 = 100;
-
-fn over_bound() -> String {
-    format!(
-        "tx.audio failed: more than {AUDIO_BOUND} bytes written to the playback are waiting to be played"
-    )
-}
 
 fn unstarted(error: &io::Error) -> String {
     format!("tx.audio could not start the playback: {error}")
@@ -381,24 +372,14 @@ impl Feed {
             return None;
         }
         let to = self.to.get();
-        let weight = f64::from(self.phase) / f64::from(to);
-        let ahead = if self.ahead.is_empty() {
-            &self.current
-        } else {
-            &self.ahead
-        };
         self.out.clear();
-        self.out
-            .extend(self.current.iter().zip(ahead).map(|(now, next)| {
-                narrowed(f64::from(*now) + (f64::from(*next) - f64::from(*now)) * weight)
-            }));
-        let mut phase = u64::from(self.phase) + u64::from(self.from);
-        while phase >= u64::from(to) {
-            phase -= u64::from(to);
+        blended(&self.current, &self.ahead, self.phase, to, &mut self.out);
+        let (phase, steps) = stepped(self.phase, self.from, to);
+        for _ in 0..steps {
             mem::swap(&mut self.current, &mut self.ahead);
             self.queue.fill(&mut self.ahead);
         }
-        self.phase = u32::try_from(phase).unwrap_or_default();
+        self.phase = phase;
         self.emitted = 1;
         self.out.first().copied()
     }
@@ -441,17 +422,6 @@ impl Source for Feed {
             underlying_source: "tx.audio",
         })
     }
-}
-
-fn finished(format: Format, bytes: &[u8]) -> Result<(Option<Decoded>, usize), String> {
-    let charge = bytes.len().max(1);
-    if charge > AUDIO_BOUND {
-        return Err(over_bound());
-    }
-    let mut decoder = Decoder::new(format);
-    let samples = decoder.push(bytes)?;
-    decoder.finish()?;
-    Ok((samples, charge))
 }
 
 fn identified(json: &str) -> Result<u32, String> {
@@ -614,15 +584,13 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{
-        CLOSED, ENDED, Feed, Input, Lost, OVER, Opened, Playing, STOPPED, Shared, Speaker, Tally,
-        Task, over_bound,
-    };
+    use super::{Feed, Input, Lost, Opened, Playing, Shared, Speaker, Tally, Task};
     use crate::{
         capability::{Completion, Delivery, UNKNOWN},
         flow::Arrival,
         perform::Post,
         sound::{AUDIO_BOUND, AudioRequest, Decoder, Format, Layout, Sample},
+        track::{CLOSED, ENDED, OVER, STOPPED, over_bound},
     };
 
     struct Closing(Arc<AtomicUsize>);

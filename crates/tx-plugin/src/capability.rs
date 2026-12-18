@@ -430,9 +430,6 @@ impl Gate {
     }
 
     pub fn audio(&self) -> Result<(), String> {
-        if self.target == Target::Web {
-            return Err(unprovided("audio", ""));
-        }
         if self.grant.audio {
             Ok(())
         } else {
@@ -613,24 +610,20 @@ mod tests {
     }
 
     #[test]
-    fn audio_is_refused_unless_approved_and_on_a_target_that_plays_it() {
+    fn audio_is_refused_unless_approved_on_every_target() {
         let granted = Grant {
             audio: true,
             ..Grant::default()
         };
-        assert_eq!(
-            Gate::new(granted.clone(), Target::Web).audio(),
-            Err(String::from(
-                "tx.audio is refused: this target does not provide the audio capability"
-            ))
-        );
-        assert_eq!(
-            Gate::new(Grant::default(), Target::Desktop).audio(),
-            Err(String::from(
-                "tx.audio is refused: the plugin has not declared the audio capability, or it was not approved"
-            ))
-        );
-        assert_eq!(Gate::new(granted, Target::Desktop).audio(), Ok(()));
+        for target in [Target::Desktop, Target::Web] {
+            assert_eq!(
+                Gate::new(Grant::default(), target).audio(),
+                Err(String::from(
+                    "tx.audio is refused: the plugin has not declared the audio capability, or it was not approved"
+                ))
+            );
+            assert_eq!(Gate::new(granted.clone(), target).audio(), Ok(()));
+        }
     }
 
     #[test]
