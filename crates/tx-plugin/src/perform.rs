@@ -35,7 +35,7 @@ use crate::capability::{
 };
 use crate::{
     Listener,
-    audio::{Playing, Speakers},
+    audio::{Output, Playing},
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
@@ -581,7 +581,7 @@ impl Host {
         shelf: Option<Shelved>,
         clock: Clocked,
         stop: Option<Stop>,
-        speaker: Speakers,
+        output: Output,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let poke = stop.as_ref().map(|stop| {
@@ -608,7 +608,7 @@ impl Host {
             client: OnceCell::new(),
             sleeps: RefCell::default(),
             running: RefCell::default(),
-            playing: RefCell::new(Playing::new(speaker)),
+            playing: RefCell::new(Playing::new(output)),
             clock,
             stop,
             _poke: poke,
@@ -727,7 +727,7 @@ impl Host {
     pub(crate) fn forget(&self) {
         self.sleeps.borrow_mut().clear();
         self.running.borrow().clear();
-        self.playing.borrow().clear();
+        self.playing.borrow_mut().clear();
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
@@ -903,7 +903,7 @@ impl Host {
         self.playing
             .borrow_mut()
             .play(id, request, bytes, self.post.clone())?;
-        self.answered(id, Ok(Delivery::value(Value::Null)));
+        self.expect();
         Ok(())
     }
 
@@ -945,7 +945,7 @@ mod tests {
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
         Identity, Stopping,
-        audio::{Lost, Opened, Speaker, Speakers},
+        audio::{Closer, Lost, Opened, Output, Speaker},
         capability::{
             Context, Delivery, Effect, Gate, Grant, Origins, Outcome, PluginInfo, Target, UNKNOWN,
             unprovided,
@@ -974,13 +974,13 @@ mod tests {
     struct Unplugged;
 
     impl Speaker for Unplugged {
-        fn open(&self, _: Lost) -> Result<Opened, String> {
+        fn open(&self, _: Lost, _: Closer) -> Result<Opened, String> {
             Err(String::from("no device"))
         }
     }
 
-    fn unplugged() -> Speakers {
-        Arc::new(Unplugged)
+    fn unplugged() -> Output {
+        Output::new(Arc::new(Unplugged))
     }
 
     fn timed(grant: Grant, clock: Clocked) -> Host {
@@ -1311,9 +1311,11 @@ mod tests {
             host.request(1, "play", "not json", None),
             Some(String::from("the plugin's request is malformed"))
         );
+        assert_eq!(host.request(1, "play", wav, None), None);
+        assert!(host.outstanding());
         assert_eq!(
-            host.request(1, "play", wav, None),
-            Some(String::from(
+            answered(&host, 1),
+            Err(String::from(
                 "tx.audio could not open an output device: no device"
             ))
         );
@@ -1333,13 +1335,13 @@ mod tests {
         for (kind, json, refused) in [
             (
                 "audio.write",
-                r#"{"playback": 1}"#,
+                r#"{"playback": 9}"#,
                 Some(UNKNOWN.to_owned()),
             ),
-            ("audio.wait", "1", Some(UNKNOWN.to_owned())),
-            ("audio.close", "1", None),
-            ("audio.stop", "1", None),
-            ("audio.release", "1", None),
+            ("audio.wait", "9", Some(UNKNOWN.to_owned())),
+            ("audio.close", "9", None),
+            ("audio.stop", "9", None),
+            ("audio.release", "9", None),
         ] {
             assert_eq!(
                 host.request(2, kind, json, Some(Vec::new())),

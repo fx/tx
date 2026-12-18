@@ -41,7 +41,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 pub use address::{ADDRESS_BOUND, PICTURE_BOUND, Received, Remote, address, remote};
 #[cfg(not(target_family = "wasm"))]
-pub use audio::{Lost, Opened, Speaker, Speakers, Task};
+pub use audio::{Closer, Lost, Opened, Speaker, Speakers, Task};
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};

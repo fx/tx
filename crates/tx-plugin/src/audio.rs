@@ -5,6 +5,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -15,7 +16,7 @@ use rodio::{ChannelCount, CpalErrorKind, SampleRate, Source, mixer::Mixer, sourc
 use serde_json::Value;
 
 use crate::{
-    capability::{Delivery, UNKNOWN},
+    capability::{Delivery, Outcome, UNKNOWN},
     flow::{Arrival, Flow},
     perform::Post,
     sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout},
@@ -24,8 +25,16 @@ use crate::{
 
 pub type Task = Box<dyn FnOnce() + Send>;
 
+pub struct Closer(mpsc::Sender<()>);
+
+impl Drop for Closer {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
 pub trait Speaker: Send + Sync {
-    fn open(&self, lost: Lost) -> Result<Opened, String>;
+    fn open(&self, lost: Lost, closer: Closer) -> Result<Opened, String>;
 
     fn run(&self, task: Task) -> io::Result<()> {
         thread::Builder::new().spawn(task).map(drop)
@@ -95,6 +104,71 @@ struct Device {
     lost: Lost,
 }
 
+struct Slot {
+    device: Weak<Device>,
+    closing: Option<mpsc::Receiver<()>>,
+}
+
+struct Outlet {
+    speaker: Speakers,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Output(Arc<Outlet>);
+
+impl Output {
+    pub(crate) fn new(speaker: Speakers) -> Self {
+        Self(Arc::new(Outlet {
+            speaker,
+            slot: Mutex::new(Slot {
+                device: Weak::new(),
+                closing: None,
+            }),
+        }))
+    }
+
+    fn run(&self, task: Task) -> io::Result<()> {
+        self.0.speaker.run(task)
+    }
+
+    fn device(&self, halted: &dyn Fn() -> bool) -> Result<Option<Arc<Device>>, String> {
+        if halted() {
+            return Ok(None);
+        }
+        let mut slot = self.0.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if halted() {
+            return Ok(None);
+        }
+        if let Some(device) = slot
+            .device
+            .upgrade()
+            .filter(|device| !device.lost.is_lost())
+        {
+            return Ok(Some(device));
+        }
+        if let Some(closing) = slot.closing.take() {
+            let _ = closing.recv();
+            if halted() {
+                return Ok(None);
+            }
+        }
+        let (closer, closing) = mpsc::channel();
+        let lost = Lost::new();
+        let opened = self
+            .0
+            .speaker
+            .open(lost.clone(), Closer(closer))
+            .map_err(|reason| format!("tx.audio could not open an output device: {reason}"))?;
+        let device = Arc::new(Device { opened, lost });
+        *slot = Slot {
+            device: Arc::downgrade(&device),
+            closing: Some(closing),
+        };
+        Ok(Some(device))
+    }
+}
+
 const PAD_DIVISOR: u32 = 5;
 const GAP_DIVISOR: u32 = 100;
 
@@ -151,6 +225,7 @@ struct Shared {
     input: Mutex<Option<Input>>,
     tally: Mutex<Tally>,
     stopped: AtomicBool,
+    rejected: AtomicBool,
     changed: Condvar,
     post: Post,
 }
@@ -161,9 +236,40 @@ impl Shared {
             input: Mutex::new(input),
             tally: Mutex::new(tally),
             stopped: AtomicBool::new(false),
+            rejected: AtomicBool::new(false),
             changed: Condvar::new(),
             post,
         }
+    }
+
+    fn halted(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    fn posted(&self, id: u32, outcome: Outcome) {
+        self.post.post(Arrival::new(id, Flow::Once, outcome));
+    }
+
+    fn opened(self: &Arc<Self>, id: u32, output: &Output, start: Option<Layout>) {
+        let device = match output.device(&|| self.tally().over.is_some()) {
+            Ok(Some(device)) => device,
+            Ok(None) => return self.posted(id, Ok(Delivery::value(Value::Null))),
+            Err(reason) => {
+                self.rejected.store(true, Ordering::SeqCst);
+                self.halt();
+                return self.posted(id, Err(reason));
+            }
+        };
+        let (mixer, rate) = (device.opened.mixer.clone(), device.opened.rate);
+        if let Some(input) = self.input().as_mut() {
+            input.start = Some((mixer.clone(), rate));
+        }
+        device.lost.enlist(self);
+        if let Some(layout) = start.filter(|_| !self.halted()) {
+            mixer.add(Feed::new(Arc::clone(self), layout, rate));
+        }
+        self.posted(id, Ok(Delivery::value(Value::Null)));
+        self.watch(device);
     }
 
     fn input(&self) -> MutexGuard<'_, Option<Input>> {
@@ -184,8 +290,7 @@ impl Shared {
     }
 
     fn answer(&self, id: u32, over: &str) {
-        let outcome = Ok(Delivery::value(Value::from(over)));
-        self.post.post(Arrival::new(id, Flow::Once, outcome));
+        self.posted(id, Ok(Delivery::value(Value::from(over))));
     }
 
     fn settled(&self, mut tally: MutexGuard<'_, Tally>, over: &'static str) {
@@ -436,36 +541,21 @@ fn input(json: &str) -> Option<u32> {
 }
 
 pub(crate) struct Playing {
-    speaker: Speakers,
-    device: Weak<Device>,
+    output: Output,
     playbacks: BTreeMap<u32, Arc<Shared>>,
 }
 
 impl Playing {
-    pub(crate) fn new(speaker: Speakers) -> Self {
+    pub(crate) fn new(output: Output) -> Self {
         Self {
-            speaker,
-            device: Weak::new(),
+            output,
             playbacks: BTreeMap::new(),
         }
     }
 
-    fn device(&mut self) -> Result<Arc<Device>, String> {
-        if let Some(device) = self
-            .device
-            .upgrade()
-            .filter(|device| !device.lost.is_lost())
-        {
-            return Ok(device);
-        }
-        let lost = Lost::new();
-        let opened = self
-            .speaker
-            .open(lost.clone())
-            .map_err(|reason| format!("tx.audio could not open an output device: {reason}"))?;
-        let device = Arc::new(Device { opened, lost });
-        self.device = Arc::downgrade(&device);
-        Ok(device)
+    fn prune(&mut self) {
+        self.playbacks
+            .retain(|_, playback| !playback.rejected.load(Ordering::SeqCst));
     }
 
     pub(crate) fn play(
@@ -479,8 +569,7 @@ impl Playing {
             .whole
             .then(|| finished(request.format, &bytes.unwrap_or_default()))
             .transpose()?;
-        let device = self.device()?;
-        let started = (device.opened.mixer.clone(), device.opened.rate);
+        self.prune();
         let mut tally = Tally::new(whole.is_none());
         let mut input = None;
         let mut start = None;
@@ -489,26 +578,21 @@ impl Playing {
                 input = Some(Input {
                     decoder: Decoder::new(request.format),
                     pending: 0,
-                    start: Some(started),
+                    start: None,
                 });
             }
             Some((Some(Decoded { layout, samples }), charge)) => {
                 tally.chunks.push_back((samples, charge));
                 tally.queued = charge;
-                start = Some((started, layout));
+                start = Some(layout);
             }
             Some((None, _)) => tally.over = Some(ENDED),
         }
         let shared = Arc::new(Shared::new(tally, input, post));
-        device.lost.enlist(&shared);
-        let watched = Arc::clone(&shared);
-        if let Err(error) = self.speaker.run(Box::new(move || watched.watch(device))) {
-            shared.halt();
-            return Err(unstarted(&error));
-        }
-        if let Some(((mixer, rate), layout)) = start {
-            mixer.add(Feed::new(Arc::clone(&shared), layout, rate));
-        }
+        let opening = Arc::clone(&shared);
+        let output = self.output.clone();
+        let task = Box::new(move || opening.opened(id, &output, start));
+        self.output.run(task).map_err(|error| unstarted(&error))?;
         self.playbacks.insert(id, shared);
         Ok(())
     }
@@ -557,7 +641,8 @@ impl Playing {
         Ok(())
     }
 
-    pub(crate) fn clear(&self) {
+    pub(crate) fn clear(&mut self) {
+        self.prune();
         for playback in self.playbacks.values() {
             playback.halt();
         }
@@ -567,11 +652,11 @@ impl Playing {
 #[cfg(test)]
 mod tests {
     use std::{
-        io,
+        io, mem,
         num::NonZero,
         sync::{
-            Arc, Mutex, PoisonError,
-            atomic::{AtomicUsize, Ordering},
+            Arc, Mutex, MutexGuard, PoisonError,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
             mpsc,
         },
         thread,
@@ -584,7 +669,7 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{Feed, Input, Lost, Opened, Playing, Shared, Speaker, Tally, Task};
+    use super::{Closer, Feed, Input, Lost, Opened, Output, Playing, Shared, Speaker, Tally, Task};
     use crate::{
         capability::{Completion, Delivery, UNKNOWN},
         flow::Arrival,
@@ -593,60 +678,130 @@ mod tests {
         track::{CLOSED, ENDED, OVER, STOPPED, over_bound},
     };
 
-    struct Closing(Arc<AtomicUsize>);
+    struct Closing {
+        closed: Arc<AtomicUsize>,
+        _closer: Option<Closer>,
+    }
 
     impl Drop for Closing {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.closed.fetch_add(1, Ordering::SeqCst);
         }
     }
 
     struct Probe {
         rate: u32,
+        asked: AtomicUsize,
         opened: AtomicUsize,
         closed: Arc<AtomicUsize>,
         source: Mutex<Option<MixerSource>>,
         lost: Mutex<Option<Lost>>,
+        gate: Mutex<Option<mpsc::Receiver<()>>>,
+        refusal: Mutex<Option<String>>,
+        keeping: AtomicBool,
+        kept: Mutex<Vec<Closer>>,
+        unthreaded: AtomicBool,
+    }
+
+    fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     impl Speaker for Probe {
-        fn open(&self, lost: Lost) -> Result<Opened, String> {
+        fn open(&self, lost: Lost, closer: Closer) -> Result<Opened, String> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if let Some(gate) = locked(&self.gate).as_ref() {
+                let _ = gate.recv();
+            }
+            if let Some(refusal) = locked(&self.refusal).clone() {
+                return Err(refusal);
+            }
             let rate = NonZero::new(self.rate).expect("a rate");
             let (mixer, source) = mixer(NonZero::<u16>::MIN, rate);
-            *self.source.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
-            *self.lost.lock().unwrap_or_else(PoisonError::into_inner) = Some(lost);
+            *locked(&self.source) = Some(source);
+            *locked(&self.lost) = Some(lost);
+            let closer = if self.keeping.load(Ordering::SeqCst) {
+                locked(&self.kept).push(closer);
+                None
+            } else {
+                Some(closer)
+            };
             self.opened.fetch_add(1, Ordering::SeqCst);
             Ok(Opened {
                 mixer,
                 rate,
-                held: Box::new(Closing(Arc::clone(&self.closed))),
+                held: Box::new(Closing {
+                    closed: Arc::clone(&self.closed),
+                    _closer: closer,
+                }),
             })
+        }
+
+        fn run(&self, task: Task) -> io::Result<()> {
+            if self.unthreaded.load(Ordering::SeqCst) {
+                return Err(io::Error::other("no more threads"));
+            }
+            thread::Builder::new().spawn(task).map(drop)
+        }
+    }
+
+    fn until(count: &AtomicUsize, reached: usize, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while count.load(Ordering::SeqCst) < reached {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(1));
         }
     }
 
     impl Probe {
         fn pull(&self, count: usize) -> Vec<f32> {
-            let mut source = self.source.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut source = locked(&self.source);
             let source = source.as_mut().expect("a device is open");
             source.take(count).collect()
         }
 
         fn closes(&self, count: usize) {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while self.closed.load(Ordering::SeqCst) < count {
-                assert!(Instant::now() < deadline, "the device stays open");
-                thread::sleep(Duration::from_millis(1));
-            }
+            until(&self.closed, count, "the device stays open");
+        }
+
+        fn asks(&self, count: usize) {
+            until(&self.asked, count, "no device is asked for");
         }
 
         fn fails(&self, kind: CpalErrorKind) {
-            let lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
-            lost.as_ref().expect("a device is open").failed(kind);
+            locked(&self.lost)
+                .as_ref()
+                .expect("a device is open")
+                .failed(kind);
+        }
+
+        fn gated(&self) -> mpsc::Sender<()> {
+            let (gate, gated) = mpsc::channel();
+            *locked(&self.gate) = Some(gated);
+            gate
+        }
+
+        fn refuses(&self, refusal: Option<&str>) {
+            *locked(&self.refusal) = refusal.map(str::to_owned);
+        }
+
+        fn keeps(&self) {
+            self.keeping.store(true, Ordering::SeqCst);
+        }
+
+        fn acknowledges(&self) {
+            let kept = mem::take(&mut *locked(&self.kept));
+            drop(kept);
+        }
+
+        fn opened(&self) -> usize {
+            self.opened.load(Ordering::SeqCst)
         }
     }
 
     struct Rig {
         probe: Arc<Probe>,
+        output: Output,
         playing: Playing,
         post: Post,
         arrivals: mpsc::Receiver<Option<Arrival>>,
@@ -655,14 +810,22 @@ mod tests {
     fn rig_at(rate: u32) -> Rig {
         let probe = Arc::new(Probe {
             rate,
+            asked: AtomicUsize::new(0),
             opened: AtomicUsize::new(0),
             closed: Arc::default(),
             source: Mutex::new(None),
             lost: Mutex::new(None),
+            gate: Mutex::new(None),
+            refusal: Mutex::new(None),
+            keeping: AtomicBool::new(false),
+            kept: Mutex::new(Vec::new()),
+            unthreaded: AtomicBool::new(false),
         });
+        let output = Output::new(Arc::clone(&probe) as Arc<dyn Speaker>);
         let (post, arrivals) = Post::detached();
         Rig {
-            playing: Playing::new(Arc::clone(&probe) as Arc<dyn Speaker>),
+            playing: Playing::new(output.clone()),
+            output,
             probe,
             post,
             arrivals,
@@ -699,9 +862,43 @@ mod tests {
     }
 
     impl Rig {
-        fn play(&mut self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
+        fn beside(&self) -> Self {
+            let (post, arrivals) = Post::detached();
+            Self {
+                probe: Arc::clone(&self.probe),
+                output: self.output.clone(),
+                playing: Playing::new(self.output.clone()),
+                post,
+                arrivals,
+            }
+        }
+
+        fn started(&mut self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
             let request = AudioRequest::parse(json)?;
             self.playing.play(id, request, bytes, self.post.clone())
+        }
+
+        fn outcome(&self, id: u32) -> Result<(), String> {
+            let arrival = self
+                .arrivals
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the play is answered")
+                .expect("an arrival");
+            assert_eq!(arrival.completion.id, id);
+            arrival
+                .completion
+                .outcome
+                .map(|delivery| assert_eq!(delivery.value, Value::Null))
+        }
+
+        fn unanswered(&self) {
+            let answered = self.arrivals.recv_timeout(Duration::from_millis(50));
+            assert!(answered.is_err(), "{answered:?}");
+        }
+
+        fn play(&mut self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
+            self.started(id, json, bytes)?;
+            self.outcome(id)
         }
 
         fn write(&mut self, id: u32, bytes: &[u8]) -> Result<(), String> {
@@ -747,13 +944,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_whole_data_ends_at_once_and_closes_the_device() {
+    fn empty_whole_data_ends_at_once_and_opens_no_device() {
         let mut rig = rig();
         assert_eq!(rig.play(1, WHOLE, Some(Vec::new())), Ok(()));
         assert_eq!(rig.waited(1, 2), json!("ended"));
-        rig.probe.closes(1);
         rig.released(1);
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -875,13 +1071,13 @@ mod tests {
             Err(refused.to_owned())
         );
         assert_eq!(rig.playing.wait(2, "1"), Err(UNKNOWN.to_owned()));
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 0);
+        assert_eq!(rig.probe.opened(), 0);
         assert_eq!(rig.play(3, r#"{"format": "wav"}"#, None), Ok(()));
         assert_eq!(rig.write(3, b"RIFF"), Ok(()));
         assert_eq!(rig.write(3, b"\0\0\0\0AVI "), Err(refused.to_owned()));
         assert_eq!(rig.write(3, b"RIFF"), Err(OVER.to_owned()));
         assert_eq!(rig.waited(3, 4), json!("stopped"));
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.probe.opened(), 1);
     }
 
     #[test]
@@ -922,7 +1118,7 @@ mod tests {
         assert_eq!(rig.play(2, PCM, None), Ok(()));
         assert_eq!(rig.write(2, &samples(&[8192, -8192])), Ok(()));
         assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.probe.opened(), 1);
         assert_eq!(rig.playing.close("2"), Ok(()));
         rig.probe.pull(4 * PAD);
         assert_eq!(rig.waited(1, 3), json!("ended"));
@@ -932,7 +1128,7 @@ mod tests {
         assert_eq!(rig.playing.close("5"), Ok(()));
         assert_eq!(rig.waited(5, 6), json!("ended"));
         rig.probe.closes(2);
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.probe.opened(), 2);
     }
 
     #[test]
@@ -1000,7 +1196,7 @@ mod tests {
         rig.released(1);
         rig.probe.fails(CpalErrorKind::DeviceNotAvailable);
         assert_eq!(rig.play(5, PCM, None), Ok(()));
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.probe.opened(), 2);
         assert_eq!(rig.write(5, &samples(&[16_384])), Ok(()));
         assert_eq!(rig.probe.pull(1), [0.5]);
     }
@@ -1022,34 +1218,22 @@ mod tests {
         assert_ne!(STOPPED, ENDED);
     }
 
-    struct Refusing(Arc<Probe>);
-
-    impl Speaker for Refusing {
-        fn open(&self, lost: Lost) -> Result<Opened, String> {
-            self.0.open(lost)
-        }
-
-        fn run(&self, _: Task) -> io::Result<()> {
-            Err(io::Error::other("no more threads"))
-        }
-    }
-
     #[test]
-    fn a_thread_the_system_refuses_rejects_the_playback_and_releases_the_device() {
-        let rig = rig();
-        let mut refusing = Playing::new(Arc::new(Refusing(Arc::clone(&rig.probe))));
+    fn a_thread_the_system_refuses_rejects_the_playback_before_opening_a_device() {
+        let mut rig = rig();
+        rig.probe.unthreaded.store(true, Ordering::SeqCst);
         let unstarted = "tx.audio could not start the playback: no more threads";
         for (id, json, data) in [(1, WHOLE, Some(samples(&[16_384]))), (2, PCM, None)] {
-            let request = AudioRequest::parse(json).expect("a request");
+            assert_eq!(rig.started(id, json, data), Err(unstarted.to_owned()));
             assert_eq!(
-                refusing.play(id, request, data, rig.post.clone()),
-                Err(unstarted.to_owned())
+                rig.playing.wait(3, &id.to_string()),
+                Err(UNKNOWN.to_owned())
             );
-            rig.probe.closes(usize::try_from(id).expect("a count"));
-            assert_eq!(refusing.wait(3, &id.to_string()), Err(UNKNOWN.to_owned()));
-            assert!(!rig.probe.pull(100).contains(&0.5));
         }
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 0);
+        rig.probe.unthreaded.store(false, Ordering::SeqCst);
+        assert_eq!(rig.play(4, PCM, None), Ok(()));
+        assert_eq!(rig.probe.opened(), 1);
     }
 
     #[test]
@@ -1075,7 +1259,7 @@ mod tests {
         );
         assert!(!rig.probe.pull(1000).contains(&0.5));
         assert_eq!(rig.playing.wait(4, "2"), Err(UNKNOWN.to_owned()));
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.probe.opened(), 1);
     }
 
     #[test]
@@ -1141,5 +1325,252 @@ mod tests {
         assert_eq!(rig.waited(2, 4), json!("stopped"));
         rig.probe.closes(1);
         assert_eq!(rig.write(2, &[0, 0]), Err(OVER.to_owned()));
+    }
+
+    const BUSY: &str = "tx.audio could not open an output device: busy";
+
+    #[test]
+    fn plugins_playing_at_once_share_one_device_and_are_mixed() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        assert_eq!(rig.play(1, WHOLE, Some(samples(&[8192, 8192]))), Ok(()));
+        assert_eq!(beside.play(1, PCM, None), Ok(()));
+        assert_eq!(beside.write(1, &samples(&[8192, -8192])), Ok(()));
+        assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
+        assert_eq!(rig.probe.opened(), 1);
+        beside.playing.clear();
+        assert_eq!(beside.waited(1, 2), json!("stopped"));
+        rig.probe.pull(PAD + 1);
+        assert_eq!(rig.waited(1, 2), json!("ended"));
+        rig.probe.closes(1);
+    }
+
+    #[test]
+    fn ending_one_plugin_stops_only_its_own_playbacks() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(beside.play(1, PCM, None), Ok(()));
+        rig.playing.clear();
+        assert_eq!(rig.waited(1, 2), json!("stopped"));
+        assert_eq!(beside.write(1, &samples(&[16_384])), Ok(()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+        assert_eq!(rig.probe.closed.load(Ordering::SeqCst), 0);
+        assert_eq!(beside.playing.release("1"), Ok(()));
+        rig.probe.closes(1);
+    }
+
+    #[test]
+    fn a_lost_device_stops_every_plugins_playbacks_and_any_plugin_reopens() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(beside.play(1, PCM, None), Ok(()));
+        rig.probe.fails(CpalErrorKind::DeviceNotAvailable);
+        assert_eq!(rig.waited(1, 2), json!("stopped"));
+        assert_eq!(beside.waited(1, 2), json!("stopped"));
+        rig.probe.closes(1);
+        assert_eq!(beside.play(3, PCM, None), Ok(()));
+        assert_eq!(rig.probe.opened(), 2);
+        assert_eq!(beside.write(3, &samples(&[16_384])), Ok(()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+    }
+
+    #[test]
+    fn a_play_returns_before_its_device_opens() {
+        let mut rig = rig();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, WHOLE, Some(samples(&[16_384]))), Ok(()));
+        rig.unanswered();
+        assert_eq!(rig.probe.opened(), 0);
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Ok(()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+    }
+
+    #[test]
+    fn a_playback_stopped_while_its_device_opens_plays_nothing() {
+        let mut rig = rig();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, WHOLE, Some(samples(&[16_384]))), Ok(()));
+        rig.probe.asks(1);
+        rig.playing.clear();
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Ok(()));
+        rig.probe.closes(1);
+        assert_eq!(rig.probe.opened(), 1);
+        assert_eq!(rig.waited(1, 2), json!("stopped"));
+        assert!(!rig.probe.pull(100).contains(&0.5));
+    }
+
+    #[test]
+    fn a_playback_stopped_before_its_turn_opens_nothing() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, PCM, None), Ok(()));
+        rig.probe.asks(1);
+        assert_eq!(beside.started(1, WHOLE, Some(samples(&[16_384]))), Ok(()));
+        beside.playing.clear();
+        rig.probe.refuses(Some("busy"));
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Err(BUSY.to_owned()));
+        assert_eq!(beside.outcome(1), Ok(()));
+        assert_eq!(beside.waited(1, 2), json!("stopped"));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn plugins_asking_while_the_device_opens_share_the_one_it_opens() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, PCM, None), Ok(()));
+        rig.probe.asks(1);
+        assert_eq!(
+            beside.started(1, WHOLE, Some(samples(&[8192, 8192]))),
+            Ok(())
+        );
+        rig.unanswered();
+        beside.unanswered();
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Ok(()));
+        assert_eq!(beside.outcome(1), Ok(()));
+        assert_eq!(rig.write(1, &samples(&[8192, -8192])), Ok(()));
+        assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.probe.opened(), 1);
+    }
+
+    #[test]
+    fn a_playback_already_over_does_not_wait_behind_another_opener() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, PCM, None), Ok(()));
+        rig.probe.asks(1);
+        assert_eq!(beside.play(1, WHOLE, Some(Vec::new())), Ok(()));
+        assert_eq!(beside.waited(1, 2), json!("ended"));
+        assert_eq!(rig.probe.opened(), 0);
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Ok(()));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_device_that_cannot_open_rejects_the_play_and_its_record_is_dropped() {
+        let mut rig = rig();
+        rig.probe.refuses(Some("busy"));
+        assert_eq!(rig.play(1, PCM, None), Err(BUSY.to_owned()));
+        assert!(rig.playing.playbacks.contains_key(&1));
+        rig.probe.refuses(None);
+        assert_eq!(rig.play(2, PCM, None), Ok(()));
+        assert!(!rig.playing.playbacks.contains_key(&1));
+        rig.playing.clear();
+        rig.probe.closes(1);
+        rig.probe.refuses(Some("busy"));
+        assert_eq!(rig.play(3, PCM, None), Err(BUSY.to_owned()));
+        rig.playing.clear();
+        assert!(!rig.playing.playbacks.contains_key(&3));
+        assert!(rig.playing.playbacks.contains_key(&2));
+        assert_eq!(rig.playing.wait(4, "3"), Err(UNKNOWN.to_owned()));
+    }
+
+    #[test]
+    fn a_device_is_not_reopened_until_the_last_one_has_closed() {
+        let mut rig = rig();
+        rig.probe.keeps();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(rig.playing.close("1"), Ok(()));
+        rig.probe.closes(1);
+        assert_eq!(rig.started(2, PCM, None), Ok(()));
+        rig.unanswered();
+        assert_eq!(rig.probe.opened(), 1);
+        rig.probe.acknowledges();
+        assert_eq!(rig.outcome(2), Ok(()));
+        assert_eq!(rig.probe.opened(), 2);
+        rig.probe.fails(CpalErrorKind::DeviceNotAvailable);
+        assert_eq!(rig.waited(2, 3), json!("stopped"));
+        rig.probe.closes(2);
+        assert_eq!(rig.started(4, PCM, None), Ok(()));
+        rig.unanswered();
+        assert_eq!(rig.probe.opened(), 2);
+        rig.probe.acknowledges();
+        assert_eq!(rig.outcome(4), Ok(()));
+        assert_eq!(rig.probe.opened(), 3);
+    }
+
+    #[test]
+    fn an_opener_halted_while_the_last_device_is_released_opens_nothing() {
+        let rig = rig();
+        rig.probe.keeps();
+        assert_eq!(
+            rig.output.device(&|| false).map(|device| device.is_some()),
+            Ok(true)
+        );
+        rig.probe.closes(1);
+        let (checked, checks) = mpsc::channel();
+        let output = rig.output.clone();
+        let opener = thread::spawn(move || {
+            let calls = AtomicUsize::new(0);
+            let halted = || {
+                let _ = checked.send(());
+                calls.fetch_add(1, Ordering::SeqCst) > 1
+            };
+            output.device(&halted).map(|device| device.is_none())
+        });
+        checks
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the opener checks before waiting");
+        rig.probe.acknowledges();
+        assert_eq!(opener.join().expect("the opener ends"), Ok(true));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            rig.output.device(&|| false).map(|device| device.is_some()),
+            Ok(true)
+        );
+        assert_eq!(rig.probe.opened(), 2);
+    }
+
+    #[test]
+    fn an_opener_halted_while_it_waits_for_the_slot_opens_nothing() {
+        let rig = rig();
+        let slot = locked(&rig.output.0.slot);
+        let (checked, checks) = mpsc::channel();
+        let output = rig.output.clone();
+        let opener = thread::spawn(move || {
+            let calls = AtomicUsize::new(0);
+            let halted = || {
+                let _ = checked.send(());
+                calls.fetch_add(1, Ordering::SeqCst) > 0
+            };
+            output.device(&halted).map(|device| device.is_none())
+        });
+        checks
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the opener checks before taking the slot");
+        drop(slot);
+        assert_eq!(opener.join().expect("the opener ends"), Ok(true));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_playback_stopped_while_the_last_device_is_released_opens_nothing() {
+        let mut rig = rig();
+        rig.probe.keeps();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(rig.playing.close("1"), Ok(()));
+        rig.probe.closes(1);
+        assert_eq!(rig.started(2, PCM, None), Ok(()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while rig.output.0.slot.try_lock().is_ok() {
+            assert!(Instant::now() < deadline, "the playback never opens");
+            thread::sleep(Duration::from_millis(1));
+        }
+        rig.playing.clear();
+        rig.probe.acknowledges();
+        assert_eq!(rig.outcome(2), Ok(()));
+        assert_eq!(rig.waited(2, 3), json!("stopped"));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
     }
 }
