@@ -70,6 +70,8 @@ const shaped = (given: any): Uint8Array | undefined => {
     return view;
   }
   if (given.shape === "forged") return Object.create(Uint8Array.prototype);
+  if (given.shape === "iterated") return Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+  if (given.shape === "reprototyped") return Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null);
   if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
   return undefined;
 };
@@ -976,9 +978,15 @@ fn stdin_is_the_elements_of_the_view_at_the_call() {
     );
     assert_eq!(rig.act(&od(json!({ "shape": "detached" }))), dumped(""));
     assert_eq!(
-        rig.act(&od(json!({ "shape": "forged" }))),
-        type_error("not a TypedArray")
+        rig.act(&od(json!({ "shape": "reprototyped" }))),
+        dumped(" 01 02 03\n")
     );
+    for shape in ["forged", "iterated"] {
+        assert_eq!(
+            rig.act(&od(json!({ "shape": shape }))),
+            type_error("tx.exec expects request.stdin to be a string or a Uint8Array")
+        );
+    }
     assert_eq!(
         rig.act(&json!({ "exec": { "program": "wc", "args": ["-c"], "size": AUDIO_BOUND } })),
         dumped(&format!("{AUDIO_BOUND}\n"))
@@ -987,14 +995,16 @@ fn stdin_is_the_elements_of_the_view_at_the_call() {
 
 #[test]
 fn a_body_is_the_elements_of_the_view_at_the_call() {
-    let server = serve(|_| vec![response("200 OK", &[], b""); 3]);
+    let server = serve(|_| vec![response("200 OK", &[], b""); 4]);
     let origin = server.origin.clone();
     let mut rig = Rig::new(fetching(&origin));
     for given in [
         json!({ "shape": "view" }),
         json!({ "binary": [1, 2, 3], "lying": true }),
         json!({ "binary": [1, 2, 3], "mutated": true }),
+        json!({ "shape": "reprototyped" }),
         json!({ "shape": "forged" }),
+        json!({ "shape": "iterated" }),
     ] {
         let mut fetch = json!({ "url": format!("{origin}/bytes"), "method": "POST" });
         fetch
@@ -1002,14 +1012,17 @@ fn a_body_is_the_elements_of_the_view_at_the_call() {
             .expect("an object")
             .extend(given.as_object().expect("an object").clone());
         let shown = rig.act(&json!({ "fetch": fetch }));
-        if given["shape"] == "forged" {
-            assert_eq!(shown, type_error("not a TypedArray"));
+        if given["shape"] == "forged" || given["shape"] == "iterated" {
+            assert_eq!(
+                shown,
+                type_error("tx.fetch expects request.body to be a string or a Uint8Array")
+            );
         } else {
             assert_eq!(shown["ok"]["status"], 200, "{shown}");
         }
     }
     let requests = server.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     for request in &requests {
         assert!(request.ends_with("\n\u{1}\u{2}\u{3}"), "{request:?}");
     }
@@ -1253,10 +1266,8 @@ fn every_failure_rejected() -> Value {
         "fetch trap",
         "headers getter",
         "headers trap",
-        "body trap",
         "exec getter",
         "exec trap",
-        "stdin trap",
         "spawn getter",
         "spawn trap",
     ];

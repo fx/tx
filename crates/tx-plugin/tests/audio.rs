@@ -504,6 +504,32 @@ fn a_playback_a_command_hands_to_its_screen_is_stopped_and_still_answers() {
 }
 
 #[test]
+fn data_is_taken_from_a_uint8array_by_what_it_is_not_by_its_prototype() {
+    let (outcome, probe) = ran(r"
+    const play = tx.audio.play as (request: unknown) => Promise<Playback>;
+    const iterated = (): unknown => Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+    const reprototyped = (values: number[]): Uint8Array => Object.setPrototypeOf(pcm(values), null);
+    const forged = await settled(play({ ...stream, data: iterated() }));
+    const whole = await play({ ...stream, data: reprototyped([16384]) });
+    await whole.wait();
+    const played = await tx.audio.play(stream);
+    const write = played.write as (data: unknown) => Promise<void>;
+    const written = [await settled(write(iterated())), await settled(write(reprototyped([-16384])))];
+    played.close();
+    return { forged, written, ended: await played.wait() };
+");
+    assert_eq!(
+        outcome,
+        json!({ "ok": {
+            "forged": "TypeError: tx.audio.play expects request.data to be a Uint8Array",
+            "written": ["TypeError: tx.audio expects write to be given a Uint8Array", "resolved"],
+            "ended": "ended",
+        } })
+    );
+    assert_eq!(probe.heard(), [0.5, -0.5]);
+}
+
+#[test]
 fn whole_data_as_large_as_the_audio_bound_reaches_the_host() {
     let (outcome, probe) = ran(&format!(
         r"

@@ -31,6 +31,8 @@ type Telling = (kind: string, json: string) => void;
 
 type Copier = (value: unknown, path?: string) => { problem: string | undefined; copy: unknown };
 
+type Genuine = (value: unknown) => value is Uint8Array;
+
 const typed = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
 
 const tagged = Reflect.getOwnPropertyDescriptor(typed, Symbol.toStringTag) as PropertyDescriptor;
@@ -47,7 +49,6 @@ const intrinsic = Object.freeze({
   promise: Promise,
   error: Error,
   typeError: TypeError,
-  bytes: Uint8Array,
   finite: Number.isFinite,
 });
 
@@ -62,18 +63,19 @@ const guarded = (work: () => Promise<unknown>): Promise<unknown> => {
   }
 };
 
-const genuine = (bytes: Uint8Array | undefined): Uint8Array | undefined => {
-  if (bytes === undefined || intrinsic.apply(intrinsic.tag, bytes, []) === "Uint8Array") {
-    return bytes;
+const genuine: Genuine = (value: unknown): value is Uint8Array => {
+  try {
+    return intrinsic.apply(intrinsic.tag, value, []) === "Uint8Array";
+  } catch {
+    return false;
   }
-  return new intrinsic.bytes(bytes);
 };
 
 const ask = (link: Link, kind: string, json: string, bytes?: Uint8Array): Promise<unknown> => {
   link.next += 1;
   const id = link.next;
   return new intrinsic.promise((resolve, reject) => {
-    const refused = link.ask(id, kind, json, genuine(bytes));
+    const refused = link.ask(id, kind, json, bytes);
     if (refused === undefined) {
       link.pending.set(id, { kind, resolve, reject });
     } else {
@@ -237,11 +239,11 @@ export interface Connection {
   readonly waiting: () => boolean;
 }
 
-export type Fetcher = (asking: Asking, notify: Telling) => Fetching;
+export type Fetcher = (asking: Asking, notify: Telling, genuine: Genuine) => Fetching;
 
-export type Programmer = (asking: Asking, notify: Telling) => Programs;
+export type Programmer = (asking: Asking, notify: Telling, genuine: Genuine) => Programs;
 
-export type Sounder = (asking: Asking, notify: Telling) => Sounds;
+export type Sounder = (asking: Asking, notify: Telling, genuine: Genuine) => Sounds;
 
 export interface Makers {
   readonly fetching: Fetcher;
@@ -258,9 +260,9 @@ export const connect = (request: Ask, copier: Copier, makers: Makers): Connectio
     ask: request,
     copier,
     pending: new Map(),
-    fetching: makers.fetching(asking, telling),
-    programs: makers.programs(asking, telling),
-    sounds: makers.sounds(asking, telling),
+    fetching: makers.fetching(asking, telling, genuine),
+    programs: makers.programs(asking, telling, genuine),
+    sounds: makers.sounds(asking, telling, genuine),
     next: 0,
   };
   return Object.freeze({

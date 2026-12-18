@@ -1934,6 +1934,8 @@ const shaped = (given: any): Uint8Array | undefined => {
     return view;
   }
   if (given.shape === "forged") return Object.create(Uint8Array.prototype);
+  if (given.shape === "iterated") return Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+  if (given.shape === "reprototyped") return Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null);
   if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
   return undefined;
 };
@@ -1954,6 +1956,12 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) return sent(order.exec, "stdin", tx.exec);
+  if (order.play) {
+    const data = shaped(order.play);
+    const asked = tx.audio.play({ format: "pcm", encoding: "s16le", rate: 8000, channels: 1, data } as AudioRequest);
+    if (order.play.mutated) (data as Uint8Array).fill(0);
+    return asked;
+  }
   if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
@@ -2162,6 +2170,7 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
     let mut page = asking(Grant {
         fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
         exec: vec![String::from("git")],
+        audio: true,
         ..Grant::default()
     });
     for (given, bytes) in [
@@ -2175,10 +2184,12 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
             Some(vec![1, 2, 3]),
         ),
         (json!({ "shape": "detached" }), Some(Vec::new())),
+        (json!({ "shape": "reprototyped" }), Some(vec![1, 2, 3])),
     ] {
         for (kind, mut order) in [
             ("fetch", json!({ "url": "https://api.example.com/" })),
             ("exec", json!({ "program": "git" })),
+            ("play", json!({})),
         ] {
             order
                 .as_object_mut()
@@ -2196,10 +2207,25 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
             assert_eq!(page.shown(), json!({ "error": "settled" }));
         }
     }
-    for kind in ["fetch", "exec"] {
-        page.order(&json!({ kind: { "url": "https://api.example.com/", "program": "git", "shape": "forged" } }));
-        assert_eq!(page.asked(), []);
-        assert_eq!(page.shown(), json!({ "error": "not a TypedArray" }));
+    for shape in ["forged", "iterated"] {
+        for (kind, message) in [
+            (
+                "fetch",
+                "tx.fetch expects request.body to be a string or a Uint8Array",
+            ),
+            (
+                "exec",
+                "tx.exec expects request.stdin to be a string or a Uint8Array",
+            ),
+            (
+                "play",
+                "tx.audio.play expects request.data to be a Uint8Array",
+            ),
+        ] {
+            page.order(&json!({ kind: { "url": "https://api.example.com/", "program": "git", "shape": shape } }));
+            assert_eq!(page.asked(), []);
+            assert_eq!(page.shown(), json!({ "error": message }), "{kind} {shape}");
+        }
     }
 }
 
@@ -3220,7 +3246,6 @@ fn every_failure_rejected() -> Value {
         "fetch trap",
         "headers getter",
         "headers trap",
-        "body trap",
         "exec getter",
         "exec trap",
         "spawn getter",

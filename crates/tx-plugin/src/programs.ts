@@ -1,8 +1,11 @@
 type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
 
+type Genuine = (value: unknown) => value is Uint8Array;
+
 interface Wire {
   readonly asking: Asking;
   readonly notify: (kind: string, json: string) => void;
+  readonly genuine: Genuine;
 }
 
 interface Programs {
@@ -21,7 +24,6 @@ const intrinsic = Object.freeze({
   promise: Promise,
   error: Error,
   typeError: TypeError,
-  bytes: Uint8Array,
 });
 
 const guarded = <T>(work: () => Promise<T>): Promise<T> => {
@@ -74,7 +76,7 @@ const running = (wire: Wire, request: unknown): Promise<unknown> => {
   if (attach !== undefined && typeof attach !== "boolean") {
     return invalid("tx.exec expects request.attach to be a boolean");
   }
-  if (stdin instanceof intrinsic.bytes) {
+  if (wire.genuine(stdin)) {
     return wire.asking("exec", intrinsic.stringify({ program, args, cwd, attach }), stdin);
   }
   if (!optionalText(stdin)) {
@@ -109,7 +111,7 @@ const spawning = (wire: Wire, request: unknown): Promise<unknown> => {
 };
 
 const writing = (wire: Wire, process: number, data: unknown): Promise<unknown> => {
-  if (data instanceof intrinsic.bytes) {
+  if (wire.genuine(data)) {
     return wire.asking("write", intrinsic.stringify({ process }), data);
   }
   if (typeof data !== "string") {
@@ -141,7 +143,7 @@ const spawned = (wire: Wire, process: number, quoted: string): Spawned => {
   return intrinsic.freeze({
     write: (data: string | Uint8Array): Promise<void> =>
       guarded(() => {
-        if (released && (typeof data === "string" || data instanceof intrinsic.bytes)) {
+        if (released && (typeof data === "string" || wire.genuine(data))) {
           const unread = `tx.spawn failed: ${quoted} no longer reads its standard input`;
           return intrinsic.promise.reject(new intrinsic.error(unread));
         }
@@ -160,8 +162,12 @@ const spawned = (wire: Wire, process: number, quoted: string): Spawned => {
   });
 };
 
-const programs = (asking: Asking, notify: (kind: string, json: string) => void): Programs => {
-  const wire: Wire = { asking, notify };
+const programs = (
+  asking: Asking,
+  notify: (kind: string, json: string) => void,
+  genuine: Genuine,
+): Programs => {
+  const wire: Wire = { asking, notify, genuine };
   return intrinsic.freeze({
     exec: (request: ExecRequest): Promise<ExecResult> =>
       guarded(() => running(wire, request)) as Promise<ExecResult>,
