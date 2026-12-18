@@ -269,8 +269,8 @@ impl Decoder {
     }
 
     #[must_use]
-    pub fn holds(&self) -> bool {
-        !self.held.is_empty()
+    pub fn held(&self) -> usize {
+        self.held.len()
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<Option<Decoded>, String> {
@@ -604,9 +604,9 @@ mod tests {
     fn frames_split_across_pushes_are_held_until_whole() {
         let pcm = Format::Pcm(layout(Sample::Signed16, 8000, 2));
         let mut decoder = Decoder::new(pcm);
-        assert!(!decoder.holds());
+        assert_eq!(decoder.held(), 0);
         assert_eq!(decoder.push(&[0, 64, 0]), Ok(None));
-        assert!(decoder.holds());
+        assert_eq!(decoder.held(), 3);
         assert_eq!(
             decoder.push(&[192, 0, 32]),
             Ok(Some(Decoded {

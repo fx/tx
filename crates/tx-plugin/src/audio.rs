@@ -126,18 +126,18 @@ struct Input {
 struct Tally {
     chunks: VecDeque<(Vec<f32>, usize)>,
     queued: usize,
-    input: Option<Input>,
+    open: bool,
     flowing: bool,
     over: Option<&'static str>,
     wait: Wait,
 }
 
 impl Tally {
-    fn new(input: Option<Input>) -> Self {
+    fn new(open: bool) -> Self {
         Self {
             chunks: VecDeque::new(),
             queued: 0,
-            input,
+            open,
             flowing: false,
             over: None,
             wait: Wait::Unasked,
@@ -151,12 +151,13 @@ impl Tally {
         self.over = Some(over);
         self.chunks = VecDeque::new();
         self.queued = 0;
-        self.input = None;
+        self.open = false;
         true
     }
 }
 
 struct Shared {
+    input: Mutex<Option<Input>>,
     tally: Mutex<Tally>,
     stopped: AtomicBool,
     changed: Condvar,
@@ -164,8 +165,9 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(tally: Tally, post: Post) -> Self {
+    fn new(tally: Tally, input: Option<Input>, post: Post) -> Self {
         Self {
+            input: Mutex::new(input),
             tally: Mutex::new(tally),
             stopped: AtomicBool::new(false),
             changed: Condvar::new(),
@@ -173,8 +175,21 @@ impl Shared {
         }
     }
 
+    fn input(&self) -> MutexGuard<'_, Option<Input>> {
+        self.input.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn tally(&self) -> MutexGuard<'_, Tally> {
         self.tally.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn admitted(&self, charge: usize) -> Result<MutexGuard<'_, Tally>, String> {
+        let tally = self.tally();
+        match tally.over {
+            Some(_) => Err(OVER.to_owned()),
+            None if tally.queued.saturating_add(charge) > AUDIO_BOUND => Err(over_bound()),
+            None => Ok(tally),
+        }
     }
 
     fn answer(&self, id: u32, over: &str) {
@@ -192,38 +207,40 @@ impl Shared {
 
     fn halt(&self) {
         self.settled(self.tally(), STOPPED);
+        if let Ok(mut input) = self.input.try_lock() {
+            input.take();
+        }
     }
 
     fn write(self: &Arc<Self>, bytes: &[u8]) -> Result<(), String> {
-        let mut guard = self.tally();
-        let tally = &mut *guard;
-        let input = match (tally.over, tally.input.as_mut()) {
-            (Some(_), _) => return Err(OVER.to_owned()),
-            (None, None) => return Err(CLOSED.to_owned()),
-            (None, Some(input)) => input,
-        };
-        let charge = bytes.len().max(1);
-        if tally.queued.saturating_add(charge) > AUDIO_BOUND {
-            return Err(over_bound());
-        }
+        let mut writer = self.input();
+        drop(self.admitted(bytes.len().max(1))?);
+        let input = writer.as_mut().ok_or(CLOSED.to_owned())?;
         let decoded = match input.decoder.push(bytes) {
             Ok(decoded) => decoded,
             Err(reason) => {
-                self.settled(guard, STOPPED);
+                writer.take();
+                self.halt();
                 return Err(reason);
             }
         };
-        tally.queued += charge;
-        input.pending += charge;
-        let Some(Decoded { layout, samples }) = decoded else {
+        let held = input.decoder.held();
+        let decoded = decoded.map(|Decoded { layout, samples }| {
+            let charge = samples.len() * layout.sample.width();
+            (layout, samples, charge)
+        });
+        let charged = held + decoded.as_ref().map_or(0, |(.., charge)| *charge);
+        let pending = mem::replace(&mut input.pending, held);
+        let mut tally = self.admitted(0)?;
+        tally.queued = (tally.queued + charged).saturating_sub(pending);
+        let Some((layout, samples, charge)) = decoded else {
             return Ok(());
         };
-        let carried = if input.decoder.holds() { charge } else { 0 };
-        let completed = mem::replace(&mut input.pending, carried) - carried;
-        tally.chunks.push_back((samples, completed));
+        tally.chunks.push_back((samples, charge));
         let start = input.start.take();
         tally.flowing |= start.is_some();
-        drop(guard);
+        drop(tally);
+        drop(writer);
         if let Some((mixer, rate)) = start {
             mixer.add(Feed::new(Arc::clone(self), layout, rate));
         }
@@ -231,17 +248,18 @@ impl Shared {
     }
 
     fn close(&self) -> Result<(), String> {
-        let mut guard = self.tally();
-        let tally = &mut *guard;
-        let Some(input) = tally.input.take() else {
+        let Some(input) = self.input().take() else {
             return Ok(());
         };
-        if let Err(reason) = input.decoder.finish() {
-            self.settled(guard, STOPPED);
+        let finished = input.decoder.finish();
+        let mut tally = self.tally();
+        tally.open = false;
+        if let Err(reason) = finished {
+            self.settled(tally, STOPPED);
             return Err(reason);
         }
         if !tally.flowing {
-            self.settled(guard, ENDED);
+            self.settled(tally, ENDED);
         }
         Ok(())
     }
@@ -287,7 +305,7 @@ impl Queue {
                 self.charge = charge;
                 samples
             }
-            None if tally.input.is_some() => silence(self.layout, GAP_DIVISOR),
+            None if tally.open => silence(self.layout, GAP_DIVISOR),
             None if !self.padded => {
                 self.padded = true;
                 silence(self.layout, PAD_DIVISOR)
@@ -316,9 +334,6 @@ impl Iterator for Queue {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        if self.shared.stopped.load(Ordering::SeqCst) {
-            return None;
-        }
         self.playing.next().or_else(|| self.refill())
     }
 }
@@ -393,6 +408,9 @@ impl Iterator for Feed {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
+        if self.queue.shared.stopped.load(Ordering::SeqCst) {
+            return None;
+        }
         let Some(sample) = self.out.get(self.emitted) else {
             return self.produce();
         };
@@ -493,11 +511,12 @@ impl Playing {
             .transpose()?;
         let device = self.device()?;
         let started = (device.opened.mixer.clone(), device.opened.rate);
-        let mut tally = Tally::new(None);
+        let mut tally = Tally::new(whole.is_none());
+        let mut input = None;
         let mut start = None;
         match whole {
             None => {
-                tally.input = Some(Input {
+                input = Some(Input {
                     decoder: Decoder::new(request.format),
                     pending: 0,
                     start: Some(started),
@@ -510,7 +529,7 @@ impl Playing {
             }
             Some((None, _)) => tally.over = Some(ENDED),
         }
-        let shared = Arc::new(Shared::new(tally, post));
+        let shared = Arc::new(Shared::new(tally, input, post));
         device.lost.enlist(&shared);
         let watched = Arc::clone(&shared);
         if let Err(error) = self.speaker.run(Box::new(move || watched.watch(device))) {
@@ -734,9 +753,10 @@ mod tests {
         }
 
         fn released(&self, id: u32) {
+            assert!(self.playing.playbacks[&id].input().is_none());
             let tally = self.playing.playbacks[&id].tally();
             assert!(tally.over.is_some());
-            assert!(tally.input.is_none());
+            assert!(!tally.open);
             assert_eq!(tally.chunks.capacity(), 0);
             assert_eq!(tally.queued, 0);
         }
@@ -834,7 +854,7 @@ mod tests {
             pending: 0,
             start: None,
         };
-        let shared = Arc::new(Shared::new(Tally::new(Some(input)), post));
+        let shared = Arc::new(Shared::new(Tally::new(true), Some(input), post));
         let mut feed = Feed::new(shared, layout, NonZero::new(8000).expect("a rate"));
         assert!(feed.try_seek(Duration::ZERO).is_err());
         assert_eq!(feed.total_duration(), None);
@@ -1028,7 +1048,7 @@ mod tests {
             pending: 0,
             start: None,
         };
-        let shared = Arc::new(Shared::new(Tally::new(Some(input)), post));
+        let shared = Arc::new(Shared::new(Tally::new(true), Some(input), post));
         lost.enlist(&shared);
         assert_eq!(shared.tally().over, Some(STOPPED));
         assert_ne!(STOPPED, ENDED);
@@ -1091,19 +1111,56 @@ mod tests {
     }
 
     #[test]
-    fn a_write_stays_charged_until_the_frame_with_its_last_byte_has_played() {
+    fn a_played_write_stays_charged_only_for_its_unfinished_frame() {
         let mut rig = rig();
         assert_eq!(rig.play(1, PCM, None), Ok(()));
         assert_eq!(rig.write(1, &samples(&[16_384, 0])[..3]), Ok(()));
-        assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
         assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 2]), Err(over_bound()));
-        assert_eq!(rig.write(1, &[64]), Ok(()));
-        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 4]), Ok(()));
-        assert_eq!(rig.write(1, &[]), Err(over_bound()));
-        assert!(rig.probe.pull(200).contains(&0.5));
-        assert_eq!(rig.write(1, &[0, 0, 0, 0]), Ok(()));
+        assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 1]), Ok(()));
         assert_eq!(rig.write(1, &[]), Err(over_bound()));
         assert_eq!(rig.playing.release("1"), Ok(()));
+    }
+
+    #[test]
+    fn a_write_at_the_bound_ending_part_way_through_a_frame_recovers_once_played() {
+        let mut rig = rig();
+        let json = json!({ "format": "pcm", "encoding": "s16le", "rate": 384_000, "channels": 3 });
+        assert_eq!(rig.play(1, &json.to_string(), None), Ok(()));
+        assert_ne!(AUDIO_BOUND % 6, 0);
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND]), Ok(()));
+        assert_eq!(rig.write(1, &[0; 4]), Err(over_bound()));
+        rig.probe.pull(120_000);
+        assert_eq!(rig.write(1, &[0; 4]), Ok(()));
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 6]), Ok(()));
+        assert_eq!(rig.write(1, &[]), Err(over_bound()));
+        assert_eq!(rig.playing.release("1"), Ok(()));
+    }
+
+    #[test]
+    fn wav_chunks_skipped_before_the_samples_are_not_charged() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, r#"{"format": "wav"}"#, None), Ok(()));
+        let file = wav(&samples(&[16_384]));
+        let skipped = u32::try_from(AUDIO_BOUND).expect("a size");
+        assert_eq!(rig.write(1, &file[..36]), Ok(()));
+        let list = [&b"LIST"[..], &skipped.to_le_bytes()].concat();
+        assert_eq!(rig.write(1, &list), Ok(()));
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND]), Ok(()));
+        assert_eq!(rig.write(1, &file[36..]), Ok(()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+        assert_eq!(rig.playing.release("1"), Ok(()));
+    }
+
+    #[test]
+    fn a_stop_silences_a_resampled_playback_part_way_through_a_sample() {
+        let mut rig = rig_at(48_000);
+        assert_eq!(rig.play(1, &pcm_at(1000), None), Ok(()));
+        assert_eq!(rig.write(1, &samples(&[16_384; 10])), Ok(()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+        assert_eq!(rig.playing.stop("1"), Ok(()));
+        assert!(!rig.probe.pull(100).contains(&0.5));
+        assert_eq!(rig.waited(1, 2), json!("stopped"));
     }
 
     #[test]
