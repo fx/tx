@@ -575,12 +575,13 @@ fn posted(data: &JsValue) -> Posted {
     if !data.is_object() {
         return Posted::Unreadable;
     }
-    let members = Object::keys(data.unchecked_ref::<Object>())
-        .into_iter()
-        .map(|name| {
-            let member = member(data, &name);
-            (name.as_string().unwrap_or_default(), member)
-        });
+    let Ok(keys) = Reflect::own_keys(data) else {
+        return Posted::Unreadable;
+    };
+    let members = keys.into_iter().map(|name| {
+        let member = member(data, &name);
+        (name.as_string().unwrap_or_default(), member)
+    });
     Posted::shaped(members).map_or(Posted::Unreadable, |(header, bytes)| Posted::Request {
         header,
         bytes: bytes.map(|bytes| bytes.to_vec()),

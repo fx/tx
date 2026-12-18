@@ -10,8 +10,8 @@ use std::{
 };
 
 use rquickjs::{
-    Context, Ctx, Exception, Function, Object, Persistent, Runtime, TypedArray, Value as JsValue,
-    context::EvalOptions,
+    Atom, Context, Ctx, Exception, Filter, Function, Object, Persistent, Runtime, TypedArray,
+    Value as JsValue, context::EvalOptions,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -152,9 +152,13 @@ fn posted<'js>(ctx: &Ctx<'js>, message: &JsValue<'js>) -> rquickjs::Result<Poste
         return Ok(Posted::Unreadable);
     };
     let mut members = Vec::new();
-    for name in object.keys::<String>() {
-        let name = name?;
-        let value: JsValue = object.get(&name)?;
+    for key in object.own_keys::<Atom>(Filter::new().string().symbol()) {
+        let key = key?;
+        let name = match key.to_value()?.as_string() {
+            Some(text) => text.to_string()?,
+            None => String::new(),
+        };
+        let value: JsValue = object.get(key)?;
         let member = match value.as_string() {
             Some(text) => Member::Text(text.to_string()?),
             None => TypedArray::<u8>::from_value(value).map_or(Member::Other, Member::Bytes),
@@ -2381,6 +2385,11 @@ post({ request: "[14]", bytes: "text" });
 post({ request: new Uint8Array([1]) });
 post({ bytes: new Uint8Array([1]) });
 post([]);
+post(Object.assign([], { request: "[15]" }));
+post(Object.assign([], { request: "[16]", bytes: new Uint8Array([1]) }));
+post(Object.defineProperty({ request: "[17]" }, "hidden", { value: 1 }));
+post(Object.defineProperty({ request: "[18]" }, "hidden", { value: "text" }));
+post({ request: "[19]", [Symbol("extra")]: 1 });
 "#,
             )
             .expect("the messages are posted");
@@ -2410,6 +2419,11 @@ post([]);
                 header: String::from("[8]"),
                 bytes: Some(vec![1, 2]),
             },
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
             Posted::Unreadable,
             Posted::Unreadable,
             Posted::Unreadable,
