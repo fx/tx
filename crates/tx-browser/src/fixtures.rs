@@ -34,8 +34,9 @@ pub const DEMO_STREAM: &str = "demostream";
 pub const ANYWHERE: &str = "anywhere";
 pub const PICTURES: &str = "pictures";
 pub const STOPS: &str = "stops";
+pub const AUDIBLE: &str = "audible";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
-const DEMO_MODULES: [&str; 11] = [
+const DEMO_MODULES: [&str; 12] = [
     "index.ts",
     "dialogs.ts",
     "grid.ts",
@@ -47,6 +48,7 @@ const DEMO_MODULES: [&str; 11] = [
     "timer.ts",
     "storage.ts",
     "stream.ts",
+    "sound.ts",
 ];
 pub const LINKED: &str = "linked";
 
@@ -279,6 +281,9 @@ tx.mount({
     if (key.key === "f") return report("fetched", tx.fetch({ url: `${base}ECHO` }).then((response) => `${response.status} ${response.text}`));
     if (key.key === "r") return report("bounced", tx.fetch({ url: `${base}BOUNCE` }).then((response) => `${response.status}`));
     if (key.key === "x") return report("ran", tx.exec({ program: "printf", args: ["ran"] }).then((ran) => ran.stdout));
+    if (key.key === "i") return report("piped", tx.exec({ program: "printf", stdin: new Uint8Array([0, 255]) }).then((ran) => ran.stdout));
+    if (key.key === "n") return report("spawned", tx.spawn({ program: "printf" }).then((spawned) => spawned.wait()).then((ran) => ran.stdout));
+    if (key.key === "a") return report("played", tx.audio.play({ format: "wav" }).then(() => "playing"));
     if (key.key === "s") return report("stored", tx.storage.read("key").then((value) => value === undefined ? "absent" : JSON.stringify(value)));
     if (key.key === "w") return report("wrote", tx.storage.write("key", { kept: "value" }).then(() => "written"));
     if (key.key === "v") return report("wrote", tx.storage.write("key", "twin").then(() => "twin"));
@@ -290,6 +295,131 @@ tx.mount({
     if (key.key === "u") return report("unpaired", tx.storage.read("a\ud800").then(() => "read"));
   },
 });
+"#;
+
+const AUDIBLE_PLUGIN: &str = r#"const order = ["start", "whole", "high", "pieces", "two", "stop", "undecodable", "long", "failing", "unwaited"];
+const lines: Record<string, string> = {};
+const runs: Record<string, number> = {};
+const show = (label: string, text: string): void => {
+  lines[label] = `${label} ${runs[label] ?? 0}: ${text}`;
+};
+const failed = (error: unknown): string => String(error);
+const steady = (frames: number, value: number): Uint8Array => new Uint8Array(new Int16Array(frames).fill(value).buffer);
+const floats = (samples: number, value: number): Uint8Array => new Uint8Array(new Float32Array(samples).fill(value).buffer);
+const header = (): Uint8Array => {
+  const view = new DataView(new ArrayBuffer(44));
+  const text = (at: number, word: string): void => {
+    for (let index = 0; index < 4; index += 1) view.setUint8(at + index, word.charCodeAt(index));
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 0xffffffff, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 16000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, 0xffffffff, true);
+  return new Uint8Array(view.buffer);
+};
+const joined = (first: Uint8Array, second: Uint8Array): Uint8Array => {
+  const all = new Uint8Array(first.length + second.length);
+  all.set(first);
+  all.set(second, first.length);
+  return all;
+};
+const report = (label: string, work: () => Promise<string>): void => {
+  runs[label] = (runs[label] ?? 0) + 1;
+  show(label, "asked");
+  work().then((text) => show(label, text), (error: unknown) => show(label, failed(error)));
+};
+const whole = (request: AudioRequest): Promise<string> => tx.audio.play(request).then((playback) => playback.wait());
+const mono = (rate: number) => ({ format: "pcm" as const, encoding: "s16le" as const, rate, channels: 1 });
+const streamed = async (label: string): Promise<string> => {
+  const playback = await tx.audio.play(mono(8000));
+  await playback.write(steady(40000, 16384));
+  show(label, "written");
+  return playback.wait().then((result) => `${result} after writing`);
+};
+report("start", () => whole({ ...mono(8000), data: steady(400, 16384) }));
+const keys: Record<string, () => void> = {
+  w: () => report("whole", () => whole({ ...mono(1000), data: steady(200, 16384) })),
+  h: () => report("high", () => whole({ format: "pcm", encoding: "f32le", rate: 384000, channels: 2, data: floats(76800, 0.5) })),
+  p: () =>
+    report("pieces", async () => {
+      const playback = await tx.audio.play({ format: "wav" });
+      const file = joined(header(), steady(2000, 16384));
+      await playback.write(file.subarray(0, 10));
+      await playback.write(file.subarray(10, 45));
+      await playback.write(file.subarray(45));
+      playback.close();
+      return playback.wait();
+    }),
+  t: () =>
+    report("two", async () => {
+      const ended = await Promise.all([
+        whole({ ...mono(8000), data: steady(2400, 8192) }),
+        whole({ ...mono(8000), data: steady(2400, 16384) }),
+      ]);
+      return ended.join(" and ");
+    }),
+  s: () =>
+    report("stop", async () => {
+      const playback = await tx.audio.play(mono(8000));
+      await playback.write(steady(40000, 16384));
+      await tx.sleep(200);
+      playback.stop();
+      playback.stop();
+      const result = await playback.wait();
+      const after = await playback.write(steady(1, 0)).then(() => "written", failed);
+      return `${result}, then ${after}`;
+    }),
+  d: () =>
+    report("undecodable", async () => {
+      const playback = await tx.audio.play({ format: "wav" });
+      const written = await playback.write(Uint8Array.from("not a wav file", (character) => character.charCodeAt(0))).then(() => "written", failed);
+      return `${written}, then ${await playback.wait()}`;
+    }),
+  l: () => report("long", () => streamed("long")),
+  f: () =>
+    report("failing", async () => {
+      const playback = await tx.audio.play(mono(8000));
+      const written = await playback.write(steady(800, 16384)).then(() => "written", failed);
+      return `${written}, then ${await playback.wait()}`;
+    }),
+  u: () =>
+    report("unwaited", async () => {
+      await tx.audio.play({ ...mono(8000), data: steady(800, 16384) });
+      return "started";
+    }),
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: order
+      .filter((label) => lines[label] !== undefined)
+      .flatMap((label) => (lines[label].match(/.{1,60}/gu) ?? []).map((text) => ({ type: "text", text }))),
+  }),
+  key: (key: { key: string }) => {
+    keys[key.key]?.();
+  },
+});
+"#;
+
+const INAUDIBLE_PLUGIN: &str = r#"let shown = "inaudible ready";
+tx.audio.play({ format: "wav" }).then(
+  () => {
+    shown = "inaudible played";
+  },
+  (error: unknown) => {
+    shown = `inaudible ${String(error)}`;
+  },
+);
+tx.mount({ view: () => ({ type: "col", children: (shown.match(/.{1,60}/gu) ?? []).map((text) => ({ type: "text", text })) }) });
 "#;
 
 const STREAMER: &str = r#"const base = "ORIGIN";
@@ -1367,6 +1497,7 @@ impl Deployment {
             "timer.ts",
             "storage.ts",
             "stream.ts",
+            "sound.ts",
             "words.ts",
             "wordcount.ts",
             "request.ts",
@@ -1384,7 +1515,7 @@ impl Deployment {
             {
                 "name": "granted",
                 "entry": "index.ts",
-                "capabilities": { "fetch": [origin], "exec": ["printf"], "storage": true },
+                "capabilities": { "fetch": [origin], "exec": ["printf"], "storage": true, "audio": true },
             },
             { "name": "twin", "entry": "index.ts", "capabilities": { "storage": true } },
         ] });
@@ -1397,6 +1528,20 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO)
             .replace("BOUNCE", crate::server::BOUNCE);
         write(&granted.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn audible(&self) -> Result<(), String> {
+        let audible = self.marketplace(AUDIBLE);
+        let manifest = json!({ "plugins": [
+            { "name": "audible", "entry": "index.ts", "capabilities": { "audio": true } },
+            { "name": "inaudible", "entry": "inaudible.ts" },
+        ] });
+        write(
+            &audible.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        write(&audible.join("index.ts"), AUDIBLE_PLUGIN.as_bytes())?;
+        write(&audible.join("inaudible.ts"), INAUDIBLE_PLUGIN.as_bytes())
     }
 
     pub fn stream(&self, origin: &str, other: &str) -> Result<(), String> {

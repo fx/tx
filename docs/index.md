@@ -8,7 +8,7 @@
 | [Config](specs/config/) | The per-user settings document, plugin storage kept one file per key, and the storage capability scoped to one plugin, on the desktop and in the browser. | active |
 | [Dialogs](specs/dialogs/) | Host-owned select and input dialogs as promise forms and description nodes, covering type-to-filter, a bounded viewport, sub-dialog columns, per-column multi-select, user-provided options, and the Norton Commander presentation. | active |
 | [Grid](specs/grid/) | Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations. | active |
-| [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
+| [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
 | [Theming](specs/theming/) | Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
 | [UI](specs/ui/) | The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images sized by their proportions and loaded from the network, and the failure screen. | active |
 | [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited. | active |
@@ -46,6 +46,12 @@
 | 0073 | [Let a Plugin Allow Any Origin](changes/0073-let-a-plugin-allow-any-origin.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0065 |
 | 0074 | [Give Plugins a Stop Notice](changes/0074-give-plugins-a-stop-notice.md) | [Plugin System](specs/plugin-system/) | complete | 0050, 0060, 0064, 0066 |
 | 0075 | [Drive tx Without a Window](changes/0075-drive-tx-without-a-window.md) | [Architecture](specs/architecture/) | complete | 0047, 0048, 0049, 0050, 0052, 0053, 0054, 0061, 0062, 0063, 0064, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0074 |
+| 0076 | [Pass Bytes to Exec Stdin](changes/0076-pass-bytes-to-exec-stdin.md) | [Plugin System](specs/plugin-system/) | complete | 0053 |
+| 0077 | [Spawn Running Programs](changes/0077-spawn-running-programs.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0076 |
+| 0078 | [Play Audio](changes/0078-play-audio.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0077 |
+| 0079 | [Share the Desktop Audio Output](changes/0079-share-the-desktop-audio-output.md) | [Plugin System](specs/plugin-system/) | complete | 0078 |
+| 0080 | [Pass Bytes to the Host as Bytes](changes/0080-pass-bytes-to-the-host-as-bytes.md) | [Plugin System](specs/plugin-system/) | complete | 0076, 0077, 0078 |
+| 0081 | [Pass Bytes to the Page as Bytes](changes/0081-pass-bytes-to-the-page-as-bytes.md) | [Plugin System](specs/plugin-system/) | complete | 0080 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

@@ -1,4 +1,6 @@
+import type { Sounds } from "./audio.ts";
 import type { Fetching } from "./fetch.ts";
+import type { Programs } from "./programs.ts";
 
 interface Answer {
   readonly id: number;
@@ -18,13 +20,27 @@ interface Link {
   readonly copier: Copier;
   readonly pending: Map<number, Pending>;
   readonly fetching: Fetching;
+  readonly programs: Programs;
+  readonly sounds: Sounds;
   next: number;
 }
 
+type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
+
+type Telling = (kind: string, json: string) => void;
+
 type Copier = (value: unknown, path?: string) => { problem: string | undefined; copy: unknown };
+
+type Genuine = (value: unknown) => value is Uint8Array;
+
+const typed = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
+
+const tagged = Reflect.getOwnPropertyDescriptor(typed, Symbol.toStringTag) as PropertyDescriptor;
 
 const intrinsic = Object.freeze({
   read: Reflect.get,
+  apply: Reflect.apply,
+  tag: tagged.get as () => string | undefined,
   freeze: Object.freeze,
   descriptor: Object.getOwnPropertyDescriptor,
   isArray: Array.isArray,
@@ -33,8 +49,6 @@ const intrinsic = Object.freeze({
   promise: Promise,
   error: Error,
   typeError: TypeError,
-  bytes: Uint8Array,
-  from: Array.from,
   finite: Number.isFinite,
 });
 
@@ -49,18 +63,19 @@ const guarded = (work: () => Promise<unknown>): Promise<unknown> => {
   }
 };
 
-const plain = (bytes: Uint8Array | undefined): readonly number[] | undefined => {
-  if (bytes === undefined) {
-    return;
+const genuine: Genuine = (value: unknown): value is Uint8Array => {
+  try {
+    return intrinsic.apply(intrinsic.tag, value, []) === "Uint8Array";
+  } catch {
+    return false;
   }
-  return intrinsic.from(bytes);
 };
 
 const ask = (link: Link, kind: string, json: string, bytes?: Uint8Array): Promise<unknown> => {
   link.next += 1;
   const id = link.next;
   return new intrinsic.promise((resolve, reject) => {
-    const refused = link.ask(id, kind, json, plain(bytes));
+    const refused = link.ask(id, kind, json, bytes);
     if (refused === undefined) {
       link.pending.set(id, { kind, resolve, reject });
     } else {
@@ -78,48 +93,6 @@ const notify = (link: Link, kind: string, json: string): void => {
 
 const tell = (link: Link, kind: string, value: string): void => {
   notify(link, kind, intrinsic.stringify(value));
-};
-
-const optionalText = (value: unknown): boolean => value === undefined || typeof value === "string";
-
-const texts = (value: unknown): boolean => {
-  if (value === undefined) {
-    return true;
-  }
-  if (!intrinsic.isArray(value)) {
-    return false;
-  }
-  const length: unknown = intrinsic.read(value, "length");
-  for (let index = 0; typeof length === "number" && index < length; index += 1) {
-    if (typeof intrinsic.read(value, index) !== "string") {
-      return false;
-    }
-  }
-  return true;
-};
-
-const running = (link: Link, request: unknown): Promise<unknown> => {
-  if (typeof request !== "object" || request === null) {
-    return invalid("tx.exec expects a request object");
-  }
-  const program: unknown = intrinsic.read(request, "program");
-  const args: unknown = intrinsic.read(request, "args");
-  const cwd: unknown = intrinsic.read(request, "cwd");
-  const stdin: unknown = intrinsic.read(request, "stdin");
-  const attach: unknown = intrinsic.read(request, "attach");
-  if (typeof program !== "string") {
-    return invalid("tx.exec expects request.program to be a string");
-  }
-  if (!texts(args)) {
-    return invalid("tx.exec expects request.args to be an array of strings");
-  }
-  if (!(optionalText(cwd) && optionalText(stdin))) {
-    return invalid("tx.exec expects request.cwd and request.stdin to be strings");
-  }
-  if (attach !== undefined && typeof attach !== "boolean") {
-    return invalid("tx.exec expects request.attach to be a boolean");
-  }
-  return ask(link, "exec", intrinsic.stringify({ program, args, cwd, stdin, attach }));
 };
 
 const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise<unknown> => {
@@ -174,8 +147,11 @@ const capabilities = (link: Link) => ({
     list: (prefix?: string) => guarded(() => listing(link, prefix)) as Promise<readonly string[]>,
   }),
   fetch: link.fetching.fetch,
-  exec: (request: ExecRequest): Promise<ExecResult> =>
-    guarded(() => running(link, request)) as Promise<ExecResult>,
+  exec: link.programs.exec,
+  spawn: link.programs.spawn,
+  audio: Object.freeze({
+    play: link.sounds.play,
+  }),
   sleep: (ms: number): Promise<void> => guarded(() => sleeping(link, ms)) as Promise<void>,
   plugins: Object.freeze({
     list: (): Promise<readonly PluginInfo[]> =>
@@ -199,8 +175,14 @@ const frozenEach = (values: unknown): unknown => {
 };
 
 const delivered = (link: Link, answer: Answer, kind: string): unknown => {
-  if (kind === "sleep") {
+  if (kind === "sleep" || kind === "write" || kind === "audio.write") {
     return undefined;
+  }
+  if (kind === "spawn") {
+    return link.programs.spawned(answer.id, intrinsic.parse(answer.json) as string);
+  }
+  if (kind === "play") {
+    return link.sounds.played(answer.id);
   }
   const { json, bytes } = answer;
   const value: unknown = intrinsic.parse(json);
@@ -245,7 +227,7 @@ export type Ask = (
   id: number,
   kind: string,
   json: string,
-  bytes: readonly number[] | undefined,
+  bytes: Uint8Array | undefined,
 ) => string | undefined;
 
 export interface Connection {
@@ -257,23 +239,30 @@ export interface Connection {
   readonly waiting: () => boolean;
 }
 
-export type Fetcher = (
-  asking: (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>,
-  notify: (kind: string, json: string) => void,
-) => Fetching;
+export type Fetcher = (asking: Asking, notify: Telling, genuine: Genuine) => Fetching;
 
-export const connect = (request: Ask, copier: Copier, fetcher: Fetcher): Connection => {
+export type Programmer = (asking: Asking, notify: Telling, genuine: Genuine) => Programs;
+
+export type Sounder = (asking: Asking, notify: Telling, genuine: Genuine) => Sounds;
+
+export interface Makers {
+  readonly fetching: Fetcher;
+  readonly programs: Programmer;
+  readonly sounds: Sounder;
+}
+
+export const connect = (request: Ask, copier: Copier, makers: Makers): Connection => {
+  const asking: Asking = (kind, json, bytes) => ask(link, kind, json, bytes);
+  const telling: Telling = (kind, json) => {
+    notify(link, kind, json);
+  };
   const link: Link = {
     ask: request,
     copier,
     pending: new Map(),
-    fetching: fetcher(
-      (kind: string, json: string, bytes?: Uint8Array): Promise<unknown> =>
-        ask(link, kind, json, bytes),
-      (kind: string, json: string): void => {
-        notify(link, kind, json);
-      },
-    ),
+    fetching: makers.fetching(asking, telling, genuine),
+    programs: makers.programs(asking, telling, genuine),
+    sounds: makers.sounds(asking, telling, genuine),
     next: 0,
   };
   return Object.freeze({

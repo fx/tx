@@ -1,3 +1,4 @@
+import { sounds } from "./audio.ts";
 import { type Ask, connect } from "./capabilities.ts";
 import { Channel, record, type Scope, type Settled, watch } from "./channel.ts";
 import { capped } from "./describe.ts";
@@ -7,6 +8,7 @@ import { invocations } from "./invocation.ts";
 import { lockdown } from "./lockdown.ts";
 import { carried, copied, stored } from "./plain.ts";
 import { install, type Offer, type Offered } from "./prelude.ts";
+import { programs } from "./programs.ts";
 import { provision } from "./provided.ts";
 import { requests } from "./requests.ts";
 import { type Configuration, Runner, type Unit } from "./runner.ts";
@@ -42,7 +44,7 @@ const asker =
       state.browsed = true;
     }
     if (refused === undefined && kind !== "use" && kind !== "opening") {
-      channel.send("request", intrinsic.stringify([id, kind, json, bytes ?? null]));
+      channel.request(intrinsic.stringify([id, kind, json]), bytes);
     }
     return refused;
   };
@@ -279,7 +281,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   }
   const installed = install(configuration.version, copied, {
     ask: requests,
-    connection: connect(asker(channel, state), stored, fetching),
+    connection: connect(asker(channel, state), stored, { fetching, programs, sounds }),
     emit: (): undefined => undefined,
     provision: provision(carried),
     invocations: invocations(),

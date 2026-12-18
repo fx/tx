@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -642,3 +642,45 @@ changes:
     spec: architecture
     status: complete
     depends_on: ["0047", "0048", "0049", "0050", "0052", "0053", "0054", "0061", "0062", "0063", "0064", "0065", "0068", "0069", "0070", "0071", "0072", "0073", "0074"]
+  - id: "0076"
+    name: pass-bytes-to-exec-stdin
+    path: changes/0076-pass-bytes-to-exec-stdin.md
+    description: Let tx.exec take stdin as a Uint8Array as well as text, giving the program its standard input exactly as given, text as UTF-8 and bytes unchanged
+    spec: plugin-system
+    status: complete
+    depends_on: ["0053"]
+  - id: "0077"
+    name: spawn-running-programs
+    path: changes/0077-spawn-running-programs.md
+    description: Add tx.spawn under the exec capability, a handle to a running program with write, close, kill and wait, ended with its plugin
+    spec: plugin-system
+    status: complete
+    depends_on: ["0053", "0076"]
+  - id: "0078"
+    name: play-audio
+    path: changes/0078-play-audio.md
+    description: Add tx.audio under a capability of its own, playing WAV or raw PCM on the system's default output on the desktop and through Web Audio on the web, through a handle with write, close, stop and wait, playbacks mixed and ended with their plugin
+    spec: plugin-system
+    status: complete
+    depends_on: ["0053", "0077"]
+  - id: "0079"
+    name: share-the-desktop-audio-output
+    path: changes/0079-share-the-desktop-audio-output.md
+    description: Open one output device on the desktop for every plugin, playbacks mixed and kept per plugin, wait for a closed device to be released before opening the next, and open it off the plugin's thread so play answers later and the open is not charged to the run
+    spec: plugin-system
+    status: complete
+    depends_on: ["0078"]
+  - id: "0080"
+    name: pass-bytes-to-the-host-as-bytes
+    path: changes/0080-pass-bytes-to-the-host-as-bytes.md
+    description: Hand the bytes a plugin gives tx.fetch, tx.exec, tx.spawn and tx.audio to the desktop host as bytes rather than an array of numbers built in the isolate, taking the elements of the view when the request is handed to the host, so data as large as the bounds no longer exhausts the plugin's memory
+    spec: plugin-system
+    status: complete
+    depends_on: ["0076", "0077", "0078"]
+  - id: "0081"
+    name: pass-bytes-to-the-page-as-bytes
+    path: changes/0081-pass-bytes-to-the-page-as-bytes.md
+    description: Hand the bytes a plugin gives tx.fetch, tx.exec, tx.spawn and tx.audio from the web worker to the page as a Uint8Array in a structured-clone message rather than an array of numbers in JSON, posting the plugin's view as it is, so data as large as the bounds no longer exhausts the plugin's memory on the web
+    spec: plugin-system
+    status: complete
+    depends_on: ["0080"]

@@ -31,6 +31,8 @@ type Notify = (kind: string, json: string) => void;
 
 type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
 
+type Genuine = (value: unknown) => value is Uint8Array;
+
 interface Open {
   readonly notify: Notify;
   readonly flows: Map<number, Flow>;
@@ -91,7 +93,7 @@ const record = (value: unknown): Record<string, string> | undefined => {
   return copy;
 };
 
-const requested = (asking: Asking, request: unknown): Promise<unknown> => {
+const requested = (asking: Asking, genuine: Genuine, request: unknown): Promise<unknown> => {
   if (typeof request !== "object" || request === null) {
     return invalid("tx.fetch expects a request object");
   }
@@ -116,7 +118,7 @@ const requested = (asking: Asking, request: unknown): Promise<unknown> => {
   if (stream === true) {
     kind = "stream";
   }
-  if (body instanceof intrinsic.bytes) {
+  if (genuine(body)) {
     return asking(kind, intrinsic.stringify({ url, method, headers }), body);
   }
   if (!optionalText(body)) {
@@ -270,11 +272,11 @@ const opened = (open: Open, id: number, value: object): FetchStream => {
   });
 };
 
-const fetching = (asking: Asking, notify: Notify): Fetching => {
+const fetching = (asking: Asking, notify: Notify, genuine: Genuine): Fetching => {
   const open: Open = { notify, flows: new Map() };
   return intrinsic.freeze({
     fetch: ((request: FetchRequest): Promise<unknown> =>
-      guarded(() => requested(asking, request))) as Fetch,
+      guarded(() => requested(asking, genuine, request))) as Fetch,
     opened: (id: number, value: object): FetchStream => opened(open, id, value),
     arrive: (arrived: Arrived): void => {
       arrive(open, arrived);

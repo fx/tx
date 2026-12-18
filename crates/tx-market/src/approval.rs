@@ -100,6 +100,7 @@ pub fn canonical(declared: &Capabilities) -> Capabilities {
         fetch: canonical_origins(&declared.fetch),
         images: canonical_origins(&declared.images),
         exec: sorted(declared.exec.iter().cloned()),
+        audio: declared.audio,
         plugins: declared.plugins,
     }
 }
@@ -119,6 +120,7 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
             .into_iter()
             .filter(|program| !approved.exec.contains(program))
             .collect(),
+        audio: declared.audio && !approved.audio,
         plugins: declared.plugins && !approved.plugins,
     }
 }
@@ -141,6 +143,7 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
         fetch,
         images,
         exec,
+        audio: one.audio || other.audio,
         plugins: one.plugins || other.plugins,
     })
 }
@@ -160,6 +163,7 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
             .into_iter()
             .filter(|program| approved.exec.contains(program))
             .collect(),
+        audio: declared.audio && approved.audio,
         plugins: declared.plugins && approved.plugins,
     }
 }
@@ -191,6 +195,7 @@ fn shape(capabilities: &Capabilities) -> Value {
     flag("clipboard", capabilities.clipboard);
     flag("browse", capabilities.browse);
     flag("storage", capabilities.storage);
+    flag("audio", capabilities.audio);
     flag("plugins", capabilities.plugins);
     for (name, origins) in [
         ("fetch", &capabilities.fetch),
@@ -471,6 +476,12 @@ fn capability_lines(
                 marker(new, |new| new.exec.contains(program))
             ));
         }
+    }
+    if declared.audio {
+        lines.push(format!(
+            "{indent}audio: play sound{}",
+            marker(new, |new| new.audio)
+        ));
     }
     if declared.plugins {
         lines.push(format!(
