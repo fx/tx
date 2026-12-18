@@ -107,6 +107,7 @@ impl Frame {
 pub struct Track {
     decoder: Option<Decoder>,
     pending: usize,
+    covered: usize,
     carried: usize,
     chunks: VecDeque<Chunk>,
     cursor: usize,
@@ -128,6 +129,7 @@ impl Track {
         Self {
             decoder,
             pending: 0,
+            covered: 0,
             carried: 0,
             chunks: VecDeque::new(),
             cursor: 0,
@@ -185,6 +187,7 @@ impl Track {
         let charge = bytes.len().max(1);
         self.admitted(charge)?;
         let decoder = self.decoder.as_mut().ok_or(CLOSED.to_owned())?;
+        let before = decoder.held();
         let pushed = match decoder.push(bytes) {
             Ok(pushed) => pushed,
             Err(reason) => {
@@ -195,10 +198,16 @@ impl Track {
         let framing = decoder.framing();
         let held = decoder.held();
         let partial = framing && held > 0;
-        let header = if framing { 0 } else { held };
+        let chunked = pushed.is_some();
+        let consumed = (before + bytes.len()).saturating_sub(held);
+        self.covered = if partial || chunked {
+            held
+        } else {
+            self.covered.saturating_sub(consumed)
+        };
+        let header = held.saturating_sub(self.covered);
         let pending = mem::replace(&mut self.pending, header);
         self.queued = (self.queued + header).saturating_sub(pending);
-        let chunked = pushed.is_some();
         if let Some(Decoded { layout, samples }) = pushed {
             self.layout = Some(layout);
             self.chunks.push_back(Chunk {
@@ -242,6 +251,7 @@ impl Track {
         self.current = Frame::default();
         self.ahead = Frame::default();
         self.pending = 0;
+        self.covered = 0;
         self.carried = 0;
         self.released = 0;
         self.queued = 0;
@@ -370,11 +380,18 @@ mod tests {
         })
     }
 
+    fn sized(riff: u32, size: u32) -> Vec<u8> {
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&riff.to_le_bytes());
+        file.extend_from_slice(
+            b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data",
+        );
+        file.extend_from_slice(&size.to_le_bytes());
+        file
+    }
+
     fn wav(data: &[u8]) -> Vec<u8> {
-        let mut file =
-            b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data"
-                .to_vec();
-        file.extend_from_slice(&u32::MAX.to_le_bytes());
+        let mut file = sized(0, u32::MAX);
         file.extend_from_slice(data);
         file
     }
@@ -684,5 +701,46 @@ mod tests {
             assert!(at >= end && at >= now, "{at} at {now}");
             end = at + 4800;
         }
+    }
+
+    #[test]
+    fn bytes_held_after_the_samples_are_charged_once() {
+        let mut track = Track::streamed(Format::Wav, 8000);
+        assert_eq!(track.write(&sized(50, 4)), Ok(()));
+        assert_eq!(track.queued, 0);
+        let mut piece = samples(&[16_384, -16_384]);
+        piece.extend_from_slice(b"LI");
+        assert_eq!(track.write(&piece), Ok(()));
+        assert_eq!(track.queued, 6);
+        assert_eq!(track.write(b"ST"), Ok(()));
+        assert_eq!(track.queued, 8);
+        assert_eq!(track.write(&[1, 0, 0, 0]), Ok(()));
+        assert_eq!(track.queued, 6);
+        assert_eq!(track.write(&[7, 0]), Ok(()));
+        assert_eq!(track.queued, 6);
+        assert_eq!(track.close(), Ok(()));
+        let charges: usize = drained(&mut track, 10)
+            .iter()
+            .map(|segment| segment.charge)
+            .sum();
+        assert_eq!(charges, 6);
+        track.played(charges);
+        assert_eq!((track.over(), track.queued), (Some(ENDED), 0));
+    }
+
+    #[test]
+    fn a_trailing_chunk_header_split_at_the_bound_leaves_room_for_its_rest() {
+        let size = AUDIO_BOUND - 8;
+        let data = u32::try_from(size).expect("a size");
+        let mut track = Track::streamed(Format::Wav, 8000);
+        assert_eq!(track.write(&sized(data + 44, data)), Ok(()));
+        let mut piece = vec![0; size];
+        piece.extend_from_slice(b"LIST");
+        assert_eq!(track.write(&piece), Ok(()));
+        assert_eq!(track.queued, AUDIO_BOUND - 4);
+        assert_eq!(track.write(&[0; 4]), Ok(()));
+        assert_eq!(track.queued, AUDIO_BOUND - 4);
+        assert_eq!(track.write(&[0; 5]), Err(over_bound()));
+        assert_eq!(track.over(), None);
     }
 }
