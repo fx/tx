@@ -77,9 +77,11 @@ impl Process {
     }
 
     fn written(&self, stdin: &mut dyn Write, feed: &Feed) {
-        let outcome = match stdin.write_all(&feed.bytes) {
-            Ok(()) => Ok(Delivery::value(Value::Null)),
-            Err(_) => Err(self.unread()),
+        let outcome = if stdin.write_all(&feed.bytes).is_ok() {
+            Ok(Delivery::value(Value::Null))
+        } else {
+            self.state().feed = None;
+            Err(self.unread())
         };
         self.queued
             .fetch_sub(charged(&feed.bytes), Ordering::SeqCst);
@@ -239,9 +241,62 @@ impl Running {
         Ok(())
     }
 
-    pub(crate) fn clear(&mut self) {
-        for process in mem::take(&mut self.0).into_values() {
+    pub(crate) fn release(&mut self, json: &str) -> Result<(), String> {
+        if let Some(process) = self.0.remove(&identified(json)?) {
             process.halt();
         }
+        Ok(())
+    }
+
+    pub(crate) fn clear(&self) {
+        for process in self.0.values() {
+            process.halt();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Feed, Running};
+    use crate::{
+        capability::{Delivery, SpawnRequest},
+        perform::Post,
+    };
+
+    #[test]
+    fn input_that_could_not_be_written_ends_the_input_of_a_program_still_running() {
+        let (post, arrivals) = Post::detached();
+        let mut running = Running::default();
+        let request = SpawnRequest {
+            program: String::from("sleep"),
+            args: vec![String::from("1000")],
+            cwd: None,
+        };
+        assert_eq!(running.spawn(1, request, post), Ok(()));
+        let process = Arc::clone(&running.0[&1]);
+        let mut full: &mut [u8] = &mut [];
+        let feed = Feed {
+            id: 2,
+            bytes: b"a".to_vec(),
+        };
+        process.written(&mut full, &feed);
+        let unread = String::from("tx.spawn failed: \"sleep\" no longer reads its standard input");
+        let arrival = arrivals
+            .recv()
+            .ok()
+            .flatten()
+            .map(|arrival| arrival.completion);
+        assert_eq!(
+            arrival.map(|completion| (completion.id, completion.outcome)),
+            Some((2, Err::<Delivery, _>(unread.clone())))
+        );
+        for text in ["", "a"] {
+            let json = format!(r#"{{"process": 1, "text": {text:?}}}"#);
+            assert_eq!(running.write(3, &json, None), Err(unread.clone()));
+        }
+        assert_eq!(running.release("1"), Ok(()));
+        assert!(running.0.is_empty());
     }
 }

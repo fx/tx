@@ -8,15 +8,18 @@ interface Wire {
 interface Programs {
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
   readonly spawn: (request: SpawnRequest) => Promise<Spawned>;
-  readonly spawned: (process: number) => Spawned;
+  readonly spawned: (process: number, quoted: string) => Spawned;
 }
 
 const intrinsic = Object.freeze({
   read: Reflect.get,
+  apply: Reflect.apply,
+  settle: Promise.prototype.then,
   freeze: Object.freeze,
   isArray: Array.isArray,
   stringify: JSON.stringify,
   promise: Promise,
+  error: Error,
   typeError: TypeError,
   bytes: Uint8Array,
 });
@@ -117,12 +120,27 @@ const writing = (wire: Wire, process: number, data: unknown): Promise<unknown> =
   return wire.asking("write", intrinsic.stringify({ process, text: data }));
 };
 
-const spawned = (wire: Wire, process: number): Spawned => {
+const spawned = (wire: Wire, process: number, quoted: string): Spawned => {
   const id = intrinsic.stringify(process);
   let waited: Promise<ExecResult> | undefined;
+  let released = false;
+  const release = (): void => {
+    released = true;
+    wire.notify("release", id);
+  };
+  const awaited = (): Promise<ExecResult> => {
+    const asked = guarded(() => wire.asking("wait", id));
+    intrinsic.apply(intrinsic.settle, asked, [release, release]);
+    return asked as Promise<ExecResult>;
+  };
   return intrinsic.freeze({
-    write: (data: string | Uint8Array): Promise<void> =>
-      guarded(() => writing(wire, process, data)) as Promise<void>,
+    write: (data: string | Uint8Array): Promise<void> => {
+      if (released) {
+        const unread = `tx.spawn failed: ${quoted} no longer reads its standard input`;
+        return intrinsic.promise.reject(new intrinsic.error(unread));
+      }
+      return guarded(() => writing(wire, process, data)) as Promise<void>;
+    },
     close: (): void => {
       wire.notify("end", id);
     },
@@ -130,7 +148,7 @@ const spawned = (wire: Wire, process: number): Spawned => {
       wire.notify("kill", id);
     },
     wait: (): Promise<ExecResult> => {
-      waited ??= guarded(() => wire.asking("wait", id)) as Promise<ExecResult>;
+      waited ??= awaited();
       return waited;
     },
   });
@@ -143,7 +161,7 @@ const programs = (asking: Asking, notify: (kind: string, json: string) => void):
       guarded(() => running(wire, request)) as Promise<ExecResult>,
     spawn: (request: SpawnRequest): Promise<Spawned> =>
       guarded(() => spawning(wire, request)) as Promise<Spawned>,
-    spawned: (process: number): Spawned => spawned(wire, process),
+    spawned: (process: number, quoted: string): Spawned => spawned(wire, process, quoted),
   });
 };
 

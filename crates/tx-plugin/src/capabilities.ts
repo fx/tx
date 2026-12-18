@@ -167,7 +167,7 @@ const delivered = (link: Link, answer: Answer, kind: string): unknown => {
     return undefined;
   }
   if (kind === "spawn") {
-    return link.programs.spawned(answer.id);
+    return link.programs.spawned(answer.id, intrinsic.parse(answer.json) as string);
   }
   const { json, bytes } = answer;
   const value: unknown = intrinsic.parse(json);

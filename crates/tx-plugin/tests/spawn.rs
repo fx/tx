@@ -531,3 +531,62 @@ fn a_running_program_ends_with_the_command_that_spawned_it() {
     assert_eq!(rig.command(), json!(true));
     gone(&rig.place());
 }
+
+#[test]
+fn a_program_a_command_hands_to_its_screen_is_killed_and_can_still_be_awaited() {
+    let mut rig = rig(
+        granted(&["cat"]),
+        r#"
+let held: Spawned | undefined;
+let seen = "";
+tx.mount({
+  view: () => ({ type: "text", text: seen }),
+  key: async () => {
+    if (held === undefined) return;
+    const written = await settled(held.write("a"));
+    const ended = await held.wait();
+    seen = JSON.stringify({ ended, written });
+  },
+});
+tx.command(async (invocation) => {
+  held = await tx.spawn({ program: "cat", cwd: invocation.args[0] });
+  invocation.open();
+  return 0;
+});
+"#,
+    );
+    let place = rig.place();
+    let ending = rig.isolate.command(
+        &Invocation {
+            args: vec![place.display().to_string()],
+            cwd: String::from("/"),
+            terminal: Terminal::default(),
+        },
+        Box::new(Recorded::default()),
+    );
+    assert_eq!(ending, Ok(Ending::Open(Vec::new())));
+    gone(&place);
+    assert_eq!(
+        rig.isolate.call(Offer::Screen, "key", &[json!({})]),
+        Ok(Reply::Waiting)
+    );
+    let viewed = (0..100).find_map(|_| {
+        rig.woken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a capability completes");
+        assert!(rig.isolate.resume().is_ok());
+        let view = rig.isolate.call(Offer::Screen, "view", &[]);
+        (view != Ok(Reply::Value(json!({ "type": "text", "text": "" })))).then_some(view)
+    });
+    assert_eq!(
+        viewed,
+        Some(Ok(Reply::Value(json!({
+            "type": "text",
+            "text": json!({
+                "written": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
+                "ended": { "status": null, "stdout": "", "stderr": "" },
+            })
+            .to_string(),
+        }))))
+    );
+}

@@ -399,6 +399,19 @@ impl Post {
     }
 }
 
+#[cfg(test)]
+impl Post {
+    pub(crate) fn detached() -> (Self, mpsc::Receiver<Option<Arrival>>) {
+        let (sender, receiver) = mpsc::channel();
+        let post = Self {
+            sender,
+            sent: Arc::default(),
+            notify: None,
+        };
+        (post, receiver)
+    }
+}
+
 fn empty() -> Box<dyn Read + Send> {
     Box::new(io::empty())
 }
@@ -708,7 +721,7 @@ impl Host {
 
     pub(crate) fn forget(&self) {
         self.sleeps.borrow_mut().clear();
-        self.running.borrow_mut().clear();
+        self.running.borrow().clear();
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
@@ -789,6 +802,7 @@ impl Host {
                 .map(|()| self.expect()),
             "end" => self.running.borrow().end(json),
             "kill" => self.running.borrow().kill(json),
+            "release" => self.running.borrow_mut().release(json),
             "wait" => self.running.borrow().wait(id, json).map(|()| self.expect()),
             "storage" => block_on(stored(
                 &self.gate,
@@ -854,10 +868,11 @@ impl Host {
     fn spawn(&self, id: u32, json: &str) -> Result<(), String> {
         let request = SpawnRequest::parse(json)?;
         self.gate.spawn(&request.program)?;
+        let quoted = Value::String(format!("{:?}", request.program));
         self.running
             .borrow_mut()
             .spawn(id, request, self.post.clone())?;
-        self.complete(id, || Ok(Delivery::value(Value::Null)));
+        self.complete(id, || Ok(Delivery::value(quoted)));
         Ok(())
     }
 
@@ -894,7 +909,7 @@ mod tests {
         time::Duration,
     };
 
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
@@ -1157,7 +1172,7 @@ mod tests {
             exec: vec![String::from("true"), String::from("sleep")],
             ..Grant::default()
         });
-        for kind in ["spawn", "write", "end", "kill", "wait"] {
+        for kind in ["spawn", "write", "end", "kill", "wait", "release"] {
             assert!(host.request(1, kind, "not json", None).is_some(), "{kind}");
         }
         for json in [r#"{"process": 9, "text": "a"}"#, r#"{"process": 9}"#] {
@@ -1169,11 +1184,12 @@ mod tests {
         assert_eq!(host.request(2, "wait", "9", None), Some(UNKNOWN.to_owned()));
         assert_eq!(host.request(0, "end", "9", None), None);
         assert_eq!(host.request(0, "kill", "9", None), None);
+        assert_eq!(host.request(0, "release", "9", None), None);
         assert_eq!(
             host.request(3, "spawn", r#"{"program": "true"}"#, None),
             None
         );
-        assert_eq!(answered(&host, 3), Ok(Delivery::value(Value::Null)));
+        assert_eq!(answered(&host, 3), Ok(Delivery::value(json!("\"true\""))));
         assert_eq!(
             host.request(4, "write", r#"{"process": 3, "text": 1}"#, None),
             Some(UNKNOWN.to_owned())
@@ -1196,6 +1212,13 @@ mod tests {
         );
         assert_eq!(
             host.request(id + 1, "wait", "3", None),
+            Some(UNKNOWN.to_owned())
+        );
+        let written = r#"{"process": 3, "text": "a"}"#;
+        assert_eq!(host.request(id + 2, "write", written, None), unread);
+        assert_eq!(host.request(0, "release", "3", None), None);
+        assert_eq!(
+            host.request(id + 3, "write", written, None),
             Some(UNKNOWN.to_owned())
         );
         assert_eq!(
