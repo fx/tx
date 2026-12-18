@@ -149,7 +149,7 @@ const SHARED: &str = r#"(() => {
   const typed = Reflect.getPrototypeOf(Uint8Array.prototype);
   const viewed = Reflect.getOwnPropertyDescriptor(typed, "buffer").get;
   const sized = Reflect.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get;
-  return (view) => {
+  const shared = (view) => {
     try {
       apply(sized, apply(viewed, view, []), []);
       return true;
@@ -157,6 +157,7 @@ const SHARED: &str = r#"(() => {
       return false;
     }
   };
+  return (post) => (message) => post(message, shared);
 })()"#;
 
 #[expect(
@@ -238,18 +239,22 @@ fn delivered(ctx: &Ctx<'_>, outbox: &Outbox) -> Vec<Posted> {
 }
 
 fn poster<'js>(ctx: &Ctx<'js>, outbox: &Outbox) -> rquickjs::Result<Function<'js>> {
-    let outbox = Rc::clone(outbox);
-    let detector: Function = ctx.eval(SHARED)?;
-    let detector = Persistent::save(ctx, detector);
-    Function::new(
+    let outbox = Rc::downgrade(outbox);
+    let post = Function::new(
         ctx.clone(),
-        move |ctx: Ctx<'js>, message: JsValue<'js>| -> rquickjs::Result<()> {
-            let shared = detector.clone().restore(&ctx)?;
+        move |ctx: Ctx<'js>,
+              message: JsValue<'js>,
+              shared: Function<'js>|
+              -> rquickjs::Result<()> {
             let sent = posted(&ctx, &shared, &message)?;
-            outbox.borrow_mut().push(sent);
+            if let Some(outbox) = outbox.upgrade() {
+                outbox.borrow_mut().push(sent);
+            }
             Ok(())
         },
-    )
+    )?;
+    let wrapped: Function = ctx.eval(SHARED)?;
+    wrapped.call((post,))
 }
 
 #[derive(Default)]
@@ -414,18 +419,20 @@ impl Page {
             over
         })));
         let rejections: Rejections = Rc::default();
-        let tracked = Rc::clone(&rejections);
+        let tracked = Rc::downgrade(&rejections);
         runtime.set_host_promise_rejection_tracker(Some(Box::new(
             move |ctx, promise, reason, handled| {
-                if handled {
-                    tracked.borrow_mut().retain(|(stored, _)| {
-                        stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
-                    });
-                } else {
-                    tracked.borrow_mut().push((
-                        Persistent::save(&ctx, promise),
-                        Persistent::save(&ctx, reason),
-                    ));
+                if let Some(tracked) = tracked.upgrade() {
+                    if handled {
+                        tracked.borrow_mut().retain(|(stored, _)| {
+                            stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
+                        });
+                    } else {
+                        tracked.borrow_mut().push((
+                            Persistent::save(&ctx, promise),
+                            Persistent::save(&ctx, reason),
+                        ));
+                    }
                 }
             },
         )));
