@@ -2160,37 +2160,72 @@ fn a_spinner_under_a_dialog_schedules_no_step_of_its_own() {
     assert_eq!(session.due(), Some(millis(125)));
 }
 
-#[test]
-fn a_program_a_screen_spawned_ends_when_its_description_is_refused() {
-    let market = Market::new(
-        "tx.mount({\n  view: () => ({ type: \"tabel\" }) as unknown as Node,\n  open: (args: readonly string[]) => { void tx.spawn({ program: \"sleep\", args: [\"1000\"], cwd: args[0] }); },\n});\n",
-    );
-    let place = tempfile::tempdir().expect("a temporary directory");
-    let place = place.path().canonicalize().expect("the directory resolves");
-    let mut launch = market.launch(&[&place.display().to_string()]);
-    launch.plugin.grant.exec = vec![String::from("sleep")];
-    let session = block_on(Session::open(
+const SPAWNING: &str = r#"let invalid = false;
+tx.mount({
+  view: () => (invalid ? { type: "tabel" } : { type: "text", text: "running" }) as unknown as Node,
+  open: (args: readonly string[]) => { void tx.spawn({ program: "sleep", args: ["1000"], cwd: args[0] }); },
+  key: async (key: Key) => {
+    if (key.key === "v") {
+      invalid = true;
+    } else if (key.key === "l") {
+      const again = async (): Promise<void> => { try { await tx.select({ message: "m", options: [] }); } catch { await again(); } };
+      await again();
+    }
+  },
+});
+"#;
+
+fn routed(launch: Launch) -> Session<tx_plugin::Routed<Desktop>> {
+    block_on(Session::open(
         tx_plugin::Routed::new(Desktop::new("3.0.0-test", Limits::default())),
         launch,
         Rc::new(Manual::default()),
-        SIZE,
-    ));
-    assert!(session.failure().is_some());
-    let thrown = Market::new("tx.mount({ view: () => { throw new Error(\"thrown\"); } });\n");
-    let thrown = block_on(Session::open(
-        tx_plugin::Routed::new(Desktop::new("3.0.0-test", Limits::default())),
-        thrown.launch(&[]),
-        Rc::new(Manual::default()),
-        SIZE,
-    ));
-    assert!(thrown.failure().is_some());
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while fs::read_dir("/proc")
+        TALL,
+    ))
+}
+
+fn running_in(place: &Path) -> bool {
+    fs::read_dir("/proc")
         .expect("the process list is read")
         .flatten()
         .any(|entry| fs::read_link(entry.path().join("cwd")).is_ok_and(|cwd| cwd == place))
-    {
+}
+
+fn spawned_then_refused(name: &str) -> Option<String> {
+    let market = Market::new(SPAWNING);
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let path = place.path().canonicalize().expect("the directory resolves");
+    let mut launch = market.launch(&[&path.display().to_string()]);
+    launch.plugin.grant.exec = vec![String::from("sleep")];
+    let mut session = routed(launch);
+    assert_eq!(session.failure(), None);
+    assert_eq!(session.frame().text()[0], "running");
+    assert!(running_in(&path));
+    block_on(session.press(&key(name)));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while running_in(&path) {
         assert!(std::time::Instant::now() < deadline, "a program still runs");
         std::thread::sleep(Duration::from_millis(10));
     }
+    session.failure().map(|failure| failure.message.clone())
+}
+
+#[test]
+fn a_program_a_screen_spawned_ends_when_its_description_is_refused() {
+    assert_eq!(
+        spawned_then_refused("v").as_deref(),
+        Some("the plugin described an invalid screen: root has the unknown type \"tabel\"")
+    );
+    let thrown = Market::new("tx.mount({ view: () => { throw new Error(\"thrown\"); } });\n");
+    assert!(routed(thrown.launch(&[])).failure().is_some());
+    let broken = Market::new("throw new Error(\"broken\");\n");
+    assert!(routed(broken.launch(&[])).failure().is_some());
+}
+
+#[test]
+fn a_program_a_screen_spawned_ends_when_its_dialogs_are_refused_too_often() {
+    assert_eq!(
+        spawned_then_refused("l").as_deref(),
+        Some("the plugin asked for a dialog again each time it was refused, 100 times")
+    );
 }
