@@ -32,6 +32,7 @@ use crate::{
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
+    sound::AudioRequest,
     stop::{Stop, stopped},
     storage::{Shelf, alters, stored},
     worker::misunderstood,
@@ -833,6 +834,12 @@ impl Page {
             "spawn" => {
                 let outcome = SpawnRequest::parse(&asked.json)
                     .and_then(|request| self.gate.spawn(&request.program))
+                    .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
+            "play" => {
+                let outcome = AudioRequest::parse(&asked.json)
+                    .and_then(|_| self.gate.audio())
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }

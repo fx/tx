@@ -37,6 +37,10 @@ impl Origins {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one capability the plugin declared as true and the user approved"
+)]
 pub struct Grant {
     pub clipboard: bool,
     pub browse: bool,
@@ -44,6 +48,7 @@ pub struct Grant {
     pub fetch: Origins,
     pub images: Origins,
     pub exec: Vec<String>,
+    pub audio: bool,
     pub plugins: bool,
     pub uses: Vec<String>,
 }
@@ -209,7 +214,7 @@ pub struct SpawnRequest {
     pub cwd: Option<String>,
 }
 
-const MALFORMED: &str = "the plugin's request is malformed";
+pub(crate) const MALFORMED: &str = "the plugin's request is malformed";
 
 fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -424,6 +429,17 @@ impl Gate {
         self.running("tx.spawn", program)
     }
 
+    pub fn audio(&self) -> Result<(), String> {
+        if self.target == Target::Web {
+            return Err(unprovided("audio", ""));
+        }
+        if self.grant.audio {
+            Ok(())
+        } else {
+            Err(refused("audio"))
+        }
+    }
+
     pub fn exec(&self, context: Context, request: &ExecRequest) -> Result<(), String> {
         self.running("tx.exec", &request.program)?;
         if request.attach && !context.headless {
@@ -594,6 +610,27 @@ mod tests {
             );
         }
         assert_eq!(Gate::new(granted, Target::Desktop).spawn("cat"), Ok(()));
+    }
+
+    #[test]
+    fn audio_is_refused_unless_approved_and_on_a_target_that_plays_it() {
+        let granted = Grant {
+            audio: true,
+            ..Grant::default()
+        };
+        assert_eq!(
+            Gate::new(granted.clone(), Target::Web).audio(),
+            Err(String::from(
+                "tx.audio is refused: this target does not provide the audio capability"
+            ))
+        );
+        assert_eq!(
+            Gate::new(Grant::default(), Target::Desktop).audio(),
+            Err(String::from(
+                "tx.audio is refused: the plugin has not declared the audio capability, or it was not approved"
+            ))
+        );
+        assert_eq!(Gate::new(granted, Target::Desktop).audio(), Ok(()));
     }
 
     #[test]

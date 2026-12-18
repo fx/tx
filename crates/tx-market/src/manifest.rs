@@ -79,6 +79,7 @@ pub struct Capabilities {
     pub fetch: Origins,
     pub images: Origins,
     pub exec: Vec<String>,
+    pub audio: bool,
     pub plugins: bool,
 }
 
@@ -288,6 +289,7 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
             "clipboard" => capabilities.clipboard = flag(member, &field)?,
             "browse" => capabilities.browse = flag(member, &field)?,
             "storage" => capabilities.storage = flag(member, &field)?,
+            "audio" => capabilities.audio = flag(member, &field)?,
             "plugins" => capabilities.plugins = flag(member, &field)?,
             "fetch" => {
                 capabilities.fetch = origins(

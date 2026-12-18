@@ -1,3 +1,4 @@
+import type { Sounds } from "./audio.ts";
 import type { Fetching } from "./fetch.ts";
 import type { Programs } from "./programs.ts";
 
@@ -20,6 +21,7 @@ interface Link {
   readonly pending: Map<number, Pending>;
   readonly fetching: Fetching;
   readonly programs: Programs;
+  readonly sounds: Sounds;
   next: number;
 }
 
@@ -140,6 +142,9 @@ const capabilities = (link: Link) => ({
   fetch: link.fetching.fetch,
   exec: link.programs.exec,
   spawn: link.programs.spawn,
+  audio: Object.freeze({
+    play: link.sounds.play,
+  }),
   sleep: (ms: number): Promise<void> => guarded(() => sleeping(link, ms)) as Promise<void>,
   plugins: Object.freeze({
     list: (): Promise<readonly PluginInfo[]> =>
@@ -163,11 +168,14 @@ const frozenEach = (values: unknown): unknown => {
 };
 
 const delivered = (link: Link, answer: Answer, kind: string): unknown => {
-  if (kind === "sleep" || kind === "write") {
+  if (kind === "sleep" || kind === "write" || kind === "audio.write") {
     return undefined;
   }
   if (kind === "spawn") {
     return link.programs.spawned(answer.id, intrinsic.parse(answer.json) as string);
+  }
+  if (kind === "play") {
+    return link.sounds.played(answer.id);
   }
   const { json, bytes } = answer;
   const value: unknown = intrinsic.parse(json);
@@ -228,12 +236,15 @@ export type Fetcher = (asking: Asking, notify: Telling) => Fetching;
 
 export type Programmer = (asking: Asking, notify: Telling) => Programs;
 
-export const connect = (
-  request: Ask,
-  copier: Copier,
-  fetcher: Fetcher,
-  programmer: Programmer,
-): Connection => {
+export type Sounder = (asking: Asking, notify: Telling) => Sounds;
+
+export interface Makers {
+  readonly fetching: Fetcher;
+  readonly programs: Programmer;
+  readonly sounds: Sounder;
+}
+
+export const connect = (request: Ask, copier: Copier, makers: Makers): Connection => {
   const asking: Asking = (kind, json, bytes) => ask(link, kind, json, bytes);
   const telling: Telling = (kind, json) => {
     notify(link, kind, json);
@@ -242,8 +253,9 @@ export const connect = (
     ask: request,
     copier,
     pending: new Map(),
-    fetching: fetcher(asking, telling),
-    programs: programmer(asking, telling),
+    fetching: makers.fetching(asking, telling),
+    programs: makers.programs(asking, telling),
+    sounds: makers.sounds(asking, telling),
     next: 0,
   };
   return Object.freeze({
