@@ -59,25 +59,22 @@ const watch = (promise: Promise<unknown>): (() => Settled) => {
   return () => settled;
 };
 
-const numbered = (given: Uint8Array | undefined): number[] | null => {
-  if (given === undefined) {
-    return null;
+const cloneable = (given: Uint8Array): Uint8Array => {
+  if (intrinsic.apply(intrinsic.length, given, []) === 0) {
+    return new intrinsic.bytes();
   }
-  const length = intrinsic.apply(intrinsic.length, given, []);
-  const numbers: number[] = [];
-  for (let index = 0; index < length; index += 1) {
-    numbers[index] = given[index] as number;
-  }
-  return numbers;
+  return given;
 };
 
+type Message = string | object;
+
 export interface Scope {
-  readonly postMessage: (message: string) => void;
+  readonly postMessage: (message: Message) => void;
   readonly addEventListener: Listen;
 }
 
 export class Channel {
-  readonly #post: (message: string) => void;
+  readonly #post: (message: Message) => void;
   readonly #waiting = queue<() => void>();
   readonly #tick: () => void;
   readonly #rejections = queue<{ readonly reason: unknown }>();
@@ -154,6 +151,15 @@ export class Channel {
     this.#post(`{"${kind}":${payload}}`);
   }
 
+  request(header: string, bytes: Uint8Array | undefined): void {
+    const fields = record<{ request: string; bytes: Uint8Array }>();
+    fields.request = header;
+    if (bytes !== undefined) {
+      fields.bytes = cloneable(bytes);
+    }
+    this.#post(fields);
+  }
+
   fail(cause: string, value: unknown): void {
     const refused = this.#runner.refusal(value);
     if (refused !== undefined) {
@@ -172,4 +178,4 @@ export class Channel {
 }
 
 export type { Settled };
-export { numbered, record, watch };
+export { record, watch };

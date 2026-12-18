@@ -65,19 +65,20 @@ pub enum Answer {
     Failed(Failure),
 }
 
-fn asked(payload: &Value) -> Option<Asked> {
-    let [id, kind, json, bytes] = payload.as_array()?.as_slice() else {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Posted {
+    Text(String),
+    Request {
+        header: String,
+        bytes: Option<Vec<u8>>,
+    },
+    Unreadable,
+}
+
+fn asked(header: &str, bytes: Option<Vec<u8>>) -> Option<Asked> {
+    let header = serde_json::from_str::<Value>(header).ok()?;
+    let [id, kind, json] = header.as_array()?.as_slice() else {
         return None;
-    };
-    let bytes = match bytes {
-        Value::Null => None,
-        Value::Array(values) => Some(
-            values
-                .iter()
-                .map(|value| u8::try_from(value.as_u64()?).ok())
-                .collect::<Option<Vec<u8>>>()?,
-        ),
-        _ => return None,
     };
     Some(Asked {
         id: u32::try_from(id.as_u64()?).ok()?,
@@ -458,6 +459,20 @@ impl Script {
         understood.unwrap_or_else(|| Answer::Failed(misunderstood()))
     }
 
+    #[must_use]
+    pub fn asked(header: &str, bytes: Option<Vec<u8>>) -> Answer {
+        asked(header, bytes).map_or_else(|| Answer::Failed(misunderstood()), Answer::Asked)
+    }
+
+    #[must_use]
+    pub fn received(&self, posted: Posted, source: &str) -> Answer {
+        match posted {
+            Posted::Text(text) => self.answer(&text, source),
+            Posted::Request { header, bytes } => Self::asked(&header, bytes),
+            Posted::Unreadable => Answer::Failed(misunderstood()),
+        }
+    }
+
     fn interpret(&self, kind: &str, payload: Value, source: &str) -> Option<Answer> {
         match kind {
             "started" => {
@@ -478,7 +493,6 @@ impl Script {
             "settled" => (payload == Value::Bool(true)).then_some(Answer::Settled),
             "loading" => (payload == Value::Bool(true)).then_some(Answer::Loading),
             "ready" => (payload == Value::Bool(true)).then_some(Answer::Ready),
-            "request" => asked(&payload).map(Answer::Asked),
             "failure" => self.failure(&payload, source).map(Answer::Failed),
             _ => None,
         }

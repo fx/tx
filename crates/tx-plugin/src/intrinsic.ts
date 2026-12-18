@@ -13,6 +13,7 @@ export const intrinsic = Object.freeze({
   read: Reflect.get,
   apply: Reflect.apply,
   length: measured.get as () => number,
+  bytes: Uint8Array,
   construct: Reflect.construct,
   string: String,
   hasOwn: Object.hasOwn,

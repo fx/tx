@@ -10,20 +10,21 @@ use std::{
 };
 
 use rquickjs::{
-    Context, Ctx, Function, Object, Persistent, Runtime, TypedArray, Value as JsValue,
+    Context, Ctx, Exception, Function, Object, Persistent, Runtime, TypedArray, Value as JsValue,
     context::EvalOptions,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
-    stored,
+    AUDIO_BOUND, Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment,
+    Delivery, Desktop, DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched,
+    Gate, Grant, HostRequest, Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position,
+    Posted, Reply, Script, Settlement, SpawnRequest, Target, block_on, listing,
+    oversized_clipboard,
 };
 use tx_plugin::{
-    Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
-    DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant,
-    HostRequest, Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position, Reply, Script,
-    Settlement, SpawnRequest, Target, block_on, listing, oversized_clipboard,
+    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
+    stored,
 };
 use url::Url;
 
@@ -45,7 +46,7 @@ const HARNESS: &str = r#"(() => {
     }
     slots[kinds[kind]] = listener;
   };
-  globalThis.postMessage = (text) => send(text);
+  globalThis.postMessage = (message) => send(message);
   const parse = globalThis.parseUrl;
   globalThis.URL = class {
     constructor(text) {
@@ -133,6 +134,57 @@ impl Fetch for Sent {
 
 type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
+type Outbox = Rc<RefCell<Vec<Posted>>>;
+
+#[expect(
+    unsafe_code,
+    reason = "rquickjs reads the bytes of a typed array only through an unsafe call; they are copied out before any JavaScript runs again, as a structured clone copies them"
+)]
+fn cloned(bytes: &TypedArray<'_, u8>) -> Option<Vec<u8>> {
+    unsafe { bytes.as_bytes() }.map(<[u8]>::to_vec)
+}
+
+fn posted<'js>(ctx: &Ctx<'js>, message: &JsValue<'js>) -> rquickjs::Result<Posted> {
+    if let Some(text) = message.as_string() {
+        return Ok(Posted::Text(text.to_string()?));
+    }
+    let Some(object) = message.as_object() else {
+        return Ok(Posted::Unreadable);
+    };
+    let Some(header) = object.get::<_, JsValue>("request")?.into_string() else {
+        return Ok(Posted::Unreadable);
+    };
+    let header = header.to_string()?;
+    let bytes: JsValue = object.get("bytes")?;
+    if bytes.is_undefined() {
+        return Ok(Posted::Request {
+            header,
+            bytes: None,
+        });
+    }
+    let Ok(array) = TypedArray::<u8>::from_value(bytes) else {
+        return Ok(Posted::Unreadable);
+    };
+    let bytes = cloned(&array)
+        .ok_or_else(|| Exception::throw_type(ctx, "DataCloneError: a detached array"))?;
+    Ok(Posted::Request {
+        header,
+        bytes: Some(bytes),
+    })
+}
+
+fn poster<'js>(ctx: &Ctx<'js>, outbox: &Outbox) -> rquickjs::Result<Function<'js>> {
+    let outbox = Rc::clone(outbox);
+    Function::new(
+        ctx.clone(),
+        move |ctx: Ctx<'js>, message: JsValue<'js>| -> rquickjs::Result<()> {
+            let posted = posted(&ctx, &message)?;
+            outbox.borrow_mut().push(posted);
+            Ok(())
+        },
+    )
+}
+
 #[derive(Default)]
 struct Kept {
     values: RefCell<BTreeMap<(String, String), String>>,
@@ -211,7 +263,7 @@ struct Page {
     limits: Limits,
     deadline: Rc<Cell<Option<Instant>>>,
     expired: Rc<Cell<bool>>,
-    sent: Rc<RefCell<Vec<String>>>,
+    sent: Outbox,
     rejections: Rejections,
     harness: Persistent<Object<'static>>,
     offered: Offered,
@@ -280,6 +332,7 @@ impl Page {
 
     fn spawned(script: Script, limits: Limits, setup: &str, gate: Gate) -> Result<Self, Failure> {
         let runtime = Runtime::new().expect("a runtime");
+        runtime.set_memory_limit(Limits::default().memory);
         let context = Context::full(&runtime).expect("a context");
         let deadline: Rc<Cell<Option<Instant>>> = Rc::default();
         let expired: Rc<Cell<bool>> = Rc::default();
@@ -309,13 +362,9 @@ impl Page {
                 }
             },
         )));
-        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
-        let outbox = Rc::clone(&sent);
+        let sent = Outbox::default();
         let harness = context.with(|ctx| {
-            let outgoing = Function::new(ctx.clone(), move |text: String| {
-                outbox.borrow_mut().push(text);
-            })
-            .expect("a send function");
+            let outgoing = poster(&ctx, &sent).expect("a send function");
             ctx.globals()
                 .set("send", outgoing)
                 .expect("send is installed");
@@ -353,7 +402,7 @@ impl Page {
             options.filename = Some(SOURCE.to_owned());
             let _: rquickjs::Result<()> = ctx.eval_with_options(script.text(), options);
         })?;
-        match page.answers(&messages) {
+        match page.answers(messages) {
             None => Err(Script::stalled()),
             Some(Answer::Ready) => Ok(page),
             Some(Answer::Failed(failure)) => Err(failure),
@@ -385,7 +434,7 @@ impl Page {
         })
     }
 
-    fn unanswered(&mut self, text: &str) -> Vec<String> {
+    fn unanswered(&mut self, text: &str) -> Vec<Posted> {
         self.run(Some(self.limits.time), |_, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let _: rquickjs::Result<()> = deliver.call((text,));
@@ -399,7 +448,7 @@ impl Page {
         send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>),
     ) -> Answer {
         match self.run(bound, send) {
-            Ok(messages) => self.answers(&messages).expect("the worker answers"),
+            Ok(messages) => self.answers(messages).expect("the worker answers"),
             Err(failure) => Answer::Failed(failure),
         }
     }
@@ -408,7 +457,7 @@ impl Page {
         &mut self,
         bound: Option<Duration>,
         send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>),
-    ) -> Result<Vec<String>, Failure> {
+    ) -> Result<Vec<Posted>, Failure> {
         self.sent.borrow_mut().clear();
         self.expired.set(false);
         self.deadline.set(bound.map(|bound| Instant::now() + bound));
@@ -442,10 +491,10 @@ impl Page {
         Ok(self.sent.borrow().clone())
     }
 
-    fn answers(&mut self, messages: &[String]) -> Option<Answer> {
+    fn answers(&mut self, messages: Vec<Posted>) -> Option<Answer> {
         let mut answers: Vec<Answer> = messages
-            .iter()
-            .map(|message| self.script.answer(message, SOURCE))
+            .into_iter()
+            .map(|message| self.script.received(message, SOURCE))
             .collect();
         let last = answers.pop();
         for answer in answers {
@@ -1507,7 +1556,7 @@ fn the_entry_module_waits_for_the_page_to_begin_and_a_late_beginning_is_not_char
         "",
     )
     .expect("the worker reports ready");
-    assert_eq!(*page.sent.borrow(), [READY]);
+    assert_eq!(*page.sent.borrow(), [Posted::Text(String::from(READY))]);
     assert_eq!(page.asked, []);
     std::thread::sleep(limits.time * 4);
     page.begun().expect("the plugin starts");
@@ -1530,12 +1579,12 @@ fn a_second_beginning_is_ignored() {
         Limits::default(),
     )
     .expect("the plugin starts");
-    assert_eq!(page.unanswered(&Script::beginning()), Vec::<String>::new());
+    assert_eq!(page.unanswered(&Script::beginning()), Vec::<Posted>::new());
     assert_eq!(
         page.call(Offer::Command, "", &[]),
         Ok(Reply::Value(json!(1)))
     );
-    assert_eq!(page.unanswered(&Script::beginning()), Vec::<String>::new());
+    assert_eq!(page.unanswered(&Script::beginning()), Vec::<Posted>::new());
     assert_eq!(
         page.call(Offer::Command, "", &[]),
         Ok(Reply::Value(json!(1)))
@@ -1925,7 +1974,17 @@ class Lying extends Uint8Array {
   get length() { return 1; }
   get [Symbol.toStringTag]() { return "Lying"; }
 }
+let held: Uint8Array | undefined;
+const sized = (size: number): Uint8Array => {
+  held = undefined;
+  const data = new Uint8Array(size);
+  for (let index = 0; index < 251 && index < size; index += 1) data[index] = index;
+  for (let filled = 251; filled < size; filled *= 2) data.copyWithin(filled, 0, filled);
+  held = data;
+  return data;
+};
 const shaped = (given: any): Uint8Array | undefined => {
+  if (given.size !== undefined) return sized(given.size);
   if (given.shape === "view") return new Uint8Array(new Uint8Array([9, 9, 1, 2, 3, 9]).buffer, 2, 3);
   if (given.shape === "detached") {
     const buffer = new ArrayBuffer(3);
@@ -1968,6 +2027,7 @@ const act = (order: any): Promise<unknown> => {
   if (order.write) return tx.audio.play({ format: "wav" }).then((played) => sent(order.write, "data", (request) => played.write(request.data)));
   if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
+  if (order.held) return Promise.resolve(held === undefined ? null : { length: held.length, buffer: held.buffer.byteLength, last: held[held.length - 1] });
   if (order.storage) return tx.storage.read("key");
   if (order.hostile) return hostile();
   if (order.store) {
@@ -2245,6 +2305,109 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
     }
 }
 
+fn patterned(size: usize) -> Vec<u8> {
+    (0..size)
+        .map(|index| u8::try_from(index % 251).expect("a byte"))
+        .collect()
+}
+
+#[test]
+fn on_the_web_bytes_as_large_as_the_audio_bound_reach_the_page_whole_at_the_default_memory_bound() {
+    let mut page = asking(Grant {
+        exec: vec![String::from("git")],
+        audio: true,
+        ..Grant::default()
+    });
+    let whole = patterned(AUDIO_BOUND);
+    for (order, kind) in [
+        (json!({ "play": { "size": AUDIO_BOUND } }), "play"),
+        (
+            json!({ "exec": { "program": "git", "size": AUDIO_BOUND } }),
+            "exec",
+        ),
+        (json!({ "write": { "size": AUDIO_BOUND } }), "audio.write"),
+    ] {
+        assert_eq!(page.order(&order), Reply::Waiting, "{kind}");
+        let mut asked = page.asked().remove(0);
+        if asked.kind == "play" && kind == "audio.write" {
+            page.complete(Completion {
+                id: asked.id,
+                outcome: Ok(Delivery::value(Value::Null)),
+            })
+            .expect("the playback starts");
+            asked = page.asked().remove(0);
+        }
+        assert_eq!(asked.kind, kind);
+        let bytes = asked.bytes.expect("the bytes");
+        assert_eq!(bytes.len(), AUDIO_BOUND, "{kind}");
+        assert!(bytes == whole, "{kind}");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the request is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }), "{kind}");
+        page.order(&json!({ "held": true }));
+        assert_eq!(
+            page.shown(),
+            json!({ "ok": { "length": AUDIO_BOUND, "buffer": AUDIO_BOUND, "last": whole[AUDIO_BOUND - 1] } }),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn the_harness_posts_what_a_structured_clone_would_and_refuses_a_detached_array() {
+    let runtime = Runtime::new().expect("a runtime");
+    let context = Context::full(&runtime).expect("a context");
+    let outbox = Outbox::default();
+    context.with(|ctx| {
+        let post = poster(&ctx, &outbox).expect("a send function");
+        ctx.globals().set("post", post).expect("post is installed");
+        let _: () = ctx
+            .eval(
+                r#"
+post("text");
+post(5);
+post({});
+post({ request: 1 });
+post({ request: "[7]" });
+post({ request: "[8]", bytes: new Uint8Array([1, 2]) });
+post({ request: "[9]", bytes: [1, 2] });
+"#,
+            )
+            .expect("the messages are posted");
+        let detached: rquickjs::Result<()> = ctx.eval(
+            "const buffer = new ArrayBuffer(2);\nconst view = new Uint8Array(buffer);\nbuffer.transfer();\npost({ request: \"[10]\", bytes: view });\n",
+        );
+        assert!(detached.is_err());
+        let thrown: String = ctx
+            .catch()
+            .as_exception()
+            .and_then(rquickjs::Exception::message)
+            .unwrap_or_default();
+        assert_eq!(thrown, "DataCloneError: a detached array");
+    });
+    assert_eq!(
+        *outbox.borrow(),
+        [
+            Posted::Text(String::from("text")),
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Request {
+                header: String::from("[7]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[8]"),
+                bytes: Some(vec![1, 2]),
+            },
+            Posted::Unreadable,
+        ]
+    );
+}
+
 #[test]
 fn on_the_web_a_playback_write_takes_the_elements_of_the_view_at_the_call() {
     let mut page = asking(Grant {
@@ -2410,36 +2573,62 @@ fn on_the_web_a_rejection_left_unhandled_after_a_settlement_fails_the_plugin() {
 #[test]
 fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
     let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
+    let not_understood = Answer::Failed(Failure {
+        cause: Cause::Exception,
+        message: String::from("the plugin's worker sent a message the host does not understand"),
+        position: None,
+    });
     for message in [
-        r#"{"request":[1,"fetch"]}"#,
-        r#"{"request":[1,"fetch","{}",[300]]}"#,
-        r#"{"request":[1,"fetch","{}","bytes"]}"#,
-        r#"{"request":[-1,"fetch","{}",null]}"#,
-        r#"{"request":"no"}"#,
+        r#"{"request":[7,"fetch","{}"]}"#,
+        r#"{"request":[7,"fetch","{}",[1,2]]}"#,
+        r#"{"request":[7,"fetch","{}",null]}"#,
         r#"{"settled":false}"#,
         r#"{"loading":false}"#,
         r#"{"ready":false}"#,
     ] {
+        assert_eq!(script.answer(message, SOURCE), not_understood, "{message}");
+    }
+    for header in [
+        "",
+        "no",
+        r#""no""#,
+        r#"{"id":7}"#,
+        r#"[7,"fetch"]"#,
+        r#"[7,"fetch","{}",null]"#,
+        r#"[-1,"fetch","{}"]"#,
+        r#"[4294967296,"fetch","{}"]"#,
+        r#"[7,1,"{}"]"#,
+        r#"[7,"fetch",{}]"#,
+    ] {
         assert_eq!(
-            script.answer(message, SOURCE),
-            Answer::Failed(Failure {
-                cause: Cause::Exception,
-                message: String::from(
-                    "the plugin's worker sent a message the host does not understand"
-                ),
-                position: None,
-            }),
-            "{message}"
+            Script::asked(header, Some(vec![1, 2])),
+            not_understood,
+            "{header}"
         );
     }
-    assert_eq!(
-        script.answer(r#"{"request":[7,"fetch","{}",[1,2]]}"#, SOURCE),
-        Answer::Asked(Asked {
+    for bytes in [Some(vec![1, 2]), Some(Vec::new()), None] {
+        let asked = Answer::Asked(Asked {
             id: 7,
             kind: String::from("fetch"),
             json: String::from("{}"),
-            bytes: Some(vec![1, 2]),
-        })
+            bytes: bytes.clone(),
+        });
+        assert_eq!(Script::asked(r#"[7,"fetch","{}"]"#, bytes.clone()), asked);
+        assert_eq!(
+            script.received(
+                Posted::Request {
+                    header: String::from(r#"[7,"fetch","{}"]"#),
+                    bytes,
+                },
+                SOURCE
+            ),
+            asked
+        );
+    }
+    assert_eq!(script.received(Posted::Unreadable, SOURCE), not_understood);
+    assert_eq!(
+        script.received(Posted::Text(String::from(READY)), SOURCE),
+        Answer::Ready
     );
     assert_eq!(
         script.answer(r#"{"settled":true}"#, SOURCE),
@@ -4457,8 +4646,8 @@ fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_fi
     });
     let answers: Vec<Answer> = messages
         .expect("the worker stays within its bound")
-        .iter()
-        .map(|message| page.script.answer(message, SOURCE))
+        .into_iter()
+        .map(|message| page.script.received(message, SOURCE))
         .collect();
     assert!(
         answers
