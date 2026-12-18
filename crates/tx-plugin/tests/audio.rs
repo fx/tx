@@ -69,6 +69,7 @@ struct Probe {
     closed: Arc<AtomicUsize>,
     heard: Arc<Mutex<Vec<f32>>>,
     held: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     opening: bool,
 }
 
@@ -98,9 +99,12 @@ impl Speaker for Probe {
         let pulling = Arc::clone(&done);
         let heard = Arc::clone(&self.heard);
         let held = Arc::clone(&self.held);
+        let paused = Arc::clone(&self.paused);
         thread::spawn(move || {
             while !pulling.load(Ordering::SeqCst) {
-                if held.load(Ordering::SeqCst) {
+                let holding = held.load(Ordering::SeqCst);
+                paused.store(holding, Ordering::SeqCst);
+                if holding {
                     thread::sleep(Duration::from_millis(1));
                     continue;
                 }
@@ -175,6 +179,14 @@ impl Probe {
         let (gate, gated) = mpsc::channel();
         *self.gate.lock().unwrap_or_else(PoisonError::into_inner) = Some(gated);
         gate
+    }
+
+    fn hold(&self) {
+        self.held.store(true, Ordering::SeqCst);
+        until(
+            || self.paused.load(Ordering::SeqCst),
+            "the device keeps pulling",
+        );
     }
 }
 
@@ -630,7 +642,7 @@ fn two_plugins_play_at_once_on_one_device() {
         assert_eq!(rig.pressed("play"), "resolved");
     }
     assert_eq!(probe.opened.load(Ordering::SeqCst), 1);
-    probe.held.store(true, Ordering::SeqCst);
+    probe.hold();
     for rig in [&mut first, &mut second] {
         assert_eq!(rig.pressed("write"), "resolved");
     }
