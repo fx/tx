@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, VecDeque},
+    io, mem,
     num::NonZero,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
@@ -10,25 +11,81 @@ use std::{
     vec,
 };
 
-use rodio::{ChannelCount, SampleRate, Source, mixer::Mixer, source::SeekError};
+use rodio::{ChannelCount, CpalErrorKind, SampleRate, Source, mixer::Mixer, source::SeekError};
 use serde_json::Value;
 
 use crate::{
     capability::{Delivery, UNKNOWN},
     flow::{Arrival, Flow},
     perform::Post,
-    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout},
+    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout, narrowed},
 };
 
 pub trait Speaker: Send + Sync {
-    fn open(&self) -> Result<Opened, String>;
+    fn open(&self, lost: Lost) -> Result<Opened, String>;
 }
 
 pub type Speakers = Arc<dyn Speaker>;
 
 pub struct Opened {
     pub mixer: Mixer,
+    pub rate: SampleRate,
     pub held: Box<dyn Send + Sync>,
+}
+
+type Listed = Option<Vec<Weak<Shared>>>;
+
+#[derive(Clone)]
+pub struct Lost(Arc<Mutex<Listed>>);
+
+impl Lost {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Some(Vec::new()))))
+    }
+
+    fn listed(&self) -> MutexGuard<'_, Listed> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn failed(&self, kind: CpalErrorKind) {
+        if !matches!(
+            kind,
+            CpalErrorKind::Xrun | CpalErrorKind::RealtimeDenied | CpalErrorKind::DeviceChanged
+        ) {
+            self.lose();
+        }
+    }
+
+    fn lose(&self) {
+        let listed = self.listed().take();
+        for shared in listed
+            .into_iter()
+            .flatten()
+            .filter_map(|weak| weak.upgrade())
+        {
+            shared.halt();
+        }
+    }
+
+    fn is_lost(&self) -> bool {
+        self.listed().is_none()
+    }
+
+    fn enlist(&self, shared: &Arc<Shared>) {
+        let mut listed = self.listed();
+        if let Some(list) = listed.as_mut() {
+            list.retain(|weak| weak.strong_count() > 0);
+            list.push(Arc::downgrade(shared));
+            return;
+        }
+        drop(listed);
+        shared.halt();
+    }
+}
+
+struct Device {
+    opened: Opened,
+    lost: Lost,
 }
 
 const ENDED: &str = "ended";
@@ -44,24 +101,41 @@ fn over_bound() -> String {
     )
 }
 
+fn unstarted(error: &io::Error) -> String {
+    format!("tx.audio could not start the playback: {error}")
+}
+
 enum Wait {
     Unasked,
     Awaited(u32),
     Answered,
 }
 
+struct Input {
+    decoder: Decoder,
+    pending: usize,
+    start: Option<(Mixer, SampleRate)>,
+}
+
 struct Tally {
     chunks: VecDeque<(Vec<f32>, usize)>,
     queued: usize,
-    closed: bool,
+    input: Option<Input>,
     flowing: bool,
     over: Option<&'static str>,
     wait: Wait,
 }
 
 impl Tally {
-    fn finished(&self) -> bool {
-        self.over.is_some() || (self.closed && !self.flowing)
+    fn end(&mut self, over: &'static str) -> bool {
+        if self.over.is_some() {
+            return false;
+        }
+        self.over = Some(over);
+        self.chunks = VecDeque::new();
+        self.queued = 0;
+        self.input = None;
+        true
     }
 }
 
@@ -73,6 +147,22 @@ struct Shared {
 }
 
 impl Shared {
+    fn new(input: Input, post: Post) -> Self {
+        Self {
+            tally: Mutex::new(Tally {
+                chunks: VecDeque::new(),
+                queued: 0,
+                input: Some(input),
+                flowing: false,
+                over: None,
+                wait: Wait::Unasked,
+            }),
+            stopped: AtomicBool::new(false),
+            changed: Condvar::new(),
+            post,
+        }
+    }
+
     fn tally(&self) -> MutexGuard<'_, Tally> {
         self.tally.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -82,28 +172,80 @@ impl Shared {
         self.post.post(Arrival::new(id, Flow::Once, outcome));
     }
 
-    fn halt(&self) {
-        let mut tally = self.tally();
-        if tally.over.is_none() {
-            tally.over = Some(STOPPED);
-            tally.chunks.clear();
-            tally.queued = 0;
+    fn settled(&self, mut tally: MutexGuard<'_, Tally>, over: &'static str) {
+        if tally.end(over) && over == STOPPED {
             self.stopped.store(true, Ordering::SeqCst);
         }
         drop(tally);
         self.changed.notify_all();
     }
 
-    fn watch(&self, device: Arc<Opened>) {
+    fn halt(&self) {
+        self.settled(self.tally(), STOPPED);
+    }
+
+    fn write(self: &Arc<Self>, bytes: &[u8]) -> Result<(), String> {
+        let mut guard = self.tally();
+        let tally = &mut *guard;
+        let input = match (tally.over, tally.input.as_mut()) {
+            (Some(_), _) => return Err(OVER.to_owned()),
+            (None, None) => return Err(CLOSED.to_owned()),
+            (None, Some(input)) => input,
+        };
+        let charge = bytes.len().max(1);
+        if tally.queued.saturating_add(charge) > AUDIO_BOUND {
+            return Err(over_bound());
+        }
+        let decoded = match input.decoder.push(bytes) {
+            Ok(decoded) => decoded,
+            Err(reason) => {
+                self.settled(guard, STOPPED);
+                return Err(reason);
+            }
+        };
+        tally.queued += charge;
+        input.pending += charge;
+        let Some(Decoded { layout, samples }) = decoded else {
+            return Ok(());
+        };
+        tally
+            .chunks
+            .push_back((samples, mem::take(&mut input.pending)));
+        let start = input.start.take();
+        tally.flowing |= start.is_some();
+        drop(guard);
+        if let Some((mixer, rate)) = start {
+            mixer.add(Feed::new(Arc::clone(self), layout, rate));
+        }
+        Ok(())
+    }
+
+    fn close(&self) -> Result<(), String> {
+        let mut guard = self.tally();
+        let tally = &mut *guard;
+        let Some(input) = tally.input.take() else {
+            return Ok(());
+        };
+        if let Err(reason) = input.decoder.finish() {
+            self.settled(guard, STOPPED);
+            return Err(reason);
+        }
+        if !tally.flowing {
+            self.settled(guard, ENDED);
+        }
+        Ok(())
+    }
+
+    fn watch(&self, device: Arc<Device>) {
         let mut tally = self.tally();
-        while !tally.finished() {
+        while tally.over.is_none() {
             tally = self
                 .changed
                 .wait(tally)
                 .unwrap_or_else(PoisonError::into_inner);
         }
-        let over = *tally.over.get_or_insert(ENDED);
-        if let Wait::Awaited(id) = tally.wait {
+        if let (Wait::Awaited(id), Some(over)) = (&tally.wait, tally.over) {
+            let id = *id;
             tally.wait = Wait::Answered;
             self.answer(id, over);
         }
@@ -117,7 +259,7 @@ fn silence(layout: Layout, divisor: u32) -> Vec<f32> {
     vec![0.0; frames.saturating_mul(usize::from(layout.channels))]
 }
 
-struct Feed {
+struct Queue {
     shared: Arc<Shared>,
     layout: Layout,
     playing: vec::IntoIter<f32>,
@@ -125,7 +267,7 @@ struct Feed {
     padded: bool,
 }
 
-impl Feed {
+impl Queue {
     fn refill(&mut self) -> Option<f32> {
         let mut tally = self.shared.tally();
         tally.queued = tally.queued.saturating_sub(self.charge);
@@ -135,14 +277,13 @@ impl Feed {
                 self.charge = charge;
                 samples
             }
-            None if !tally.closed => silence(self.layout, GAP_DIVISOR),
+            None if tally.input.is_some() => silence(self.layout, GAP_DIVISOR),
             None if !self.padded => {
                 self.padded = true;
                 silence(self.layout, PAD_DIVISOR)
             }
             None => {
-                tally.flowing = false;
-                self.shared.changed.notify_all();
+                self.shared.settled(tally, ENDED);
                 return None;
             }
         };
@@ -150,9 +291,18 @@ impl Feed {
         self.playing = next.into_iter();
         self.playing.next()
     }
+
+    fn fill(&mut self, frame: &mut Vec<f32>) {
+        let channels = usize::from(self.layout.channels);
+        frame.clear();
+        frame.extend(self.by_ref().take(channels));
+        if frame.len() < channels {
+            frame.clear();
+        }
+    }
 }
 
-impl Iterator for Feed {
+impl Iterator for Queue {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
@@ -163,17 +313,95 @@ impl Iterator for Feed {
     }
 }
 
+struct Feed {
+    queue: Queue,
+    from: u32,
+    to: SampleRate,
+    phase: u32,
+    current: Vec<f32>,
+    ahead: Vec<f32>,
+    out: Vec<f32>,
+    emitted: usize,
+    started: bool,
+}
+
+impl Feed {
+    fn new(shared: Arc<Shared>, layout: Layout, to: SampleRate) -> Self {
+        Self {
+            queue: Queue {
+                shared,
+                layout,
+                playing: Vec::new().into_iter(),
+                charge: 0,
+                padded: false,
+            },
+            from: layout.rate,
+            to,
+            phase: 0,
+            current: Vec::new(),
+            ahead: Vec::new(),
+            out: Vec::new(),
+            emitted: 0,
+            started: false,
+        }
+    }
+
+    fn produce(&mut self) -> Option<f32> {
+        if !self.started {
+            self.started = true;
+            self.queue.fill(&mut self.current);
+            self.queue.fill(&mut self.ahead);
+        }
+        if self.current.is_empty() {
+            return None;
+        }
+        let to = self.to.get();
+        let weight = f64::from(self.phase) / f64::from(to);
+        let ahead = if self.ahead.is_empty() {
+            &self.current
+        } else {
+            &self.ahead
+        };
+        self.out.clear();
+        self.out
+            .extend(self.current.iter().zip(ahead).map(|(now, next)| {
+                narrowed(f64::from(*now) + (f64::from(*next) - f64::from(*now)) * weight)
+            }));
+        let mut phase = u64::from(self.phase) + u64::from(self.from);
+        while phase >= u64::from(to) {
+            phase -= u64::from(to);
+            mem::swap(&mut self.current, &mut self.ahead);
+            self.queue.fill(&mut self.ahead);
+        }
+        self.phase = u32::try_from(phase).unwrap_or_default();
+        self.emitted = 1;
+        self.out.first().copied()
+    }
+}
+
+impl Iterator for Feed {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let Some(sample) = self.out.get(self.emitted) else {
+            return self.produce();
+        };
+        self.emitted += 1;
+        Some(*sample)
+    }
+}
+
 impl Source for Feed {
     fn current_span_len(&self) -> Option<usize> {
         None
     }
 
     fn channels(&self) -> ChannelCount {
-        NonZero::new(self.layout.channels).unwrap_or(NonZero::<u16>::MIN)
+        NonZero::new(self.queue.layout.channels).unwrap_or(NonZero::<u16>::MIN)
     }
 
     fn sample_rate(&self) -> SampleRate {
-        NonZero::new(self.layout.rate).unwrap_or(NonZero::<u32>::MIN)
+        self.to
     }
 
     fn total_duration(&self) -> Option<Duration> {
@@ -184,58 +412,6 @@ impl Source for Feed {
         Err(SeekError::NotSupported {
             underlying_source: "tx.audio",
         })
-    }
-}
-
-struct Playback {
-    shared: Arc<Shared>,
-    mixer: Mixer,
-    decoder: Decoder,
-    started: bool,
-}
-
-impl Playback {
-    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let mut tally = self.shared.tally();
-        if tally.over.is_some() {
-            return Err(OVER.to_owned());
-        }
-        if tally.closed {
-            return Err(CLOSED.to_owned());
-        }
-        let charge = bytes.len().max(1);
-        if tally.queued.saturating_add(charge) > AUDIO_BOUND {
-            return Err(over_bound());
-        }
-        let decoded = match self.decoder.push(bytes) {
-            Ok(decoded) => decoded,
-            Err(reason) => {
-                drop(tally);
-                self.shared.halt();
-                return Err(reason);
-            }
-        };
-        if let Some(Decoded { layout, samples }) = decoded {
-            tally.chunks.push_back((samples, charge));
-            tally.queued += charge;
-            if !self.started {
-                self.started = true;
-                tally.flowing = true;
-                self.mixer.add(Feed {
-                    shared: Arc::clone(&self.shared),
-                    layout,
-                    playing: Vec::new().into_iter(),
-                    charge: 0,
-                    padded: false,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    fn close(&self) {
-        self.shared.tally().closed = true;
-        self.shared.changed.notify_all();
     }
 }
 
@@ -252,8 +428,8 @@ fn input(json: &str) -> Option<u32> {
 
 pub(crate) struct Playing {
     speaker: Speakers,
-    device: Weak<Opened>,
-    playbacks: BTreeMap<u32, Playback>,
+    device: Weak<Device>,
+    playbacks: BTreeMap<u32, Arc<Shared>>,
 }
 
 impl Playing {
@@ -265,15 +441,20 @@ impl Playing {
         }
     }
 
-    fn device(&mut self) -> Result<Arc<Opened>, String> {
-        if let Some(device) = self.device.upgrade() {
+    fn device(&mut self) -> Result<Arc<Device>, String> {
+        if let Some(device) = self
+            .device
+            .upgrade()
+            .filter(|device| !device.lost.is_lost())
+        {
             return Ok(device);
         }
+        let lost = Lost::new();
         let opened = self
             .speaker
-            .open()
+            .open(lost.clone())
             .map_err(|reason| format!("tx.audio could not open an output device: {reason}"))?;
-        let device = Arc::new(opened);
+        let device = Arc::new(Device { opened, lost });
         self.device = Arc::downgrade(&device);
         Ok(device)
     }
@@ -286,52 +467,45 @@ impl Playing {
         post: Post,
     ) -> Result<(), String> {
         let device = self.device()?;
-        let shared = Arc::new(Shared {
-            tally: Mutex::new(Tally {
-                chunks: VecDeque::new(),
-                queued: 0,
-                closed: false,
-                flowing: false,
-                over: None,
-                wait: Wait::Unasked,
-            }),
-            stopped: AtomicBool::new(false),
-            changed: Condvar::new(),
-            post,
-        });
-        let mut playback = Playback {
-            shared: Arc::clone(&shared),
-            mixer: device.mixer.clone(),
+        let input = Input {
             decoder: Decoder::new(request.format),
-            started: false,
+            pending: 0,
+            start: Some((device.opened.mixer.clone(), device.opened.rate)),
         };
-        thread::spawn(move || shared.watch(device));
+        let shared = Arc::new(Shared::new(input, post));
+        device.lost.enlist(&shared);
+        let watched = Arc::clone(&shared);
+        let watching = thread::Builder::new().spawn(move || watched.watch(device));
+        watching.as_ref().map_err(unstarted)?;
         if request.whole {
-            playback
+            let played = shared
                 .write(&bytes.unwrap_or_default())
-                .inspect_err(|_| playback.shared.halt())?;
-            playback.close();
+                .and_then(|()| shared.close());
+            if played.is_err() {
+                shared.halt();
+            }
+            played?;
         }
-        self.playbacks.insert(id, playback);
+        self.playbacks.insert(id, shared);
         Ok(())
     }
 
     pub(crate) fn write(&mut self, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
         let (id, bytes) = input(json).zip(bytes).ok_or(UNKNOWN.to_owned())?;
-        let playback = self.playbacks.get_mut(&id).ok_or(UNKNOWN.to_owned())?;
+        let playback = self.playbacks.get(&id).ok_or(UNKNOWN.to_owned())?;
         playback.write(&bytes)
     }
 
     pub(crate) fn close(&self, json: &str) -> Result<(), String> {
         if let Some(playback) = self.playbacks.get(&identified(json)?) {
-            playback.close();
+            drop(playback.close());
         }
         Ok(())
     }
 
     pub(crate) fn stop(&self, json: &str) -> Result<(), String> {
         if let Some(playback) = self.playbacks.get(&identified(json)?) {
-            playback.shared.halt();
+            playback.halt();
         }
         Ok(())
     }
@@ -341,11 +515,11 @@ impl Playing {
             .playbacks
             .get(&identified(json)?)
             .ok_or(UNKNOWN.to_owned())?;
-        let mut tally = playback.shared.tally();
+        let mut tally = playback.tally();
         match (&tally.wait, tally.over) {
             (Wait::Unasked, Some(over)) => {
                 tally.wait = Wait::Answered;
-                playback.shared.answer(id, over);
+                playback.answer(id, over);
             }
             (Wait::Unasked, None) => tally.wait = Wait::Awaited(id),
             _ => return Err(UNKNOWN.to_owned()),
@@ -355,14 +529,14 @@ impl Playing {
 
     pub(crate) fn release(&mut self, json: &str) -> Result<(), String> {
         if let Some(playback) = self.playbacks.remove(&identified(json)?) {
-            playback.shared.halt();
+            playback.halt();
         }
         Ok(())
     }
 
     pub(crate) fn clear(&self) {
         for playback in self.playbacks.values() {
-            playback.shared.halt();
+            playback.halt();
         }
     }
 }
@@ -370,30 +544,32 @@ impl Playing {
 #[cfg(test)]
 mod tests {
     use std::{
+        io,
         num::NonZero,
         sync::{
             Arc, Mutex, PoisonError,
-            atomic::{AtomicBool, AtomicUsize, Ordering},
+            atomic::{AtomicUsize, Ordering},
             mpsc,
         },
         thread,
         time::{Duration, Instant},
     };
 
-    use rodio::mixer::{MixerSource, mixer};
+    use rodio::{
+        CpalErrorKind, Source,
+        mixer::{MixerSource, mixer},
+    };
     use serde_json::{Value, json};
 
-    use rodio::Source;
-
     use super::{
-        CLOSED, Condvar, Feed, OVER, Opened, Playing, Shared, Speaker, Tally, VecDeque, Wait,
-        over_bound,
+        CLOSED, ENDED, Feed, Input, Lost, OVER, Opened, Playing, STOPPED, Shared, Speaker,
+        over_bound, unstarted,
     };
     use crate::{
         capability::{Completion, Delivery, UNKNOWN},
         flow::Arrival,
         perform::Post,
-        sound::{AUDIO_BOUND, AudioRequest, Layout, Sample},
+        sound::{AUDIO_BOUND, AudioRequest, Decoder, Format, Layout, Sample},
     };
 
     struct Closing(Arc<AtomicUsize>);
@@ -404,20 +580,24 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
     struct Probe {
+        rate: u32,
         opened: AtomicUsize,
         closed: Arc<AtomicUsize>,
         source: Mutex<Option<MixerSource>>,
+        lost: Mutex<Option<Lost>>,
     }
 
     impl Speaker for Probe {
-        fn open(&self) -> Result<Opened, String> {
-            let (mixer, source) = mixer(NonZero::<u16>::MIN, NonZero::new(8000).expect("a rate"));
+        fn open(&self, lost: Lost) -> Result<Opened, String> {
+            let rate = NonZero::new(self.rate).expect("a rate");
+            let (mixer, source) = mixer(NonZero::<u16>::MIN, rate);
             *self.source.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+            *self.lost.lock().unwrap_or_else(PoisonError::into_inner) = Some(lost);
             self.opened.fetch_add(1, Ordering::SeqCst);
             Ok(Opened {
                 mixer,
+                rate,
                 held: Box::new(Closing(Arc::clone(&self.closed))),
             })
         }
@@ -437,6 +617,11 @@ mod tests {
                 thread::sleep(Duration::from_millis(1));
             }
         }
+
+        fn fails(&self, kind: CpalErrorKind) {
+            let lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+            lost.as_ref().expect("a device is open").failed(kind);
+        }
     }
 
     struct Rig {
@@ -446,8 +631,14 @@ mod tests {
         arrivals: mpsc::Receiver<Option<Arrival>>,
     }
 
-    fn rig() -> Rig {
-        let probe = Arc::new(Probe::default());
+    fn rig_at(rate: u32) -> Rig {
+        let probe = Arc::new(Probe {
+            rate,
+            opened: AtomicUsize::new(0),
+            closed: Arc::default(),
+            source: Mutex::new(None),
+            lost: Mutex::new(None),
+        });
         let (post, arrivals) = Post::detached();
         Rig {
             playing: Playing::new(Arc::clone(&probe) as Arc<dyn Speaker>),
@@ -455,6 +646,10 @@ mod tests {
             post,
             arrivals,
         }
+    }
+
+    fn rig() -> Rig {
+        rig_at(8000)
     }
 
     const PCM: &str = r#"{"format": "pcm", "encoding": "s16le", "rate": 8000, "channels": 1}"#;
@@ -478,6 +673,10 @@ mod tests {
         file
     }
 
+    fn pcm_at(rate: u32) -> String {
+        json!({ "format": "pcm", "encoding": "s16le", "rate": rate, "channels": 1 }).to_string()
+    }
+
     impl Rig {
         fn play(&mut self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
             let request = AudioRequest::parse(json)?;
@@ -499,6 +698,14 @@ mod tests {
             assert_eq!(arrival.completion.id, asked);
             arrival.completion.outcome.expect("the wait resolves").value
         }
+
+        fn released(&self, id: u32) {
+            let tally = self.playing.playbacks[&id].tally();
+            assert!(tally.over.is_some());
+            assert!(tally.input.is_none());
+            assert_eq!(tally.chunks.capacity(), 0);
+            assert_eq!(tally.queued, 0);
+        }
     }
 
     #[test]
@@ -510,10 +717,21 @@ mod tests {
         assert_eq!(rig.probe.pull(PAD + 1), vec![0.0; PAD]);
         assert_eq!(rig.waited(1, 2), json!("ended"));
         rig.probe.closes(1);
+        rig.released(1);
         assert_eq!(rig.write(1, &[0, 0]), Err(OVER.to_owned()));
         assert_eq!(rig.playing.wait(3, "1"), Err(UNKNOWN.to_owned()));
         assert_eq!(rig.playing.release("1"), Ok(()));
         assert_eq!(rig.write(1, &[0, 0]), Err(UNKNOWN.to_owned()));
+    }
+
+    #[test]
+    fn a_stop_after_the_playback_ended_leaves_it_ended() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, WHOLE, Some(samples(&[16_384]))), Ok(()));
+        assert_eq!(rig.probe.pull(PAD + 2), [&[0.5][..], &[0.0; PAD]].concat());
+        assert_eq!(rig.playing.stop("1"), Ok(()));
+        rig.playing.clear();
+        assert_eq!(rig.waited(1, 2), json!("ended"));
     }
 
     #[test]
@@ -531,7 +749,7 @@ mod tests {
         assert_eq!(rig.playing.close("1"), Ok(()));
         assert_eq!(rig.playing.close("1"), Ok(()));
         assert_eq!(rig.write(1, &[0, 0]), Err(CLOSED.to_owned()));
-        let tail = rig.probe.pull(PAD + 2);
+        let tail = rig.probe.pull(PAD + 100);
         assert!(tail.contains(&0.125), "{tail:?}");
         assert_eq!(rig.waited(1, 2), json!("ended"));
     }
@@ -553,6 +771,7 @@ mod tests {
             })
         );
         rig.probe.closes(1);
+        rig.released(1);
         assert_eq!(rig.write(1, &[0, 0]), Err(OVER.to_owned()));
         assert_eq!(rig.playing.close("1"), Ok(()));
         assert!(!rig.probe.pull(100).contains(&0.5));
@@ -561,29 +780,18 @@ mod tests {
     #[test]
     fn a_playback_cannot_be_sought() {
         let (post, _arrivals) = Post::detached();
-        let mut feed = Feed {
-            shared: Arc::new(Shared {
-                tally: Mutex::new(Tally {
-                    chunks: VecDeque::new(),
-                    queued: 0,
-                    closed: false,
-                    flowing: false,
-                    over: None,
-                    wait: Wait::Unasked,
-                }),
-                stopped: AtomicBool::new(false),
-                changed: Condvar::new(),
-                post,
-            }),
-            layout: Layout {
-                sample: Sample::Signed16,
-                rate: 8000,
-                channels: 1,
-            },
-            playing: Vec::new().into_iter(),
-            charge: 0,
-            padded: false,
+        let layout = Layout {
+            sample: Sample::Signed16,
+            rate: 8000,
+            channels: 1,
         };
+        let input = Input {
+            decoder: Decoder::new(Format::Pcm(layout)),
+            pending: 0,
+            start: None,
+        };
+        let shared = Arc::new(Shared::new(input, post));
+        let mut feed = Feed::new(shared, layout, NonZero::new(8000).expect("a rate"));
         assert!(feed.try_seek(Duration::ZERO).is_err());
         assert_eq!(feed.total_duration(), None);
         assert_eq!(feed.current_span_len(), None);
@@ -605,6 +813,21 @@ mod tests {
         assert_eq!(rig.write(1, &[0]), Err(over_bound()));
         assert_eq!(rig.playing.release("1"), Ok(()));
         rig.probe.closes(1);
+    }
+
+    #[test]
+    fn a_sample_split_between_writes_is_charged_for_both() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(rig.write(1, &[0]), Ok(()));
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND]), Err(over_bound()));
+        assert_eq!(rig.write(1, &[64]), Ok(()));
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 2]), Ok(()));
+        assert_eq!(rig.write(1, &[]), Err(over_bound()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+        assert_eq!(rig.write(1, &[0, 0]), Ok(()));
+        assert_eq!(rig.write(1, &[]), Err(over_bound()));
+        assert_eq!(rig.playing.release("1"), Ok(()));
     }
 
     #[test]
@@ -630,6 +853,37 @@ mod tests {
     }
 
     #[test]
+    fn input_that_ends_early_rejects_whole_and_stops_when_streamed() {
+        let mut rig = rig();
+        let unbegun = "tx.audio failed: the WAV data ends before its samples begin";
+        let partial = "tx.audio failed: the data ends part-way through a frame";
+        assert_eq!(
+            rig.play(
+                1,
+                r#"{"format": "wav", "whole": true}"#,
+                Some(vec![1, 2, 3])
+            ),
+            Err(unbegun.to_owned())
+        );
+        assert_eq!(
+            rig.play(2, WHOLE, Some(samples(&[16_384, 0])[..3].to_vec())),
+            Err(partial.to_owned())
+        );
+        assert_eq!(rig.play(3, PCM, None), Ok(()));
+        assert_eq!(rig.write(3, &samples(&[16_384, 0])[..3]), Ok(()));
+        assert_eq!(rig.playing.close("3"), Ok(()));
+        assert_eq!(rig.waited(3, 4), json!("stopped"));
+        rig.released(3);
+        assert_eq!(rig.play(5, r#"{"format": "wav"}"#, None), Ok(()));
+        assert_eq!(rig.playing.close("5"), Ok(()));
+        assert_eq!(rig.waited(5, 6), json!("stopped"));
+        assert_eq!(rig.play(7, PCM, None), Ok(()));
+        assert_eq!(rig.playing.close("7"), Ok(()));
+        assert_eq!(rig.waited(7, 8), json!("ended"));
+        rig.released(7);
+    }
+
+    #[test]
     fn playbacks_at_once_are_mixed_on_one_device() {
         let mut rig = rig();
         assert_eq!(rig.play(1, WHOLE, Some(samples(&[8192, 8192]))), Ok(()));
@@ -642,11 +896,106 @@ mod tests {
         assert_eq!(rig.waited(1, 3), json!("ended"));
         assert_eq!(rig.waited(2, 4), json!("ended"));
         rig.probe.closes(1);
-        assert_eq!(rig.play(5, r#"{"format": "wav"}"#, None), Ok(()));
+        assert_eq!(rig.play(5, PCM, None), Ok(()));
         assert_eq!(rig.playing.close("5"), Ok(()));
         assert_eq!(rig.waited(5, 6), json!("ended"));
         rig.probe.closes(2);
         assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_rate_other_than_the_devices_is_converted() {
+        let mut doubled = rig_at(16_000);
+        assert_eq!(doubled.play(1, PCM, None), Ok(()));
+        assert_eq!(doubled.write(1, &samples(&[0, 16_384, 0])), Ok(()));
+        assert_eq!(doubled.probe.pull(5), [0.0, 0.25, 0.5, 0.25, 0.0]);
+        let mut stereo = rig_at(16_000);
+        let json = r#"{"format": "pcm", "encoding": "s16le", "rate": 8000, "channels": 2}"#;
+        assert_eq!(stereo.play(1, json, None), Ok(()));
+        let written = samples(&[0, 8192, 16_384, -8192, 0, 0]);
+        assert_eq!(stereo.write(1, &written), Ok(()));
+        assert_eq!(stereo.probe.pull(4), [0.0, 0.25, 0.5, 0.25]);
+        let mut rig = rig();
+        assert_eq!(rig.play(1, &pcm_at(48_000), None), Ok(()));
+        assert_eq!(rig.write(1, &samples(&vec![16_384; 48_000])), Ok(()));
+        assert_eq!(rig.probe.pull(4000), vec![0.5; 4000]);
+        assert_eq!(rig.playing.close("1"), Ok(()));
+        rig.probe.pull(8000);
+        assert_eq!(rig.waited(1, 2), json!("ended"));
+    }
+
+    #[test]
+    fn the_highest_rate_plays_for_seconds_into_common_device_rates() {
+        let seconds = 4;
+        for device in [44_100_usize, 48_000] {
+            let mut rig = rig_at(u32::try_from(device).expect("a rate"));
+            assert_eq!(rig.play(1, &pcm_at(384_000), None), Ok(()));
+            for _ in 0..seconds {
+                assert_eq!(rig.write(1, &samples(&vec![16_384; 384_000])), Ok(()));
+            }
+            let count = seconds * device - device / 10;
+            assert_eq!(rig.probe.pull(count), vec![0.5; count], "{device}");
+            assert_eq!(rig.playing.stop("1"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_lost_device_stops_its_playbacks_and_the_next_play_opens_another() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(rig.play(2, PCM, None), Ok(()));
+        assert_eq!(rig.playing.wait(3, "1"), Ok(()));
+        for kind in [
+            CpalErrorKind::Xrun,
+            CpalErrorKind::RealtimeDenied,
+            CpalErrorKind::DeviceChanged,
+        ] {
+            rig.probe.fails(kind);
+        }
+        assert_eq!(rig.write(1, &samples(&[16_384])), Ok(()));
+        rig.probe.fails(CpalErrorKind::DeviceNotAvailable);
+        let answered = rig.arrivals.recv_timeout(Duration::from_secs(10));
+        assert_eq!(
+            answered.ok().flatten().map(|arrival| arrival.completion),
+            Some(Completion {
+                id: 3,
+                outcome: Ok(Delivery::value(json!("stopped"))),
+            })
+        );
+        assert_eq!(rig.waited(2, 4), json!("stopped"));
+        assert_eq!(rig.write(1, &[0, 0]), Err(OVER.to_owned()));
+        rig.probe.closes(1);
+        rig.released(1);
+        rig.probe.fails(CpalErrorKind::DeviceNotAvailable);
+        assert_eq!(rig.play(5, PCM, None), Ok(()));
+        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.write(5, &samples(&[16_384])), Ok(()));
+        assert_eq!(rig.probe.pull(1), [0.5]);
+    }
+
+    #[test]
+    fn a_playback_enlisted_on_a_lost_device_is_stopped_at_once() {
+        let (post, _arrivals) = Post::detached();
+        let lost = Lost::new();
+        lost.failed(CpalErrorKind::Other);
+        assert!(lost.is_lost());
+        let input = Input {
+            decoder: Decoder::new(Format::Wav),
+            pending: 0,
+            start: None,
+        };
+        let shared = Arc::new(Shared::new(input, post));
+        lost.enlist(&shared);
+        assert_eq!(shared.tally().over, Some(STOPPED));
+        assert_ne!(STOPPED, ENDED);
+    }
+
+    #[test]
+    fn a_thread_the_system_refuses_rejects_the_playback() {
+        assert_eq!(
+            unstarted(&io::Error::other("no more threads")),
+            "tx.audio could not start the playback: no more threads"
+        );
     }
 
     #[test]

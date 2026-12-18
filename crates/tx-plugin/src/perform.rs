@@ -945,7 +945,7 @@ mod tests {
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
         Identity, Stopping,
-        audio::{Opened, Speaker, Speakers},
+        audio::{Lost, Opened, Speaker, Speakers},
         capability::{
             Context, Delivery, Effect, Gate, Grant, Origins, Outcome, PluginInfo, Target, UNKNOWN,
             unprovided,
@@ -974,7 +974,7 @@ mod tests {
     struct Unplugged;
 
     impl Speaker for Unplugged {
-        fn open(&self) -> Result<Opened, String> {
+        fn open(&self, _: Lost) -> Result<Opened, String> {
             Err(String::from("no device"))
         }
     }

@@ -16,7 +16,7 @@ use rodio::mixer::mixer;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Offer, Opened, Plugin, Reply,
+    Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Lost, Offer, Opened, Plugin, Reply,
     Speaker, Speakers, Streams, Terminal,
 };
 
@@ -58,7 +58,7 @@ struct Probe {
 }
 
 impl Speaker for Probe {
-    fn open(&self) -> Result<Opened, String> {
+    fn open(&self, _: Lost) -> Result<Opened, String> {
         if let Some(refusal) = &self.refusal {
             return Err(refusal.clone());
         }
@@ -80,6 +80,7 @@ impl Speaker for Probe {
         self.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Opened {
             mixer,
+            rate,
             held: Box::new(Closing {
                 closed: Arc::clone(&self.closed),
                 done,
@@ -289,18 +290,28 @@ fn a_stop_ends_the_playback_at_once() {
 fn data_tx_cannot_decode_rejects() {
     let (outcome, _) = ran(r#"
     const whole = await settled(tx.audio.play({ format: "wav", data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) }));
+    const short = await settled(tx.audio.play({ format: "wav", data: new Uint8Array([1, 2, 3]) }));
+    const truncated = await settled(tx.audio.play({ format: "wav", data: header().slice(0, 40) }));
+    const partial = await settled(tx.audio.play({ ...stream, data: new Uint8Array([1, 2, 3]) }));
     const played = await tx.audio.play({ format: "wav" });
-    const header = await settled(played.write(new Uint8Array([82, 73, 70, 88, 0, 0, 0, 0, 87, 65, 86, 69])));
-    return { whole, header, after: await settled(played.write(pcm([1]))), waited: await played.wait() };
+    const foreign = await settled(played.write(new Uint8Array([82, 73, 70, 88, 0, 0, 0, 0, 87, 65, 86, 69])));
+    const streamed = await tx.audio.play(stream);
+    await streamed.write(new Uint8Array([1, 2, 3]));
+    streamed.close();
+    return { whole, short, truncated, partial, header: foreign, after: await settled(played.write(pcm([1]))), waited: await played.wait(), ending: await streamed.wait() };
 "#);
     let refused = "Error: tx.audio failed: the data does not begin as a RIFF WAVE file";
     assert_eq!(
         outcome,
         json!({ "ok": {
             "whole": refused,
+            "short": "Error: tx.audio failed: the WAV data ends before its samples begin",
+            "truncated": "Error: tx.audio failed: the WAV data ends before its samples begin",
+            "partial": "Error: tx.audio failed: the data ends part-way through a frame",
             "header": refused,
             "after": "Error: tx.audio failed: the playback has ended",
             "waited": "stopped",
+            "ending": "stopped",
         } })
     );
 }
