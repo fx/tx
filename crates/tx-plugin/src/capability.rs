@@ -5,6 +5,7 @@ use crate::{ADDRESS_BOUND, Offer, address, chunk::HELD_BOUND, stop::refused_whil
 pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
 pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
 pub const OUTPUT_BOUND: usize = 1024 * 1024;
+pub const QUEUED_BOUND: usize = 4 * 1024 * 1024;
 pub const HOPS: usize = 10;
 pub const UNKNOWN: &str = "the plugin asked for a capability in a form tx does not know";
 
@@ -201,6 +202,13 @@ pub struct ExecRequest {
     pub attach: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpawnRequest {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+}
+
 const MALFORMED: &str = "the plugin's request is malformed";
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -239,20 +247,32 @@ impl FetchRequest {
     }
 }
 
+fn running(json: &str) -> Result<(Value, SpawnRequest), String> {
+    let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
+    let program = text(&value, "program").ok_or(MALFORMED)?;
+    let mut args = Vec::new();
+    if let Some(listed) = value.get("args").and_then(Value::as_array) {
+        for arg in listed {
+            args.push(arg.as_str().ok_or(MALFORMED)?.to_owned());
+        }
+    }
+    let cwd = optional(&value, "cwd")?;
+    Ok((value, SpawnRequest { program, args, cwd }))
+}
+
+impl SpawnRequest {
+    pub fn parse(json: &str) -> Result<Self, String> {
+        running(json).map(|(_, request)| request)
+    }
+}
+
 impl ExecRequest {
     pub fn parse(json: &str, bytes: Option<Vec<u8>>) -> Result<Self, String> {
-        let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
-        let program = text(&value, "program").ok_or(MALFORMED)?;
-        let mut args = Vec::new();
-        if let Some(listed) = value.get("args").and_then(Value::as_array) {
-            for arg in listed {
-                args.push(arg.as_str().ok_or(MALFORMED)?.to_owned());
-            }
-        }
+        let (value, SpawnRequest { program, args, cwd }) = running(json)?;
         Ok(Self {
             program,
             args,
-            cwd: optional(&value, "cwd")?,
+            cwd,
             stdin: match optional(&value, "stdin")? {
                 Some(stdin) => Some(stdin.into_bytes()),
                 None => bytes,
@@ -381,22 +401,31 @@ impl Gate {
         }
     }
 
-    pub fn exec(&self, context: Context, request: &ExecRequest) -> Result<(), String> {
+    fn running(&self, member: &str, program: &str) -> Result<(), String> {
         if self.target == Target::Web {
-            return Err(unprovided(
-                "exec",
-                ", because a browser cannot run a local program",
+            return Err(format!(
+                "{member} is refused: this target does not provide the exec capability, because a browser cannot run a local program"
             ));
         }
         if self.grant.exec.is_empty() {
-            return Err(refused("exec"));
-        }
-        if !self.grant.exec.contains(&request.program) {
             return Err(format!(
-                "tx.exec is refused: {:?} is not a program the plugin declared",
-                request.program
+                "{member} is refused: the plugin has not declared the exec capability, or it was not approved"
             ));
         }
+        if !self.grant.exec.iter().any(|declared| declared == program) {
+            return Err(format!(
+                "{member} is refused: {program:?} is not a program the plugin declared"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn spawn(&self, program: &str) -> Result<(), String> {
+        self.running("tx.spawn", program)
+    }
+
+    pub fn exec(&self, context: Context, request: &ExecRequest) -> Result<(), String> {
+        self.running("tx.exec", &request.program)?;
         if request.attach && !context.headless {
             return Err(
                 "tx.exec is refused: attach is offered only in a headless command".to_owned(),
@@ -524,7 +553,73 @@ pub struct Completion {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExecRequest, FetchRequest, MALFORMED, origin};
+    use super::{
+        Context, ExecRequest, FetchRequest, Gate, Grant, MALFORMED, SpawnRequest, Target, origin,
+    };
+
+    #[test]
+    fn spawn_is_refused_as_exec_is_under_its_own_name() {
+        let granted = Grant {
+            exec: vec![String::from("cat")],
+            ..Grant::default()
+        };
+        let request = |program: &str| ExecRequest {
+            program: program.to_owned(),
+            args: Vec::new(),
+            cwd: None,
+            stdin: None,
+            attach: false,
+        };
+        for (gate, program, refusal) in [
+            (
+                Gate::new(granted.clone(), Target::Web),
+                "cat",
+                "is refused: this target does not provide the exec capability, because a browser cannot run a local program",
+            ),
+            (
+                Gate::new(Grant::default(), Target::Desktop),
+                "cat",
+                "is refused: the plugin has not declared the exec capability, or it was not approved",
+            ),
+            (
+                Gate::new(granted.clone(), Target::Desktop),
+                "sh",
+                "is refused: \"sh\" is not a program the plugin declared",
+            ),
+        ] {
+            assert_eq!(gate.spawn(program), Err(format!("tx.spawn {refusal}")));
+            assert_eq!(
+                gate.exec(Context::default(), &request(program)),
+                Err(format!("tx.exec {refusal}"))
+            );
+        }
+        assert_eq!(Gate::new(granted, Target::Desktop).spawn("cat"), Ok(()));
+    }
+
+    #[test]
+    fn a_spawn_request_names_its_program_arguments_and_directory() {
+        for json in [
+            "not json",
+            "{}",
+            r#"{"program": 1}"#,
+            r#"{"program": "p", "args": [1]}"#,
+            r#"{"program": "p", "cwd": 1}"#,
+        ] {
+            assert_eq!(
+                SpawnRequest::parse(json).err(),
+                Some(MALFORMED.to_owned()),
+                "{json}"
+            );
+        }
+        assert_eq!(
+            SpawnRequest::parse(r#"{"program": "p", "args": ["a", "b"], "cwd": "/"}"#),
+            Ok(SpawnRequest {
+                program: String::from("p"),
+                args: vec![String::from("a"), String::from("b")],
+                cwd: Some(String::from("/")),
+            })
+        );
+    }
 
     #[test]
     fn an_origin_needs_a_host_and_an_http_scheme() {

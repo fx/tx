@@ -1540,3 +1540,39 @@ fn a_reload_cuts_a_provider_it_ends_that_is_starting_at_the_deadline_not_before(
     assert_eq!(world.started(), ["notes", "pager", "vault"]);
     assert_eq!(world.lines(), [unnotified("notes")]);
 }
+
+fn running_in(place: &std::path::Path) -> usize {
+    fs::read_dir("/proc")
+        .expect("the process list is read")
+        .flatten()
+        .filter(|entry| fs::read_link(entry.path().join("cwd")).is_ok_and(|cwd| cwd == place))
+        .count()
+}
+
+#[test]
+fn a_handler_feeds_a_program_and_a_program_still_running_ends_with_the_quit() {
+    let world = world();
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let place = place.path().canonicalize().expect("the directory resolves");
+    let cwd = Value::from(place.display().to_string());
+    let source = format!(
+        "let count = 0;\ntx.mount({{ view: () => ({{ type: \"text\", text: String(count) }}), key: () => tx.spawn({{ program: \"sleep\", args: [\"1000\"], cwd: {cwd} }}).then(() => {{ count += 1; }}) }});\ntx.stopping(async () => {{\n  const copied = await tx.spawn({{ program: \"cat\" }});\n  await copied.write(\"saved\");\n  copied.close();\n  await tx.storage.write(\"stopped\", (await copied.wait()).stdout);\n}});\n"
+    );
+    let mut plugin = world.plugin("runner", &source);
+    plugin.grant.exec = vec![String::from("cat"), String::from("sleep")];
+    let mut handle = world.start(&plugin);
+    press(&mut handle, "x").expect("the program is spawned");
+    assert_eq!(running_in(&place), 1);
+    world.stopping.quit(None);
+    assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
+    assert_eq!(
+        world.stored("runner", "stopped").as_deref(),
+        Some("\"saved\"")
+    );
+    assert_eq!(world.lines(), Vec::<String>::new());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while running_in(&place) > 0 {
+        assert!(Instant::now() < deadline, "the program outlived the quit");
+        thread::sleep(Duration::from_millis(10));
+    }
+}

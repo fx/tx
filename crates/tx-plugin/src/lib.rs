@@ -20,6 +20,8 @@ mod perform;
 mod picture;
 mod router;
 mod sleep;
+#[cfg(not(target_family = "wasm"))]
+mod spawn;
 mod stop;
 mod storage;
 mod strip;
@@ -39,9 +41,9 @@ pub use browser::{
 };
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
-    Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, RESPONSE_BOUND, Target,
-    browsed_again, is_redirect, joined, listing, origin, overheld, oversized_clipboard, undeclared,
-    unopenable, unowned, unprovided,
+    Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, QUEUED_BOUND, RESPONSE_BOUND,
+    SpawnRequest, Target, browsed_again, is_redirect, joined, listing, origin, overheld,
+    oversized_clipboard, undeclared, unopenable, unowned, unprovided,
 };
 pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};

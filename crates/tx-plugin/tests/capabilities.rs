@@ -35,6 +35,7 @@ const probes: Record<string, (input: any) => Promise<unknown>> = {
   exec: (input) => tx.exec(input),
   args: (input) => tx.exec({ program: "printf", args: input }),
   stdin: (input) => tx.exec({ program: "printf", stdin: input }),
+  spawn: (input) => tx.spawn(input),
 };
 const hostile = (): Promise<unknown> => {
   const outcomes: Record<string, string> = {};
@@ -1166,11 +1167,13 @@ fn every_failure_rejected() -> Value {
         "exec getter",
         "exec trap",
         "stdin trap",
+        "spawn getter",
+        "spawn trap",
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
         "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
-        "stdin",
+        "stdin", "spawn",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

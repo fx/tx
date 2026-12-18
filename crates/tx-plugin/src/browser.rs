@@ -26,7 +26,8 @@ use crate::{
     bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
-        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin, overheld,
+        PluginInfo, RESPONSE_BOUND, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
+        overheld,
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
@@ -826,6 +827,12 @@ impl Page {
             "exec" => {
                 let outcome = ExecRequest::parse(&asked.json, asked.bytes)
                     .and_then(|request| self.gate.exec(context, &request))
+                    .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
+            "spawn" => {
+                let outcome = SpawnRequest::parse(&asked.json)
+                    .and_then(|request| self.gate.spawn(&request.program))
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }

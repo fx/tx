@@ -1,4 +1,5 @@
 import type { Fetching } from "./fetch.ts";
+import type { Programs } from "./programs.ts";
 
 interface Answer {
   readonly id: number;
@@ -18,8 +19,13 @@ interface Link {
   readonly copier: Copier;
   readonly pending: Map<number, Pending>;
   readonly fetching: Fetching;
+  readonly programs: Programs;
   next: number;
 }
+
+type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
+
+type Telling = (kind: string, json: string) => void;
 
 type Copier = (value: unknown, path?: string) => { problem: string | undefined; copy: unknown };
 
@@ -80,55 +86,6 @@ const tell = (link: Link, kind: string, value: string): void => {
   notify(link, kind, intrinsic.stringify(value));
 };
 
-const optionalText = (value: unknown): boolean => value === undefined || typeof value === "string";
-
-const texts = (value: unknown): boolean => {
-  if (value === undefined) {
-    return true;
-  }
-  if (!intrinsic.isArray(value)) {
-    return false;
-  }
-  const length: unknown = intrinsic.read(value, "length");
-  for (let index = 0; typeof length === "number" && index < length; index += 1) {
-    if (typeof intrinsic.read(value, index) !== "string") {
-      return false;
-    }
-  }
-  return true;
-};
-
-const running = (link: Link, request: unknown): Promise<unknown> => {
-  if (typeof request !== "object" || request === null) {
-    return invalid("tx.exec expects a request object");
-  }
-  const program: unknown = intrinsic.read(request, "program");
-  const args: unknown = intrinsic.read(request, "args");
-  const cwd: unknown = intrinsic.read(request, "cwd");
-  const stdin: unknown = intrinsic.read(request, "stdin");
-  const attach: unknown = intrinsic.read(request, "attach");
-  if (typeof program !== "string") {
-    return invalid("tx.exec expects request.program to be a string");
-  }
-  if (!texts(args)) {
-    return invalid("tx.exec expects request.args to be an array of strings");
-  }
-  if (!optionalText(cwd)) {
-    return invalid("tx.exec expects request.cwd to be a string");
-  }
-  if (attach !== undefined && typeof attach !== "boolean") {
-    return invalid("tx.exec expects request.attach to be a boolean");
-  }
-  if (stdin instanceof intrinsic.bytes) {
-    const copy = new intrinsic.bytes(stdin);
-    return ask(link, "exec", intrinsic.stringify({ program, args, cwd, attach }), copy);
-  }
-  if (!optionalText(stdin)) {
-    return invalid("tx.exec expects request.stdin to be a string or a Uint8Array");
-  }
-  return ask(link, "exec", intrinsic.stringify({ program, args, cwd, stdin, attach }));
-};
-
 const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise<unknown> => {
   if (typeof key !== "string") {
     return invalid(`tx.storage.${op} expects a string key`);
@@ -181,8 +138,8 @@ const capabilities = (link: Link) => ({
     list: (prefix?: string) => guarded(() => listing(link, prefix)) as Promise<readonly string[]>,
   }),
   fetch: link.fetching.fetch,
-  exec: (request: ExecRequest): Promise<ExecResult> =>
-    guarded(() => running(link, request)) as Promise<ExecResult>,
+  exec: link.programs.exec,
+  spawn: link.programs.spawn,
   sleep: (ms: number): Promise<void> => guarded(() => sleeping(link, ms)) as Promise<void>,
   plugins: Object.freeze({
     list: (): Promise<readonly PluginInfo[]> =>
@@ -206,8 +163,11 @@ const frozenEach = (values: unknown): unknown => {
 };
 
 const delivered = (link: Link, answer: Answer, kind: string): unknown => {
-  if (kind === "sleep") {
+  if (kind === "sleep" || kind === "write") {
     return undefined;
+  }
+  if (kind === "spawn") {
+    return link.programs.spawned(answer.id);
   }
   const { json, bytes } = answer;
   const value: unknown = intrinsic.parse(json);
@@ -264,23 +224,26 @@ export interface Connection {
   readonly waiting: () => boolean;
 }
 
-export type Fetcher = (
-  asking: (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>,
-  notify: (kind: string, json: string) => void,
-) => Fetching;
+export type Fetcher = (asking: Asking, notify: Telling) => Fetching;
 
-export const connect = (request: Ask, copier: Copier, fetcher: Fetcher): Connection => {
+export type Programmer = (asking: Asking, notify: Telling) => Programs;
+
+export const connect = (
+  request: Ask,
+  copier: Copier,
+  fetcher: Fetcher,
+  programmer: Programmer,
+): Connection => {
+  const asking: Asking = (kind, json, bytes) => ask(link, kind, json, bytes);
+  const telling: Telling = (kind, json) => {
+    notify(link, kind, json);
+  };
   const link: Link = {
     ask: request,
     copier,
     pending: new Map(),
-    fetching: fetcher(
-      (kind: string, json: string, bytes?: Uint8Array): Promise<unknown> =>
-        ask(link, kind, json, bytes),
-      (kind: string, json: string): void => {
-        notify(link, kind, json);
-      },
-    ),
+    fetching: fetcher(asking, telling),
+    programs: programmer(asking, telling),
     next: 0,
   };
   return Object.freeze({
