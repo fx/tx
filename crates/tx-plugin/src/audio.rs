@@ -208,9 +208,9 @@ impl Shared {
         let Some(Decoded { layout, samples }) = decoded else {
             return Ok(());
         };
-        tally
-            .chunks
-            .push_back((samples, mem::take(&mut input.pending)));
+        let carried = if input.decoder.holds() { charge } else { 0 };
+        let completed = mem::replace(&mut input.pending, carried) - carried;
+        tally.chunks.push_back((samples, completed));
         let start = input.start.take();
         tally.flowing |= start.is_some();
         drop(guard);
@@ -996,6 +996,22 @@ mod tests {
             unstarted(&io::Error::other("no more threads")),
             "tx.audio could not start the playback: no more threads"
         );
+    }
+
+    #[test]
+    fn a_write_stays_charged_until_the_frame_with_its_last_byte_has_played() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        assert_eq!(rig.write(1, &samples(&[16_384, 0])[..3]), Ok(()));
+        assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 2]), Err(over_bound()));
+        assert_eq!(rig.write(1, &[64]), Ok(()));
+        assert_eq!(rig.write(1, &vec![0; AUDIO_BOUND - 4]), Ok(()));
+        assert_eq!(rig.write(1, &[]), Err(over_bound()));
+        assert!(rig.probe.pull(200).contains(&0.5));
+        assert_eq!(rig.write(1, &[0, 0, 0, 0]), Ok(()));
+        assert_eq!(rig.write(1, &[]), Err(over_bound()));
+        assert_eq!(rig.playing.release("1"), Ok(()));
     }
 
     #[test]
