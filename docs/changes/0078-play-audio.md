@@ -87,6 +87,7 @@ The host keeps the plugin's playbacks with the rest of its requests. Whatever en
 - [x] Decode WAV and raw PCM incrementally in shared Rust, with tests for every format, split input and every malformed file
 - [x] Play on the desktop through `rodio`, the device behind a trait and opened lazily, playbacks mixed, the 32 MiB bound on input not yet played, and playbacks ended with their plugin or command; tests for whole and written data, stop, every rejection, no device, and playbacks ended on unload, failure, command end and handover
 - [x] Install the ALSA development headers in `script/linux` for every package manager
+- [x] Give the demonstration a sound screen that plays a short tone, tested on the desktop and refused in a browser scenario
 - [x] Declare `tx.audio`, `AudioRequest` and `Playback` in `plugins/api/tx.d.ts`, the Plugin System spec and `docs/manual/plugins.md`
 
 ### The web (second pull request)

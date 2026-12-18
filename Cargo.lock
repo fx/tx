@@ -6693,6 +6693,7 @@ dependencies = [
  "image",
  "libc",
  "resvg",
+ "rodio",
  "serde_json",
  "sha2",
  "tempfile",

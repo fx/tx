@@ -38,7 +38,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 41] = [
+pub const SCENARIOS: [(&str, Scenario); 42] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -46,6 +46,10 @@ pub const SCENARIOS: [(&str, Scenario); 41] = [
     ),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
+    (
+        "the demonstration's sound screen shows that the web does not provide audio",
+        sounded,
+    ),
     (
         "rules, layers, rounding, outlines and padding draw the cells and shapes the desktop draws",
         drawn,
@@ -1418,6 +1422,20 @@ fn pasting(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     ));
     page.close()?;
     Ok(notes)
+}
+
+fn sounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=demo", HEIGHT)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    page.click()?;
+    for _ in 0..11 {
+        page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    }
+    page.shows("press p to play a short tone")?;
+    page.key(&letter("p").down)?;
+    let refused = page.shows("this target does not provide")?;
+    page.close()?;
+    Ok(vec![refused.flat()])
 }
 
 fn demonstrated(context: &mut Context<'_>) -> Result<Vec<String>, String> {

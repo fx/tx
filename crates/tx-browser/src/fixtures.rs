@@ -35,7 +35,7 @@ pub const ANYWHERE: &str = "anywhere";
 pub const PICTURES: &str = "pictures";
 pub const STOPS: &str = "stops";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
-const DEMO_MODULES: [&str; 11] = [
+const DEMO_MODULES: [&str; 12] = [
     "index.ts",
     "dialogs.ts",
     "grid.ts",
@@ -47,6 +47,7 @@ const DEMO_MODULES: [&str; 11] = [
     "timer.ts",
     "storage.ts",
     "stream.ts",
+    "sound.ts",
 ];
 pub const LINKED: &str = "linked";
 
@@ -1370,6 +1371,7 @@ impl Deployment {
             "timer.ts",
             "storage.ts",
             "stream.ts",
+            "sound.ts",
             "words.ts",
             "wordcount.ts",
             "request.ts",
