@@ -670,3 +670,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0078"]
+  - id: "0080"
+    name: pass-bytes-to-the-host-as-bytes
+    path: changes/0080-pass-bytes-to-the-host-as-bytes.md
+    description: Hand the bytes a plugin gives tx.fetch, tx.exec, tx.spawn and tx.audio to the desktop host as bytes rather than an array of numbers built in the isolate, taking the elements of the view when the request is handed to the host, so data as large as the bounds no longer exhausts the plugin's memory
+    spec: plugin-system
+    status: complete
+    depends_on: ["0076", "0077", "0078"]

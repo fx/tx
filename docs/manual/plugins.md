@@ -580,7 +580,7 @@ These are the current limits; they may be tuned.
 | Limit | Value |
 |---|---|
 | One synchronous run of plugin code (evaluating modules, `view`, a key, a paste, an event, a call, a continuation) | 1 second |
-| Plugin memory | 64 MiB on the desktop; not enforced on the web |
+| Plugin memory | 64 MiB on the desktop, a `Uint8Array` handed to a capability counting only as the array itself; not enforced on the web |
 | One module; all modules of a plugin together | 4 MiB; 64 MiB |
 | A web worker's start-up, before plugin code runs | 30 seconds, not charged to the plugin |
 | One clipboard write | 1 MiB |

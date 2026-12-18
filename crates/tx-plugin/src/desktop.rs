@@ -583,6 +583,20 @@ fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
     ))
 }
 
+#[expect(
+    unsafe_code,
+    reason = "rquickjs reads the bytes of a typed array only through an unsafe call; they are copied out before any JavaScript runs again"
+)]
+fn copied(bytes: &TypedArray<'_, u8>) -> Vec<u8> {
+    unsafe { bytes.as_bytes() }.map_or_else(
+        || {
+            drop(bytes.ctx().catch());
+            Vec::new()
+        },
+        <[u8]>::to_vec,
+    )
+}
+
 fn requester<'js>(
     ctx: &Ctx<'js>,
     capabilities: &Rc<Host>,
@@ -592,7 +606,11 @@ fn requester<'js>(
     let watch = Rc::clone(watch);
     Function::new(
         ctx.clone(),
-        move |ctx: Ctx<'js>, id: u32, kind: String, json: String, bytes: Option<Vec<u8>>| {
+        move |ctx: Ctx<'js>,
+              id: u32,
+              kind: String,
+              json: String,
+              bytes: Option<TypedArray<'js, u8>>| {
             let uncut = || {
                 if watch.cut() {
                     Err(Exception::throw_internal(&ctx, CUT))
@@ -601,7 +619,7 @@ fn requester<'js>(
                 }
             };
             uncut()?;
-            let refused = capabilities.request(id, &kind, &json, bytes);
+            let refused = capabilities.request(id, &kind, &json, bytes.as_ref().map(copied));
             uncut()?;
             Ok::<_, rquickjs::Error>(refused)
         },

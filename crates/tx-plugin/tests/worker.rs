@@ -1920,18 +1920,52 @@ const hostile = (): Promise<unknown> => {
   }
   return Promise.all(settling).then(() => outcomes);
 };
+class Lying extends Uint8Array {
+  [Symbol.iterator]() { return [7][Symbol.iterator](); }
+  get length() { return 1; }
+  get [Symbol.toStringTag]() { return "Lying"; }
+}
+const shaped = (given: any): Uint8Array | undefined => {
+  if (given.shape === "view") return new Uint8Array(new Uint8Array([9, 9, 1, 2, 3, 9]).buffer, 2, 3);
+  if (given.shape === "detached") {
+    const buffer = new ArrayBuffer(3);
+    const view = new Uint8Array(buffer);
+    (buffer as any).transfer();
+    return view;
+  }
+  if (given.shape === "forged") return Object.create(Uint8Array.prototype);
+  if (given.shape === "iterated") return Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+  if (given.shape === "reprototyped") return Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null);
+  if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
+  return undefined;
+};
+const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
+  const bytes = shaped(given);
+  const request = bytes === undefined ? given : { ...given, [key]: bytes };
+  if (given.touched !== undefined) request.args = Object.defineProperty([...given.args ?? []], "toJSON", { value: () => { (bytes as Uint8Array).fill(given.touched); return given.args ?? []; } });
+  const asked = call(request);
+  if (given.mutated) (bytes as Uint8Array).fill(0);
+  return asked;
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
-    const request = order.fetch.binary ? { ...order.fetch, body: new Uint8Array(order.fetch.binary) } : order.fetch;
-    return tx.fetch(request).then((response) => ({
+    return sent(order.fetch, "body", tx.fetch).then((response) => ({
       status: response.status,
       headers: response.headers,
       text: response.text,
       bytes: response.bytes === undefined ? null : Array.from(response.bytes),
     }));
   }
-  if (order.exec) return tx.exec(order.exec.binary ? { ...order.exec, stdin: new Uint8Array(order.exec.binary) } : order.exec);
+  if (order.exec) return sent(order.exec, "stdin", tx.exec);
+  if (order.play) {
+    const data = shaped(order.play);
+    const touched = order.play.touched;
+    const asked = tx.audio.play({ format: "pcm", encoding: "s16le", get rate() { if (touched !== undefined) (data as Uint8Array).fill(touched); return 8000; }, channels: 1, data } as AudioRequest);
+    if (order.play.mutated) (data as Uint8Array).fill(0);
+    return asked;
+  }
+  if (order.write) return tx.audio.play({ format: "wav" }).then((played) => sent(order.write, "data", (request) => played.write(request.data)));
   if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
@@ -2133,6 +2167,124 @@ fn on_the_web_a_fetch_is_asked_of_the_page_and_settled_with_its_response() {
     })
     .expect("an unknown settlement is ignored");
     assert_eq!(page.shown(), json!({ "error": "tx.fetch failed: blocked" }));
+}
+
+#[test]
+fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
+    let mut page = asking(Grant {
+        fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
+        exec: vec![String::from("git")],
+        audio: true,
+        ..Grant::default()
+    });
+    for (given, bytes) in [
+        (json!({ "shape": "view" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "binary": [1, 2, 3], "lying": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "binary": [1, 2, 3], "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "detached" }), Some(Vec::new())),
+        (json!({ "shape": "reprototyped" }), Some(vec![1, 2, 3])),
+    ] {
+        for (kind, mut order) in [
+            ("fetch", json!({ "url": "https://api.example.com/" })),
+            ("exec", json!({ "program": "git" })),
+            ("play", json!({})),
+        ] {
+            order
+                .as_object_mut()
+                .expect("an object")
+                .extend(given.as_object().expect("an object").clone());
+            assert_eq!(page.order(&json!({ kind: order })), Reply::Waiting);
+            let asked = page.asked().remove(0);
+            assert_eq!(asked.kind, kind);
+            assert_eq!(asked.bytes, bytes, "{kind} {given}");
+            page.complete(Completion {
+                id: asked.id,
+                outcome: Err(String::from("settled")),
+            })
+            .expect("the request is settled");
+            assert_eq!(page.shown(), json!({ "error": "settled" }));
+        }
+    }
+    for kind in ["exec", "play"] {
+        let order = json!({ kind: { "program": "git", "binary": [1, 2, 3], "touched": 7 } });
+        assert_eq!(page.order(&order), Reply::Waiting);
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.bytes, Some(vec![7, 7, 7]), "{kind}");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the request is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }));
+    }
+    for shape in ["forged", "iterated"] {
+        for (kind, message) in [
+            (
+                "fetch",
+                "tx.fetch expects request.body to be a string or a Uint8Array",
+            ),
+            (
+                "exec",
+                "tx.exec expects request.stdin to be a string or a Uint8Array",
+            ),
+            (
+                "play",
+                "tx.audio.play expects request.data to be a Uint8Array",
+            ),
+        ] {
+            page.order(&json!({ kind: { "url": "https://api.example.com/", "program": "git", "shape": shape } }));
+            assert_eq!(page.asked(), []);
+            assert_eq!(page.shown(), json!({ "error": message }), "{kind} {shape}");
+        }
+    }
+}
+
+#[test]
+fn on_the_web_a_playback_write_takes_the_elements_of_the_view_at_the_call() {
+    let mut page = asking(Grant {
+        audio: true,
+        ..Grant::default()
+    });
+    for (given, bytes) in [
+        (json!({ "shape": "view" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "binary": [1, 2, 3], "lying": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "binary": [1, 2, 3], "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "detached" }), Some(Vec::new())),
+    ] {
+        assert_eq!(page.order(&json!({ "write": given })), Reply::Waiting);
+        let play = page.asked().remove(0);
+        assert_eq!(play.kind, "play");
+        page.complete(Completion {
+            id: play.id,
+            outcome: Ok(Delivery::value(Value::Null)),
+        })
+        .expect("the playback starts");
+        let written = page.asked().remove(0);
+        assert_eq!(written.kind, "audio.write");
+        assert_eq!(
+            serde_json::from_str::<Value>(&written.json).expect("JSON"),
+            json!({ "playback": play.id }),
+        );
+        assert_eq!(written.bytes, bytes, "{given}");
+        page.complete(Completion {
+            id: written.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the write is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }));
+    }
 }
 
 #[test]
@@ -3152,7 +3304,6 @@ fn every_failure_rejected() -> Value {
         "fetch trap",
         "headers getter",
         "headers trap",
-        "body trap",
         "exec getter",
         "exec trap",
         "spawn getter",

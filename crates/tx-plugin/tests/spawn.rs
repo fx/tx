@@ -186,6 +186,29 @@ fn bytes_and_text_written_in_pieces_reach_the_program_in_order() {
 }
 
 #[test]
+fn a_write_takes_a_uint8array_by_what_it_is_not_by_its_prototype() {
+    assert_eq!(
+        ran(
+            &["od"],
+            r#"
+    const dumped = await tx.spawn({ program: "od", args: ["-An", "-v", "-tx1"] });
+    const write = dumped.write as (data: unknown) => Promise<void>;
+    const iterated = Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+    const forged = await settled(write(iterated));
+    const genuine = await settled(write(Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null)));
+    dumped.close();
+    return { forged, genuine, dumped: await dumped.wait() };
+"#
+        ),
+        json!({ "ok": {
+            "forged": "TypeError: tx.spawn expects write to be given a string or a Uint8Array",
+            "genuine": "resolved",
+            "dumped": { "status": 0, "stdout": " 01 02 03\n", "stderr": "" },
+        } })
+    );
+}
+
+#[test]
 fn a_large_write_is_taken_as_the_program_reads_it() {
     assert_eq!(
         ran(
@@ -200,6 +223,49 @@ fn a_large_write_is_taken_as_the_program_reads_it() {
         json!({ "ok": {
             "written": ["resolved", "resolved", "resolved", "resolved"],
             "counted": { "status": 0, "stdout": "4194304\n", "stderr": "" },
+        } })
+    );
+}
+
+#[test]
+fn a_single_write_at_the_input_bound_fits_the_default_memory_limit() {
+    assert_eq!(
+        ran(
+            &["wc"],
+            r#"
+    const counted = await tx.spawn({ program: "wc", args: ["-c"] });
+    const written = settled(counted.write(big(4 * 1024 * 1024)));
+    counted.close();
+    return { written: await written, counted: await counted.wait() };
+"#
+        ),
+        json!({ "ok": {
+            "written": "resolved",
+            "counted": { "status": 0, "stdout": "4194304\n", "stderr": "" },
+        } })
+    );
+}
+
+#[test]
+fn a_detached_write_is_written_empty() {
+    assert_eq!(
+        ran(
+            &["od"],
+            r#"
+    const dumped = await tx.spawn({ program: "od", args: ["-An", "-v", "-tx1"] });
+    const buffer = new ArrayBuffer(3);
+    const view = new Uint8Array(buffer);
+    (buffer as any).transfer();
+    const detached = await settled(dumped.write(view));
+    const after = await settled(dumped.write(new Uint8Array([1, 2])));
+    dumped.close();
+    return { detached, after, dumped: await dumped.wait() };
+"#
+        ),
+        json!({ "ok": {
+            "detached": "resolved",
+            "after": "resolved",
+            "dumped": { "status": 0, "stdout": " 01 02\n", "stderr": "" },
         } })
     );
 }

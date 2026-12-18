@@ -16,8 +16,8 @@ use rodio::mixer::mixer;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Closer, Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Lost, Offer, Opened,
-    Plugin, Reply, Speaker, Speakers, Streams, Task, Terminal,
+    AUDIO_BOUND, Closer, Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Lost, Offer,
+    Opened, Plugin, Reply, Speaker, Speakers, Streams, Task, Terminal,
 };
 
 const PRELUDE: &str = r#"
@@ -605,6 +605,85 @@ fn a_playback_a_command_hands_to_its_screen_is_stopped_and_still_answers() {
             "waited": "stopped",
         }))
     );
+}
+
+#[test]
+fn data_is_taken_from_a_uint8array_by_what_it_is_not_by_its_prototype() {
+    let (outcome, probe) = ran(r"
+    const play = tx.audio.play as (request: unknown) => Promise<Playback>;
+    const iterated = (): unknown => Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+    const reprototyped = (values: number[]): Uint8Array => Object.setPrototypeOf(pcm(values), null);
+    const forged = await settled(play({ ...stream, data: iterated() }));
+    const whole = await play({ ...stream, data: reprototyped([16384]) });
+    await whole.wait();
+    const played = await tx.audio.play(stream);
+    const write = played.write as (data: unknown) => Promise<void>;
+    const written = [await settled(write(iterated())), await settled(write(reprototyped([-16384])))];
+    played.close();
+    return { forged, written, ended: await played.wait() };
+");
+    assert_eq!(
+        outcome,
+        json!({ "ok": {
+            "forged": "TypeError: tx.audio.play expects request.data to be a Uint8Array",
+            "written": ["TypeError: tx.audio expects write to be given a Uint8Array", "resolved"],
+            "ended": "ended",
+        } })
+    );
+    assert_eq!(probe.heard(), [0.5, -0.5]);
+}
+
+#[test]
+fn whole_data_as_large_as_the_audio_bound_reaches_the_host() {
+    let (outcome, probe) = ran(&format!(
+        r#"
+    const data = new Uint8Array({AUDIO_BOUND});
+    data.set(header());
+    new DataView(data.buffer).setUint32(40, {AUDIO_BOUND} - 44, true);
+    const played = await tx.audio.play({{ format: "wav", data }});
+    played.stop();
+    return await played.wait();
+"#
+    ));
+    assert_eq!(outcome, json!({ "ok": "stopped" }));
+    probe.closes(1);
+}
+
+#[test]
+fn a_write_as_large_as_the_audio_bound_reaches_the_host() {
+    let (outcome, probe) = ran(&format!(
+        r#"
+    const data = new Uint8Array({AUDIO_BOUND});
+    data.set(header());
+    const played = await tx.audio.play({{ format: "wav" }});
+    const written = await settled(played.write(data));
+    const rest = await settled(played.write(new Uint8Array(44)));
+    const over = await settled(played.write(new Uint8Array(0)));
+    played.stop();
+    return {{ written, rest, over, waited: await played.wait() }};
+"#
+    ));
+    assert_eq!(
+        outcome,
+        json!({ "ok": {
+            "written": "resolved",
+            "rest": "resolved",
+            "over": format!("Error: tx.audio failed: more than {AUDIO_BOUND} bytes written to the playback are waiting to be played"),
+            "waited": "stopped",
+        } })
+    );
+    probe.closes(1);
+}
+
+#[test]
+fn data_changed_while_the_request_is_checked_reaches_the_host_changed() {
+    let (outcome, probe) = ran(r#"
+    const data = pcm([16384, 16384]);
+    const played = await tx.audio.play({ format: "pcm", encoding: "s16le", get rate() { data.set(pcm([-16384, 8192])); return 8000; }, channels: 1, data });
+    return await played.wait();
+"#);
+    assert_eq!(outcome, json!({ "ok": "ended" }));
+    assert_eq!(probe.heard(), [-0.5, 0.25]);
 }
 
 const SHARED: &str = r#"

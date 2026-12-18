@@ -1,8 +1,11 @@
 type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
 
+type Genuine = (value: unknown) => value is Uint8Array;
+
 interface Wire {
   readonly asking: Asking;
   readonly notify: (kind: string, json: string) => void;
+  readonly genuine: Genuine;
 }
 
 interface Sounds {
@@ -23,7 +26,6 @@ const intrinsic = Object.freeze({
   promise: Promise,
   error: Error,
   typeError: TypeError,
-  bytes: Uint8Array,
 });
 
 const RATES = Object.freeze({ least: 1000, most: 384_000 });
@@ -72,16 +74,12 @@ const playing = (wire: Wire, request: unknown): Promise<unknown> => {
     return invalid(`tx.audio.play takes no request.${unknown} for the ${format} format`);
   }
   const data: unknown = intrinsic.read(request, "data");
-  if (data !== undefined && !(data instanceof intrinsic.bytes)) {
+  if (data !== undefined && !wire.genuine(data)) {
     return invalid("tx.audio.play expects request.data to be a Uint8Array");
   }
   const whole = data !== undefined;
-  let copy: Uint8Array | undefined;
-  if (data instanceof intrinsic.bytes) {
-    copy = new intrinsic.bytes(data);
-  }
   if (format === "wav") {
-    return wire.asking("play", intrinsic.stringify({ format, whole }), copy);
+    return wire.asking("play", intrinsic.stringify({ format, whole }), data);
   }
   const encoding: unknown = intrinsic.read(request, "encoding");
   const rate: unknown = intrinsic.read(request, "rate");
@@ -100,7 +98,7 @@ const playing = (wire: Wire, request: unknown): Promise<unknown> => {
     );
   }
   const json = intrinsic.stringify({ format, encoding, rate, channels, whole });
-  return wire.asking("play", json, copy);
+  return wire.asking("play", json, data);
 };
 
 const writing = (
@@ -109,14 +107,13 @@ const writing = (
   released: boolean,
   data: unknown,
 ): Promise<unknown> => {
-  if (!(data instanceof intrinsic.bytes)) {
+  if (!wire.genuine(data)) {
     return invalid("tx.audio expects write to be given a Uint8Array");
   }
   if (released) {
     return intrinsic.promise.reject(new intrinsic.error(OVER));
   }
-  const copy = new intrinsic.bytes(data);
-  return wire.asking("audio.write", intrinsic.stringify({ playback }), copy);
+  return wire.asking("audio.write", intrinsic.stringify({ playback }), data);
 };
 
 const played = (wire: Wire, playback: number): Playback => {
@@ -148,8 +145,12 @@ const played = (wire: Wire, playback: number): Playback => {
   });
 };
 
-const sounds = (asking: Asking, notify: (kind: string, json: string) => void): Sounds => {
-  const wire: Wire = { asking, notify };
+const sounds = (
+  asking: Asking,
+  notify: (kind: string, json: string) => void,
+  genuine: Genuine,
+): Sounds => {
+  const wire: Wire = { asking, notify, genuine };
   return intrinsic.freeze({
     play: (request: AudioRequest): Promise<Playback> =>
       guarded(() => playing(wire, request)) as Promise<Playback>,

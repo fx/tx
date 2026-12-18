@@ -11,9 +11,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation, Isolate,
-    Limits, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo, RESPONSE_BOUND, Reply, Streams,
-    Terminal, block_on, browsed_again, unopenable,
+    AUDIO_BOUND, CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation,
+    Isolate, Limits, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo, RESPONSE_BOUND, Reply,
+    Streams, Terminal, block_on, browsed_again, unopenable,
 };
 
 const SCREEN: &str = r#"
@@ -57,12 +57,36 @@ const hostile = (): Promise<unknown> => {
 };
 class Lying extends Uint8Array {
   [Symbol.iterator]() { return [7][Symbol.iterator](); }
+  get length() { return 1; }
+  get [Symbol.toStringTag]() { return "Lying"; }
 }
+const shaped = (given: any): Uint8Array | undefined => {
+  if (given.size !== undefined) return new Uint8Array(given.size);
+  if (given.shape === "view") return new Uint8Array(new Uint8Array([9, 9, 1, 2, 3, 9]).buffer, 2, 3);
+  if (given.shape === "detached") {
+    const buffer = new ArrayBuffer(3);
+    const view = new Uint8Array(buffer);
+    (buffer as any).transfer();
+    return view;
+  }
+  if (given.shape === "forged") return Object.create(Uint8Array.prototype);
+  if (given.shape === "iterated") return Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+  if (given.shape === "reprototyped") return Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null);
+  if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
+  return undefined;
+};
+const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
+  const bytes = shaped(given);
+  const request = bytes === undefined ? given : { ...given, [key]: bytes };
+  if (given.touched !== undefined) request.args = Object.defineProperty([...given.args ?? []], "toJSON", { value: () => { (bytes as Uint8Array).fill(given.touched); return given.args ?? []; } });
+  const asked = call(request);
+  if (given.mutated) (bytes as Uint8Array).fill(0);
+  return asked;
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
-    const request = order.fetch.binary ? { ...order.fetch, body: new Uint8Array(order.fetch.binary) } : order.fetch;
-    return tx.fetch(request).then((response) => ({
+    return sent(order.fetch, "body", tx.fetch).then((response) => ({
       status: response.status,
       headers: response.headers,
       text: response.text.length > 64 ? response.text.length : response.text,
@@ -71,8 +95,7 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) {
-    const request = order.exec.binary ? { ...order.exec, stdin: new (order.exec.lying ? Lying : Uint8Array)(order.exec.binary) } : order.exec;
-    return tx.exec(request).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
+    return sent(order.exec, "stdin", tx.exec).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
   }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
@@ -82,6 +105,7 @@ const act = (order: any): Promise<unknown> => {
     try { tx.browse(url); return "opened"; } catch (error) { return `${(error as Error).name}: ${(error as Error).message}`; }
   }));
   if (order.storage) return tx.storage.read("key");
+  if (order.imported) return import("./lib.ts").then((lib) => lib.value);
   if (order.hostile) return hostile();
   return Promise.resolve(null);
 };
@@ -142,6 +166,11 @@ impl Rig {
     fn new(grant: Grant) -> Self {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), SCREEN).expect("the entry is written");
+        fs::write(
+            market.path().join("lib.ts"),
+            "export const value = \"loaded\";\n",
+        )
+        .expect("the library is written");
         let (wake, woken) = mpsc::channel();
         let engine = Desktop::new("3.0.0-test", Limits::default()).serving(
             Some(Arc::new(move || {
@@ -937,6 +966,103 @@ fn bytes_given_as_stdin_reach_the_program_unchanged() {
 }
 
 #[test]
+fn stdin_is_the_elements_of_the_view_at_the_call() {
+    let mut rig = running(&["od", "wc"]);
+    let dumped = |stdout: &str| json!({ "ok": { "status": 0, "stdout": stdout, "stderr": "" } });
+    let od = |given: Value| {
+        let mut exec = json!({ "program": "od", "args": ["-An", "-v", "-tx1"] });
+        exec.as_object_mut()
+            .expect("an object")
+            .extend(given.as_object().expect("an object").clone());
+        json!({ "exec": exec })
+    };
+    assert_eq!(
+        rig.act(&od(json!({ "shape": "view" }))),
+        dumped(" 01 02 03\n")
+    );
+    assert_eq!(
+        rig.act(&od(json!({ "binary": [4, 5, 6], "mutated": true }))),
+        dumped(" 04 05 06\n")
+    );
+    assert_eq!(rig.act(&od(json!({ "shape": "detached" }))), dumped(""));
+    assert_eq!(
+        rig.act(&od(json!({ "binary": [4, 5, 6], "touched": 7 }))),
+        dumped(" 07 07 07\n")
+    );
+    assert_eq!(
+        rig.act(&od(json!({ "shape": "reprototyped" }))),
+        dumped(" 01 02 03\n")
+    );
+    for shape in ["forged", "iterated"] {
+        assert_eq!(
+            rig.act(&od(json!({ "shape": shape }))),
+            type_error("tx.exec expects request.stdin to be a string or a Uint8Array")
+        );
+    }
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "wc", "args": ["-c"], "size": AUDIO_BOUND } })),
+        dumped(&format!("{AUDIO_BOUND}\n"))
+    );
+}
+
+#[test]
+fn a_body_is_the_elements_of_the_view_at_the_call() {
+    let server = serve(|_| vec![response("200 OK", &[], b""); 4]);
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(fetching(&origin));
+    for given in [
+        json!({ "shape": "view" }),
+        json!({ "binary": [1, 2, 3], "lying": true }),
+        json!({ "binary": [1, 2, 3], "mutated": true }),
+        json!({ "shape": "reprototyped" }),
+        json!({ "shape": "forged" }),
+        json!({ "shape": "iterated" }),
+    ] {
+        let mut fetch = json!({ "url": format!("{origin}/bytes"), "method": "POST" });
+        fetch
+            .as_object_mut()
+            .expect("an object")
+            .extend(given.as_object().expect("an object").clone());
+        let shown = rig.act(&json!({ "fetch": fetch }));
+        if given["shape"] == "forged" || given["shape"] == "iterated" {
+            assert_eq!(
+                shown,
+                type_error("tx.fetch expects request.body to be a string or a Uint8Array")
+            );
+        } else {
+            assert_eq!(shown["ok"]["status"], 200, "{shown}");
+        }
+    }
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    for request in &requests {
+        assert!(request.ends_with("\n\u{1}\u{2}\u{3}"), "{request:?}");
+    }
+}
+
+#[test]
+fn a_detached_stdin_leaves_no_exception_behind() {
+    let mut rig = running(&["od"]);
+    let shown = rig.act(&json!({ "exec": { "program": "od", "shape": "detached" } }));
+    assert_eq!(shown["ok"]["status"], 0, "{shown}");
+    assert_eq!(
+        rig.act(&json!({ "imported": true })),
+        json!({ "ok": "loaded" })
+    );
+}
+
+#[test]
+fn a_detached_body_is_sent_empty() {
+    let server = serve(|_| vec![response("200 OK", &[], b"")]);
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(fetching(&origin));
+    let shown = rig.act(&json!({ "fetch": { "url": format!("{origin}/bytes"), "method": "POST", "shape": "detached" } }));
+    assert_eq!(shown["ok"]["status"], 200, "{shown}");
+    let requests = server.requests();
+    assert!(requests[0].ends_with("\r\n\n"), "{:?}", requests[0]);
+}
+
+#[test]
 fn a_malformed_request_or_an_unknown_program_rejects() {
     let mut rig = running(&["tx-no-such-program", "printf"]);
     let missing = rig.act(&json!({ "exec": { "program": "tx-no-such-program" } }));
@@ -1163,10 +1289,8 @@ fn every_failure_rejected() -> Value {
         "fetch trap",
         "headers getter",
         "headers trap",
-        "body trap",
         "exec getter",
         "exec trap",
-        "stdin trap",
         "spawn getter",
         "spawn trap",
     ];

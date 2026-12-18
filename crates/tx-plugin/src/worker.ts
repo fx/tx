@@ -1,6 +1,6 @@
 import { sounds } from "./audio.ts";
 import { type Ask, connect } from "./capabilities.ts";
-import { Channel, record, type Scope, type Settled, watch } from "./channel.ts";
+import { Channel, numbered, record, type Scope, type Settled, watch } from "./channel.ts";
 import { capped } from "./describe.ts";
 import { fetching } from "./fetch.ts";
 import { intrinsic } from "./intrinsic.ts";
@@ -44,7 +44,7 @@ const asker =
       state.browsed = true;
     }
     if (refused === undefined && kind !== "use" && kind !== "opening") {
-      channel.send("request", intrinsic.stringify([id, kind, json, bytes ?? null]));
+      channel.send("request", intrinsic.stringify([id, kind, json, numbered(bytes)]));
     }
     return refused;
   };

@@ -59,6 +59,18 @@ const watch = (promise: Promise<unknown>): (() => Settled) => {
   return () => settled;
 };
 
+const numbered = (given: Uint8Array | undefined): number[] | null => {
+  if (given === undefined) {
+    return null;
+  }
+  const length = intrinsic.apply(intrinsic.length, given, []);
+  const numbers: number[] = [];
+  for (let index = 0; index < length; index += 1) {
+    numbers[index] = given[index] as number;
+  }
+  return numbers;
+};
+
 export interface Scope {
   readonly postMessage: (message: string) => void;
   readonly addEventListener: Listen;
@@ -160,4 +172,4 @@ export class Channel {
 }
 
 export type { Settled };
-export { record, watch };
+export { numbered, record, watch };

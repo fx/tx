@@ -1,3 +1,7 @@
+const typed = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
+
+const measured = Reflect.getOwnPropertyDescriptor(typed, "length") as PropertyDescriptor;
+
 export const intrinsic = Object.freeze({
   stringify: JSON.stringify,
   parse: JSON.parse,
@@ -7,6 +11,8 @@ export const intrinsic = Object.freeze({
   defineProperty: Reflect.defineProperty,
   descriptor: Reflect.getOwnPropertyDescriptor,
   read: Reflect.get,
+  apply: Reflect.apply,
+  length: measured.get as () => number,
   construct: Reflect.construct,
   string: String,
   hasOwn: Object.hasOwn,
