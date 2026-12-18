@@ -1066,7 +1066,9 @@ interface Playback {
 - A playback ends with its plugin exactly as a [spawned program](#running-programs) does: when the plugin fails, is reloaded or exits, or the command it was started in ends, and for a plugin given the [stop notice](#stopping) when the stop ends. A command that plays a sound awaits `wait()` before returning. A handle kept past that still answers: `write()` rejects and `wait()` resolves with `"stopped"` unless the playback had already ended.
 - A handle is not plain data, so it cannot be passed to another plugin.
 
-The desktop opens the output device at the first `play` and closes it once the last playback has ended, so a plugin that plays nothing opens nothing. When the device fails or is disconnected, its playbacks stop, and the next `play` opens it again. The web refuses `tx.audio` for now, as a capability the target does not provide.
+The desktop opens the output device at the first `play` and closes it once the last playback has ended, so a plugin that plays nothing opens nothing. When the device fails or is disconnected, its playbacks stop, and the next `play` opens it again.
+
+On the web, sound plays through the browser's Web Audio, in one audio context for your plugin that the first `play` opens and that closes once the last playback has ended; if the browser stops it, its playbacks stop and the next `play` opens a new one. A browser plays sound only once the page has been clicked or a key pressed on it, so until then `play` rejects at once and says so; start sound from a key or a click, or show the error and let the user try again. Answering the approval request with a key counts. A browser that offers no Web Audio refuses `tx.audio` as a capability the target does not provide.
 
 ```ts
 tx.command(async (): Promise<number> => {
@@ -1092,7 +1094,7 @@ tx.command(async (): Promise<number> => {
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.audio` is refused for now, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.audio` plays only once the page has been clicked or a key pressed on it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -1431,7 +1433,7 @@ The web target runs the same plugins in a browser that provides WebGPU or WebGL 
 
 The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address cannot give a plugin arguments, because a link is written by whoever sends it. A name that no exported plugin owns is reported as unknown.
 
-The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn`, `tx.audio` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
+The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn` and `tx.grid.print` are refused, `tx.audio` plays only once the page has been clicked or a key pressed on it, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
 
 ## The demonstration marketplace
 
