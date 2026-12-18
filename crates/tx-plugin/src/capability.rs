@@ -197,7 +197,7 @@ pub struct ExecRequest {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: Option<String>,
-    pub stdin: Option<String>,
+    pub stdin: Option<Vec<u8>>,
     pub attach: bool,
 }
 
@@ -240,7 +240,7 @@ impl FetchRequest {
 }
 
 impl ExecRequest {
-    pub fn parse(json: &str) -> Result<Self, String> {
+    pub fn parse(json: &str, bytes: Option<Vec<u8>>) -> Result<Self, String> {
         let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
         let program = text(&value, "program").ok_or(MALFORMED)?;
         let mut args = Vec::new();
@@ -253,7 +253,10 @@ impl ExecRequest {
             program,
             args,
             cwd: optional(&value, "cwd")?,
-            stdin: optional(&value, "stdin")?,
+            stdin: match optional(&value, "stdin")? {
+                Some(stdin) => Some(stdin.into_bytes()),
+                None => bytes,
+            },
             attach: value
                 .get("attach")
                 .and_then(Value::as_bool)
@@ -550,12 +553,22 @@ mod tests {
             r#"{"program": "p", "args": [1]}"#,
             r#"{"program": "p", "stdin": 1}"#,
         ] {
-            assert_eq!(ExecRequest::parse(json).err(), malformed, "{json}");
+            assert_eq!(ExecRequest::parse(json, None).err(), malformed, "{json}");
         }
         assert_eq!(
             FetchRequest::parse(r#"{"url": "u", "body": "text"}"#, Some(vec![1]))
                 .map(|request| request.body),
             Ok(Some(b"text".to_vec()))
+        );
+        assert_eq!(
+            ExecRequest::parse(r#"{"program": "p", "stdin": "text"}"#, Some(vec![1]))
+                .map(|request| request.stdin),
+            Ok(Some(b"text".to_vec()))
+        );
+        assert_eq!(
+            ExecRequest::parse(r#"{"program": "p"}"#, Some(vec![0, 255]))
+                .map(|request| request.stdin),
+            Ok(Some(vec![0, 255]))
         );
         assert_eq!(
             FetchRequest::parse(r#"{"url": "u", "headers": {"a": "b"}}"#, None)

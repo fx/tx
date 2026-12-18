@@ -269,7 +269,7 @@ interface ExecRequest {
   program: string;
   args?: readonly string[];
   cwd?: string;
-  stdin?: string;
+  stdin?: string | Uint8Array;
   attach?: boolean;
 }
 

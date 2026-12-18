@@ -824,7 +824,7 @@ impl Page {
             "close" => self.close(&asked.json),
             "taken" => self.taken_by(&asked.json),
             "exec" => {
-                let outcome = ExecRequest::parse(&asked.json)
+                let outcome = ExecRequest::parse(&asked.json, asked.bytes)
                     .and_then(|request| self.gate.exec(context, &request))
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);

@@ -34,6 +34,7 @@ const probes: Record<string, (input: any) => Promise<unknown>> = {
   body: (input) => tx.fetch({ url: "https://api.example.com/", body: input }),
   exec: (input) => tx.exec(input),
   args: (input) => tx.exec({ program: "printf", args: input }),
+  stdin: (input) => tx.exec({ program: "printf", stdin: input }),
 };
 const hostile = (): Promise<unknown> => {
   const outcomes: Record<string, string> = {};
@@ -66,7 +67,8 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) {
-    return tx.exec(order.exec).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
+    const request = order.exec.binary ? { ...order.exec, stdin: new Uint8Array(order.exec.binary) } : order.exec;
+    return tx.exec(request).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
   }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
@@ -900,6 +902,33 @@ fn a_program_runs_without_a_shell_with_its_arguments_exactly() {
 }
 
 #[test]
+fn bytes_given_as_stdin_reach_the_program_unchanged() {
+    let mut rig = running(&["cat", "od", "wc"]);
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "cat", "binary": [104, 0, 105] } })),
+        json!({ "ok": { "status": 0, "stdout": "h\u{0}i", "stderr": "" } })
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "od", "args": ["-An", "-v", "-tx1"], "binary": [0, 255, 254, 195, 40, 10, 128] } })),
+        json!({ "ok": { "status": 0, "stdout": " 00 ff fe c3 28 0a 80\n", "stderr": "" } })
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "cat", "binary": [] } })),
+        json!({ "ok": { "status": 0, "stdout": "", "stderr": "" } })
+    );
+    assert_eq!(
+        rig.act(
+            &json!({ "exec": { "program": "wc", "args": ["-c"], "binary": vec![7; 200_000] } })
+        ),
+        json!({ "ok": { "status": 0, "stdout": "200000\n", "stderr": "" } })
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "sh", "binary": [1] } })),
+        error("tx.exec is refused: \"sh\" is not a program the plugin declared")
+    );
+}
+
+#[test]
 fn a_malformed_request_or_an_unknown_program_rejects() {
     let mut rig = running(&["tx-no-such-program", "printf"]);
     let missing = rig.act(&json!({ "exec": { "program": "tx-no-such-program" } }));
@@ -925,7 +954,15 @@ fn a_malformed_request_or_an_unknown_program_rejects() {
         ),
         (
             json!({ "program": "printf", "cwd": 1 }),
-            "tx.exec expects request.cwd and request.stdin to be strings",
+            "tx.exec expects request.cwd to be a string",
+        ),
+        (
+            json!({ "program": "printf", "stdin": 1 }),
+            "tx.exec expects request.stdin to be a string or a Uint8Array",
+        ),
+        (
+            json!({ "program": "printf", "stdin": [1] }),
+            "tx.exec expects request.stdin to be a string or a Uint8Array",
         ),
         (
             json!({ "program": "printf", "attach": "yes" }),
@@ -969,6 +1006,13 @@ fn a_headless_command_waits_for_its_program_and_may_attach_it() {
     );
     assert_eq!(
         rig.command(&json!({ "exec": { "program": "true", "attach": true, "stdin": "x" } })),
+        [
+            json!({ "error": "tx.exec is refused: attach cannot be combined with stdin" })
+                .to_string()
+        ]
+    );
+    assert_eq!(
+        rig.command(&json!({ "exec": { "program": "true", "attach": true, "binary": [0] } })),
         [
             json!({ "error": "tx.exec is refused: attach cannot be combined with stdin" })
                 .to_string()
@@ -1114,10 +1158,12 @@ fn every_failure_rejected() -> Value {
         "body trap",
         "exec getter",
         "exec trap",
+        "stdin trap",
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
         "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
+        "stdin",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

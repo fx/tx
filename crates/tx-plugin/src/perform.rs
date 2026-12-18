@@ -423,13 +423,13 @@ fn collect(stream: Box<dyn Read + Send>, group: Pid) -> thread::JoinHandle<Optio
     })
 }
 
-fn feed(stdin: Option<ChildStdin>, text: Option<String>) {
-    if let (Some(mut stdin), Some(text)) = (stdin, text) {
-        drop(stdin.write_all(text.as_bytes()));
+fn feed(stdin: Option<ChildStdin>, input: Option<Vec<u8>>) {
+    if let (Some(mut stdin), Some(input)) = (stdin, input) {
+        drop(stdin.write_all(&input));
     }
 }
 
-fn finish(mut child: Child, program: &str, stdin: Option<String>) -> Outcome {
+fn finish(mut child: Child, program: &str, stdin: Option<Vec<u8>>) -> Outcome {
     let group = Pid::from_child(&child);
     let input = child.stdin.take();
     let stdout = child.stdout.take();
@@ -735,7 +735,7 @@ impl Host {
             "stream" => self.fetch(id, json, bytes, true),
             "close" => self.close(json),
             "taken" => self.taken(json),
-            "exec" => self.exec(id, context, json),
+            "exec" => self.exec(id, context, json, bytes),
             "storage" => block_on(stored(
                 &self.gate,
                 self.shelf.as_deref().map(|shelf| shelf as &dyn Shelf),
@@ -784,8 +784,14 @@ impl Host {
         Ok(())
     }
 
-    fn exec(&self, id: u32, context: Context, json: &str) -> Result<(), String> {
-        let request = ExecRequest::parse(json)?;
+    fn exec(
+        &self,
+        id: u32,
+        context: Context,
+        json: &str,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        let request = ExecRequest::parse(json, bytes)?;
         self.gate.exec(context, &request)?;
         self.complete(id, move || exec(request));
         Ok(())
