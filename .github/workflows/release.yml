@@ -150,11 +150,16 @@ jobs:
             echo "version=${RELEASE_VERSION}"
           } >> "$GITHUB_OUTPUT"
 
-  # A release build that already ran on this tree, such as the release pull
-  # request's, made and checked the very files this run would build. The CI
-  # run that started this workflow has already run the validation task on the
-  # released commit. Reuse is only a shortcut: if this job fails for any
-  # reason, the build job builds the candidates instead.
+  # A release build dispatched on a commit with this tree, such as the one
+  # dispatched on the release pull request, made and checked the very files
+  # this run would build. Only dispatched runs are taken: a dispatched run
+  # executes the workflow in the commit it checked out, so its tree being the
+  # released one means it ran the released release-build.yml, whereas a
+  # pull_request run executes the workflow of the merge with its base branch,
+  # which a branch writer could have altered. The CI run that started this
+  # workflow has already run the validation task on the released commit.
+  # Reuse is only a shortcut: if this job fails for any reason, the build job
+  # builds the candidates instead.
   reuse:
     name: Find candidates built from the released tree
     needs: release
@@ -170,7 +175,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_SHA: ${{ needs.release.outputs.sha }}
     steps:
-      - name: Download the candidates of a release build of this tree
+      - name: Download the candidates of a release build dispatched on this tree
         id: find
         run: |
           set -euo pipefail
@@ -184,8 +189,8 @@ jobs:
             [[ "$run_id" =~ ^[0-9]+$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]] || continue
             head_tree=$(gh api "/repos/${GH_REPO}/git/commits/${head_sha}" --jq .tree.sha) || continue
             [[ "$head_tree" == "$tree" ]] || continue
-            run=$(gh api "/repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.workflow_id, .conclusion] | @tsv') || continue
-            [[ "$run" == "${workflow_id}"$'\t'"success" ]] || continue
+            run=$(gh api "/repos/${GH_REPO}/actions/runs/${run_id}" --jq '[.workflow_id, .event, .conclusion] | @tsv') || continue
+            [[ "$run" == "${workflow_id}"$'\t'"workflow_dispatch"$'\t'"success" ]] || continue
             rm -rf candidates
             gh run download "$run_id" --name release-candidates --dir candidates || continue
             [[ -f candidates/SOURCE_TREE && "$(< candidates/SOURCE_TREE)" == "$tree" ]] || continue
@@ -193,7 +198,7 @@ jobs:
             echo "reused=true" >> "$GITHUB_OUTPUT"
             exit 0
           done <<<"$runs"
-          echo "No release build of tree ${tree} has candidates left; building them now."
+          echo "No release build dispatched on tree ${tree} has candidates left; building them now."
       - name: Hand the candidates to the publish job
         if: steps.find.outputs.reused == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
