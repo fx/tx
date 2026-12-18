@@ -1421,6 +1421,28 @@ mod tests {
     }
 
     #[test]
+    fn plugins_asking_while_the_device_opens_share_the_one_it_opens() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, PCM, None), Ok(()));
+        rig.probe.asks(1);
+        assert_eq!(
+            beside.started(1, WHOLE, Some(samples(&[8192, 8192]))),
+            Ok(())
+        );
+        rig.unanswered();
+        beside.unanswered();
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Ok(()));
+        assert_eq!(beside.outcome(1), Ok(()));
+        assert_eq!(rig.write(1, &samples(&[8192, -8192])), Ok(()));
+        assert_eq!(rig.probe.pull(2), [0.5, 0.0]);
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.probe.opened(), 1);
+    }
+
+    #[test]
     fn a_playback_already_over_does_not_wait_behind_another_opener() {
         let mut rig = rig();
         let mut beside = rig.beside();
