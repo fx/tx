@@ -11,11 +11,13 @@ use crate::{fixtures, page::Page};
 const PATIENCE: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(25);
 const INACTIVE: &str = "tx.audio could not start the playback: the browser plays sound only once the page has been clicked or a key pressed on it";
+const REFUSED: &str = "tx.audio could not play the sound: refused for the test";
+const UNREPORTED: &str = "Object.defineProperty(Navigator.prototype, \"userActivation\", { get: () => undefined, configurable: true }); window.txAudio.hold = true;";
 const WITHOUT_WEB_AUDIO: &str =
     "Object.defineProperty(window, \"AudioContext\", { value: undefined, configurable: true });";
 
 const RECORDER: &str = r#"(() => {
-  const recorded = { contexts: [], started: [], stopped: 0 };
+  const recorded = { contexts: [], started: [], stopped: 0, fail: 0, hold: false, quiet: false };
   Object.defineProperty(window, "txAudio", { value: recorded });
   const Native = window.AudioContext;
   window.AudioContext = class extends Native {
@@ -23,12 +25,25 @@ const RECORDER: &str = r#"(() => {
       super({ ...options, sampleRate: RATE });
       recorded.contexts.push(this);
     }
+    resume() {
+      return recorded.hold ? new Promise(() => {}) : super.resume();
+    }
+    get onstatechange() {
+      return super.onstatechange;
+    }
+    set onstatechange(handler) {
+      super.onstatechange = recorded.quiet ? null : handler;
+    }
   };
   for (const prototype of [AudioBufferSourceNode.prototype, AudioScheduledSourceNode.prototype]) {
     for (const name of ["start", "stop"]) {
       if (!Object.prototype.hasOwnProperty.call(prototype, name)) continue;
       const original = prototype[name];
       prototype[name] = function (...args) {
+        if (name === "start" && recorded.fail > 0) {
+          recorded.fail -= 1;
+          throw new Error("refused for the test");
+        }
         if (name === "stop") {
           recorded.stopped += 1;
         } else {
@@ -182,7 +197,95 @@ fn hearing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     notes.push(played(&mut page, before, 0.5, 4800, 2)?);
     page.close()?;
     notes.extend(refused(context)?);
+    notes.extend(faults(context)?);
     Ok(notes)
+}
+
+fn closed(page: &mut Page<'_>, what: &str) -> Result<(), String> {
+    until(
+        page,
+        what,
+        "window.txAudio.contexts.length > 0 && window.txAudio.contexts.every((context) => context.state === \"closed\")",
+    )
+}
+
+fn faults(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let url = context.server.address("?plugin=audible");
+    let mut notes = Vec::new();
+    let mut page = Page::prepared(
+        context.browser,
+        &url,
+        TALL,
+        &[&recorder(48_000), UNREPORTED],
+    )?;
+    let began = Instant::now();
+    displays(&mut page, "start 1: Error", INACTIVE)?;
+    closed(&mut page, "the context a held start opened to close")?;
+    notes.push(format!(
+        "without a reported user activation, a start held past the bound was refused after {} ms and its context closed",
+        began.elapsed().as_millis()
+    ));
+    page.close()?;
+    let mut page = Page::prepared(context.browser, &url, TALL, &[&recorder(48_000)])?;
+    displays(&mut page, "start 1: Error", INACTIVE)?;
+    page.click()?;
+    page.evaluate("window.txAudio.fail = 1")?;
+    page.key(&letter("w").down)?;
+    let whole = format!("whole 1: Error: {REFUSED}");
+    displays(&mut page, "whole 1: Error", &whole)?;
+    closed(
+        &mut page,
+        "the context of a playback that could not be scheduled to close",
+    )?;
+    notes.push(whole);
+    page.evaluate("window.txAudio.fail = 1")?;
+    page.key(&letter("f").down)?;
+    let failing = format!("failing 1: Error: {REFUSED}, then stopped");
+    displays(&mut page, "failing 1: Error", &failing)?;
+    closed(
+        &mut page,
+        "the context of a write that could not be scheduled to close",
+    )?;
+    notes.push(failing);
+    notes.push(unannounced(&mut page)?);
+    let contexts = number(&mut page, "window.txAudio.contexts.length")?;
+    heard(&mut page, "u", "unwaited 1: started")?;
+    until(
+        &mut page,
+        "the context of a playback nobody waited for to close",
+        &format!(
+            "window.txAudio.contexts.length === {} && window.txAudio.contexts.at(-1).state === \"closed\"",
+            contexts + 1
+        ),
+    )?;
+    notes.push(String::from(
+        "a playback nobody waited for closed its context once it ended",
+    ));
+    page.close()?;
+    Ok(notes)
+}
+
+fn unannounced(page: &mut Page<'_>) -> Result<String, String> {
+    page.evaluate("window.txAudio.quiet = true")?;
+    page.key(&letter("l").down)?;
+    displays(page, "long 1: written", "long 1: written")?;
+    let contexts = number(page, "window.txAudio.contexts.length")?;
+    page.evaluate("window.txAudio.contexts.at(-1).close().then(() => true)")?;
+    heard(page, "w", "whole 2: ended")?;
+    displays(page, "long 1: stopped", "long 1: stopped after writing")?;
+    if number(page, "window.txAudio.contexts.length")? != contexts + 1 {
+        return Err(String::from(
+            "a play after an unannounced close did not open a new context",
+        ));
+    }
+    page.evaluate("window.txAudio.quiet = false")?;
+    closed(
+        page,
+        "the context opened after an unannounced close to close",
+    )?;
+    Ok(String::from(
+        "a play after a close the page had not yet announced stopped the playbacks on the closed context and played on a new one",
+    ))
 }
 
 fn kinds(page: &mut Page<'_>) -> Result<Vec<String>, String> {

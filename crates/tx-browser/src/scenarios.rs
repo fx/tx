@@ -52,7 +52,7 @@ pub const SCENARIOS: [(&str, Scenario); 43] = [
         sounded,
     ),
     (
-        "an approved plugin plays whole data at the lowest and highest rates, a WAV file written in pieces, two playbacks at once, a stop and data it cannot decode through Web Audio, converted to the context's rate in segments that never overlap; a context closed under a playback stops it and the next play opens another, F8 stops a playback and closes its context, a play before any click or key press is refused and opens nothing, and an undeclared plugin and a page without Web Audio are refused",
+        "an approved plugin plays whole data at the lowest and highest rates, a WAV file written in pieces, two playbacks at once, a stop and data it cannot decode through Web Audio, converted to the context's rate in segments that never overlap; a context closed under a playback stops it and the next play opens another, F8 stops a playback and closes its context, a play before any click or key press is refused and opens nothing, an undeclared plugin and a page without Web Audio are refused, a start held past its bound without a reported user activation is refused, a play or write whose segment cannot be scheduled rejects and closes its context, a play after a close not yet announced plays on a new context, and a playback nobody waits for closes its context once it ends",
         audio::audible,
     ),
     (

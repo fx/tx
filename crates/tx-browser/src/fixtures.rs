@@ -297,7 +297,7 @@ tx.mount({
 });
 "#;
 
-const AUDIBLE_PLUGIN: &str = r#"const order = ["start", "whole", "high", "pieces", "two", "stop", "undecodable", "long"];
+const AUDIBLE_PLUGIN: &str = r#"const order = ["start", "whole", "high", "pieces", "two", "stop", "undecodable", "long", "failing", "unwaited"];
 const lines: Record<string, string> = {};
 const runs: Record<string, number> = {};
 const show = (label: string, text: string): void => {
@@ -385,6 +385,17 @@ const keys: Record<string, () => void> = {
       return `${written}, then ${await playback.wait()}`;
     }),
   l: () => report("long", () => streamed("long")),
+  f: () =>
+    report("failing", async () => {
+      const playback = await tx.audio.play(mono(8000));
+      const written = await playback.write(steady(800, 16384)).then(() => "written", failed);
+      return `${written}, then ${await playback.wait()}`;
+    }),
+  u: () =>
+    report("unwaited", async () => {
+      await tx.audio.play({ ...mono(8000), data: steady(800, 16384) });
+      return "started";
+    }),
 };
 tx.mount({
   view: () => ({
