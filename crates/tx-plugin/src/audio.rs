@@ -18,8 +18,8 @@ use crate::{
     capability::{Delivery, UNKNOWN},
     flow::{Arrival, Flow},
     perform::Post,
-    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout, narrowed},
-    track::{CLOSED, ENDED, OVER, STOPPED, finished, over_bound},
+    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout},
+    track::{CLOSED, ENDED, OVER, STOPPED, blended, finished, over_bound, stepped},
 };
 
 pub type Task = Box<dyn FnOnce() + Send>;
@@ -372,24 +372,14 @@ impl Feed {
             return None;
         }
         let to = self.to.get();
-        let weight = f64::from(self.phase) / f64::from(to);
-        let ahead = if self.ahead.is_empty() {
-            &self.current
-        } else {
-            &self.ahead
-        };
         self.out.clear();
-        self.out
-            .extend(self.current.iter().zip(ahead).map(|(now, next)| {
-                narrowed(f64::from(*now) + (f64::from(*next) - f64::from(*now)) * weight)
-            }));
-        let mut phase = u64::from(self.phase) + u64::from(self.from);
-        while phase >= u64::from(to) {
-            phase -= u64::from(to);
+        blended(&self.current, &self.ahead, self.phase, to, &mut self.out);
+        let (phase, steps) = stepped(self.phase, self.from, to);
+        for _ in 0..steps {
             mem::swap(&mut self.current, &mut self.ahead);
             self.queue.fill(&mut self.ahead);
         }
-        self.phase = u32::try_from(phase).unwrap_or_default();
+        self.phase = phase;
         self.emitted = 1;
         self.out.first().copied()
     }

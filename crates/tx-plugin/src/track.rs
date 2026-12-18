@@ -45,6 +45,38 @@ pub struct Segment {
     pub charge: usize,
 }
 
+pub(crate) fn blended(now: &[f32], next: &[f32], phase: u32, to: u32, out: &mut Vec<f32>) {
+    let weight = f64::from(phase) / f64::from(to);
+    let next = if next.is_empty() { now } else { next };
+    out.extend(now.iter().zip(next).map(|(now, next)| {
+        narrowed(f64::from(*now) + (f64::from(*next) - f64::from(*now)) * weight)
+    }));
+}
+
+pub(crate) fn stepped(phase: u32, from: u32, to: u32) -> (u32, u32) {
+    let position = u64::from(phase) + u64::from(from);
+    let to = u64::from(to.max(1));
+    (
+        u32::try_from(position % to).unwrap_or_default(),
+        u32::try_from(position / to).unwrap_or(u32::MAX),
+    )
+}
+
+#[must_use]
+pub fn resumed(next: u64, now: u64, lead: u64, idle: bool) -> u64 {
+    if idle || next < now {
+        next.max(now.saturating_add(lead))
+    } else {
+        next
+    }
+}
+
+struct Chunk {
+    samples: Vec<f32>,
+    head: usize,
+    tail: usize,
+}
+
 #[derive(Default)]
 struct Frame {
     samples: Vec<f32>,
@@ -52,17 +84,20 @@ struct Frame {
 }
 
 impl Frame {
-    fn fill(&mut self, chunks: &mut VecDeque<(Vec<f32>, usize)>, cursor: &mut usize, width: usize) {
+    fn fill(&mut self, chunks: &mut VecDeque<Chunk>, cursor: &mut usize, width: usize) {
         self.samples.clear();
         self.charge = 0;
-        let Some((samples, charge)) = chunks.front() else {
+        let Some(chunk) = chunks.front() else {
             return;
         };
+        if *cursor == 0 {
+            self.charge = chunk.head;
+        }
         self.samples
-            .extend(samples.iter().skip(*cursor).take(width).copied());
+            .extend(chunk.samples.iter().skip(*cursor).take(width).copied());
         *cursor += width;
-        if *cursor >= samples.len() {
-            self.charge = *charge;
+        if *cursor >= chunk.samples.len() {
+            self.charge += chunk.tail;
             *cursor = 0;
             chunks.pop_front();
         }
@@ -72,11 +107,13 @@ impl Frame {
 pub struct Track {
     decoder: Option<Decoder>,
     pending: usize,
-    chunks: VecDeque<(Vec<f32>, usize)>,
+    carried: usize,
+    chunks: VecDeque<Chunk>,
     cursor: usize,
     layout: Option<Layout>,
     to: u32,
     phase: u32,
+    steps: u32,
     current: Frame,
     ahead: Frame,
     released: usize,
@@ -91,11 +128,13 @@ impl Track {
         Self {
             decoder,
             pending: 0,
+            carried: 0,
             chunks: VecDeque::new(),
             cursor: 0,
             layout: None,
             to: to.max(1),
             phase: 0,
+            steps: 0,
             current: Frame::default(),
             ahead: Frame::default(),
             released: 0,
@@ -117,7 +156,11 @@ impl Track {
         match decoded {
             Some(Decoded { layout, samples }) => {
                 track.layout = Some(layout);
-                track.chunks.push_back((samples, charge));
+                track.chunks.push_back(Chunk {
+                    samples,
+                    head: 0,
+                    tail: charge,
+                });
                 track.queued = charge;
             }
             None => track.over = Some(ENDED),
@@ -139,7 +182,8 @@ impl Track {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.admitted(bytes.len().max(1))?;
+        let charge = bytes.len().max(1);
+        self.admitted(charge)?;
         let decoder = self.decoder.as_mut().ok_or(CLOSED.to_owned())?;
         let pushed = match decoder.push(bytes) {
             Ok(pushed) => pushed,
@@ -148,15 +192,26 @@ impl Track {
                 return Err(reason);
             }
         };
+        let framing = decoder.framing();
         let held = decoder.held();
-        let charge = pushed.as_ref().map_or(0, |Decoded { layout, samples }| {
-            samples.len() * layout.sample.width()
-        });
-        let pending = mem::replace(&mut self.pending, held);
-        self.queued = (self.queued + held + charge).saturating_sub(pending);
+        let partial = framing && held > 0;
+        let header = if framing { 0 } else { held };
+        let pending = mem::replace(&mut self.pending, header);
+        self.queued = (self.queued + header).saturating_sub(pending);
+        let chunked = pushed.is_some();
         if let Some(Decoded { layout, samples }) = pushed {
             self.layout = Some(layout);
-            self.chunks.push_back((samples, charge));
+            self.chunks.push_back(Chunk {
+                samples,
+                head: mem::take(&mut self.carried),
+                tail: if partial { 0 } else { charge },
+            });
+        }
+        if partial {
+            self.carried += charge;
+        }
+        if partial || chunked {
+            self.queued += charge;
         }
         Ok(())
     }
@@ -187,6 +242,7 @@ impl Track {
         self.current = Frame::default();
         self.ahead = Frame::default();
         self.pending = 0;
+        self.carried = 0;
         self.released = 0;
         self.queued = 0;
         self.scheduled = 0;
@@ -243,25 +299,23 @@ impl Track {
                     return false;
                 }
             }
-            if self.phase < to {
+            if self.steps == 0 {
                 break;
             }
-            self.phase -= to;
+            self.steps -= 1;
             self.released += self.current.charge;
             mem::swap(&mut self.current, &mut self.ahead);
             self.ahead.samples.clear();
             self.ahead.charge = 0;
         }
-        let weight = f64::from(self.phase) / f64::from(to);
-        let ahead = if self.ahead.samples.is_empty() {
-            &self.current.samples
-        } else {
-            &self.ahead.samples
-        };
-        out.extend(self.current.samples.iter().zip(ahead).map(|(now, next)| {
-            narrowed(f64::from(*now) + (f64::from(*next) - f64::from(*now)) * weight)
-        }));
-        self.phase += layout.rate;
+        blended(
+            &self.current.samples,
+            &self.ahead.samples,
+            self.phase,
+            to,
+            out,
+        );
+        (self.phase, self.steps) = stepped(self.phase, layout.rate, to);
         true
     }
 
@@ -293,7 +347,9 @@ impl Track {
 
 #[cfg(test)]
 mod tests {
-    use super::{CLOSED, ENDED, OVER, STOPPED, Segment, Track, finished, over_bound};
+    use super::{
+        CLOSED, ENDED, OVER, STOPPED, Segment, Track, finished, over_bound, resumed, stepped,
+    };
     use crate::{
         capability::UNKNOWN,
         sound::{AUDIO_BOUND, Format, Layout, Sample},
@@ -375,20 +431,20 @@ mod tests {
         assert_eq!(track.segment(10), None);
         assert_eq!(track.queued, 10);
         assert_eq!(track.write(&file[10..45]), Ok(()));
-        assert_eq!(track.queued, 1);
+        assert_eq!(track.queued, 35);
         assert_eq!(track.write(&[]), Ok(()));
         assert_eq!(track.write(&file[45..]), Ok(()));
-        assert_eq!(track.queued, 4);
-        assert_eq!(track.segment(10), Some(segment(&[0.5], 0)));
+        assert_eq!(track.queued, 39);
+        assert_eq!(track.segment(10), Some(segment(&[0.5], 36)));
         assert_eq!(track.write(&samples(&[4096])), Ok(()));
-        assert_eq!(track.segment(10), Some(segment(&[-0.25], 4)));
+        assert_eq!(track.segment(10), Some(segment(&[-0.25], 3)));
         assert_eq!(track.close(), Ok(()));
         assert_eq!(track.close(), Ok(()));
         assert_eq!(track.write(&[0, 0]), Err(CLOSED.to_owned()));
         assert_eq!(track.segment(10), Some(segment(&[0.125], 2)));
         assert_eq!(track.segment(10), None);
-        assert_eq!(track.queued, 6);
-        for charge in [0, 4] {
+        assert_eq!(track.queued, 41);
+        for charge in [36, 3] {
             track.played(charge);
             assert_eq!(track.over(), None);
         }
@@ -418,21 +474,24 @@ mod tests {
     }
 
     #[test]
-    fn a_write_ending_part_way_through_a_frame_stays_charged_until_its_frame_plays() {
+    fn a_write_ending_part_way_through_a_frame_stays_charged_whole_until_that_frame_plays() {
         let mut track = Track::streamed(pcm(8000, 1), 8000);
-        assert_eq!(track.write(&samples(&[16_384, 0])[..3]), Ok(()));
+        let bytes = samples(&[16_384, 0, -16_384]);
+        assert_eq!(track.write(&bytes[..3]), Ok(()));
         assert_eq!(track.queued, 3);
         assert_eq!(track.segment(1), None);
         assert_eq!(track.write(&vec![0; AUDIO_BOUND - 2]), Err(over_bound()));
-        assert_eq!(track.write(&[0]), Ok(()));
-        assert_eq!(track.queued, 4);
-        assert_eq!(track.close(), Ok(()));
-        assert_eq!(
-            drained(&mut track, 1),
-            [segment(&[0.5], 0), segment(&[0.0], 2)]
-        );
+        assert_eq!(track.write(&bytes[3..5]), Ok(()));
+        assert_eq!(track.write(&bytes[5..]), Ok(()));
+        assert_eq!(track.queued, 6);
+        assert_eq!(track.segment(1), Some(segment(&[0.5], 0)));
+        assert_eq!(track.segment(1), Some(segment(&[0.0], 0)));
         track.played(0);
-        track.played(2);
+        track.played(0);
+        assert_eq!(track.queued, 6);
+        assert_eq!(track.close(), Ok(()));
+        assert_eq!(drained(&mut track, 1), [segment(&[-0.5], 3)]);
+        track.played(3);
         assert_eq!((track.over(), track.queued), (Some(ENDED), 0));
     }
 
@@ -528,7 +587,7 @@ mod tests {
     #[test]
     fn the_lowest_and_highest_rates_convert_continuously_into_common_device_rates() {
         for (from, channels) in [(1000_u32, 2_u16), (384_000, 1)] {
-            for to in [44_100_u32, 48_000] {
+            for to in [1000_u32, 44_100, 48_000, 384_000] {
                 let input = ramp(usize::try_from(from).expect("a count"), channels);
                 let bytes = samples(&input);
                 let mut track = Track::streamed(pcm(from, channels), to);
@@ -572,6 +631,58 @@ mod tests {
                 }
                 assert_eq!((track.over(), track.queued), (Some(ENDED), 0));
             }
+        }
+    }
+
+    #[test]
+    fn conversion_between_the_lowest_and_highest_rates_keeps_its_position_over_long_playbacks() {
+        for (from, to) in [
+            (1000_u32, 384_000_u32),
+            (384_000, 1000),
+            (383_999, 48_000),
+            (384_000, 44_100),
+        ] {
+            let outputs = u64::from(to) * 30;
+            let mut phase = 0;
+            let mut consumed = 0_u64;
+            for _ in 0..outputs {
+                let (next, steps) = stepped(phase, from, to);
+                assert!(next < to);
+                phase = next;
+                consumed += u64::from(steps);
+            }
+            let position = outputs * u64::from(from);
+            assert_eq!(consumed, position / u64::from(to), "{from} into {to}");
+            assert_eq!(
+                u64::from(phase),
+                position % u64::from(to),
+                "{from} into {to}"
+            );
+        }
+        assert_eq!(stepped(383_999, 384_000, 384_000), (383_999, 1));
+        assert_eq!(stepped(999, 384_000, 1000), (999, 384));
+        assert_eq!(stepped(0, 1000, 0), (0, 1000));
+    }
+
+    #[test]
+    fn an_expired_cursor_restarts_ahead_of_the_clock_so_segments_never_overlap() {
+        assert_eq!(resumed(0, 0, 960, true), 960);
+        assert_eq!(resumed(4800, 1000, 960, true), 4800);
+        assert_eq!(resumed(4800, 1000, 960, false), 4800);
+        assert_eq!(resumed(4800, 4800, 960, false), 4800);
+        assert_eq!(resumed(4800, 9000, 960, false), 9960);
+        let mut end = 0;
+        for (now, idle) in [
+            (0, true),
+            (100, false),
+            (4000, false),
+            (20_000, false),
+            (20_100, false),
+            (50_000, true),
+        ] {
+            let at = resumed(end, now, 960, idle);
+            assert!(at >= end && at >= now, "{at} at {now}");
+            end = at + 4800;
         }
     }
 }

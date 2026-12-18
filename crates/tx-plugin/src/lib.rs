@@ -78,7 +78,7 @@ pub use storage::{
     Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit, alters,
     large_total, large_value, long_key, many_keys, stored,
 };
-pub use track::{Segment, Track, Whole};
+pub use track::{Segment, Track, Whole, resumed};
 pub use tx_json::Name;
 pub use worker::{Answer, Asked, Fetch, Script};
 
