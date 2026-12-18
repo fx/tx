@@ -10,6 +10,7 @@
 - Screen handlers: `open`, `key` and `event` return `void` by contract (UI § Screens). `open` is called before the first `view`, and a promise a handler returns is not awaited and does not delay a view; a rejection still fails the plugin. An asynchronous result reaches the screen through the redraw on its delivery. Viewing a screen whose async `open` has not settled is not a finding.
 - Empty cell lists: an empty `cells` array is not a list of cells (Dialogs § Select Request). An option declaring a `label` alongside `cells: []` has declared exactly one shape and is accepted; an option with only `cells: []` has declared neither and is rejected. No separate validation of an empty cell list exists or is wanted, so accepting the first is not a finding.
 - Version: Release Please writes one version into the Rust workspace and `package.json`, a test holds the two equal, and the release build stamps it into the packaged plugin API declarations. Do not flag code that takes the tx version from the workspace (`CARGO_PKG_VERSION`).
+- Workflow lint rules: `project-paginated-list` and `project-workflow-run` read a step's `run` as this repo's workflows write it, an unquoted key with unquoted literal arguments. Quoted keys or flags, and a job `env` entry named `run`, are not findings.
 
 ## tx 3 rules
 
