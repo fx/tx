@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    fs,
+    fs, io,
     num::NonZero,
     rc::Rc,
     sync::{
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     Closer, Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Lost, Offer, Opened,
-    Plugin, Reply, Speaker, Speakers, Streams, Terminal,
+    Plugin, Reply, Speaker, Speakers, Streams, Task, Terminal,
 };
 
 const PRELUDE: &str = r#"
@@ -68,6 +68,8 @@ struct Probe {
     live: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
     heard: Arc<Mutex<Vec<f32>>>,
+    held: Arc<AtomicBool>,
+    opening: bool,
 }
 
 impl Speaker for Probe {
@@ -95,8 +97,13 @@ impl Speaker for Probe {
         let done = Arc::new(AtomicBool::new(false));
         let pulling = Arc::clone(&done);
         let heard = Arc::clone(&self.heard);
+        let held = Arc::clone(&self.held);
         thread::spawn(move || {
             while !pulling.load(Ordering::SeqCst) {
+                if held.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
                 let block: Vec<f32> = (&mut source).take(256).collect();
                 heard
                     .lock()
@@ -117,6 +124,14 @@ impl Speaker for Probe {
                 closer: Some(closer),
             }),
         })
+    }
+
+    fn run(&self, task: Task) -> io::Result<()> {
+        thread::Builder::new().spawn(task)?;
+        if self.opening {
+            self.asks(1);
+        }
+        Ok(())
     }
 }
 
@@ -615,10 +630,13 @@ fn two_plugins_play_at_once_on_one_device() {
         assert_eq!(rig.pressed("play"), "resolved");
     }
     assert_eq!(probe.opened.load(Ordering::SeqCst), 1);
+    probe.held.store(true, Ordering::SeqCst);
     for rig in [&mut first, &mut second] {
         assert_eq!(rig.pressed("write"), "resolved");
     }
+    probe.held.store(false, Ordering::SeqCst);
     probe.hears(1.0);
+    assert_eq!(probe.heard(), [1.0]);
     let Rig { isolate, .. } = first;
     drop(isolate);
     assert_eq!(second.pressed("write"), "resolved");
@@ -687,7 +705,7 @@ tx.mount({
   },
 });
 tx.command(async (invocation) => {
-  pending = tx.audio.play(stream);
+  pending = tx.audio.play({ ...stream, data: pcm([16384]) });
   invocation.open();
   return 0;
 });
@@ -695,13 +713,17 @@ tx.command(async (invocation) => {
 
 #[test]
 fn a_play_still_opening_when_its_command_hands_over_resolves_stopped() {
-    let probe = Probe::default();
+    let probe = Probe {
+        opening: true,
+        ..Probe::default()
+    };
     let gate = probe.gated();
     let mut rig = rigged(allowed(), probe, HANDED);
     let ending = rig
         .isolate
         .command(&invocation(), Box::new(Recorded::default()));
     assert_eq!(ending, Ok(Ending::Open(Vec::new())));
+    assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 0);
     gate.send(()).expect("the device is opening");
     assert_eq!(
         rig.isolate
@@ -716,5 +738,33 @@ fn a_play_still_opening_when_its_command_hands_over_resolves_stopped() {
         Some(rig.seen()).filter(|seen| !seen.is_empty())
     });
     assert_eq!(seen.as_deref(), Some("stopped"));
-    rig.probe.closes(rig.probe.opened.load(Ordering::SeqCst));
+    rig.probe.closes(1);
+    assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.probe.heard(), Vec::<f32>::new());
+}
+
+#[test]
+fn a_play_still_opening_when_its_command_ends_plays_nothing() {
+    let probe = Probe {
+        opening: true,
+        ..Probe::default()
+    };
+    let gate = probe.gated();
+    let mut rig = rigged(
+        allowed(),
+        probe,
+        r#"
+tx.command(async (invocation) => {
+  void tx.audio.play({ ...stream, data: pcm([16384]) });
+  invocation.out(JSON.stringify("started"));
+  return 0;
+});
+"#,
+    );
+    assert_eq!(rig.command(), json!("started"));
+    assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 0);
+    gate.send(()).expect("the device is opening");
+    rig.probe.closes(1);
+    assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.probe.heard(), Vec::<f32>::new());
 }
