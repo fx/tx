@@ -20,9 +20,9 @@ Hand the bytes a plugin gives `tx.fetch`, `tx.exec`, `tx.spawn` and `tx.audio` t
 
 This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
-- New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both, and the web target MUST be tested through the built bundle in a real browser engine, under WebGPU and under WebGL 2.
+- New observable behavior MUST have automated tests; the behavior this change sets MUST be the same on the desktop and the web, tested natively on the desktop and, for the web worker's conversion of the bytes into its message, in the worker harness (`crates/tx-plugin/tests/worker.rs`).
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
-- Data as large as the bound on one playback MUST be tested reaching the host through `tx.audio` and through `tx.exec` at the default memory bound; the bytes taken MUST be tested for a view onto part of a buffer, a subclass that overrides its iterator, its length and its tag, an array changed after the call, a detached array and an object that only claims to be a `Uint8Array`, on the desktop and the web.
+- Data as large as the bound on one playback MUST be tested reaching the host through `tx.audio` and through `tx.exec` at the default memory bound; the bytes taken MUST be tested for a view onto part of a buffer, a subclass that overrides its iterator, its length and its tag, an array changed after the request is handed to the host, a detached array, an object that only claims to be a `Uint8Array` — made from `Uint8Array.prototype`, with or without an iterator of its own — and a `Uint8Array` whose prototype was replaced, on the desktop and the web.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
 - A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
 - Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
@@ -33,14 +33,14 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Functional requirements
 
-- The bytes a capability takes from a `Uint8Array` MUST be the elements of the view at the moment of the call — its own offset and length into its buffer, whatever a subclass defines for iterating, its length or its tag — and none from a detached array. Changing the array after the call MUST NOT change what reaches the host.
+- The bytes a capability takes from a `Uint8Array` MUST be the elements of the view when the request is handed to the host — its own offset and length into its buffer, whatever a subclass defines for iterating, its length or its tag — and none from a detached array. Changing the array after the request is handed to the host MUST NOT change what reaches it. The capability checks and serialises the rest of the request first, so plugin code that runs during that check, such as a `toJSON` or a getter, can still change the array; that changes only what the plugin itself sends.
 - On the desktop, the bytes MUST cross to the host without being expanded inside the isolate, and MUST cost the plugin's memory nothing beyond the plugin's own array.
-- A value that only claims to be a `Uint8Array`, such as an object whose prototype is `Uint8Array.prototype`, MUST still make the call reject with a `TypeError`, and every other check and error of `tx.fetch`, `tx.exec`, `tx.spawn` and `tx.audio` MUST stay as it is.
+- Whether a value is a `Uint8Array` MUST be decided by the value, not by its prototype, at every capability that takes bytes: a value that only claims to be one, such as an object made from `Uint8Array.prototype` with an iterator of its own, MUST make the call reject with a `TypeError` and send nothing, a `Uint8Array` whose prototype was replaced MUST be taken as one, and every other check and error of `tx.fetch`, `tx.exec`, `tx.spawn` and `tx.audio` MUST stay as it is.
 - On the web, the message the worker sends the page MUST stay as it is, and MUST carry the same bytes the desktop host is given.
 
 ## Design
 
-The runtime passes the plugin's `Uint8Array` itself to the host when it is one — which it tells by the tag `%TypedArray%.prototype` reports, read through the getter it captured before any plugin code ran, so a subclass cannot change the answer — and otherwise copies it into a new `Uint8Array`, which throws the `TypeError` it throws today for an object that is not one. The copies `tx.audio` and `tx.exec` made before handing the array over are dropped, since the host now takes the elements of the view itself.
+The runtime decides whether a value is a `Uint8Array` with one predicate, shared by every capability that takes bytes: the tag `%TypedArray%.prototype` reports for the value, read through the getter it captured before any plugin code ran, which answers from the value itself — a subclass and a replaced prototype cannot change it — and which a value that is not a typed array answers with `undefined`; should it throw, the value is not one either. A value the predicate accepts is passed to the host as it is; any other value takes the path it takes today for a value that is not a `Uint8Array`, so the call rejects with the same `TypeError`. Nothing is copied into a new `Uint8Array`, which would build one from whatever a forged object's iterator yields. The copies `tx.audio` and `tx.exec` made before handing the array over are dropped, since the host now takes the elements of the view itself, when the request is handed to it.
 
 On the desktop the host takes the array as a typed array and copies the elements of its view into memory of its own before any JavaScript runs again, so the copy is the host's and a later change to the array cannot reach it. A detached array has no elements and gives no bytes.
 
@@ -49,7 +49,7 @@ On the web the worker still sends the page an array of numbers in its JSON messa
 ### Decisions
 
 - **One exception to the rule against `unsafe` code.** The engine binding offers the bytes of a typed array only through an `unsafe` call, because the slice it returns is valid only until JavaScript runs again. The desktop host reads them in one function that does nothing but copy the slice into a vector, and that function carries `#[expect(unsafe_code, reason = "…")]`, the one exception form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows. No JavaScript runs while the slice is alive.
-- **The tag, not `instanceof`, decides whether to copy.** `instanceof` is answered by the prototype chain a plugin controls; the tag getter answers from the array itself.
+- **The tag, not `instanceof`, decides what is a `Uint8Array`.** `instanceof` is answered by the prototype chain a plugin controls, so it accepts an object made from `Uint8Array.prototype` and refuses a `Uint8Array` whose prototype was replaced; the tag getter answers from the value itself.
 
 ### Non-Goals
 
@@ -60,7 +60,7 @@ On the web the worker still sends the page an array of numbers in its JSON messa
 
 ## Tasks
 
-- [x] Pass the plugin's `Uint8Array` to the host, copying only what is not a genuine one, drop the copies in `tx.audio` and `tx.exec`, take the bytes on the desktop as a typed array copied out at the call, and build the web's array of numbers from the view; tests for data as large as the bound on one playback through `tx.audio` and `tx.exec`, and for a view onto part of a buffer, a lying subclass, a later change, a detached array and a forged object, on the desktop and the web
+- [x] Decide what is a `Uint8Array` by its tag in one predicate every capability that takes bytes uses, pass the plugin's `Uint8Array` to the host as it is when the request is handed to it, drop the copies in `tx.audio` and `tx.exec`, take the bytes on the desktop as a typed array copied out when the request is handed to it, and build the web's array of numbers from the view; tests for data as large as the bound on one playback through `tx.audio` and `tx.exec`, and for a view onto part of a buffer, a lying subclass, a later change, a detached array, a forged object with and without its own iterator, and a `Uint8Array` with a replaced prototype, on the desktop and the web
 - [x] State in the Plugin System spec how bytes are taken from a `Uint8Array`
 
 ## References
