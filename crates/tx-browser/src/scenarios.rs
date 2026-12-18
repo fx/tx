@@ -2094,6 +2094,12 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
         "spawned:",
         "a browser cannot run a local program",
     )?;
+    page.key(&letter("a").down)?;
+    let played = displays(
+        &mut page,
+        "played:",
+        "this target does not provide the audio capability",
+    )?;
     page.key(&letter("s").down)?;
     displays(&mut page, "stored:", "stored: absent")?;
     let before = server.requests().len();
@@ -2129,8 +2135,8 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     let separate = displays(&mut page, "stored:", "stored: absent")?;
     page.close()?;
     Ok(vec![
-        fetched, bounced, ran, piped, spawned, wrote, reloaded, big, listed, kept, twin, apart,
-        separate,
+        fetched, bounced, ran, piped, spawned, played, wrote, reloaded, big, listed, kept, twin,
+        apart, separate,
     ])
 }
 

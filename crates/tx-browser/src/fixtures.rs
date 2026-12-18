@@ -281,6 +281,7 @@ tx.mount({
     if (key.key === "x") return report("ran", tx.exec({ program: "printf", args: ["ran"] }).then((ran) => ran.stdout));
     if (key.key === "i") return report("piped", tx.exec({ program: "printf", stdin: new Uint8Array([0, 255]) }).then((ran) => ran.stdout));
     if (key.key === "n") return report("spawned", tx.spawn({ program: "printf" }).then((spawned) => spawned.wait()).then((ran) => ran.stdout));
+    if (key.key === "a") return report("played", tx.audio.play({ format: "wav" }).then(() => "playing"));
     if (key.key === "s") return report("stored", tx.storage.read("key").then((value) => value === undefined ? "absent" : JSON.stringify(value)));
     if (key.key === "w") return report("wrote", tx.storage.write("key", { kept: "value" }).then(() => "written"));
     if (key.key === "v") return report("wrote", tx.storage.write("key", "twin").then(() => "twin"));
@@ -1386,7 +1387,7 @@ impl Deployment {
             {
                 "name": "granted",
                 "entry": "index.ts",
-                "capabilities": { "fetch": [origin], "exec": ["printf"], "storage": true },
+                "capabilities": { "fetch": [origin], "exec": ["printf"], "storage": true, "audio": true },
             },
             { "name": "twin", "entry": "index.ts", "capabilities": { "storage": true } },
         ] });
