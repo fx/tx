@@ -10,7 +10,7 @@ use std::{
 };
 
 use rquickjs::{
-    Atom, Context, Ctx, Exception, Filter, Function, Object, Persistent, Runtime, TypedArray,
+    Context, Ctx, Exception, Filter, Function, Object, Persistent, Runtime, TypedArray,
     Value as JsValue, context::EvalOptions,
 };
 use serde_json::{Value, json};
@@ -134,7 +134,30 @@ impl Fetch for Sent {
 
 type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
-type Outbox = Rc<RefCell<Vec<Posted>>>;
+enum Cloned {
+    Copied(Posted),
+    Shared {
+        header: String,
+        view: Persistent<TypedArray<'static, u8>>,
+    },
+}
+
+type Outbox = Rc<RefCell<Vec<Cloned>>>;
+
+const SHARED: &str = r#"(() => {
+  const apply = Reflect.apply;
+  const typed = Reflect.getPrototypeOf(Uint8Array.prototype);
+  const viewed = Reflect.getOwnPropertyDescriptor(typed, "buffer").get;
+  const sized = Reflect.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get;
+  return (view) => {
+    try {
+      apply(sized, apply(viewed, view, []), []);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+})()"#;
 
 #[expect(
     unsafe_code,
@@ -144,46 +167,86 @@ fn cloned(bytes: &TypedArray<'_, u8>) -> Option<Vec<u8>> {
     unsafe { bytes.as_bytes() }.map(<[u8]>::to_vec)
 }
 
-fn posted<'js>(ctx: &Ctx<'js>, message: &JsValue<'js>) -> rquickjs::Result<Posted> {
+fn member(value: JsValue<'_>) -> rquickjs::Result<Member<TypedArray<'_, u8>>> {
+    Ok(match value.as_string() {
+        Some(text) => Member::Text(text.to_string()?),
+        None => TypedArray::<u8>::from_value(value).map_or(Member::Other, Member::Bytes),
+    })
+}
+
+fn enumerated<'js>(
+    object: &Object<'js>,
+) -> rquickjs::Result<Vec<(String, Member<TypedArray<'js, u8>>)>> {
+    let mut members = Vec::new();
+    if object.is_array() {
+        members.push((String::from("length"), Member::Other));
+    }
+    for key in object.own_keys::<String>(Filter::new().string().enum_only()) {
+        let key = key?;
+        let value: JsValue = object.get(key.as_str())?;
+        members.push((key, member(value)?));
+    }
+    Ok(members)
+}
+
+fn posted<'js>(
+    ctx: &Ctx<'js>,
+    shared: &Function<'js>,
+    message: &JsValue<'js>,
+) -> rquickjs::Result<Cloned> {
     if let Some(text) = message.as_string() {
-        return Ok(Posted::Text(text.to_string()?));
+        return Ok(Cloned::Copied(Posted::Text(text.to_string()?)));
     }
     let Some(object) = message.as_object() else {
-        return Ok(Posted::Unreadable);
+        return Ok(Cloned::Copied(Posted::Unreadable));
     };
-    let mut members = Vec::new();
-    for key in object.own_keys::<Atom>(Filter::new().string().symbol()) {
-        let key = key?;
-        let name = match key.to_value()?.as_string() {
-            Some(text) => text.to_string()?,
-            None => String::new(),
-        };
-        let value: JsValue = object.get(key)?;
-        let member = match value.as_string() {
-            Some(text) => Member::Text(text.to_string()?),
-            None => TypedArray::<u8>::from_value(value).map_or(Member::Other, Member::Bytes),
-        };
-        members.push((name, member));
+    let Some((header, array)) = Posted::shaped(enumerated(object)?) else {
+        return Ok(Cloned::Copied(Posted::Unreadable));
+    };
+    let Some(array) = array else {
+        return Ok(Cloned::Copied(Posted::Request {
+            header,
+            bytes: None,
+        }));
+    };
+    if shared.call::<_, bool>((array.clone(),))? {
+        return Ok(Cloned::Shared {
+            header,
+            view: Persistent::save(ctx, array),
+        });
     }
-    let Some((header, array)) = Posted::shaped(members) else {
-        return Ok(Posted::Unreadable);
-    };
-    let bytes = array
-        .map(|array| {
-            cloned(&array)
-                .ok_or_else(|| Exception::throw_type(ctx, "DataCloneError: a detached array"))
+    let bytes = cloned(&array)
+        .ok_or_else(|| Exception::throw_type(ctx, "DataCloneError: a detached array"))?;
+    Ok(Cloned::Copied(Posted::Request {
+        header,
+        bytes: Some(bytes),
+    }))
+}
+
+fn delivered(ctx: &Ctx<'_>, outbox: &Outbox) -> Vec<Posted> {
+    outbox
+        .borrow_mut()
+        .drain(..)
+        .map(|sent| match sent {
+            Cloned::Copied(posted) => posted,
+            Cloned::Shared { header, view } => Posted::Request {
+                header,
+                bytes: cloned(&view.restore(ctx).expect("the shared view")),
+            },
         })
-        .transpose()?;
-    Ok(Posted::Request { header, bytes })
+        .collect()
 }
 
 fn poster<'js>(ctx: &Ctx<'js>, outbox: &Outbox) -> rquickjs::Result<Function<'js>> {
     let outbox = Rc::clone(outbox);
+    let detector: Function = ctx.eval(SHARED)?;
+    let detector = Persistent::save(ctx, detector);
     Function::new(
         ctx.clone(),
         move |ctx: Ctx<'js>, message: JsValue<'js>| -> rquickjs::Result<()> {
-            let posted = posted(&ctx, &message)?;
-            outbox.borrow_mut().push(posted);
+            let shared = detector.clone().restore(&ctx)?;
+            let sent = posted(&ctx, &shared, &message)?;
+            outbox.borrow_mut().push(sent);
             Ok(())
         },
     )
@@ -468,7 +531,8 @@ impl Page {
         let script = &self.script;
         let harness = &self.harness;
         let rejections = &self.rejections;
-        self.context.with(|ctx| {
+        let outbox = &self.sent;
+        let messages = self.context.with(|ctx| {
             let harness = harness.clone().restore(&ctx).expect("the harness");
             send(&ctx, script, &harness);
             drop(ctx.catch());
@@ -487,12 +551,13 @@ impl Page {
                 }
             }
             drop(ctx.catch());
+            delivered(&ctx, outbox)
         });
         self.deadline.set(None);
         if self.expired.get() {
             return Err(self.script.overdue());
         }
-        Ok(self.sent.borrow().clone())
+        Ok(messages)
     }
 
     fn answers(&mut self, messages: Vec<Posted>) -> Option<Answer> {
@@ -1560,7 +1625,6 @@ fn the_entry_module_waits_for_the_page_to_begin_and_a_late_beginning_is_not_char
         "",
     )
     .expect("the worker reports ready");
-    assert_eq!(*page.sent.borrow(), [Posted::Text(String::from(READY))]);
     assert_eq!(page.asked, []);
     std::thread::sleep(limits.time * 4);
     page.begun().expect("the plugin starts");
@@ -1996,6 +2060,16 @@ const shaped = (given: any): Uint8Array | undefined => {
     (buffer as any).transfer();
     return view;
   }
+  if (given.shape === "shared") {
+    const data = new Uint8Array(new SharedArrayBuffer(3));
+    data.set([1, 2, 3]);
+    return data;
+  }
+  if (given.shape === "sharedView") {
+    const data = new Uint8Array(new SharedArrayBuffer(6), 2, 3);
+    new Uint8Array(data.buffer).set([9, 9, 1, 2, 3, 9]);
+    return data;
+  }
   if (given.shape === "forged") return Object.create(Uint8Array.prototype);
   if (given.shape === "iterated") return Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
   if (given.shape === "reprototyped") return Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null);
@@ -2253,6 +2327,16 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
         ),
         (json!({ "shape": "detached" }), Some(Vec::new())),
         (json!({ "shape": "reprototyped" }), Some(vec![1, 2, 3])),
+        (json!({ "shape": "shared" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "shape": "shared", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "sharedView" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "shape": "sharedView", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
     ] {
         for (kind, mut order) in [
             ("fetch", json!({ "url": "https://api.example.com/" })),
@@ -2365,7 +2449,7 @@ fn the_harness_posts_what_a_structured_clone_would_and_refuses_a_detached_array(
     let runtime = Runtime::new().expect("a runtime");
     let context = Context::full(&runtime).expect("a context");
     let outbox = Outbox::default();
-    context.with(|ctx| {
+    let messages = context.with(|ctx| {
         let post = poster(&ctx, &outbox).expect("a send function");
         ctx.globals().set("post", post).expect("post is installed");
         let _: () = ctx
@@ -2390,6 +2474,12 @@ post(Object.assign([], { request: "[16]", bytes: new Uint8Array([1]) }));
 post(Object.defineProperty({ request: "[17]" }, "hidden", { value: 1 }));
 post(Object.defineProperty({ request: "[18]" }, "hidden", { value: "text" }));
 post({ request: "[19]", [Symbol("extra")]: 1 });
+post(Object.defineProperty({ request: "[20]", bytes: new Uint8Array([3]) }, "hidden", { value: new Uint8Array([4]) }));
+post(Object.defineProperty([], "request", { value: "[21]" }));
+const shared = new Uint8Array(new SharedArrayBuffer(4), 1, 2);
+shared.set([5, 6]);
+post({ request: "[22]", bytes: shared });
+shared.fill(8);
 "#,
             )
             .expect("the messages are posted");
@@ -2403,9 +2493,10 @@ post({ request: "[19]", [Symbol("extra")]: 1 });
             .and_then(rquickjs::Exception::message)
             .unwrap_or_default();
         assert_eq!(thrown, "DataCloneError: a detached array");
+        delivered(&ctx, &outbox)
     });
     assert_eq!(
-        *outbox.borrow(),
+        messages,
         [
             Posted::Text(String::from("text")),
             Posted::Unreadable,
@@ -2429,9 +2520,27 @@ post({ request: "[19]", [Symbol("extra")]: 1 });
             Posted::Unreadable,
             Posted::Unreadable,
             Posted::Unreadable,
+            Posted::Request {
+                header: String::from("[17]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[18]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[19]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[20]"),
+                bytes: Some(vec![3]),
+            },
             Posted::Unreadable,
-            Posted::Unreadable,
-            Posted::Unreadable,
+            Posted::Request {
+                header: String::from("[22]"),
+                bytes: Some(vec![8, 8]),
+            },
         ]
     );
 }
@@ -2501,6 +2610,31 @@ fn a_posted_object_is_a_request_only_with_exactly_its_text_and_optionally_its_by
 }
 
 #[test]
+fn the_page_refuses_a_request_with_any_other_own_key_enumerable_or_not_symbols_included() {
+    let request = (String::from("request"), Member::Text(String::from("[7]")));
+    let bytes = (String::from("bytes"), Member::Bytes(vec![1, 2]));
+    for extra in [
+        (String::from("hidden"), Member::Other),
+        (String::from("hidden"), Member::Text(String::from("text"))),
+        (String::from("hidden"), Member::Bytes(vec![3])),
+        (String::new(), Member::Other),
+        (String::new(), Member::Text(String::from("text"))),
+        (String::from("length"), Member::Other),
+    ] {
+        assert_eq!(
+            Posted::shaped([request.clone(), extra.clone()]),
+            None,
+            "{extra:?}"
+        );
+        assert_eq!(
+            Posted::shaped([request.clone(), bytes.clone(), extra.clone()]),
+            None,
+            "{extra:?}"
+        );
+    }
+}
+
+#[test]
 fn on_the_web_a_playback_write_takes_the_elements_of_the_view_at_the_call() {
     let mut page = asking(Grant {
         audio: true,
@@ -2517,6 +2651,14 @@ fn on_the_web_a_playback_write_takes_the_elements_of_the_view_at_the_call() {
             Some(vec![1, 2, 3]),
         ),
         (json!({ "shape": "detached" }), Some(Vec::new())),
+        (
+            json!({ "shape": "shared", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "shape": "sharedView", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
     ] {
         assert_eq!(page.order(&json!({ "write": given })), Reply::Waiting);
         let play = page.asked().remove(0);

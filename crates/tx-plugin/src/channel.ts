@@ -59,11 +59,30 @@ const watch = (promise: Promise<unknown>): (() => Settled) => {
   return () => settled;
 };
 
+const shared = (buffer: ArrayBufferLike): boolean => {
+  const measure = intrinsic.shared;
+  if (measure === undefined) {
+    return false;
+  }
+  try {
+    intrinsic.apply(measure, buffer, []);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const cloneable = (given: Uint8Array): Uint8Array => {
-  if (intrinsic.apply(intrinsic.length, given, []) === 0) {
+  const length = intrinsic.apply(intrinsic.length, given, []);
+  if (length === 0) {
     return new intrinsic.bytes();
   }
-  return given;
+  if (!shared(intrinsic.apply(intrinsic.buffer, given, []))) {
+    return given;
+  }
+  const copy = new intrinsic.bytes(length);
+  intrinsic.apply(intrinsic.set, copy, [given]);
+  return copy;
 };
 
 type Message = string | object;
