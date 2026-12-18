@@ -1965,6 +1965,7 @@ const act = (order: any): Promise<unknown> => {
     if (order.play.mutated) (data as Uint8Array).fill(0);
     return asked;
   }
+  if (order.write) return tx.audio.play({ format: "wav" }).then((played) => sent(order.write, "data", (request) => played.write(request.data)));
   if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
@@ -2241,6 +2242,48 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
             assert_eq!(page.asked(), []);
             assert_eq!(page.shown(), json!({ "error": message }), "{kind} {shape}");
         }
+    }
+}
+
+#[test]
+fn on_the_web_a_playback_write_takes_the_elements_of_the_view_at_the_call() {
+    let mut page = asking(Grant {
+        audio: true,
+        ..Grant::default()
+    });
+    for (given, bytes) in [
+        (json!({ "shape": "view" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "binary": [1, 2, 3], "lying": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "binary": [1, 2, 3], "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "detached" }), Some(Vec::new())),
+    ] {
+        assert_eq!(page.order(&json!({ "write": given })), Reply::Waiting);
+        let play = page.asked().remove(0);
+        assert_eq!(play.kind, "play");
+        page.complete(Completion {
+            id: play.id,
+            outcome: Ok(Delivery::value(Value::Null)),
+        })
+        .expect("the playback starts");
+        let written = page.asked().remove(0);
+        assert_eq!(written.kind, "audio.write");
+        assert_eq!(
+            serde_json::from_str::<Value>(&written.json).expect("JSON"),
+            json!({ "playback": play.id }),
+        );
+        assert_eq!(written.bytes, bytes, "{given}");
+        page.complete(Completion {
+            id: written.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the write is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }));
     }
 }
 

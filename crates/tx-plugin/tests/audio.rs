@@ -546,6 +546,32 @@ fn whole_data_as_large_as_the_audio_bound_reaches_the_host() {
 }
 
 #[test]
+fn a_write_as_large_as_the_audio_bound_reaches_the_host() {
+    let (outcome, probe) = ran(&format!(
+        r#"
+    const data = new Uint8Array({AUDIO_BOUND});
+    data.set(header());
+    const played = await tx.audio.play({{ format: "wav" }});
+    const written = await settled(played.write(data));
+    const rest = await settled(played.write(new Uint8Array(44)));
+    const over = await settled(played.write(new Uint8Array(0)));
+    played.stop();
+    return {{ written, rest, over, waited: await played.wait() }};
+"#
+    ));
+    assert_eq!(
+        outcome,
+        json!({ "ok": {
+            "written": "resolved",
+            "rest": "resolved",
+            "over": format!("Error: tx.audio failed: more than {AUDIO_BOUND} bytes written to the playback are waiting to be played"),
+            "waited": "stopped",
+        } })
+    );
+    probe.closes(1);
+}
+
+#[test]
 fn data_changed_while_the_request_is_checked_reaches_the_host_changed() {
     let (outcome, probe) = ran(r#"
     const data = pcm([16384, 16384]);
