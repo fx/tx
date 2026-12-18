@@ -71,8 +71,8 @@ impl Process {
     fn halt(&self) {
         let mut state = self.state();
         if !state.reaped() {
-            state.feed = None;
             stop(self.group);
+            state.feed = None;
         }
     }
 
