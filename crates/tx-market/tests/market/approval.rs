@@ -122,6 +122,7 @@ fn declared_origins_are_compared_in_canonical_form() {
         clipboard: true,
         browse: true,
         storage: true,
+        audio: true,
         plugins: true,
         ..Capabilities::default()
     };
@@ -362,7 +363,7 @@ fn browse_is_shown_recorded_and_withheld_until_approved() {
 #[test]
 fn the_request_marks_only_what_is_new_since_the_last_approval() {
     let everything = declaring(
-        r#"{"clipboard": true, "browse": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "plugins": true}"#,
+        r#"{"clipboard": true, "browse": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "audio": true, "plugins": true}"#,
     );
     let manifest = parsed(&everything);
     let fresh = request("tools", &manifest, &Record::default());
@@ -392,6 +393,7 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
             STATEMENT,
             "      git",
             "      jq (new)",
+            "    audio: play sound (new)",
             "    plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access (new)",
         ]
     );
@@ -400,6 +402,8 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
     assert_eq!(shown.names(), "fetcher");
     shown.grant(&mut record);
     assert!(request("tools", &manifest, &record).is_empty());
+    let kept = Record::parse(record.to_text().as_bytes()).expect("the record reads back");
+    assert!(kept.approved("fetcher").audio);
     for broken in [
         json!({}),
         json!({ "marketplace": "tools" }),

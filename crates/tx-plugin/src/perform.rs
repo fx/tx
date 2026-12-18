@@ -35,10 +35,12 @@ use crate::capability::{
 };
 use crate::{
     Listener,
+    audio::{Playing, Speakers},
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
+    sound::AudioRequest,
     spawn::Running,
     stop::{Stop, refused_while_stopping},
     storage::{Shelf, stored},
@@ -551,6 +553,7 @@ pub(crate) struct Host {
     client: OnceCell<Result<Client, String>>,
     sleeps: RefCell<Sleeps>,
     running: RefCell<Running>,
+    playing: RefCell<Playing>,
     clock: Clocked,
     stop: Option<Stop>,
     _poke: Option<Listener>,
@@ -578,6 +581,7 @@ impl Host {
         shelf: Option<Shelved>,
         clock: Clocked,
         stop: Option<Stop>,
+        speaker: Speakers,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let poke = stop.as_ref().map(|stop| {
@@ -604,6 +608,7 @@ impl Host {
             client: OnceCell::new(),
             sleeps: RefCell::default(),
             running: RefCell::default(),
+            playing: RefCell::new(Playing::new(speaker)),
             clock,
             stop,
             _poke: poke,
@@ -722,6 +727,7 @@ impl Host {
     pub(crate) fn forget(&self) {
         self.sleeps.borrow_mut().clear();
         self.running.borrow().clear();
+        self.playing.borrow().clear();
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
@@ -729,6 +735,11 @@ impl Host {
 
     fn expect(&self) {
         self.outstanding.set(self.outstanding.get() + 1);
+    }
+
+    fn answered(&self, id: u32, outcome: Outcome) {
+        self.expect();
+        self.post.post(Arrival::new(id, Flow::Once, outcome));
     }
 
     fn complete(&self, id: u32, work: impl FnOnce() -> Outcome + Send + 'static) {
@@ -804,6 +815,16 @@ impl Host {
             "kill" => self.running.borrow().kill(json),
             "release" => self.running.borrow_mut().release(json),
             "wait" => self.running.borrow().wait(id, json).map(|()| self.expect()),
+            "play" => self.play(id, json, bytes),
+            "audio.write" => self
+                .playing
+                .borrow_mut()
+                .write(json, bytes)
+                .map(|()| self.answered(id, Ok(Delivery::value(Value::Null)))),
+            "audio.close" => self.playing.borrow().close(json),
+            "audio.stop" => self.playing.borrow().stop(json),
+            "audio.wait" => self.playing.borrow().wait(id, json).map(|()| self.expect()),
+            "audio.release" => self.playing.borrow_mut().release(json),
             "storage" => block_on(stored(
                 &self.gate,
                 self.shelf.as_deref().map(|shelf| shelf as &dyn Shelf),
@@ -876,6 +897,16 @@ impl Host {
         Ok(())
     }
 
+    fn play(&self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
+        let request = AudioRequest::parse(json)?;
+        self.gate.audio()?;
+        self.playing
+            .borrow_mut()
+            .play(id, request, bytes, self.post.clone())?;
+        self.answered(id, Ok(Delivery::value(Value::Null)));
+        Ok(())
+    }
+
     fn fetch(
         &self,
         id: u32,
@@ -914,6 +945,7 @@ mod tests {
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
         Identity, Stopping,
+        audio::{Lost, Opened, Speaker, Speakers},
         capability::{
             Context, Delivery, Effect, Gate, Grant, Origins, Outcome, PluginInfo, Target, UNKNOWN,
             unprovided,
@@ -939,6 +971,18 @@ mod tests {
         Arc::new(Ticking::default())
     }
 
+    struct Unplugged;
+
+    impl Speaker for Unplugged {
+        fn open(&self, _: Lost) -> Result<Opened, String> {
+            Err(String::from("no device"))
+        }
+    }
+
+    fn unplugged() -> Speakers {
+        Arc::new(Unplugged)
+    }
+
     fn timed(grant: Grant, clock: Clocked) -> Host {
         Host::new(
             Gate::new(grant, Target::Desktop),
@@ -947,6 +991,7 @@ mod tests {
             None,
             clock,
             None,
+            unplugged(),
         )
     }
 
@@ -976,6 +1021,7 @@ mod tests {
                 stopping: Arc::clone(&stopping),
                 identity: Identity::default(),
             }),
+            unplugged(),
         );
         let _key = host.during(Context {
             key: true,
@@ -1118,6 +1164,7 @@ mod tests {
             None,
             still(),
             None,
+            unplugged(),
         );
         let _key = host.during(Context {
             key: true,
@@ -1245,6 +1292,62 @@ mod tests {
             ))
         );
         assert_eq!(host.request(0, "kill", "20", None), None);
+    }
+
+    #[test]
+    fn a_playback_is_refused_without_the_capability_or_a_device() {
+        let wav = r#"{"format": "wav"}"#;
+        assert_eq!(
+            host(Grant::default()).request(1, "play", wav, None),
+            Some(String::from(
+                "tx.audio is refused: the plugin has not declared the audio capability, or it was not approved"
+            ))
+        );
+        let host = host(Grant {
+            audio: true,
+            ..Grant::default()
+        });
+        assert_eq!(
+            host.request(1, "play", "not json", None),
+            Some(String::from("the plugin's request is malformed"))
+        );
+        assert_eq!(
+            host.request(1, "play", wav, None),
+            Some(String::from(
+                "tx.audio could not open an output device: no device"
+            ))
+        );
+        for kind in [
+            "audio.write",
+            "audio.close",
+            "audio.stop",
+            "audio.wait",
+            "audio.release",
+        ] {
+            assert_eq!(
+                host.request(2, kind, "not json", None),
+                Some(UNKNOWN.to_owned()),
+                "{kind}"
+            );
+        }
+        for (kind, json, refused) in [
+            (
+                "audio.write",
+                r#"{"playback": 1}"#,
+                Some(UNKNOWN.to_owned()),
+            ),
+            ("audio.wait", "1", Some(UNKNOWN.to_owned())),
+            ("audio.close", "1", None),
+            ("audio.stop", "1", None),
+            ("audio.release", "1", None),
+        ] {
+            assert_eq!(
+                host.request(2, kind, json, Some(Vec::new())),
+                refused,
+                "{kind}"
+            );
+        }
+        assert!(!host.outstanding());
     }
 
     #[test]

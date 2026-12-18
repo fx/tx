@@ -21,6 +21,7 @@ if [[ -n ${apt} ]]; then
     libxcb1-dev
     libxkbcommon-dev
     libxkbcommon-x11-dev
+    libasound2-dev
   )
   ${maysudo} env DEBIAN_FRONTEND=noninteractive "${apt}" update
   ${maysudo} env DEBIAN_FRONTEND=noninteractive "${apt}" install -y --no-install-recommends "${deps[@]}"
@@ -40,6 +41,7 @@ if [[ -n ${dnf} ]] || [[ -n ${yum} ]]; then
     libxcb-devel
     libxkbcommon-devel
     libxkbcommon-x11-devel
+    alsa-lib-devel
   )
   ${maysudo} "${pkg_cmd}" install -y "${deps[@]}"
   exit 0
@@ -56,6 +58,7 @@ if [[ -n ${zyp} ]]; then
     libxcb-devel
     libxkbcommon-devel
     libxkbcommon-x11-devel
+    alsa-lib-devel
   )
   ${maysudo} "${zyp}" install -y "${deps[@]}"
   exit 0
@@ -71,6 +74,7 @@ if [[ -n ${pacman} ]]; then
     libxcb
     libxkbcommon
     libxkbcommon-x11
+    alsa-lib
   )
   ${maysudo} "${pacman}" -Syu --needed --noconfirm "${deps[@]}"
   exit 0
@@ -85,6 +89,7 @@ if [[ -n ${xbps} ]]; then
     freetype-devel
     libxcb-devel
     libxkbcommon-devel
+    alsa-lib-devel
   )
   ${maysudo} "${xbps}" -Syu "${deps[@]}"
   exit 0
@@ -98,6 +103,7 @@ if [[ -n ${emerge} ]]; then
     media-libs/freetype
     x11-libs/libxcb
     x11-libs/libxkbcommon
+    media-libs/alsa-lib
   )
   ${maysudo} "${emerge}" -u "${deps[@]}"
   exit 0

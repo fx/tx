@@ -1,3 +1,4 @@
+import { sounds } from "./audio.ts";
 import { type Ask, connect } from "./capabilities.ts";
 import { Channel, record, type Scope, type Settled, watch } from "./channel.ts";
 import { capped } from "./describe.ts";
@@ -280,7 +281,7 @@ export function boot(units: readonly Unit[], settings: string): void {
   }
   const installed = install(configuration.version, copied, {
     ask: requests,
-    connection: connect(asker(channel, state), stored, fetching, programs),
+    connection: connect(asker(channel, state), stored, { fetching, programs, sounds }),
     emit: (): undefined => undefined,
     provision: provision(carried),
     invocations: invocations(),

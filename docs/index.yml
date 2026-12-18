@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -656,3 +656,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0053", "0076"]
+  - id: "0078"
+    name: play-audio
+    path: changes/0078-play-audio.md
+    description: Add tx.audio under a capability of its own, playing WAV or raw PCM on the desktop's default output through a handle with write, close, stop and wait, playbacks mixed and ended with their plugin; refused on the web until a later pull request
+    spec: plugin-system
+    status: draft
+    depends_on: ["0053", "0077"]

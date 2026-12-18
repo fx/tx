@@ -5,6 +5,7 @@ import { imagesView } from "./images.ts";
 import { linksEvent, linksKey, linksView } from "./links.ts";
 import { pasted, pasteKey, pasteView } from "./paste.ts";
 import { pointerEvent, pointerKey, pointerView } from "./pointer.ts";
+import { soundKey, soundView } from "./sound.ts";
 import { restoreDraft, saveDraft, storageKey, storageView } from "./storage.ts";
 import { streamKey, streamView } from "./stream.ts";
 import { timerKey, timerView } from "./timer.ts";
@@ -48,6 +49,7 @@ const screens = [
   "storage",
   "stream",
   "images",
+  "sound",
 ] as const;
 let screen: (typeof screens)[number] = "tasks";
 
@@ -185,6 +187,9 @@ const view = (size: Size): Node => {
   if (screen === "images") {
     return { type: "col", gap: 1, children: imagesView() };
   }
+  if (screen === "sound") {
+    return { type: "col", gap: 1, children: soundView() };
+  }
   return tasksView(size);
 };
 
@@ -196,6 +201,7 @@ const screenKeys: Partial<Record<(typeof screens)[number], (pressed: Key) => voi
   timer: timerKey,
   storage: storageKey,
   stream: streamKey,
+  sound: soundKey,
 };
 
 const key = (pressed: Key): void => {

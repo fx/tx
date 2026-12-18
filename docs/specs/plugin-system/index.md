@@ -6,11 +6,11 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, and [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice, and [0078](../../changes/0078-play-audio.md) the `audio` capability.
 
 ## Background
 
-A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. A plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, pictures on the network, a local program, the user's browser or mail client, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
+A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. A plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, pictures on the network, a local program, the user's browser or mail client, the sound output, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
 
 The same rule is what lets a plugin run unchanged in a desktop window, in a headless command, and in a browser: a plugin never touches a platform facility directly, so there is nothing platform-specific for it to depend on.
 
@@ -71,6 +71,7 @@ declare const tx: {
   fetch(request: FetchRequest): Promise<FetchResponse | FetchStream>;
   exec(request: ExecRequest): Promise<ExecResult>;
   spawn(request: SpawnRequest): Promise<Spawned>;
+  readonly audio: { play(request: AudioRequest): Promise<Playback> };
   readonly plugins: Plugins;
 
   /** Wait. Owned by Waiting below; needs no capability. */
@@ -214,7 +215,7 @@ type Invocation = {
 
 ### Capabilities
 
-A capability is access to something outside the plugin. The host provides seven; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
+A capability is access to something outside the plugin. The host provides eight; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
 
 ```ts
 type FetchRequest = {
@@ -276,6 +277,36 @@ type Spawned = {
   wait(): Promise<ExecResult>;
 };
 
+type AudioRequest =
+  | {
+      /** A RIFF WAVE file: integer samples of 8, 16, 24 or 32 bits, or float samples of 32 bits. */
+      format: "wav";
+      /** The whole file. Absent: it is written through the playback. */
+      data?: Uint8Array;
+    }
+  | {
+      /** Interleaved little-endian samples with no header. */
+      format: "pcm";
+      encoding: "s16le" | "f32le";
+      /** Samples a second for each channel: a whole number from 1,000 to 384,000. */
+      rate: number;
+      /** A whole number from 1 to 8. */
+      channels: number;
+      /** All of the samples. Absent: they are written through the playback. */
+      data?: Uint8Array;
+    };
+
+type Playback = {
+  /** Give the playback more of its data, in order. Resolves once queued to play. */
+  write(data: Uint8Array): Promise<void>;
+  /** End its input, so that it ends once everything written has played. */
+  close(): void;
+  /** Silence it at once. */
+  stop(): void;
+  /** Resolve once it has ended: "ended" when everything written has played, "stopped" otherwise; the same promise on every call. */
+  wait(): Promise<"ended" | "stopped">;
+};
+
 type PluginInfo = {
   readonly name: string;
   readonly marketplace: string;
@@ -290,7 +321,7 @@ type Plugins = {
 };
 ```
 
-- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `browse` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins, or `true`), `images` (a non-empty array of origins, or `true`), `exec` (a non-empty array of program names), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port — for `images`, not an `https` origin — or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
+- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `browse` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins, or `true`), `images` (a non-empty array of origins, or `true`), `exec` (a non-empty array of program names), `audio` (`true`), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port — for `images`, not an `https` origin — or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - A capability that takes an origin list MUST also accept `true` in its place, which allows every origin a list for that capability could name: for `fetch`, every `http` and `https` origin; for `images`, every `https` origin. The list is the default form, and the one a plugin SHOULD declare when it knows the origins it needs. Wherever a rule names the declared origins — what may be requested, and to which origin a redirect may be followed — `true` stands for every such origin. Every other rule is the same for `true` as for a list: what is sent, what is refused before anything is sent, the bounds, the redirect rule on the web, and the browser's cross-origin rules.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
@@ -305,6 +336,12 @@ type Plugins = {
   - `close()` MUST close the program's standard input after everything written before it, so that the program reads all of that and then the end of its input. `kill()` MUST end the program and every process in its process group at once. Neither fails, and each does nothing once it has been done or the program has ended.
   - `wait()` MUST resolve once the program has ended, whether or not its standard input was closed, with its exit status — `null` when a signal ended it, a kill included — and its standard output and standard error collected and decoded as `tx.exec` collects them, and MUST return the same promise on every call. Output beyond the bound on collected output MUST end the program and make `wait()` reject. Output reaches the plugin only through `wait()`, once the program has ended. The host MUST hold an ended program's collected output until `wait()` has settled or the plugin ends, and MUST then release it; a `write()` after `wait()` has settled MUST reject as for a program that has ended.
   - A program `spawn` started MUST end, with its process group, when its plugin fails, is reloaded or exits, or when the command it was started in ends; for a plugin given the [stop notice](#stopping), when the stop ends. A command ends when the value it returns settles or when it hands over to its screen, whatever its programs are doing, and that ends them; a command that needs a program's output awaits `wait()` before returning. A handle kept past that still answers: `write()` MUST reject, and `wait()` MUST resolve as for a killed program unless the program had already ended.
+  - A handle is not plain data: it cannot cross a call between plugins.
+- **`audio`** — playing sound on the system's default output device. `tx.audio.play(request)` MUST accept a WAV file or raw PCM samples as `AudioRequest` describes, and MUST reject any other request, a member the other format takes included, with a `TypeError`. A WAV file MUST hold integer samples of 8, 16, 24 or 32 bits or float samples of 32 bits, at a rate and a number of channels `pcm` accepts; any other file, a chunk that runs past the length its RIFF header gives, and data that is not a WAV file, MUST make `play` or the `write` that gave it reject. A data chunk whose size is 0 or 0xFFFFFFFF, as a program that streams a WAV file writes before it knows the length, MUST run to the end of the input whatever length the RIFF header gives, and a RIFF length of 0 or 0xFFFFFFFF bounds nothing; otherwise the chunks after the samples, the data chunk's pad byte included, MUST be checked up to the RIFF length, and what follows that length MUST be ignored. Input that ends before the WAV header and samples it declares, or part-way through a frame, is incomplete: with `data`, `play` MUST reject without playing any of it; written through the handle, `close()` MUST stop the playback, so that `wait()` resolves with `"stopped"`. `play` MUST resolve with a handle once the playback has started, and MUST reject when the system's default output device cannot be opened, without falling back to another device. With `data`, the playback is given that data and its input is closed; without it, the data is written through the handle. Several playbacks MUST play at once, mixed, each converted to the device's rate. When the output device fails or is disconnected, every playback on it MUST stop, and the next `play` MUST open the default device again. Approval of `audio` MUST say that the plugin can play sound.
+  - `write(data)` MUST take a `Uint8Array`, and anything else MUST make it reject with a `TypeError`. It MUST give the playback the bytes in the order the writes were made, a sample or a WAV header split between two writes included, and MUST resolve once the data is queued to play, not once it has played. It MUST reject after `close()`; once the playback has ended or been stopped; leaving the playback playing, when the data queued and not yet played would exceed the bound [Initial Limits](#initial-limits) sets, each write counting as at least one byte and counting whole until it has played; and when the data cannot be decoded, which stops the playback.
+  - `close()` MUST end the playback's input, so that it ends once everything written before it has played, or stop it when that input is incomplete. `stop()` MUST silence the playback at once and drop what was not yet played. Neither fails, and each does nothing once it has been done or the playback has ended.
+  - `wait()` MUST resolve with `"ended"` once the input was closed and everything written has played, and with `"stopped"` when the playback was stopped, failed to decode, was closed with incomplete input, lost its output device or ended with its plugin, and MUST return the same promise on every call. Once it has settled, the host MUST hold nothing more for the playback, and a `write()` MUST reject as for a playback that has ended.
+  - A playback MUST end exactly when a program `tx.spawn` started would: when its plugin fails, is reloaded or exits, or the command it was started in ends, and for a plugin given the [stop notice](#stopping) when the stop ends. A handle kept past that still answers: `write()` MUST reject, and `wait()` MUST resolve with `"stopped"` unless the playback had already ended.
   - A handle is not plain data: it cannot cross a call between plugins.
 - **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
@@ -356,6 +393,18 @@ type Plugins = {
 - **GIVEN** a plugin approved for `exec` of `sleep` that spawns `sleep 1000` and never waits for it
 - **WHEN** the plugin fails, is reloaded, or exits, or the command that spawned it ends
 - **THEN** `sleep` and its process group are killed, and no program the plugin started is left running
+
+#### Scenario: Sound written in pieces plays through
+
+- **GIVEN** a plugin approved for `audio` on the desktop
+- **WHEN** it plays `{ format: "pcm", encoding: "s16le", rate: 48000, channels: 2 }`, writes samples in pieces of any size, closes it and waits
+- **THEN** every sample plays in order, a sample split between two writes included, and `wait()` resolves with `"ended"`
+
+#### Scenario: Sound is refused on the web
+
+- **GIVEN** a plugin approved for `audio`
+- **WHEN** it calls `tx.audio.play` on the web
+- **THEN** the call rejects with an error stating that the target does not provide the `audio` capability
 
 #### Scenario: Opening an address needs a key press
 
@@ -764,7 +813,7 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 
 - A plugin MUST NOT run while its manifest declares, for it, a capability or a `uses` the user has not approved. A plugin that declares neither needs no approval.
 - Approval MUST be an explicit act of the user who will run the plugin: a confirmation given interactively, or an option given on the command that states the intent. It MUST NOT be inferred from installing, updating, or having approved something else.
-- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
+- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; for `audio`, a statement that the plugin can play sound; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
 - A `uses` whose provider cannot be shown — because [Provided Capabilities](#provided-capabilities) finds it missing, not providing, outside the accepted range, refused, or part of a cycle — MUST be shown as unsatisfied and MUST NOT be approved, by a confirmation or by `--approve`. The plugin's capabilities MAY still be approved. Once the provider can be shown, the plugin MUST stay withheld until the user approves that `uses`.
 - The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it and what that provider was shown as able to reach. A record MUST hold nothing else.
 - An entry of a record that this `tx` cannot read MUST count as approving nothing for its plugin, which is then treated exactly as a plugin that was never approved: withheld until approved again when it declares a capability or a `uses`, and run without approval when it declares neither. Such an entry MUST NOT keep the other entries of the record from being read. Writing the record MAY drop such an entry; it MUST keep every entry that was read.
@@ -1308,6 +1357,9 @@ These are starting values, most of them taken from the prototype. They are desig
 | The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |
 | Collected output of one program | 1 MiB for each of standard output and standard error, for `exec` and `spawn` alike |
 | Writes to a running program not yet fully written to its standard input | 4 MiB, each write counting as at least one byte and counting whole until it completes |
+| Writes to one playback queued and not yet played | 32 MiB, each write counting as at least one byte and counting whole until it has played |
+| Samples a second of one playback | 1,000 to 384,000 |
+| Channels of one playback | 1 to 8 |
 | Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
 | Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
 
@@ -1386,6 +1438,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
 - [Change 0076: Pass Bytes to Exec Stdin](../../changes/0076-pass-bytes-to-exec-stdin.md)
 - [Change 0077: Spawn Running Programs](../../changes/0077-spawn-running-programs.md)
+- [Change 0078: Play Audio](../../changes/0078-play-audio.md)
 - [HTML: the `pagehide` event](https://html.spec.whatwg.org/multipage/indices.html#event-pagehide)
 - [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
@@ -1421,3 +1474,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-15 | In an application driven without a window, a permitted clipboard write and a permitted `tx.browse` address are recorded for the driver instead of reaching the system clipboard or the platform, and the call returns as a permitted one does; no picture is requested for `images` | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
 | 2026-12-18 | `exec` accepts `stdin` as text or a `Uint8Array` and gives it to the program exactly: text as UTF-8 and bytes unchanged | [0076-pass-bytes-to-exec-stdin](../../changes/0076-pass-bytes-to-exec-stdin.md) |
 | 2026-12-18 | Add `tx.spawn` under `exec`: a declared program started and fed its standard input in pieces through a handle with `write`, `close`, `kill` and `wait`, ended with its plugin, refused as `exec` is; 4 MiB of writes not yet written to a running program's standard input | [0077-spawn-running-programs](../../changes/0077-spawn-running-programs.md) |
+| 2026-12-18 | Add the `audio` capability: `tx.audio.play` plays a WAV file or raw PCM on the system's default output, whole or written through a handle with `write`, `close`, `stop` and `wait`, playbacks mixed and ended with their plugin; 32 MiB queued and not yet played for one playback; refused on the web | [0078-play-audio](../../changes/0078-play-audio.md) |

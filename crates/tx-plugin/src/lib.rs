@@ -1,5 +1,7 @@
 mod address;
 #[cfg(not(target_family = "wasm"))]
+mod audio;
+#[cfg(not(target_family = "wasm"))]
 mod block;
 mod body;
 #[cfg(target_family = "wasm")]
@@ -20,8 +22,11 @@ mod perform;
 mod picture;
 mod router;
 mod sleep;
+mod sound;
 #[cfg(not(target_family = "wasm"))]
 mod spawn;
+#[cfg(not(target_family = "wasm"))]
+mod speaker;
 mod stop;
 mod storage;
 mod strip;
@@ -32,6 +37,8 @@ mod worker;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 pub use address::{ADDRESS_BOUND, PICTURE_BOUND, Received, Remote, address, remote};
+#[cfg(not(target_family = "wasm"))]
+pub use audio::{Lost, Opened, Speaker, Speakers, Task};
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
@@ -57,6 +64,9 @@ pub use picture::{Pictures, Transfer};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
 pub use sleep::{Clock, SHORTEST_SLEEP};
+pub use sound::{
+    AUDIO_BOUND, AudioRequest, CHANNELS, Decoded, Decoder, Format, Layout, RATES, Sample,
+};
 pub use stop::{
     Halted, Kind, Listener, Report, Request, STOP_BOUND, Stopping, failed_while_stopping,
     refused_while_stopping, unfinished, unnotified, unstarted,

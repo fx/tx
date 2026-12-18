@@ -292,6 +292,32 @@ interface Spawned {
   readonly wait: () => Promise<ExecResult>;
 }
 
+interface WavRequest {
+  format: "wav";
+  data?: Uint8Array;
+}
+
+interface PcmRequest {
+  format: "pcm";
+  encoding: "s16le" | "f32le";
+  rate: number;
+  channels: number;
+  data?: Uint8Array;
+}
+
+type AudioRequest = WavRequest | PcmRequest;
+
+interface Playback {
+  readonly write: (bytes: Uint8Array) => Promise<void>;
+  readonly close: () => void;
+  readonly stop: () => void;
+  readonly wait: () => Promise<"ended" | "stopped">;
+}
+
+interface Audio {
+  readonly play: (request: AudioRequest) => Promise<Playback>;
+}
+
 interface PluginInfo {
   readonly name: string;
   readonly marketplace: string;
@@ -334,6 +360,7 @@ interface Tx {
   readonly fetch: Fetch;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
   readonly spawn: (request: SpawnRequest) => Promise<Spawned>;
+  readonly audio: Audio;
   readonly plugins: Plugins;
   readonly sleep: (ms: number) => Promise<void>;
 }

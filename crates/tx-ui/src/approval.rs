@@ -64,6 +64,7 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
         fetch: granted(&capabilities.fetch),
         images: granted(&capabilities.images),
         exec: capabilities.exec.clone(),
+        audio: capabilities.audio,
         plugins: capabilities.plugins,
         uses: Vec::new(),
     }
