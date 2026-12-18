@@ -18,11 +18,17 @@ use crate::{
     capability::{Delivery, UNKNOWN},
     flow::{Arrival, Flow},
     perform::Post,
-    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout, narrowed},
+    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Format, Layout, narrowed},
 };
+
+pub type Task = Box<dyn FnOnce() + Send>;
 
 pub trait Speaker: Send + Sync {
     fn open(&self, lost: Lost) -> Result<Opened, String>;
+
+    fn run(&self, task: Task) -> io::Result<()> {
+        thread::Builder::new().spawn(task).map(drop)
+    }
 }
 
 pub type Speakers = Arc<dyn Speaker>;
@@ -127,6 +133,17 @@ struct Tally {
 }
 
 impl Tally {
+    fn new(input: Option<Input>) -> Self {
+        Self {
+            chunks: VecDeque::new(),
+            queued: 0,
+            input,
+            flowing: false,
+            over: None,
+            wait: Wait::Unasked,
+        }
+    }
+
     fn end(&mut self, over: &'static str) -> bool {
         if self.over.is_some() {
             return false;
@@ -147,16 +164,9 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(input: Input, post: Post) -> Self {
+    fn new(tally: Tally, post: Post) -> Self {
         Self {
-            tally: Mutex::new(Tally {
-                chunks: VecDeque::new(),
-                queued: 0,
-                input: Some(input),
-                flowing: false,
-                over: None,
-                wait: Wait::Unasked,
-            }),
+            tally: Mutex::new(tally),
             stopped: AtomicBool::new(false),
             changed: Condvar::new(),
             post,
@@ -415,6 +425,17 @@ impl Source for Feed {
     }
 }
 
+fn finished(format: Format, bytes: &[u8]) -> Result<(Option<Decoded>, usize), String> {
+    let charge = bytes.len().max(1);
+    if charge > AUDIO_BOUND {
+        return Err(over_bound());
+    }
+    let mut decoder = Decoder::new(format);
+    let samples = decoder.push(bytes)?;
+    decoder.finish()?;
+    Ok((samples, charge))
+}
+
 fn identified(json: &str) -> Result<u32, String> {
     serde_json::from_str::<u32>(json)
         .ok()
@@ -466,25 +487,38 @@ impl Playing {
         bytes: Option<Vec<u8>>,
         post: Post,
     ) -> Result<(), String> {
+        let whole = request
+            .whole
+            .then(|| finished(request.format, &bytes.unwrap_or_default()))
+            .transpose()?;
         let device = self.device()?;
-        let input = Input {
-            decoder: Decoder::new(request.format),
-            pending: 0,
-            start: Some((device.opened.mixer.clone(), device.opened.rate)),
-        };
-        let shared = Arc::new(Shared::new(input, post));
+        let started = (device.opened.mixer.clone(), device.opened.rate);
+        let mut tally = Tally::new(None);
+        let mut start = None;
+        match whole {
+            None => {
+                tally.input = Some(Input {
+                    decoder: Decoder::new(request.format),
+                    pending: 0,
+                    start: Some(started),
+                });
+            }
+            Some((Some(Decoded { layout, samples }), charge)) => {
+                tally.chunks.push_back((samples, charge));
+                tally.queued = charge;
+                start = Some((started, layout));
+            }
+            Some((None, _)) => tally.over = Some(ENDED),
+        }
+        let shared = Arc::new(Shared::new(tally, post));
         device.lost.enlist(&shared);
         let watched = Arc::clone(&shared);
-        let watching = thread::Builder::new().spawn(move || watched.watch(device));
-        watching.as_ref().map_err(unstarted)?;
-        if request.whole {
-            let played = shared
-                .write(&bytes.unwrap_or_default())
-                .and_then(|()| shared.close());
-            if played.is_err() {
-                shared.halt();
-            }
-            played?;
+        if let Err(error) = self.speaker.run(Box::new(move || watched.watch(device))) {
+            shared.halt();
+            return Err(unstarted(&error));
+        }
+        if let Some(((mixer, rate), layout)) = start {
+            mixer.add(Feed::new(Arc::clone(&shared), layout, rate));
         }
         self.playbacks.insert(id, shared);
         Ok(())
@@ -562,8 +596,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        CLOSED, ENDED, Feed, Input, Lost, OVER, Opened, Playing, STOPPED, Shared, Speaker,
-        over_bound, unstarted,
+        CLOSED, ENDED, Feed, Input, Lost, OVER, Opened, Playing, STOPPED, Shared, Speaker, Tally,
+        Task, over_bound,
     };
     use crate::{
         capability::{Completion, Delivery, UNKNOWN},
@@ -725,6 +759,16 @@ mod tests {
     }
 
     #[test]
+    fn empty_whole_data_ends_at_once_and_closes_the_device() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, WHOLE, Some(Vec::new())), Ok(()));
+        assert_eq!(rig.waited(1, 2), json!("ended"));
+        rig.probe.closes(1);
+        rig.released(1);
+        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn a_stop_after_the_playback_ended_leaves_it_ended() {
         let mut rig = rig();
         assert_eq!(rig.play(1, WHOLE, Some(samples(&[16_384]))), Ok(()));
@@ -790,7 +834,7 @@ mod tests {
             pending: 0,
             start: None,
         };
-        let shared = Arc::new(Shared::new(input, post));
+        let shared = Arc::new(Shared::new(Tally::new(Some(input)), post));
         let mut feed = Feed::new(shared, layout, NonZero::new(8000).expect("a rate"));
         assert!(feed.try_seek(Duration::ZERO).is_err());
         assert_eq!(feed.total_duration(), None);
@@ -843,13 +887,13 @@ mod tests {
             Err(refused.to_owned())
         );
         assert_eq!(rig.playing.wait(2, "1"), Err(UNKNOWN.to_owned()));
-        rig.probe.closes(1);
+        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 0);
         assert_eq!(rig.play(3, r#"{"format": "wav"}"#, None), Ok(()));
         assert_eq!(rig.write(3, b"RIFF"), Ok(()));
         assert_eq!(rig.write(3, b"\0\0\0\0AVI "), Err(refused.to_owned()));
         assert_eq!(rig.write(3, b"RIFF"), Err(OVER.to_owned()));
         assert_eq!(rig.waited(3, 4), json!("stopped"));
-        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -984,18 +1028,66 @@ mod tests {
             pending: 0,
             start: None,
         };
-        let shared = Arc::new(Shared::new(input, post));
+        let shared = Arc::new(Shared::new(Tally::new(Some(input)), post));
         lost.enlist(&shared);
         assert_eq!(shared.tally().over, Some(STOPPED));
         assert_ne!(STOPPED, ENDED);
     }
 
+    struct Refusing(Arc<Probe>);
+
+    impl Speaker for Refusing {
+        fn open(&self, lost: Lost) -> Result<Opened, String> {
+            self.0.open(lost)
+        }
+
+        fn run(&self, _: Task) -> io::Result<()> {
+            Err(io::Error::other("no more threads"))
+        }
+    }
+
     #[test]
-    fn a_thread_the_system_refuses_rejects_the_playback() {
+    fn a_thread_the_system_refuses_rejects_the_playback_and_releases_the_device() {
+        let rig = rig();
+        let mut refusing = Playing::new(Arc::new(Refusing(Arc::clone(&rig.probe))));
+        let unstarted = "tx.audio could not start the playback: no more threads";
+        for (id, json, data) in [(1, WHOLE, Some(samples(&[16_384]))), (2, PCM, None)] {
+            let request = AudioRequest::parse(json).expect("a request");
+            assert_eq!(
+                refusing.play(id, request, data, rig.post.clone()),
+                Err(unstarted.to_owned())
+            );
+            rig.probe.closes(usize::try_from(id).expect("a count"));
+            assert_eq!(refusing.wait(3, &id.to_string()), Err(UNKNOWN.to_owned()));
+            assert!(!rig.probe.pull(100).contains(&0.5));
+        }
+        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn whole_data_that_ends_part_way_through_a_frame_plays_nothing() {
+        let mut rig = rig();
+        assert_eq!(rig.play(1, PCM, None), Ok(()));
+        let partial = "tx.audio failed: the data ends part-way through a frame";
+        let data = samples(&[16_384, 16_384, 16_384]);
         assert_eq!(
-            unstarted(&io::Error::other("no more threads")),
-            "tx.audio could not start the playback: no more threads"
+            rig.play(2, WHOLE, Some(data[..5].to_vec())),
+            Err(partial.to_owned())
         );
+        let mut overrun = wav(&data);
+        overrun[4..8].copy_from_slice(&50_u32.to_le_bytes());
+        let size = u32::try_from(data.len()).expect("a size");
+        overrun[40..44].copy_from_slice(&size.to_le_bytes());
+        overrun.extend_from_slice(b"LIST\x10\0\0\0");
+        assert_eq!(
+            rig.play(3, r#"{"format": "wav", "whole": true}"#, Some(overrun)),
+            Err(String::from(
+                "tx.audio failed: a chunk of the WAV data runs past the end of its RIFF file"
+            ))
+        );
+        assert!(!rig.probe.pull(1000).contains(&0.5));
+        assert_eq!(rig.playing.wait(4, "2"), Err(UNKNOWN.to_owned()));
+        assert_eq!(rig.probe.opened.load(Ordering::SeqCst), 1);
     }
 
     #[test]
