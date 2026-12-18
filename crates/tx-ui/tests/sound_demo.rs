@@ -12,7 +12,9 @@ use std::{
 };
 
 use rodio::mixer::mixer;
-use tx_plugin::{Desktop, Grant, Limits, Lost, Opened, Plugin, Speaker, Speakers, block_on};
+use tx_plugin::{
+    Closer, Desktop, Grant, Limits, Lost, Opened, Plugin, Speaker, Speakers, block_on,
+};
 use tx_ui::{Launch, Modifiers, Session, Size, Steady, press};
 
 const SIZE: Size = Size {
@@ -27,7 +29,7 @@ fn demo() -> PathBuf {
 struct Unplugged;
 
 impl Speaker for Unplugged {
-    fn open(&self, _: Lost) -> Result<Opened, String> {
+    fn open(&self, _: Lost, _: Closer) -> Result<Opened, String> {
         Err(String::from("no default output device"))
     }
 }
@@ -44,7 +46,7 @@ impl Drop for Stopping {
 struct Heard(Arc<AtomicBool>);
 
 impl Speaker for Heard {
-    fn open(&self, _: Lost) -> Result<Opened, String> {
+    fn open(&self, _: Lost, _: Closer) -> Result<Opened, String> {
         let rate = NonZero::new(8000).expect("a rate");
         let (mixer, mut source) = mixer(NonZero::<u16>::MIN, rate);
         let done = Arc::new(AtomicBool::new(false));
