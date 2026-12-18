@@ -340,6 +340,21 @@ fn every_gh_api_command_in_a_workflow_run_is_checked_for_pagination() {
 }
 
 #[test]
+fn a_workflow_run_folded_or_quoted_fails_the_project_rules() {
+    let repository = Repository::with_rules().write("old/legacy.rs", "").write(
+        ".github/workflows/folded.yml",
+        "jobs:\n  release:\n    steps:\n      - run: >-\n          gh api\n          \"/repos/o/r/issues?per_page=100\"\n",
+    );
+    let (verdict, report) = repository.check("rules");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(
+        report.starts_with(".github/workflows/folded.yml:4:"),
+        "{report}"
+    );
+    assert!(report.contains("error[project-workflow-run]"), "{report}");
+}
+
+#[test]
 fn a_rule_engine_failure_is_an_error() {
     let repository = Repository::new()
         .write("lint/files.toml", CLASSES)

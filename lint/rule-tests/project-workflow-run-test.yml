@@ -1,0 +1,41 @@
+id: project-workflow-run
+valid:
+  - |
+    steps:
+      - run: |
+          gh api --paginate "/repos/o/r/issues?per_page=100"
+  - |
+    steps:
+      - run: |-
+          echo ready
+  - |
+    steps:
+      - run: mise run check
+  - |
+    defaults:
+      run:
+        shell: bash
+  - |
+    steps:
+      - name: "quoted name"
+        run: echo listed
+invalid:
+  - |
+    steps:
+      - run: >-
+          gh api
+          "/repos/o/r/issues?state=open&per_page=100"
+  - |
+    steps:
+      - run: >
+          echo ready
+  - |
+    steps:
+      - run: "gh api /repos/o/r/issues?per_page=100"
+  - |
+    steps:
+      - run: 'echo ready'
+  - |
+    steps:
+      - run: gh api
+          "/repos/o/r/issues?per_page=100"
