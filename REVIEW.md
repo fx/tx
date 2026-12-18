@@ -11,6 +11,7 @@
 - Empty cell lists: an empty `cells` array is not a list of cells (Dialogs § Select Request). An option declaring a `label` alongside `cells: []` has declared exactly one shape and is accepted; an option with only `cells: []` has declared neither and is rejected. No separate validation of an empty cell list exists or is wanted, so accepting the first is not a finding.
 - Version: Release Please writes one version into the Rust workspace and `package.json`, a test holds the two equal, and the release build stamps it into the packaged plugin API declarations. Do not flag code that takes the tx version from the workspace (`CARGO_PKG_VERSION`).
 - Workflow lint rules: `project-paginated-list` and `project-workflow-run` read a step's `run` as this repo's workflows write it, an unquoted key with unquoted literal arguments. Quoted keys or flags, and a job `env` entry named `run`, are not findings.
+- Release validation: a Release Please release commit always changes `.release-please-manifest.json`, so its push CI run runs `mise run check` in full, never the documentation-only shortcut.
 
 ## tx 3 rules
 
