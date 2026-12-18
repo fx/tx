@@ -16,6 +16,8 @@ mod flow;
 #[cfg(not(target_family = "wasm"))]
 mod marketplace;
 mod module;
+#[cfg(target_family = "wasm")]
+mod output;
 #[cfg(not(target_family = "wasm"))]
 mod perform;
 #[cfg(not(target_family = "wasm"))]
