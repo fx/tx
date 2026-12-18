@@ -602,6 +602,7 @@ These are the current limits; they may be tuned.
 | Bytes of a streamed response the plugin has not taken | 4 MiB |
 | Output collected from one program | 1 MiB each for standard output and standard error, for `exec` and `spawn` alike |
 | Writes to a running program not yet fully written to its standard input | 4 MiB, each write counting as at least one byte and counting whole until it completes |
+| Writes to one playback queued and not yet played | 32 MiB, each write counting as at least one byte and counting whole until it has played |
 | Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
 | The shortest sleep | 16 milliseconds |
@@ -696,6 +697,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
     "fetch": ["https://api.example.com", "http://localhost:8080"],
     "images": ["https://img.example.com"],
     "exec": ["git", "kubectl"],
+    "audio": true,
     "plugins": true
   }
 }
@@ -709,6 +711,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `fetch` | non-empty array of `http` or `https` origins, or `true` | `tx.fetch(request)` to those origins, or to any `http` or `https` origin |
 | `images` | non-empty array of `https` origins, or `true` | [Remote images](#remote-images) from those origins, or from any `https` origin |
 | `exec` | non-empty array of program names | `tx.exec(request)` and `tx.spawn(request)` for those programs |
+| `audio` | `true` | `tx.audio.play(request)` |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
 
 `uses`, under [Provided capabilities](#provided-capabilities), is approved the same way. Nothing a plugin does at run time can widen what it may reach.
@@ -1040,6 +1043,45 @@ tx.command(async (invocation: Invocation): Promise<number> => {
 });
 ```
 
+### Audio
+
+```ts
+type AudioRequest =
+  | { format: "wav"; data?: Uint8Array }
+  | { format: "pcm"; encoding: "s16le" | "f32le"; rate: number; channels: number; data?: Uint8Array };
+
+interface Playback {
+  readonly write: (bytes: Uint8Array) => Promise<void>;
+  readonly close: () => void;
+  readonly stop: () => void;
+  readonly wait: () => Promise<"ended" | "stopped">;
+}
+```
+
+`tx.audio.play` plays sound on your system's default output device, declared as `"audio": true` and approved as `audio: play sound`. It takes a WAV file — integer samples of 8, 16, 24 or 32 bits, or float samples of 32 bits — or raw PCM: interleaved little-endian samples with no header, as `s16le` or `f32le`, at a `rate` from 1,000 to 384,000 samples a second and with 1 to 8 `channels`. Give the whole sound as `data`, or leave it out and write it through the handle as you produce it. `play` resolves with the handle once the playback has started, and rejects when no output device can be opened, when `data` cannot be decoded, and with a `TypeError` for a malformed request. Several playbacks play at once, mixed.
+
+- `write(bytes)` gives the playback more of its data, in order, split anywhere, a sample or the WAV header included, and resolves once the data is queued to play, not once it has played. It rejects after `close()`, once the playback has ended or been stopped, when the data cannot be decoded, which stops the playback, and when the data queued and not yet played would pass 32 MiB, each write counting whole until it has played; the playback keeps playing then. Awaiting a write does not wait for the sound, so a plugin that produces sound faster than it plays paces itself.
+- `close()` ends the input: the playback ends once everything written has played. `stop()` silences it at once. Neither fails, and both do nothing once done or once the playback has ended.
+- `wait()` resolves with `"ended"` once the input was closed and everything has played, or `"stopped"` when it was stopped, could not decode what was written, or ended with its plugin; every call returns the same promise. Once it has settled, `tx` holds nothing more for the playback and `write()` rejects.
+- A playback ends with its plugin exactly as a [spawned program](#running-programs) does: when the plugin fails, is reloaded or exits, or the command it was started in ends, and for a plugin given the [stop notice](#stopping) when the stop ends. A command that plays a sound awaits `wait()` before returning. A handle kept past that still answers: `write()` rejects and `wait()` resolves with `"stopped"` unless the playback had already ended.
+- A handle is not plain data, so it cannot be passed to another plugin.
+
+The desktop opens the output device at the first `play` and closes it once the last playback has ended, so a plugin that plays nothing opens nothing. The web refuses `tx.audio` for now, as a capability the target does not provide.
+
+```ts
+tx.command(async (): Promise<number> => {
+  const rate = 48_000;
+  const samples = new Int16Array(rate / 2);
+  for (const [index] of samples.entries()) {
+    samples[index] = Math.round(Math.sin((2 * Math.PI * 440 * index) / rate) * 8_000);
+  }
+  const tone = await tx.audio.play({ format: "pcm", encoding: "s16le", rate, channels: 1 });
+  await tone.write(new Uint8Array(samples.buffer));
+  tone.close();
+  return (await tone.wait()) === "ended" ? 0 : 1;
+});
+```
+
 ### The plugins capability
 
 `tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, and `description` when it has one — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
@@ -1050,7 +1092,7 @@ tx.command(async (invocation: Invocation): Promise<number> => {
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.audio` is refused for now, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -1389,7 +1431,7 @@ The web target runs the same plugins in a browser that provides WebGPU or WebGL 
 
 The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address cannot give a plugin arguments, because a link is written by whoever sends it. A name that no exported plugin owns is reported as unknown.
 
-The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
+The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn`, `tx.audio` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
 
 ## The demonstration marketplace
 
