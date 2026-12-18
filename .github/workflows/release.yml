@@ -156,8 +156,10 @@ jobs:
   # executes the workflow in the commit it checked out, so its tree being the
   # released one means it ran the released release-build.yml, whereas a
   # pull_request run executes the workflow of the merge with its base branch,
-  # which a branch writer could have altered. The CI run that started this
-  # workflow has already run the validation task on the released commit.
+  # which a branch writer could have altered. A dispatched build restores no
+  # cache either, so caches a branch writer seeded on its branch cannot reach
+  # the candidates. The CI run that started this workflow has already run
+  # the validation task on the released commit.
   # Reuse is only a shortcut: if this job fails for any reason, the build job
   # builds the candidates instead.
   reuse:

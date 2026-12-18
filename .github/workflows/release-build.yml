@@ -8,7 +8,11 @@ name: Release build
 # commit's, such as the one dispatched on the release pull request, and
 # otherwise calls this workflow itself and publishes what it produced. It
 # never reuses a pull_request run, which executes the workflow of the merge
-# with the base branch rather than the one in the tree it checked.
+# with the base branch rather than the one in the tree it checked. A
+# dispatched run restores and saves no mise or Rust cache, because a branch
+# writer could seed the caches of the branch it is dispatched on with
+# tampered tools or build outputs; its candidates therefore depend only on
+# the checked tree and the pinned toolchain.
 "on":
   workflow_call:
     inputs:
@@ -78,8 +82,9 @@ jobs:
           version: 2026.8.11
           install: true
           install_args: rust
-          cache: true
+          cache: ${{ github.event_name != 'workflow_dispatch' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: github.event_name != 'workflow_dispatch'
       - name: Build and check the executable natively
         run: mise run release:desktop
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -108,8 +113,9 @@ jobs:
         with:
           version: 2026.8.11
           install: true
-          cache: true
+          cache: ${{ github.event_name != 'workflow_dispatch' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: github.event_name != 'workflow_dispatch'
       - name: Install the headless browser and its system libraries
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -150,7 +156,7 @@ jobs:
           version: 2026.8.11
           install: true
           install_args: rust node
-          cache: true
+          cache: ${{ github.event_name != 'workflow_dispatch' }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: tx-linux-x64
@@ -186,7 +192,7 @@ jobs:
           version: 2026.8.11
           install: true
           install_args: rust
-          cache: true
+          cache: ${{ github.event_name != 'workflow_dispatch' }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: target/dist
@@ -196,9 +202,9 @@ jobs:
       # The Release workflow publishes these candidates, instead of building
       # again, when this run was dispatched and the commit it releases has the
       # tree recorded here. Only a dispatched run is reused, because the
-      # workflow it executed is the one in the tree it checked. Those of a run
-      # dispatched on a release pull request are kept until it is likely to
-      # be merged.
+      # workflow it executed is the one in the tree it checked, and it
+      # restored no cache. Those of a run dispatched on a release pull request
+      # are kept until it is likely to be merged.
       - name: Record the tree the candidates were built from
         run: git rev-parse 'HEAD^{tree}' > target/dist/SOURCE_TREE
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
