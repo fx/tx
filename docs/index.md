@@ -49,6 +49,7 @@
 | 0076 | [Pass Bytes to Exec Stdin](changes/0076-pass-bytes-to-exec-stdin.md) | [Plugin System](specs/plugin-system/) | complete | 0053 |
 | 0077 | [Spawn Running Programs](changes/0077-spawn-running-programs.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0076 |
 | 0078 | [Play Audio](changes/0078-play-audio.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0077 |
+| 0079 | [Share the Desktop Audio Output](changes/0079-share-the-desktop-audio-output.md) | [Plugin System](specs/plugin-system/) | complete | 0078 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

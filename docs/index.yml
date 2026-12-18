@@ -663,3 +663,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0053", "0077"]
+  - id: "0079"
+    name: share-the-desktop-audio-output
+    path: changes/0079-share-the-desktop-audio-output.md
+    description: Open one output device on the desktop for every plugin, playbacks mixed and kept per plugin, wait for a closed device to be released before opening the next, and open it off the plugin's thread so play answers later and the open is not charged to the run
+    spec: plugin-system
+    status: complete
+    depends_on: ["0078"]
