@@ -120,7 +120,8 @@ const running = (link: Link, request: unknown): Promise<unknown> => {
     return invalid("tx.exec expects request.attach to be a boolean");
   }
   if (stdin instanceof intrinsic.bytes) {
-    return ask(link, "exec", intrinsic.stringify({ program, args, cwd, attach }), stdin);
+    const copy = new intrinsic.bytes(stdin);
+    return ask(link, "exec", intrinsic.stringify({ program, args, cwd, attach }), copy);
   }
   if (!optionalText(stdin)) {
     return invalid("tx.exec expects request.stdin to be a string or a Uint8Array");

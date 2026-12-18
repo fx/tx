@@ -54,6 +54,9 @@ const hostile = (): Promise<unknown> => {
   }
   return Promise.all(settling).then(() => outcomes);
 };
+class Lying extends Uint8Array {
+  [Symbol.iterator]() { return [7][Symbol.iterator](); }
+}
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
@@ -67,7 +70,7 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) {
-    const request = order.exec.binary ? { ...order.exec, stdin: new Uint8Array(order.exec.binary) } : order.exec;
+    const request = order.exec.binary ? { ...order.exec, stdin: new (order.exec.lying ? Lying : Uint8Array)(order.exec.binary) } : order.exec;
     return tx.exec(request).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
   }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
@@ -911,6 +914,10 @@ fn bytes_given_as_stdin_reach_the_program_unchanged() {
     assert_eq!(
         rig.act(&json!({ "exec": { "program": "od", "args": ["-An", "-v", "-tx1"], "binary": [0, 255, 254, 195, 40, 10, 128] } })),
         json!({ "ok": { "status": 0, "stdout": " 00 ff fe c3 28 0a 80\n", "stderr": "" } })
+    );
+    assert_eq!(
+        rig.act(&json!({ "exec": { "program": "od", "args": ["-An", "-v", "-tx1"], "binary": [0, 255], "lying": true } })),
+        json!({ "ok": { "status": 0, "stdout": " 00 ff\n", "stderr": "" } })
     );
     assert_eq!(
         rig.act(&json!({ "exec": { "program": "cat", "binary": [] } })),
