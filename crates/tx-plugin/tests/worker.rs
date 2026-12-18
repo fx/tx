@@ -18,8 +18,8 @@ use tempfile::TempDir;
 use tx_plugin::{
     AUDIO_BOUND, Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment,
     Delivery, Desktop, DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched,
-    Gate, Grant, HostRequest, Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position,
-    Posted, Reply, Script, Settlement, SpawnRequest, Target, block_on, listing,
+    Gate, Grant, HostRequest, Limits, Member, Offer, Offered, Origins, Plugin, PluginInfo,
+    Position, Posted, Reply, Script, Settlement, SpawnRequest, Target, block_on, listing,
     oversized_clipboard,
 };
 use tx_plugin::{
@@ -151,26 +151,26 @@ fn posted<'js>(ctx: &Ctx<'js>, message: &JsValue<'js>) -> rquickjs::Result<Poste
     let Some(object) = message.as_object() else {
         return Ok(Posted::Unreadable);
     };
-    let Some(header) = object.get::<_, JsValue>("request")?.into_string() else {
-        return Ok(Posted::Unreadable);
-    };
-    let header = header.to_string()?;
-    let bytes: JsValue = object.get("bytes")?;
-    if bytes.is_undefined() {
-        return Ok(Posted::Request {
-            header,
-            bytes: None,
-        });
+    let mut members = Vec::new();
+    for name in object.keys::<String>() {
+        let name = name?;
+        let value: JsValue = object.get(&name)?;
+        let member = match value.as_string() {
+            Some(text) => Member::Text(text.to_string()?),
+            None => TypedArray::<u8>::from_value(value).map_or(Member::Other, Member::Bytes),
+        };
+        members.push((name, member));
     }
-    let Ok(array) = TypedArray::<u8>::from_value(bytes) else {
+    let Some((header, array)) = Posted::shaped(members) else {
         return Ok(Posted::Unreadable);
     };
-    let bytes = cloned(&array)
-        .ok_or_else(|| Exception::throw_type(ctx, "DataCloneError: a detached array"))?;
-    Ok(Posted::Request {
-        header,
-        bytes: Some(bytes),
-    })
+    let bytes = array
+        .map(|array| {
+            cloned(&array)
+                .ok_or_else(|| Exception::throw_type(ctx, "DataCloneError: a detached array"))
+        })
+        .transpose()?;
+    Ok(Posted::Request { header, bytes })
 }
 
 fn poster<'js>(ctx: &Ctx<'js>, outbox: &Outbox) -> rquickjs::Result<Function<'js>> {
@@ -2374,6 +2374,13 @@ post({ request: 1 });
 post({ request: "[7]" });
 post({ request: "[8]", bytes: new Uint8Array([1, 2]) });
 post({ request: "[9]", bytes: [1, 2] });
+post({ request: "[11]", reply: true });
+post({ request: "[12]", bytes: new Uint8Array([1]), reply: true });
+post({ request: "[13]", bytes: undefined });
+post({ request: "[14]", bytes: "text" });
+post({ request: new Uint8Array([1]) });
+post({ bytes: new Uint8Array([1]) });
+post([]);
 "#,
             )
             .expect("the messages are posted");
@@ -2404,8 +2411,79 @@ post({ request: "[9]", bytes: [1, 2] });
                 bytes: Some(vec![1, 2]),
             },
             Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
         ]
     );
+}
+
+#[test]
+fn a_posted_object_is_a_request_only_with_exactly_its_text_and_optionally_its_bytes() {
+    let text = |value: &str| Member::<Vec<u8>>::Text(String::from(value));
+    let bytes = || Member::Bytes(vec![1, 2]);
+    let named = |members: Vec<(&str, Member<Vec<u8>>)>| {
+        members
+            .into_iter()
+            .map(|(name, member)| (String::from(name), member))
+            .collect::<Vec<_>>()
+    };
+    for (members, shaped) in [
+        (
+            named(vec![("request", text("[7]"))]),
+            Some((String::from("[7]"), None)),
+        ),
+        (
+            named(vec![("request", text("[7]")), ("bytes", bytes())]),
+            Some((String::from("[7]"), Some(vec![1, 2]))),
+        ),
+        (
+            named(vec![("bytes", bytes()), ("request", text("[7]"))]),
+            Some((String::from("[7]"), Some(vec![1, 2]))),
+        ),
+        (named(vec![]), None),
+        (named(vec![("bytes", bytes())]), None),
+        (
+            named(vec![("request", text("[7]")), ("reply", text("yes"))]),
+            None,
+        ),
+        (
+            named(vec![
+                ("request", text("[7]")),
+                ("bytes", bytes()),
+                ("reply", Member::Other),
+            ]),
+            None,
+        ),
+        (
+            named(vec![("request", text("[7]")), ("bytes", Member::Other)]),
+            None,
+        ),
+        (
+            named(vec![("request", text("[7]")), ("bytes", text("[1,2]"))]),
+            None,
+        ),
+        (named(vec![("request", bytes())]), None),
+        (named(vec![("request", Member::Other)]), None),
+        (
+            named(vec![("request", text("[7]")), ("request", text("[8]"))]),
+            None,
+        ),
+        (
+            named(vec![
+                ("request", text("[7]")),
+                ("bytes", bytes()),
+                ("bytes", bytes()),
+            ]),
+            None,
+        ),
+    ] {
+        assert_eq!(Posted::shaped(members.clone()), shaped, "{members:?}");
+    }
 }
 
 #[test]

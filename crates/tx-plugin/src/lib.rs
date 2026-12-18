@@ -80,7 +80,7 @@ pub use storage::{
 };
 pub use track::{Segment, Track, Whole, resumed};
 pub use tx_json::Name;
-pub use worker::{Answer, Asked, Fetch, Posted, Script};
+pub use worker::{Answer, Asked, Fetch, Member, Posted, Script};
 
 pub const UNDEFINED: &str = "tx:undefined";
 

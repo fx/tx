@@ -75,6 +75,30 @@ pub enum Posted {
     Unreadable,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Member<B> {
+    Text(String),
+    Bytes(B),
+    Other,
+}
+
+impl Posted {
+    pub fn shaped<B>(
+        members: impl IntoIterator<Item = (String, Member<B>)>,
+    ) -> Option<(String, Option<B>)> {
+        let mut header = None;
+        let mut bytes = None;
+        for (name, member) in members {
+            match (name.as_str(), member) {
+                ("request", Member::Text(text)) if header.is_none() => header = Some(text),
+                ("bytes", Member::Bytes(view)) if bytes.is_none() => bytes = Some(view),
+                _ => return None,
+            }
+        }
+        Some((header?, bytes))
+    }
+}
+
 fn asked(header: &str, bytes: Option<Vec<u8>>) -> Option<Asked> {
     let header = serde_json::from_str::<Value>(header).ok()?;
     let [id, kind, json] = header.as_array()?.as_slice() else {

@@ -21,7 +21,7 @@ use web_sys::{
 
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Identity, Isolate, Limits,
-    Offer, Offered, Plugin, Posted, Reply, Request, Script, Settlement, Stopping, Value,
+    Member, Offer, Offered, Plugin, Posted, Reply, Request, Script, Settlement, Stopping, Value,
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
@@ -558,29 +558,33 @@ struct Mailbox {
 
 type Shared = Rc<RefCell<Mailbox>>;
 
+fn member(data: &JsValue, name: &JsValue) -> Member<Uint8Array> {
+    let value = Reflect::get(data, name).unwrap_or(JsValue::UNDEFINED);
+    if let Some(text) = value.as_string() {
+        return Member::Text(text);
+    }
+    value
+        .dyn_into::<Uint8Array>()
+        .map_or(Member::Other, Member::Bytes)
+}
+
 fn posted(data: &JsValue) -> Posted {
     if let Some(text) = data.as_string() {
         return Posted::Text(text);
     }
-    let Some(header) = Reflect::get(data, &"request".into())
-        .ok()
-        .and_then(|header| header.as_string())
-    else {
+    if !data.is_object() {
         return Posted::Unreadable;
-    };
-    let bytes = Reflect::get(data, &"bytes".into()).unwrap_or(JsValue::UNDEFINED);
-    if bytes.is_undefined() {
-        return Posted::Request {
-            header,
-            bytes: None,
-        };
     }
-    bytes
-        .dyn_into::<Uint8Array>()
-        .map_or(Posted::Unreadable, |bytes| Posted::Request {
-            header,
-            bytes: Some(bytes.to_vec()),
-        })
+    let members = Object::keys(data.unchecked_ref::<Object>())
+        .into_iter()
+        .map(|name| {
+            let member = member(data, &name);
+            (name.as_string().unwrap_or_default(), member)
+        });
+    Posted::shaped(members).map_or(Posted::Unreadable, |(header, bytes)| Posted::Request {
+        header,
+        bytes: bytes.map(|bytes| bytes.to_vec()),
+    })
 }
 
 fn deliver(mailbox: &Shared, message: Result<Posted, String>) {
