@@ -51,6 +51,7 @@
 | 0078 | [Play Audio](changes/0078-play-audio.md) | [Plugin System](specs/plugin-system/) | complete | 0053, 0077 |
 | 0079 | [Share the Desktop Audio Output](changes/0079-share-the-desktop-audio-output.md) | [Plugin System](specs/plugin-system/) | complete | 0078 |
 | 0080 | [Pass Bytes to the Host as Bytes](changes/0080-pass-bytes-to-the-host-as-bytes.md) | [Plugin System](specs/plugin-system/) | complete | 0076, 0077, 0078 |
+| 0081 | [Pass Bytes to the Page as Bytes](changes/0081-pass-bytes-to-the-page-as-bytes.md) | [Plugin System](specs/plugin-system/) | complete | 0080 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
