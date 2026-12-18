@@ -132,7 +132,10 @@ impl Output {
         self.0.speaker.run(task)
     }
 
-    fn device(&self, halted: impl Fn() -> bool) -> Result<Option<Arc<Device>>, String> {
+    fn device(&self, halted: &dyn Fn() -> bool) -> Result<Option<Arc<Device>>, String> {
+        if halted() {
+            return Ok(None);
+        }
         let mut slot = self.0.slot.lock().unwrap_or_else(PoisonError::into_inner);
         if halted() {
             return Ok(None);
@@ -248,7 +251,7 @@ impl Shared {
     }
 
     fn opened(self: &Arc<Self>, id: u32, output: &Output, start: Option<Layout>) {
-        let device = match output.device(|| self.tally().over.is_some()) {
+        let device = match output.device(&|| self.tally().over.is_some()) {
             Ok(Some(device)) => device,
             Ok(None) => return self.posted(id, Ok(Delivery::value(Value::Null))),
             Err(reason) => {
@@ -1418,6 +1421,21 @@ mod tests {
     }
 
     #[test]
+    fn a_playback_already_over_does_not_wait_behind_another_opener() {
+        let mut rig = rig();
+        let mut beside = rig.beside();
+        let gate = rig.probe.gated();
+        assert_eq!(rig.started(1, PCM, None), Ok(()));
+        rig.probe.asks(1);
+        assert_eq!(beside.play(1, WHOLE, Some(Vec::new())), Ok(()));
+        assert_eq!(beside.waited(1, 2), json!("ended"));
+        assert_eq!(rig.probe.opened(), 0);
+        gate.send(()).expect("the device is opening");
+        assert_eq!(rig.outcome(1), Ok(()));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn a_device_that_cannot_open_rejects_the_play_and_its_record_is_dropped() {
         let mut rig = rig();
         rig.probe.refuses(Some("busy"));
@@ -1465,7 +1483,7 @@ mod tests {
         let rig = rig();
         rig.probe.keeps();
         assert_eq!(
-            rig.output.device(|| false).map(|device| device.is_some()),
+            rig.output.device(&|| false).map(|device| device.is_some()),
             Ok(true)
         );
         rig.probe.closes(1);
@@ -1475,9 +1493,9 @@ mod tests {
             let calls = AtomicUsize::new(0);
             let halted = || {
                 let _ = checked.send(());
-                calls.fetch_add(1, Ordering::SeqCst) > 0
+                calls.fetch_add(1, Ordering::SeqCst) > 1
             };
-            output.device(halted).map(|device| device.is_none())
+            output.device(&halted).map(|device| device.is_none())
         });
         checks
             .recv_timeout(Duration::from_secs(10))
@@ -1486,10 +1504,32 @@ mod tests {
         assert_eq!(opener.join().expect("the opener ends"), Ok(true));
         assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 1);
         assert_eq!(
-            rig.output.device(|| false).map(|device| device.is_some()),
+            rig.output.device(&|| false).map(|device| device.is_some()),
             Ok(true)
         );
         assert_eq!(rig.probe.opened(), 2);
+    }
+
+    #[test]
+    fn an_opener_halted_while_it_waits_for_the_slot_opens_nothing() {
+        let rig = rig();
+        let slot = locked(&rig.output.0.slot);
+        let (checked, checks) = mpsc::channel();
+        let output = rig.output.clone();
+        let opener = thread::spawn(move || {
+            let calls = AtomicUsize::new(0);
+            let halted = || {
+                let _ = checked.send(());
+                calls.fetch_add(1, Ordering::SeqCst) > 0
+            };
+            output.device(&halted).map(|device| device.is_none())
+        });
+        checks
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the opener checks before taking the slot");
+        drop(slot);
+        assert_eq!(opener.join().expect("the opener ends"), Ok(true));
+        assert_eq!(rig.probe.asked.load(Ordering::SeqCst), 0);
     }
 
     #[test]
