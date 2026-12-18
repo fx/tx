@@ -804,7 +804,10 @@ impl<E: Engine> Session<E> {
                 running.focused = focused;
                 self.recompose(now);
             }
-            Err(failure) => self.fail(failure),
+            Err(failure) => {
+                running.isolate.fail(&failure);
+                self.fail(failure);
+            }
         }
     }
 

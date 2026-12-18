@@ -233,6 +233,8 @@ pub trait Isolate {
 
     fn hold(&mut self, _held: bool) {}
 
+    fn fail(&mut self, _failure: &Failure) {}
+
     fn chunked(&mut self) -> bool {
         false
     }

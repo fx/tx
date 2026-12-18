@@ -2159,3 +2159,38 @@ fn a_spinner_under_a_dialog_schedules_no_step_of_its_own() {
     assert_eq!(first(&session), "◐ waiting");
     assert_eq!(session.due(), Some(millis(125)));
 }
+
+#[test]
+fn a_program_a_screen_spawned_ends_when_its_description_is_refused() {
+    let market = Market::new(
+        "tx.mount({\n  view: () => ({ type: \"tabel\" }) as unknown as Node,\n  open: (args: readonly string[]) => { void tx.spawn({ program: \"sleep\", args: [\"1000\"], cwd: args[0] }); },\n});\n",
+    );
+    let place = tempfile::tempdir().expect("a temporary directory");
+    let place = place.path().canonicalize().expect("the directory resolves");
+    let mut launch = market.launch(&[&place.display().to_string()]);
+    launch.plugin.grant.exec = vec![String::from("sleep")];
+    let session = block_on(Session::open(
+        tx_plugin::Routed::new(Desktop::new("3.0.0-test", Limits::default())),
+        launch,
+        Rc::new(Manual::default()),
+        SIZE,
+    ));
+    assert!(session.failure().is_some());
+    let thrown = Market::new("tx.mount({ view: () => { throw new Error(\"thrown\"); } });\n");
+    let thrown = block_on(Session::open(
+        tx_plugin::Routed::new(Desktop::new("3.0.0-test", Limits::default())),
+        thrown.launch(&[]),
+        Rc::new(Manual::default()),
+        SIZE,
+    ));
+    assert!(thrown.failure().is_some());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while fs::read_dir("/proc")
+        .expect("the process list is read")
+        .flatten()
+        .any(|entry| fs::read_link(entry.path().join("cwd")).is_ok_and(|cwd| cwd == place))
+    {
+        assert!(std::time::Instant::now() < deadline, "a program still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

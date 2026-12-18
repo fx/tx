@@ -1021,6 +1021,14 @@ impl<E: Engine + Clone> Isolate for Handle<E> {
         self.pool.borrow().until()
     }
 
+    fn fail(&mut self, failure: &Failure) {
+        let me = self.me();
+        let mut pool = self.pool.borrow_mut();
+        if pool.live(&me.0).as_ref() == Some(&me) {
+            pool.fail(&me, failure);
+        }
+    }
+
     fn hold(&mut self, held: bool) {
         let me = self.me();
         if let Some(isolate) = self
