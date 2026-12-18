@@ -55,7 +55,7 @@ The host keeps the plugin's running programs with the rest of its requests. What
 
 - **Under `exec`, not a capability of its own.** Approving `exec` of a program already approves whatever the program can do; feeding it in pieces adds no reach, so a new manifest member or approval line would ask the user the same question twice.
 - **Output only through `wait`.** Collected output keeps `exec`'s bound and decoding, and a plugin reads it once the program has ended. Streaming output while the program runs is a separate change.
-- **A bound on input not yet taken.** Writes are queued for the writer, so a plugin that writes faster than the program reads would otherwise hold any amount in the host. Past 4 MiB a write rejects and the program keeps running; awaiting each write paces the plugin to the program.
+- **A bound on input not yet taken.** Writes are queued for the writer, so a plugin that writes faster than the program reads would otherwise hold any amount in the host. Past 4 MiB, each write counting as at least one byte so that empty writes are bounded too, a write rejects and the program keeps running; awaiting each write paces the plugin to the program.
 - **Ended with the plugin.** A program nothing waits on does not keep a command waiting; it is killed when the command ends. A stop handler may still feed a program and await it, since programs end when the stop ends, as a pending sleep or an open stream does.
 
 ### Non-Goals

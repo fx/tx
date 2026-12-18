@@ -1307,7 +1307,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | The shortest sleep | 16 milliseconds |
 | The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |
 | Collected output of one program | 1 MiB for each of standard output and standard error, for `exec` and `spawn` alike |
-| Bytes written to a running program that it has not yet taken | 4 MiB |
+| Bytes written to a running program that it has not yet taken | 4 MiB, each write counting as at least one byte |
 | Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
 | Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
 

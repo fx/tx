@@ -1213,6 +1213,7 @@ mod tests {
             Some(UNKNOWN.to_owned())
         );
         assert_eq!(host.request(0, "end", "20", None), None);
+        assert_eq!(host.request(0, "end", "20", None), None);
         assert_eq!(host.request(0, "kill", "20", None), None);
         assert_eq!(
             answered(&host, 21),

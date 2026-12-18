@@ -246,22 +246,57 @@ fn a_killed_program_ends_without_a_status_and_takes_no_more_input() {
     const copied = await tx.spawn({ program: "cat" });
     await copied.write("partial");
     copied.kill();
+    const empty = await settled(copied.write(""));
     const killed = await copied.wait();
     const after = await settled(copied.write("more"));
     copied.kill();
     copied.close();
-    const closed = await settled(copied.write("more"));
+    const closedAfter = await settled(copied.write("more"));
+    const shut = await tx.spawn({ program: "cat" });
+    shut.close();
+    const closed = await settled(shut.write(""));
+    await shut.wait();
     const quick = await tx.spawn({ program: "true" });
     const exited = await quick.wait();
-    return { killed: killed.status, after, closed, exited, late: await settled(quick.write("late")) };
+    const late = await settled(quick.write("late"));
+    quick.close();
+    return { killed: killed.status, empty, after, closedAfter, closed, exited, late, lateClosed: await settled(quick.write("")) };
 "#
         ),
         json!({ "ok": {
             "killed": null,
+            "empty": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
             "after": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
+            "closedAfter": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
             "closed": "Error: tx.spawn failed: the standard input of \"cat\" is closed",
             "exited": { "status": 0, "stdout": "", "stderr": "" },
             "late": "Error: tx.spawn failed: \"true\" no longer reads its standard input",
+            "lateClosed": "Error: tx.spawn failed: \"true\" no longer reads its standard input",
+        } })
+    );
+}
+
+#[test]
+fn empty_writes_count_against_the_bound_on_input_not_yet_taken() {
+    assert_eq!(
+        ran(
+            &["sleep"],
+            &format!(
+                r#"
+    const asleep = await tx.spawn({{ program: "sleep", args: ["60"] }});
+    const held = [1, 2, 3].map(() => settled(asleep.write(big({QUEUED_BOUND} / 4))));
+    held.push(settled(asleep.write(big({QUEUED_BOUND} / 4 - 1))));
+    held.push(settled(asleep.write("")));
+    const over = await settled(asleep.write(""));
+    asleep.kill();
+    await asleep.wait();
+    return {{ over, held: (await Promise.all(held)).length }};
+"#
+            )
+        ),
+        json!({ "ok": {
+            "over": format!("Error: tx.spawn failed: more than {QUEUED_BOUND} bytes written to \"sleep\" are waiting to be taken"),
+            "held": 5,
         } })
     );
 }

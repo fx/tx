@@ -69,7 +69,9 @@ impl Process {
     }
 
     fn halt(&self) {
-        if !self.state().reaped() {
+        let mut state = self.state();
+        if !state.reaped() {
+            state.feed = None;
             stop(self.group);
         }
     }
@@ -79,7 +81,8 @@ impl Process {
             Ok(()) => Ok(Delivery::value(Value::Null)),
             Err(_) => Err(self.unread()),
         };
-        self.queued.fetch_sub(feed.bytes.len(), Ordering::SeqCst);
+        self.queued
+            .fetch_sub(charged(&feed.bytes), Ordering::SeqCst);
         self.answer(feed.id, outcome);
     }
 
@@ -93,6 +96,10 @@ impl Process {
             _ => state.exit = Exit::Ended(outcome),
         }
     }
+}
+
+fn charged(bytes: &[u8]) -> usize {
+    bytes.len().max(1)
 }
 
 fn sunk() -> Box<dyn Write + Send> {
@@ -188,14 +195,15 @@ impl Running {
         let Some(feed) = &state.feed else {
             return Err(process.unread());
         };
+        let charge = charged(&bytes);
         let queued = process.queued.load(Ordering::SeqCst);
-        if queued.saturating_add(bytes.len()) > QUEUED_BOUND {
+        if queued.saturating_add(charge) > QUEUED_BOUND {
             return Err(format!(
                 "tx.spawn failed: more than {QUEUED_BOUND} bytes written to {:?} are waiting to be taken",
                 process.program
             ));
         }
-        process.queued.fetch_add(bytes.len(), Ordering::SeqCst);
+        process.queued.fetch_add(charge, Ordering::SeqCst);
         drop(feed.send(Feed { id, bytes }));
         Ok(())
     }
@@ -203,8 +211,9 @@ impl Running {
     pub(crate) fn end(&self, json: &str) -> Result<(), String> {
         if let Some(process) = self.0.get(&identified(json)?) {
             let mut state = process.state();
-            state.closed = true;
-            state.feed = None;
+            if state.feed.take().is_some() {
+                state.closed = true;
+            }
         }
         Ok(())
     }

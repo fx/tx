@@ -601,7 +601,7 @@ These are the current limits; they may be tuned.
 | One chunk of a streamed response | 64 KiB |
 | Bytes of a streamed response the plugin has not taken | 4 MiB |
 | Output collected from one program | 1 MiB each for standard output and standard error, for `exec` and `spawn` alike |
-| Bytes written to a running program that it has not yet taken | 4 MiB |
+| Bytes written to a running program that it has not yet taken | 4 MiB, each write counting as at least one byte |
 | Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
 | The shortest sleep | 16 milliseconds |
@@ -1021,7 +1021,7 @@ interface Spawned {
 
 `tx.spawn` starts a declared program the way `tx.exec` runs one and resolves with a handle once it has started, so you can feed it its standard input in pieces while it runs, such as samples to an encoder as you produce them. It needs nothing beyond `exec`: the program must be in your `exec` list, it is refused wherever `tx.exec` is, the web included, and approval says nothing more for it. A program that cannot be found or started rejects. There is no `stdin` or `attach`: input goes through the handle, and a spawned program is never attached to the terminal.
 
-- `write(data)` gives the program text as UTF-8 and a `Uint8Array` byte for byte, in the order you call it, awaited or not, and resolves once the data is written to the program's standard input, not once the program has read it. It rejects after `close()`, once the program no longer reads its standard input — it ended, was killed or closed it — and when more than 4 MiB you wrote is still waiting for the program to take it; the program keeps running then, so await writes to pace a program that reads slowly.
+- `write(data)` gives the program text as UTF-8 and a `Uint8Array` byte for byte, in the order you call it, awaited or not, and resolves once the data is written to the program's standard input, not once the program has read it. It rejects after `close()`, once the program no longer reads its standard input — it ended, was killed or closed it — and when more than 4 MiB you wrote, each write counting as at least one byte, is still waiting for the program to take it; the program keeps running then, so await writes to pace a program that reads slowly.
 - `close()` closes the program's standard input after everything you wrote before it, which is how most programs learn their input has ended. `kill()` ends the program and its process group at once. Neither fails, and both do nothing once done or once the program has ended.
 - `wait()` resolves once the program has ended, with `status` (`null` when a signal ended it, `kill()` included), `stdout` and `stderr`, collected as `tx.exec` collects them; you need not `close()` first, and every call returns the same promise. Output over 1 MiB on either stream ends the program and makes `wait()` reject. Output is given only by `wait()`; it is not streamed while the program runs.
 - A program ends with its plugin: when the plugin fails, is reloaded with F8 or exits, or the command it was started in ends, it is killed with its process group. For a plugin given the [stop notice](#stopping), that happens when the stop ends, so a handler can still feed a program and await it. Only `tx` itself being killed or crashing can leave one running. A pending `write()` or `wait()` keeps a command waiting; a program nothing waits on does not.
