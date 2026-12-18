@@ -649,3 +649,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0053"]
+  - id: "0077"
+    name: spawn-running-programs
+    path: changes/0077-spawn-running-programs.md
+    description: Add tx.spawn under the exec capability, a handle to a running program with write, close, kill and wait, ended with its plugin
+    spec: plugin-system
+    status: complete
+    depends_on: ["0053", "0076"]

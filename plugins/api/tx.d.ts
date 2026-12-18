@@ -279,6 +279,19 @@ interface ExecResult {
   readonly stderr: string;
 }
 
+interface SpawnRequest {
+  program: string;
+  args?: readonly string[];
+  cwd?: string;
+}
+
+interface Spawned {
+  readonly write: (data: string | Uint8Array) => Promise<void>;
+  readonly close: () => void;
+  readonly kill: () => void;
+  readonly wait: () => Promise<ExecResult>;
+}
+
 interface PluginInfo {
   readonly name: string;
   readonly marketplace: string;
@@ -320,6 +333,7 @@ interface Tx {
   readonly storage: Storage;
   readonly fetch: Fetch;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
+  readonly spawn: (request: SpawnRequest) => Promise<Spawned>;
   readonly plugins: Plugins;
   readonly sleep: (ms: number) => Promise<void>;
 }

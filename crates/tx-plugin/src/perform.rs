@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::process::CommandExt,
     pin::pin,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -26,12 +26,12 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
-    OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, UNKNOWN, is_redirect, joined, listing,
-    origin, overheld, too_large, unowned,
+    OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, SpawnRequest, UNKNOWN, is_redirect, joined,
+    listing, origin, overheld, too_large, unowned,
 };
 use crate::{
     Listener,
@@ -39,6 +39,7 @@ use crate::{
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
     sleep::{Clock, Sleeps},
+    spawn::Running,
     stop::{Stop, refused_while_stopping},
     storage::{Shelf, stored},
 };
@@ -382,19 +383,32 @@ impl Stream<'_> {
 }
 
 #[derive(Clone)]
-struct Post {
+pub(crate) struct Post {
     sender: mpsc::Sender<Option<Arrival>>,
     sent: Arc<AtomicU64>,
     notify: Option<Notify>,
 }
 
 impl Post {
-    fn post(&self, arrival: Arrival) {
+    pub(crate) fn post(&self, arrival: Arrival) {
         drop(self.sender.send(Some(arrival)));
         self.sent.fetch_add(1, Ordering::SeqCst);
         if let Some(notify) = &self.notify {
             notify();
         }
+    }
+}
+
+#[cfg(test)]
+impl Post {
+    pub(crate) fn detached() -> (Self, mpsc::Receiver<Option<Arrival>>) {
+        let (sender, receiver) = mpsc::channel();
+        let post = Self {
+            sender,
+            sent: Arc::default(),
+            notify: None,
+        };
+        (post, receiver)
     }
 }
 
@@ -406,11 +420,65 @@ fn boxed(stream: impl Read + Send + 'static) -> Box<dyn Read + Send> {
     Box::new(stream)
 }
 
-fn stop(group: Pid) {
+pub(crate) fn stop(group: Pid) {
     let _ = kill_process_group(group, Signal::KILL);
 }
 
-fn collect(stream: Box<dyn Read + Send>, group: Pid) -> thread::JoinHandle<Option<Vec<u8>>> {
+type Collecting = thread::JoinHandle<Option<Vec<u8>>>;
+
+pub(crate) struct Collected {
+    pub(crate) group: Pid,
+    stdout: Collecting,
+    stderr: Collecting,
+}
+
+impl Collected {
+    pub(crate) fn of(child: &mut Child) -> Self {
+        let group = Pid::from_child(child);
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        Self {
+            group,
+            stdout: collect(stdout.map_or(empty(), boxed), group),
+            stderr: collect(stderr.map_or(empty(), boxed), group),
+        }
+    }
+
+    pub(crate) fn exited(self) -> Exited {
+        let exited = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        while waitid(WaitId::Pid(self.group), exited).err() == Some(Errno::INTR) {}
+        stop(self.group);
+        Exited {
+            stdout: self.stdout.join().ok().flatten(),
+            stderr: self.stderr.join().ok().flatten(),
+        }
+    }
+}
+
+pub(crate) struct Exited {
+    stdout: Option<Vec<u8>>,
+    stderr: Option<Vec<u8>>,
+}
+
+impl Exited {
+    pub(crate) fn outcome(
+        self,
+        member: &str,
+        program: &str,
+        waited: io::Result<ExitStatus>,
+    ) -> Outcome {
+        let failed = format!("{member} failed while running {program:?}");
+        let status = reason(waited, &failed)?;
+        match (self.stdout, self.stderr) {
+            (Some(stdout), Some(stderr)) => Ok(ran(status.code(), &stdout, &stderr)),
+            _ => Err(format!(
+                "{member} failed: {program:?} wrote more than {OUTPUT_BOUND} bytes to one stream, and was stopped"
+            )),
+        }
+    }
+}
+
+fn collect(stream: Box<dyn Read + Send>, group: Pid) -> Collecting {
     thread::spawn(move || {
         let mut bytes = Vec::new();
         let most = u64::try_from(OUTPUT_BOUND).unwrap_or(u64::MAX) + 1;
@@ -430,28 +498,11 @@ fn feed(stdin: Option<ChildStdin>, input: Option<Vec<u8>>) {
 }
 
 fn finish(mut child: Child, program: &str, stdin: Option<Vec<u8>>) -> Outcome {
-    let group = Pid::from_child(&child);
     let input = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
     let feeding = thread::spawn(move || feed(input, stdin));
-    let stdout = collect(stdout.map_or(empty(), boxed), group);
-    let stderr = collect(stderr.map_or(empty(), boxed), group);
-    let exited = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-    while waitid(WaitId::Pid(group), exited).err() == Some(Errno::INTR) {}
-    stop(group);
-    let stdout = stdout.join().ok().flatten();
-    let stderr = stderr.join().ok().flatten();
+    let exited = Collected::of(&mut child).exited();
     drop(feeding.join());
-    let waited = child.wait();
-    let failed = format!("tx.exec failed while running {program:?}");
-    let status = reason(waited, &failed)?;
-    match (stdout, stderr) {
-        (Some(stdout), Some(stderr)) => Ok(ran(status.code(), &stdout, &stderr)),
-        _ => Err(format!(
-            "tx.exec failed: {program:?} wrote more than {OUTPUT_BOUND} bytes to one stream, and was stopped"
-        )),
-    }
+    exited.outcome("tx.exec", program, child.wait())
 }
 
 fn exec(request: ExecRequest) -> Outcome {
@@ -499,6 +550,7 @@ pub(crate) struct Host {
     shelf: Option<Shelved>,
     client: OnceCell<Result<Client, String>>,
     sleeps: RefCell<Sleeps>,
+    running: RefCell<Running>,
     clock: Clocked,
     stop: Option<Stop>,
     _poke: Option<Listener>,
@@ -551,6 +603,7 @@ impl Host {
             shelf,
             client: OnceCell::new(),
             sleeps: RefCell::default(),
+            running: RefCell::default(),
             clock,
             stop,
             _poke: poke,
@@ -668,13 +721,18 @@ impl Host {
 
     pub(crate) fn forget(&self) {
         self.sleeps.borrow_mut().clear();
+        self.running.borrow().clear();
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
     }
 
-    fn complete(&self, id: u32, work: impl FnOnce() -> Outcome + Send + 'static) {
+    fn expect(&self) {
         self.outstanding.set(self.outstanding.get() + 1);
+    }
+
+    fn complete(&self, id: u32, work: impl FnOnce() -> Outcome + Send + 'static) {
+        self.expect();
         let post = self.post.clone();
         thread::spawn(move || post.post(Arrival::new(id, Flow::Once, work())));
     }
@@ -736,6 +794,16 @@ impl Host {
             "close" => self.close(json),
             "taken" => self.taken(json),
             "exec" => self.exec(id, context, json, bytes),
+            "spawn" => self.spawn(id, json),
+            "write" => self
+                .running
+                .borrow()
+                .write(id, json, bytes)
+                .map(|()| self.expect()),
+            "end" => self.running.borrow().end(json),
+            "kill" => self.running.borrow().kill(json),
+            "release" => self.running.borrow_mut().release(json),
+            "wait" => self.running.borrow().wait(id, json).map(|()| self.expect()),
             "storage" => block_on(stored(
                 &self.gate,
                 self.shelf.as_deref().map(|shelf| shelf as &dyn Shelf),
@@ -797,6 +865,17 @@ impl Host {
         Ok(())
     }
 
+    fn spawn(&self, id: u32, json: &str) -> Result<(), String> {
+        let request = SpawnRequest::parse(json)?;
+        self.gate.spawn(&request.program)?;
+        let quoted = Value::String(format!("{:?}", request.program));
+        self.running
+            .borrow_mut()
+            .spawn(id, request, self.post.clone())?;
+        self.complete(id, || Ok(Delivery::value(quoted)));
+        Ok(())
+    }
+
     fn fetch(
         &self,
         id: u32,
@@ -826,14 +905,17 @@ mod tests {
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc,
         },
+        thread,
         time::Duration,
     };
+
+    use serde_json::json;
 
     use super::{Clocked, Host, desktop_origin, reason};
     use crate::{
         Identity, Stopping,
         capability::{
-            Context, Delivery, Effect, Gate, Grant, Origins, PluginInfo, Target, UNKNOWN,
+            Context, Delivery, Effect, Gate, Grant, Origins, Outcome, PluginInfo, Target, UNKNOWN,
             unprovided,
         },
         flow::{Arrival, Flow},
@@ -1073,6 +1155,96 @@ mod tests {
         assert_eq!(host.request(6, "list", "null", None), None);
         woken.recv().expect("the listing wakes the host");
         assert_eq!(host.wait().map(|completion| completion.id), Some(6));
+    }
+
+    fn answered(host: &Host, id: u32) -> Outcome {
+        loop {
+            let completion = host.wait().expect("a completion arrives");
+            if completion.id == id {
+                return completion.outcome;
+            }
+        }
+    }
+
+    #[test]
+    fn a_running_program_is_asked_about_by_the_id_of_its_spawn() {
+        let host = host(Grant {
+            exec: vec![String::from("true"), String::from("sleep")],
+            ..Grant::default()
+        });
+        for kind in ["spawn", "write", "end", "kill", "wait", "release"] {
+            assert!(host.request(1, kind, "not json", None).is_some(), "{kind}");
+        }
+        for json in [r#"{"process": 9, "text": "a"}"#, r#"{"process": 9}"#] {
+            assert_eq!(
+                host.request(2, "write", json, None),
+                Some(UNKNOWN.to_owned())
+            );
+        }
+        assert_eq!(host.request(2, "wait", "9", None), Some(UNKNOWN.to_owned()));
+        assert_eq!(host.request(0, "end", "9", None), None);
+        assert_eq!(host.request(0, "kill", "9", None), None);
+        assert_eq!(host.request(0, "release", "9", None), None);
+        assert_eq!(
+            host.request(3, "spawn", r#"{"program": "true"}"#, None),
+            None
+        );
+        assert_eq!(answered(&host, 3), Ok(Delivery::value(json!("\"true\""))));
+        assert_eq!(
+            host.request(4, "write", r#"{"process": 3, "text": 1}"#, None),
+            Some(UNKNOWN.to_owned())
+        );
+        let unread = Some(String::from(
+            "tx.spawn failed: \"true\" no longer reads its standard input",
+        ));
+        let id = (4..10_000)
+            .find(|&id| {
+                thread::sleep(Duration::from_millis(1));
+                host.request(id, "write", r#"{"process": 3, "text": ""}"#, None) == unread
+            })
+            .expect("the program exits");
+        assert_eq!(host.request(id, "wait", "3", None), None);
+        assert_eq!(
+            answered(&host, id),
+            Ok(Delivery::value(
+                json!({ "status": 0, "stdout": "", "stderr": "" })
+            ))
+        );
+        assert_eq!(
+            host.request(id + 1, "wait", "3", None),
+            Some(UNKNOWN.to_owned())
+        );
+        let written = r#"{"process": 3, "text": "a"}"#;
+        assert_eq!(host.request(id + 2, "write", written, None), unread);
+        assert_eq!(host.request(0, "release", "3", None), None);
+        assert_eq!(
+            host.request(id + 3, "write", written, None),
+            Some(UNKNOWN.to_owned())
+        );
+        assert_eq!(
+            host.request(
+                20,
+                "spawn",
+                r#"{"program": "sleep", "args": ["1000"]}"#,
+                None
+            ),
+            None
+        );
+        assert_eq!(host.request(21, "wait", "20", None), None);
+        assert_eq!(
+            host.request(22, "wait", "20", None),
+            Some(UNKNOWN.to_owned())
+        );
+        assert_eq!(host.request(0, "end", "20", None), None);
+        assert_eq!(host.request(0, "end", "20", None), None);
+        assert_eq!(host.request(0, "kill", "20", None), None);
+        assert_eq!(
+            answered(&host, 21),
+            Ok(Delivery::value(
+                json!({ "status": null, "stdout": "", "stderr": "" })
+            ))
+        );
+        assert_eq!(host.request(0, "kill", "20", None), None);
     }
 
     #[test]

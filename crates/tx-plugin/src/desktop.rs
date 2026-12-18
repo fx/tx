@@ -40,6 +40,8 @@ const CAPABILITIES: &str = include_str!("capabilities.ts");
 const CAPABILITIES_NAME: &str = "tx:capabilities";
 const FETCH: &str = include_str!("fetch.ts");
 const FETCH_NAME: &str = "tx:fetch";
+const PROGRAMS: &str = include_str!("programs.ts");
+const PROGRAMS_NAME: &str = "tx:programs";
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
 const REQUESTS_NAME: &str = "tx:requests";
@@ -681,6 +683,7 @@ impl Desktop {
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
         let fetch = strip(FETCH_NAME, FETCH, Language::TypeScript)?;
+        let programs = strip(PROGRAMS_NAME, PROGRAMS, Language::TypeScript)?;
         let provided = strip(PROVIDED_NAME, PROVIDED, Language::TypeScript)?;
         let invocation = strip(INVOCATION_NAME, INVOCATION, Language::TypeScript)?;
         let streams: Slot = Rc::default();
@@ -703,8 +706,9 @@ impl Desktop {
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let fetching = exported(&ctx, FETCH_NAME, &fetch.code, "fetching")?;
+                let programs = exported(&ctx, PROGRAMS_NAME, &programs.code, "programs")?;
                 let request = requester(&ctx, &capabilities, &sandbox.watch)?;
-                let connection: Object = connect.call((request, stored, fetching))?;
+                let connection: Object = connect.call((request, stored, fetching, programs))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;

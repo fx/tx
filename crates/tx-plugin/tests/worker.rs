@@ -23,7 +23,7 @@ use tx_plugin::{
     Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
     DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant,
     HostRequest, Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position, Reply, Script,
-    Settlement, Target, block_on, listing, oversized_clipboard,
+    Settlement, SpawnRequest, Target, block_on, listing, oversized_clipboard,
 };
 use url::Url;
 
@@ -1900,6 +1900,7 @@ const probes: Record<string, (input: any) => Promise<unknown>> = {
   body: (input) => tx.fetch({ url: "https://api.example.com/", body: input }),
   exec: (input) => tx.exec(input),
   args: (input) => tx.exec({ program: "printf", args: input }),
+  spawn: (input) => tx.spawn(input),
 };
 const hostile = (): Promise<unknown> => {
   const outcomes: Record<string, string> = {};
@@ -1931,6 +1932,7 @@ const act = (order: any): Promise<unknown> => {
     }));
   }
   if (order.exec) return tx.exec(order.exec.binary ? { ...order.exec, stdin: new Uint8Array(order.exec.binary) } : order.exec);
+  if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
   if (order.hostile) return hostile();
@@ -2173,6 +2175,23 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
             json!({ "error": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
         );
     }
+    page.order(&json!({ "spawn": { "program": "git", "args": ["status"] } }));
+    let asked = page.asked().remove(0);
+    assert_eq!(asked.kind, "spawn");
+    let request = SpawnRequest::parse(&asked.json).expect("a request");
+    assert_eq!(request.args, ["status"]);
+    let refusal = gate
+        .spawn(&request.program)
+        .expect_err("the web refuses spawn");
+    page.complete(Completion {
+        id: asked.id,
+        outcome: Err(refusal),
+    })
+    .expect("the refusal is settled");
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.spawn is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
+    );
     page.order(&json!({ "list": true }));
     let asked = page.asked();
     assert_eq!(
@@ -3136,10 +3155,13 @@ fn every_failure_rejected() -> Value {
         "body trap",
         "exec getter",
         "exec trap",
+        "spawn getter",
+        "spawn trap",
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
         "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
+        "spawn",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

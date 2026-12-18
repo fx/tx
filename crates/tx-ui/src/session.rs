@@ -182,6 +182,14 @@ enum Shown<I> {
     Failed(Failure),
 }
 
+impl<I: Isolate> Shown<I> {
+    fn fail(&mut self, failure: &Failure) {
+        if let Self::Running(running) = self {
+            running.isolate.fail(failure);
+        }
+    }
+}
+
 pub struct Session<E: Engine> {
     engine: E,
     launch: Launch,
@@ -848,6 +856,7 @@ impl<E: Engine> Session<E> {
     }
 
     fn fail(&mut self, failure: Failure) {
+        self.shown.fail(&failure);
         let stopping = self.stopping();
         let marketplace = &self.launch.plugin.marketplace;
         let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
