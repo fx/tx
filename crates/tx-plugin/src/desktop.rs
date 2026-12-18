@@ -585,7 +585,13 @@ fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
     reason = "rquickjs reads the bytes of a typed array only through an unsafe call; they are copied out before any JavaScript runs again"
 )]
 fn copied(bytes: &TypedArray<'_, u8>) -> Vec<u8> {
-    unsafe { bytes.as_bytes() }.map_or_else(Vec::new, <[u8]>::to_vec)
+    unsafe { bytes.as_bytes() }.map_or_else(
+        || {
+            drop(bytes.ctx().catch());
+            Vec::new()
+        },
+        <[u8]>::to_vec,
+    )
 }
 
 fn requester<'js>(

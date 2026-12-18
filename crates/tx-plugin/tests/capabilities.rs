@@ -105,6 +105,7 @@ const act = (order: any): Promise<unknown> => {
     try { tx.browse(url); return "opened"; } catch (error) { return `${(error as Error).name}: ${(error as Error).message}`; }
   }));
   if (order.storage) return tx.storage.read("key");
+  if (order.imported) return import("./lib.ts").then((lib) => lib.value);
   if (order.hostile) return hostile();
   return Promise.resolve(null);
 };
@@ -165,6 +166,11 @@ impl Rig {
     fn new(grant: Grant) -> Self {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), SCREEN).expect("the entry is written");
+        fs::write(
+            market.path().join("lib.ts"),
+            "export const value = \"loaded\";\n",
+        )
+        .expect("the library is written");
         let (wake, woken) = mpsc::channel();
         let engine = Desktop::new("3.0.0-test", Limits::default()).serving(
             Some(Arc::new(move || {
@@ -1032,6 +1038,17 @@ fn a_body_is_the_elements_of_the_view_at_the_call() {
     for request in &requests {
         assert!(request.ends_with("\n\u{1}\u{2}\u{3}"), "{request:?}");
     }
+}
+
+#[test]
+fn a_detached_stdin_leaves_no_exception_behind() {
+    let mut rig = running(&["od"]);
+    let shown = rig.act(&json!({ "exec": { "program": "od", "shape": "detached" } }));
+    assert_eq!(shown["ok"]["status"], 0, "{shown}");
+    assert_eq!(
+        rig.act(&json!({ "imported": true })),
+        json!({ "ok": "loaded" })
+    );
 }
 
 #[test]
