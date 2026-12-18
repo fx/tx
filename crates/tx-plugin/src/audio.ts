@@ -76,12 +76,8 @@ const playing = (wire: Wire, request: unknown): Promise<unknown> => {
     return invalid("tx.audio.play expects request.data to be a Uint8Array");
   }
   const whole = data !== undefined;
-  let copy: Uint8Array | undefined;
-  if (data instanceof intrinsic.bytes) {
-    copy = new intrinsic.bytes(data);
-  }
   if (format === "wav") {
-    return wire.asking("play", intrinsic.stringify({ format, whole }), copy);
+    return wire.asking("play", intrinsic.stringify({ format, whole }), data);
   }
   const encoding: unknown = intrinsic.read(request, "encoding");
   const rate: unknown = intrinsic.read(request, "rate");
@@ -100,7 +96,7 @@ const playing = (wire: Wire, request: unknown): Promise<unknown> => {
     );
   }
   const json = intrinsic.stringify({ format, encoding, rate, channels, whole });
-  return wire.asking("play", json, copy);
+  return wire.asking("play", json, data);
 };
 
 const writing = (
@@ -115,8 +111,7 @@ const writing = (
   if (released) {
     return intrinsic.promise.reject(new intrinsic.error(OVER));
   }
-  const copy = new intrinsic.bytes(data);
-  return wire.asking("audio.write", intrinsic.stringify({ playback }), copy);
+  return wire.asking("audio.write", intrinsic.stringify({ playback }), data);
 };
 
 const played = (wire: Wire, playback: number): Playback => {

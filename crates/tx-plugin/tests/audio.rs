@@ -16,8 +16,8 @@ use rodio::mixer::mixer;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Lost, Offer, Opened, Plugin, Reply,
-    Speaker, Speakers, Streams, Terminal,
+    AUDIO_BOUND, Desktop, DesktopIsolate, Ending, Grant, Invocation, Limits, Lost, Offer, Opened,
+    Plugin, Reply, Speaker, Speakers, Streams, Terminal,
 };
 
 const PRELUDE: &str = r#"
@@ -501,4 +501,17 @@ fn a_playback_a_command_hands_to_its_screen_is_stopped_and_still_answers() {
             "waited": "stopped",
         }))
     );
+}
+
+#[test]
+fn whole_data_as_large_as_the_audio_bound_reaches_the_host() {
+    let (outcome, probe) = ran(&format!(
+        r"
+    const played = await tx.audio.play({{ ...stream, data: new Uint8Array({AUDIO_BOUND}) }});
+    played.stop();
+    return await played.wait();
+"
+    ));
+    assert_eq!(outcome, json!({ "ok": "stopped" }));
+    probe.closes(1);
 }

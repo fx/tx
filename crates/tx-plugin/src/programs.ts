@@ -75,8 +75,7 @@ const running = (wire: Wire, request: unknown): Promise<unknown> => {
     return invalid("tx.exec expects request.attach to be a boolean");
   }
   if (stdin instanceof intrinsic.bytes) {
-    const copy = new intrinsic.bytes(stdin);
-    return wire.asking("exec", intrinsic.stringify({ program, args, cwd, attach }), copy);
+    return wire.asking("exec", intrinsic.stringify({ program, args, cwd, attach }), stdin);
   }
   if (!optionalText(stdin)) {
     return invalid("tx.exec expects request.stdin to be a string or a Uint8Array");
@@ -111,8 +110,7 @@ const spawning = (wire: Wire, request: unknown): Promise<unknown> => {
 
 const writing = (wire: Wire, process: number, data: unknown): Promise<unknown> => {
   if (data instanceof intrinsic.bytes) {
-    const copy = new intrinsic.bytes(data);
-    return wire.asking("write", intrinsic.stringify({ process }), copy);
+    return wire.asking("write", intrinsic.stringify({ process }), data);
   }
   if (typeof data !== "string") {
     return invalid("tx.spawn expects write to be given a string or a Uint8Array");

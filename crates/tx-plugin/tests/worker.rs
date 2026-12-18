@@ -1920,18 +1920,40 @@ const hostile = (): Promise<unknown> => {
   }
   return Promise.all(settling).then(() => outcomes);
 };
+class Lying extends Uint8Array {
+  [Symbol.iterator]() { return [7][Symbol.iterator](); }
+  get length() { return 1; }
+  get [Symbol.toStringTag]() { return "Lying"; }
+}
+const shaped = (given: any): Uint8Array | undefined => {
+  if (given.shape === "view") return new Uint8Array(new Uint8Array([9, 9, 1, 2, 3, 9]).buffer, 2, 3);
+  if (given.shape === "detached") {
+    const buffer = new ArrayBuffer(3);
+    const view = new Uint8Array(buffer);
+    (buffer as any).transfer();
+    return view;
+  }
+  if (given.shape === "forged") return Object.create(Uint8Array.prototype);
+  if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
+  return undefined;
+};
+const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
+  const bytes = shaped(given);
+  const asked = call(bytes === undefined ? given : { ...given, [key]: bytes });
+  if (given.mutated) (bytes as Uint8Array).fill(0);
+  return asked;
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
-    const request = order.fetch.binary ? { ...order.fetch, body: new Uint8Array(order.fetch.binary) } : order.fetch;
-    return tx.fetch(request).then((response) => ({
+    return sent(order.fetch, "body", tx.fetch).then((response) => ({
       status: response.status,
       headers: response.headers,
       text: response.text,
       bytes: response.bytes === undefined ? null : Array.from(response.bytes),
     }));
   }
-  if (order.exec) return tx.exec(order.exec.binary ? { ...order.exec, stdin: new Uint8Array(order.exec.binary) } : order.exec);
+  if (order.exec) return sent(order.exec, "stdin", tx.exec);
   if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
@@ -2133,6 +2155,52 @@ fn on_the_web_a_fetch_is_asked_of_the_page_and_settled_with_its_response() {
     })
     .expect("an unknown settlement is ignored");
     assert_eq!(page.shown(), json!({ "error": "tx.fetch failed: blocked" }));
+}
+
+#[test]
+fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
+    let mut page = asking(Grant {
+        fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
+        exec: vec![String::from("git")],
+        ..Grant::default()
+    });
+    for (given, bytes) in [
+        (json!({ "shape": "view" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "binary": [1, 2, 3], "lying": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "binary": [1, 2, 3], "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "detached" }), Some(Vec::new())),
+    ] {
+        for (kind, mut order) in [
+            ("fetch", json!({ "url": "https://api.example.com/" })),
+            ("exec", json!({ "program": "git" })),
+        ] {
+            order
+                .as_object_mut()
+                .expect("an object")
+                .extend(given.as_object().expect("an object").clone());
+            assert_eq!(page.order(&json!({ kind: order })), Reply::Waiting);
+            let asked = page.asked().remove(0);
+            assert_eq!(asked.kind, kind);
+            assert_eq!(asked.bytes, bytes, "{kind} {given}");
+            page.complete(Completion {
+                id: asked.id,
+                outcome: Err(String::from("settled")),
+            })
+            .expect("the request is settled");
+            assert_eq!(page.shown(), json!({ "error": "settled" }));
+        }
+    }
+    for kind in ["fetch", "exec"] {
+        page.order(&json!({ kind: { "url": "https://api.example.com/", "program": "git", "shape": "forged" } }));
+        assert_eq!(page.asked(), []);
+        assert_eq!(page.shown(), json!({ "error": "not a TypedArray" }));
+    }
 }
 
 #[test]
