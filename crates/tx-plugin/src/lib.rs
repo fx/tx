@@ -32,6 +32,7 @@ mod storage;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
 mod text;
+mod track;
 mod worker;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -75,6 +76,7 @@ pub use storage::{
     Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit, alters,
     large_total, large_value, long_key, many_keys, stored,
 };
+pub use track::{Segment, Track, Whole};
 pub use tx_json::Name;
 pub use worker::{Answer, Asked, Fetch, Script};
 

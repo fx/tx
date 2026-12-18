@@ -18,7 +18,8 @@ use crate::{
     capability::{Delivery, UNKNOWN},
     flow::{Arrival, Flow},
     perform::Post,
-    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Format, Layout, narrowed},
+    sound::{AUDIO_BOUND, AudioRequest, Decoded, Decoder, Layout, narrowed},
+    track::{CLOSED, ENDED, OVER, STOPPED, finished, over_bound},
 };
 
 pub type Task = Box<dyn FnOnce() + Send>;
@@ -94,18 +95,8 @@ struct Device {
     lost: Lost,
 }
 
-const ENDED: &str = "ended";
-const STOPPED: &str = "stopped";
-const OVER: &str = "tx.audio failed: the playback has ended";
-const CLOSED: &str = "tx.audio failed: the input of the playback is closed";
 const PAD_DIVISOR: u32 = 5;
 const GAP_DIVISOR: u32 = 100;
-
-fn over_bound() -> String {
-    format!(
-        "tx.audio failed: more than {AUDIO_BOUND} bytes written to the playback are waiting to be played"
-    )
-}
 
 fn unstarted(error: &io::Error) -> String {
     format!("tx.audio could not start the playback: {error}")
@@ -443,17 +434,6 @@ impl Source for Feed {
     }
 }
 
-fn finished(format: Format, bytes: &[u8]) -> Result<(Option<Decoded>, usize), String> {
-    let charge = bytes.len().max(1);
-    if charge > AUDIO_BOUND {
-        return Err(over_bound());
-    }
-    let mut decoder = Decoder::new(format);
-    let samples = decoder.push(bytes)?;
-    decoder.finish()?;
-    Ok((samples, charge))
-}
-
 fn identified(json: &str) -> Result<u32, String> {
     serde_json::from_str::<u32>(json)
         .ok()
@@ -614,15 +594,13 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{
-        CLOSED, ENDED, Feed, Input, Lost, OVER, Opened, Playing, STOPPED, Shared, Speaker, Tally,
-        Task, over_bound,
-    };
+    use super::{Feed, Input, Lost, Opened, Playing, Shared, Speaker, Tally, Task};
     use crate::{
         capability::{Completion, Delivery, UNKNOWN},
         flow::Arrival,
         perform::Post,
         sound::{AUDIO_BOUND, AudioRequest, Decoder, Format, Layout, Sample},
+        track::{CLOSED, ENDED, OVER, STOPPED, over_bound},
     };
 
     struct Closing(Arc<AtomicUsize>);
