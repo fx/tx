@@ -1,17 +1,17 @@
 id: project-paginated-list
-language: Yaml
+language: Bash
 severity: error
-message: A workflow step that reads a list from the GitHub API a full page of 100 at a time passes `--paginate`, so it reads every page and not only the first.
+message: A `gh api` command that reads a list a full page of 100 at a time passes `--paginate`, so it reads every page and not only the first.
 rule:
-  kind: block_mapping_pair
+  kind: command
   all:
     - has:
-        field: key
-        regex: ^run$
+        field: name
+        regex: ^gh$
     - has:
-        field: value
-        all:
-          - regex: \bgh\s+api\b
-          - regex: '[?&]per_page=100\b'
-          - not:
-              regex: (^|\s)--paginate\b
+        regex: ^api$
+    - has:
+        regex: per_page=100\b
+    - not:
+        has:
+          regex: ^--paginate$

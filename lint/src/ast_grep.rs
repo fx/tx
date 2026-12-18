@@ -45,8 +45,36 @@ fn targets(root: &Path, filter: &str) -> Result<Targets, Failure> {
     Ok(targets)
 }
 
+fn workflow_runs() -> Value {
+    json!({
+        "hostLanguage": "yaml",
+        "injected": "bash",
+        "rule": {
+            "kind": "block_mapping_pair",
+            "all": [
+                { "has": { "field": "key", "regex": "^run$" } },
+                {
+                    "has": {
+                        "field": "value",
+                        "has": {
+                            "pattern": "$CONTENT",
+                            "any": [
+                                { "kind": "block_scalar", "regex": "^\\|" },
+                                { "kind": "plain_scalar", "regex": "^[^\\n]*$" }
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    })
+}
+
 fn configuration(root: &Path, shell_names: &BTreeSet<String>) -> Result<Value, Failure> {
-    let mut configuration = json!({ "ruleDirs": [root.canonicalize()?.join(RULES)] });
+    let mut configuration = json!({
+        "ruleDirs": [root.canonicalize()?.join(RULES)],
+        "languageInjections": [workflow_runs()],
+    });
     if !shell_names.is_empty() {
         configuration["languageGlobs"] = json!({ "bash": shell_names });
     }
