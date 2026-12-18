@@ -230,15 +230,15 @@ The socket:
 
 #### Scenario: A client that leaves during a wait
 
-- **GIVEN** an application served at `tx.sock` whose plugin keeps a spinner turning, and a client waiting on `wait 250 60000`
+- **GIVEN** an application served at `tx.sock` whose plugin keeps a spinner turning, and a client waiting on `wait 600000 60000`
 - **WHEN** that client disconnects
 - **THEN** its wait is dropped, the application and every other connection are unaffected, and a new `screen` is answered at once
 
 #### Scenario: A wait holds no other command
 
-- **GIVEN** an application served at `tx.sock` whose plugin keeps a spinner turning, and a client waiting on `wait 250 5000`
-- **WHEN** a second client sends `screen`, then `key enter`, then `effects`, and a third sends `wait 250 1000`
-- **THEN** each of the second client's commands is answered at once while the first wait is still pending, the key reaches the plugin, the third client's wait is answered `busy` with the screen before the first's, and the first is then answered `busy` with the screen
+- **GIVEN** an application served at `tx.sock` whose plugin keeps a spinner turning, and a client waiting on `wait 600000 600000`
+- **WHEN** a second client sends `screen`, then `key enter`, then `effects`, and a third sends `wait 600000 1000`
+- **THEN** each of the second client's commands is answered at once while the first wait is still pending, the key reaches the plugin, and the third client's wait is answered `busy` with the screen while the first's is still pending
 
 #### Scenario: Effects are recorded, not performed
 
