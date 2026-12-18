@@ -313,7 +313,7 @@ fn unanswered(stream: &mut UnixStream) -> bool {
 }
 
 #[test]
-fn a_wait_holds_no_other_command_and_each_wait_is_answered_on_its_own() {
+fn a_pending_wait_holds_no_other_command_and_a_later_wait_is_answered_without_it() {
     let served = installed().serve(&["spinning"]);
     served.ok(&["wait", "0"]);
     let mut first = connected(&served.socket);
