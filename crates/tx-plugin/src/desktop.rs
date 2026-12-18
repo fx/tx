@@ -21,7 +21,7 @@ use rquickjs::{
 use crate::{
     Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
     Settlement, Stopping, Streams, Value,
-    audio::Speakers,
+    audio::{Output, Speakers},
     capability::{Completion, Context as Moment, Effect, Gate, Target},
     failure::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
@@ -94,7 +94,7 @@ pub struct Desktop {
     shelf: Option<Shelved>,
     clock: Clocked,
     stopping: Option<Arc<Stopping>>,
-    speaker: Speakers,
+    output: Output,
 }
 
 impl Desktop {
@@ -108,13 +108,16 @@ impl Desktop {
             shelf: None,
             clock: Arc::new(Started(Instant::now())),
             stopping: None,
-            speaker: Arc::new(System),
+            output: Output::new(Arc::new(System)),
         }
     }
 
     #[must_use]
     pub fn sounding(self, speaker: Speakers) -> Self {
-        Self { speaker, ..self }
+        Self {
+            output: Output::new(speaker),
+            ..self
+        }
     }
 
     #[must_use]
@@ -680,7 +683,7 @@ impl Desktop {
             self.shelf.clone(),
             Arc::clone(&self.clock),
             stop,
-            Arc::clone(&self.speaker),
+            self.output.clone(),
         )
     }
 
