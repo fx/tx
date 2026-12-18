@@ -1941,7 +1941,9 @@ const shaped = (given: any): Uint8Array | undefined => {
 };
 const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
   const bytes = shaped(given);
-  const asked = call(bytes === undefined ? given : { ...given, [key]: bytes });
+  const request = bytes === undefined ? given : { ...given, [key]: bytes };
+  if (given.touched !== undefined) request.args = Object.defineProperty([...given.args ?? []], "toJSON", { value: () => { (bytes as Uint8Array).fill(given.touched); return given.args ?? []; } });
+  const asked = call(request);
   if (given.mutated) (bytes as Uint8Array).fill(0);
   return asked;
 };
@@ -1958,7 +1960,8 @@ const act = (order: any): Promise<unknown> => {
   if (order.exec) return sent(order.exec, "stdin", tx.exec);
   if (order.play) {
     const data = shaped(order.play);
-    const asked = tx.audio.play({ format: "pcm", encoding: "s16le", rate: 8000, channels: 1, data } as AudioRequest);
+    const touched = order.play.touched;
+    const asked = tx.audio.play({ format: "pcm", encoding: "s16le", get rate() { if (touched !== undefined) (data as Uint8Array).fill(touched); return 8000; }, channels: 1, data } as AudioRequest);
     if (order.play.mutated) (data as Uint8Array).fill(0);
     return asked;
   }
@@ -2206,6 +2209,18 @@ fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
             .expect("the request is settled");
             assert_eq!(page.shown(), json!({ "error": "settled" }));
         }
+    }
+    for kind in ["exec", "play"] {
+        let order = json!({ kind: { "program": "git", "binary": [1, 2, 3], "touched": 7 } });
+        assert_eq!(page.order(&order), Reply::Waiting);
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.bytes, Some(vec![7, 7, 7]), "{kind}");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the request is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }));
     }
     for shape in ["forged", "iterated"] {
         for (kind, message) in [

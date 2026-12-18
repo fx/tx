@@ -77,7 +77,9 @@ const shaped = (given: any): Uint8Array | undefined => {
 };
 const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
   const bytes = shaped(given);
-  const asked = call(bytes === undefined ? given : { ...given, [key]: bytes });
+  const request = bytes === undefined ? given : { ...given, [key]: bytes };
+  if (given.touched !== undefined) request.args = Object.defineProperty([...given.args ?? []], "toJSON", { value: () => { (bytes as Uint8Array).fill(given.touched); return given.args ?? []; } });
+  const asked = call(request);
   if (given.mutated) (bytes as Uint8Array).fill(0);
   return asked;
 };
@@ -977,6 +979,10 @@ fn stdin_is_the_elements_of_the_view_at_the_call() {
         dumped(" 04 05 06\n")
     );
     assert_eq!(rig.act(&od(json!({ "shape": "detached" }))), dumped(""));
+    assert_eq!(
+        rig.act(&od(json!({ "binary": [4, 5, 6], "touched": 7 }))),
+        dumped(" 07 07 07\n")
+    );
     assert_eq!(
         rig.act(&od(json!({ "shape": "reprototyped" }))),
         dumped(" 01 02 03\n")

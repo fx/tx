@@ -532,12 +532,26 @@ fn data_is_taken_from_a_uint8array_by_what_it_is_not_by_its_prototype() {
 #[test]
 fn whole_data_as_large_as_the_audio_bound_reaches_the_host() {
     let (outcome, probe) = ran(&format!(
-        r"
-    const played = await tx.audio.play({{ ...stream, data: new Uint8Array({AUDIO_BOUND}) }});
+        r#"
+    const data = new Uint8Array({AUDIO_BOUND});
+    data.set(header());
+    new DataView(data.buffer).setUint32(40, {AUDIO_BOUND} - 44, true);
+    const played = await tx.audio.play({{ format: "wav", data }});
     played.stop();
     return await played.wait();
-"
+"#
     ));
     assert_eq!(outcome, json!({ "ok": "stopped" }));
     probe.closes(1);
+}
+
+#[test]
+fn data_changed_while_the_request_is_checked_reaches_the_host_changed() {
+    let (outcome, probe) = ran(r#"
+    const data = pcm([16384, 16384]);
+    const played = await tx.audio.play({ format: "pcm", encoding: "s16le", get rate() { data.set(pcm([-16384, 8192])); return 8000; }, channels: 1, data });
+    return await played.wait();
+"#);
+    assert_eq!(outcome, json!({ "ok": "ended" }));
+    assert_eq!(probe.heard(), [-0.5, 0.25]);
 }
