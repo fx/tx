@@ -642,3 +642,10 @@ changes:
     spec: architecture
     status: complete
     depends_on: ["0047", "0048", "0049", "0050", "0052", "0053", "0054", "0061", "0062", "0063", "0064", "0065", "0068", "0069", "0070", "0071", "0072", "0073", "0074"]
+  - id: "0076"
+    name: pass-bytes-to-exec-stdin
+    path: changes/0076-pass-bytes-to-exec-stdin.md
+    description: Let tx.exec take stdin as a Uint8Array as well as text, giving the program its standard input exactly as given, text as UTF-8 and bytes unchanged
+    spec: plugin-system
+    status: complete
+    depends_on: ["0053"]
