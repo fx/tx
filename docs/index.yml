@@ -677,3 +677,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0076", "0077", "0078"]
+  - id: "0081"
+    name: pass-bytes-to-the-page-as-bytes
+    path: changes/0081-pass-bytes-to-the-page-as-bytes.md
+    description: Hand the bytes a plugin gives tx.fetch, tx.exec, tx.spawn and tx.audio from the web worker to the page as a Uint8Array in a structured-clone message rather than an array of numbers in JSON, posting the plugin's view as it is, so data as large as the bounds no longer exhausts the plugin's memory on the web
+    spec: plugin-system
+    status: complete
+    depends_on: ["0080"]

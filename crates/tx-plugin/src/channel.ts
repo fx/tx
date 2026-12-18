@@ -59,25 +59,41 @@ const watch = (promise: Promise<unknown>): (() => Settled) => {
   return () => settled;
 };
 
-const numbered = (given: Uint8Array | undefined): number[] | null => {
-  if (given === undefined) {
-    return null;
+const shared = (buffer: ArrayBufferLike): boolean => {
+  const measure = intrinsic.shared;
+  if (measure === undefined) {
+    return false;
   }
-  const length = intrinsic.apply(intrinsic.length, given, []);
-  const numbers: number[] = [];
-  for (let index = 0; index < length; index += 1) {
-    numbers[index] = given[index] as number;
+  try {
+    intrinsic.apply(measure, buffer, []);
+    return true;
+  } catch {
+    return false;
   }
-  return numbers;
 };
 
+const cloneable = (given: Uint8Array): Uint8Array => {
+  const length = intrinsic.apply(intrinsic.length, given, []);
+  if (length === 0) {
+    return new intrinsic.bytes();
+  }
+  if (!shared(intrinsic.apply(intrinsic.buffer, given, []))) {
+    return given;
+  }
+  const copy = new intrinsic.bytes(length);
+  intrinsic.apply(intrinsic.set, copy, [given]);
+  return copy;
+};
+
+type Message = string | object;
+
 export interface Scope {
-  readonly postMessage: (message: string) => void;
+  readonly postMessage: (message: Message) => void;
   readonly addEventListener: Listen;
 }
 
 export class Channel {
-  readonly #post: (message: string) => void;
+  readonly #post: (message: Message) => void;
   readonly #waiting = queue<() => void>();
   readonly #tick: () => void;
   readonly #rejections = queue<{ readonly reason: unknown }>();
@@ -154,6 +170,15 @@ export class Channel {
     this.#post(`{"${kind}":${payload}}`);
   }
 
+  request(header: string, bytes: Uint8Array | undefined): void {
+    const fields = record<{ request: string; bytes: Uint8Array }>();
+    fields.request = header;
+    if (bytes !== undefined) {
+      fields.bytes = cloneable(bytes);
+    }
+    this.#post(fields);
+  }
+
   fail(cause: string, value: unknown): void {
     const refused = this.#runner.refusal(value);
     if (refused !== undefined) {
@@ -172,4 +197,4 @@ export class Channel {
 }
 
 export type { Settled };
-export { numbered, record, watch };
+export { record, watch };

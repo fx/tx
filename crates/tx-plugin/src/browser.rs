@@ -21,7 +21,7 @@ use web_sys::{
 
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Identity, Isolate, Limits,
-    Offer, Offered, Plugin, Reply, Request, Script, Settlement, Stopping, Value,
+    Member, Offer, Offered, Plugin, Posted, Reply, Request, Script, Settlement, Stopping, Value,
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
@@ -552,13 +552,43 @@ impl Fetch for Deployment {
 
 #[derive(Default)]
 struct Mailbox {
-    messages: VecDeque<Result<String, String>>,
+    messages: VecDeque<Result<Posted, String>>,
     waker: Option<Waker>,
 }
 
 type Shared = Rc<RefCell<Mailbox>>;
 
-fn deliver(mailbox: &Shared, message: Result<String, String>) {
+fn member(data: &JsValue, name: &JsValue) -> Member<Uint8Array> {
+    let value = Reflect::get(data, name).unwrap_or(JsValue::UNDEFINED);
+    if let Some(text) = value.as_string() {
+        return Member::Text(text);
+    }
+    value
+        .dyn_into::<Uint8Array>()
+        .map_or(Member::Other, Member::Bytes)
+}
+
+fn posted(data: &JsValue) -> Posted {
+    if let Some(text) = data.as_string() {
+        return Posted::Text(text);
+    }
+    if !data.is_object() {
+        return Posted::Unreadable;
+    }
+    let Ok(keys) = Reflect::own_keys(data) else {
+        return Posted::Unreadable;
+    };
+    let members = keys.into_iter().map(|name| {
+        let member = member(data, &name);
+        (name.as_string().unwrap_or_default(), member)
+    });
+    Posted::shaped(members).map_or(Posted::Unreadable, |(header, bytes)| Posted::Request {
+        header,
+        bytes: bytes.map(|bytes| bytes.to_vec()),
+    })
+}
+
+fn deliver(mailbox: &Shared, message: Result<Posted, String>) {
     let mut mailbox = mailbox.borrow_mut();
     mailbox.messages.push_back(message);
     if let Some(waker) = mailbox.waker.take() {
@@ -910,7 +940,7 @@ fn spawn(script: Script, limits: Limits, page: Page) -> Result<WebIsolate, Failu
     let mailbox = Shared::default();
     let inbox = Rc::clone(&mailbox);
     let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-        deliver(&inbox, Ok(event.data().as_string().unwrap_or_default()));
+        deliver(&inbox, Ok(posted(&event.data())));
     });
     worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
     let inbox = Rc::clone(&mailbox);
@@ -1021,7 +1051,7 @@ impl WebIsolate {
             }
         };
         match outcome {
-            Some(Ok(text)) => self.script.answer(&text, &self.url),
+            Some(Ok(posted)) => self.script.received(posted, &self.url),
             Some(Err(message)) => Answer::Failed(Script::crashed(&message)),
             None => {
                 self.worker.terminate();
