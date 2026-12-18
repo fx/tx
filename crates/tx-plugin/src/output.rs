@@ -5,7 +5,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use js_sys::{Function, Reflect};
+use js_sys::{Array, Function, Promise, Reflect};
 use serde_json::Value;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -14,7 +14,7 @@ use web_sys::{AudioContext, AudioContextState, AudioScheduledSourceNode, Event};
 use crate::{
     capability::{Completion, Delivery, Gate, UNKNOWN, unprovided},
     sound::{AudioRequest, Format},
-    track::{Segment, Track, Whole, finished},
+    track::{Segment, Track, Whole, finished, resumed},
 };
 
 pub(crate) type Respond = Rc<dyn Fn(Completion)>;
@@ -23,6 +23,7 @@ type Listener = Closure<dyn FnMut(Event)>;
 const LEAD: f64 = 0.02;
 const AHEAD: f64 = 0.5;
 const SEGMENTS: u32 = 10;
+const STARTING: i32 = 1000;
 const INACTIVE: &str = "tx.audio could not start the playback: the browser plays sound only once the page has been clicked or a key pressed on it";
 const SILENCED: &str = "tx.audio could not start the playback: the page's sound was stopped";
 
@@ -65,17 +66,28 @@ fn provided() -> Result<(), String> {
     }
 }
 
-fn activated() -> bool {
+fn activated() -> Option<bool> {
     let navigator = web_sys::window().map_or_default(|window| JsValue::from(window.navigator()));
     let activation =
         Reflect::get(&navigator, &JsValue::from_str("userActivation")).unwrap_or_default();
     if activation.is_undefined() {
-        return true;
+        return None;
     }
-    Reflect::get(&activation, &JsValue::from_str("hasBeenActive"))
-        .ok()
-        .and_then(|active| active.as_bool())
-        .unwrap_or(false)
+    Some(
+        Reflect::get(&activation, &JsValue::from_str("hasBeenActive"))
+            .ok()
+            .and_then(|active| active.as_bool())
+            .unwrap_or(false),
+    )
+}
+
+fn bounded(promise: &Promise) -> Promise {
+    let timer = Promise::new(&mut |resolve: Function, _| {
+        if let Some(window) = web_sys::window() {
+            drop(window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, STARTING));
+        }
+    });
+    Promise::race(&Array::of2(promise, &timer))
 }
 
 fn identified(json: &str) -> Option<u32> {
@@ -113,10 +125,17 @@ fn scheduled(
     }
     let source = context.create_buffer_source()?;
     source.set_buffer(Some(&buffer));
-    source.connect_with_audio_node(&context.destination())?;
-    let node: AudioScheduledSourceNode = source.into();
-    node.set_onended(Some(ended));
-    node.start_with_when(at)?;
+    let node: AudioScheduledSourceNode = source.clone().into();
+    let started = source
+        .connect_with_audio_node(&context.destination())
+        .and_then(|_| {
+            node.set_onended(Some(ended));
+            node.start_with_when(at)
+        });
+    if let Err(error) = started {
+        halted(&node);
+        return Err(error);
+    }
     Ok(node)
 }
 
@@ -129,26 +148,35 @@ struct Playing {
 }
 
 impl Playing {
-    fn pump(&mut self, ended: &Function) {
+    fn pump(&mut self, ended: &Function) -> Result<(), String> {
         let rate = self.rate;
         let most = usize::try_from((rate / SEGMENTS).max(1)).unwrap_or(1);
         let now = self.context.current_time();
-        if self.sources.is_empty() {
-            self.next = self.next.max(frames(now + LEAD, rate));
-        }
+        self.next = resumed(
+            self.next,
+            frames(now, rate),
+            frames(LEAD, rate),
+            self.sources.is_empty(),
+        );
         let horizon = frames(now + AHEAD, rate);
         while self.next < horizon {
             let Some(segment) = self.track.segment(most) else {
-                return;
+                return Ok(());
             };
-            let Ok(node) = scheduled(&self.context, &segment, seconds(self.next, rate), ended)
-            else {
-                self.track.stop();
-                return;
-            };
-            self.sources.push((node, segment.charge));
+            match scheduled(&self.context, &segment, seconds(self.next, rate), ended) {
+                Ok(node) => self.sources.push((node, segment.charge)),
+                Err(error) => {
+                    self.halt();
+                    self.track.stop();
+                    return Err(format!(
+                        "tx.audio could not play the sound: {}",
+                        described(&error)
+                    ));
+                }
+            }
             self.next += u64::try_from(segment.frames).unwrap_or(u64::MAX);
         }
+        Ok(())
     }
 
     fn halt(&mut self) {
@@ -158,11 +186,25 @@ impl Playing {
     }
 }
 
+enum Slot {
+    Live(Playing),
+    Over(Track),
+}
+
+impl Slot {
+    fn track(&mut self) -> &mut Track {
+        match self {
+            Self::Live(playing) => &mut playing.track,
+            Self::Over(track) => track,
+        }
+    }
+}
+
 struct Outputs {
     context: Option<AudioContext>,
     generation: u64,
     starting: usize,
-    playbacks: BTreeMap<u32, Playing>,
+    playbacks: BTreeMap<u32, Slot>,
     answers: Vec<Completion>,
     ended: Function,
     changed: Function,
@@ -175,31 +217,44 @@ impl Outputs {
     }
 
     fn settle(&mut self, id: u32) {
-        let Some(playing) = self.playbacks.get_mut(&id) else {
+        let over = self
+            .playbacks
+            .get_mut(&id)
+            .is_some_and(|slot| slot.track().over().is_some());
+        if !over {
+            return;
+        }
+        let Some(slot) = self.playbacks.remove(&id) else {
             return;
         };
-        if playing.track.over().is_none() {
-            return;
-        }
-        playing.halt();
-        if let Some((asked, over)) = playing.track.answer() {
+        let mut track = match slot {
+            Slot::Live(mut playing) => {
+                playing.halt();
+                playing.track
+            }
+            Slot::Over(track) => track,
+        };
+        if let Some((asked, over)) = track.answer() {
             self.answer(asked, Ok(Delivery::value(Value::from(over))));
         }
+        self.playbacks.insert(id, Slot::Over(track));
         self.idle();
     }
 
-    fn advance(&mut self, id: u32) {
-        if let Some(playing) = self.playbacks.get_mut(&id) {
-            playing.pump(&self.ended);
-        }
+    fn advance(&mut self, id: u32) -> Result<(), String> {
+        let pumped = match self.playbacks.get_mut(&id) {
+            Some(Slot::Live(playing)) => playing.pump(&self.ended),
+            _ => Ok(()),
+        };
         self.settle(id);
+        pumped
     }
 
     fn idle(&mut self) {
         let live = self
             .playbacks
             .values()
-            .any(|playing| playing.track.over().is_none());
+            .any(|slot| matches!(slot, Slot::Live(_)));
         if live || self.starting > 0 {
             return;
         }
@@ -211,7 +266,12 @@ impl Outputs {
 
     fn opened(&mut self) -> Result<AudioContext, String> {
         if let Some(context) = &self.context {
-            return Ok(context.clone());
+            if context.state() != AudioContextState::Closed {
+                return Ok(context.clone());
+            }
+            context.set_onstatechange(None);
+            self.context = None;
+            self.stop_all();
         }
         let context = AudioContext::new().map_err(|error| {
             format!(
@@ -229,8 +289,8 @@ impl Outputs {
         self.starting = 0;
         let ids: Vec<u32> = self.playbacks.keys().copied().collect();
         for id in ids {
-            if let Some(playing) = self.playbacks.get_mut(&id) {
-                playing.track.stop();
+            if let Some(slot) = self.playbacks.get_mut(&id) {
+                slot.track().stop();
             }
             self.settle(id);
         }
@@ -238,7 +298,10 @@ impl Outputs {
     }
 
     fn ended(&mut self, target: &JsValue) {
-        let found = self.playbacks.iter_mut().find_map(|(id, playing)| {
+        let found = self.playbacks.iter_mut().find_map(|(id, slot)| {
+            let Slot::Live(playing) = slot else {
+                return None;
+            };
             let at = playing
                 .sources
                 .iter()
@@ -250,10 +313,10 @@ impl Outputs {
         };
         node.set_onended(None);
         drop(node.disconnect());
-        if let Some(playing) = self.playbacks.get_mut(&id) {
-            playing.track.played(charge);
+        if let Some(slot) = self.playbacks.get_mut(&id) {
+            slot.track().played(charge);
         }
-        self.advance(id);
+        drop(self.advance(id));
     }
 
     fn changed(&mut self, target: &JsValue) {
@@ -275,18 +338,20 @@ impl Outputs {
             || Track::streamed(format, rate),
             |whole| Track::whole(whole, rate),
         );
-        self.playbacks.insert(
-            id,
-            Playing {
-                track,
-                context: context.clone(),
-                rate,
-                sources: Vec::new(),
-                next: 0,
-            },
-        );
+        let mut playing = Playing {
+            track,
+            context: context.clone(),
+            rate,
+            sources: Vec::new(),
+            next: 0,
+        };
+        if let Err(reason) = playing.pump(&self.ended) {
+            self.answer(id, Err(reason));
+            return self.idle();
+        }
+        self.playbacks.insert(id, Slot::Live(playing));
         self.answer(id, Ok(Delivery::value(Value::Null)));
-        self.advance(id);
+        self.settle(id);
     }
 }
 
@@ -349,40 +414,40 @@ impl Output {
         let checked = AudioRequest::parse(json).and_then(|request| {
             gate.audio()?;
             provided()?;
+            let running = self
+                .shared
+                .borrow()
+                .context
+                .as_ref()
+                .is_some_and(|context| context.state() == AudioContextState::Running);
+            let activation = activated();
+            if !running && activation == Some(false) {
+                return Err(INACTIVE.to_owned());
+            }
             let whole = request
                 .whole
                 .then(|| finished(request.format, &bytes.unwrap_or_default()))
                 .transpose()?;
-            Ok((request.format, whole))
+            Ok((request.format, whole, activation.is_some()))
         });
-        let (format, whole) = match checked {
+        let (format, whole, reported) = match checked {
             Ok(checked) => checked,
             Err(refusal) => return self.with(|outputs| outputs.answer(id, Err(refusal))),
         };
         let mut opened = None;
-        self.with(|outputs| {
-            let running = outputs
-                .context
-                .as_ref()
-                .is_some_and(|context| context.state() == AudioContextState::Running);
-            if !running && !activated() {
-                return outputs.answer(id, Err(INACTIVE.to_owned()));
+        self.with(|outputs| match outputs.opened() {
+            Ok(context) => {
+                outputs.starting += 1;
+                opened = Some((context, outputs.generation));
             }
-            match outputs.opened() {
-                Ok(context) => {
-                    outputs.starting += 1;
-                    opened = Some((context, outputs.generation));
-                }
-                Err(refusal) => outputs.answer(id, Err(refusal)),
-            }
+            Err(refusal) => outputs.answer(id, Err(refusal)),
         });
         if let Some((context, generation)) = opened {
             let shared = Rc::downgrade(&self.shared);
             let reply = Rc::clone(&self.reply);
             spawn_local(start(
                 id,
-                context,
-                generation,
+                (context, generation, reported),
                 (format, whole),
                 shared,
                 reply,
@@ -401,11 +466,12 @@ impl Output {
             let written = outputs
                 .playbacks
                 .get_mut(&playback)
-                .map_or(Err(UNKNOWN.to_owned()), |playing| {
-                    playing.track.write(&bytes)
-                });
-            outputs.advance(playback);
-            outputs.answer(id, written.map(|()| Delivery::value(Value::Null)));
+                .map_or(Err(UNKNOWN.to_owned()), |slot| slot.track().write(&bytes));
+            let pumped = outputs.advance(playback);
+            outputs.answer(
+                id,
+                written.and(pumped).map(|()| Delivery::value(Value::Null)),
+            );
         });
     }
 
@@ -414,10 +480,10 @@ impl Output {
             let Some(id) = identified(json) else {
                 return;
             };
-            if let Some(playing) = outputs.playbacks.get_mut(&id) {
-                drop(playing.track.close());
+            if let Some(slot) = outputs.playbacks.get_mut(&id) {
+                drop(slot.track().close());
             }
-            outputs.advance(id);
+            drop(outputs.advance(id));
         });
     }
 
@@ -426,8 +492,8 @@ impl Output {
             let Some(id) = identified(json) else {
                 return;
             };
-            if let Some(playing) = outputs.playbacks.get_mut(&id) {
-                playing.track.stop();
+            if let Some(slot) = outputs.playbacks.get_mut(&id) {
+                slot.track().stop();
             }
             outputs.settle(id);
         });
@@ -438,7 +504,7 @@ impl Output {
             let playback = identified(json);
             let waited = playback
                 .and_then(|playback| outputs.playbacks.get_mut(&playback))
-                .map_or(Err(UNKNOWN.to_owned()), |playing| playing.track.wait(id));
+                .map_or(Err(UNKNOWN.to_owned()), |slot| slot.track().wait(id));
             match (waited, playback) {
                 (Ok(()), Some(playback)) => outputs.settle(playback),
                 (Err(refusal), _) => outputs.answer(id, Err(refusal)),
@@ -449,12 +515,13 @@ impl Output {
 
     pub(crate) fn release(&self, json: &str) {
         self.with(|outputs| {
-            let Some(mut playing) = identified(json).and_then(|id| outputs.playbacks.remove(&id))
-            else {
+            let Some(slot) = identified(json).and_then(|id| outputs.playbacks.remove(&id)) else {
                 return;
             };
-            playing.track.stop();
-            playing.halt();
+            if let Slot::Live(mut playing) = slot {
+                playing.track.stop();
+                playing.halt();
+            }
             outputs.idle();
         });
     }
@@ -474,14 +541,13 @@ impl Drop for Output {
 
 async fn start(
     id: u32,
-    context: AudioContext,
-    generation: u64,
+    (context, generation, reported): (AudioContext, u64, bool),
     (format, whole): (Format, Option<Whole>),
     shared: Weak<RefCell<Outputs>>,
     reply: Respond,
 ) {
     let resumed = match context.resume() {
-        Ok(promise) => JsFuture::from(promise).await.map(drop),
+        Ok(promise) => JsFuture::from(bounded(&promise)).await.map(drop),
         Err(error) => Err(error),
     };
     let Some(shared) = shared.upgrade() else {
@@ -500,13 +566,15 @@ async fn start(
             }
         });
         if let Err(error) = running {
-            outputs.answer(
-                id,
-                Err(format!(
+            let refusal = if reported {
+                format!(
                     "tx.audio could not start the playback: {}",
                     described(&error)
-                )),
-            );
+                )
+            } else {
+                INACTIVE.to_owned()
+            };
+            outputs.answer(id, Err(refusal));
             return outputs.idle();
         }
         outputs.started(id, &context, format, whole);
