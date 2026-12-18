@@ -26,7 +26,9 @@ const RECORDER: &str = r#"(() => {
       recorded.contexts.push(this);
     }
     resume() {
-      return recorded.hold ? new Promise(() => {}) : super.resume();
+      if (!recorded.hold) return super.resume();
+      recorded.resumed = performance.now();
+      return new Promise(() => {});
     }
     get onstatechange() {
       return super.onstatechange;
@@ -218,12 +220,19 @@ fn faults(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         TALL,
         &[&recorder(48_000), UNREPORTED],
     )?;
-    let began = Instant::now();
     displays(&mut page, "start 1: Error", INACTIVE)?;
+    let waited = page
+        .evaluate("performance.now() - window.txAudio.resumed")?
+        .as_f64()
+        .ok_or("the page recorded no held start")?;
+    if !(1000.0..2500.0).contains(&waited) {
+        return Err(format!(
+            "a start held without a reported user activation was refused {waited:.0} ms after it began, not within its one-second bound"
+        ));
+    }
     closed(&mut page, "the context a held start opened to close")?;
     notes.push(format!(
-        "without a reported user activation, a start held past the bound was refused after {} ms and its context closed",
-        began.elapsed().as_millis()
+        "without a reported user activation, a start held past the bound was refused {waited:.0} ms after it began and its context closed"
     ));
     page.close()?;
     let mut page = Page::prepared(context.browser, &url, TALL, &[&recorder(48_000)])?;
