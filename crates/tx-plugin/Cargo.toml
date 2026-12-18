@@ -16,6 +16,7 @@ url = "=2.5.9"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = { version = "=0.2.191", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "rustls"] }
+rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
 rustix = { version = "=1.1.6", default-features = false, features = ["process", "std"] }
 rquickjs = { version = "=0.15.0", features = ["loader"] }
 tokio = { version = "=1.54.2", default-features = false, features = ["net", "rt", "sync", "time"] }
@@ -27,12 +28,23 @@ wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = [
   "AbortController",
   "AbortSignal",
+  "AudioBuffer",
+  "AudioBufferSourceNode",
+  "AudioContext",
+  "AudioContextState",
+  "AudioDestinationNode",
+  "AudioNode",
+  "AudioScheduledSourceNode",
+  "BaseAudioContext",
   "Blob",
   "BlobPropertyBag",
   "ErrorEvent",
+  "Event",
+  "EventTarget",
   "Headers",
   "ReferrerPolicy",
   "MessageEvent",
+  "Navigator",
   "Performance",
   "ReadableStream",
   "ReadableStreamDefaultReader",
@@ -51,6 +63,9 @@ web-sys = { version = "=0.3.107", features = [
 [dev-dependencies]
 tempfile = "=3.27.0"
 tx-loopback = { path = "../tx-loopback" }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
 
 [lints]
 workspace = true

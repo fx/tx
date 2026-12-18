@@ -225,10 +225,22 @@ fn images_are_https_origins_or_true_and_nothing_else() {
 }
 
 #[test]
+fn audio_is_declared_as_true() {
+    for declared in ["false", "1", "\"yes\""] {
+        assert_eq!(
+            content_error(&with_plugin(&format!(
+                r#", "capabilities": {{"audio": {declared}}}"#
+            ))),
+            "plugins[0].capabilities.audio: must be true"
+        );
+    }
+}
+
+#[test]
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
-            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"]}"#,
+            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true}"#,
         )
         .as_bytes(),
     )
@@ -249,6 +261,7 @@ fn capabilities_are_validated_for_shape() {
                 "https://[::1]:8443".to_owned()
             ]),
             exec: vec!["git".to_owned()],
+            audio: true,
             plugins: true,
         }
     );

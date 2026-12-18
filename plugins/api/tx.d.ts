@@ -269,7 +269,7 @@ interface ExecRequest {
   program: string;
   args?: readonly string[];
   cwd?: string;
-  stdin?: string;
+  stdin?: string | Uint8Array;
   attach?: boolean;
 }
 
@@ -277,6 +277,45 @@ interface ExecResult {
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
+}
+
+interface SpawnRequest {
+  program: string;
+  args?: readonly string[];
+  cwd?: string;
+}
+
+interface Spawned {
+  readonly write: (data: string | Uint8Array) => Promise<void>;
+  readonly close: () => void;
+  readonly kill: () => void;
+  readonly wait: () => Promise<ExecResult>;
+}
+
+interface WavRequest {
+  format: "wav";
+  data?: Uint8Array;
+}
+
+interface PcmRequest {
+  format: "pcm";
+  encoding: "s16le" | "f32le";
+  rate: number;
+  channels: number;
+  data?: Uint8Array;
+}
+
+type AudioRequest = WavRequest | PcmRequest;
+
+interface Playback {
+  readonly write: (bytes: Uint8Array) => Promise<void>;
+  readonly close: () => void;
+  readonly stop: () => void;
+  readonly wait: () => Promise<"ended" | "stopped">;
+}
+
+interface Audio {
+  readonly play: (request: AudioRequest) => Promise<Playback>;
 }
 
 interface PluginInfo {
@@ -320,6 +359,8 @@ interface Tx {
   readonly storage: Storage;
   readonly fetch: Fetch;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
+  readonly spawn: (request: SpawnRequest) => Promise<Spawned>;
+  readonly audio: Audio;
   readonly plugins: Plugins;
   readonly sleep: (ms: number) => Promise<void>;
 }

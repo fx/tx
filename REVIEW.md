@@ -12,6 +12,7 @@
 - Version: Release Please writes one version into the Rust workspace and `package.json`, a test holds the two equal, and the release build stamps it into the packaged plugin API declarations. Do not flag code that takes the tx version from the workspace (`CARGO_PKG_VERSION`).
 - Workflow lint rules: `project-paginated-list` and `project-workflow-run` read a step's `run` as this repo's workflows write it, an unquoted key with unquoted literal arguments. Quoted keys or flags, and a job `env` entry named `run`, are not findings.
 - Release validation: a Release Please release commit always changes `.release-please-manifest.json`, so its push CI run runs `mise run check` in full, never the documentation-only shortcut.
+- Wait registration in end-to-end tests: `crates/tx-cli/tests/launch` runs `tx` as a child process and cannot observe when the driver registers a `wait`. That a command, a key or a leaving client is handled while a wait is pending is asserted deterministically over the socket by `crates/tx-control/tests/connection.rs`, which first waits for the driver's wait tally. A tx-cli test that does not synchronise on registration is not a finding.
 
 ## tx 3 rules
 

@@ -1,3 +1,4 @@
+mod audio;
 mod browse;
 mod links;
 mod pictures;
@@ -38,7 +39,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 41] = [
+pub const SCENARIOS: [(&str, Scenario); 43] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -46,6 +47,14 @@ pub const SCENARIOS: [(&str, Scenario); 41] = [
     ),
     ("rendering and key parity with the desktop", board),
     ("the demo plugin matches the desktop", demo),
+    (
+        "the demonstration's sound screen plays its tone through Web Audio and shows that it ended",
+        sounded,
+    ),
+    (
+        "an approved plugin plays whole data at the lowest and highest rates, a WAV file written in pieces, two playbacks at once, a stop and data it cannot decode through Web Audio, converted to the context's rate in segments that never overlap; a context closed under a playback stops it and the next play opens another, F8 stops a playback and closes its context, a play before any click or key press is refused and opens nothing, an undeclared plugin and a page without Web Audio are refused, a start held past its bound without a reported user activation is refused, a play or write whose segment cannot be scheduled rejects and closes its context, a play after a close not yet announced plays on a new context, and a playback nobody waits for closes its context once it ends",
+        audio::audible,
+    ),
     (
         "rules, layers, rounding, outlines and padding draw the cells and shapes the desktop draws",
         drawn,
@@ -1420,6 +1429,41 @@ fn pasting(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
+fn sounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer_only(&[fixtures::SHOWCASE])?;
+    let outcome = sounding(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn sounding(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let url = context.server.address("?plugin=demo");
+    let mut page = Page::prepared(context.browser, &url, TALL, &[&audio::recorder(48_000)])?;
+    let kept = page.evaluate("JSON.stringify(Object.entries(localStorage))")?;
+    let outcome = playing(&mut page);
+    page.evaluate(&format!(
+        "localStorage.clear(); for (const [key, value] of {}) localStorage.setItem(key, value); true",
+        kept.as_str().unwrap_or("[]")
+    ))?;
+    page.close()?;
+    outcome
+}
+
+fn playing(page: &mut Page<'_>) -> Result<Vec<String>, String> {
+    displays(page, "demo needs your approval", "audio: play sound")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("describe a screen as a tree of nodes")?;
+    for _ in 0..11 {
+        page.key(&named("Tab", "Tab", 9, "tab").down)?;
+    }
+    page.shows("press p to play a short tone")?;
+    page.key(&letter("p").down)?;
+    let ended = page.shows("the tone ended")?;
+    let tone = audio::tone(page, 0.24, 12_000)?;
+    Ok(vec![ended.flat(), tone])
+}
+
 fn demonstrated(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let mut page = open(context, "?plugin=demo", HEIGHT)?;
     let notes = demonstrating(&mut page);
@@ -2086,6 +2130,16 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     )?;
     page.key(&letter("x").down)?;
     let ran = displays(&mut page, "ran:", "a browser cannot run a local program")?;
+    page.key(&letter("i").down)?;
+    let piped = displays(&mut page, "piped:", "a browser cannot run a local program")?;
+    page.key(&letter("n").down)?;
+    let spawned = displays(
+        &mut page,
+        "spawned:",
+        "a browser cannot run a local program",
+    )?;
+    page.key(&letter("a").down)?;
+    let played = displays(&mut page, "played:", "played: playing")?;
     page.key(&letter("s").down)?;
     displays(&mut page, "stored:", "stored: absent")?;
     let before = server.requests().len();
@@ -2121,7 +2175,8 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     let separate = displays(&mut page, "stored:", "stored: absent")?;
     page.close()?;
     Ok(vec![
-        fetched, bounced, ran, wrote, reloaded, big, listed, kept, twin, apart, separate,
+        fetched, bounced, ran, piped, spawned, played, wrote, reloaded, big, listed, kept, twin,
+        apart, separate,
     ])
 }
 

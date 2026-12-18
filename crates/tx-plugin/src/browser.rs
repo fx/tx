@@ -21,15 +21,17 @@ use web_sys::{
 
 use crate::{
     Answer, Asked, Body, Chunks, Engine, Failure, Fetch, HostRequest, Identity, Isolate, Limits,
-    Offer, Offered, Plugin, Reply, Request, Script, Settlement, Stopping, Value,
+    Member, Offer, Offered, Plugin, Posted, Reply, Request, Script, Settlement, Stopping, Value,
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
-        PluginInfo, RESPONSE_BOUND, Target, UNKNOWN, joined, listing, origin, overheld,
+        PluginInfo, RESPONSE_BOUND, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
+        overheld,
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
+    output::{Output, Respond},
     sleep::{Clock, Sleeps},
     stop::{Stop, stopped},
     storage::{Shelf, alters, stored},
@@ -550,13 +552,43 @@ impl Fetch for Deployment {
 
 #[derive(Default)]
 struct Mailbox {
-    messages: VecDeque<Result<String, String>>,
+    messages: VecDeque<Result<Posted, String>>,
     waker: Option<Waker>,
 }
 
 type Shared = Rc<RefCell<Mailbox>>;
 
-fn deliver(mailbox: &Shared, message: Result<String, String>) {
+fn member(data: &JsValue, name: &JsValue) -> Member<Uint8Array> {
+    let value = Reflect::get(data, name).unwrap_or(JsValue::UNDEFINED);
+    if let Some(text) = value.as_string() {
+        return Member::Text(text);
+    }
+    value
+        .dyn_into::<Uint8Array>()
+        .map_or(Member::Other, Member::Bytes)
+}
+
+fn posted(data: &JsValue) -> Posted {
+    if let Some(text) = data.as_string() {
+        return Posted::Text(text);
+    }
+    if !data.is_object() {
+        return Posted::Unreadable;
+    }
+    let Ok(keys) = Reflect::own_keys(data) else {
+        return Posted::Unreadable;
+    };
+    let members = keys.into_iter().map(|name| {
+        let member = member(data, &name);
+        (name.as_string().unwrap_or_default(), member)
+    });
+    Posted::shaped(members).map_or(Posted::Unreadable, |(header, bytes)| Posted::Request {
+        header,
+        bytes: bytes.map(|bytes| bytes.to_vec()),
+    })
+}
+
+fn deliver(mailbox: &Shared, message: Result<Posted, String>) {
     let mut mailbox = mailbox.borrow_mut();
     mailbox.messages.push_back(message);
     if let Some(waker) = mailbox.waker.take() {
@@ -608,6 +640,7 @@ struct Page {
     shelf: Option<Shelved>,
     sleeps: RefCell<Sleeps>,
     clock: Rc<dyn Clock>,
+    output: Output,
 }
 
 fn milliseconds(until: Duration) -> i32 {
@@ -666,6 +699,7 @@ impl Page {
 
     fn forget(&self) {
         self.sleeps.borrow_mut().clear();
+        self.output.forget();
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
@@ -824,11 +858,25 @@ impl Page {
             "close" => self.close(&asked.json),
             "taken" => self.taken_by(&asked.json),
             "exec" => {
-                let outcome = ExecRequest::parse(&asked.json)
+                let outcome = ExecRequest::parse(&asked.json, asked.bytes)
                     .and_then(|request| self.gate.exec(context, &request))
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }
+            "spawn" => {
+                let outcome = SpawnRequest::parse(&asked.json)
+                    .and_then(|request| self.gate.spawn(&request.program))
+                    .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
+            "play" => self
+                .output
+                .play(asked.id, &self.gate, &asked.json, asked.bytes),
+            "audio.write" => self.output.write(asked.id, &asked.json, asked.bytes),
+            "audio.close" => self.output.close(&asked.json),
+            "audio.stop" => self.output.stop(&asked.json),
+            "audio.wait" => self.output.wait(asked.id, &asked.json),
+            "audio.release" => self.output.release(&asked.json),
             "storage" => {
                 let gate = self.gate.clone();
                 let store = self.shelf.clone();
@@ -892,7 +940,7 @@ fn spawn(script: Script, limits: Limits, page: Page) -> Result<WebIsolate, Failu
     let mailbox = Shared::default();
     let inbox = Rc::clone(&mailbox);
     let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-        deliver(&inbox, Ok(event.data().as_string().unwrap_or_default()));
+        deliver(&inbox, Ok(posted(&event.data())));
     });
     worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
     let inbox = Rc::clone(&mailbox);
@@ -1003,7 +1051,7 @@ impl WebIsolate {
             }
         };
         match outcome {
-            Some(Ok(text)) => self.script.answer(&text, &self.url),
+            Some(Ok(posted)) => self.script.received(posted, &self.url),
             Some(Err(message)) => Answer::Failed(Script::crashed(&message)),
             None => {
                 self.worker.terminate();
@@ -1108,6 +1156,12 @@ impl Engine for Web {
 
     async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
         let deployment = Deployment::at(&plugin.marketplace);
+        let completions = Completions::default();
+        let answered = Rc::clone(&completions);
+        let notify = self.notify.clone();
+        let reply: Respond = Rc::new(move |completion| {
+            completed(&answered, completion, notify.as_ref());
+        });
         let page = Page {
             gate: Gate::new(plugin.grant.clone(), Target::Web),
             stop: self.stopping.as_ref().map(|stopping| Stop {
@@ -1116,7 +1170,7 @@ impl Engine for Web {
             }),
             writes: Rc::clone(&self.writes),
             context: Cell::new(Context::default()),
-            completions: Completions::default(),
+            completions,
             arrivals: RefCell::default(),
             effects: RefCell::default(),
             notify: self.notify.clone(),
@@ -1124,6 +1178,7 @@ impl Engine for Web {
             shelf: self.shelf.clone(),
             sleeps: RefCell::default(),
             clock: Rc::clone(&self.clock),
+            output: Output::new(reply),
         };
         let script = Script::prepare(
             &deployment,

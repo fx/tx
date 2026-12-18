@@ -21,6 +21,7 @@ use rquickjs::{
 use crate::{
     Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
     Settlement, Stopping, Streams, Value,
+    audio::{Output, Speakers},
     capability::{Completion, Context as Moment, Effect, Gate, Target},
     failure::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
@@ -28,6 +29,7 @@ use crate::{
     marketplace::Marketplace,
     perform::{Clocked, Host, Listing, Notify, Shelved},
     sleep::Clock,
+    speaker::System,
     stop::{Stop, stopped},
     strip::{Language, Stripped, strip},
     text::Utf8,
@@ -40,6 +42,10 @@ const CAPABILITIES: &str = include_str!("capabilities.ts");
 const CAPABILITIES_NAME: &str = "tx:capabilities";
 const FETCH: &str = include_str!("fetch.ts");
 const FETCH_NAME: &str = "tx:fetch";
+const PROGRAMS: &str = include_str!("programs.ts");
+const PROGRAMS_NAME: &str = "tx:programs";
+const AUDIO: &str = include_str!("audio.ts");
+const AUDIO_NAME: &str = "tx:audio";
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
 const REQUESTS_NAME: &str = "tx:requests";
@@ -88,6 +94,7 @@ pub struct Desktop {
     shelf: Option<Shelved>,
     clock: Clocked,
     stopping: Option<Arc<Stopping>>,
+    output: Output,
 }
 
 impl Desktop {
@@ -101,6 +108,15 @@ impl Desktop {
             shelf: None,
             clock: Arc::new(Started(Instant::now())),
             stopping: None,
+            output: Output::new(Arc::new(System)),
+        }
+    }
+
+    #[must_use]
+    pub fn sounding(self, speaker: Speakers) -> Self {
+        Self {
+            output: Output::new(speaker),
+            ..self
         }
     }
 
@@ -567,6 +583,20 @@ fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
     ))
 }
 
+#[expect(
+    unsafe_code,
+    reason = "rquickjs reads the bytes of a typed array only through an unsafe call; they are copied out before any JavaScript runs again"
+)]
+fn copied(bytes: &TypedArray<'_, u8>) -> Vec<u8> {
+    unsafe { bytes.as_bytes() }.map_or_else(
+        || {
+            drop(bytes.ctx().catch());
+            Vec::new()
+        },
+        <[u8]>::to_vec,
+    )
+}
+
 fn requester<'js>(
     ctx: &Ctx<'js>,
     capabilities: &Rc<Host>,
@@ -576,7 +606,11 @@ fn requester<'js>(
     let watch = Rc::clone(watch);
     Function::new(
         ctx.clone(),
-        move |ctx: Ctx<'js>, id: u32, kind: String, json: String, bytes: Option<Vec<u8>>| {
+        move |ctx: Ctx<'js>,
+              id: u32,
+              kind: String,
+              json: String,
+              bytes: Option<TypedArray<'js, u8>>| {
             let uncut = || {
                 if watch.cut() {
                     Err(Exception::throw_internal(&ctx, CUT))
@@ -585,7 +619,7 @@ fn requester<'js>(
                 }
             };
             uncut()?;
-            let refused = capabilities.request(id, &kind, &json, bytes);
+            let refused = capabilities.request(id, &kind, &json, bytes.as_ref().map(copied));
             uncut()?;
             Ok::<_, rquickjs::Error>(refused)
         },
@@ -641,6 +675,18 @@ impl Engine for Desktop {
 }
 
 impl Desktop {
+    fn host(&self, plugin: &Plugin, stop: Option<Stop>) -> Host {
+        Host::new(
+            Gate::new(plugin.grant.clone(), Target::Desktop),
+            self.notify.clone(),
+            Arc::clone(&self.listing),
+            self.shelf.clone(),
+            Arc::clone(&self.clock),
+            stop,
+            self.output.clone(),
+        )
+    }
+
     pub fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
         let marketplace = Marketplace::open(&plugin.marketplace, self.limits.memory)?;
         let entry = marketplace.entry(&plugin.entry)?;
@@ -681,17 +727,12 @@ impl Desktop {
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
         let fetch = strip(FETCH_NAME, FETCH, Language::TypeScript)?;
+        let programs = strip(PROGRAMS_NAME, PROGRAMS, Language::TypeScript)?;
+        let audio = strip(AUDIO_NAME, AUDIO, Language::TypeScript)?;
         let provided = strip(PROVIDED_NAME, PROVIDED, Language::TypeScript)?;
         let invocation = strip(INVOCATION_NAME, INVOCATION, Language::TypeScript)?;
         let streams: Slot = Rc::default();
-        let capabilities = Rc::new(Host::new(
-            Gate::new(plugin.grant.clone(), Target::Desktop),
-            self.notify.clone(),
-            Arc::clone(&self.listing),
-            self.shelf.clone(),
-            Arc::clone(&self.clock),
-            stop,
-        ));
+        let capabilities = Rc::new(self.host(plugin, stop));
         let (host, offered) = context.with(|ctx| {
             let _armed = sandbox.arm();
             let host: Object = sandbox.run(&ctx, || {
@@ -703,8 +744,14 @@ impl Desktop {
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let fetching = exported(&ctx, FETCH_NAME, &fetch.code, "fetching")?;
+                let programs = exported(&ctx, PROGRAMS_NAME, &programs.code, "programs")?;
+                let sounds = exported(&ctx, AUDIO_NAME, &audio.code, "sounds")?;
                 let request = requester(&ctx, &capabilities, &sandbox.watch)?;
-                let connection: Object = connect.call((request, stored, fetching))?;
+                let makers = Object::new(ctx.clone())?;
+                makers.set("fetching", fetching)?;
+                makers.set("programs", programs)?;
+                makers.set("sounds", sounds)?;
+                let connection: Object = connect.call((request, stored, makers))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;

@@ -1,16 +1,14 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{FileTypeExt, PermissionsExt, symlink},
-        net::UnixListener,
+        net::{UnixListener, UnixStream},
     },
-    path::{Path, PathBuf},
-    process,
-    sync::mpsc,
-    thread,
+    path::Path,
+    process, thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -292,7 +290,7 @@ fn a_client_that_leaves_during_a_wait_changes_nothing() {
     served.ok(&["wait", "0"]);
     let mut leaving = connected(&served.socket);
     leaving
-        .write_all(b"wait 250 60000\n")
+        .write_all(b"wait 600000 60000\n")
         .expect("the wait is sent");
     thread::sleep(Duration::from_millis(100));
     drop(leaving);
@@ -300,38 +298,47 @@ fn a_client_that_leaves_during_a_wait_changes_nothing() {
     assert!(screen.starts_with("Enter pressed 0 times\n"), "{screen}");
 }
 
-fn waiting(socket: PathBuf, line: &'static str, done: mpsc::Sender<(&'static str, String)>) {
-    thread::spawn(move || {
-        let reply = raw(&socket, line.as_bytes());
-        drop(done.send((line, reply)));
-    });
+fn unanswered(stream: &mut UnixStream) -> bool {
+    stream
+        .set_nonblocking(true)
+        .expect("the connection is checked");
+    let pending = matches!(
+        stream.read(&mut [0; 1]),
+        Err(error) if error.kind() == ErrorKind::WouldBlock
+    );
+    stream
+        .set_nonblocking(false)
+        .expect("the connection is restored");
+    pending
 }
 
 #[test]
-fn a_wait_holds_no_other_command_and_each_wait_is_answered_on_its_own() {
+fn a_pending_wait_holds_no_other_command_and_a_later_wait_is_answered_without_it() {
     let served = installed().serve(&["spinning"]);
     served.ok(&["wait", "0"]);
-    let (done, replies) = mpsc::channel();
-    waiting(served.socket.clone(), "wait 250 5000\n", done.clone());
-    thread::sleep(Duration::from_millis(100));
+    let mut first = connected(&served.socket);
+    first
+        .write_all(b"wait 600000 600000\n")
+        .expect("the first wait is sent");
     assert!(
         served
             .ok(&["screen"])
             .starts_with("Enter pressed 0 times\n")
     );
+    assert!(unanswered(&mut first));
     assert_eq!(served.ok(&["key", "enter"]), "");
+    assert!(unanswered(&mut first));
     assert_eq!(served.ok(&["effects"]), "");
-    waiting(served.socket.clone(), "wait 250 1000\n", done);
-    let (first, reply) = replies.recv().expect("a wait is answered");
-    assert_eq!(first, "wait 250 1000\n");
+    assert!(unanswered(&mut first));
+    assert!(
+        served
+            .ok(&["wait", "0"])
+            .starts_with("Enter pressed 1 times\n")
+    );
+    let reply = raw(&served.socket, b"wait 600000 1000\n");
     assert!(
         reply.starts_with("busy\nEnter pressed 1 times\n"),
         "{reply}"
     );
-    let (second, reply) = replies.recv().expect("the other wait is answered");
-    assert_eq!(second, "wait 250 5000\n");
-    assert!(
-        reply.starts_with("busy\nEnter pressed 1 times\n"),
-        "{reply}"
-    );
+    assert!(unanswered(&mut first));
 }

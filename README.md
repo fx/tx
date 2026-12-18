@@ -15,7 +15,7 @@ tx --version
 
 mise picks `tx-linux-x64` or `tx-linux-arm64` from the release for the machine's architecture. Every release publishes those two executables, the web bundle `tx-web.tar.gz`, and one `SHA256SUMS` covering all three.
 
-The executable links `libxcb`, `libxkbcommon` and `libxkbcommon-x11` dynamically, so those libraries must be installed even where `tx` is only used for its commands. Every desktop Linux installation has them; a minimal server or container image may not (on Debian and Ubuntu: `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`). Commands that open no window never need a display server.
+The executable links `libxcb`, `libxkbcommon`, `libxkbcommon-x11` and `libasound` dynamically, so those libraries must be installed even where `tx` is only used for its commands. Every desktop Linux installation has them; a minimal server or container image may not (on Debian and Ubuntu: `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0` and `libasound2`). Commands that open no window never need a display server.
 
 ### GitHub Packages
 

@@ -10,20 +10,21 @@ use std::{
 };
 
 use rquickjs::{
-    Context, Ctx, Function, Object, Persistent, Runtime, TypedArray, Value as JsValue,
-    context::EvalOptions,
+    Context, Ctx, Exception, Filter, Function, Object, Persistent, Runtime, TypedArray,
+    Value as JsValue, context::EvalOptions,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
-    stored,
+    AUDIO_BOUND, Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment,
+    Delivery, Desktop, DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched,
+    Gate, Grant, HostRequest, Limits, Member, Offer, Offered, Origins, Plugin, PluginInfo,
+    Position, Posted, Reply, Script, Settlement, SpawnRequest, Target, block_on, listing,
+    oversized_clipboard,
 };
 use tx_plugin::{
-    Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment, Delivery, Desktop,
-    DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched, Gate, Grant,
-    HostRequest, Limits, Offer, Offered, Origins, Plugin, PluginInfo, Position, Reply, Script,
-    Settlement, Target, block_on, listing, oversized_clipboard,
+    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
+    stored,
 };
 use url::Url;
 
@@ -45,7 +46,7 @@ const HARNESS: &str = r#"(() => {
     }
     slots[kinds[kind]] = listener;
   };
-  globalThis.postMessage = (text) => send(text);
+  globalThis.postMessage = (message) => send(message);
   const parse = globalThis.parseUrl;
   globalThis.URL = class {
     constructor(text) {
@@ -133,6 +134,129 @@ impl Fetch for Sent {
 
 type Rejections = Rc<RefCell<Vec<(Persistent<JsValue<'static>>, Persistent<JsValue<'static>>)>>>;
 
+enum Cloned {
+    Copied(Posted),
+    Shared {
+        header: String,
+        view: Persistent<TypedArray<'static, u8>>,
+    },
+}
+
+type Outbox = Rc<RefCell<Vec<Cloned>>>;
+
+const SHARED: &str = r#"(() => {
+  const apply = Reflect.apply;
+  const typed = Reflect.getPrototypeOf(Uint8Array.prototype);
+  const viewed = Reflect.getOwnPropertyDescriptor(typed, "buffer").get;
+  const sized = Reflect.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength").get;
+  const shared = (view) => {
+    try {
+      apply(sized, apply(viewed, view, []), []);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return (post) => (message) => post(message, shared);
+})()"#;
+
+#[expect(
+    unsafe_code,
+    reason = "rquickjs reads the bytes of a typed array only through an unsafe call; they are copied out before any JavaScript runs again, as a structured clone copies them"
+)]
+fn cloned(bytes: &TypedArray<'_, u8>) -> Option<Vec<u8>> {
+    unsafe { bytes.as_bytes() }.map(<[u8]>::to_vec)
+}
+
+fn member(value: JsValue<'_>) -> rquickjs::Result<Member<TypedArray<'_, u8>>> {
+    Ok(match value.as_string() {
+        Some(text) => Member::Text(text.to_string()?),
+        None => TypedArray::<u8>::from_value(value).map_or(Member::Other, Member::Bytes),
+    })
+}
+
+fn enumerated<'js>(
+    object: &Object<'js>,
+) -> rquickjs::Result<Vec<(String, Member<TypedArray<'js, u8>>)>> {
+    let mut members = Vec::new();
+    if object.is_array() {
+        members.push((String::from("length"), Member::Other));
+    }
+    for key in object.own_keys::<String>(Filter::new().string().enum_only()) {
+        let key = key?;
+        let value: JsValue = object.get(key.as_str())?;
+        members.push((key, member(value)?));
+    }
+    Ok(members)
+}
+
+fn posted<'js>(
+    ctx: &Ctx<'js>,
+    shared: &Function<'js>,
+    message: &JsValue<'js>,
+) -> rquickjs::Result<Cloned> {
+    if let Some(text) = message.as_string() {
+        return Ok(Cloned::Copied(Posted::Text(text.to_string()?)));
+    }
+    let Some(object) = message.as_object() else {
+        return Ok(Cloned::Copied(Posted::Unreadable));
+    };
+    let Some((header, array)) = Posted::shaped(enumerated(object)?) else {
+        return Ok(Cloned::Copied(Posted::Unreadable));
+    };
+    let Some(array) = array else {
+        return Ok(Cloned::Copied(Posted::Request {
+            header,
+            bytes: None,
+        }));
+    };
+    if shared.call::<_, bool>((array.clone(),))? {
+        return Ok(Cloned::Shared {
+            header,
+            view: Persistent::save(ctx, array),
+        });
+    }
+    let bytes = cloned(&array)
+        .ok_or_else(|| Exception::throw_type(ctx, "DataCloneError: a detached array"))?;
+    Ok(Cloned::Copied(Posted::Request {
+        header,
+        bytes: Some(bytes),
+    }))
+}
+
+fn delivered(ctx: &Ctx<'_>, outbox: &Outbox) -> Vec<Posted> {
+    outbox
+        .borrow_mut()
+        .drain(..)
+        .map(|sent| match sent {
+            Cloned::Copied(posted) => posted,
+            Cloned::Shared { header, view } => Posted::Request {
+                header,
+                bytes: cloned(&view.restore(ctx).expect("the shared view")),
+            },
+        })
+        .collect()
+}
+
+fn poster<'js>(ctx: &Ctx<'js>, outbox: &Outbox) -> rquickjs::Result<Function<'js>> {
+    let outbox = Rc::downgrade(outbox);
+    let post = Function::new(
+        ctx.clone(),
+        move |ctx: Ctx<'js>,
+              message: JsValue<'js>,
+              shared: Function<'js>|
+              -> rquickjs::Result<()> {
+            let sent = posted(&ctx, &shared, &message)?;
+            if let Some(outbox) = outbox.upgrade() {
+                outbox.borrow_mut().push(sent);
+            }
+            Ok(())
+        },
+    )?;
+    let wrapped: Function = ctx.eval(SHARED)?;
+    wrapped.call((post,))
+}
+
 #[derive(Default)]
 struct Kept {
     values: RefCell<BTreeMap<(String, String), String>>,
@@ -211,7 +335,7 @@ struct Page {
     limits: Limits,
     deadline: Rc<Cell<Option<Instant>>>,
     expired: Rc<Cell<bool>>,
-    sent: Rc<RefCell<Vec<String>>>,
+    sent: Outbox,
     rejections: Rejections,
     harness: Persistent<Object<'static>>,
     offered: Offered,
@@ -280,6 +404,7 @@ impl Page {
 
     fn spawned(script: Script, limits: Limits, setup: &str, gate: Gate) -> Result<Self, Failure> {
         let runtime = Runtime::new().expect("a runtime");
+        runtime.set_memory_limit(Limits::default().memory);
         let context = Context::full(&runtime).expect("a context");
         let deadline: Rc<Cell<Option<Instant>>> = Rc::default();
         let expired: Rc<Cell<bool>> = Rc::default();
@@ -294,28 +419,26 @@ impl Page {
             over
         })));
         let rejections: Rejections = Rc::default();
-        let tracked = Rc::clone(&rejections);
+        let tracked = Rc::downgrade(&rejections);
         runtime.set_host_promise_rejection_tracker(Some(Box::new(
             move |ctx, promise, reason, handled| {
-                if handled {
-                    tracked.borrow_mut().retain(|(stored, _)| {
-                        stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
-                    });
-                } else {
-                    tracked.borrow_mut().push((
-                        Persistent::save(&ctx, promise),
-                        Persistent::save(&ctx, reason),
-                    ));
+                if let Some(tracked) = tracked.upgrade() {
+                    if handled {
+                        tracked.borrow_mut().retain(|(stored, _)| {
+                            stored.clone().restore(&ctx).ok().as_ref() != Some(&promise)
+                        });
+                    } else {
+                        tracked.borrow_mut().push((
+                            Persistent::save(&ctx, promise),
+                            Persistent::save(&ctx, reason),
+                        ));
+                    }
                 }
             },
         )));
-        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
-        let outbox = Rc::clone(&sent);
+        let sent = Outbox::default();
         let harness = context.with(|ctx| {
-            let outgoing = Function::new(ctx.clone(), move |text: String| {
-                outbox.borrow_mut().push(text);
-            })
-            .expect("a send function");
+            let outgoing = poster(&ctx, &sent).expect("a send function");
             ctx.globals()
                 .set("send", outgoing)
                 .expect("send is installed");
@@ -353,7 +476,7 @@ impl Page {
             options.filename = Some(SOURCE.to_owned());
             let _: rquickjs::Result<()> = ctx.eval_with_options(script.text(), options);
         })?;
-        match page.answers(&messages) {
+        match page.answers(messages) {
             None => Err(Script::stalled()),
             Some(Answer::Ready) => Ok(page),
             Some(Answer::Failed(failure)) => Err(failure),
@@ -385,7 +508,7 @@ impl Page {
         })
     }
 
-    fn unanswered(&mut self, text: &str) -> Vec<String> {
+    fn unanswered(&mut self, text: &str) -> Vec<Posted> {
         self.run(Some(self.limits.time), |_, _, harness| {
             let deliver: Function = harness.get("deliver").expect("a deliver function");
             let _: rquickjs::Result<()> = deliver.call((text,));
@@ -399,7 +522,7 @@ impl Page {
         send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>),
     ) -> Answer {
         match self.run(bound, send) {
-            Ok(messages) => self.answers(&messages).expect("the worker answers"),
+            Ok(messages) => self.answers(messages).expect("the worker answers"),
             Err(failure) => Answer::Failed(failure),
         }
     }
@@ -408,14 +531,15 @@ impl Page {
         &mut self,
         bound: Option<Duration>,
         send: impl for<'js> FnOnce(&Ctx<'js>, &Script, &Object<'js>),
-    ) -> Result<Vec<String>, Failure> {
+    ) -> Result<Vec<Posted>, Failure> {
         self.sent.borrow_mut().clear();
         self.expired.set(false);
         self.deadline.set(bound.map(|bound| Instant::now() + bound));
         let script = &self.script;
         let harness = &self.harness;
         let rejections = &self.rejections;
-        self.context.with(|ctx| {
+        let outbox = &self.sent;
+        let messages = self.context.with(|ctx| {
             let harness = harness.clone().restore(&ctx).expect("the harness");
             send(&ctx, script, &harness);
             drop(ctx.catch());
@@ -434,18 +558,19 @@ impl Page {
                 }
             }
             drop(ctx.catch());
+            delivered(&ctx, outbox)
         });
         self.deadline.set(None);
         if self.expired.get() {
             return Err(self.script.overdue());
         }
-        Ok(self.sent.borrow().clone())
+        Ok(messages)
     }
 
-    fn answers(&mut self, messages: &[String]) -> Option<Answer> {
+    fn answers(&mut self, messages: Vec<Posted>) -> Option<Answer> {
         let mut answers: Vec<Answer> = messages
-            .iter()
-            .map(|message| self.script.answer(message, SOURCE))
+            .into_iter()
+            .map(|message| self.script.received(message, SOURCE))
             .collect();
         let last = answers.pop();
         for answer in answers {
@@ -472,7 +597,7 @@ impl Page {
                         .collect::<Vec<_>>(),
                 ))
             }),
-            "exec" => ExecRequest::parse(&asked.json)
+            "exec" => ExecRequest::parse(&asked.json, asked.bytes)
                 .and_then(|request| self.gate.exec(self.moment, &request))
                 .map(|()| Delivery::value(Value::Null)),
             "storage" => block_on(stored(&self.gate, Some(&*self.kept), &asked.json)),
@@ -1507,7 +1632,6 @@ fn the_entry_module_waits_for_the_page_to_begin_and_a_late_beginning_is_not_char
         "",
     )
     .expect("the worker reports ready");
-    assert_eq!(*page.sent.borrow(), [READY]);
     assert_eq!(page.asked, []);
     std::thread::sleep(limits.time * 4);
     page.begun().expect("the plugin starts");
@@ -1530,12 +1654,12 @@ fn a_second_beginning_is_ignored() {
         Limits::default(),
     )
     .expect("the plugin starts");
-    assert_eq!(page.unanswered(&Script::beginning()), Vec::<String>::new());
+    assert_eq!(page.unanswered(&Script::beginning()), Vec::<Posted>::new());
     assert_eq!(
         page.call(Offer::Command, "", &[]),
         Ok(Reply::Value(json!(1)))
     );
-    assert_eq!(page.unanswered(&Script::beginning()), Vec::<String>::new());
+    assert_eq!(page.unanswered(&Script::beginning()), Vec::<Posted>::new());
     assert_eq!(
         page.call(Offer::Command, "", &[]),
         Ok(Reply::Value(json!(1)))
@@ -1900,6 +2024,7 @@ const probes: Record<string, (input: any) => Promise<unknown>> = {
   body: (input) => tx.fetch({ url: "https://api.example.com/", body: input }),
   exec: (input) => tx.exec(input),
   args: (input) => tx.exec({ program: "printf", args: input }),
+  spawn: (input) => tx.spawn(input),
 };
 const hostile = (): Promise<unknown> => {
   const outcomes: Record<string, string> = {};
@@ -1919,19 +2044,75 @@ const hostile = (): Promise<unknown> => {
   }
   return Promise.all(settling).then(() => outcomes);
 };
+class Lying extends Uint8Array {
+  [Symbol.iterator]() { return [7][Symbol.iterator](); }
+  get length() { return 1; }
+  get [Symbol.toStringTag]() { return "Lying"; }
+}
+let held: Uint8Array | undefined;
+const sized = (size: number): Uint8Array => {
+  held = undefined;
+  const data = new Uint8Array(size);
+  for (let index = 0; index < 251 && index < size; index += 1) data[index] = index;
+  for (let filled = 251; filled < size; filled *= 2) data.copyWithin(filled, 0, filled);
+  held = data;
+  return data;
+};
+const shaped = (given: any): Uint8Array | undefined => {
+  if (given.size !== undefined) return sized(given.size);
+  if (given.shape === "view") return new Uint8Array(new Uint8Array([9, 9, 1, 2, 3, 9]).buffer, 2, 3);
+  if (given.shape === "detached") {
+    const buffer = new ArrayBuffer(3);
+    const view = new Uint8Array(buffer);
+    (buffer as any).transfer();
+    return view;
+  }
+  if (given.shape === "shared") {
+    const data = new Uint8Array(new SharedArrayBuffer(3));
+    data.set([1, 2, 3]);
+    return data;
+  }
+  if (given.shape === "sharedView") {
+    const data = new Uint8Array(new SharedArrayBuffer(6), 2, 3);
+    new Uint8Array(data.buffer).set([9, 9, 1, 2, 3, 9]);
+    return data;
+  }
+  if (given.shape === "forged") return Object.create(Uint8Array.prototype);
+  if (given.shape === "iterated") return Object.defineProperty(Object.create(Uint8Array.prototype), Symbol.iterator, { value: () => [7][Symbol.iterator]() });
+  if (given.shape === "reprototyped") return Object.setPrototypeOf(new Uint8Array([1, 2, 3]), null);
+  if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
+  return undefined;
+};
+const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
+  const bytes = shaped(given);
+  const request = bytes === undefined ? given : { ...given, [key]: bytes };
+  if (given.touched !== undefined) request.args = Object.defineProperty([...given.args ?? []], "toJSON", { value: () => { (bytes as Uint8Array).fill(given.touched); return given.args ?? []; } });
+  const asked = call(request);
+  if (given.mutated) (bytes as Uint8Array).fill(0);
+  return asked;
+};
 let result: unknown = null;
 const act = (order: any): Promise<unknown> => {
   if (order.fetch) {
-    const request = order.fetch.binary ? { ...order.fetch, body: new Uint8Array(order.fetch.binary) } : order.fetch;
-    return tx.fetch(request).then((response) => ({
+    return sent(order.fetch, "body", tx.fetch).then((response) => ({
       status: response.status,
       headers: response.headers,
       text: response.text,
       bytes: response.bytes === undefined ? null : Array.from(response.bytes),
     }));
   }
-  if (order.exec) return tx.exec(order.exec);
+  if (order.exec) return sent(order.exec, "stdin", tx.exec);
+  if (order.play) {
+    const data = shaped(order.play);
+    const touched = order.play.touched;
+    const asked = tx.audio.play({ format: "pcm", encoding: "s16le", get rate() { if (touched !== undefined) (data as Uint8Array).fill(touched); return 8000; }, channels: 1, data } as AudioRequest);
+    if (order.play.mutated) (data as Uint8Array).fill(0);
+    return asked;
+  }
+  if (order.write) return tx.audio.play({ format: "wav" }).then((played) => sent(order.write, "data", (request) => played.write(request.data)));
+  if (order.spawn) return tx.spawn(order.spawn);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
+  if (order.held) return Promise.resolve(held === undefined ? null : { length: held.length, buffer: held.buffer.byteLength, last: held[held.length - 1] });
   if (order.storage) return tx.storage.read("key");
   if (order.hostile) return hostile();
   if (order.store) {
@@ -2134,6 +2315,383 @@ fn on_the_web_a_fetch_is_asked_of_the_page_and_settled_with_its_response() {
 }
 
 #[test]
+fn on_the_web_bytes_are_the_elements_of_the_view_at_the_call() {
+    let mut page = asking(Grant {
+        fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
+        exec: vec![String::from("git")],
+        audio: true,
+        ..Grant::default()
+    });
+    for (given, bytes) in [
+        (json!({ "shape": "view" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "binary": [1, 2, 3], "lying": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "binary": [1, 2, 3], "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "detached" }), Some(Vec::new())),
+        (json!({ "shape": "reprototyped" }), Some(vec![1, 2, 3])),
+        (json!({ "shape": "shared" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "shape": "shared", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "sharedView" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "shape": "sharedView", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+    ] {
+        for (kind, mut order) in [
+            ("fetch", json!({ "url": "https://api.example.com/" })),
+            ("exec", json!({ "program": "git" })),
+            ("play", json!({})),
+        ] {
+            order
+                .as_object_mut()
+                .expect("an object")
+                .extend(given.as_object().expect("an object").clone());
+            assert_eq!(page.order(&json!({ kind: order })), Reply::Waiting);
+            let asked = page.asked().remove(0);
+            assert_eq!(asked.kind, kind);
+            assert_eq!(asked.bytes, bytes, "{kind} {given}");
+            page.complete(Completion {
+                id: asked.id,
+                outcome: Err(String::from("settled")),
+            })
+            .expect("the request is settled");
+            assert_eq!(page.shown(), json!({ "error": "settled" }));
+        }
+    }
+    for kind in ["exec", "play"] {
+        let order = json!({ kind: { "program": "git", "binary": [1, 2, 3], "touched": 7 } });
+        assert_eq!(page.order(&order), Reply::Waiting);
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.bytes, Some(vec![7, 7, 7]), "{kind}");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the request is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }));
+    }
+    for shape in ["forged", "iterated"] {
+        for (kind, message) in [
+            (
+                "fetch",
+                "tx.fetch expects request.body to be a string or a Uint8Array",
+            ),
+            (
+                "exec",
+                "tx.exec expects request.stdin to be a string or a Uint8Array",
+            ),
+            (
+                "play",
+                "tx.audio.play expects request.data to be a Uint8Array",
+            ),
+        ] {
+            page.order(&json!({ kind: { "url": "https://api.example.com/", "program": "git", "shape": shape } }));
+            assert_eq!(page.asked(), []);
+            assert_eq!(page.shown(), json!({ "error": message }), "{kind} {shape}");
+        }
+    }
+}
+
+fn patterned(size: usize) -> Vec<u8> {
+    (0..size)
+        .map(|index| u8::try_from(index % 251).expect("a byte"))
+        .collect()
+}
+
+#[test]
+fn on_the_web_bytes_as_large_as_the_audio_bound_reach_the_page_whole_at_the_default_memory_bound() {
+    let mut page = asking(Grant {
+        exec: vec![String::from("git")],
+        audio: true,
+        ..Grant::default()
+    });
+    let whole = patterned(AUDIO_BOUND);
+    for (order, kind) in [
+        (json!({ "play": { "size": AUDIO_BOUND } }), "play"),
+        (
+            json!({ "exec": { "program": "git", "size": AUDIO_BOUND } }),
+            "exec",
+        ),
+        (json!({ "write": { "size": AUDIO_BOUND } }), "audio.write"),
+    ] {
+        assert_eq!(page.order(&order), Reply::Waiting, "{kind}");
+        let mut asked = page.asked().remove(0);
+        if asked.kind == "play" && kind == "audio.write" {
+            page.complete(Completion {
+                id: asked.id,
+                outcome: Ok(Delivery::value(Value::Null)),
+            })
+            .expect("the playback starts");
+            asked = page.asked().remove(0);
+        }
+        assert_eq!(asked.kind, kind);
+        let bytes = asked.bytes.expect("the bytes");
+        assert_eq!(bytes.len(), AUDIO_BOUND, "{kind}");
+        assert!(bytes == whole, "{kind}");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the request is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }), "{kind}");
+        page.order(&json!({ "held": true }));
+        assert_eq!(
+            page.shown(),
+            json!({ "ok": { "length": AUDIO_BOUND, "buffer": AUDIO_BOUND, "last": whole[AUDIO_BOUND - 1] } }),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn the_harness_posts_what_a_structured_clone_would_and_refuses_a_detached_array() {
+    let runtime = Runtime::new().expect("a runtime");
+    let context = Context::full(&runtime).expect("a context");
+    let outbox = Outbox::default();
+    let messages = context.with(|ctx| {
+        let post = poster(&ctx, &outbox).expect("a send function");
+        ctx.globals().set("post", post).expect("post is installed");
+        let _: () = ctx
+            .eval(
+                r#"
+post("text");
+post(5);
+post({});
+post({ request: 1 });
+post({ request: "[7]" });
+post({ request: "[8]", bytes: new Uint8Array([1, 2]) });
+post({ request: "[9]", bytes: [1, 2] });
+post({ request: "[11]", reply: true });
+post({ request: "[12]", bytes: new Uint8Array([1]), reply: true });
+post({ request: "[13]", bytes: undefined });
+post({ request: "[14]", bytes: "text" });
+post({ request: new Uint8Array([1]) });
+post({ bytes: new Uint8Array([1]) });
+post([]);
+post(Object.assign([], { request: "[15]" }));
+post(Object.assign([], { request: "[16]", bytes: new Uint8Array([1]) }));
+post(Object.defineProperty({ request: "[17]" }, "hidden", { value: 1 }));
+post(Object.defineProperty({ request: "[18]" }, "hidden", { value: "text" }));
+post({ request: "[19]", [Symbol("extra")]: 1 });
+post(Object.defineProperty({ request: "[20]", bytes: new Uint8Array([3]) }, "hidden", { value: new Uint8Array([4]) }));
+post(Object.defineProperty([], "request", { value: "[21]" }));
+const shared = new Uint8Array(new SharedArrayBuffer(4), 1, 2);
+shared.set([5, 6]);
+post({ request: "[22]", bytes: shared });
+shared.fill(8);
+"#,
+            )
+            .expect("the messages are posted");
+        let detached: rquickjs::Result<()> = ctx.eval(
+            "const buffer = new ArrayBuffer(2);\nconst view = new Uint8Array(buffer);\nbuffer.transfer();\npost({ request: \"[10]\", bytes: view });\n",
+        );
+        assert!(detached.is_err());
+        let thrown: String = ctx
+            .catch()
+            .as_exception()
+            .and_then(rquickjs::Exception::message)
+            .unwrap_or_default();
+        assert_eq!(thrown, "DataCloneError: a detached array");
+        delivered(&ctx, &outbox)
+    });
+    assert_eq!(
+        messages,
+        [
+            Posted::Text(String::from("text")),
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Request {
+                header: String::from("[7]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[8]"),
+                bytes: Some(vec![1, 2]),
+            },
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Unreadable,
+            Posted::Request {
+                header: String::from("[17]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[18]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[19]"),
+                bytes: None,
+            },
+            Posted::Request {
+                header: String::from("[20]"),
+                bytes: Some(vec![3]),
+            },
+            Posted::Unreadable,
+            Posted::Request {
+                header: String::from("[22]"),
+                bytes: Some(vec![8, 8]),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_posted_object_is_a_request_only_with_exactly_its_text_and_optionally_its_bytes() {
+    let text = |value: &str| Member::<Vec<u8>>::Text(String::from(value));
+    let bytes = || Member::Bytes(vec![1, 2]);
+    let named = |members: Vec<(&str, Member<Vec<u8>>)>| {
+        members
+            .into_iter()
+            .map(|(name, member)| (String::from(name), member))
+            .collect::<Vec<_>>()
+    };
+    for (members, shaped) in [
+        (
+            named(vec![("request", text("[7]"))]),
+            Some((String::from("[7]"), None)),
+        ),
+        (
+            named(vec![("request", text("[7]")), ("bytes", bytes())]),
+            Some((String::from("[7]"), Some(vec![1, 2]))),
+        ),
+        (
+            named(vec![("bytes", bytes()), ("request", text("[7]"))]),
+            Some((String::from("[7]"), Some(vec![1, 2]))),
+        ),
+        (named(vec![]), None),
+        (named(vec![("bytes", bytes())]), None),
+        (
+            named(vec![("request", text("[7]")), ("reply", text("yes"))]),
+            None,
+        ),
+        (
+            named(vec![
+                ("request", text("[7]")),
+                ("bytes", bytes()),
+                ("reply", Member::Other),
+            ]),
+            None,
+        ),
+        (
+            named(vec![("request", text("[7]")), ("bytes", Member::Other)]),
+            None,
+        ),
+        (
+            named(vec![("request", text("[7]")), ("bytes", text("[1,2]"))]),
+            None,
+        ),
+        (named(vec![("request", bytes())]), None),
+        (named(vec![("request", Member::Other)]), None),
+        (
+            named(vec![("request", text("[7]")), ("request", text("[8]"))]),
+            None,
+        ),
+        (
+            named(vec![
+                ("request", text("[7]")),
+                ("bytes", bytes()),
+                ("bytes", bytes()),
+            ]),
+            None,
+        ),
+    ] {
+        assert_eq!(Posted::shaped(members.clone()), shaped, "{members:?}");
+    }
+}
+
+#[test]
+fn the_page_refuses_a_request_with_any_other_own_key_enumerable_or_not_symbols_included() {
+    let request = (String::from("request"), Member::Text(String::from("[7]")));
+    let bytes = (String::from("bytes"), Member::Bytes(vec![1, 2]));
+    for extra in [
+        (String::from("hidden"), Member::Other),
+        (String::from("hidden"), Member::Text(String::from("text"))),
+        (String::from("hidden"), Member::Bytes(vec![3])),
+        (String::new(), Member::Other),
+        (String::new(), Member::Text(String::from("text"))),
+        (String::from("length"), Member::Other),
+    ] {
+        assert_eq!(
+            Posted::shaped([request.clone(), extra.clone()]),
+            None,
+            "{extra:?}"
+        );
+        assert_eq!(
+            Posted::shaped([request.clone(), bytes.clone(), extra.clone()]),
+            None,
+            "{extra:?}"
+        );
+    }
+}
+
+#[test]
+fn on_the_web_a_playback_write_takes_the_elements_of_the_view_at_the_call() {
+    let mut page = asking(Grant {
+        audio: true,
+        ..Grant::default()
+    });
+    for (given, bytes) in [
+        (json!({ "shape": "view" }), Some(vec![1, 2, 3])),
+        (
+            json!({ "binary": [1, 2, 3], "lying": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "binary": [1, 2, 3], "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (json!({ "shape": "detached" }), Some(Vec::new())),
+        (
+            json!({ "shape": "shared", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+        (
+            json!({ "shape": "sharedView", "mutated": true }),
+            Some(vec![1, 2, 3]),
+        ),
+    ] {
+        assert_eq!(page.order(&json!({ "write": given })), Reply::Waiting);
+        let play = page.asked().remove(0);
+        assert_eq!(play.kind, "play");
+        page.complete(Completion {
+            id: play.id,
+            outcome: Ok(Delivery::value(Value::Null)),
+        })
+        .expect("the playback starts");
+        let written = page.asked().remove(0);
+        assert_eq!(written.kind, "audio.write");
+        assert_eq!(
+            serde_json::from_str::<Value>(&written.json).expect("JSON"),
+            json!({ "playback": play.id }),
+        );
+        assert_eq!(written.bytes, bytes, "{given}");
+        page.complete(Completion {
+            id: written.id,
+            outcome: Err(String::from("settled")),
+        })
+        .expect("the write is settled");
+        assert_eq!(page.shown(), json!({ "error": "settled" }));
+    }
+}
+
+#[test]
 fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
     let gate = Gate::new(
         Grant {
@@ -2148,21 +2706,47 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
         plugins: true,
         ..Grant::default()
     });
-    page.order(&json!({ "exec": { "program": "git", "args": ["status"] } }));
-    let asked = page.asked();
-    assert_eq!(asked[0].kind, "exec");
-    let request = ExecRequest::parse(&asked[0].json).expect("a request");
+    for (order, stdin) in [
+        (json!({ "program": "git", "args": ["status"] }), None),
+        (
+            json!({ "program": "git", "binary": [0, 255] }),
+            Some(vec![0, 255]),
+        ),
+    ] {
+        page.order(&json!({ "exec": order }));
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.kind, "exec");
+        let request = ExecRequest::parse(&asked.json, asked.bytes).expect("a request");
+        assert_eq!(request.stdin, stdin);
+        let refusal = gate
+            .exec(Moment::default(), &request)
+            .expect_err("the web refuses exec");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(refusal),
+        })
+        .expect("the refusal is settled");
+        assert_eq!(
+            page.shown(),
+            json!({ "error": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
+        );
+    }
+    page.order(&json!({ "spawn": { "program": "git", "args": ["status"] } }));
+    let asked = page.asked().remove(0);
+    assert_eq!(asked.kind, "spawn");
+    let request = SpawnRequest::parse(&asked.json).expect("a request");
+    assert_eq!(request.args, ["status"]);
     let refusal = gate
-        .exec(Moment::default(), &request)
-        .expect_err("the web refuses exec");
+        .spawn(&request.program)
+        .expect_err("the web refuses spawn");
     page.complete(Completion {
-        id: asked[0].id,
+        id: asked.id,
         outcome: Err(refusal),
     })
     .expect("the refusal is settled");
     assert_eq!(
         page.shown(),
-        json!({ "error": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
+        json!({ "error": "tx.spawn is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
     );
     page.order(&json!({ "list": true }));
     let asked = page.asked();
@@ -2230,36 +2814,62 @@ fn on_the_web_a_rejection_left_unhandled_after_a_settlement_fails_the_plugin() {
 #[test]
 fn a_request_or_settlement_message_of_another_shape_is_not_understood() {
     let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
+    let not_understood = Answer::Failed(Failure {
+        cause: Cause::Exception,
+        message: String::from("the plugin's worker sent a message the host does not understand"),
+        position: None,
+    });
     for message in [
-        r#"{"request":[1,"fetch"]}"#,
-        r#"{"request":[1,"fetch","{}",[300]]}"#,
-        r#"{"request":[1,"fetch","{}","bytes"]}"#,
-        r#"{"request":[-1,"fetch","{}",null]}"#,
-        r#"{"request":"no"}"#,
+        r#"{"request":[7,"fetch","{}"]}"#,
+        r#"{"request":[7,"fetch","{}",[1,2]]}"#,
+        r#"{"request":[7,"fetch","{}",null]}"#,
         r#"{"settled":false}"#,
         r#"{"loading":false}"#,
         r#"{"ready":false}"#,
     ] {
+        assert_eq!(script.answer(message, SOURCE), not_understood, "{message}");
+    }
+    for header in [
+        "",
+        "no",
+        r#""no""#,
+        r#"{"id":7}"#,
+        r#"[7,"fetch"]"#,
+        r#"[7,"fetch","{}",null]"#,
+        r#"[-1,"fetch","{}"]"#,
+        r#"[4294967296,"fetch","{}"]"#,
+        r#"[7,1,"{}"]"#,
+        r#"[7,"fetch",{}]"#,
+    ] {
         assert_eq!(
-            script.answer(message, SOURCE),
-            Answer::Failed(Failure {
-                cause: Cause::Exception,
-                message: String::from(
-                    "the plugin's worker sent a message the host does not understand"
-                ),
-                position: None,
-            }),
-            "{message}"
+            Script::asked(header, Some(vec![1, 2])),
+            not_understood,
+            "{header}"
         );
     }
-    assert_eq!(
-        script.answer(r#"{"request":[7,"fetch","{}",[1,2]]}"#, SOURCE),
-        Answer::Asked(Asked {
+    for bytes in [Some(vec![1, 2]), Some(Vec::new()), None] {
+        let asked = Answer::Asked(Asked {
             id: 7,
             kind: String::from("fetch"),
             json: String::from("{}"),
-            bytes: Some(vec![1, 2]),
-        })
+            bytes: bytes.clone(),
+        });
+        assert_eq!(Script::asked(r#"[7,"fetch","{}"]"#, bytes.clone()), asked);
+        assert_eq!(
+            script.received(
+                Posted::Request {
+                    header: String::from(r#"[7,"fetch","{}"]"#),
+                    bytes,
+                },
+                SOURCE
+            ),
+            asked
+        );
+    }
+    assert_eq!(script.received(Posted::Unreadable, SOURCE), not_understood);
+    assert_eq!(
+        script.received(Posted::Text(String::from(READY)), SOURCE),
+        Answer::Ready
     );
     assert_eq!(
         script.answer(r#"{"settled":true}"#, SOURCE),
@@ -3124,13 +3734,15 @@ fn every_failure_rejected() -> Value {
         "fetch trap",
         "headers getter",
         "headers trap",
-        "body trap",
         "exec getter",
         "exec trap",
+        "spawn getter",
+        "spawn trap",
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
         "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
+        "spawn",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");
@@ -4275,8 +4887,8 @@ fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_fi
     });
     let answers: Vec<Answer> = messages
         .expect("the worker stays within its bound")
-        .iter()
-        .map(|message| page.script.answer(message, SOURCE))
+        .into_iter()
+        .map(|message| page.script.received(message, SOURCE))
         .collect();
     assert!(
         answers

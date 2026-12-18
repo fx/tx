@@ -26,5 +26,8 @@ wasm-bindgen-futures = "=0.4.80"
 tempfile = "=3.27.0"
 tx-loopback = { path = "../tx-loopback" }
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
+
 [lints]
 workspace = true

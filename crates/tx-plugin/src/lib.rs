@@ -1,5 +1,7 @@
 mod address;
 #[cfg(not(target_family = "wasm"))]
+mod audio;
+#[cfg(not(target_family = "wasm"))]
 mod block;
 mod body;
 #[cfg(target_family = "wasm")]
@@ -14,22 +16,32 @@ mod flow;
 #[cfg(not(target_family = "wasm"))]
 mod marketplace;
 mod module;
+#[cfg(target_family = "wasm")]
+mod output;
 #[cfg(not(target_family = "wasm"))]
 mod perform;
 #[cfg(not(target_family = "wasm"))]
 mod picture;
 mod router;
 mod sleep;
+mod sound;
+#[cfg(not(target_family = "wasm"))]
+mod spawn;
+#[cfg(not(target_family = "wasm"))]
+mod speaker;
 mod stop;
 mod storage;
 mod strip;
 #[cfg(not(target_family = "wasm"))]
 mod text;
+mod track;
 mod worker;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 pub use address::{ADDRESS_BOUND, PICTURE_BOUND, Received, Remote, address, remote};
+#[cfg(not(target_family = "wasm"))]
+pub use audio::{Closer, Lost, Opened, Speaker, Speakers, Task};
 #[cfg(not(target_family = "wasm"))]
 pub use block::block_on;
 pub use body::{Body, Chunks, bounded};
@@ -39,9 +51,9 @@ pub use browser::{
 };
 pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
-    Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, RESPONSE_BOUND, Target,
-    browsed_again, is_redirect, joined, listing, origin, overheld, oversized_clipboard, undeclared,
-    unopenable, unowned, unprovided,
+    Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, QUEUED_BOUND, RESPONSE_BOUND,
+    SpawnRequest, Target, browsed_again, is_redirect, joined, listing, origin, overheld,
+    oversized_clipboard, undeclared, unopenable, unowned, unprovided,
 };
 pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};
@@ -55,6 +67,9 @@ pub use picture::{Pictures, Transfer};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
 pub use sleep::{Clock, SHORTEST_SLEEP};
+pub use sound::{
+    AUDIO_BOUND, AudioRequest, CHANNELS, Decoded, Decoder, Format, Layout, RATES, Sample,
+};
 pub use stop::{
     Halted, Kind, Listener, Report, Request, STOP_BOUND, Stopping, failed_while_stopping,
     refused_while_stopping, unfinished, unnotified, unstarted,
@@ -63,8 +78,9 @@ pub use storage::{
     Admit, KEY_BOUND, KEYS_BOUND, Shelf, Shelving, Sizes, TOTAL_BOUND, VALUE_BOUND, admit, alters,
     large_total, large_value, long_key, many_keys, stored,
 };
+pub use track::{Segment, Track, Whole, resumed};
 pub use tx_json::Name;
-pub use worker::{Answer, Asked, Fetch, Script};
+pub use worker::{Answer, Asked, Fetch, Member, Posted, Script};
 
 pub const UNDEFINED: &str = "tx:undefined";
 
@@ -230,6 +246,8 @@ pub trait Isolate {
     }
 
     fn hold(&mut self, _held: bool) {}
+
+    fn fail(&mut self, _failure: &Failure) {}
 
     fn chunked(&mut self) -> bool {
         false

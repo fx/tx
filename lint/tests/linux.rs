@@ -12,12 +12,14 @@ const ROOT: &str = "0";
 const USER: &str = "1000";
 const NOTHING: &str = "";
 
-const APT: &str = "gcc g++ libc6-dev pkg-config libfontconfig-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev";
-const DNF: &str = "gcc gcc-c++ pkgconf-pkg-config fontconfig-devel freetype-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel";
-const ZYPPER: &str = "gcc gcc-c++ pkg-config fontconfig-devel freetype2-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel";
-const PACMAN: &str = "gcc pkgconf fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11";
-const XBPS: &str = "gcc pkg-config fontconfig-devel freetype-devel libxcb-devel libxkbcommon-devel";
-const EMERGE: &str = "dev-util/pkgconf media-libs/fontconfig media-libs/freetype x11-libs/libxcb x11-libs/libxkbcommon";
+const APT: &str = "gcc g++ libc6-dev pkg-config libfontconfig-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libasound2-dev";
+const DNF: &str = "gcc gcc-c++ pkgconf-pkg-config fontconfig-devel freetype-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel alsa-lib-devel";
+const ZYPPER: &str = "gcc gcc-c++ pkg-config fontconfig-devel freetype2-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel alsa-lib-devel";
+const PACMAN: &str =
+    "gcc pkgconf fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11 alsa-lib";
+const XBPS: &str =
+    "gcc pkg-config fontconfig-devel freetype-devel libxcb-devel libxkbcommon-devel alsa-lib-devel";
+const EMERGE: &str = "dev-util/pkgconf media-libs/fontconfig media-libs/freetype x11-libs/libxcb x11-libs/libxkbcommon media-libs/alsa-lib";
 
 const MANAGERS: [&str; 7] = [
     "apt-get",
