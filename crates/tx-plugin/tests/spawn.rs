@@ -626,17 +626,17 @@ tx.command(async (invocation) => {
             .expect("a capability completes");
         assert!(rig.isolate.resume().is_ok());
         let view = rig.isolate.call(Offer::Screen, "view", &[]);
-        (view != Ok(Reply::Value(json!({ "type": "text", "text": "" })))).then_some(view)
+        let Ok(Reply::Value(view)) = view else {
+            panic!("the screen is viewed: {view:?}");
+        };
+        let text = view["text"].as_str().unwrap_or_default().to_owned();
+        (!text.is_empty()).then(|| serde_json::from_str::<Value>(&text).expect("JSON"))
     });
     assert_eq!(
         viewed,
-        Some(Ok(Reply::Value(json!({
-            "type": "text",
-            "text": json!({
-                "written": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
-                "ended": { "status": null, "stdout": "", "stderr": "" },
-            })
-            .to_string(),
-        }))))
+        Some(json!({
+            "written": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
+            "ended": { "status": null, "stdout": "", "stderr": "" },
+        }))
     );
 }
