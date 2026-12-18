@@ -600,7 +600,8 @@ These are the current limits; they may be tuned.
 | One `fetch` response | 4 MiB |
 | One chunk of a streamed response | 64 KiB |
 | Bytes of a streamed response the plugin has not taken | 4 MiB |
-| Output collected from one program | 1 MiB each for standard output and standard error |
+| Output collected from one program | 1 MiB each for standard output and standard error, for `exec` and `spawn` alike |
+| Bytes written to a running program that it has not yet taken | 4 MiB |
 | Arguments, and result, of one call between plugins | 1 MiB each, as JSON text |
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
 | The shortest sleep | 16 milliseconds |
@@ -640,7 +641,7 @@ These are stops, and they are the only times the handler is called:
 
 F9, opening another plugin and a command handing over to its screen leave the plugin running and are not stops. A plugin that has failed is never notified, nor is a provider started afresh because it failed, nor a plugin whose entry module has not finished evaluating. Nothing runs when the process is killed, crashes or loses power.
 
-- **In turn, the plugin the stop is about first.** That is the plugin on screen for a quit or a reload, and the command's plugin at the end of a command; the others follow in the order they started. Each handler is called as soon as the previous one has returned, without waiting for its promise. Every plugin being stopped keeps running meanwhile: what it was waiting on is still delivered, `fetch`, `exec` and calls to running providers work, and providers answer calls.
+- **In turn, the plugin the stop is about first.** That is the plugin on screen for a quit or a reload, and the command's plugin at the end of a command; the others follow in the order they started. Each handler is called as soon as the previous one has returned, without waiting for its promise. Every plugin being stopped keeps running meanwhile: what it was waiting on is still delivered, `fetch`, `exec`, `spawn` and calls to running providers work, and providers answer calls.
 - **One bound for the whole stop.** The stop ends when every handler has returned and its promise has settled, or 2 seconds after the stop was asked for, whichever comes first; the bound is not per plugin. It counts from the moment you pressed the key, closed the window or sent the signal, so a run still going then counts against it. A handler not yet reached when it passes is never called, and a run of a plugin the stop ends that is still going then is stopped. Save first, before any long synchronous work. Pressing F10 or F8 again, closing the window again, or a second signal ends the stop at once.
 - **Storage work is finished.** Every `tx.storage` write and removal that reached `tx` before the stop ended is processed, in order, before `tx` exits or starts the reloaded plugin afresh, whatever becomes of the run that asked for it. It is processed as at any other time: a write that is accepted replaces its value whole, and one that is refused or fails rejects and changes nothing. A write already being performed is never cut short.
 - **No provider is started.** Until the stop has finished — ended, and its storage work done — a call from any plugin to a provider that is not running rejects with `tx.use is refused: tx is stopping, so the provider <name> is not started`, and the first call after it starts the provider. A provider that is running is called as usual.
@@ -707,7 +708,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `storage` | `true` | `tx.storage` |
 | `fetch` | non-empty array of `http` or `https` origins, or `true` | `tx.fetch(request)` to those origins, or to any `http` or `https` origin |
 | `images` | non-empty array of `https` origins, or `true` | [Remote images](#remote-images) from those origins, or from any `https` origin |
-| `exec` | non-empty array of program names | `tx.exec(request)` for those programs |
+| `exec` | non-empty array of program names | `tx.exec(request)` and `tx.spawn(request)` for those programs |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
 
 `uses`, under [Provided capabilities](#provided-capabilities), is approved the same way. Nothing a plugin does at run time can widen what it may reach.
@@ -752,7 +753,7 @@ A withheld plugin stays listed and says how to approve it wherever it is asked f
 
 ### Refusals
 
-Calling a capability the plugin has not declared fails with an error naming it — `tx.fetch is refused: the plugin has not declared the fetch capability, or it was not approved` — and has no effect. A capability the target cannot provide is refused the same way, saying the target does not provide it: `exec` on the web, for instance. Every member of `tx` exists on every target, so a plugin never tests for one; it handles the rejection.
+Calling a capability the plugin has not declared fails with an error naming it — `tx.fetch is refused: the plugin has not declared the fetch capability, or it was not approved` — and has no effect. A capability the target cannot provide is refused the same way, saying the target does not provide it: `exec` on the web, for instance, which refuses `tx.spawn` as `tx.spawn is refused: this target does not provide the exec capability, because a browser cannot run a local program`. Every member of `tx` exists on every target, so a plugin never tests for one; it handles the rejection.
 
 ### Clipboard
 
@@ -1001,6 +1002,44 @@ tx.command(async (invocation: Invocation): Promise<number> => {
 
 Approving `exec` of a general-purpose program approves whatever that program can do as you; `tx` cannot narrow it and only says so.
 
+#### Running programs
+
+```ts
+interface SpawnRequest {
+  program: string;
+  args?: readonly string[];
+  cwd?: string;
+}
+
+interface Spawned {
+  readonly write: (data: string | Uint8Array) => Promise<void>;
+  readonly close: () => void;
+  readonly kill: () => void;
+  readonly wait: () => Promise<ExecResult>;
+}
+```
+
+`tx.spawn` starts a declared program the way `tx.exec` runs one and resolves with a handle once it has started, so you can feed it its standard input in pieces while it runs, such as samples to an encoder as you produce them. It needs nothing beyond `exec`: the program must be in your `exec` list, it is refused wherever `tx.exec` is, the web included, and approval says nothing more for it. A program that cannot be found or started rejects. There is no `stdin` or `attach`: input goes through the handle, and a spawned program is never attached to the terminal.
+
+- `write(data)` gives the program text as UTF-8 and a `Uint8Array` byte for byte, in the order you call it, awaited or not, and resolves once the data is written to the program's standard input, not once the program has read it. It rejects after `close()`, once the program no longer reads its standard input — it ended, was killed or closed it — and when more than 4 MiB you wrote is still waiting for the program to take it; the program keeps running then, so await writes to pace a program that reads slowly.
+- `close()` closes the program's standard input after everything you wrote before it, which is how most programs learn their input has ended. `kill()` ends the program and its process group at once. Neither fails, and both do nothing once done or once the program has ended.
+- `wait()` resolves once the program has ended, with `status` (`null` when a signal ended it, `kill()` included), `stdout` and `stderr`, collected as `tx.exec` collects them; you need not `close()` first, and every call returns the same promise. Output over 1 MiB on either stream ends the program and makes `wait()` reject. Output is given only by `wait()`; it is not streamed while the program runs.
+- A program ends with its plugin: when the plugin fails, is reloaded with F8 or exits, or the command it was started in ends, it is killed with its process group. For a plugin given the [stop notice](#stopping), that happens when the stop ends, so a handler can still feed a program and await it. Only `tx` itself being killed or crashing can leave one running. A pending `write()` or `wait()` keeps a command waiting; a program nothing waits on does not.
+- A handle is not plain data, so it cannot be passed to another plugin.
+
+```ts
+tx.command(async (invocation: Invocation): Promise<number> => {
+  const counter = await tx.spawn({ program: "wc", args: ["-c"] });
+  for (const piece of ["one ", "two ", "three"]) {
+    await counter.write(piece);
+  }
+  counter.close();
+  const counted = await counter.wait();
+  invocation.out(counted.stdout);
+  return counted.status ?? 1;
+});
+```
+
 ### The plugins capability
 
 `tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, and `description` when it has one — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
@@ -1011,7 +1050,7 @@ Approving `exec` of a general-purpose program approves whatever that program can
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -1350,7 +1389,7 @@ The web target runs the same plugins in a browser that provides WebGPU or WebGL 
 
 The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address cannot give a plugin arguments, because a link is written by whoever sends it. A name that no exported plugin owns is reported as unknown.
 
-The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
+The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn` and `tx.grid.print` are refused, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
 
 ## The demonstration marketplace
 

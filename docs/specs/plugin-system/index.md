@@ -70,6 +70,7 @@ declare const tx: {
   fetch(request: FetchRequest & { stream?: false }): Promise<FetchResponse>;
   fetch(request: FetchRequest): Promise<FetchResponse | FetchStream>;
   exec(request: ExecRequest): Promise<ExecResult>;
+  spawn(request: SpawnRequest): Promise<Spawned>;
   readonly plugins: Plugins;
 
   /** Wait. Owned by Waiting below; needs no capability. */
@@ -256,6 +257,25 @@ type ExecResult = {
   readonly stderr: string;
 };
 
+type SpawnRequest = {
+  /** A declared program name. */
+  program: string;
+  args?: readonly string[];
+  /** Working directory. Absent: the directory tx was run from. */
+  cwd?: string;
+};
+
+type Spawned = {
+  /** Give the program more of its standard input: text as UTF-8, bytes unchanged. Resolves once written. */
+  write(data: string | Uint8Array): Promise<void>;
+  /** Close its standard input after what was written before. */
+  close(): void;
+  /** End the program and its process group at once. */
+  kill(): void;
+  /** Resolve once it has ended, as exec resolves; the same promise on every call. */
+  wait(): Promise<ExecResult>;
+};
+
 type PluginInfo = {
   readonly name: string;
   readonly marketplace: string;
@@ -279,7 +299,13 @@ type Plugins = {
 - **`storage`** — values that persist between runs. [Config](../config/) owns it.
 - **`fetch`** — HTTP requests to the declared origins. A request to any other origin MUST be refused before anything is sent, and a redirect that leaves the declared origins MUST NOT be followed. On the web, where a page cannot inspect a redirect before it is followed, a redirect MUST NOT be followed at all: a response that redirects is a failed request. The host MUST send only what the plugin put in the request: no cookies, no stored credentials, and no headers that identify the user. On the web a request is also subject to the browser's cross-origin rules; a request the browser blocks is a failed request, not a refused capability. The size of a response is bounded, except a streamed one, which [Streamed Responses](#streamed-responses) bounds instead. A response MUST resolve whatever its HTTP status; a request that was refused, blocked, failed in transit, or exceeded the bound MUST reject.
 - **`images`** — showing pictures from the declared origins, by naming their `https` address in an image's `src`, which [UI: Remote Images](../ui/index.md#remote-images) owns. The host requests and keeps the pictures; the plugin is given none of their bytes, and is not told whether a picture loaded or how large it is. `images` gives nothing else: reading a response from the same origins needs `fetch`. What a refused or failed picture shows is UI: Remote Images's to say; nothing throws. Approval of `images` declared as an origin list MUST show every declared origin and say that the plugin can load and show pictures from them; approval of `images` declared as `true` MUST instead show a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network, as [Approval](#approval) states for both. In an application driven without a window, under [Architecture: Driving Without a Window](../architecture/index.md#driving-without-a-window), no picture is requested, whatever is approved, as [UI: Remote Images](../ui/index.md#remote-images) states.
-- **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given, and its standard input exactly as given: text as UTF-8 and bytes unchanged, or empty when none is given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec` MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
+- **`exec`** — running a declared program on the desktop and collecting its exit status and output. The program MUST be found by name on the user's `PATH`, MUST be run directly and never through a shell, and MUST receive the arguments exactly as given, and its standard input exactly as given: text as UTF-8 and bytes unchanged, or empty when none is given. It runs with the user's permissions and environment, and approval MUST say so. The size of collected output is bounded. Within a headless command, a plugin MAY instead run a declared program attached to the command's own standard streams, for programs that need the terminal. `exec`, `tx.spawn` included, MUST be refused on the web. A program that ran MUST resolve whatever its exit status; a program that could not be found or started MUST reject. `attach` outside a headless command, or together with `stdin`, MUST be refused.
+- `tx.spawn` starts a program under `exec` and returns while it runs, so the plugin can feed it its standard input in pieces. It needs no capability of its own: the program MUST be one the plugin declared under `exec` and the user approved, `spawn` MUST be refused wherever `tx.exec` would be — an undeclared or unapproved program, and the web — with the errors `tx.exec` gives, naming `tx.spawn` in place of `tx.exec`, and approval of `exec` says nothing more for it. The program MUST be found and run as for `tx.exec`, with its arguments exactly as given, in `cwd` or the directory `tx` was run from. `spawn` MUST resolve with a handle once the program has started and MUST reject when it could not be found or started. A request with `stdin` or `attach` MUST be rejected with a `TypeError`: input is written through the handle, and a spawned program is never attached.
+  - `write(data)` MUST give the program text as UTF-8 and a `Uint8Array` unchanged, in the order the writes were made, whether or not each was awaited, and MUST resolve once the data is written to the program's standard input, which is not the same as the program having read it. It MUST reject after `close()`; once the program no longer reads its standard input because it ended, was killed or closed it; and, leaving the program running, when the bytes written that the program has not yet taken would exceed the bound [Initial Limits](#initial-limits) sets. Anything else MUST make it reject with a `TypeError`.
+  - `close()` MUST close the program's standard input after everything written before it, so that the program reads all of that and then the end of its input. `kill()` MUST end the program and every process in its process group at once. Neither fails, and each does nothing once it has been done or the program has ended.
+  - `wait()` MUST resolve once the program has ended, whether or not its standard input was closed, with its exit status — `null` when a signal ended it, a kill included — and its standard output and standard error collected and decoded as `tx.exec` collects them, and MUST return the same promise on every call. Output beyond the bound on collected output MUST end the program and make `wait()` reject. Output reaches the plugin only through `wait()`, once the program has ended.
+  - A program `spawn` started MUST end, with its process group, when its plugin fails, is reloaded or exits, or when the command it was started in ends; for a plugin given the [stop notice](#stopping), when the stop ends. A `write()` or `wait()` not yet settled keeps a command waiting, as any request still in flight does; a running program nothing waits on does not.
+  - A handle is not plain data: it cannot cross a call between plugins.
 - **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
 
@@ -318,6 +344,18 @@ type Plugins = {
 - **GIVEN** a plugin approved for `exec` of `git`
 - **WHEN** it runs `git` with the argument `status; rm -rf ~`
 - **THEN** `git` receives that text as one argument, no shell interprets it, and running any program other than `git` is refused
+
+#### Scenario: A spawned program is fed in pieces
+
+- **GIVEN** a plugin approved for `exec` of `od`
+- **WHEN** it spawns `od`, writes the bytes `0x00 0xFF`, the text `h`, the byte `0xC3` and then the byte `0xA9`, closes it and waits
+- **THEN** `od` reads `00 ff 68 c3 a9` on its standard input, the bytes of `é` arriving together although they were written apart, and `wait()` resolves with its exit status and output
+
+#### Scenario: A running program ends with its plugin
+
+- **GIVEN** a plugin approved for `exec` of `sleep` that spawns `sleep 1000` and never waits for it
+- **WHEN** the plugin fails, is reloaded, or exits, or the command that spawned it ends
+- **THEN** `sleep` and its process group are killed, and no program the plugin started is left running
 
 #### Scenario: Opening an address needs a key press
 
@@ -527,7 +565,7 @@ A *stop* is `tx` ending running plugins on purpose. There are exactly these:
   - `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` MUST be refused from the moment the stop is asked for, even in a run still answering a key the user pressed before it, such as a run already in progress then. No key, pointer event or paste is delivered during a stop, as [Architecture: Application Shell](../architecture/index.md#application-shell) states, so no later run answers one either. A plugin a reload leaves running is not being stopped, and their rules apply to it as at any other time.
 - From the moment a stop is asked for until it has finished — while it waits, and after it has ended while its storage work is done — `tx` MUST NOT start a provider, or start one afresh, for any caller: a plugin being stopped, and a plugin a reload leaves running, alike. A call through `tx.use` from any plugin to a provider that is not running — never started, failed before the stop, or failed during it — MUST reject with an error saying that `tx` is stopping. A call to a provider that is running, one being stopped included, MUST be delivered as at any other time. Once the stop has finished, the first call starts the provider under [Provided Capabilities](#provided-capabilities), afresh when it failed or the reload retired it. Only a reload leaves plugins running to make a call between a stop's end and its finish: at a quit or the end of a command no plugin's code runs after the stop ends, and `tx` exits once it has finished.
 - A plugin being stopped is asked for no description, and the chunks of a streamed response are not held for one to be drawn, under [UI: Screens](../ui/index.md#screens); a handler reading a stream takes its chunks as they arrive.
-- For a plugin given the notice, whatever this spec ends when a plugin is reloaded or exits, or when its command ends — a pending sleep, an open stream, a request still in flight — ends when the stop ends instead, whether it was begun before the notice or during it.
+- For a plugin given the notice, whatever this spec ends when a plugin is reloaded or exits, or when its command ends — a pending sleep, an open stream, a request still in flight, a running program — ends when the stop ends instead, whether it was begun before the notice or during it.
 - A plugin can fail while a stop that ends it is in progress: its handler throws, returns a promise that rejects or exceeds the bound on one synchronous run, or any other run of its own — answering a call, continuing after an asynchronous result, a command's value settling after a signal, or a run already in progress when the stop was asked for — meets a plugin failure under [Isolation](#isolation). The failure ends that plugin as it would at any other time: none of its code runs again, its handler is never called if it has not been, and calls waiting on it reject as [Provided Capabilities](#provided-capabilities) states. Such a failure, a handler still pending when the stop ends, and a handler the stop ended before calling MUST NOT be shown as a diagnostic or change the exit status, and none of them affects another plugin's notice. On the desktop `tx` MUST write one line to standard error for each, naming the plugin and what happened: the failure's message, with its source position where known; that the handler did not finish before the stop ended; or that the stop ended before it was notified. On the web it MUST write that line to the browser's console. A run that the stop's bound or a repeated request stops is not a failure and has no line of its own. A plugin a reload leaves running is not being stopped: its failure during the reload's wait MUST be reported as at any other time, under [Isolation](#isolation).
 
 On the web, a reload is a stop as on the desktop, because the page that waits stays open. Closing, reloading or leaving the page is not one `tx` can wait for:
@@ -1268,7 +1306,8 @@ These are starting values, most of them taken from the prototype. They are desig
 | Bytes of a streamed response held for a plugin that has not taken them | 4 MiB |
 | The shortest sleep | 16 milliseconds |
 | The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |
-| Collected output of one program | 1 MiB for each of standard output and standard error |
+| Collected output of one program | 1 MiB for each of standard output and standard error, for `exec` and `spawn` alike |
+| Bytes written to a running program that it has not yet taken | 4 MiB |
 | Arguments or result of one call between plugins | 1 MiB each, as the JSON text that crosses the host |
 | Nesting of each argument and of the result of one call between plugins | 64 levels of arrays and objects |
 
@@ -1295,6 +1334,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - The host never installs a marketplace to satisfy a `uses`. A plugin that uses a provider from another marketplace relies on the user having installed that marketplace.
 - A provider cannot push to its callers: there are no subscriptions or streamed results, only calls and their results.
 - Type declarations for a provider's functions are the provider author's to publish and the caller's to copy; the host does not check that a caller's types match what a provider offers.
+- A program `spawn` started is ended when its plugin ends, but not when `tx` itself is killed or crashes: then nothing runs to end it, and it may outlive `tx`.
 - `exec` gives a plugin whatever the named program can do with the user's permissions. Approving `exec` of a general-purpose program approves a great deal; the host cannot narrow it and only states it. The same holds, at one remove, for every plugin that uses such a provider.
 - Approving `browse` is trusting a plugin to open addresses of its choosing when the user presses a key in it. The host limits what it can open — a key press, one address for each key, and only an address a link could name, opened exactly as checked — and does not show the address before opening it, because what a key means is the plugin's to decide. A link shows its address first and needs no approval, under [UI: Links](../ui/index.md#links).
 - Approving `fetch` as `true` lets a plugin send requests to any address it chooses, and approving `images` as `true` lets it load pictures from any `https` address it chooses, the user's own machine and network included in both. The host keeps what it sends and the bounds as they are for a list, and where the approval of a list shows every declared origin, the approval of `true` states the reach plainly; whether to trust a plugin that far is the user's decision, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
@@ -1345,6 +1385,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
 - [Change 0076: Pass Bytes to Exec Stdin](../../changes/0076-pass-bytes-to-exec-stdin.md)
+- [Change 0077: Spawn Running Programs](../../changes/0077-spawn-running-programs.md)
 - [HTML: the `pagehide` event](https://html.spec.whatwg.org/multipage/indices.html#event-pagehide)
 - [Architecture: Trust Posture](../architecture/index.md#trust-posture)
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
@@ -1379,3 +1420,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-15 | Add `tx.stopping`: one handler, registered while the entry module evaluates, called once when `tx` stops the plugin on purpose — quitting, reloading, a command ending, SIGINT or SIGTERM, and on the web the page being discarded — and never after a failure or on leaving a screen; handlers are called in turn, the plugin the stop is about first and the rest in the order they started, while every plugin being stopped keeps running, and the code of the plugins a stop ends is given at most 2 seconds in all, measured from the moment the stop is asked for with a run already in progress counted, a handler not reached by then never being called, while a run of a plugin a reload leaves running is never cut short by the stop; storage writes and removals that reached `tx` before the stop ended are processed even past the bound, whatever becomes of the run that asked for them, landing whole or rejecting as at any other time; dialogs, a command's `open` and, from the moment the stop is asked for, the members a key gates are refused meanwhile, and no provider is started for any caller, and streamed chunks are not paced by drawing; a failure while stopping goes to standard error or the console; a quit during a reload ends the reload's stop at once and stops the plugins still running under its own bound; the notice at web page close is sent without waiting | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |
 | 2026-12-15 | In an application driven without a window, a permitted clipboard write and a permitted `tx.browse` address are recorded for the driver instead of reaching the system clipboard or the platform, and the call returns as a permitted one does; no picture is requested for `images` | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
 | 2026-12-18 | `exec` accepts `stdin` as text or a `Uint8Array` and gives it to the program exactly: text as UTF-8 and bytes unchanged | [0076-pass-bytes-to-exec-stdin](../../changes/0076-pass-bytes-to-exec-stdin.md) |
+| 2026-12-18 | Add `tx.spawn` under `exec`: a declared program started and fed its standard input in pieces through a handle with `write`, `close`, `kill` and `wait`, ended with its plugin, refused as `exec` is; 4 MiB written and not yet taken by a running program | [0077-spawn-running-programs](../../changes/0077-spawn-running-programs.md) |
