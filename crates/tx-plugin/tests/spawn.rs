@@ -290,14 +290,39 @@ fn empty_writes_count_against_the_bound_on_input_not_yet_taken() {
     const over = await settled(asleep.write(""));
     asleep.kill();
     await asleep.wait();
-    return {{ over, held: (await Promise.all(held)).length }};
+    return {{ over, held: await Promise.all(held) }};
 "#
             )
         ),
         json!({ "ok": {
             "over": format!("Error: tx.spawn failed: more than {QUEUED_BOUND} bytes written to \"sleep\" are waiting to be taken"),
-            "held": 5,
+            "held": [
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "resolved",
+            ],
         } })
+    );
+}
+
+#[test]
+fn an_idle_program_that_is_killed_ends_without_a_status() {
+    assert_eq!(
+        ran(
+            &["cat"],
+            r#"
+    const statuses = [];
+    for (let round = 0; round < 200; round += 1) {
+      const idle = await tx.spawn({ program: "cat" });
+      idle.kill();
+      statuses.push((await idle.wait()).status);
+    }
+    return statuses;
+"#
+        ),
+        json!({ "ok": vec![Value::Null; 200] })
     );
 }
 
@@ -330,13 +355,18 @@ fn input_the_program_has_not_taken_is_bounded_and_the_program_keeps_running() {
     const held = Promise.all([1, 2, 3, 4].map(() => settled(asleep.write(big({QUEUED_BOUND} / 4)))));
     const over = await settled(asleep.write("a"));
     asleep.kill();
-    return {{ over, held: (await held)[0], ended: (await asleep.wait()).status }};
+    return {{ over, held: await held, ended: (await asleep.wait()).status }};
 "#
             )
         ),
         json!({ "ok": {
             "over": format!("Error: tx.spawn failed: more than {QUEUED_BOUND} bytes written to \"sleep\" are waiting to be taken"),
-            "held": "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+            "held": [
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+                "Error: tx.spawn failed: \"sleep\" no longer reads its standard input",
+            ],
             "ended": null,
         } })
     );
