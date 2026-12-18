@@ -1,4 +1,4 @@
-use std::ops::RangeInclusive;
+use std::{mem, ops::RangeInclusive};
 
 use serde_json::Value;
 
@@ -55,7 +55,7 @@ impl Sample {
     clippy::cast_possible_truncation,
     reason = "a decoded sample lies within -1 and 1, where f32 holds every value a sample format gives closely enough to play"
 )]
-fn narrowed(value: f64) -> f32 {
+pub(crate) fn narrowed(value: f64) -> f32 {
     value as f32
 }
 
@@ -157,6 +157,7 @@ pub struct Decoded {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decoder {
     stage: Stage,
+    riff: Option<u64>,
     held: Vec<u8>,
 }
 
@@ -171,6 +172,14 @@ fn long(bytes: &[u8], at: usize) -> u32 {
 const PCM: u16 = 1;
 const FLOAT: u16 = 3;
 const EXTENSIBLE: u16 = 0xFFFE;
+const SUBFORMAT: [u8; 14] = [
+    0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
+
+const UNBEGUN: &str = "tx.audio failed: the WAV data ends before its samples begin";
+const SHORT: &str = "tx.audio failed: the WAV data ends before all of its samples";
+const PARTIAL: &str = "tx.audio failed: the data ends part-way through a frame";
+const OVERRUN: &str = "tx.audio failed: a chunk of the WAV data runs past the end of its RIFF file";
 
 fn layout(fmt: &[u8]) -> Result<Layout, String> {
     let mut code = word(fmt, 0);
@@ -178,6 +187,11 @@ fn layout(fmt: &[u8]) -> Result<Layout, String> {
         if fmt.len() < 40 {
             return Err(String::from(
                 "tx.audio failed: the WAV data's extensible format chunk is too short",
+            ));
+        }
+        if fmt[26..40] != SUBFORMAT {
+            return Err(String::from(
+                "tx.audio failed: the WAV data's extensible format names a subformat tx does not play",
             ));
         }
         code = word(fmt, 24);
@@ -221,6 +235,14 @@ fn within(left: u64, available: usize) -> usize {
     usize::try_from(left).map_or(available, |left| left.min(available))
 }
 
+fn whole_frames(size: u64, layout: Layout) -> Result<u64, String> {
+    if size.is_multiple_of(u64::try_from(layout.frame()).unwrap_or(u64::MAX)) {
+        Ok(size)
+    } else {
+        Err(PARTIAL.to_owned())
+    }
+}
+
 impl Decoder {
     #[must_use]
     pub fn new(format: Format) -> Self {
@@ -230,6 +252,7 @@ impl Decoder {
         };
         Self {
             stage,
+            riff: None,
             held: Vec::new(),
         }
     }
@@ -244,24 +267,51 @@ impl Decoder {
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<Option<Decoded>, String> {
-        self.held.extend_from_slice(bytes);
+        let joined;
+        let input = if self.held.is_empty() {
+            bytes
+        } else {
+            joined = [mem::take(&mut self.held).as_slice(), bytes].concat();
+            joined.as_slice()
+        };
         let mut at = 0;
         let mut decoded = None;
-        while let Some((taken, stage, samples)) = self.step(&self.held[at..])? {
+        while let Some((taken, samples)) = self.step(&input[at..])? {
             at += taken;
-            self.stage = stage;
             decoded = samples
                 .filter(|samples| !samples.samples.is_empty())
                 .or(decoded);
         }
-        self.held.drain(..at);
-        if self.stage == Stage::Done {
-            self.held.clear();
+        if self.stage != Stage::Done {
+            self.held = input[at..].to_vec();
         }
         Ok(decoded)
     }
 
-    fn step(&self, held: &[u8]) -> Result<Option<(usize, Stage, Option<Decoded>)>, String> {
+    pub fn finish(&self) -> Result<(), String> {
+        match self.stage {
+            Stage::Done => Ok(()),
+            Stage::Data(_, None) if self.held.is_empty() => Ok(()),
+            Stage::Data(_, None) => Err(PARTIAL.to_owned()),
+            Stage::Data(_, Some(_)) => Err(SHORT.to_owned()),
+            Stage::Riff | Stage::Chunk(_) | Stage::Skip(..) | Stage::Fmt(_) => {
+                Err(UNBEGUN.to_owned())
+            }
+        }
+    }
+
+    fn step(&mut self, held: &[u8]) -> Result<Option<(usize, Option<Decoded>)>, String> {
+        let Some((taken, stage, samples)) = self.next(held)? else {
+            return Ok(None);
+        };
+        if self.stage != Stage::Riff {
+            self.riff = self.riff.map(|left| shortened(left, taken));
+        }
+        self.stage = stage;
+        Ok(Some((taken, samples)))
+    }
+
+    fn next(&mut self, held: &[u8]) -> Result<Option<(usize, Stage, Option<Decoded>)>, String> {
         let stepped = match self.stage {
             Stage::Riff if held.len() < 12 => None,
             Stage::Riff => {
@@ -270,10 +320,19 @@ impl Decoder {
                         "tx.audio failed: the data does not begin as a RIFF WAVE file",
                     ));
                 }
+                let size = long(held, 4);
+                self.riff = (!STREAMED.contains(&size)).then(|| u64::from(size).saturating_sub(4));
                 Some((12, Stage::Chunk(None), None))
             }
+            Stage::Chunk(_) if self.riff == Some(0) => return Err(UNBEGUN.to_owned()),
+            Stage::Chunk(_) if self.riff.is_some_and(|left| left < 8) => {
+                return Err(OVERRUN.to_owned());
+            }
             Stage::Chunk(_) if held.len() < 8 => None,
-            Stage::Chunk(known) => Some((8, chunk(&held[0..4], long(held, 4), known)?, None)),
+            Stage::Chunk(known) => {
+                let after = self.riff.map(|left| left - 8);
+                Some((8, chunk(&held[0..4], long(held, 4), known, after)?, None))
+            }
             Stage::Skip(0, known) => Some((0, Stage::Chunk(known), None)),
             Stage::Skip(..) if held.is_empty() => None,
             Stage::Skip(left, known) => {
@@ -292,7 +351,7 @@ impl Decoder {
                 let taken = available - available % frame;
                 let left = left.map(|left| shortened(left, taken));
                 let stage = match left {
-                    Some(left) if left < u64::try_from(frame).unwrap_or(u64::MAX) => Stage::Done,
+                    Some(0) => Stage::Done,
                     _ => Stage::Data(layout, left),
                 };
                 if taken == 0 && stage == self.stage {
@@ -310,7 +369,13 @@ impl Decoder {
     }
 }
 
-fn chunk(id: &[u8], size: u32, known: Option<Layout>) -> Result<Stage, String> {
+fn chunk(id: &[u8], size: u32, known: Option<Layout>, after: Option<u64>) -> Result<Stage, String> {
+    let data = id == b"data";
+    let streamed = data && STREAMED.contains(&size);
+    let needed = if data { u64::from(size) } else { padded(size) };
+    if !streamed && after.is_some_and(|after| after < needed) {
+        return Err(OVERRUN.to_owned());
+    }
     match id {
         b"fmt " => {
             if !(16..=FORMAT_BOUND).contains(&size) {
@@ -326,8 +391,15 @@ fn chunk(id: &[u8], size: u32, known: Option<Layout>) -> Result<Stage, String> {
                     "tx.audio failed: the WAV data has no format chunk before its samples",
                 ));
             };
-            let left = (!STREAMED.contains(&size)).then_some(u64::from(size));
-            Ok(Stage::Data(layout, left))
+            let left = if streamed {
+                after
+            } else {
+                Some(u64::from(size))
+            };
+            Ok(Stage::Data(
+                layout,
+                left.map(|left| whole_frames(left, layout)).transpose()?,
+            ))
         }
         _ => Ok(Stage::Skip(padded(size), known)),
     }
@@ -335,7 +407,10 @@ fn chunk(id: &[u8], size: u32, known: Option<Layout>) -> Result<Stage, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AudioRequest, Decoded, Decoder, Format, Layout, Sample};
+    use super::{
+        AudioRequest, Decoded, Decoder, Format, Layout, OVERRUN, PARTIAL, SHORT, SUBFORMAT, Sample,
+        UNBEGUN,
+    };
     use crate::capability::MALFORMED;
 
     fn wav(code: u16, bits: u16, channels: u16, rate: u32, extra: &[u8], data: &[u8]) -> Vec<u8> {
@@ -461,12 +536,19 @@ mod tests {
         assert_eq!(whole(pcm, &data), Ok(vec![0.0, 0.0, 0.25]));
     }
 
+    fn extensible(bits: u16, code: u16) -> Vec<u8> {
+        let mut extra = vec![22, 0];
+        extra.extend_from_slice(&bits.to_le_bytes());
+        extra.extend_from_slice(&[3, 0, 0, 0]);
+        extra.extend_from_slice(&code.to_le_bytes());
+        extra.extend_from_slice(&SUBFORMAT);
+        extra
+    }
+
     #[test]
     fn an_extensible_format_names_its_samples_in_its_subformat() {
-        let mut extra = vec![22, 0, 16, 0, 3, 0, 0, 0, 1, 0];
-        extra.extend_from_slice(&[0; 14]);
         let data: Vec<u8> = [1_i16, -1].iter().flat_map(|s| s.to_le_bytes()).collect();
-        let file = wav(0xFFFE, 16, 2, 44_100, &extra, &data);
+        let file = wav(0xFFFE, 16, 2, 44_100, &extensible(16, 1), &data);
         assert_eq!(
             whole(Format::Wav, &file),
             Ok(vec![1.0 / 32_768.0, -1.0 / 32_768.0])
@@ -478,11 +560,21 @@ mod tests {
                 "tx.audio failed: the WAV data's extensible format chunk is too short"
             ))
         );
-        let mut float = vec![22, 0, 32, 0, 3, 0, 0, 0, 3, 0];
-        float.extend_from_slice(&[0; 14]);
         let data = 0.5_f32.to_le_bytes();
-        let file = wav(0xFFFE, 32, 1, 8000, &float, &data);
+        let file = wav(0xFFFE, 32, 1, 8000, &extensible(32, 3), &data);
         assert_eq!(whole(Format::Wav, &file), Ok(vec![0.5]));
+        for at in 10..24 {
+            let mut foreign = extensible(16, 1);
+            foreign[at] ^= 0x01;
+            let file = wav(0xFFFE, 16, 2, 44_100, &foreign, &[]);
+            assert_eq!(
+                whole(Format::Wav, &file),
+                Err(String::from(
+                    "tx.audio failed: the WAV data's extensible format names a subformat tx does not play"
+                )),
+                "{at}"
+            );
+        }
     }
 
     #[test]
@@ -518,7 +610,7 @@ mod tests {
         let mut decoder = Decoder::new(Format::Wav);
         let mut trimmed = wav(1, 16, 1, 8000, &[], &[]);
         let length = trimmed.len();
-        trimmed[length - 4..].copy_from_slice(&3_u32.to_le_bytes());
+        trimmed[length - 4..].copy_from_slice(&2_u32.to_le_bytes());
         trimmed.extend_from_slice(&data);
         assert_eq!(
             decoder
@@ -528,6 +620,104 @@ mod tests {
         );
         assert_eq!(decoder.push(&data), Ok(None));
         assert_eq!(decoder.layout(), None);
+        assert_eq!(decoder.finish(), Ok(()));
+        trimmed[length - 4..length].copy_from_slice(&3_u32.to_le_bytes());
+        assert_eq!(whole(Format::Wav, &trimmed), Err(PARTIAL.to_owned()));
+    }
+
+    fn sized(mut file: Vec<u8>, size: u32) -> Vec<u8> {
+        file[4..8].copy_from_slice(&size.to_le_bytes());
+        file
+    }
+
+    #[test]
+    fn the_riff_size_bounds_the_file() {
+        let data: Vec<u8> = [16_384_i16, -16_384]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let file = wav(1, 16, 1, 8000, &[], &data);
+        let size = u32::try_from(file.len() - 8).expect("a size");
+        let mut trailing = sized(file.clone(), size);
+        trailing.extend_from_slice(b"LIST\x04\0\0\0abcd");
+        assert_eq!(whole(Format::Wav, &trailing), Ok(vec![0.5, -0.5]));
+        assert_eq!(byte_by_byte(Format::Wav, &trailing), Ok(vec![0.5, -0.5]));
+        let mut streamed = sized(file.clone(), size);
+        let length = streamed.len();
+        streamed[length - 8..length - 4].copy_from_slice(&0_u32.to_le_bytes());
+        let mut decoder = Decoder::new(Format::Wav);
+        assert_eq!(
+            decoder
+                .push(&streamed)
+                .map(|decoded| decoded.map(|d| d.samples)),
+            Ok(Some(vec![0.5, -0.5]))
+        );
+        assert_eq!(decoder.push(&data), Ok(None));
+        assert_eq!(decoder.finish(), Ok(()));
+        let mut empty = wav(1, 16, 1, 8000, &[], &[]);
+        empty = sized(empty, size - 4);
+        let mut decoder = Decoder::new(Format::Wav);
+        assert_eq!(decoder.push(&empty), Ok(None));
+        assert_eq!(decoder.finish(), Ok(()));
+        let mut odd = sized(file.clone(), size - 1);
+        let length = odd.len();
+        odd[length - 8..length - 4].copy_from_slice(&0_u32.to_le_bytes());
+        assert_eq!(whole(Format::Wav, &odd), Err(PARTIAL.to_owned()));
+        for short in [size - 1, size - 5] {
+            assert_eq!(
+                whole(Format::Wav, &sized(file.clone(), short)),
+                Err(OVERRUN.to_owned()),
+                "{short}"
+            );
+        }
+        assert_eq!(
+            whole(Format::Wav, &sized(file.clone(), 4 + 23)),
+            Err(OVERRUN.to_owned())
+        );
+        assert_eq!(
+            whole(Format::Wav, &sized(file.clone(), 4 + 24)),
+            Err(UNBEGUN.to_owned())
+        );
+        assert_eq!(
+            whole(Format::Wav, &sized(file, 4 + 24 + 4)),
+            Err(OVERRUN.to_owned())
+        );
+    }
+
+    #[test]
+    fn input_that_ends_early_fails_to_finish() {
+        let data: Vec<u8> = [16_384_i16, -16_384]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let file = wav(1, 16, 1, 8000, &[7], &data);
+        let finished = |bytes: &[u8]| {
+            let mut decoder = Decoder::new(Format::Wav);
+            decoder
+                .push(bytes)
+                .map(drop)
+                .and_then(|()| decoder.finish())
+        };
+        assert_eq!(finished(&file), Ok(()));
+        assert_eq!(finished(&file[..file.len() - 1]), Err(SHORT.to_owned()));
+        assert_eq!(finished(&file[..file.len() - 2]), Err(SHORT.to_owned()));
+        for end in [0, 3, 12, 15, 20, 30, 40] {
+            assert_eq!(finished(&file[..end]), Err(UNBEGUN.to_owned()), "{end}");
+        }
+        let mut listed = b"RIFF\0\0\0\0WAVELIST\x09\0\0\0abc".to_vec();
+        assert_eq!(finished(&listed), Err(UNBEGUN.to_owned()));
+        listed.extend_from_slice(b"defghi\0");
+        assert_eq!(finished(&listed), Err(UNBEGUN.to_owned()));
+        let pcm = Format::Pcm(layout(Sample::Signed16, 8000, 2));
+        let mut decoder = Decoder::new(pcm);
+        assert_eq!(decoder.finish(), Ok(()));
+        assert_eq!(decoder.push(&[0, 64, 0]), Ok(None));
+        assert_eq!(decoder.finish(), Err(PARTIAL.to_owned()));
+        assert_eq!(
+            decoder.push(&[192]).map(|decoded| decoded.is_some()),
+            Ok(true)
+        );
+        assert_eq!(decoder.finish(), Ok(()));
     }
 
     #[test]
