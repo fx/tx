@@ -251,6 +251,15 @@ fn a_killed_program_ends_without_a_status_and_takes_no_more_input() {
     const killed = await copied.wait();
     const after = await settled(copied.write("more"));
     const typedAfter = await settled(copied.write(42 as unknown as string));
+    const revocable = Proxy.revocable({}, {});
+    revocable.revoke();
+    let revoked: unknown;
+    try {
+      const pending = copied.write(revocable.proxy as unknown as string);
+      revoked = await settled(pending.then(() => "resolved", (error) => `rejected ${error.name}`));
+    } catch (thrown) {
+      revoked = `threw ${String(thrown)}`;
+    }
     copied.kill();
     copied.close();
     const closedAfter = await settled(copied.write("more"));
@@ -262,7 +271,7 @@ fn a_killed_program_ends_without_a_status_and_takes_no_more_input() {
     const exited = await quick.wait();
     const late = await settled(quick.write("late"));
     quick.close();
-    return { killed: killed.status, empty, after, typedBefore, typedAfter, closedAfter, closed, exited, late, lateClosed: await settled(quick.write("")) };
+    return { killed: killed.status, empty, after, typedBefore, typedAfter, revoked, closedAfter, closed, exited, late, lateClosed: await settled(quick.write("")) };
 "#
         ),
         json!({ "ok": {
@@ -271,6 +280,7 @@ fn a_killed_program_ends_without_a_status_and_takes_no_more_input() {
             "after": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
             "typedBefore": "TypeError: tx.spawn expects write to be given a string or a Uint8Array",
             "typedAfter": "TypeError: tx.spawn expects write to be given a string or a Uint8Array",
+            "revoked": "rejected TypeError",
             "closedAfter": "Error: tx.spawn failed: \"cat\" no longer reads its standard input",
             "closed": "Error: tx.spawn failed: the standard input of \"cat\" is closed",
             "exited": { "status": 0, "stdout": "", "stderr": "" },
