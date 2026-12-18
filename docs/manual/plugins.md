@@ -964,12 +964,12 @@ interface ExecRequest {
   program: string;
   args?: readonly string[];
   cwd?: string;
-  stdin?: string;
+  stdin?: string | Uint8Array;
   attach?: boolean;
 }
 ```
 
-`tx.exec` runs a declared program, found by name on your `PATH`, directly and never through a shell, with the arguments exactly as given, in `cwd` or the directory `tx` was run from, with `stdin` as its standard input or an empty one. It runs with your permissions and environment, and approval says so. It resolves with `status` (`null` when a signal ended it), `stdout` and `stderr`, each collected up to 1 MiB and decoded as UTF-8, whatever the status; a program that cannot be found or started rejects. In a headless command, `attach: true` runs the program on the command's own standard streams instead, for programs that need the terminal; its `stdout` and `stderr` are then empty. `attach` outside a command, or together with `stdin`, is refused. `exec` is refused on the web.
+`tx.exec` runs a declared program, found by name on your `PATH`, directly and never through a shell, with the arguments exactly as given, in `cwd` or the directory `tx` was run from, with `stdin` as its standard input or an empty one: text is given as UTF-8, and a `Uint8Array` byte for byte, so a program that reads binary input gets exactly the bytes you pass. It runs with your permissions and environment, and approval says so. It resolves with `status` (`null` when a signal ended it), `stdout` and `stderr`, each collected up to 1 MiB and decoded as UTF-8, whatever the status; a program that cannot be found or started rejects. In a headless command, `attach: true` runs the program on the command's own standard streams instead, for programs that need the terminal; its `stdout` and `stderr` are then empty. `attach` outside a command, or together with `stdin`, is refused. `exec` is refused on the web.
 
 ```ts
 interface Status {

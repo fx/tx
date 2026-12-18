@@ -279,6 +279,7 @@ tx.mount({
     if (key.key === "f") return report("fetched", tx.fetch({ url: `${base}ECHO` }).then((response) => `${response.status} ${response.text}`));
     if (key.key === "r") return report("bounced", tx.fetch({ url: `${base}BOUNCE` }).then((response) => `${response.status}`));
     if (key.key === "x") return report("ran", tx.exec({ program: "printf", args: ["ran"] }).then((ran) => ran.stdout));
+    if (key.key === "i") return report("piped", tx.exec({ program: "printf", stdin: new Uint8Array([0, 255]) }).then((ran) => ran.stdout));
     if (key.key === "s") return report("stored", tx.storage.read("key").then((value) => value === undefined ? "absent" : JSON.stringify(value)));
     if (key.key === "w") return report("wrote", tx.storage.write("key", { kept: "value" }).then(() => "written"));
     if (key.key === "v") return report("wrote", tx.storage.write("key", "twin").then(() => "twin"));

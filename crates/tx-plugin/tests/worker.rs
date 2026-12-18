@@ -472,7 +472,7 @@ impl Page {
                         .collect::<Vec<_>>(),
                 ))
             }),
-            "exec" => ExecRequest::parse(&asked.json)
+            "exec" => ExecRequest::parse(&asked.json, asked.bytes)
                 .and_then(|request| self.gate.exec(self.moment, &request))
                 .map(|()| Delivery::value(Value::Null)),
             "storage" => block_on(stored(&self.gate, Some(&*self.kept), &asked.json)),
@@ -1930,7 +1930,7 @@ const act = (order: any): Promise<unknown> => {
       bytes: response.bytes === undefined ? null : Array.from(response.bytes),
     }));
   }
-  if (order.exec) return tx.exec(order.exec);
+  if (order.exec) return tx.exec(order.exec.binary ? { ...order.exec, stdin: new Uint8Array(order.exec.binary) } : order.exec);
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.storage) return tx.storage.read("key");
   if (order.hostile) return hostile();
@@ -2148,22 +2148,31 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
         plugins: true,
         ..Grant::default()
     });
-    page.order(&json!({ "exec": { "program": "git", "args": ["status"] } }));
-    let asked = page.asked();
-    assert_eq!(asked[0].kind, "exec");
-    let request = ExecRequest::parse(&asked[0].json).expect("a request");
-    let refusal = gate
-        .exec(Moment::default(), &request)
-        .expect_err("the web refuses exec");
-    page.complete(Completion {
-        id: asked[0].id,
-        outcome: Err(refusal),
-    })
-    .expect("the refusal is settled");
-    assert_eq!(
-        page.shown(),
-        json!({ "error": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
-    );
+    for (order, stdin) in [
+        (json!({ "program": "git", "args": ["status"] }), None),
+        (
+            json!({ "program": "git", "binary": [0, 255] }),
+            Some(vec![0, 255]),
+        ),
+    ] {
+        page.order(&json!({ "exec": order }));
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.kind, "exec");
+        let request = ExecRequest::parse(&asked.json, asked.bytes).expect("a request");
+        assert_eq!(request.stdin, stdin);
+        let refusal = gate
+            .exec(Moment::default(), &request)
+            .expect_err("the web refuses exec");
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(refusal),
+        })
+        .expect("the refusal is settled");
+        assert_eq!(
+            page.shown(),
+            json!({ "error": "tx.exec is refused: this target does not provide the exec capability, because a browser cannot run a local program" })
+        );
+    }
     page.order(&json!({ "list": true }));
     let asked = page.asked();
     assert_eq!(

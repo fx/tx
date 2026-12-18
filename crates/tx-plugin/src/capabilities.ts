@@ -113,11 +113,18 @@ const running = (link: Link, request: unknown): Promise<unknown> => {
   if (!texts(args)) {
     return invalid("tx.exec expects request.args to be an array of strings");
   }
-  if (!(optionalText(cwd) && optionalText(stdin))) {
-    return invalid("tx.exec expects request.cwd and request.stdin to be strings");
+  if (!optionalText(cwd)) {
+    return invalid("tx.exec expects request.cwd to be a string");
   }
   if (attach !== undefined && typeof attach !== "boolean") {
     return invalid("tx.exec expects request.attach to be a boolean");
+  }
+  if (stdin instanceof intrinsic.bytes) {
+    const copy = new intrinsic.bytes(stdin);
+    return ask(link, "exec", intrinsic.stringify({ program, args, cwd, attach }), copy);
+  }
+  if (!optionalText(stdin)) {
+    return invalid("tx.exec expects request.stdin to be a string or a Uint8Array");
   }
   return ask(link, "exec", intrinsic.stringify({ program, args, cwd, stdin, attach }));
 };
