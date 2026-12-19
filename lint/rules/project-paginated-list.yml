@@ -1,0 +1,17 @@
+id: project-paginated-list
+language: Bash
+severity: error
+message: A `gh api` command that reads a list a full page of 100 at a time passes `--paginate`, so it reads every page and not only the first.
+rule:
+  kind: command
+  all:
+    - has:
+        field: name
+        regex: ^gh$
+    - has:
+        regex: ^api$
+    - has:
+        regex: per_page=100\b
+    - not:
+        has:
+          regex: ^--paginate$

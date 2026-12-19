@@ -1,0 +1,47 @@
+id: project-paginated-list
+valid:
+  - |
+    gh api --paginate "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
+      --jq '.artifacts[].id'
+  - |
+    runs=$(gh api "/repos/${GH_REPO}/actions/artifacts?per_page=100" --paginate --jq '.artifacts[].id')
+  - |
+    gh api "/repos/${GH_REPO}/actions/artifacts?per_page=100" \
+      --jq '.artifacts[].id' \
+      --paginate
+  - |
+    gh api "/repos/${GH_REPO}/actions/workflows/ci.yml/runs?branch=main&per_page=20" --jq '.workflow_runs[].id'
+  - |
+    curl "https://example.com/items?per_page=100"
+  - |
+    echo 'gh api "/repos/o/r/issues?per_page=100"'
+  - |
+    echo "listing with gh api /repos/o/r/issues?per_page=100"
+  - |
+    gh pr list --json number --jq '.[].number' --limit 100
+    curl "https://example.com/items?per_page=100" --paginate
+  - |
+    gh api --paginate "/repos/o/r/issues?per_page=100" | jq length
+    gh api "/repos/o/r/releases/latest" --jq .tag_name
+invalid:
+  - |
+    runs=$(gh api "/repos/${GH_REPO}/actions/artifacts?name=release-candidates&per_page=100" \
+      --jq '.artifacts[].id')
+  - |
+    gh api "/repos/${GH_REPO}/releases?per_page=100" --jq '.[].id'
+  - |
+    gh api --paginate "/repos/o/r/issues?per_page=100" --jq '.[].number'
+    gh api "/repos/o/r/pulls?per_page=100" --jq '.[].number'
+  - |
+    gh api "/repos/o/r/pulls?per_page=100" --jq '.[].number'
+    gh api --paginate "/repos/o/r/issues?per_page=100" --jq '.[].number'
+  - |
+    gh api "/repos/o/r/pulls?per_page=100" --jq '.[].number' && echo "--paginate"
+  - |
+    echo "count: $(gh api "/repos/o/r/issues?per_page=100" --jq length)"
+  - |
+    gh api -X GET /repos/o/r/issues -F per_page=100 --jq '.[].number'
+  - |
+    if [ "${{ inputs.state }}" = open ]; then
+      gh api "/repos/${{ github.repository }}/issues?per_page=100" --jq '.[].number'
+    fi

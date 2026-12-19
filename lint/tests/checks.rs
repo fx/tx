@@ -297,6 +297,63 @@ fn a_workflow_action_named_by_a_tag_fails_the_project_rules() {
     assert!(report.contains("error[project-pinned-action]"), "{report}");
 }
 
+const LISTS: &str = r#"jobs:
+  release:
+    steps:
+      - run: |
+          echo "gh api /repos/o/r/issues?per_page=100"
+          curl "https://example.com/items?per_page=100"
+          gh api "/repos/${{ github.repository }}/issues?per_page=100" \
+            --jq '.[].number' \
+            --paginate
+      - run: gh api --paginate "/repos/o/r/pulls?per_page=100"
+"#;
+
+#[test]
+fn every_gh_api_command_in_a_workflow_run_is_checked_for_pagination() {
+    let repository = Repository::with_rules()
+        .write("old/legacy.rs", "")
+        .write(".github/workflows/lists.yml", LISTS);
+    assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+    let repository = repository.write(
+        ".github/workflows/pages.yml",
+        "jobs:\n  release:\n    steps:\n      - run: |\n          gh api --paginate \"/repos/o/r/issues?per_page=100\"\n          ids=$(gh api \"/repos/${{ github.repository }}/pulls?per_page=100\")\n      - run: gh api \"/repos/o/r/releases?per_page=100\"\n",
+    );
+    let (verdict, report) = repository.check("rules");
+    assert_eq!(verdict, Verdict::Fail);
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(lines.len(), 2, "{report}");
+    assert!(
+        lines[0].starts_with(".github/workflows/pages.yml:6:"),
+        "{report}"
+    );
+    assert!(
+        lines[1].starts_with(".github/workflows/pages.yml:7:"),
+        "{report}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.contains("error[project-paginated-list]")),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_workflow_run_folded_or_quoted_fails_the_project_rules() {
+    let repository = Repository::with_rules().write("old/legacy.rs", "").write(
+        ".github/workflows/folded.yml",
+        "jobs:\n  release:\n    steps:\n      - run: >-\n          gh api\n          \"/repos/o/r/issues?per_page=100\"\n",
+    );
+    let (verdict, report) = repository.check("rules");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(
+        report.starts_with(".github/workflows/folded.yml:4:"),
+        "{report}"
+    );
+    assert!(report.contains("error[project-workflow-run]"), "{report}");
+}
+
 #[test]
 fn a_rule_engine_failure_is_an_error() {
     let repository = Repository::new()

@@ -1,0 +1,20 @@
+id: project-workflow-run
+language: Yaml
+severity: error
+message: A workflow step's `run` is a literal block (`|`) or a plain scalar on one line, so the project rules read it as the Bash the runner executes.
+rule:
+  kind: block_mapping_pair
+  all:
+    - has:
+        field: key
+        regex: ^run$
+    - has:
+        field: value
+        has:
+          any:
+            - kind: block_scalar
+              regex: ^>
+            - kind: double_quote_scalar
+            - kind: single_quote_scalar
+            - kind: plain_scalar
+              regex: \n
