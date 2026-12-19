@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.1.0](https://github.com/fx/tx/compare/v3.0.0...v3.1.0) (2026-12-19)
+
+
+### Features
+
+* **plugin:** accept bytes as exec stdin ([#152](https://github.com/fx/tx/issues/152)) ([25c3f8a](https://github.com/fx/tx/commit/25c3f8a71bcd5b5d7e4130005e33fd872fa0e9a2))
+* **plugin:** add tx.audio to play sound ([#155](https://github.com/fx/tx/issues/155)) ([d08d4d0](https://github.com/fx/tx/commit/d08d4d0cb44ec56368cbb04512e2bc868c55b4db))
+* **plugin:** add tx.spawn to feed a running program ([#154](https://github.com/fx/tx/issues/154)) ([188699a](https://github.com/fx/tx/commit/188699a294016d671c97750a204f159a3ccbe00e))
+* **web:** play tx.audio through web audio ([#156](https://github.com/fx/tx/issues/156)) ([1d22786](https://github.com/fx/tx/commit/1d227869ccae1b20022aeadd26be1c614d67788a))
+
+
+### Bug Fixes
+
+* **plugin:** share one audio output across desktop plugins ([#158](https://github.com/fx/tx/issues/158)) ([2268dd4](https://github.com/fx/tx/commit/2268dd42623c61e6d8bfe605f5302a44f6643afc))
+
+
+### Performance Improvements
+
+* **plugin:** pass bytes to the desktop host as a typed array ([#157](https://github.com/fx/tx/issues/157)) ([1a83c2e](https://github.com/fx/tx/commit/1a83c2e12109d1966af517490210f2f0cfa6da3d))
+* **plugin:** pass request bytes from the web worker to the page as bytes ([#159](https://github.com/fx/tx/issues/159)) ([4b8f69c](https://github.com/fx/tx/commit/4b8f69cc39c0acb1d46fda66f872713671290356))
+
 ## [3.0.0](https://github.com/fx/tx/compare/v2.2.1...v3.0.0) (2026-12-17)
 
 
