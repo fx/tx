@@ -684,3 +684,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0080"]
+  - id: "0082"
+    name: configure-plugin-bounds
+    path: changes/0082-configure-plugin-bounds.md
+    description: Let a plugin declare its own memory bound and its own bound on one whole tx.fetch response under capabilities, from 1 to 1,024 MiB and from 1 to 256 MiB at most a quarter of its memory, the module and result bounds following its memory on both targets; a bound above its default is approved like a capability and one at or below it needs no approval
+    spec: plugin-system
+    status: complete
+    depends_on: ["0048", "0053"]

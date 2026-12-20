@@ -321,7 +321,7 @@ type Plugins = {
 };
 ```
 
-- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `browse` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins, or `true`), `images` (a non-empty array of origins, or `true`), `exec` (a non-empty array of program names), `audio` (`true`), and `plugins` (`true`). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port — for `images`, not an `https` origin — or a program name that is empty or contains a path separator MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
+- A plugin's manifest entry MAY declare a `capabilities` object. Its recognised members are `clipboard` (`true`), `browse` (`true`), `storage` (`true`), `fetch` (a non-empty array of origins, or `true`), `images` (a non-empty array of origins, or `true`), `exec` (a non-empty array of program names), `audio` (`true`), `plugins` (`true`), and the bounds `memory` (a whole number of MiB from 1 to 1,024) and `response` (a whole number of MiB from 1 to 256). A member of any other shape, an origin that is not an `http` or `https` origin with nothing after the host and optional port — for `images`, not an `https` origin — a program name that is empty or contains a path separator, or a `response` greater than a quarter of the plugin's memory — its declared `memory`, or the default when it declares none — MUST make the manifest invalid. A member this section does not define MUST make the manifest invalid, so that a plugin written for a later `tx` is not run with less than it declared.
 - A capability that takes an origin list MUST also accept `true` in its place, which allows every origin a list for that capability could name: for `fetch`, every `http` and `https` origin; for `images`, every `https` origin. The list is the default form, and the one a plugin SHOULD declare when it knows the origins it needs. Wherever a rule names the declared origins — what may be requested, and to which origin a redirect may be followed — `true` stands for every such origin. Every other rule is the same for `true` as for a list: what is sent, what is refused before anything is sent, the bounds, the redirect rule on the web, and the browser's cross-origin rules.
 - Calling a capability the plugin has not declared, or has declared and the user has not approved under [Approval](#approval), MUST be refused with an error naming the capability, and MUST have no effect.
 - Calling a capability the target cannot provide MUST be refused in the same way, with an error stating that the target does not provide it.
@@ -345,6 +345,7 @@ type Plugins = {
   - A playback MUST end exactly when a program `tx.spawn` started would: when its plugin fails, is reloaded or exits, or the command it was started in ends, and for a plugin given the [stop notice](#stopping) when the stop ends. A handle kept past that still answers: `write()` MUST reject, and `wait()` MUST resolve with `"stopped"` unless the playback had already ended.
   - A handle is not plain data: it cannot cross a call between plugins.
 - **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
+- **`memory`** and **`response`** — the plugin's own memory bound, and its own bound on one `fetch` response that is not streamed, in place of the defaults [Initial Limits](#initial-limits) sets. They give access to nothing. Every bound [Initial Limits](#initial-limits) takes from the memory bound — one module, all modules of the plugin together, and the result of one run — MUST follow the plugin's own memory bound, on the web as on the desktop, although the web does not enforce the memory bound itself. A bound at or below its default MUST apply without approval; a bound above its default MUST be approved under [Approval](#approval) before the plugin runs, and the plugin MUST run with the bound it declares. A failure MUST name the bound in force. A bound is the plugin's own and MUST NOT count toward what a provider can reach for the plugins that use it. The ceilings, 1,024 MiB and 256 MiB, are part of `tx`, and neither a manifest nor an approval MAY pass them.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
 
 #### Scenario: An undeclared origin is refused
@@ -370,6 +371,30 @@ type Plugins = {
 - **GIVEN** a plugin approved for `images` declared as `true`
 - **WHEN** it shows images of `https://img.example.org/cat.png` and `http://img.example.org/cat.png`
 - **THEN** the first is requested and drawn, and the second is not requested and shows the placeholder
+
+#### Scenario: A raised memory bound
+
+- **GIVEN** a plugin that declares `memory` as 256 and is approved for it
+- **WHEN** a command holds 96 MiB of strings, and later 1 GiB
+- **THEN** the first returns its result, where a plugin with the default bound fails, and the second fails with the message that the plugin exceeded the memory bound of 256 MiB; on the desktop and the web, one module may then be 16 MiB
+
+#### Scenario: A lowered bound needs no approval
+
+- **GIVEN** a plugin that declares `memory` as 32 and nothing else
+- **WHEN** it is asked for
+- **THEN** it runs without approval, and a module of more than 2 MiB is refused
+
+#### Scenario: A raised response bound
+
+- **GIVEN** a plugin approved for `fetch` to one origin and `response` as 8
+- **WHEN** it requests a body of 5 MiB, and one of 8 MiB and one byte
+- **THEN** the first resolves with the whole body, and the second rejects naming the bound of 8,388,608 bytes
+
+#### Scenario: A bound past its ceiling
+
+- **GIVEN** a manifest whose plugin declares `memory` as 2,048, or `response` as 32 with no `memory`
+- **WHEN** the marketplace is added, or the plugin is asked for on the desktop or the web
+- **THEN** the manifest is invalid, with a message naming `plugins[0].capabilities.memory` or `plugins[0].capabilities.response`
 
 #### Scenario: Clipboard needs a key press
 
@@ -818,13 +843,13 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 
 ### Approval
 
-- A plugin MUST NOT run while its manifest declares, for it, a capability or a `uses` the user has not approved. A plugin that declares neither needs no approval.
+- A plugin MUST NOT run while its manifest declares, for it, a capability or a `uses` the user has not approved. A plugin that declares neither needs no approval, and a bound at or below its default needs none.
 - Approval MUST be an explicit act of the user who will run the plugin: a confirmation given interactively, or an option given on the command that states the intent. It MUST NOT be inferred from installing, updating, or having approved something else.
-- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; for `audio`, a statement that the plugin can play sound; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
+- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; for `audio`, a statement that the plugin can play sound; for `memory` or `response` above its default, the bound declared, as `memory: up to 256 MiB` or `response: fetch responses up to 16 MiB`; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn.
 - A `uses` whose provider cannot be shown — because [Provided Capabilities](#provided-capabilities) finds it missing, not providing, outside the accepted range, refused, or part of a cycle — MUST be shown as unsatisfied and MUST NOT be approved, by a confirmation or by `--approve`. The plugin's capabilities MAY still be approved. Once the provider can be shown, the plugin MUST stay withheld until the user approves that `uses`.
 - The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it and what that provider was shown as able to reach. A record MUST hold nothing else.
 - An entry of a record that this `tx` cannot read MUST count as approving nothing for its plugin, which is then treated exactly as a plugin that was never approved: withheld until approved again when it declares a capability or a `uses`, and run without approval when it declares neither. Such an entry MUST NOT keep the other entries of the record from being read. Writing the record MAY drop such an entry; it MUST keep every entry that was read.
-- When a marketplace's manifest later declares, for a plugin, a capability, origin, program or `uses` outside what is recorded, that plugin MUST be withheld until the user approves the new declaration. An origin list replaced by `true` is a wider declaration, and `true` replaced by a list only removes. A declaration that only removes something needs no new approval. What a plugin may reach MUST be settled when it is loaded, from the declaration and the approval as they then stand: a plugin loaded after its declaration narrows has the narrower reach, and a running plugin keeps the reach it was loaded with until it is reloaded or `tx` exits.
+- When a marketplace's manifest later declares, for a plugin, a capability, origin, program or `uses` outside what is recorded, or a bound above both its default and what is recorded, that plugin MUST be withheld until the user approves the new declaration. An origin list replaced by `true` is a wider declaration, and `true` replaced by a list only removes. A declaration that only removes something needs no new approval. What a plugin may reach MUST be settled when it is loaded, from the declaration and the approval as they then stand: a plugin loaded after its declaration narrows has the narrower reach, and a running plugin keeps the reach it was loaded with until it is reloaded or `tx` exits.
 - When the plugin that owns a used name comes to belong to a different marketplace than the one recorded, the using plugin MUST be withheld until the user approves the new provider.
 - When a plugin it uses comes to be able to reach more than the record shows for it — because that provider's own approval widened, or the approval of a plugin that provider uses did — the using plugin MUST be withheld until the user approves the wider reach.
 - A request to approve a widened declaration of a provider MUST also show the installed plugins that use it, directly or through other plugins, since what they can cause widens with it. Approving that request MUST approve the wider reach for the plugins it showed, and for no others.
@@ -872,6 +897,12 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 - **WHEN** the plugin is next asked for
 - **THEN** it does not run, the new origin is shown, and it runs again once approved
 
+#### Scenario: A raised bound is approved like a capability
+
+- **GIVEN** an approved plugin declaring `fetch` to one origin
+- **WHEN** its declaration adds `memory` as 256, and later lowers it to 128
+- **THEN** the plugin is withheld until the user approves the line `memory: up to 256 MiB`, marked new, and the lowering needs no approval; a provider raising its own bound withholds none of the plugins that use it
+
 #### Scenario: A provider that widens stops the plugins that use it
 
 - **GIVEN** an approved plugin `notes` that uses `github`, where `github` is approved for `fetch` to one origin
@@ -894,7 +925,7 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 
 - A marketplace MUST carry its manifest at `.tx/config.json`, relative to the repository root.
 - The manifest MUST be a JSON object with a non-empty `plugins` array, and MAY carry the compatibility fields [Marketplace Compatibility](#marketplace-compatibility) owns. Keys this document does not define MUST be ignored at the top level.
-- Each element of `plugins` MUST be an object with a `name` and an `entry`. It MAY carry a `description` string, a `home` boolean that [Home Screen](#home-screen) owns, the `capabilities` object [Capabilities](#capabilities) owns, and the `provides` and `uses` objects [Provided Capabilities](#provided-capabilities) owns.
+- Each element of `plugins` MUST be an object with a `name` and an `entry`. It MAY carry a `description` string, a `home` boolean that [Home Screen](#home-screen) owns, the `capabilities` object [Capabilities](#capabilities) owns, the bounds `memory` and `response` included, and the `provides` and `uses` objects [Provided Capabilities](#provided-capabilities) owns.
 - `name` MUST begin with an ASCII letter or digit and continue with ASCII letters, digits, `.`, `_` or `-`; MUST be unique within the manifest; and MUST NOT be a name [Architecture: Command Line](../architecture/index.md#command-line) reserves.
 - `entry` MUST be a non-empty repository-relative path that stays inside the marketplace, and MUST resolve, after symbolic links are resolved, to a regular file inside the marketplace.
 - An element carrying a `package` member MUST be refused with a diagnostic stating that the plugin targets an earlier major version of `tx`. `tx` installs no dependencies and runs no lifecycle scripts. A manifest cannot always tell: a plugin for an earlier major version whose element carries no `package` member is refused when it is loaded, by the import rule in [Plugin Model](#plugin-model) or because it offers nothing this `tx` can run, and a marketplace that declares its `tx` range is refused before that under [Marketplace Compatibility](#marketplace-compatibility).
@@ -1341,6 +1372,10 @@ Data a plugin hands a capability can be as large as the capability allows — 32
 
 On the web the worker posts the plugin's view itself to the page in a structured-clone message, which copies its elements outside the isolate when the message is posted, from the view's internal slots, so a subclass, a replaced prototype or a later change cannot alter them. A view onto an `ArrayBuffer` is neither copied in the isolate, which would cost its size again, nor transferred, which would detach an array the plugin may still use. A structured clone refuses a detached buffer, so an empty view is posted as a new empty array instead. A structured clone shares a view onto a `SharedArrayBuffer` rather than copying it, so a later change would reach the page; the worker posts a new `Uint8Array` holding a copy of such a view's elements instead, made and filled only with the constructor and `%TypedArray%.prototype` functions it captured before any plugin code ran, and tells a shared buffer from another by the captured `SharedArrayBuffer.prototype` `byteLength` getter, which runs no plugin code.
 
+### Why a Plugin Declares Its Own Bounds
+
+The defaults suit most plugins, and a few need more: an editor holding a large file, a client reading a large export. A bound is declared in the manifest, under `capabilities`, because raising it gives the plugin more of the user's machine, which is what the user approves; lowering it gives less and needs nothing. It is a member of `capabilities` rather than one of its own beside it because an earlier `tx` refuses a capability it does not know, so a plugin that needs more than an earlier `tx` would give it is refused there instead of failing as it runs. The ceilings keep one approval from handing a plugin the whole machine — 1,024 MiB of memory is far beyond what a screen needs, and a response is read whole into the plugin, as `bytes` and as `text`, so it is held to a quarter of the memory it must fit in. The approval record is the user's grant, so no user setting raises a bound beside it.
+
 ### Initial Limits
 
 These are starting values, most of them taken from the prototype. They are design values, not contract, and may be tuned.
@@ -1349,13 +1384,15 @@ These are starting values, most of them taken from the prototype. They are desig
 |---|---|
 | One synchronous run of plugin code | 1 second |
 | Start-up of a plugin's worker on the web, before any plugin code runs | 30 seconds; a worker that has not reported it is ready by then fails to start with a diagnostic naming start-up. This is host start-up, not plugin code, and is not charged to the bound above |
-| Plugin memory, where enforceable | 64 MiB on the desktop; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
+| Plugin memory, where enforceable | 64 MiB on the desktop, unless the plugin declares `memory` under [Capabilities](#capabilities), from 1 to 1,024 MiB; not enforced on the web, where a browser gives a page no way to cap a worker's memory |
+| One module; all modules of one plugin | A sixteenth of the plugin's memory bound; the memory bound, on the desktop and the web alike |
+| The result of one run, as JSON text | A sixteenth of the plugin's memory bound |
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised, per [UI: Paste](../ui/index.md#paste) |
 | One link address | 2,048 characters of its serialisation, per [UI: Links](../ui/index.md#links) |
 | Values one plugin stores | A key of 80 bytes, a value of 4 MiB, 10,000 keys and 64 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
 | One asset | 8 MiB |
-| One `fetch` response | 4 MiB |
+| One `fetch` response | 4 MiB, unless the plugin declares `response` under [Capabilities](#capabilities), from 1 to 256 MiB and at most a quarter of its memory bound |
 | Redirects one `fetch` request or remote image follows, on the desktop | 10 |
 | One remote image | An address of 2,048 characters of its serialisation, and 8 MiB received, per [UI: Remote Images](../ui/index.md#remote-images) |
 | Remote images kept for one plugin | 64 MiB received, pictures that requests still in flight received in full included |
@@ -1495,3 +1532,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-18 | On the desktop every plugin plays on one output device, mixed, while each keeps its own playbacks; a lost device stops every plugin's playbacks; a device is opened only once the one before it has been released; `play` opens the device without holding up the plugin, so the open is not charged to its run, and a playback whose plugin ends while it opens plays nothing; a RIFF length that leaves out an odd-sized data chunk's pad byte is accepted | [0079-share-the-desktop-audio-output](../../changes/0079-share-the-desktop-audio-output.md) |
 | 2026-12-18 | A capability takes as its bytes the elements of a `Uint8Array` view when the request is handed to the host, whatever a subclass defines, and none from a detached array, deciding what is a `Uint8Array` by the value and not its prototype; on the desktop they cross to the host as bytes, costing the plugin nothing beyond its own array | [0080-pass-bytes-to-the-host-as-bytes](../../changes/0080-pass-bytes-to-the-host-as-bytes.md) |
 | 2026-12-18 | On the web a capability's bytes cross from the plugin's worker to the page as a `Uint8Array` in a structured-clone message, the plugin's view posted as it is and left whole, rather than as an array of numbers in JSON | [0081-pass-bytes-to-the-page-as-bytes](../../changes/0081-pass-bytes-to-the-page-as-bytes.md) |
+| 2026-12-20 | A plugin may declare its own memory bound, `memory`, from 1 to 1,024 MiB, and its own bound on one `fetch` response, `response`, from 1 to 256 MiB and at most a quarter of its memory, under `capabilities`; the bounds on modules and on the result of one run follow its memory bound on both targets; a bound above its default is approved like a capability, one at or below it needs no approval, and a provider's bound widens nothing for its users | [0082-configure-plugin-bounds](../../changes/0082-configure-plugin-bounds.md) |

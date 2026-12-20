@@ -224,6 +224,7 @@ The order of `plugins` is the order plugins are listed in. A manifest that break
 - an element carrying a `package` member, with a diagnostic stating that the plugin targets an earlier major version of `tx` (`tx` 3 installs no dependencies and runs no install scripts);
 - a capability `tx` does not know, so that a plugin written for a later `tx` never runs with less than it declared;
 - a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, an `images` that is neither `true` nor a non-empty array of `https` origins with nothing after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
+- a `memory` that is not a whole number of MiB from 1 to 1,024, a `response` that is not a whole number of MiB from 1 to 256, and a `response` above a quarter of the plugin's memory, as in `plugins[0].capabilities.memory: must be a whole number of MiB from 1 to 1024`;
 - a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself.
 
 `tx` writes nothing into a marketplace when it loads a plugin.
@@ -580,8 +581,9 @@ These are the current limits; they may be tuned.
 | Limit | Value |
 |---|---|
 | One synchronous run of plugin code (evaluating modules, `view`, a key, a paste, an event, a call, a continuation) | 1 second |
-| Plugin memory | 64 MiB on the desktop, a `Uint8Array` handed to a capability counting only as the array itself; not enforced on the web |
-| One module; all modules of a plugin together | 4 MiB; 64 MiB |
+| Plugin memory | 64 MiB on the desktop unless the plugin [declares its own](#memory-and-response-bounds), from 1 to 1,024 MiB, a `Uint8Array` handed to a capability counting only as the array itself; not enforced on the web |
+| One module; all modules of a plugin together | A sixteenth of the plugin's memory, 4 MiB by default; its memory, 64 MiB by default, on the desktop and the web alike |
+| The result of one `view`, key, event, command or call, as JSON text | A sixteenth of the plugin's memory, 4 MiB by default |
 | A web worker's start-up, before plugin code runs | 30 seconds, not charged to the plugin |
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised; a larger paste is dropped |
@@ -597,7 +599,7 @@ These are the current limits; they may be tuned.
 | Remote pictures drawn for one plugin | 128 MiB of pixels, at four bytes a pixel |
 | One decoded raster picture | 8,192 pixels a side, and 256 MiB |
 | Proportions remembered for one plugin's images | 4,096 pictures, the least recently shown forgotten first |
-| One `fetch` response | 4 MiB |
+| One `fetch` response | 4 MiB unless the plugin [declares its own](#memory-and-response-bounds), from 1 to 256 MiB and at most a quarter of its memory |
 | One chunk of a streamed response | 64 KiB |
 | Bytes of a streamed response the plugin has not taken | 4 MiB |
 | Output collected from one program | 1 MiB each for standard output and standard error, for `exec` and `spawn` alike |
@@ -698,7 +700,9 @@ A plugin can compute and describe a screen with nothing approved. Everything els
     "images": ["https://img.example.com"],
     "exec": ["git", "kubectl"],
     "audio": true,
-    "plugins": true
+    "plugins": true,
+    "memory": 256,
+    "response": 16
   }
 }
 ```
@@ -713,6 +717,8 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `exec` | non-empty array of program names | `tx.exec(request)` and `tx.spawn(request)` for those programs |
 | `audio` | `true` | `tx.audio.play(request)` |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
+| `memory` | a whole number of MiB from 1 to 1,024 | Its own [memory bound](#memory-and-response-bounds) in place of 64 MiB |
+| `response` | a whole number of MiB from 1 to 256, at most a quarter of its memory | Its own [bound on one `fetch` response](#memory-and-response-bounds) in place of 4 MiB |
 
 `uses`, under [Provided capabilities](#provided-capabilities), is approved the same way. Nothing a plugin does at run time can widen what it may reach.
 
@@ -724,7 +730,7 @@ Declare the origins your plugin needs whenever you know them: a list is what let
 { "name": "reader", "entry": "reader.ts", "capabilities": { "fetch": true } }
 ```
 
-`true` allows every origin a list could name: any `http` or `https` origin, and nothing else. It changes where the plugin may reach and nothing more. A URL with another scheme or with credentials in it is still refused before anything is sent; `tx` still sends only what the plugin put in the request; the 4 MiB bound and the bounds on a stream are the same; on the desktop a redirect is still followed up to ten times, now to any `http` or `https` origin; and on the web no redirect is followed and the browser's cross-origin rules still apply. A wildcard inside a list, such as `["*"]`, is not an origin and makes the manifest invalid; `false` does too.
+`true` allows every origin a list could name: any `http` or `https` origin, and nothing else. It changes where the plugin may reach and nothing more. A URL with another scheme or with credentials in it is still refused before anything is sent; `tx` still sends only what the plugin put in the request; the plugin's [bound on one response](#memory-and-response-bounds) and the bounds on a stream are the same; on the desktop a redirect is still followed up to ten times, now to any `http` or `https` origin; and on the web no redirect is followed and the browser's cross-origin rules still apply. A wildcard inside a list, such as `["*"]`, is not an origin and makes the manifest invalid; `false` does too.
 
 Approval shows the two forms differently. An origin list shows its origins:
 
@@ -741,16 +747,32 @@ Approval shows the two forms differently. An origin list shows its origins:
 
 Approving it lets the plugin reach any address it chooses, services on your own machine and network included, such as a router's page or a development server. `true` is a wider declaration than any list: a plugin whose list becomes `true` is withheld until you approve it, and the line is marked `(new)`, while a plugin whose `true` becomes a list again needs nothing.
 
+### Memory and response bounds
+
+A plugin that needs more than the default bounds — an editor holding a large file, a client reading a large export — declares its own under `capabilities`, in whole MiB:
+
+```json
+{ "name": "viewer", "entry": "viewer.ts", "capabilities": { "fetch": ["https://data.example.com"], "memory": 256, "response": 32 } }
+```
+
+- `memory` replaces the 64 MiB memory bound, from 1 to 1,024 MiB. The bounds taken from it follow it: one module may be a sixteenth of it, all modules together as much as it, and the result of one `view`, key, event, command or call a sixteenth of it. On the web the memory itself is not enforced, but the bounds taken from it are.
+- `response` replaces the 4 MiB bound on one `fetch` response, from 1 to 256 MiB, and at most a quarter of the plugin's memory — its declared `memory`, or 64 MiB — so a response at the bound can still be read as `bytes` and as `text` within it. A streamed response is bounded as before, by what is held for the plugin.
+- A bound at or below its default narrows the plugin and needs no approval. A bound above its default is shown for approval as `memory: up to 256 MiB` or `response: fetch responses up to 32 MiB`, and the plugin is withheld until you approve it; raising it again later is a wider declaration, and lowering it needs nothing.
+- A bound is the plugin's own: a provider with a larger bound gives the plugins that use it nothing more, so raising it does not withhold them.
+- The ceilings, 1,024 MiB and 256 MiB, are fixed: a manifest that declares more is invalid, whatever you would approve.
+
+A failure names the bound in force, as in `the plugin exceeded the memory bound of 256 MiB` or `tx.fetch failed: the response to https://data.example.com/export is larger than 33554432 bytes`.
+
 ### Approval
 
-A plugin that declares a capability or a `uses` does not run until you approve it. Approval is always your explicit act:
+A plugin that declares a capability or a `uses` does not run until you approve it; a [bound](#memory-and-response-bounds) at or below its default needs no approval. Approval is always your explicit act:
 
-- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` or `images` declared as `true` the statement of what it can then reach, and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` or `images` declared as `true` the statement of what it can then reach, each [bound raised above its default](#memory-and-response-bounds), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
 - **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
 - **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
 - **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
 
-What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin for `fetch` or `images`, `true` in place of an origin list, another program, a new capability, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
+What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin for `fetch` or `images`, `true` in place of an origin list, another program, a new capability, a bound raised beyond what you approved, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
 
 A withheld plugin stays listed and says how to approve it wherever it is asked for: `tx <plugin>` exits `1` naming `tx marketplace approve`, and the application shows the approval request.
 
@@ -891,7 +913,7 @@ interface FetchRequest {
 }
 ```
 
-`tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — or, when `fetch` is declared as `true`, to [any `http` or `https` origin](#any-origin), and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, which for `true` is every `http` or `https` origin, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over 4 MiB, rejects.
+`tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — or, when `fetch` is declared as `true`, to [any `http` or `https` origin](#any-origin), and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, which for `true` is every `http` or `https` origin, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over the plugin's [response bound](#memory-and-response-bounds) — 4 MiB unless it declares its own — rejects.
 
 #### Streamed responses
 
