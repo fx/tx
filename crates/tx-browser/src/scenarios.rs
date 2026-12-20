@@ -39,7 +39,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 43] = [
+pub const SCENARIOS: [(&str, Scenario); 44] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -113,7 +113,7 @@ pub const SCENARIOS: [(&str, Scenario); 43] = [
     ),
     ("the worker reaches no browser facility", isolation),
     (
-        "a module or an asset is read only up to its bound, and an SVG one byte past it shows the placeholder",
+        "a module or an asset is read only up to its bound, a module's bound follows the plugin's declared memory, and an SVG one byte past it shows the placeholder",
         bounded,
     ),
     (
@@ -135,6 +135,10 @@ pub const SCENARIOS: [(&str, Scenario); 43] = [
     (
         "a plugin approved for fetch as true is shown that it can reach any address, fetches and streams from an origin no list names without credentials, and is still refused another scheme and credentials in the URL, still fails on a redirect, and is still blocked by the browser's cross-origin rules",
         anywhere,
+    ),
+    (
+        "a plugin approved for a larger fetch response is shown the raised bound, receives a body over the default bound and is refused one past its own",
+        responding,
     ),
     (
         "the demonstration's request plugin, approved for any address, shows the status of an address pasted into it, the failure of one the browser's cross-origin rules block, and the refusal of another scheme",
@@ -1951,6 +1955,7 @@ fn isolation(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 }
 
 const MODULE_BOUND: u64 = 64 * 1024 * 1024 / 16;
+const NARROWED_BOUND: u64 = 32 * 1024 * 1024 / 16;
 const ASSET_BOUND: u64 = 8 * 1024 * 1024;
 const SOCKET_SLACK: u64 = 64 * 1024 * 1024;
 
@@ -1991,6 +1996,10 @@ fn bounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "/tools/tx/marketplaces/fixtures/endless/index.ts",
         MODULE_BOUND,
     )?;
+    let mut page = open(context, "?plugin=narrowed", HEIGHT)?;
+    page.shows(&format!("a module is at most {NARROWED_BOUND} bytes"))?;
+    page.close()?;
+    let narrowed = stopped(server, crate::server::NARROWED, NARROWED_BOUND)?;
     let mut page = open(context, "?plugin=huge", HEIGHT)?;
     page.shows("huge asset")?;
     let asset = stopped(
@@ -2005,6 +2014,7 @@ fn bounded(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.close()?;
     Ok(vec![
         module,
+        narrowed,
         asset,
         format!(
             "an endless PNG, an SVG of {ASSET_BOUND} bytes and one of a byte more show {}",
@@ -2590,6 +2600,37 @@ fn reaching(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         schemed,
         credentialed,
     ])
+}
+
+fn answered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=responding", TALL)?;
+    let asked = displays(
+        &mut page,
+        "responding needs your approval",
+        "response: fetch responses up to 5 MiB",
+    )?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("responding ready")?;
+    page.key(&letter("f").down)?;
+    let fetched = displays(
+        &mut page,
+        "fetched:",
+        &format!("fetched: 200 {}", crate::server::LARGE_SIZE),
+    )?;
+    page.key(&letter("g").down)?;
+    let refused = displays(&mut page, "refused:", "is larger than 5242880 bytes")?;
+    page.close()?;
+    Ok(vec![asked, fetched, refused])
+}
+
+fn responding(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let origin = format!("http://127.0.0.1:{}", context.server.port);
+    context.deployment.responding(&origin)?;
+    context.deployment.offer(&[fixtures::RESPONDING])?;
+    let outcome = answered(context);
+    context.deployment.offer(&[])?;
+    outcome
 }
 
 fn anywhere(context: &mut Context<'_>) -> Result<Vec<String>, String> {

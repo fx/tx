@@ -813,6 +813,88 @@ fn a_redirect_to_another_declared_origin_drops_credentials_and_hops_are_bounded(
 }
 
 #[test]
+fn a_raised_response_bound_delivers_more_and_rejects_past_its_own_number() {
+    let default = usize::try_from(RESPONSE_BOUND).expect("a bound");
+    let raised = 2 * RESPONSE_BOUND;
+    let bound = usize::try_from(raised).expect("a bound");
+    let server = serve(|_| {
+        vec![
+            response("200 OK", &[], &vec![b'a'; default + 1]),
+            response("200 OK", &[], &vec![b'b'; bound]),
+            response("200 OK", &[], &vec![b'c'; bound + 1]),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(Grant {
+        response: Some(raised),
+        ..fetching(&origin)
+    });
+    let over = rig.act(&json!({ "fetch": { "url": format!("{origin}/over") } }));
+    assert_eq!(over["ok"]["bytes"], default + 1);
+    let full = rig.act(&json!({ "fetch": { "url": format!("{origin}/full") } }));
+    assert_eq!(full["ok"]["bytes"], bound);
+    let url = format!("{origin}/past");
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": url } })),
+        error(&format!(
+            "tx.fetch failed: the response to {url} is larger than {raised} bytes"
+        ))
+    );
+}
+
+#[test]
+fn a_lowered_response_bound_delivers_at_it_and_rejects_past_it() {
+    let lowered = 1024 * 1024;
+    let bound = usize::try_from(lowered).expect("a bound");
+    let server = serve(|_| {
+        vec![
+            response("200 OK", &[], &vec![b'a'; bound]),
+            response("200 OK", &[], &vec![b'b'; bound + 1]),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(Grant {
+        response: Some(lowered),
+        ..fetching(&origin)
+    });
+    let full = rig.act(&json!({ "fetch": { "url": format!("{origin}/full") } }));
+    assert_eq!(full["ok"]["bytes"], bound);
+    let url = format!("{origin}/past");
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": url } })),
+        error(&format!(
+            "tx.fetch failed: the response to {url} is larger than 1048576 bytes"
+        ))
+    );
+}
+
+#[test]
+fn a_lowered_memory_bound_keeps_the_default_response_bound() {
+    let bound = usize::try_from(RESPONSE_BOUND).expect("a bound");
+    let quarter = 2 * 1024 * 1024;
+    let server = serve(|_| {
+        vec![
+            response("200 OK", &[], &vec![b'a'; quarter + 1]),
+            response("200 OK", &[], &vec![b'b'; bound + 1]),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(Grant {
+        memory: Some(8 * 1024 * 1024),
+        ..fetching(&origin)
+    });
+    let over = rig.act(&json!({ "fetch": { "url": format!("{origin}/over") } }));
+    assert_eq!(over["ok"]["bytes"], quarter + 1);
+    let url = format!("{origin}/past");
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": url } })),
+        error(&format!(
+            "tx.fetch failed: the response to {url} is larger than {RESPONSE_BOUND} bytes"
+        ))
+    );
+}
+
+#[test]
 fn a_response_over_the_bound_or_a_failed_connection_rejects() {
     let bound = usize::try_from(RESPONSE_BOUND).expect("a bound");
     let server = serve(|_| {

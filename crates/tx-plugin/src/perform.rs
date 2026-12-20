@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
-    OUTPUT_BOUND, Outcome, PluginInfo, RESPONSE_BOUND, SpawnRequest, UNKNOWN, is_redirect, joined,
-    listing, origin, overheld, too_large, unowned,
+    OUTPUT_BOUND, Outcome, PluginInfo, SpawnRequest, UNKNOWN, is_redirect, joined, listing, origin,
+    overheld, too_large, unowned,
 };
 use crate::{
     Listener,
@@ -170,22 +170,22 @@ fn located(status: u16, headers: &HeaderMap) -> Option<String> {
         .filter(|_| is_redirect(status, true))
 }
 
-fn received(response: Response, first: &str) -> Outcome {
+fn received(response: Response, first: &str, bound: u64) -> Outcome {
     let status = response.status().as_u16();
     if response
         .content_length()
-        .is_some_and(|length| length > RESPONSE_BOUND)
+        .is_some_and(|length| length > bound)
     {
-        return Err(too_large(first));
+        return Err(too_large(first, bound));
     }
     let headers = fields(response.headers());
     let mut bytes = Vec::new();
     reason(
-        response.take(RESPONSE_BOUND + 1).read_to_end(&mut bytes),
+        response.take(bound + 1).read_to_end(&mut bytes),
         &format!("tx.fetch failed: the response to {first} could not be read"),
     )?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > RESPONSE_BOUND {
-        return Err(too_large(first));
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > bound {
+        return Err(too_large(first, bound));
     }
     Ok(Fetched {
         status,
@@ -226,7 +226,7 @@ fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
         let status = response.status().as_u16();
         match located(status, response.headers()) {
             Some(location) => hop = next(&gated(gate), hop, status, &location, &first)?,
-            None => return received(response, &first),
+            None => return received(response, &first, gate.response()),
         }
     }
     Err(too_many(&first))

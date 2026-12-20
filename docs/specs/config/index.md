@@ -283,7 +283,7 @@ A plugin that talks to a service needs somewhere to keep the key the service gav
 | Bound | Value | Why |
 |---|---|---|
 | One key | 80 bytes of UTF-8, a key with an unpaired surrogate having no UTF-8 form and being refused | Escaped, a byte becomes at most three, so the longest file name is 240 bytes and `.json`, inside the 255-byte limit common Linux file systems put on one name |
-| One value | 4 MiB | The size of the largest `fetch` response, so a plugin can keep what it fetched; a value is read into the plugin whole, and even parsed it stays well inside the 64 MiB of plugin memory |
+| One value | 4 MiB | The size of the largest `fetch` response under the default bound, so a plugin can keep what it fetched at that bound; a value is read into the plugin whole, and even parsed it stays well inside the default 64 MiB of plugin memory |
 | Keys of one plugin | 10,000 | A listing of every key then holds at most 800,000 bytes of keys in UTF-8, a fraction of the 4 MiB one value may hold, and a directory that size is quick to read. Like a read, a listing is a result of the host, which the 1 MiB bound on a call between plugins does not cover |
 | All values of one plugin | 64 MiB | Sixty-four times the earlier bound and room for thousands of values of ordinary size, while a runaway plugin still cannot fill a disk or exhaust a browser's quota for the origin |
 

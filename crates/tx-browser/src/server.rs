@@ -13,8 +13,9 @@ use crate::source;
 
 pub const PREFIX: &str = "/tools/tx/";
 const DEPLOYMENT: &str = "marketplaces/";
-const ENDLESS: [&str; 3] = [
+const ENDLESS: [&str; 4] = [
     "/tools/tx/marketplaces/fixtures/endless/index.ts",
+    NARROWED,
     "/tools/tx/marketplaces/fixtures/huge/big.png",
     FLOOD,
 ];
@@ -36,6 +37,11 @@ pub const REDIRECTS: [(&str, &str); 4] = [
         "http://localhost:{port}/tools/tx/marketplaces/elsewhere/far.png",
     ),
 ];
+pub const NARROWED: &str = "/tools/tx/marketplaces/fixtures/narrowed/index.ts";
+pub const LARGE: &str = "/tools/tx/capability/large";
+pub const LARGER: &str = "/tools/tx/capability/larger";
+pub const LARGE_SIZE: usize = 4 * 1024 * 1024 + 1;
+pub const LARGER_SIZE: usize = 5 * 1024 * 1024 + 1;
 pub const HELD: &str = "/tools/tx/marketplaces/fixtures/sizing/held.png";
 pub const ECHO: &str = "/tools/tx/capability/echo";
 pub const BOUNCE: &str = "/tools/tx/capability/redirect";
@@ -120,6 +126,15 @@ fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8], extra:
             .write_all(head.as_bytes())
             .and_then(|()| stream.write_all(body)),
     );
+}
+
+fn large(stream: &mut TcpStream, path: &str) {
+    let size = if path == LARGE {
+        LARGE_SIZE
+    } else {
+        LARGER_SIZE
+    };
+    respond(stream, "200 OK", "text/plain", &vec![b'l'; size], "");
 }
 
 fn endless(stream: &mut TcpStream, path: &str, streams: &Streams) {
@@ -243,13 +258,10 @@ struct Logs<'a> {
     streams: &'a Streams,
 }
 
-fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, logs: &Logs<'_>) {
-    let streams = logs.streams;
-    let mut reader = BufReader::new(&stream);
+fn requested(stream: &TcpStream) -> Option<(String, Vec<String>)> {
+    let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
-    }
+    reader.read_line(&mut line).ok()?;
     let mut header = String::new();
     let mut sent = Vec::new();
     while reader.read_line(&mut header).is_ok_and(|read| read > 2) {
@@ -258,6 +270,14 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
         }
         header.clear();
     }
+    Some((line, sent))
+}
+
+fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, logs: &Logs<'_>) {
+    let streams = logs.streams;
+    let Some((line, sent)) = requested(&stream) else {
+        return;
+    };
     let target = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
     let path = decoded(target.split(['?', '#']).next().unwrap_or("/"));
     if let Ok(mut log) = logs.requests.lock() {
@@ -284,6 +304,7 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
         SLOW => return slow(&mut stream, streams),
         SILENT => return silent(&mut stream, streams),
         DEMO => return demonstrated(&mut stream, streams),
+        LARGE | LARGER => return large(&mut stream, &path),
         BURST => return burst(&mut stream, streams),
         RELEASE => {
             record(streams, BURST, |burst| burst.released += 1);

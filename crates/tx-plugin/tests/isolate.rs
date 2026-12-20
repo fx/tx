@@ -733,6 +733,79 @@ fn the_memory_bound_is_enforced_and_the_host_survives() {
     );
 }
 
+fn granted_memory(source: &str, memory: Option<usize>) -> Result<Reply, Failure> {
+    let marketplace = single(source);
+    let plugin = Plugin {
+        grant: tx_plugin::Grant {
+            memory,
+            ..tx_plugin::Grant::default()
+        },
+        ..marketplace.plugin("index.ts")
+    };
+    Desktop::new(VERSION, Limits::default())
+        .start(&plugin)
+        .and_then(|mut isolate| run(&mut isolate))
+}
+
+#[test]
+fn a_plugin_s_own_memory_bound_replaces_the_default() {
+    let holding = |count: usize| {
+        format!(
+            "tx.command(() => {{ const kept: string[] = []; for (let index = 0; index < {count}; index += 1) {{ kept.push(\"x\".repeat(1_000_000) + index); }} return kept.length; }});\n"
+        )
+    };
+    let failure = granted_memory(&holding(96), None).expect_err("over the default bound");
+    assert_eq!(failure.cause, Cause::Memory);
+    assert_eq!(
+        failure.message,
+        "the plugin exceeded the memory bound of 64 MiB"
+    );
+    assert_eq!(
+        granted_memory(&holding(96), Some(256 * 1024 * 1024)),
+        Ok(Reply::Value(json!(96)))
+    );
+    let failure =
+        granted_memory(&holding(1024), Some(256 * 1024 * 1024)).expect_err("over the raised bound");
+    assert_eq!(failure.cause, Cause::Memory);
+    assert_eq!(
+        failure.message,
+        "the plugin exceeded the memory bound of 256 MiB"
+    );
+    assert_eq!(
+        granted_memory(&holding(24), None),
+        Ok(Reply::Value(json!(24)))
+    );
+    let failure =
+        granted_memory(&holding(24), Some(16 * 1024 * 1024)).expect_err("over the lowered bound");
+    assert_eq!(failure.cause, Cause::Memory);
+    assert_eq!(
+        failure.message,
+        "the plugin exceeded the memory bound of 16 MiB"
+    );
+}
+
+#[test]
+fn a_plugin_s_own_memory_bound_sets_its_module_and_result_bounds() {
+    let oversized = format!(
+        "export type Text = \"{}\";\ntx.command(() => 1);\n",
+        "a".repeat(64 * 1024)
+    );
+    let failure = granted_memory(&oversized, Some(1024 * 1024)).expect_err("a module too large");
+    assert_eq!(failure.cause, Cause::Load);
+    assert_eq!(
+        failure.message,
+        "cannot read index.ts: a module is at most 65536 bytes, a sixteenth of the memory bound"
+    );
+    assert_eq!(granted_memory(&oversized, None), Ok(Reply::Value(json!(1))));
+    let returning = "tx.command(() => \"r\".repeat(70_000));\n";
+    let failure = granted_memory(returning, Some(1024 * 1024)).expect_err("a result too large");
+    assert_eq!(
+        failure.message,
+        "the plugin returned more than 65536 bytes of data, a sixteenth of the memory bound"
+    );
+    assert!(granted_memory(returning, None).is_ok());
+}
+
 #[test]
 fn unbounded_recursion_is_a_failure_not_a_crash() {
     let failure = single("const deeper = (depth: number): number => deeper(depth + 1) + 1;\ntx.command(() => deeper(0));\n")

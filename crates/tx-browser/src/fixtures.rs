@@ -32,6 +32,7 @@ pub const PASTED: &str = "pasted";
 pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
 pub const ANYWHERE: &str = "anywhere";
+pub const RESPONDING: &str = "responding";
 pub const PICTURES: &str = "pictures";
 pub const STOPS: &str = "stops";
 pub const AUDIBLE: &str = "audible";
@@ -526,6 +527,25 @@ tx.mount({
     if (key.key === "x") return plain("blocked", `${other}ECHO`);
     if (key.key === "t") return plain("schemed", "ftp://example.com/");
     if (key.key === "c") return plain("credentialed", "https://user@example.com/");
+  },
+});
+"#;
+
+const RESPONDING_PLUGIN: &str = r#"const base = "ORIGIN";
+let shown = "responding ready";
+const show = (label: string, text: string): void => {
+  shown = `${label}: ${text}`;
+};
+const sized = (label: string, url: string): Promise<void> =>
+  tx.fetch({ url }).then(
+    (response) => show(label, `${response.status} ${response.text.length}`),
+    (error: unknown) => show(label, String(error)),
+  );
+tx.mount({
+  view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
+  key: (key: { key: string }) => {
+    if (key.key === "f") return sized("fetched", `${base}LARGE`);
+    if (key.key === "g") return sized("refused", `${base}LARGER`);
   },
 });
 "#;
@@ -1295,7 +1315,7 @@ impl Deployment {
             { "name": "turning", "entry": "turning/index.ts" },
             { "name": "probe", "entry": "probe/index.ts" },
             { "name": "reload", "entry": RELOAD },
-            { "name": "endless", "entry": "endless/index.ts" },
+            { "name": "endless", "entry": "endless/index.ts" }, { "name": "narrowed", "entry": "narrowed/index.ts", "capabilities": { "memory": 32 } },
             { "name": "huge", "entry": "huge/index.ts" },
             { "name": "moved", "entry": "moved/index.ts" },
             { "name": "away", "entry": "away/index.ts" },
@@ -1629,6 +1649,22 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'));
         write(&anywhere.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn responding(&self, origin: &str) -> Result<(), String> {
+        let responding = self.marketplace(RESPONDING);
+        let manifest = json!({ "plugins": [
+            { "name": "responding", "entry": "index.ts", "capabilities": { "fetch": [origin], "response": 5 } },
+        ] });
+        write(
+            &responding.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        let plugin = RESPONDING_PLUGIN
+            .replace("ORIGIN", &format!("{origin}/"))
+            .replace("LARGER", crate::server::LARGER.trim_start_matches('/'))
+            .replace("LARGE", crate::server::LARGE.trim_start_matches('/'));
+        write(&responding.join("index.ts"), plugin.as_bytes())
     }
 
     pub fn browse(&self, origin: &str) -> Result<(), String> {

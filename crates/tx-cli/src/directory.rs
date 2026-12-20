@@ -219,6 +219,42 @@ mod tests {
     }
 
     #[test]
+    fn a_raised_bound_is_withheld_until_approved_and_then_reaches_the_grant() {
+        let data = Data::new(
+            r#"{"plugins": [
+                {"name": "large", "entry": "index.ts", "capabilities": {"memory": 512, "response": 32}},
+                {"name": "small", "entry": "index.ts", "capabilities": {"memory": 16, "response": 2}}
+            ]}"#,
+        );
+        let directory = Catalogued(data.environment());
+        let small = launch_of(directory.open("small")).expect("a lowered bound needs no approval");
+        assert_eq!(
+            (small.plugin.grant.memory, small.plugin.grant.response),
+            (Some(16 * 1024 * 1024), Some(2 * 1024 * 1024))
+        );
+        assert!(launch_of(directory.open("large")).is_none());
+        let approval = approval_of(directory.open("large")).expect("large is withheld");
+        assert_eq!(
+            approval.text[1..],
+            [
+                "  large",
+                "    memory: up to 512 MiB",
+                "    response: fetch responses up to 32 MiB",
+            ]
+        );
+        assert_eq!(directory.approve(&approval), Ok(()));
+        let large = launch_of(directory.open("large")).expect("large runs");
+        assert_eq!(
+            large.plugin.grant,
+            Grant {
+                memory: Some(512 * 1024 * 1024),
+                response: Some(32 * 1024 * 1024),
+                ..Grant::default()
+            }
+        );
+    }
+
+    #[test]
     fn an_approval_that_cannot_be_recorded_or_read_is_reported() {
         let data = Data::new(MANIFEST);
         let directory = Catalogued(data.environment());

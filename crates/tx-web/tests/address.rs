@@ -336,6 +336,9 @@ fn a_manifest_the_desktop_refuses_is_refused_with_the_desktop_s_message() {
         json!({ "plugins": [{ "name": "board", "entry": "b.ts", "description": 1 }] }),
         json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "teleport": true } }] }),
         json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "fetch": ["ftp://x"] } }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "memory": 2048 } }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "response": 512, "memory": 1024 } }] }),
+        json!({ "plugins": [{ "name": "board", "entry": "b.ts", "capabilities": { "response": 32 } }] }),
     ];
     for manifest in manifests {
         let text = manifest.to_string();
@@ -745,4 +748,37 @@ fn a_plugin_approved_for_storage_is_scoped_to_its_marketplace_and_name() {
     let mut granted = launched("alpha", "n.ts", "notes");
     granted.plugin.grant.storage = Some(String::from("alpha/notes"));
     assert_eq!(deployed.open("notes"), Opening::Launch(granted));
+}
+
+#[test]
+fn a_plugin_approved_for_raised_bounds_launches_with_them_in_bytes() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [
+            { "name": "large", "entry": "l.ts", "capabilities": { "memory": 256, "response": 16 } },
+            { "name": "small", "entry": "s.ts", "capabilities": { "memory": 8 } }
+        ] }),
+    )]);
+    let ledger = Kept::default();
+    let (start, deployed) = read(&site, "?plugin=large", &ledger);
+    let First::Approval(approval) = start.first else {
+        panic!("the plugin is withheld");
+    };
+    assert_eq!(
+        approval.text,
+        [
+            "Marketplace alpha declares access that needs your approval:",
+            "  large",
+            "    memory: up to 256 MiB",
+            "    response: fetch responses up to 16 MiB",
+        ]
+    );
+    let mut small = launched("alpha", "s.ts", "small");
+    small.plugin.grant.memory = Some(8 * 1024 * 1024);
+    assert_eq!(deployed.open("small"), Opening::Launch(small));
+    assert_eq!(deployed.approve(&approval), Ok(()));
+    let mut granted = launched("alpha", "l.ts", "large");
+    granted.plugin.grant.memory = Some(256 * 1024 * 1024);
+    granted.plugin.grant.response = Some(16 * 1024 * 1024);
+    assert_eq!(deployed.open("large"), Opening::Launch(granted));
 }

@@ -688,18 +688,19 @@ impl Desktop {
     }
 
     pub fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
-        let marketplace = Marketplace::open(&plugin.marketplace, self.limits.memory)?;
+        let limits = self.limits.of(&plugin.grant);
+        let marketplace = Marketplace::open(&plugin.marketplace, limits.memory)?;
         let entry = marketplace.entry(&plugin.entry)?;
         let (runtime, context, slice) = Runtime::new()
             .and_then(|runtime| {
-                runtime.set_memory_limit(self.limits.memory);
+                runtime.set_memory_limit(limits.memory);
                 Context::custom::<Intrinsics>(&runtime).map(|context| (runtime, context))
             })
             .and_then(|(runtime, context)| {
                 let slice = context.with(|ctx| original_slice(&ctx));
                 slice.map(|slice| (runtime, context, slice))
             })
-            .map_err(|_| exhausted(self.limits))?;
+            .map_err(|_| exhausted(limits))?;
         runtime.set_max_stack_size(STACK);
         let stop = self.stopping.as_ref().map(|stopping| Stop {
             stopping: Arc::clone(stopping),
@@ -716,7 +717,7 @@ impl Desktop {
         }));
         runtime.set_loader(Resolve(Rc::clone(&modules)), Load(Rc::clone(&modules)));
         let sandbox = Sandbox {
-            limits: self.limits,
+            limits,
             watch,
             modules,
             rejections,

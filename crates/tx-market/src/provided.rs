@@ -87,13 +87,19 @@ impl<'a> Assessment<'a> {
     }
 
     fn effective(&self, overrides: &[Identity<'_>]) -> Capabilities {
-        if overrides.contains(&self.identity()) {
-            return self.declared.clone();
+        let effective = if overrides.contains(&self.identity()) {
+            self.declared.clone()
+        } else {
+            self.approval()
+                .map_or_else(Capabilities::default, |approved| {
+                    within(&self.declared, &approved.capabilities)
+                })
+        };
+        Capabilities {
+            memory: None,
+            response: None,
+            ..effective
         }
-        self.approval()
-            .map_or_else(Capabilities::default, |approved| {
-                within(&self.declared, &approved.capabilities)
-            })
     }
 
     #[must_use]

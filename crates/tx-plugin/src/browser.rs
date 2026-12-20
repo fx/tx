@@ -26,8 +26,7 @@ use crate::{
     bounded,
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
-        PluginInfo, RESPONSE_BOUND, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
-        overheld,
+        PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin, overheld,
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
@@ -224,7 +223,7 @@ fn fields(response: &Response) -> Vec<(String, String)> {
     joined(fields)
 }
 
-async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
+async fn fetched(request: FetchRequest, bound: u64) -> Result<Delivery, String> {
     let url = request.url.clone();
     let init = prepared(&request).map_err(|error| in_transit(&url, &described(&error)))?;
     let response = answered(&request, &init).await?;
@@ -240,12 +239,12 @@ async fn fetched(request: FetchRequest) -> Result<Delivery, String> {
         None => Vec::new(),
         Some(stream) => {
             let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
-            match bounded(Reader { reader, declared }, RESPONSE_BOUND)
+            match bounded(Reader { reader, declared }, bound)
                 .await
                 .map_err(|reason| in_transit(&url, &reason))?
             {
                 Body::Within(bytes) => bytes,
-                Body::Over => return Err(crate::capability::too_large(&url)),
+                Body::Over => return Err(crate::capability::too_large(&url, bound)),
             }
         }
     };
@@ -718,8 +717,9 @@ impl Page {
                 let completions = Rc::clone(&self.completions);
                 let notify = self.notify.clone();
                 let id = asked.id;
+                let bound = self.gate.response();
                 spawn_local(async move {
-                    let outcome = fetched(request).await;
+                    let outcome = fetched(request, bound).await;
                     completed(&completions, Completion { id, outcome }, notify.as_ref());
                 });
             }
@@ -1156,6 +1156,7 @@ impl Engine for Web {
 
     async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
         let deployment = Deployment::at(&plugin.marketplace);
+        let limits = self.limits.of(&plugin.grant);
         let completions = Completions::default();
         let answered = Rc::clone(&completions);
         let notify = self.notify.clone();
@@ -1184,12 +1185,12 @@ impl Engine for Web {
             &deployment,
             &plugin.entry,
             &self.version,
-            self.limits,
+            limits,
             &page.verdicts(),
         )
         .await?
         .providing(plugin.provides);
-        let mut isolate = spawn(script, self.limits, page)?;
+        let mut isolate = spawn(script, limits, page)?;
         let watchdog = js_sys::Date::now() + Script::START_UP.as_secs_f64() * 1000.0;
         match isolate.receive(watchdog, Script::stalled()).await {
             Answer::Ready => {}
