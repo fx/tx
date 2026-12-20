@@ -253,10 +253,14 @@ fn a_plugin_approved_for_any_origin_is_launched_with_any_origin() {
 }
 
 fn bounded(record: &Record) -> Opening {
-    let parsed = Manifest::parse(
+    declaring(
         br#"{"plugins": [{"name": "large", "entry": "large.ts", "capabilities": {"memory": 256, "response": 16}}]}"#,
+        record,
     )
-    .expect("a valid manifest");
+}
+
+fn declaring(manifest: &[u8], record: &Record) -> Opening {
+    let parsed = Manifest::parse(manifest).expect("a valid manifest");
     let offerings = [Offering {
         name: "bounds",
         manifest: Some(&parsed),
@@ -323,4 +327,16 @@ fn an_approved_raise_of_the_bounds_reaches_the_grant_in_bytes_and_an_unapproved_
     };
     assert_eq!(launch.plugin.grant.memory, Some(256 * 1024 * 1024));
     assert_eq!(launch.plugin.grant.response, Some(16 * 1024 * 1024));
+}
+
+#[test]
+fn a_lowered_memory_bound_launches_without_approval_and_keeps_the_default_response_bound() {
+    let Opening::Launch(launch) = declaring(
+        br#"{"plugins": [{"name": "large", "entry": "large.ts", "capabilities": {"memory": 8}}]}"#,
+        &Record::default(),
+    ) else {
+        panic!("a lowered bound needs no approval");
+    };
+    assert_eq!(launch.plugin.grant.memory, Some(8 * 1024 * 1024));
+    assert_eq!(launch.plugin.grant.response, None);
 }

@@ -365,6 +365,9 @@ fn memory_and_response_are_whole_mebibytes_up_to_their_ceilings() {
     assert_eq!(highest.memory(), 1024);
     assert_eq!(bounds(r#"{"response": 16}"#).response, Some(16));
     assert_eq!(bounds(r#"{"memory": 32, "response": 8}"#).response, Some(8));
+    assert_eq!(bounds(r#"{"response": 1}"#).response, Some(1));
+    let small = bounds(r#"{"memory": 8}"#);
+    assert_eq!((small.memory, small.response), (Some(8), None));
     let memory = "plugins[0].capabilities.memory: must be a whole number of MiB from 1 to 1024";
     let response = "plugins[0].capabilities.response: must be a whole number of MiB from 1 to 256";
     for (declared, expected) in [
@@ -378,9 +381,11 @@ fn memory_and_response_are_whole_mebibytes_up_to_their_ceilings() {
         (r#"{"memory": null}"#, memory),
         (r#"{"response": 0}"#, response),
         (r#"{"response": 257, "memory": 1024}"#, response),
+        (r#"{"response": -1}"#, response),
         (r#"{"response": 1.5}"#, response),
         (r#"{"response": "4"}"#, response),
         (r#"{"response": false}"#, response),
+        (r#"{"response": null}"#, response),
         (
             r#"{"response": 17}"#,
             "plugins[0].capabilities.response: must be at most a quarter of the plugin's memory, 16 MiB",

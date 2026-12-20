@@ -756,7 +756,7 @@ fn a_plugin_approved_for_raised_bounds_launches_with_them_in_bytes() {
         "alpha",
         json!({ "plugins": [
             { "name": "large", "entry": "l.ts", "capabilities": { "memory": 256, "response": 16 } },
-            { "name": "small", "entry": "s.ts", "capabilities": { "memory": 32 } }
+            { "name": "small", "entry": "s.ts", "capabilities": { "memory": 8 } }
         ] }),
     )]);
     let ledger = Kept::default();
@@ -774,7 +774,7 @@ fn a_plugin_approved_for_raised_bounds_launches_with_them_in_bytes() {
         ]
     );
     let mut small = launched("alpha", "s.ts", "small");
-    small.plugin.grant.memory = Some(32 * 1024 * 1024);
+    small.plugin.grant.memory = Some(8 * 1024 * 1024);
     assert_eq!(deployed.open("small"), Opening::Launch(small));
     assert_eq!(deployed.approve(&approval), Ok(()));
     let mut granted = launched("alpha", "l.ts", "large");
