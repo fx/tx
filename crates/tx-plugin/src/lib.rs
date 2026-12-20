@@ -106,6 +106,16 @@ pub struct Limits {
     pub memory: usize,
 }
 
+impl Limits {
+    #[must_use]
+    pub fn of(self, grant: &Grant) -> Self {
+        Self {
+            memory: grant.memory.unwrap_or(self.memory),
+            ..self
+        }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {

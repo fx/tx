@@ -909,3 +909,69 @@ fn a_used_plugin_s_pictures_are_shown_beside_its_requests_each_in_its_own_form()
         Standing::Granted
     );
 }
+
+#[test]
+fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
+    let user = parsed(r#"{"name": "user", "entry": "u.ts", "uses": {"provider": "^1.0.0"}}"#);
+    let narrow = parsed(
+        r#"{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"]}}"#,
+    );
+    let raised = parsed(
+        r#"{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"], "memory": 512, "response": 64}}"#,
+    );
+    let records = std::collections::BTreeMap::from([
+        (
+            String::from("apps"),
+            record(&[(
+                "user",
+                approved(
+                    Capabilities::default(),
+                    &[("provider", "base", exec("git"))],
+                ),
+            )]),
+        ),
+        (
+            String::from("base"),
+            record(&[("provider", approved(exec("git"), &[]))]),
+        ),
+    ]);
+    let read = |name: &str| Ok(records.get(name).cloned().unwrap_or_default());
+    let before = [offering("apps", &user), offering("base", &narrow)];
+    assert!(matches!(
+        admit(&before, "user", &read),
+        Admission::Granted(_)
+    ));
+    let after = [offering("apps", &user), offering("base", &raised)];
+    let Admission::Withheld { request, .. } = admit(&after, "provider", &read) else {
+        panic!("a raised provider is withheld until approved");
+    };
+    assert!(request.users.is_empty(), "{:?}", request.users);
+    assert_eq!(
+        request.text(),
+        [
+            "Marketplace base declares access that needs your approval:",
+            "  provider",
+            "    exec: run these programs from PATH; each runs with your permissions and environment",
+            "      git",
+            "    memory: up to 512 MiB (new)",
+            "    response: fetch responses up to 64 MiB (new)",
+        ]
+    );
+    let Admission::Blocked { diagnostic, .. } = admit(&after, "user", &read) else {
+        panic!("the user waits for its provider's approval");
+    };
+    assert!(
+        diagnostic.contains("is withheld until approved"),
+        "{diagnostic}"
+    );
+    let mut approved_records = records.clone();
+    let mut base = approved_records["base"].clone();
+    request.grant(&mut base);
+    approved_records.insert(String::from("base"), base);
+    let read = |name: &str| Ok(approved_records.get(name).cloned().unwrap_or_default());
+    let Admission::Granted(granted) = admit(&after, "user", &read) else {
+        panic!("the user runs once its provider's bounds are approved");
+    };
+    assert_eq!(granted.uses[0].1.capabilities.memory, Some(512));
+    assert_eq!(granted.uses[0].1.capabilities.response, Some(64));
+}

@@ -1861,6 +1861,61 @@ fn a_body_over_the_limit_or_not_in_utf8_is_refused() {
 }
 
 #[test]
+fn a_plugin_s_own_memory_bound_sets_its_module_and_result_bounds_on_the_web() {
+    let limits = Limits::default().of(&Grant {
+        memory: Some(128 * 1024 * 1024),
+        ..Grant::default()
+    });
+    assert_eq!(limits.memory, 128 * 1024 * 1024);
+    assert_eq!(Limits::default().of(&Grant::default()), Limits::default());
+    let over = block_on(Script::prepare(
+        &Sent(Ok(Body::Over)),
+        "index.ts",
+        VERSION,
+        limits,
+        &Value::Null,
+    ))
+    .err()
+    .expect("the entry is refused");
+    assert_eq!(
+        over.message,
+        "cannot read index.ts: a module is at most 8388608 bytes, a sixteenth of the memory bound"
+    );
+    let files = Files(HashMap::from([(
+        String::from("index.ts"),
+        String::from("tx.command(() => 1);\n"),
+    )]));
+    let script = block_on(Script::prepare(
+        &files,
+        "index.ts",
+        VERSION,
+        limits,
+        &Value::Null,
+    ))
+    .expect("the script is prepared");
+    assert!(
+        script.text().contains(r#"\"limit\":8388608"#),
+        "the worker's result limit is a sixteenth of the plugin's memory"
+    );
+    let within = format!(r#"{{"reply":"{}"}}"#, "z".repeat(4 * 1024 * 1024 + 1));
+    assert_eq!(
+        script.answer(&within, SOURCE),
+        Answer::Reply(Reply::Value(json!("z".repeat(4 * 1024 * 1024 + 1))))
+    );
+    let oversized = format!(r#"{{"reply":"{}"}}"#, "z".repeat(8 * 1024 * 1024 + 1));
+    assert_eq!(
+        script.answer(&oversized, SOURCE),
+        Answer::Failed(Failure {
+            cause: Cause::Exception,
+            message: String::from(
+                "the plugin returned more than 8388608 bytes of data, a sixteenth of the memory bound"
+            ),
+            position: None,
+        })
+    );
+}
+
+#[test]
 fn the_module_budget_applies_on_the_web() {
     let limits = Limits {
         memory: 16 * 1024,

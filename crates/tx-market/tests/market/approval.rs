@@ -762,3 +762,122 @@ fn a_record_that_cannot_be_read_is_reported_and_never_overwritten() {
     );
     assert_eq!(fs::read_to_string(&record).expect("the record"), "{");
 }
+
+fn bounded(memory: Option<u64>, response: Option<u64>) -> Capabilities {
+    Capabilities {
+        memory,
+        response,
+        ..Capabilities::default()
+    }
+}
+
+#[test]
+fn a_bound_needs_approval_only_above_its_default_and_what_was_approved() {
+    let none = Capabilities::default();
+    assert!(beyond(&bounded(Some(64), Some(4)), &none).is_empty());
+    assert!(beyond(&bounded(Some(8), Some(1)), &none).is_empty());
+    assert_eq!(
+        beyond(&bounded(Some(65), Some(5)), &none),
+        bounded(Some(65), Some(5))
+    );
+    let approved = bounded(Some(256), Some(16));
+    assert!(covers(&approved, &bounded(Some(256), Some(16))));
+    assert!(covers(&approved, &bounded(Some(128), None)));
+    assert_eq!(
+        beyond(&bounded(Some(512), Some(16)), &approved),
+        bounded(Some(512), None)
+    );
+    assert_eq!(
+        beyond(&bounded(Some(128), Some(32)), &approved),
+        bounded(None, Some(32))
+    );
+    let lowered = bounded(Some(32), Some(2));
+    assert!(covers(&bounded(Some(16), Some(1)), &lowered));
+    assert_eq!(within(&bounded(None, None), &approved), none);
+    assert_eq!(within(&bounded(Some(512), Some(64)), &approved), approved);
+    assert_eq!(
+        within(&bounded(Some(512), Some(64)), &none),
+        bounded(Some(64), Some(4))
+    );
+    assert_eq!(within(&lowered, &approved), lowered);
+    assert_eq!(within(&lowered, &bounded(Some(16), Some(1))), lowered);
+    assert_eq!(union(&approved, &lowered), approved);
+    assert_eq!(union(&none, &lowered), lowered);
+    assert_eq!(
+        union(&bounded(Some(512), None), &bounded(None, Some(8))),
+        bounded(Some(512), Some(8))
+    );
+    assert_eq!(canonical(&approved), approved);
+}
+
+#[test]
+fn a_raised_bound_is_shown_marked_recorded_and_read_back() {
+    let header = "Marketplace tools declares access that needs your approval:";
+    let memory = "    memory: up to 256 MiB";
+    let response = "    response: fetch responses up to 16 MiB";
+    let raised = parsed(&declaring(r#"{"memory": 256, "response": 16}"#));
+    assert_eq!(standing(&raised, 0, &Record::default()), Standing::Withheld);
+    let asked = request("tools", &raised, &Record::default());
+    assert_eq!(asked.text(), [header, "  fetcher", memory, response]);
+    let mut record = Record::default();
+    asked.grant(&mut record);
+    assert_eq!(standing(&raised, 0, &record), Standing::Granted);
+    let text = record.to_text();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).expect("JSON"),
+        json!({ "plugins": { "fetcher": { "capabilities": { "memory": 256, "response": 16 } } } })
+    );
+    assert_eq!(Record::parse(text.as_bytes()), Ok(record.clone()));
+    assert_eq!(record.approved("fetcher"), bounded(Some(256), Some(16)));
+    let shown = Request::from_value(&asked.to_value()).expect("the request reads back");
+    assert_eq!(shown.plugins[0].declared, bounded(Some(256), Some(16)));
+    let higher = parsed(&declaring(r#"{"memory": 512, "response": 16}"#));
+    assert_eq!(standing(&higher, 0, &record), Standing::Withheld);
+    assert_eq!(
+        request("tools", &higher, &record).text(),
+        [
+            header,
+            "  fetcher",
+            "    memory: up to 512 MiB (new)",
+            response,
+        ]
+    );
+    let lower = parsed(&declaring(r#"{"memory": 128, "response": 8}"#));
+    assert_eq!(standing(&lower, 0, &record), Standing::Granted);
+    assert!(request("tools", &lower, &record).is_empty());
+}
+
+#[test]
+fn a_bound_at_or_below_its_default_is_applied_without_approval() {
+    let lowered = parsed(&declaring(r#"{"memory": 16, "response": 2}"#));
+    assert_eq!(standing(&lowered, 0, &Record::default()), Standing::Granted);
+    assert!(request("tools", &lowered, &Record::default()).is_empty());
+    let defaults = parsed(&declaring(r#"{"memory": 64, "response": 4}"#));
+    assert_eq!(
+        standing(&defaults, 0, &Record::default()),
+        Standing::Granted
+    );
+    let beside = parsed(&declaring(
+        r#"{"memory": 64, "response": 4, "audio": true}"#,
+    ));
+    assert_eq!(
+        request("tools", &beside, &Record::default()).text(),
+        [
+            "Marketplace tools declares access that needs your approval:",
+            "  fetcher",
+            "    audio: play sound",
+        ]
+    );
+}
+
+#[test]
+fn a_recorded_bound_over_its_ceiling_approves_nothing() {
+    let record = Record::parse(
+        br#"{"plugins": {"fetcher": {"capabilities": {"memory": 2048}}, "plain": {"capabilities": {"response": 8}}}}"#,
+    )
+    .expect("a record");
+    assert_eq!(record.approved("fetcher"), Capabilities::default());
+    assert_eq!(record.approved("plain"), bounded(None, Some(8)));
+    let raised = parsed(&declaring(r#"{"memory": 128}"#));
+    assert_eq!(standing(&raised, 0, &record), Standing::Withheld);
+}

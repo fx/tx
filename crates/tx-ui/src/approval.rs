@@ -53,6 +53,10 @@ fn granted(origins: &manifest::Origins) -> Origins {
     }
 }
 
+fn bytes(mebibytes: u64) -> u64 {
+    mebibytes.saturating_mul(1024 * 1024)
+}
+
 #[must_use]
 pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Grant {
     Grant {
@@ -67,6 +71,10 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
         audio: capabilities.audio,
         plugins: capabilities.plugins,
         uses: Vec::new(),
+        memory: capabilities
+            .memory
+            .map(|memory| usize::try_from(bytes(memory)).unwrap_or(usize::MAX)),
+        response: capabilities.response.map(bytes),
     }
 }
 

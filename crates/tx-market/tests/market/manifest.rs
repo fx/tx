@@ -1,6 +1,9 @@
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-use tx_market::manifest::{Capabilities, MANIFEST, Manifest, ManifestError, Origins};
+use tx_market::manifest::{
+    Capabilities, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError, Origins,
+    RESPONSE_CEILING, RESPONSE_DEFAULT,
+};
 
 use crate::support::{Sandbox, manifest, plugin};
 
@@ -240,7 +243,7 @@ fn audio_is_declared_as_true() {
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
-            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true}"#,
+            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true, "memory": 256, "response": 16}"#,
         )
         .as_bytes(),
     )
@@ -263,6 +266,8 @@ fn capabilities_are_validated_for_shape() {
             exec: vec!["git".to_owned()],
             audio: true,
             plugins: true,
+            memory: Some(256),
+            response: Some(16),
         }
     );
     let cases = [
@@ -334,6 +339,65 @@ fn capabilities_are_validated_for_shape() {
                 r#", "capabilities": {capabilities}"#
             ))),
             expected
+        );
+    }
+}
+
+fn bounds(declared: &str) -> Capabilities {
+    Manifest::parse(with_plugin(&format!(r#", "capabilities": {declared}"#)).as_bytes())
+        .expect("valid bounds")
+        .plugins
+        .remove(0)
+        .capabilities
+}
+
+#[test]
+fn memory_and_response_are_whole_mebibytes_up_to_their_ceilings() {
+    assert_eq!((MEMORY_DEFAULT, MEMORY_CEILING), (64, 1024));
+    assert_eq!((RESPONSE_DEFAULT, RESPONSE_CEILING), (4, 256));
+    let unbounded = bounds("{}");
+    assert_eq!((unbounded.memory, unbounded.response), (None, None));
+    assert_eq!(unbounded.memory(), MEMORY_DEFAULT);
+    let lowest = bounds(r#"{"memory": 1}"#);
+    assert_eq!((lowest.memory, lowest.response), (Some(1), None));
+    let highest = bounds(r#"{"memory": 1024, "response": 256}"#);
+    assert_eq!((highest.memory, highest.response), (Some(1024), Some(256)));
+    assert_eq!(highest.memory(), 1024);
+    assert_eq!(bounds(r#"{"response": 16}"#).response, Some(16));
+    assert_eq!(bounds(r#"{"memory": 32, "response": 8}"#).response, Some(8));
+    let memory = "plugins[0].capabilities.memory: must be a whole number of MiB from 1 to 1024";
+    let response = "plugins[0].capabilities.response: must be a whole number of MiB from 1 to 256";
+    for (declared, expected) in [
+        (r#"{"memory": 0}"#, memory),
+        (r#"{"memory": 1025}"#, memory),
+        (r#"{"memory": -1}"#, memory),
+        (r#"{"memory": 64.5}"#, memory),
+        (r#"{"memory": 64.0}"#, memory),
+        (r#"{"memory": "64"}"#, memory),
+        (r#"{"memory": true}"#, memory),
+        (r#"{"memory": null}"#, memory),
+        (r#"{"response": 0}"#, response),
+        (r#"{"response": 257, "memory": 1024}"#, response),
+        (r#"{"response": 1.5}"#, response),
+        (r#"{"response": "4"}"#, response),
+        (r#"{"response": false}"#, response),
+        (
+            r#"{"response": 17}"#,
+            "plugins[0].capabilities.response: must be at most a quarter of the plugin's memory, 16 MiB",
+        ),
+        (
+            r#"{"memory": 32, "response": 9}"#,
+            "plugins[0].capabilities.response: must be at most a quarter of the plugin's memory, 8 MiB",
+        ),
+        (
+            r#"{"memory": 3, "response": 1}"#,
+            "plugins[0].capabilities.response: must be at most a quarter of the plugin's memory, 0 MiB",
+        ),
+    ] {
+        assert_eq!(
+            content_error(&with_plugin(&format!(r#", "capabilities": {declared}"#))),
+            expected,
+            "{declared}"
         );
     }
 }

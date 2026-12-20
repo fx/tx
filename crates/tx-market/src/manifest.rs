@@ -18,6 +18,10 @@ use crate::{
 };
 
 pub const MANIFEST: &str = ".tx/config.json";
+pub const MEMORY_DEFAULT: u64 = 64;
+pub const MEMORY_CEILING: u64 = 1024;
+pub const RESPONSE_DEFAULT: u64 = 4;
+pub const RESPONSE_CEILING: u64 = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -81,12 +85,19 @@ pub struct Capabilities {
     pub exec: Vec<String>,
     pub audio: bool,
     pub plugins: bool,
+    pub memory: Option<u64>,
+    pub response: Option<u64>,
 }
 
 impl Capabilities {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    #[must_use]
+    pub fn memory(&self) -> u64 {
+        self.memory.unwrap_or(MEMORY_DEFAULT)
     }
 }
 
@@ -278,6 +289,13 @@ fn origins(value: &Value, field: &str, valid: fn(&str) -> bool, expected: &str) 
     }
 }
 
+fn mebibytes(value: &Value, field: &str, ceiling: u64) -> Check<u64> {
+    value
+        .as_u64()
+        .filter(|amount| (1..=ceiling).contains(amount))
+        .ok_or_else(|| format!("{field}: must be a whole number of MiB from 1 to {ceiling}"))
+}
+
 pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
     let members = value
         .as_object()
@@ -315,8 +333,21 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
                     "program names without a path separator",
                 )?;
             }
+            "memory" => capabilities.memory = Some(mebibytes(member, &field, MEMORY_CEILING)?),
+            "response" => {
+                capabilities.response = Some(mebibytes(member, &field, RESPONSE_CEILING)?);
+            }
             _ => return Err(format!("{field}: is not a capability this tx knows")),
         }
+    }
+    let quarter = capabilities.memory() / 4;
+    if capabilities
+        .response
+        .is_some_and(|response| response > quarter)
+    {
+        return Err(format!(
+            "{field}.response: must be at most a quarter of the plugin's memory, {quarter} MiB"
+        ));
     }
     Ok(capabilities)
 }

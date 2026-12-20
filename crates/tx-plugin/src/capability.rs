@@ -51,6 +51,8 @@ pub struct Grant {
     pub audio: bool,
     pub plugins: bool,
     pub uses: Vec<String>,
+    pub memory: Option<usize>,
+    pub response: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -388,6 +390,11 @@ impl Gate {
         }
     }
 
+    #[must_use]
+    pub fn response(&self) -> u64 {
+        self.grant.response.unwrap_or(RESPONSE_BOUND)
+    }
+
     pub fn fetch(&self, url: &str, origin: Option<&str>) -> Result<(), String> {
         if self.grant.fetch.is_empty() {
             return Err(refused("fetch"));
@@ -519,8 +526,8 @@ impl Fetched {
 }
 
 #[must_use]
-pub fn too_large(url: &str) -> String {
-    format!("tx.fetch failed: the response to {url} is larger than {RESPONSE_BOUND} bytes")
+pub fn too_large(url: &str, bound: u64) -> String {
+    format!("tx.fetch failed: the response to {url} is larger than {bound} bytes")
 }
 
 #[must_use]

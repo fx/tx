@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     launch::{Found, Offering, Resolution, resolve},
-    manifest::{Capabilities, Origins, capabilities},
+    manifest::{Capabilities, MEMORY_DEFAULT, Origins, RESPONSE_DEFAULT, capabilities},
     name::is_name,
     provided::{Granted, Graph},
 };
@@ -91,6 +91,18 @@ fn origins_within(declared: Origins, approved: Origins) -> Origins {
     }
 }
 
+fn allowance(approved: Option<u64>, default: u64) -> u64 {
+    approved.map_or(default, |approved| approved.max(default))
+}
+
+fn bound_beyond(declared: Option<u64>, approved: Option<u64>, default: u64) -> Option<u64> {
+    declared.filter(|declared| *declared > allowance(approved, default))
+}
+
+fn bound_within(declared: Option<u64>, approved: Option<u64>, default: u64) -> Option<u64> {
+    declared.map(|declared| declared.min(allowance(approved, default)))
+}
+
 #[must_use]
 pub fn canonical(declared: &Capabilities) -> Capabilities {
     Capabilities {
@@ -102,6 +114,8 @@ pub fn canonical(declared: &Capabilities) -> Capabilities {
         exec: sorted(declared.exec.iter().cloned()),
         audio: declared.audio,
         plugins: declared.plugins,
+        memory: declared.memory,
+        response: declared.response,
     }
 }
 
@@ -122,6 +136,8 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
             .collect(),
         audio: declared.audio && !approved.audio,
         plugins: declared.plugins && !approved.plugins,
+        memory: bound_beyond(declared.memory, approved.memory, MEMORY_DEFAULT),
+        response: bound_beyond(declared.response, approved.response, RESPONSE_DEFAULT),
     }
 }
 
@@ -145,6 +161,8 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
         exec,
         audio: one.audio || other.audio,
         plugins: one.plugins || other.plugins,
+        memory: one.memory.max(other.memory),
+        response: one.response.max(other.response),
     })
 }
 
@@ -165,6 +183,8 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
             .collect(),
         audio: declared.audio && approved.audio,
         plugins: declared.plugins && approved.plugins,
+        memory: bound_within(declared.memory, approved.memory, MEMORY_DEFAULT),
+        response: bound_within(declared.response, approved.response, RESPONSE_DEFAULT),
     }
 }
 
@@ -213,6 +233,14 @@ fn shape(capabilities: &Capabilities) -> Value {
     }
     if !capabilities.exec.is_empty() {
         members.insert("exec".to_owned(), Value::from(capabilities.exec.clone()));
+    }
+    for (name, bound) in [
+        ("memory", capabilities.memory),
+        ("response", capabilities.response),
+    ] {
+        if let Some(bound) = bound {
+            members.insert(name.to_owned(), Value::from(bound));
+        }
     }
     Value::Object(members)
 }
@@ -487,6 +515,21 @@ fn capability_lines(
         lines.push(format!(
             "{indent}plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access{}",
             marker(new, |new| new.plugins)
+        ));
+    }
+    if let Some(memory) = declared.memory.filter(|memory| *memory > MEMORY_DEFAULT) {
+        lines.push(format!(
+            "{indent}memory: up to {memory} MiB{}",
+            marker(new, |new| new.memory.is_some())
+        ));
+    }
+    if let Some(response) = declared
+        .response
+        .filter(|response| *response > RESPONSE_DEFAULT)
+    {
+        lines.push(format!(
+            "{indent}response: fetch responses up to {response} MiB{}",
+            marker(new, |new| new.response.is_some())
         ));
     }
 }
