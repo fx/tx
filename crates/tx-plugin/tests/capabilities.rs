@@ -843,6 +843,32 @@ fn a_raised_response_bound_delivers_more_and_rejects_past_its_own_number() {
 }
 
 #[test]
+fn a_lowered_response_bound_delivers_at_it_and_rejects_past_it() {
+    let lowered = 1024 * 1024;
+    let bound = usize::try_from(lowered).expect("a bound");
+    let server = serve(|_| {
+        vec![
+            response("200 OK", &[], &vec![b'a'; bound]),
+            response("200 OK", &[], &vec![b'b'; bound + 1]),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(Grant {
+        response: Some(lowered),
+        ..fetching(&origin)
+    });
+    let full = rig.act(&json!({ "fetch": { "url": format!("{origin}/full") } }));
+    assert_eq!(full["ok"]["bytes"], bound);
+    let url = format!("{origin}/past");
+    assert_eq!(
+        rig.act(&json!({ "fetch": { "url": url } })),
+        error(&format!(
+            "tx.fetch failed: the response to {url} is larger than 1048576 bytes"
+        ))
+    );
+}
+
+#[test]
 fn a_lowered_memory_bound_keeps_the_default_response_bound() {
     let bound = usize::try_from(RESPONSE_BOUND).expect("a bound");
     let quarter = 2 * 1024 * 1024;
