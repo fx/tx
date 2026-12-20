@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.0](https://github.com/fx/tx/compare/v3.1.0...v3.2.0) (2026-12-20)
+
+
+### Features
+
+* **plugin:** let plugins declare their memory and fetch response bounds ([#160](https://github.com/fx/tx/issues/160)) ([07d21b4](https://github.com/fx/tx/commit/07d21b421fcdd9c43369f61ceabe49509daa347d))
+
 ## [3.1.0](https://github.com/fx/tx/compare/v3.0.0...v3.1.0) (2026-12-19)
 
 
