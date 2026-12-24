@@ -830,11 +830,9 @@ async fn halt<E: Engine + Clone>(pool: &Shared<E>, about: Option<Identity>) -> H
                 return Halted::Waiting(until);
             }
         }
-        if let Some(halted) = pool.borrow_mut().finished(&stopping) {
-            return halted;
-        }
-        if !pool.borrow_mut().renewed(&stopping, about.as_ref()) {
-            return Halted::Waiting(None);
+        let halted = pool.borrow_mut().finished(&stopping);
+        if halted.is_some() || !pool.borrow_mut().renewed(&stopping, about.as_ref()) {
+            return halted.unwrap_or(Halted::Waiting(None));
         }
     }
 }
