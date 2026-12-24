@@ -25,6 +25,7 @@ interface Reply {
   readonly length: number | null;
   readonly source: Source | undefined;
   readonly unsent: boolean;
+  readonly gzip: boolean;
 }
 
 interface Replies {
@@ -212,6 +213,13 @@ const coded = (status: unknown): number => {
   return status as number;
 };
 
+const asked = (gzip: unknown): boolean => {
+  if (gzip !== undefined && typeof gzip !== "boolean") {
+    throw new intrinsic.typeError("the answer's gzip is not a boolean");
+  }
+  return gzip === true;
+};
+
 const bodiless = (status: number): boolean =>
   status === NO_CONTENT || status === RESET_CONTENT || status === NOT_MODIFIED;
 
@@ -253,6 +261,7 @@ const replying =
       reply: (method: string, answer: object, body: unknown): Reply => {
         const status = coded(intrinsic.read(answer, "status"));
         const headers = listed(intrinsic.read(answer, "headers"));
+        const gzip = asked(intrinsic.read(answer, "gzip"));
         let size: number | undefined;
         let source: Source | undefined;
         if (whole(body)) {
@@ -264,7 +273,7 @@ const replying =
           source = undefined;
         }
         const { form, length } = formed(status, method, size);
-        return { status, headers, form, length, source, unsent };
+        return { status, headers, form, length, source, unsent, gzip };
       },
       part,
       given: (value: unknown): Source => given(genuine, value),

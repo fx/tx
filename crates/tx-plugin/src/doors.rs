@@ -12,6 +12,7 @@ use crate::{
     capability::{MALFORMED, Outcome},
     chunk::CHUNK_BOUND,
     exchange::{Accepted, Form, Opening, Said, answered},
+    gzip::encoded,
     network::{Door, Guests, Network},
     perform::{Post, Tap},
     stop::{Stop, refused_while_stopping},
@@ -34,7 +35,7 @@ struct Entrance {
     phase: Phase,
 }
 
-type Began = (u32, u16, Vec<(String, String)>, String, Option<u64>);
+type Began = (u32, u16, Vec<(String, String)>, String, Option<u64>, bool);
 
 pub(crate) struct Doors {
     network: Arc<Network>,
@@ -49,13 +50,25 @@ fn malformed(_: serde_json::Error) -> String {
     MALFORMED.to_owned()
 }
 
+fn bodiless(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT | StatusCode::NOT_MODIFIED
+    )
+}
+
+fn bodied(method: &str, status: StatusCode, form: &Form) -> bool {
+    match form {
+        Form::Empty(length) => {
+            method == Method::HEAD.as_str() && !bodiless(status) && *length != Some(0)
+        }
+        Form::Whole(_) | Form::Streamed => true,
+    }
+}
+
 fn formed(method: &str, status: StatusCode, form: &str, length: Option<u64>) -> Option<Form> {
     let head = method == Method::HEAD.as_str();
-    let bare = head
-        || matches!(
-            status,
-            StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT | StatusCode::NOT_MODIFIED
-        );
+    let bare = head || bodiless(status);
     match (form, length) {
         ("empty", None | Some(0)) => Some(Form::Empty(length)),
         ("empty", Some(_)) if head => Some(Form::Empty(length)),
@@ -201,7 +214,7 @@ impl Doors {
     }
 
     pub(crate) fn begin(&self, json: &str) -> Result<(), String> {
-        let (id, status, headers, form, length): Began =
+        let (id, status, headers, form, length, gzip): Began =
             serde_json::from_str(json).map_err(malformed)?;
         let talks = self.talks.borrow();
         let Some(talk) = talks.get(&id) else {
@@ -212,12 +225,15 @@ impl Doors {
             .filter(|status| (200..600).contains(&status.as_u16()))
             .ok_or(MALFORMED)?;
         let form = formed(&talk.method, status, &form, length).ok_or(MALFORMED)?;
-        let (headers, size) = answered(&headers)?;
+        let (mut headers, mut size) = answered(&headers)?;
+        let fitting = talk.gzip && bodied(&talk.method, status, &form);
+        let gzip = gzip && encoded(&mut headers, &mut size, fitting);
         let _ = talk.said.send(Said::Began(Opening {
             status,
             headers,
             size,
             form,
+            gzip,
         }));
         Ok(())
     }
@@ -303,6 +319,7 @@ mod tests {
                 said,
                 over: Arc::new(AtomicBool::new(over)),
                 place: None,
+                gzip: false,
             },
         );
         heard
@@ -314,7 +331,10 @@ mod tests {
         assert_eq!(doors.close("null"), Err(MALFORMED.to_owned()));
         assert_eq!(doors.close("4"), Ok(()));
         assert_eq!(doors.begin("[]"), Err(MALFORMED.to_owned()));
-        assert_eq!(doors.begin("[1, 200, [], \"streamed\", null]"), Ok(()));
+        assert_eq!(
+            doors.begin("[1, 200, [], \"streamed\", null, true]"),
+            Ok(())
+        );
         assert_eq!(doors.part("{}", None), Err(MALFORMED.to_owned()));
         assert_eq!(doors.part("[1, false, \"\"]", None), Ok(()));
         assert_eq!(doors.finish("[]"), Err(MALFORMED.to_owned()));
@@ -363,7 +383,7 @@ mod tests {
         opened(&doors, 3);
         let mut heard = accept(&doors, 9, 3, false);
         assert!(doors.admit(9, false, drop));
-        let begin = |rest: &str| doors.begin(&format!("[9, {rest}]"));
+        let begin = |rest: &str| doors.begin(&format!("[9, {rest}, false]"));
         for refused in [
             r#"99, [], "streamed", null"#,
             r#"199, [], "streamed", null"#,

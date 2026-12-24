@@ -6640,6 +6640,7 @@ dependencies = [
 name = "tx-plugin"
 version = "3.4.0"
 dependencies = [
+ "flate2",
  "hyper",
  "js-sys",
  "libc",

@@ -19,7 +19,7 @@ const waited = (): Promise<undefined> => tx.sleep(1).then(() => undefined);
 
 const answer = async (request: Incoming): Promise<Answer> => {
   if (request.url === "/events") {
-    return { body: events(request) };
+    return { body: events(request), gzip: true };
   }
   if (request.url === "/proxied") {
     const { status, headers, body } = await tx.fetch({ url: "https://example.com", stream: true });
@@ -29,6 +29,7 @@ const answer = async (request: Incoming): Promise<Answer> => {
     status: 201,
     headers: { "set-cookie": ["a=1", "b=2"] },
     body: await everything(request),
+    gzip: request.method === "GET",
   };
 };
 
