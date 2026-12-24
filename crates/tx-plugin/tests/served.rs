@@ -161,6 +161,34 @@ fn every_import_is_listed_where_it_stands() {
 }
 
 #[test]
+fn every_line_end_of_the_language_starts_one_line() {
+    for end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        let source = format!(
+            "import \"a\";{end}{end}/* \u{1f600} */ import \"b\"; import \"c\";{end}import(\"d\");"
+        );
+        for path in ["a.ts", "a.js"] {
+            assert_eq!(
+                served(path, &source).imports,
+                [
+                    import("a", false, Some((1, 8))),
+                    import("b", false, Some((3, 17))),
+                    import("c", false, Some((3, 29))),
+                    import("d", true, Some((4, 8))),
+                ],
+                "{end:?}"
+            );
+            let broken = problem(path, format!("{source}{end}  const = 1;").as_bytes());
+            assert_eq!(broken.place, Some((5, 9)), "{end:?}");
+        }
+    }
+    let mixed = "\n\r\r\n\u{2028}\u{2029}\n\rimport \"a\";";
+    assert_eq!(
+        served("a.js", mixed).imports,
+        [import("a", false, Some((8, 8)))]
+    );
+}
+
+#[test]
 fn an_asserted_specifier_is_a_string_once_its_types_are_gone() {
     assert_eq!(
         served("a.ts", "import(\"./a.ts\" as string);\n").imports,

@@ -28,6 +28,7 @@ use oxc_sourcemap::SourceMap;
 use crate::failure::{Cause, Failure, Position, shortened};
 
 const HOOKS: &str = "__vite_ssr_";
+const LINE_ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -61,6 +62,10 @@ enum Form {
     Runner,
 }
 
+pub(crate) fn number(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
 pub(crate) struct Lines<'a> {
     source: &'a str,
     starts: Vec<usize>,
@@ -69,29 +74,37 @@ pub(crate) struct Lines<'a> {
 impl<'a> Lines<'a> {
     pub(crate) fn new(source: &'a str) -> Self {
         let starts = std::iter::once(0)
-            .chain(source.match_indices('\n').map(|(index, _)| index + 1))
+            .chain(
+                source
+                    .match_indices(LINE_ENDS)
+                    .map(|(index, end)| (end, index + end.len()))
+                    .filter(|&(end, next)| end != "\r" || !source[next..].starts_with('\n'))
+                    .map(|(_, next)| next),
+            )
             .collect();
         Self { source, starts }
     }
 
-    pub(crate) fn position(&self, file: &str, offset: u32) -> Position {
-        let offset = (offset as usize).min(self.source.len());
+    pub(crate) fn line(&self, offset: usize) -> (usize, usize) {
         let line = self.starts.partition_point(|start| *start <= offset);
-        let start = self
-            .starts
-            .get(line.saturating_sub(1))
-            .copied()
-            .unwrap_or_default();
-        let column = self
-            .source
-            .get(start..offset)
+        (line, self.starts[line - 1])
+    }
+
+    pub(crate) fn units(&self, from: usize, to: usize) -> usize {
+        self.source
+            .get(from..to)
             .unwrap_or_default()
             .encode_utf16()
-            .count();
+            .count()
+    }
+
+    pub(crate) fn position(&self, file: &str, offset: u32) -> Position {
+        let offset = (offset as usize).min(self.source.len());
+        let (line, start) = self.line(offset);
         Position {
             file: file.to_owned(),
-            line: u32::try_from(line).unwrap_or(u32::MAX),
-            column: u32::try_from(column + 1).unwrap_or(u32::MAX),
+            line: number(line),
+            column: number(self.units(start, offset) + 1),
         }
     }
 

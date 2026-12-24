@@ -833,6 +833,25 @@ fn a_failure_carries_its_position_in_the_original_source() {
 }
 
 #[test]
+fn every_line_end_of_the_language_counts_the_same_in_every_position() {
+    for end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        for (last, place) in [
+            ("  throw new Error(\"late\");", (3, 13)),
+            ("  import \"lodash\";", (3, 10)),
+            ("  const 1;", (3, 9)),
+        ] {
+            let source = format!("const one: number = 1;{end}{end}{last}");
+            let failure = single(&source).failure("index.ts");
+            assert_eq!(
+                failure.position,
+                Some(position("index.ts", place.0, place.1)),
+                "{end:?} {last}"
+            );
+        }
+    }
+}
+
+#[test]
 fn thrown_values_that_are_not_errors_are_described() {
     assert_eq!(
         single("throw \"plain text\";\n")

@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     failure::{Cause, Failure},
-    strip::{Lines, contained, transformed},
+    strip::{Lines, contained, number, transformed},
 };
 
 pub const MODULE_STACK: usize = 256 * 1024 * 1024;
@@ -134,25 +134,24 @@ impl Imports {
             .push((span, String::from_utf16_lossy(&units), dynamic));
     }
 
-    fn placed(mut self, source: &str) -> Vec<ModuleImport> {
+    fn placed(mut self, lines: &Lines<'_>) -> Vec<ModuleImport> {
         self.found
             .sort_by_key(|(span, ..)| (span.is_empty(), span.start));
-        let (mut at, mut line, mut column) = (0, 1, 1);
+        let (mut at, mut column) = (0, 1);
         self.found
             .into_iter()
             .map(|(span, specifier, dynamic)| ModuleImport {
                 specifier,
                 dynamic,
                 place: (!span.is_empty()).then(|| {
-                    let between = Span::new(at, span.start).source_text(source);
-                    at = span.start;
-                    for unit in between.encode_utf16() {
-                        column += 1;
-                        if unit == u16::from(b'\n') {
-                            (line, column) = (line + 1, 1);
-                        }
+                    let offset = span.start as usize;
+                    let (line, start) = lines.line(offset);
+                    if start > at {
+                        (at, column) = (start, 1);
                     }
-                    (line, column)
+                    column += lines.units(at, offset);
+                    at = offset;
+                    (number(line), number(column))
                 }),
             })
             .collect()
@@ -261,12 +260,11 @@ fn served(path: &str, bytes: &[u8], dialect: Dialect) -> Result<Served, Failure>
     let source = written.strip_prefix(MARK).unwrap_or(written);
     let lines = Lines::new(source);
     if let Some(offset) = overnested(source) {
-        let offset = u32::try_from(offset).unwrap_or(u32::MAX);
         return Err(Failure::new(
             Cause::Load,
             format!("the file nests brackets more than {NESTING} deep"),
         )
-        .at(Some(lines.position(path, offset))));
+        .at(Some(lines.position(path, number(offset)))));
     }
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, dialect.source_type()).parse();
@@ -279,7 +277,7 @@ fn served(path: &str, bytes: &[u8], dialect: Dialect) -> Result<Served, Failure>
         imports.visit_program(&program);
         return Ok(Served {
             code: written.to_owned(),
-            imports: imports.placed(source),
+            imports: imports.placed(&lines),
         });
     }
     program.source_text = allocator.alloc_str(&automatic(source, &program));
@@ -291,6 +289,6 @@ fn served(path: &str, bytes: &[u8], dialect: Dialect) -> Result<Served, Failure>
     imports.visit_program(&program);
     Ok(Served {
         code: Codegen::new().build(&program).code,
-        imports: imports.placed(source),
+        imports: imports.placed(&lines),
     })
 }
