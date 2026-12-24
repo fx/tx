@@ -734,6 +734,7 @@ type ModuleProblem = {
   readonly problem: string;
   /** The path that was asked for. */
   readonly file: string;
+  /** Where in the file as written, 1-based, the column in UTF-16 units; absent when the problem has no place in it. */
   readonly line?: number;
   readonly column?: number;
 };
@@ -766,7 +767,7 @@ type MarketplaceUpdate = {
 
 - `module` MUST accept `.ts` and `.mts`, whose types it removes as [Plugin Model](#plugin-model) requires for a plugin; `.tsx`, whose JSX it also compiles to the automatic runtime, importing from `react/jsx-runtime`, or from `<source>/jsx-runtime` when the file names a source with `@jsxImportSource`; and `.js` and `.mjs`, whose code it MUST return unchanged. Any other extension MUST be refused.
 - `imports` MUST have one element for each import left in the returned code, a specifier imported twice listed twice: static imports, re-exports, and dynamic imports whose specifier is a literal. Those the source contains come first, in the order they stand in it, and those compiling JSX added come last. The host MUST NOT resolve or rewrite a specifier. An import only of types is gone from the list and the code.
-- Source that does not parse MUST resolve with a `ModuleProblem` giving the position, not reject.
+- Source that does not parse MUST resolve with a `ModuleProblem` giving the position where the parser has one, not reject.
 - The work MUST NOT count against the plugin's bound on one synchronous run.
 - An `entry` MUST NOT be a `.tsx` file.
 
@@ -1312,7 +1313,7 @@ The host has no home screen of its own. A plugin claims it.
 - The host MUST own marketplace storage, local names, discovery, ordering, Git operations, diagnostics, and the commands `tx marketplace add`, `list`, `remove`, `install`, `approve`, `pin`, `unpin` and `export`. `install` is owned by [Configured Marketplaces](#configured-marketplaces), `approve` by [Approval](#approval), `pin` and `unpin` by [Updates: Marketplace Versions and Pins](../updates/index.md#marketplace-versions-and-pins), and `export` by [Web Deployments](#web-deployments).
 - An installed marketplace MUST have a local name. `--name` sets it; otherwise it MUST be derived from the last component of the source — with a `.git` suffix removed for a Git source — and a name that cannot be derived safely MUST be reported as requiring `--name`. A name already installed MUST be rejected.
 - Installed marketplaces MUST live under the per-user data directory, one entry per name, per [Architecture: State Ownership](../architecture/index.md#state-ownership).
-- What `marketplace remove` does with approval records and with stored values, in which order, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
+- What `marketplace remove` does with approval records and with stored values, in which order, and what makes it fail instead, is owned by [Approval](#approval) for approval records, by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values, and by [Updates: Marketplace Updates](../updates/index.md#marketplace-updates) for an update in progress.
 - `marketplace add` MUST accept Git clone sources and expand bare GitHub `owner/repository` shorthand to its HTTPS clone source.
 - A Git source that is HTTP(S), whether typed as such or produced by shorthand expansion, MUST be attempted over HTTP(S) first.
 - When that attempt fails, for any reason, `marketplace add` MUST retry the clone exactly once against the SSH source derived from it, under the same requested name and the same target path. A Git source that is not HTTP(S) MUST be attempted exactly once.
