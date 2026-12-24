@@ -448,6 +448,14 @@ fn a_description_that_is_not_plain_data_fails_with_the_path_to_it() {
             "tx.mount({ view: () => { const children: unknown[] = [{ type: \"text\", text: \"x\" }]; Object.assign(children, { \"01\": 1 }); return { type: \"col\", children } as unknown as Node; } });\n",
             "root.children is not a plain array",
         ),
+        (
+            "tx.mount({ view: () => ({ type: \"col\", gap: Number.NaN, children: [{ type: \"text\", text: undefined }, { type: \"row\", children: [{ type: \"text\", text: \"x\", at: [0, () => 1] }] }] }) as unknown as Node });\n",
+            "root.children[1].children[0].at[1] is a function",
+        ),
+        (
+            "tx.mount({ view: () => { const node: Record<string, unknown> = { type: \"col\", gap: undefined, children: [] }; node.children = [{ type: \"box\", [\"__proto__\"]: [node] }]; return node as unknown as Node; } });\n",
+            "root.children[0].__proto__[0] refers to a node that contains it",
+        ),
     ];
     for (source, path) in cases {
         let session = Market::new(source).open();

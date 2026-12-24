@@ -3862,16 +3862,22 @@ fn provider_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
 }
 
 fn providers(source: &str) -> (DesktopIsolate, Page) {
+    providers_granted(
+        source,
+        &Grant {
+            uses: vec![String::from("words")],
+            ..Grant::default()
+        },
+    )
+}
+
+fn providers_granted(source: &str, grant: &Grant) -> (DesktopIsolate, Page) {
     let files = [("index.ts", source)];
-    let grant = || Grant {
-        uses: vec![String::from("words")],
-        ..Grant::default()
-    };
     let marketplace = Marketplace::new(&files);
     let desktop = Desktop::new(VERSION, Limits::default())
         .start(&Plugin {
             provides: true,
-            grant: grant(),
+            grant: grant.clone(),
             ..marketplace.plugin("index.ts")
         })
         .expect("the provider starts on the desktop");
@@ -3879,7 +3885,7 @@ fn providers(source: &str) -> (DesktopIsolate, Page) {
         &files,
         "index.ts",
         Limits::default(),
-        Gate::new(grant(), Target::Web),
+        Gate::new(grant.clone(), Target::Web),
         true,
     )
     .expect("the provider starts on the web");
@@ -4242,6 +4248,455 @@ fn a_value_json_cannot_carry_exactly_is_refused_both_ways_on_the_web_as_on_the_d
     );
     let tiny = sent[0]["args"][0]["tiny"].as_f64().unwrap_or_default();
     assert_eq!(tiny.to_bits(), 1.071_566_039_146_582_6e-75_f64.to_bits());
+}
+
+const PLAIN_KINDS: &str = r#"
+const lone = "k\ud800";
+const log: string[] = [];
+const named = (target: object, names: string[]): unknown =>
+  new Proxy(target, { ownKeys: () => names });
+const sized = (target: unknown[], length: number, names?: string[]): unknown =>
+  new Proxy(target, {
+    get: (held: unknown[], key: string | symbol): unknown =>
+      key === "length" ? length : Reflect.get(held, key),
+    ownKeys: (held: unknown[]) => [...(names ?? Reflect.ownKeys(held))],
+    getOwnPropertyDescriptor: (held: unknown[], key: string | symbol) =>
+      Reflect.getOwnPropertyDescriptor(held, key) ??
+      { value: 1, writable: true, enumerable: true, configurable: true },
+  });
+const extra = (name: string): unknown => Object.assign(new Array(200).fill(1), { [name]: 1 });
+const ring = (levels: number): unknown => {
+  const innermost: unknown[] = [];
+  let value: unknown[] = innermost;
+  for (let level = 1; level < levels; level += 1) {
+    value = [value];
+  }
+  innermost.push(value);
+  return value;
+};
+const looped = (rest: object): unknown => {
+  const value: Record<string, unknown> = { ...rest, inner: {} };
+  value.inner = { back: [value] };
+  return value;
+};
+const throwing = (rest: object): unknown =>
+  Object.defineProperty({ ...rest }, "broken", {
+    enumerable: true,
+    get: () => {
+      log.push("broken");
+      throw new Error("getter broke");
+    },
+  });
+const watched = (name: string, target: object): unknown =>
+  new Proxy(target, {
+    getPrototypeOf: (held: object) => {
+      log.push(`${name} prototype`);
+      return Reflect.getPrototypeOf(held);
+    },
+    ownKeys: (held: object) => {
+      log.push(`${name} keys`);
+      return Reflect.ownKeys(held);
+    },
+    getOwnPropertyDescriptor: (held: object, key: string | symbol) => {
+      log.push(`${name} has ${String(key)}`);
+      return Reflect.getOwnPropertyDescriptor(held, key);
+    },
+    get: (held: object, key: string | symbol) => {
+      log.push(`${name} reads ${String(key)}`);
+      return Reflect.get(held, key);
+    },
+  });
+const kinds: Record<string, () => unknown> = {
+  "number then function": () => ({ bad: Number.NaN, list: [1, () => 1] }),
+  "undefined then symbol": () => [undefined, { deep: Symbol("s") }],
+  "zero then cycle": () => looped({ bad: -0 }),
+  "number then cycle": () => looped({ bad: Number.POSITIVE_INFINITY }),
+  "key then instance": () => ({ [lone]: 1, at: new Date(0) }),
+  "number then getter": () => throwing({ bad: Number.NaN }),
+  "surrogate then getter": () => [[lone], throwing({})],
+  "function then getter": () => throwing({ bad: () => 1 }),
+  "undefined then number": () => ({ a: [0, { b: undefined }], c: Number.NaN }),
+  "surrogate then number": () => ({ text: lone, n: Number.NaN }),
+  "zero then undefined": () => [-0, undefined],
+  "key and its value": () => ({ fine: 1, [lone]: -0 }),
+  "value then key": () => ({ a: undefined, [lone]: 1 }),
+  "key then value": () => ({ [lone]: 1, a: undefined }),
+  "inner value then outer key": () => ({ a: { b: [-0] }, [lone]: 1 }),
+  "unordered values": () => named({ 1: Number.NaN, b: undefined }, ["b", "1"]),
+  "unordered functions": () => named({ 1: () => 1, b: Symbol("s") }, ["b", "1"]),
+  "whole key": () => ({ 2: 1, 1: Number.NaN, "01": undefined }),
+  "own __proto__": () => ({ ["__proto__"]: { b: [undefined] } }),
+  "function in own __proto__": () => ({ ["__proto__"]: { b: [() => 1] } }),
+  "mixed path": () => ({ a: [0, { b: undefined }] }),
+  "mixed path to a function": () => ({ a: [0, { b: [[() => 1]] }] }),
+  "array key 1e2": () => extra("1e2"),
+  "array key -0": () => extra("-0"),
+  "array key -1": () => extra("-1"),
+  "array key empty": () => extra(""),
+  "array key 01": () => extra("01"),
+  "array key 00": () => extra("00"),
+  "array key 1.5": () => extra("1.5"),
+  "array key spaced": () => extra(" 1"),
+  "array key after a value": () => Object.assign([Number.NaN, () => 1], { x: 1 }),
+  "array key past a short length": () => sized([1, 2], 1),
+  "array key at a fractional length": () => sized([1, 2, 3], 1.5),
+  "array key Infinity": () => sized([], Number.NaN, ["length", "Infinity"]),
+  "array of missing length": () => sized([7, () => 1], Number.NaN),
+  "array of fractional length": () => sized([7, 8], 1.5),
+  "array of negative length": () => sized([], -1),
+  "array key in exponent form": () => sized([], Number.NaN, ["length", "1e+21"]),
+  "array keys beyond every array": () =>
+    sized([], Number.NaN, ["length", "4294967295", "9007199254740991", "100000000000000000000"]),
+  "array key rounded": () => sized([], Number.NaN, ["length", "9007199254740993"]),
+  "array keys out of order": () => sized([5, 6, 7], 3, ["length", "2", "0", "1"]),
+  "array key repeated by position": () => sized([5, 6, 7], 3, ["length", "1", "7"]),
+  "kept __proto__": () => ({ ["__proto__"]: { b: 1 }, 2: "two", 1: "one" }),
+  "ring inside the bound": () => ring(63),
+  "ring at the bound": () => ring(64),
+  "watched values": () => [
+    watched("outer", {
+      bad: Number.NaN,
+      list: watched("list", [undefined, 2]),
+      inner: watched("inner", { [""]: undefined }),
+      last: -0,
+    }),
+  ],
+  "watched to a function": () => [
+    watched("outer", { bad: Number.NaN, list: watched("list", [() => 1, 2]), last: 1 }),
+  ],
+  "watched with a bad array key": () => [
+    watched("outer", { list: watched("list", Object.assign([1], { x: 1, y: 2 })), last: 1 }),
+  ],
+  logged: () => log.splice(0).join(", "),
+};
+"#;
+
+const PLAIN_CALLS: &str = r#"
+const attempted = async (attempt: () => Promise<unknown>): Promise<string> => {
+  let said = "accepted";
+  (async () => attempt())().catch((error: Error) => { said = error.message; });
+  for (let tick = 0; tick < 16; tick += 1) {
+    await undefined;
+  }
+  return said;
+};
+tx.provide({
+  returns: (_call: Call, kind: string) => kinds[kind](),
+  sends: (_call: Call, kind: string) =>
+    attempted(() =>
+      tx.use<{ count: (value: unknown) => Promise<unknown> }>("words").count(kinds[kind]()),
+    ),
+  stores: (_call: Call, kind: string) => attempted(() => tx.storage.write("kept", kinds[kind]())),
+  logged: () => kinds.logged(),
+});
+"#;
+
+const PLAIN_RESULT: &str = "tx.command((invocation) => kinds[invocation.args[0]]());\n";
+
+const UNSHELVED: &str =
+    "tx.storage is refused: this target does not provide the storage capability";
+
+fn plain_walkers() -> (DesktopIsolate, Page) {
+    providers_granted(
+        &format!("{PLAIN_KINDS}{PLAIN_CALLS}"),
+        &Grant {
+            uses: vec![String::from("words")],
+            storage: Some(String::from("tools/notes")),
+            ..Grant::default()
+        },
+    )
+}
+
+fn provided_text(isolate: &mut impl Dialogs, function: &str, kind: &str) -> String {
+    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+    isolate
+        .call(
+            Offer::Provider,
+            "",
+            &[json!(1), caller, json!(function), json!([kind])],
+        )
+        .expect("the provider is called");
+    let asked = isolate.requests().expect("the answer is asked for");
+    let answer = asked
+        .iter()
+        .find(|request| request.member == "answer")
+        .expect("the call is answered");
+    if function == "returns" && answer.argument["ok"] == json!(true) {
+        return String::from("accepted");
+    }
+    answer.argument["value"]
+        .as_str()
+        .expect("the answer is a text")
+        .to_owned()
+}
+
+fn plain_results(kinds: &[&str]) -> Vec<Result<Reply, Failure>> {
+    let source = format!("{PLAIN_KINDS}{PLAIN_RESULT}");
+    let calls: Vec<_> = kinds
+        .iter()
+        .map(|kind| (Offer::Command, "", json!([{ "args": [kind] }])))
+        .collect();
+    parity(&[("index.ts", &source)], &calls).1
+}
+
+fn copied_problem(kind: &str) -> String {
+    plain_results(&[kind])
+        .remove(0)
+        .expect_err("the result is refused")
+        .message
+}
+
+struct Walked {
+    stored: String,
+    returned: String,
+    sent: String,
+}
+
+fn walked(isolate: &mut impl Dialogs, kind: &str) -> Walked {
+    let mut problem = |function: &str, prefix: &str| {
+        let text = provided_text(isolate, function, kind);
+        if text == UNSHELVED {
+            return String::from("accepted");
+        }
+        text.strip_prefix(prefix).unwrap_or(&text).to_owned()
+    };
+    Walked {
+        stored: problem("stores", "tx.storage.write cannot store the value: "),
+        returned: problem(
+            "returns",
+            "the provider returned a value that is not plain data: ",
+        ),
+        sent: problem("sends", "words.count expects plain data: "),
+    }
+}
+
+fn assert_walked(cases: &[(&str, &str, &str)]) {
+    let (mut desktop, mut page) = plain_walkers();
+    for (kind, stored, carried) in cases {
+        for seen in [walked(&mut desktop, kind), walked(&mut page, kind)] {
+            assert_eq!(seen.stored, stored.replace('@', "value"), "{kind}");
+            assert_eq!(seen.returned, carried.replace('@', "result"), "{kind}");
+            assert_eq!(seen.sent, carried.replace('@', "arguments[0]"), "{kind}");
+        }
+    }
+}
+
+fn assert_copy_refused(kind: &str, problem: &str) {
+    assert_eq!(
+        copied_problem(kind),
+        format!(
+            "the plugin returned a value that is not plain data: {}",
+            problem.replace('@', "root")
+        ),
+        "{kind}"
+    );
+}
+
+fn assert_refused_everywhere(cases: &[(&str, &str)]) {
+    for (kind, problem) in cases {
+        assert_walked(&[(*kind, *problem, *problem)]);
+        assert_copy_refused(kind, problem);
+    }
+}
+
+#[test]
+fn a_member_that_is_not_plain_data_is_reported_over_an_earlier_value_json_cannot_hold() {
+    assert_refused_everywhere(&[
+        ("number then function", "@.list[1] is a function"),
+        ("undefined then symbol", "@[1].deep is a symbol"),
+        (
+            "zero then cycle",
+            "@.inner.back[0] refers to a node that contains it",
+        ),
+        (
+            "number then cycle",
+            "@.inner.back[0] refers to a node that contains it",
+        ),
+        ("key then instance", "@.at is an instance of Date"),
+        ("array key after a value", "@ is not a plain array"),
+    ]);
+}
+
+#[test]
+fn a_getter_that_throws_wins_over_an_earlier_value_json_cannot_hold_but_not_over_a_function() {
+    let (mut desktop, mut page) = plain_walkers();
+    for seen in [
+        walked(&mut desktop, "number then getter"),
+        walked(&mut page, "number then getter"),
+        walked(&mut desktop, "surrogate then getter"),
+        walked(&mut page, "surrogate then getter"),
+    ] {
+        assert_eq!(seen.stored, "getter broke");
+        assert_eq!(seen.returned, "getter broke");
+        assert_eq!(seen.sent, "getter broke");
+    }
+    for kind in ["number then getter", "surrogate then getter"] {
+        assert_eq!(copied_problem(kind), "Error: getter broke");
+    }
+    provided_text(&mut desktop, "logged", "");
+    provided_text(&mut page, "logged", "");
+    walked(&mut desktop, "function then getter");
+    walked(&mut page, "function then getter");
+    assert_eq!(provided_text(&mut desktop, "logged", ""), "");
+    assert_eq!(provided_text(&mut page, "logged", ""), "");
+    assert_refused_everywhere(&[("function then getter", "@.bad is a function")]);
+}
+
+#[test]
+fn the_first_of_several_values_json_cannot_hold_is_the_one_reported() {
+    let key = "a key of @ holds an unpaired surrogate";
+    let accepted = "accepted";
+    assert_walked(&[
+        (
+            "undefined then number",
+            "@.a[1].b is undefined",
+            "@.a[1].b is undefined",
+        ),
+        (
+            "surrogate then number",
+            "@.n is not a finite number",
+            "@.text holds an unpaired surrogate",
+        ),
+        (
+            "zero then undefined",
+            "@[1] is undefined",
+            "@[0] is negative zero",
+        ),
+        ("key and its value", accepted, key),
+        ("value then key", "@.a is undefined", "@.a is undefined"),
+        ("key then value", "@.a is undefined", key),
+        (
+            "inner value then outer key",
+            accepted,
+            "@.a.b[0] is negative zero",
+        ),
+        (
+            "whole key",
+            "@.1 is not a finite number",
+            "@.1 is not a finite number",
+        ),
+        (
+            "own __proto__",
+            "@.__proto__.b[0] is undefined",
+            "@.__proto__.b[0] is undefined",
+        ),
+        (
+            "mixed path",
+            "@.a[1].b is undefined",
+            "@.a[1].b is undefined",
+        ),
+    ]);
+    assert_eq!(
+        plain_results(&[
+            "undefined then number",
+            "zero then undefined",
+            "own __proto__"
+        ]),
+        [
+            json!({ "a": [0, {}], "c": null }),
+            json!([0, null]),
+            json!({ "__proto__": { "b": [null] } }),
+        ]
+        .map(|copy| Ok(Reply::Value(copy)))
+    );
+    assert_refused_everywhere(&[
+        (
+            "function in own __proto__",
+            "@.__proto__.b[0] is a function",
+        ),
+        ("mixed path to a function", "@.a[1].b[0][0] is a function"),
+    ]);
+}
+
+#[test]
+fn a_proxy_naming_whole_keys_last_is_read_in_its_order_and_reported_in_the_copy_s() {
+    let number = "@.1 is not a finite number";
+    assert_walked(&[("unordered values", number, number)]);
+    assert_refused_everywhere(&[("unordered functions", "@.b is a symbol")]);
+}
+
+#[test]
+fn an_array_holding_any_name_but_its_own_whole_indices_is_refused() {
+    let cases = [
+        "array key 1e2",
+        "array key -0",
+        "array key -1",
+        "array key empty",
+        "array key 01",
+        "array key 00",
+        "array key 1.5",
+        "array key spaced",
+        "array key past a short length",
+        "array key at a fractional length",
+        "array key Infinity",
+        "array key rounded",
+        "array key repeated by position",
+    ]
+    .map(|kind| (kind, "@ is not a plain array"));
+    assert_refused_everywhere(&cases);
+}
+
+#[test]
+fn an_array_is_copied_up_to_the_length_it_reports_and_a_key_keeps_its_name() {
+    for (kind, copy) in [
+        ("array of missing length", json!([])),
+        ("array of fractional length", json!([7, 8])),
+        ("array of negative length", json!([])),
+        ("array key in exponent form", json!([])),
+        ("array keys beyond every array", json!([])),
+        ("array keys out of order", json!([5, 6, 7])),
+        (
+            "kept __proto__",
+            json!({ "1": "one", "2": "two", "__proto__": { "b": 1 } }),
+        ),
+    ] {
+        assert_eq!(plain_results(&[kind]), [Ok(Reply::Value(copy))], "{kind}");
+        assert_walked(&[(kind, "accepted", "accepted")]);
+    }
+}
+
+#[test]
+fn a_cycle_is_reported_inside_the_nesting_bound_and_the_bound_at_it() {
+    let cycle = |levels: usize| {
+        format!(
+            "@{} refers to a node that contains it",
+            "[0]".repeat(levels)
+        )
+    };
+    let deep = format!(
+        "@{} nests deeper than 64 levels of arrays and objects, the bound on a call",
+        "[0]".repeat(64)
+    );
+    assert_walked(&[
+        ("ring inside the bound", &cycle(63), &cycle(63)),
+        ("ring at the bound", &cycle(64), &deep),
+    ]);
+    assert_copy_refused("ring inside the bound", &cycle(63));
+    assert_copy_refused("ring at the bound", &cycle(64));
+}
+
+#[test]
+fn each_member_is_read_once_in_order_whatever_is_wrong_with_the_value() {
+    let whole = "outer prototype, outer keys, outer has bad, outer has list, outer has inner, outer has last, outer reads bad, outer reads list, list prototype, list reads length, list keys, list has 0, list has 1, list has length, list reads 0, list reads 1, outer reads inner, inner prototype, inner keys, inner has , inner reads , outer reads last";
+    let stopped = "outer prototype, outer keys, outer has bad, outer has list, outer has last, outer reads bad, outer reads list, list prototype, list reads length, list keys, list has 0, list has 1, list has length, list reads 0";
+    let unread = "outer prototype, outer keys, outer has list, outer has last, outer reads list, list prototype, list reads length, list keys, list has 0, list has length, list has x, list has y";
+    let (mut desktop, mut page) = plain_walkers();
+    for (kind, log) in [
+        ("watched values", whole),
+        ("watched to a function", stopped),
+        ("watched with a bad array key", unread),
+    ] {
+        for function in ["returns", "sends", "stores"] {
+            provided_text(&mut desktop, function, kind);
+            provided_text(&mut page, function, kind);
+            assert_eq!(provided_text(&mut desktop, "logged", ""), log, "{function}");
+            assert_eq!(provided_text(&mut page, "logged", ""), log, "{function}");
+        }
+    }
+    assert_eq!(
+        plain_results(&["watched values", "logged"])[1],
+        Ok(Reply::Value(json!(whole)))
+    );
 }
 
 const NESTED: &str = r#"
