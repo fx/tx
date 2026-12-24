@@ -717,7 +717,7 @@ changes:
     path: changes/0086-let-a-plugin-declare-a-browser-module.md
     description: Let a manifest name a plugin's browser module, style sheets and type declarations in web, beside or in place of entry, for web pages tx does not draw; the host installs, checks and updates those files and never runs them, and a plugin with no entry has no screen or command and offers no functions to tx.use
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0051", "0052", "0060"]
   - id: "0087"
     name: read-installed-marketplaces
