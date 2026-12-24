@@ -900,3 +900,35 @@ fn a_refused_removal_does_not_replace_a_failure_at_publication() {
     assert_eq!(outcome.err, "tx: marketplace tools is already installed\n");
     assert_eq!(staging_left(&plain), Vec::<String>::new());
 }
+
+#[test]
+fn a_reduced_retrieval_brings_every_directory_a_browser_module_names() {
+    let sandbox = Sandbox::new();
+    let contents = manifest(
+        r#"{"name": "clock", "web": {"module": "clock/page.ts", "styles": ["styles/one/a.css", "styles/two/b.css"], "types": "types/clock.d.ts"}}"#,
+    );
+    let bare = sandbox.repository(
+        "pages",
+        &[
+            (MANIFEST, contents.as_str()),
+            ("clock/page.ts", ""),
+            ("clock/part.ts", ""),
+            ("styles/one/a.css", ""),
+            ("styles/two/b.css", ""),
+            ("types/clock.d.ts", ""),
+            ("assets/big.bin", ""),
+        ],
+    );
+    let outcome = sandbox.run(&["add", &Sandbox::url(&bare)]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let checkout = sandbox.store().path("pages");
+    for file in [
+        "clock/part.ts",
+        "styles/one/a.css",
+        "styles/two/b.css",
+        "types/clock.d.ts",
+    ] {
+        assert!(checkout.join(file).is_file(), "{file}");
+    }
+    assert!(!checkout.join("assets").exists());
+}

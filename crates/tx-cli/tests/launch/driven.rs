@@ -599,3 +599,55 @@ fn a_driven_run_needs_no_display_and_connects_to_none() {
     assert!(!displays.reached(0));
     assert!(!displays.reached(1));
 }
+
+const UNCLAIMED: &str = "tx: no plugin claims the home screen\n";
+
+fn paged() -> Sandbox {
+    let sandbox = Sandbox::new();
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "clock", "web": "clock.ts", "home": true}, {"name": "opener", "entry": "o.ts", "capabilities": {"plugins": true}}"#,
+        &[
+            ("clock.ts", "this is not TypeScript"),
+            (
+                "o.ts",
+                "tx.mount({ view: () => ({ type: \"text\", text: \"opener\" }), key: () => { tx.plugins.open(\"clock\"); } });\n",
+            ),
+        ],
+    );
+    sandbox.approved("tools");
+    sandbox
+}
+
+#[test]
+fn a_plugin_with_only_a_browser_module_claims_no_home_screen_and_is_opened_as_its_diagnostic() {
+    let served = paged().serve(&[]);
+    let screen = served.screen();
+    assert!(screen.starts_with(UNCLAIMED), "{screen}");
+    let served = paged().serve(&["opener"]);
+    assert!(served.screen().starts_with("opener\n"));
+    served.ok(&["key", "enter"]);
+    let screen = served.screen();
+    assert!(
+        screen.contains("clock has no screen or command: it declares only a browser module"),
+        "{screen}"
+    );
+    served.ok(&["key", "f9"]);
+    let screen = served.screen();
+    assert!(screen.starts_with(UNCLAIMED), "{screen}");
+}
+
+#[test]
+fn a_driven_run_of_a_plugin_with_only_a_browser_module_exits_1_and_leaves_no_socket() {
+    let sandbox = paged();
+    let socket = sandbox.runtime().join("tx.sock");
+    let ran = exited(&sandbox, &socket, &["clock"]);
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            Some(1),
+            "tx: clock has no screen or command: it declares only a browser module\n"
+        )
+    );
+    assert!(!socket.exists());
+}

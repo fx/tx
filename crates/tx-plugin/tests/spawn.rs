@@ -71,7 +71,7 @@ fn rig(grant: Grant, source: &str) -> Rig {
         )
         .start(&Plugin {
             marketplace: market.path().to_path_buf(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             grant,
             ..Plugin::default()
         })

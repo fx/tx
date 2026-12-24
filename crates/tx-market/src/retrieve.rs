@@ -103,7 +103,7 @@ fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
     let directories: BTreeSet<_> = manifest
         .plugins
         .iter()
-        .map(crate::manifest::Plugin::directory)
+        .flat_map(crate::manifest::Plugin::directories)
         .filter(|directory| !directory.as_os_str().is_empty())
         .collect();
     if !directories.is_empty() {
@@ -113,7 +113,7 @@ fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
             return Reduction::Unsupported;
         }
     }
-    match manifest.check_entries(staging) {
+    match manifest.check_files(staging) {
         Ok(()) => Reduction::Validated(manifest),
         Err(_) => Reduction::Complete,
     }

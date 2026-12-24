@@ -24,7 +24,7 @@ fn start(marketplace: PathBuf, entry: &str) -> DesktopIsolate {
     Desktop::new(VERSION, Limits::default())
         .start(&Plugin {
             marketplace,
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         })

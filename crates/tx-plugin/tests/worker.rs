@@ -20,7 +20,7 @@ use tx_plugin::{
     Delivery, Desktop, DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched,
     Gate, Grant, HostRequest, Limits, Member, Offer, Offered, Origins, Plugin, PluginInfo,
     Position, Posted, Reply, Script, Settlement, SpawnRequest, Target, block_on, listing,
-    oversized_clipboard,
+    oversized_clipboard, unentered,
 };
 use tx_plugin::{
     Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
@@ -593,6 +593,7 @@ impl Page {
                             name: name.clone(),
                             marketplace: String::from("tools"),
                             description: None,
+                            entry: true,
                         })
                         .collect::<Vec<_>>(),
                 ))
@@ -725,7 +726,7 @@ impl Marketplace {
     fn plugin(&self, entry: &str) -> Plugin {
         Plugin {
             marketplace: self.0.path().to_path_buf(),
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         }
@@ -2809,11 +2810,20 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
         (asked[0].kind.as_str(), asked[0].json.as_str()),
         ("list", "null")
     );
-    let listed = vec![PluginInfo {
-        name: String::from("notes"),
-        marketplace: String::from("tools"),
-        description: None,
-    }];
+    let listed = vec![
+        PluginInfo {
+            name: String::from("notes"),
+            marketplace: String::from("tools"),
+            description: None,
+            entry: true,
+        },
+        PluginInfo {
+            name: String::from("clock"),
+            marketplace: String::from("tools"),
+            description: None,
+            entry: false,
+        },
+    ];
     page.complete(Completion {
         id: asked[0].id,
         outcome: Ok(Delivery::value(listing(&listed))),
@@ -2821,7 +2831,10 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
     .expect("the listing is settled");
     assert_eq!(
         page.shown(),
-        json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools" }], "frozen": true } })
+        json!({ "ok": { "listed": [
+            { "name": "notes", "marketplace": "tools", "entry": true },
+            { "name": "clock", "marketplace": "tools", "entry": false }
+        ], "frozen": true } })
     );
 }
 
@@ -2845,7 +2858,7 @@ fn on_the_web_a_key_that_awaits_capabilities_one_after_another_sees_each_result(
     assert_eq!(page.asked(), []);
     assert_eq!(
         page.shown(),
-        json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools" }], "frozen": true } })
+        json!({ "ok": { "listed": [{ "name": "notes", "marketplace": "tools", "entry": true }], "frozen": true } })
     );
 }
 
@@ -3437,6 +3450,7 @@ fn gestured(steps: &[Step]) -> Vec<Seen> {
             name: String::from("notes"),
             marketplace: String::from("tools"),
             description: None,
+            entry: true,
         }]
     };
     let mut desktop = Desktop::new(VERSION, Limits::default())
@@ -3993,6 +4007,22 @@ tx.provide({
 });
 "#;
 
+fn unmade(isolate: &mut impl Dialogs) -> Vec<HostRequest> {
+    let asked = isolate.requests().expect("the requests are read");
+    let mut seen = Vec::new();
+    for request in asked {
+        if request.argument == json!({ "provider": "words" }) {
+            isolate
+                .settle(request.id, &Settlement::Fulfil(None))
+                .expect("the call is settled");
+        } else {
+            seen.push(request);
+        }
+    }
+    seen.extend(isolate.requests().expect("the requests are read"));
+    seen
+}
+
 fn uncopyable_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
     let caller = json!({ "marketplace": "notes", "plugin": "issues" });
     let mut call = |id: u64, function: &str, kind: &str| {
@@ -4011,7 +4041,7 @@ fn uncopyable_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
             seen.push(Seen::Replied(call(id, "fine", kind)));
         }
     }
-    seen.push(Seen::Asked(isolate.requests()));
+    seen.push(Seen::Asked(Ok(unmade(isolate))));
     seen
 }
 
@@ -4132,7 +4162,7 @@ fn inexact_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
     }
     seen.push(Seen::Replied(call(101, "throws", "")));
     seen.push(Seen::Replied(call(102, "named", "")));
-    seen.push(Seen::Asked(isolate.requests()));
+    seen.push(Seen::Asked(Ok(unmade(isolate))));
     seen
 }
 
@@ -4453,7 +4483,7 @@ impl<I: Dialogs> Walker<I> {
 
     fn requested(&mut self) -> Handed {
         let mut handed = Handed::default();
-        for request in self.isolate.requests().expect("the requests are read") {
+        for request in unmade(&mut self.isolate) {
             let argument = request.argument;
             if request.member == "answer" {
                 assert_eq!(argument["call"], json!(self.calls));
@@ -4899,7 +4929,7 @@ fn nested_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
             &[json!(id), caller.clone(), json!(function), json!([levels])],
         )));
     }
-    seen.push(Seen::Asked(isolate.requests()));
+    seen.push(Seen::Asked(Ok(unmade(isolate))));
     seen
 }
 
@@ -5276,6 +5306,7 @@ fn on_the_web_a_provider_that_awaits_a_capability_while_it_answers_asks_the_page
         name: String::from("notes"),
         marketplace: String::from("tools"),
         description: None,
+        entry: true,
     }];
     page.complete(Completion {
         id: asked[0].id,
@@ -5850,5 +5881,131 @@ fn the_address_table_holds_every_host_character_the_worker_forbids_and_an_overlo
         listed
             .iter()
             .any(|text| text.len() == tx_plugin::ADDRESS_BOUND + 1)
+    );
+}
+
+const UNENTERED_USER: &str = r#"type Remote = Record<string, (...args: unknown[]) => Promise<unknown>>;
+const words = tx.use<Remote>("words");
+const kept = tx.use<Remote>("kept");
+const seen: string[] = [];
+const noted = (call: Promise<unknown>): Promise<unknown> =>
+  call.then((value) => seen.push(String(value)), (error: unknown) => seen.push(String(error)));
+void noted(kept.get());
+await noted(words.get());
+await noted(words.get(() => 1));
+await noted(words["\ud800"]());
+await noted(kept.get(() => 1));
+tx.mount({
+  view: () => ({ type: "text", text: seen.splice(0).join("|") }),
+  key: (key: Key) => {
+    if (key.key === "g") {
+      void noted(words.get());
+    } else {
+      void noted(words.get(() => 1));
+      void noted(words["\ud800"]());
+    }
+  },
+});
+"#;
+
+#[test]
+fn a_provider_without_an_entry_refuses_first_while_its_user_evaluates_and_leaves_later_calls_to_the_host_on_both_targets()
+ {
+    let files = [("index.ts", UNENTERED_USER)];
+    let grant = Grant {
+        uses: vec![String::from("words"), String::from("kept")],
+        ..Grant::default()
+    };
+    let marketplace = Marketplace::new(&files);
+    let provider = |entry: Option<&str>| {
+        Arc::new(Plugin {
+            entry: entry.map(String::from),
+            ..marketplace.plugin("index.ts")
+        })
+    };
+    let plugin = Plugin {
+        grant,
+        uses: BTreeMap::from([
+            (String::from("words"), provider(None)),
+            (String::from("kept"), provider(Some("index.ts"))),
+        ]),
+        ..marketplace.plugin("index.ts")
+    };
+    let mut desktop = Desktop::new(VERSION, Limits::default())
+        .start(&plugin)
+        .expect("the plugin runs on past the refusals on the desktop");
+    let mut page = Page::granted(
+        &files,
+        "index.ts",
+        Limits::default(),
+        Gate::of(&plugin, Target::Web),
+    )
+    .expect("the plugin runs on past the refusals on the web");
+    let refused = || Settlement::Reject(unentered("words"));
+    let steps = [
+        Step::View,
+        Step::Requests,
+        Step::Settle(1, Settlement::Fulfil(Some(json!("kept answers")))),
+        Step::View,
+        Step::Key("g"),
+        Step::Requests,
+        Step::Settle(2, refused()),
+        Step::View,
+        Step::Key("b"),
+        Step::Requests,
+        Step::Settle(3, refused()),
+        Step::Settle(4, Settlement::Fulfil(None)),
+        Step::View,
+    ];
+    let on_desktop = stepped(&mut desktop, &steps);
+    let on_the_web = stepped(&mut page, &steps);
+    assert_eq!(on_the_web, on_desktop);
+    let text = |lines: &[&str]| {
+        Seen::Replied(Ok(Reply::Value(
+            json!({ "type": "text", "text": lines.join("|") }),
+        )))
+    };
+    let call = |id: u64, argument: Value| HostRequest {
+        id,
+        member: String::from("call"),
+        argument,
+    };
+    let nothing = || Seen::Replied(Ok(Reply::Value(Value::Null)));
+    let refusal =
+        "Error: tx.use is refused: words declares no entry, so it offers no functions here";
+    assert_eq!(
+        on_the_web,
+        [
+            text(&[
+                refusal,
+                refusal,
+                refusal,
+                "TypeError: kept.get expects plain data: arguments[0] is a function",
+            ]),
+            Seen::Asked(Ok(vec![call(
+                1,
+                json!({ "provider": "kept", "function": "get", "args": [] })
+            )])),
+            Seen::Done(Ok(())),
+            text(&["kept answers"]),
+            nothing(),
+            Seen::Asked(Ok(vec![call(
+                2,
+                json!({ "provider": "words", "function": "get", "args": [] })
+            )])),
+            Seen::Done(Ok(())),
+            text(&[refusal]),
+            nothing(),
+            Seen::Asked(Ok(vec![
+                call(3, json!({ "provider": "words" })),
+                call(4, json!({ "provider": "words" })),
+            ])),
+            Seen::Done(Ok(())),
+            Seen::Done(Ok(())),
+            text(&[
+                refusal,
+                "TypeError: tx.use(\"words\") cannot call a function whose name holds an unpaired surrogate",
+            ]),
+        ]
     );
 }

@@ -392,6 +392,7 @@ pub struct Asked {
     pub declared: Capabilities,
     pub new: Option<Capabilities>,
     pub uses: Vec<Shown>,
+    pub web: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -534,6 +535,8 @@ fn capability_lines(
     }
 }
 
+const SHARED: &str = "web: its browser module may share a page with other plugins' modules; a page does not keep them apart, so whatever it lets one reach, over the network included, all can";
+
 fn describe(asked: &Asked, lines: &mut Vec<String>) {
     lines.push(format!("  {}", asked.plugin));
     capability_lines(&asked.declared, asked.new.as_ref(), "    ", lines);
@@ -559,6 +562,9 @@ fn describe(asked: &Asked, lines: &mut Vec<String>) {
                 shown.name, shown.range
             )),
         }
+    }
+    if asked.web {
+        lines.push(format!("    {SHARED}"));
     }
 }
 
@@ -743,6 +749,7 @@ impl Request {
                         }),
                     })
                     .collect(),
+                web: false,
             })
             .collect();
         let users = match value.get("users") {

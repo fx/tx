@@ -54,7 +54,7 @@ fn open_on(clock: &Manual, size: Size, args: &[&str]) -> Session<Desktop> {
         Launch {
             plugin: Plugin {
                 marketplace: demo(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: tx_plugin::Grant::default(),
                 ..Plugin::default()
             },
@@ -396,6 +396,7 @@ fn listed() -> Vec<PluginInfo> {
             name: name.to_owned(),
             marketplace: String::from("demo"),
             description: None,
+            entry: true,
         })
         .collect()
 }
@@ -456,7 +457,7 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
         Launch {
             plugin: Plugin {
                 marketplace: demo(),
-                entry: String::from("launcher.ts"),
+                entry: Some(String::from("launcher.ts")),
                 grant: Grant {
                     plugins: true,
                     ..Grant::default()
@@ -1111,7 +1112,7 @@ fn browsing_demo(grant: Grant) -> Session<Desktop> {
         Launch {
             plugin: Plugin {
                 marketplace: demo(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant,
                 ..Plugin::default()
             },
@@ -1397,7 +1398,7 @@ fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops
         Launch {
             plugin: Plugin {
                 marketplace: demo(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 ..Plugin::default()
             },
             name: String::from("demo"),
@@ -1513,7 +1514,7 @@ fn the_demonstration_plugin_keeps_reads_lists_and_removes_values_on_a_screen_of_
         Launch {
             plugin: Plugin {
                 marketplace: demo(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: Grant {
                     storage: Some(String::from("demo/demo")),
                     ..Grant::default()
@@ -1571,7 +1572,7 @@ fn the_demonstration_plugin_shows_a_refused_storage_call() {
         Launch {
             plugin: Plugin {
                 marketplace: demo(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: Grant::default(),
                 ..Plugin::default()
             },

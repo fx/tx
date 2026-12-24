@@ -30,6 +30,7 @@ pub enum Resolution<'a> {
 pub struct Claims<'a> {
     pub home: Option<Found<'a>>,
     pub lost: Vec<Found<'a>>,
+    pub screenless: Vec<Found<'a>>,
 }
 
 fn declared<'a>(manifest: &'a Manifest, name: &str) -> Option<&'a Plugin> {
@@ -115,7 +116,9 @@ pub fn claims<'a>(offerings: &[Offering<'a>]) -> Claims<'a> {
                 plugin,
             };
             let owns = owner(offerings, &plugin.name) == Some(found);
-            if claims.home.is_none() && owns {
+            if plugin.entry.is_none() {
+                claims.screenless.push(found);
+            } else if claims.home.is_none() && owns {
                 claims.home = Some(found);
             } else {
                 claims.lost.push(found);

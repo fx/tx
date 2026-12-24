@@ -216,7 +216,7 @@ impl World {
                 plugin: name.to_owned(),
             },
             marketplace: self.directory.path().to_path_buf(),
-            entry: format!("{name}.ts"),
+            entry: Some(format!("{name}.ts")),
             grant: Grant {
                 storage: Some(format!("tools/{name}")),
                 ..Grant::default()
@@ -1114,7 +1114,7 @@ fn demonstration(name: &str, entry: &str, storage: bool) -> Plugin {
             plugin: name.to_owned(),
         },
         marketplace: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo"),
-        entry: entry.to_owned(),
+        entry: Some(entry.to_owned()),
         grant: Grant {
             storage: storage.then(|| format!("demo/{name}")),
             ..Grant::default()
@@ -1575,4 +1575,79 @@ fn a_handler_feeds_a_program_and_a_program_still_running_ends_with_the_quit() {
         assert!(Instant::now() < deadline, "the program outlived the quit");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn unentered(plugin: &Plugin) -> Plugin {
+    let uses = plugin.uses.iter().map(|(name, provider)| {
+        let provider = Plugin {
+            entry: None,
+            ..Plugin::clone(provider)
+        };
+        (name.clone(), Arc::new(provider))
+    });
+    Plugin {
+        uses: uses.collect(),
+        ..plugin.clone()
+    }
+}
+
+const NO_ENTRY: &str = "tx.use is refused: vault declares no entry, so it offers no functions here";
+
+#[test]
+fn a_provider_without_an_entry_refuses_a_call_during_a_stop_as_at_any_other_time() {
+    let world = world();
+    let vault = world.provider("vault", VAULT);
+    let plugin = unentered(&world.user(
+        "notes",
+        &notes(
+            "async () => { try { await vault.keep(\"draft\"); } catch (error) { await tx.storage.write(\"refused\", error instanceof Error ? error.message : String(error)); } }",
+        ),
+        &vault,
+    ));
+    let _notes = world.start(&plugin);
+    world.stopping.quit(None);
+    assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
+    assert_eq!(
+        world.stored("notes", "refused"),
+        Some(Value::from(NO_ENTRY).to_string())
+    );
+    assert_eq!(world.started(), ["notes"]);
+}
+
+#[test]
+fn a_provider_that_loses_its_entry_answers_every_user_until_the_stop_has_ended() {
+    let world = world();
+    let vault = world.provider("vault", VAULT);
+    let plugin = world.user(
+        "notes",
+        &notes("async () => { await tx.sleep(500); await vault.keep(\"draft\"); }"),
+        &vault,
+    );
+    let mut reloaded = world.start(&plugin);
+    let mut other = world.start(&world.user("other", NOTES, &vault));
+    for handle in [&mut reloaded, &mut other] {
+        press(handle, "ping").expect("the provider is called");
+        assert_eq!(shown(handle), "pong");
+    }
+    assert!(world.stopping.reload(&plugin));
+    assert!(matches!(world.halt(None), Halted::Waiting(Some(_))));
+    press(&mut other, "nosuch").expect("the running provider is called during the stop");
+    assert_eq!(
+        shown(&mut other),
+        "rejected the provider offers no function named nosuch"
+    );
+    world.clock.at(500);
+    assert_eq!(world.settle(None), Halted::Reload(plugin.identity.clone()));
+    assert_eq!(
+        world.stored("vault", "kept"),
+        Some(String::from("\"draft\""))
+    );
+    let mut reloaded =
+        block_on(world.routed.reload(&unentered(&plugin))).expect("notes starts afresh");
+    for handle in [&mut reloaded, &mut other] {
+        press(handle, "ping").expect("the call is made");
+        assert_eq!(shown(handle), format!("rejected {NO_ENTRY}"));
+    }
+    assert_eq!(world.started(), ["notes", "other", "vault", "notes"]);
+    assert_eq!(world.lines(), Vec::<String>::new());
 }

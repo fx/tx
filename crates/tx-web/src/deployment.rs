@@ -164,6 +164,7 @@ impl Deployed {
                 name: found.plugin.name.clone(),
                 marketplace: read[found.marketplace].name.clone(),
                 description: found.plugin.description.clone(),
+                entry: found.plugin.entry.is_some(),
             })
             .collect()
     }

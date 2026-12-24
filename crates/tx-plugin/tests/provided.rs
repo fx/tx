@@ -127,7 +127,7 @@ impl Market {
                 plugin: name.to_owned(),
             },
             marketplace: self.0.path().to_path_buf(),
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             ..Plugin::default()
         }
     }
@@ -160,6 +160,7 @@ fn listing() -> Vec<PluginInfo> {
             name: name.to_owned(),
             marketplace: String::from("tools"),
             description: None,
+            entry: true,
         })
         .collect()
 }
@@ -574,7 +575,7 @@ fn a_dialog_the_caller_asks_for_still_reaches_its_session() {
         "const provider = tx.use<Record<string, () => Promise<unknown>>>(\"provider\");\ntx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => { void provider.count().then(() => tx.input({ message: \"Name\" })); } });\n",
     );
     let mut plugin = fixture.market.caller("tools", "asker");
-    plugin.entry = String::from("asker.ts");
+    plugin.entry = Some(String::from("asker.ts"));
     let mut asker = start(&fixture.routed, &plugin);
     assert_eq!(block_on(asker.show(true)), Ok(()));
     let key = json!({ "key": "k", "ctrl": false, "alt": false, "shift": false, "meta": false });

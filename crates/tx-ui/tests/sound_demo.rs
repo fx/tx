@@ -91,7 +91,7 @@ impl Rig {
             Launch {
                 plugin: Plugin {
                     marketplace: demo(),
-                    entry: String::from("index.ts"),
+                    entry: Some(String::from("index.ts")),
                     grant,
                     ..Plugin::default()
                 },

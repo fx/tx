@@ -315,3 +315,24 @@ fn a_refused_marketplace_owns_no_name() {
         "{overridden:?}"
     );
 }
+
+#[test]
+fn a_plugin_with_only_a_browser_module_is_listed_and_owns_its_name() {
+    let sandbox = Sandbox::new();
+    local(
+        &sandbox,
+        "alpha",
+        &manifest(r#"{"name": "notes", "web": "plugins/notes/index.ts"}"#),
+    );
+    local(
+        &sandbox,
+        "beta",
+        &manifest(&plugin("notes", "plugins/notes/index.ts")),
+    );
+    let outcome = sandbox.run(&["list"]);
+    let lines: Vec<_> = outcome.out.lines().collect();
+    assert_eq!(
+        (lines[1], lines[3]),
+        ("  notes", "  notes (hidden by marketplace alpha's)")
+    );
+}

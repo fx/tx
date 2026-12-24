@@ -1155,6 +1155,7 @@ impl Engine for Web {
     }
 
     async fn start(&self, plugin: &Plugin) -> Result<WebIsolate, Failure> {
+        let entry = plugin.entry()?;
         let deployment = Deployment::at(&plugin.marketplace);
         let limits = self.limits.of(&plugin.grant);
         let completions = Completions::default();
@@ -1164,7 +1165,7 @@ impl Engine for Web {
             completed(&answered, completion, notify.as_ref());
         });
         let page = Page {
-            gate: Gate::new(plugin.grant.clone(), Target::Web),
+            gate: Gate::of(plugin, Target::Web),
             stop: self.stopping.as_ref().map(|stopping| Stop {
                 stopping: Arc::clone(stopping),
                 identity: plugin.identity.clone(),
@@ -1181,15 +1182,9 @@ impl Engine for Web {
             clock: Rc::clone(&self.clock),
             output: Output::new(reply),
         };
-        let script = Script::prepare(
-            &deployment,
-            &plugin.entry,
-            &self.version,
-            limits,
-            &page.verdicts(),
-        )
-        .await?
-        .providing(plugin.provides);
+        let script = Script::prepare(&deployment, entry, &self.version, limits, &page.verdicts())
+            .await?
+            .providing(plugin.provides);
         let mut isolate = spawn(script, limits, page)?;
         let watchdog = js_sys::Date::now() + Script::START_UP.as_secs_f64() * 1000.0;
         match isolate.receive(watchdog, Script::stalled()).await {

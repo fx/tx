@@ -84,7 +84,7 @@ fn described(plugin: &Plugin) -> String {
         plugin.identity.marketplace,
         plugin.identity.plugin,
         plugin.marketplace.display(),
-        plugin.entry,
+        plugin.entry.as_deref().unwrap_or("none"),
         plugin.provides,
         plugin.grant,
         uses.join(" ")

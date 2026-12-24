@@ -227,3 +227,34 @@ fn a_deployed_marketplace_is_refused_without_naming_a_remedy_the_web_lacks() {
         Compatibility::Compatible
     );
 }
+
+#[test]
+fn a_claim_without_an_entry_claims_nothing_and_the_next_one_wins() {
+    let sandbox = Sandbox::new();
+    add(
+        &sandbox,
+        "alpha",
+        r#"{"name": "clock", "web": "index.ts", "home": true}"#,
+    );
+    let claimed = || {
+        let catalog = Catalog::read(&sandbox.store(), &sandbox.environment(), VERSION)
+            .expect("the catalog is read");
+        named(catalog.claims().home)
+    };
+    assert_eq!(claimed(), None);
+    add(
+        &sandbox,
+        "beta",
+        r#"{"name": "menu", "entry": "index.ts", "home": true}"#,
+    );
+    assert_eq!(claimed(), Some((1, String::from("menu"))));
+    let listing = sandbox.run(&["list"]);
+    let lines: Vec<_> = listing.out.lines().collect();
+    assert_eq!(
+        (lines[1], lines[3]),
+        (
+            "  clock (its home screen claim has no effect: it declares no entry)",
+            "  menu (has the home screen)"
+        )
+    );
+}

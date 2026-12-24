@@ -622,6 +622,9 @@ fn home_status(catalog: &Catalog, claims: &Claims<'_>, index: usize, plugin: &st
     if claims.home.as_ref().is_some_and(is) {
         return String::from(" (has the home screen)");
     }
+    if claims.screenless.iter().any(is) {
+        return String::from(" (its home screen claim has no effect: it declares no entry)");
+    }
     if !claims.lost.iter().any(is) {
         return String::new();
     }

@@ -1,8 +1,8 @@
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
 use tx_market::manifest::{
-    Capabilities, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError, Origins,
-    RESPONSE_CEILING, RESPONSE_DEFAULT,
+    Capabilities, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError, Module,
+    Origins, RESPONSE_CEILING, RESPONSE_DEFAULT,
 };
 
 use crate::support::{Sandbox, manifest, plugin};
@@ -38,7 +38,10 @@ fn a_manifest_names_its_plugins_in_order() {
     assert_eq!(names, ["a", "b"]);
     assert_eq!(parsed.plugins[1].description.as_deref(), Some("Bee"));
     assert!(parsed.plugins[1].home);
-    assert_eq!(parsed.plugins[1].directory(), PathBuf::from("c"));
+    assert_eq!(
+        parsed.plugins[1].entry_directory(),
+        Some(PathBuf::from("c"))
+    );
     assert!(parsed.plugins[0].provides.is_none() && parsed.plugins[0].uses.is_empty());
     assert!(parsed.version.is_none() && parsed.tx.is_none());
 }
@@ -654,4 +657,174 @@ fn the_manifest_file_itself_must_resolve_inside_the_marketplace() {
         Manifest::load(&sandbox.path("absent")),
         Err(ManifestError::Path(message)) if message.contains("cannot be resolved")
     ));
+}
+
+fn web(declared: &str) -> String {
+    manifest(&format!(r#"{{"name": "clock", "web": {declared}}}"#))
+}
+
+#[test]
+fn a_plugin_carries_an_entry_a_browser_module_or_both() {
+    let parsed = Manifest::parse(
+        manifest(
+            r#"{"name": "a", "entry": "a/index.ts"},
+               {"name": "b", "web": "./b/../c/page.ts"},
+               {"name": "c", "entry": "c/index.ts", "web": {
+                   "module": "pages/c.ts",
+                   "styles": ["styles/one.css", "two.css"],
+                   "types": "types/c.d.ts",
+                   "sandbox": true
+               }},
+               {"name": "d", "web": {"module": "d.ts", "sandbox": false}}"#,
+        )
+        .as_bytes(),
+    )
+    .expect("a valid manifest");
+    let module = |module: &str| Module {
+        module: module.to_owned(),
+        styles: Vec::new(),
+        types: None,
+        sandbox: false,
+    };
+    let declared: Vec<_> = parsed
+        .plugins
+        .iter()
+        .map(|plugin| (plugin.entry.as_deref(), plugin.web.clone()))
+        .collect();
+    assert_eq!(
+        declared,
+        [
+            (Some("a/index.ts"), None),
+            (None, Some(module("./b/../c/page.ts"))),
+            (
+                Some("c/index.ts"),
+                Some(Module {
+                    module: String::from("pages/c.ts"),
+                    styles: vec![String::from("styles/one.css"), String::from("two.css")],
+                    types: Some(String::from("types/c.d.ts")),
+                    sandbox: true,
+                })
+            ),
+            (None, Some(module("d.ts"))),
+        ]
+    );
+    assert_eq!(parsed.plugins[1].entry_directory(), None);
+    assert_eq!(parsed.plugins[1].directories(), [PathBuf::from("c")]);
+    assert_eq!(
+        parsed.plugins[2].directories(),
+        ["c", "pages", "styles", "", "types"].map(PathBuf::from)
+    );
+    assert_eq!(
+        content_error(&manifest(r#"{"name": "a"}"#)),
+        "plugins[0]: must carry an entry, a web, or both"
+    );
+    assert_eq!(
+        content_error(&manifest(r#"{"name": "a", "entry": null, "web": "a.ts"}"#)),
+        "plugins[0].entry: must be a non-empty relative path inside the marketplace"
+    );
+}
+
+#[test]
+fn a_browser_module_of_any_other_shape_is_refused() {
+    for shape in ["1", "null", "true", "[\"a.ts\"]"] {
+        assert_eq!(
+            content_error(&web(shape)),
+            "plugins[0].web: must be a path or an object carrying a module",
+            "{shape}"
+        );
+    }
+    let path = "a non-empty relative path inside the marketplace";
+    for (declared, expected) in [
+        ("{}", format!("module: must be {path}")),
+        (r#"{"module": 1}"#, format!("module: must be {path}")),
+        (
+            r#"{"module": "a.ts", "style": ["a.css"]}"#,
+            String::from("style: is not a member of web this tx knows"),
+        ),
+        (
+            r#"{"module": "a.ts", "styles": []}"#,
+            format!("styles: must be a non-empty array of {path}"),
+        ),
+        (
+            r#"{"module": "a.ts", "styles": "a.css"}"#,
+            format!("styles: must be a non-empty array of {path}"),
+        ),
+        (
+            r#"{"module": "a.ts", "styles": ["a.css", 1]}"#,
+            format!("styles[1]: must be {path}"),
+        ),
+        (
+            r#"{"module": "a.ts", "types": ["a.d.ts"]}"#,
+            format!("types: must be {path}"),
+        ),
+        (
+            r#"{"module": "a.ts", "sandbox": "yes"}"#,
+            String::from("sandbox: must be a boolean"),
+        ),
+    ] {
+        assert_eq!(
+            content_error(&web(declared)),
+            format!("plugins[0].web.{expected}"),
+            "{declared}"
+        );
+    }
+    for outside in ["", "/etc/passwd", "a/../../outside.ts"] {
+        for (declared, field) in [
+            (format!(r#""{outside}""#), "web"),
+            (format!(r#"{{"module": "{outside}"}}"#), "web.module"),
+            (
+                format!(r#"{{"module": "a.ts", "styles": ["{outside}"]}}"#),
+                "web.styles[0]",
+            ),
+            (
+                format!(r#"{{"module": "a.ts", "types": "{outside}"}}"#),
+                "web.types",
+            ),
+        ] {
+            assert_eq!(
+                content_error(&web(&declared)),
+                format!("plugins[0].{field}: must be {path}")
+            );
+        }
+    }
+}
+
+#[test]
+fn every_file_a_browser_module_names_must_resolve_inside_the_marketplace() {
+    let sandbox = Sandbox::new();
+    sandbox.write("outside.ts", "");
+    let root = sandbox.directory("market", &[("a.ts", ""), ("dir/x", "")]);
+    symlink(sandbox.path("outside.ts"), root.join("escape.ts")).expect("a symbolic link");
+    let load = |declared: &str| {
+        fs::create_dir_all(root.join(".tx")).expect("a manifest directory");
+        fs::write(root.join(MANIFEST), web(declared)).expect("a manifest");
+        Manifest::load(&root)
+    };
+    assert!(load(r#"{"module": "a.ts", "styles": ["a.ts"], "types": "a.ts"}"#).is_ok());
+    for (path, expected) in [
+        ("missing.ts", "does not resolve to a file"),
+        ("escape.ts", "resolves outside the marketplace"),
+        ("dir", "is not a regular file"),
+    ] {
+        for (declared, field) in [
+            (format!(r#""{path}""#), "web.module"),
+            (
+                format!(r#"{{"module": "a.ts", "styles": ["a.ts", "{path}"]}}"#),
+                "web.styles[1]",
+            ),
+            (
+                format!(r#"{{"module": "a.ts", "types": "{path}"}}"#),
+                "web.types",
+            ),
+        ] {
+            let message = match load(&declared) {
+                Err(ManifestError::Path(message)) => message,
+                other => panic!("expected a path error for {declared}, got {other:?}"),
+            };
+            assert!(
+                message.starts_with(&format!("plugins[0].{field} {path:?}: {expected}")),
+                "{message}"
+            );
+        }
+    }
 }

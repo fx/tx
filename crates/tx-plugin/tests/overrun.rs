@@ -106,7 +106,7 @@ fn host() {
     let mut isolate = Desktop::new("3.0.0-test", Limits::default())
         .start(&Plugin {
             marketplace: market.path().to_path_buf(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             grant: Grant {
                 exec: vec![FLOOD.to_owned()],
                 ..Grant::default()

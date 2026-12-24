@@ -108,9 +108,18 @@ pub struct Use {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Module {
+    pub module: String,
+    pub styles: Vec<String>,
+    pub types: Option<String>,
+    pub sandbox: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
     pub name: String,
-    pub entry: String,
+    pub entry: Option<String>,
+    pub web: Option<Module>,
     pub description: Option<String>,
     pub home: bool,
     pub capabilities: Capabilities,
@@ -118,21 +127,50 @@ pub struct Plugin {
     pub uses: Vec<Use>,
 }
 
+fn directory(path: &str) -> PathBuf {
+    let mut directory = PathBuf::new();
+    for component in Path::new(path).components() {
+        match component {
+            Component::Normal(part) => directory.push(part),
+            Component::ParentDir => {
+                directory.pop();
+            }
+            _ => {}
+        }
+    }
+    directory.pop();
+    directory
+}
+
 impl Plugin {
-    #[must_use]
-    pub fn directory(&self) -> PathBuf {
-        let mut directory = PathBuf::new();
-        for component in Path::new(&self.entry).components() {
-            match component {
-                Component::Normal(part) => directory.push(part),
-                Component::ParentDir => {
-                    directory.pop();
-                }
-                _ => {}
+    fn files(&self) -> Vec<(String, &str)> {
+        let mut files = Vec::new();
+        if let Some(entry) = &self.entry {
+            files.push((String::from("entry"), entry.as_str()));
+        }
+        if let Some(web) = &self.web {
+            files.push((String::from("web.module"), web.module.as_str()));
+            for (index, style) in web.styles.iter().enumerate() {
+                files.push((format!("web.styles[{index}]"), style.as_str()));
+            }
+            if let Some(types) = &web.types {
+                files.push((String::from("web.types"), types.as_str()));
             }
         }
-        directory.pop();
-        directory
+        files
+    }
+
+    #[must_use]
+    pub fn entry_directory(&self) -> Option<PathBuf> {
+        self.entry.as_deref().map(directory)
+    }
+
+    #[must_use]
+    pub fn directories(&self) -> Vec<PathBuf> {
+        self.files()
+            .into_iter()
+            .map(|(_, path)| directory(path))
+            .collect()
     }
 }
 
@@ -391,12 +429,12 @@ fn uses(value: &Value, field: &str, own: &str) -> Check<Vec<Use>> {
     Ok(used)
 }
 
-fn is_contained(entry: &str) -> bool {
-    if entry.is_empty() || entry.contains('\0') {
+fn is_contained(path: &str) -> bool {
+    if path.is_empty() || path.contains('\0') {
         return false;
     }
     let mut depth = 0usize;
-    for component in Path::new(entry).components() {
+    for component in Path::new(path).components() {
         match component {
             Component::Normal(_) => depth += 1,
             Component::CurDir => {}
@@ -408,6 +446,56 @@ fn is_contained(entry: &str) -> bool {
         }
     }
     true
+}
+
+const CONTAINED: &str = "a non-empty relative path inside the marketplace";
+
+fn contained(value: &Value, field: &str) -> Check<String> {
+    value
+        .as_str()
+        .filter(|path| is_contained(path))
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{field}: must be {CONTAINED}"))
+}
+
+fn web(value: &Value, field: &str) -> Check<Module> {
+    let mut module = Module {
+        module: String::new(),
+        styles: Vec::new(),
+        types: None,
+        sandbox: false,
+    };
+    let members = match value {
+        Value::String(_) => {
+            module.module = contained(value, field)?;
+            return Ok(module);
+        }
+        Value::Object(members) => members,
+        _ => {
+            return Err(format!(
+                "{field}: must be a path or an object carrying a module"
+            ));
+        }
+    };
+    module.module = contained(
+        members.get("module").unwrap_or(&Value::Null),
+        &format!("{field}.module"),
+    )?;
+    for (name, member) in members {
+        let field = format!("{field}.{name}");
+        match name.as_str() {
+            "module" => {}
+            "styles" => module.styles = list(member, &field, is_contained, CONTAINED)?,
+            "types" => module.types = Some(contained(member, &field)?),
+            "sandbox" => {
+                module.sandbox = member
+                    .as_bool()
+                    .ok_or_else(|| format!("{field}: must be a boolean"))?;
+            }
+            _ => return Err(format!("{field}: is not a member of web this tx knows")),
+        }
+    }
+    Ok(module)
 }
 
 fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) -> Check<Plugin> {
@@ -444,14 +532,16 @@ fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) ->
             "{field}.name: {name:?} is already declared by plugins[{earlier}]"
         ));
     }
-    let entry = object
-        .get("entry")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if !is_contained(entry) {
-        return Err(format!(
-            "{field}.entry: must be a non-empty relative path inside the marketplace"
-        ));
+    let entry = match object.get("entry") {
+        Some(value) => Some(contained(value, &format!("{field}.entry"))?),
+        None => None,
+    };
+    let web = match object.get("web") {
+        Some(value) => Some(web(value, &format!("{field}.web"))?),
+        None => None,
+    };
+    if entry.is_none() && web.is_none() {
+        return Err(format!("{field}: must carry an entry, a web, or both"));
     }
     let description = match object.get("description") {
         Some(value) => Some(string(value, &format!("{field}.description"), "a string")?.to_owned()),
@@ -476,7 +566,8 @@ fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) ->
     };
     Ok(Plugin {
         name: name.to_owned(),
-        entry: entry.to_owned(),
+        entry,
+        web,
         description,
         home,
         capabilities,
@@ -545,21 +636,23 @@ impl Manifest {
         Self::parse(&text)
     }
 
-    pub fn check_entries(&self, root: &Path) -> Result<(), ManifestError> {
+    pub fn check_files(&self, root: &Path) -> Result<(), ManifestError> {
         let resolved_root = resolve_root(root)?;
         for (index, plugin) in self.plugins.iter().enumerate() {
-            resolve_file(
-                &resolved_root,
-                &resolved_root.join(&plugin.entry),
-                &format!("plugins[{index}].entry {:?}", plugin.entry),
-            )?;
+            for (field, path) in plugin.files() {
+                resolve_file(
+                    &resolved_root,
+                    &resolved_root.join(path),
+                    &format!("plugins[{index}].{field} {path:?}"),
+                )?;
+            }
         }
         Ok(())
     }
 
     pub fn load(root: &Path) -> Result<Self, ManifestError> {
         let manifest = Self::read(root)?;
-        manifest.check_entries(root)?;
+        manifest.check_files(root)?;
         Ok(manifest)
     }
 }

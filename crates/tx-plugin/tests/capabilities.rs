@@ -153,11 +153,13 @@ fn listing() -> Vec<PluginInfo> {
             name: String::from("notes"),
             marketplace: String::from("tools"),
             description: Some(String::from("Keeps notes")),
+            entry: true,
         },
         PluginInfo {
             name: String::from("board"),
             marketplace: String::from("tools"),
             description: None,
+            entry: false,
         },
     ]
 }
@@ -181,7 +183,7 @@ impl Rig {
         let isolate = engine
             .start(&Plugin {
                 marketplace: market.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant,
                 ..Plugin::default()
             })
@@ -359,8 +361,8 @@ fn a_key_or_command_that_awaits_capabilities_one_after_another_sees_each_result(
     }
     assert_eq!(rig.isolate.resume(), Ok(false));
     let listed = json!({ "listed": [
-        { "name": "notes", "marketplace": "tools", "description": "Keeps notes" },
-        { "name": "board", "marketplace": "tools" }
+        { "name": "notes", "marketplace": "tools", "description": "Keeps notes", "entry": true },
+        { "name": "board", "marketplace": "tools", "entry": false }
     ], "frozen": true });
     assert_eq!(rig.shown(), json!({ "ok": listed }));
     let out = rig.command(&order);
@@ -520,8 +522,8 @@ fn plugins_are_listed_and_opened_only_from_a_key_on_screen() {
     assert_eq!(
         rig.act(&json!({ "list": true })),
         json!({ "ok": { "listed": [
-            { "name": "notes", "marketplace": "tools", "description": "Keeps notes" },
-            { "name": "board", "marketplace": "tools" }
+            { "name": "notes", "marketplace": "tools", "description": "Keeps notes", "entry": true },
+            { "name": "board", "marketplace": "tools", "entry": false }
         ], "frozen": true } })
     );
     assert_eq!(
@@ -544,8 +546,8 @@ fn plugins_are_listed_and_opened_only_from_a_key_on_screen() {
     assert_eq!(
         serde_json::from_str::<Value>(&rig.command(&json!({ "list": true }))[0]).expect("JSON"),
         json!({ "ok": { "listed": [
-            { "name": "notes", "marketplace": "tools", "description": "Keeps notes" },
-            { "name": "board", "marketplace": "tools" }
+            { "name": "notes", "marketplace": "tools", "description": "Keeps notes", "entry": true },
+            { "name": "board", "marketplace": "tools", "entry": false }
         ], "frozen": true } })
     );
     assert_eq!(rig.isolate.effects(), []);
@@ -1289,7 +1291,7 @@ fn loaded(grant: Grant, source: &str) -> Result<DesktopIsolate, tx_plugin::Failu
     .serving(None, Arc::new(listing))
     .start(&Plugin {
         marketplace: market.path().to_path_buf(),
-        entry: String::from("index.ts"),
+        entry: Some(String::from("index.ts")),
         grant,
         ..Plugin::default()
     })

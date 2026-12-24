@@ -136,7 +136,7 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
                     plugin: name.to_owned(),
                 },
                 marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
-                entry: entry.to_owned(),
+                entry: Some(entry.to_owned()),
                 grant: tx_plugin::Grant::default(),
                 ..Plugin::default()
             },
@@ -377,7 +377,7 @@ fn launched(marketplace: &str, entry: &str, name: &str) -> Launch {
                 plugin: name.to_owned(),
             },
             marketplace: PathBuf::from(DEPLOYMENT).join(marketplace),
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         },
@@ -555,11 +555,13 @@ fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
                 name: String::from("launcher"),
                 marketplace: String::from("alpha"),
                 description: Some(String::from("Starts things")),
+                entry: true,
             },
             PluginInfo {
                 name: String::from("provider"),
                 marketplace: String::from("alpha"),
                 description: None,
+                entry: true,
             },
         ]
     );
@@ -781,4 +783,32 @@ fn a_plugin_approved_for_raised_bounds_launches_with_them_in_bytes() {
     granted.plugin.grant.memory = Some(256 * 1024 * 1024);
     granted.plugin.grant.response = Some(16 * 1024 * 1024);
     assert_eq!(deployed.open("large"), Opening::Launch(granted));
+}
+
+#[test]
+fn a_deployment_of_a_manifest_alone_offers_a_plugin_without_an_entry() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [
+            { "name": "clock", "web": { "module": "clock/page.ts", "styles": ["clock/page.css"] }, "home": true },
+            { "name": "board", "entry": "b.ts" }
+        ] }),
+    )]);
+    let (start, deployed) = read(&site, "?plugin=clock", &Kept::default());
+    assert_eq!(start.home, Home::Unclaimed);
+    let mut clock = launched("alpha", "", "clock");
+    clock.plugin.entry = None;
+    assert_eq!(start.first, First::Plugin(clock));
+    let listed: Vec<_> = deployed
+        .plugins()
+        .into_iter()
+        .map(|plugin| (plugin.name, plugin.entry))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (String::from("clock"), false),
+            (String::from("board"), true)
+        ]
+    );
 }

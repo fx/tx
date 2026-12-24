@@ -677,7 +677,7 @@ impl Engine for Desktop {
 impl Desktop {
     fn host(&self, plugin: &Plugin, stop: Option<Stop>) -> Host {
         Host::new(
-            Gate::new(plugin.grant.clone(), Target::Desktop),
+            Gate::of(plugin, Target::Desktop),
             self.notify.clone(),
             Arc::clone(&self.listing),
             self.shelf.clone(),
@@ -689,8 +689,9 @@ impl Desktop {
 
     pub fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
         let limits = self.limits.of(&plugin.grant);
+        let entry = plugin.entry()?;
         let marketplace = Marketplace::open(&plugin.marketplace, limits.memory)?;
-        let entry = marketplace.entry(&plugin.entry)?;
+        let entry = marketplace.entry(entry)?;
         let (runtime, context, slice) = Runtime::new()
             .and_then(|runtime| {
                 runtime.set_memory_limit(limits.memory);

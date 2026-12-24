@@ -63,7 +63,7 @@ impl Rig {
             Launch {
                 plugin: Plugin {
                     marketplace: market.path().to_path_buf(),
-                    entry: entry.to_owned(),
+                    entry: Some(entry.to_owned()),
                     grant,
                     ..Plugin::default()
                 },

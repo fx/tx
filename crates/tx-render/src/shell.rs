@@ -183,7 +183,10 @@ impl Shell {
             self.images.clear();
             let woken = self.woken.clone();
             self.shown = showing.map(|(plugin, run)| Shown {
-                assets: Arc::new(Assets::new(&plugin.marketplace, &plugin.entry)),
+                assets: Arc::new(Assets::new(
+                    &plugin.marketplace,
+                    plugin.entry.as_deref().unwrap_or_default(),
+                )),
                 loader: Loader::new(
                     Pictures::new(),
                     plugin.grant.images.clone(),

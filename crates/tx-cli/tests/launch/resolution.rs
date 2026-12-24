@@ -357,3 +357,31 @@ fn a_withheld_plugin_is_reported_with_its_remedy_and_runs_once_approved() {
         "{listed:?}"
     );
 }
+
+#[test]
+fn a_plugin_with_only_a_browser_module_exits_1_and_loads_nothing_once_nothing_withholds_it() {
+    let sandbox = Sandbox::new();
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "clock", "web": "clock.ts", "capabilities": {"storage": true}}"#,
+        &[("clock.ts", "this is not TypeScript")],
+    );
+    let withheld = sandbox.run(&["clock"]);
+    assert_eq!(withheld.code, Some(1), "{withheld:?}");
+    assert!(
+        withheld
+            .err
+            .starts_with("tx: plugin clock of marketplace tools is withheld"),
+        "{withheld:?}"
+    );
+    sandbox.approved("tools");
+    let ran = sandbox.run(&["clock", "argument"]);
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (
+            Some(1),
+            "",
+            "tx: clock has no screen or command: it declares only a browser module\n"
+        )
+    );
+}

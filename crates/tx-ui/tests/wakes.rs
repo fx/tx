@@ -43,7 +43,7 @@ impl Market {
         Launch {
             plugin: Plugin {
                 marketplace: self.directory.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: Grant {
                     plugins: true,
                     ..Grant::default()

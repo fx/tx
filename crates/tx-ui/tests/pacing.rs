@@ -134,7 +134,7 @@ fn launch() -> Launch {
     Launch {
         plugin: Plugin {
             marketplace: PathBuf::new(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         },

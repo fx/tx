@@ -391,7 +391,13 @@ impl<E: Engine + Clone> Sessions<E> {
 
     pub async fn home(&mut self) {
         match &self.home {
-            Home::Claimed(launch) => self.open(launch.clone()).await,
+            Home::Claimed(launch) if self.kept(&launch.name).is_some() => {
+                self.open(launch.clone()).await;
+            }
+            Home::Claimed(launch) => {
+                let opening = self.directory.open(&launch.name);
+                self.go(opening).await;
+            }
             Home::Approval(approval) => {
                 let opening = self.directory.open(&approval.name);
                 self.go(opening).await;

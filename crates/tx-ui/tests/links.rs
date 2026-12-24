@@ -86,7 +86,7 @@ impl Market {
                 plugin: name.to_owned(),
             },
             marketplace: self.directory.path().to_path_buf(),
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             ..Plugin::default()
         }
     }
