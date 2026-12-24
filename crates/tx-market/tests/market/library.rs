@@ -126,6 +126,17 @@ fn a_clone_is_listed_as_committed_and_withheld_as_checked_out() {
     );
     fs::write(checkout.join(MANIFEST), edited).expect("an edit");
     assert_eq!(listed(&sandbox, "tools"), expected(json!(["notes"])));
+    let invalid = manifest(r#"{"name": "notes", "entry": "a.ts", "capabilities": {"secret": 1}}"#);
+    fs::write(checkout.join(MANIFEST), &invalid).expect("an invalid edit");
+    let told = |words: &str| {
+        let problem = listed(&sandbox, "tools")["problem"].to_string();
+        assert!(problem.contains(words), "{problem}");
+    };
+    told("secret");
+    fs::write(checkout.join(".git/secret.json"), invalid).expect("a file");
+    fs::remove_file(checkout.join(MANIFEST)).expect("removed");
+    symlink("../.git/secret.json", checkout.join(MANIFEST)).expect("a link");
+    told(".tx/config.json does not resolve to a file");
 }
 
 #[test]
@@ -133,7 +144,9 @@ fn every_marketplace_is_listed_whatever_its_state() {
     let sandbox = Sandbox::new();
     assert_eq!(list(&sandbox, &SystemGit), Ok(json!([])));
     let notes = notes();
-    for name in ["file", "gone", "invalid", "linked", "live", "outside"] {
+    for name in [
+        "file", "gone", "hidden", "invalid", "linked", "live", "outside",
+    ] {
         refer(&sandbox, name, &files(&notes));
     }
     let later = format!(r#"{{"tx": ">=99", {}"#, &notes[1..]);
@@ -151,6 +164,11 @@ fn every_marketplace_is_listed_whatever_its_state() {
     )
     .expect("moved");
     symlink("../.git/moved.json", work(&format!("linked/{MANIFEST}"))).expect("a link");
+    let secret =
+        r#"{"plugins": [{"name": "a", "entry": "a.ts", "capabilities": {"secret": true}}]}"#;
+    sandbox.write("work/hidden/.git/secret.json", secret);
+    fs::remove_file(work(&format!("hidden/{MANIFEST}"))).expect("removed");
+    symlink("../.git/secret.json", work(&format!("hidden/{MANIFEST}"))).expect("a link");
     fs::rename(
         work(&format!("outside/{MANIFEST}")),
         sandbox.path("outside.json"),
@@ -173,20 +191,19 @@ fn every_marketplace_is_listed_whatever_its_state() {
         json!([
             broken("file", true, "the path it refers to is no longer a directory"),
             broken("gone", true, "the directory it refers to no longer exists"),
-            broken("invalid", true, all[2]["problem"].as_str().expect("a problem")),
-            { "name": "later", "live": true, "manifest": serde_json::from_str::<Value>(&later).expect("JSON"), "withheld": [], "problem": all[3]["problem"] },
+            broken("hidden", true, ".tx/config.json does not resolve to a file"),
+            broken("invalid", true, ".tx/config.json is not valid JSON"),
+            { "name": "later", "live": true, "manifest": serde_json::from_str::<Value>(&later).expect("JSON"), "withheld": [], "problem": all[4]["problem"] },
             { "name": "linked", "live": true, "withheld": [], "problem": ".tx/config.json does not resolve to a file" },
             { "name": "live", "live": true, "manifest": parsed, "withheld": [] },
             broken("looping", true, "the directory it refers to cannot be inspected"),
-            broken("outside", true, "invalid manifest .tx/config.json: .tx/config.json: resolves outside the marketplace"),
-            broken("plain", false, "no manifest at .tx/config.json"),
+            broken("outside", true, ".tx/config.json resolves outside the marketplace"),
+            broken("plain", false, "Git finds no commit installed"),
             broken("stray", false, "it is neither a checkout nor a reference to a directory"),
         ])
     );
-    for (index, words) in [(2, "not valid JSON"), (3, "requires tx >=99")] {
-        let problem = all[index]["problem"].as_str().expect("a problem");
-        assert!(problem.contains(words), "{problem}");
-    }
+    let refused = all[4]["problem"].as_str().expect("a problem");
+    assert!(refused.contains("requires tx >=99"), "{refused}");
 }
 
 #[test]
@@ -463,6 +480,7 @@ fn a_commit_gives_the_same_bytes_whatever_the_checkout_holds() {
     sandbox.commit(&author, &[(path, "third")]);
     sandbox.git(&checkout, &["fetch", "--quiet", "origin"]);
     let third = head(&sandbox, &author);
+    sandbox.git(&checkout, &["replace", &third, &second]);
     assert_eq!(
         at(&third),
         Err(format!(

@@ -35,6 +35,7 @@ tx.provide({
   listed: async () => (await tx.plugins.list()).map((plugin) => plugin.name),
   count: () => { counted += 1; return counted; },
   installed: async () => (await tx.marketplaces.list()).map((marketplace) => marketplace.name),
+  stocked: async () => Array.from(await tx.marketplaces.read({ marketplace: "tools", path: "a.bin" })),
 });
 tx.mount({ view: () => ({ type: "text", text: String(counted) }), key: () => { counted += 1; } });
 "#;
@@ -175,7 +176,7 @@ impl Library for Stock {
     }
 
     fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
-        Ok(Vec::new())
+        Ok(vec![0, 255])
     }
 }
 
@@ -272,13 +273,16 @@ fn one_plugin_uses_another_loaded_on_the_first_call_and_receives_a_copy() {
 #[test]
 fn a_provider_reads_marketplaces_with_its_own_approval() {
     let fixture = fixture();
-    let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
-    press(&mut caller, "installed", &json!([]));
-    while shown(&mut caller) == "none" {
-        fixture.woken.recv().expect("the list completes");
-        block_on(caller.resume()).expect("the provider continues");
+    let caller = fixture.market.caller("tools", "caller");
+    for (asked, expected) in [("installed", "[\"tools\"]"), ("stocked", "[0,255]")] {
+        let mut caller = start(&fixture.routed, &caller);
+        press(&mut caller, asked, &json!([]));
+        while shown(&mut caller) == "none" {
+            fixture.woken.recv().expect("the answer arrives");
+            block_on(caller.resume()).expect("the provider continues");
+        }
+        assert_eq!(shown(&mut caller), expected);
     }
-    assert_eq!(shown(&mut caller), "[\"tools\"]");
 }
 
 #[test]

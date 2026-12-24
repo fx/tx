@@ -362,6 +362,22 @@ fn browse_is_shown_recorded_and_withheld_until_approved() {
 }
 
 #[test]
+fn reading_marketplaces_through_a_provider_is_part_of_what_its_user_reaches() {
+    let manifest = parsed(
+        r#"{"plugins": [{"name": "shelf", "entry": "s.ts", "provides": {"version": "1.0.0"}, "capabilities": {"marketplaces": true}}, {"name": "viewer", "entry": "v.ts", "uses": {"shelf": "^1.0.0"}}]}"#,
+    );
+    let text = request("tools", &manifest, &Record::default()).text();
+    let reach = text
+        .iter()
+        .position(|line| line == "    uses shelf ^1.0.0 of marketplace tools, which can reach:")
+        .expect("the reach is shown");
+    assert_eq!(
+        text[reach + 1],
+        "      marketplaces: read every file of your installed marketplaces, private ones and local directories included, and update them from their remotes"
+    );
+}
+
+#[test]
 fn the_request_marks_only_what_is_new_since_the_last_approval() {
     let everything = declaring(
         r#"{"clipboard": true, "browse": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "audio": true, "plugins": true, "marketplaces": true}"#,

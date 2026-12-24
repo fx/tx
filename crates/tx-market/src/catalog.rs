@@ -33,6 +33,7 @@ pub struct Marketplace {
     pub cloned: bool,
     pub state: State,
     pub told: Option<String>,
+    pub reachable: bool,
 }
 
 impl Marketplace {
@@ -153,6 +154,7 @@ fn marketplace(
         ),
     };
     let cloned = installed.kind == Kind::Checkout;
+    let reachable = problem.is_none();
     let loaded = match problem {
         Some(problem) => Err(problem),
         None => Manifest::load(&installed.path).map_err(|error| Problem {
@@ -183,6 +185,7 @@ fn marketplace(
         cloned,
         state,
         told,
+        reachable,
     }
 }
 

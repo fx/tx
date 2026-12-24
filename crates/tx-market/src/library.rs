@@ -90,6 +90,14 @@ fn parsed(found: Result<Lookup, String>) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|_| format!("{MANIFEST} is not valid JSON"))
 }
 
+fn told(marketplace: &Marketplace) -> Option<String> {
+    let told = marketplace.told.clone()?;
+    Some(match contents(live(&marketplace.path, MANIFEST)) {
+        Ok(_) => told,
+        Err(problem) => format!("{MANIFEST} {problem}"),
+    })
+}
+
 impl Library<'_> {
     fn checkout<'a>(&'a self, path: &'a Path) -> Checkout<'a> {
         Checkout::offline(self.git, path, self.environment)
@@ -134,8 +142,12 @@ impl Library<'_> {
                     .map(|plugin| Value::from(plugin.name.clone()))
                     .collect();
                 let refusal = offerings[index].refusal.map(str::to_owned);
-                let problem = marketplace.told.clone().or(refusal);
-                let problem = problem.or_else(|| manifest.as_ref().err().cloned());
+                let problem = if marketplace.reachable {
+                    let unread = manifest.as_ref().err().cloned();
+                    unread.or_else(|| told(marketplace)).or(refusal)
+                } else {
+                    marketplace.told.clone()
+                };
                 let live = !marketplace.cloned && marketplace.source.is_some();
                 let mut members = Map::new();
                 members.insert("name".to_owned(), Value::from(marketplace.name.clone()));

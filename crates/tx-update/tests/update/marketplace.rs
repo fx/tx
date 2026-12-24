@@ -626,6 +626,9 @@ fn a_reader_is_told_of_the_commit_installed_while_an_update_runs_and_keeps_it_af
             git(&["update-ref", &format!("refs/tx/held/1-{first}"), &first]);
             git(&["update-ref", "-d", &held]);
             assert_eq!(reader.1(Some(&first)), old);
+            fs::write(checkout.join("plugins/notes/index.ts"), "edited").expect("an edit");
+            git(&["replace", &first, &next]);
+            assert_eq!(reader.1(Some(&first)), old);
             assert_eq!(sandbox.update(&server, &["tools"]).code, 0);
             let refused = format!(
                 "commit {first} of marketplace tools was not installed or is no longer kept"
