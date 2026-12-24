@@ -11,7 +11,7 @@ use oxc::{
     parser::Parser,
     span::{GetSpan, SourceType, Span},
     str::JSStr,
-    transformer::TransformOptions,
+    transformer::{Module, TransformOptions},
 };
 use serde_json::{Map, Value};
 
@@ -23,8 +23,9 @@ use crate::{
 pub const MODULE_STACK: usize = 256 * 1024 * 1024;
 const NESTING: usize = 10_000;
 const MARK: char = '\u{feff}';
-const PRAGMA: &str = "@jsx";
-const SOURCE: &str = "ImportSource";
+const SOURCE: &str = "@jsxImportSource";
+const CHOOSERS: [&str; 3] = ["@jsx", "@jsxFrag", "@jsxRuntime"];
+const SPACES: [char; 6] = [' ', '\t', '\r', '\n', '\u{b}', '\u{c}'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -132,17 +133,25 @@ impl Imports {
             .push((span, String::from_utf16_lossy(&units), dynamic));
     }
 
-    fn placed(mut self, path: &str, lines: &Lines<'_>) -> Vec<ModuleImport> {
+    fn placed(mut self, source: &str) -> Vec<ModuleImport> {
         self.found
             .sort_by_key(|(span, ..)| (span.is_empty(), span.start));
+        let (mut at, mut line, mut column) = (0, 1, 1);
         self.found
             .into_iter()
             .map(|(span, specifier, dynamic)| ModuleImport {
                 specifier,
                 dynamic,
                 place: (!span.is_empty()).then(|| {
-                    let position = lines.position(path, span.start);
-                    (position.line, position.column)
+                    let between = Span::new(at, span.start).source_text(source);
+                    at = span.start;
+                    for unit in between.encode_utf16() {
+                        column += 1;
+                        if unit == u16::from(b'\n') {
+                            (line, column) = (line + 1, 1);
+                        }
+                    }
+                    (line, column)
                 }),
             })
             .collect()
@@ -190,30 +199,41 @@ fn overnested(source: &str) -> Option<usize> {
     })
 }
 
+fn choosers(comment: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut offset = 0;
+    let mut value = false;
+    for piece in comment.split_inclusive(SPACES) {
+        let word = piece.trim_end_matches(SPACES);
+        let name = word.rsplit('*').next().unwrap_or(word);
+        if !value && CHOOSERS.contains(&name) {
+            found.push(offset + word.len() - name.len());
+        }
+        value = piece.ends_with([' ', '\t'])
+            && if value {
+                word.is_empty()
+            } else {
+                name == SOURCE
+            };
+        offset += piece.len();
+    }
+    found
+}
+
 fn automatic(source: &str, program: &Program<'_>) -> String {
-    let mut source = source.to_owned();
+    let mut hidden = source.to_owned();
     let end = program.body.first().map_or(0, |first| first.span().start);
     for comment in &program.comments {
-        let span = comment.span;
+        let span = comment.content_span();
         if span.start >= end {
             break;
         }
-        let marks: Vec<usize> = span
-            .source_text(&source)
-            .match_indices(PRAGMA)
-            .filter(|(at, _)| {
-                !span
-                    .source_text(&source)
-                    .get(at + PRAGMA.len()..)
-                    .is_some_and(|rest| rest.starts_with(SOURCE))
-            })
-            .map(|(at, _)| span.start as usize + at)
-            .collect();
-        for at in marks {
-            source.replace_range(at..=at, " ");
+        for at in choosers(span.source_text(source)) {
+            let at = span.start as usize + at;
+            hidden.replace_range(at..=at, " ");
         }
     }
-    source
+    hidden
 }
 
 pub fn module(path: &str, bytes: &[u8], dialect: Dialect) -> Result<Served, ModuleProblem> {
@@ -251,17 +271,18 @@ fn served(path: &str, bytes: &[u8], dialect: Dialect) -> Result<Served, Failure>
         imports.visit_program(&program);
         return Ok(Served {
             code: written.to_owned(),
-            imports: imports.placed(path, &lines),
+            imports: imports.placed(source),
         });
     }
     program.source_text = allocator.alloc_str(&automatic(source, &program));
     let mut options = TransformOptions::default();
     options.typescript.jsx_pragma = "".into();
     options.typescript.jsx_pragma_frag = "".into();
+    options.env.module = Module::Esm;
     transformed(path, &lines, &options, &allocator, &mut program)?;
     imports.visit_program(&program);
     Ok(Served {
         code: Codegen::new().build(&program).code,
-        imports: imports.placed(path, &lines),
+        imports: imports.placed(source),
     })
 }

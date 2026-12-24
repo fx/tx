@@ -99,6 +99,34 @@ fn no_comment_turns_the_automatic_runtime_off() {
     assert_eq!(empty.map(|empty| empty.imports), Ok(Vec::new()));
 }
 
+#[test]
+fn only_a_directive_that_chooses_a_runtime_is_hidden_and_never_a_source_s_name() {
+    let panel = "export const a = (p: object) => <><b {...p} key=\"k\" /></>;\n";
+    for (comment, source) in [
+        ("/** @jsxImportSource @jsx/ui */", "@jsx/ui"),
+        ("/*@jsxImportSource \t @jsx*/", "@jsx"),
+        (
+            "/**\n * @jsxRuntime classic\n * @jsxImportSource @jsxFrag/ui\n *@jsx h\n */",
+            "@jsxFrag/ui",
+        ),
+        ("//@jsx @jsxRuntime classic", "react"),
+        ("/* @jsxImportSource\n @jsxRuntime classic */", "react"),
+        ("/* @jsxImportSource \n @jsxRuntime classic */", "react"),
+        ("/* see a@jsx or @jsxy h */", "react"),
+    ] {
+        let served = served("a.tsx", &format!("{comment}\n{panel}"));
+        assert_eq!(
+            served.imports,
+            [
+                import(source, false, None),
+                import(&format!("{source}/jsx-runtime"), false, None),
+            ],
+            "{comment}"
+        );
+        assert!(!served.code.contains("React."), "{}", served.code);
+    }
+}
+
 const EVERY: &str = "const text = \"\u{1f600}\"; import \"./side.js\";\nimport a, * as all from './\\u0061.js';\nimport { b } from \"./side.js\";\nexport { c } from \"./c.js\";\nexport * from \"./d.js\";\nexport * as e from \"./e.js\";\nimport(\"./f.js\").then(() => import(`./g.js`));\nimport((\"./h.js\"));\nimport(`./${a}.js`);\nimport(all.name);\nimport(import(\"./i.js\"));\nimport \"./lone\\ud800.js\";\nexport const used = [b, text];\n";
 
 #[test]
@@ -181,6 +209,21 @@ fn source_that_does_not_parse_has_a_problem_where_it_stands() {
         (&value["file"], &value["line"], &value["column"]),
         (&json!("a.js"), &json!(1), &json!(13))
     );
+}
+
+#[test]
+fn what_only_a_script_can_import_or_export_is_a_problem_where_it_stands() {
+    for path in ["a.ts", "a.tsx"] {
+        let imported = problem(
+            path,
+            b"export const a = 1;\nimport dep = require(\"./dep.js\");\ndep();\n",
+        );
+        assert_eq!(imported.place, Some((2, 1)), "{imported:?}");
+        assert!(imported.problem.starts_with("Import assignment"));
+        let exported = problem(path, b"const a = 1;\n  export = a;\n");
+        assert_eq!(exported.place, Some((2, 3)), "{exported:?}");
+        assert!(exported.problem.starts_with("Export assignment"));
+    }
 }
 
 #[test]
