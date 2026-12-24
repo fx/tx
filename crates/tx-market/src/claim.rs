@@ -78,17 +78,17 @@ impl Drop for Claim {
 pub struct Entry {
     path: PathBuf,
     kind: Kind,
-    entry: File,
+    opened: File,
 }
 
 impl Entry {
     pub fn look(path: PathBuf) -> io::Result<Self> {
         let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let entry = File::from(rustix::fs::open(&path, flags, Mode::empty())?);
+        let opened = File::from(rustix::fs::open(&path, flags, Mode::empty())?);
         Ok(Self {
             kind: Kind::of(&path),
             path,
-            entry,
+            opened,
         })
     }
 
@@ -99,7 +99,7 @@ impl Entry {
             claim.take()?;
             secured = Some(claim);
         }
-        if identity(self.entry.metadata()) == identity(fs::symlink_metadata(&self.path)) {
+        if identity(self.opened.metadata()) == identity(fs::symlink_metadata(&self.path)) {
             Ok(secured)
         } else {
             Err(Refused::Replaced)
