@@ -2,7 +2,7 @@
 
 ## Overview
 
-A plugin is TypeScript source that the host loads, strips of its types, and runs in isolation. A plugin offers a screen, a headless command, a capability for other plugins to use, or any combination, through one global API. It may also name a module for web pages, which the host never runs. It starts with no access to anything outside itself and gains access only through what its marketplace manifest declares and the user approves: capabilities the host provides, and capabilities other plugins provide.
+A plugin is TypeScript source that the host loads, strips of its types, and runs in isolation. A plugin offers a screen, a headless command, a capability for other plugins to use, or any combination, through one global API. It may also name a module for web pages, which the host never runs and which can do whatever its page allows. The code the host runs starts with no access to anything outside itself and gains access only through what its marketplace manifest declares and the user approves: capabilities the host provides, and capabilities other plugins provide.
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
@@ -10,11 +10,11 @@ Plugins are distributed in marketplaces: Git repositories, or local directories,
 
 ## Background
 
-A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. A plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. Reaching the clipboard, persisted storage, the network, pictures on the network, a local program, the user's browser or mail client, the sound output, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
+A plugin is code from a repository the user chose to install, and it may have been written, or rewritten a moment ago, by a program — most often the user's own. The user is responsible for that choice and for whether the plugin is trustworthy, under [Architecture: Trust Posture](../architecture/index.md#trust-posture); what the host owes them is to make what a plugin can reach visible, and to enforce it. The code the host runs for a plugin can compute and describe a screen, and nothing else, until the user has seen and approved what more it asks for. A module for web pages is outside that promise, as [Browser Modules](#browser-modules) states. Reaching the clipboard, persisted storage, the network, pictures on the network, a local program, the user's browser or mail client, the sound output, or another plugin is declared in the manifest, shown to the user, and refused unless approved. Within what the user approved, the host does not second-guess the plugin.
 
-The same rule is what lets a plugin run unchanged in a desktop window, in a headless command, and in a browser: a plugin never touches a platform facility directly, so there is nothing platform-specific for it to depend on.
+The same rule is what lets a plugin run unchanged in a desktop window, in a headless command, and in a browser: that code never touches a platform facility directly, so there is nothing platform-specific for it to depend on.
 
-Plugins build on each other. A plugin that knows how to talk to a service, hold a session, or read a data source provides that as a capability, and other plugins declare that they use it. They share no code and no state; the host carries calls between them.
+Plugins build on each other. A plugin that knows how to talk to a service, hold a session, or read a data source provides that as a capability, and other plugins declare that they use it. In the host they share no code and no state; it carries calls between them.
 
 Related specs: [Architecture](../architecture/) owns the command line, the application shell and platforms. [UI](../ui/) owns screens. [Config](../config/) owns the storage capability and the persisted document. [Updates](../updates/) owns marketplace updates, version labels and pins.
 
@@ -98,7 +98,7 @@ declare const tx: {
 
 ### Isolation
 
-- Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another is a call under [Provided Capabilities](#provided-capabilities). Opening another plugin's screen under the `plugins` capability passes nothing.
+- This section is about the code the host runs, which a plugin's `entry` names. Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another is a call under [Provided Capabilities](#provided-capabilities). Opening another plugin's screen under the `plugins` capability passes nothing.
 - A plugin MUST have no ambient authority: no file access, no network access, no process access, no environment variables, no clipboard, no timers, and no way to load code from outside its marketplace. The only route to any of these is a capability, except waiting, which is `tx.sleep` under [Waiting](#waiting) and needs none.
 - A single synchronous run of plugin code — evaluating its modules, describing its screen, answering a key, an event, a call or the stop notice, or continuing after an asynchronous result — MUST be bounded in time. A plugin that exceeds the bound MUST be stopped and reported as a plugin failure — while a stop that ends the plugin is in progress, as [Stopping](#stopping) reports one — and the application MUST remain responsive throughout.
 - A plugin's memory MUST be bounded wherever the target can enforce a bound. Exceeding it MUST be a plugin failure and MUST NOT terminate the host.
@@ -582,7 +582,7 @@ tx.command(async () => {
 - A provider acts with its own approved capabilities and no others. Using a provider MUST NOT give the caller any capability: the caller receives results, and nothing else.
 - A provider answering a call is not answering a key and is not showing a screen. The `clipboard` capability's key-press rule is therefore not met by a call, and the members of `tx` that show something are refused, as [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) states. A provider MAY return [UI](../ui/) description nodes as data for the caller to place in its own screen; it MUST NOT be able to draw on a caller's screen.
 - An exception or rejection in a provider's function MUST reject the caller's promise with the provider's message, and MUST NOT be a plugin failure of the caller. When a provider itself fails, every call waiting on it MUST reject, the callers MUST keep running, and the next call MUST start the provider afresh, from its definition as it was last loaded or reloaded, unless a stop under way has not yet finished, until which [Stopping](#stopping) refuses that call from every caller, and the first call once it has finished starts it afresh. A provider that fails while a stop that ends it is in progress is reported as Stopping states.
-- Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also start afresh every provider it uses, directly or through other providers, so that an edited provider takes effect. Such a provider is stopped with the reloaded plugin under [Stopping](#stopping), and goes on answering calls until that stop ends. A call another plugin was still waiting on from it when the stop ended MUST reject, exactly as when a provider fails, and the first call once the stop has finished MUST start it afresh.
+- Reloading a plugin, per [Architecture: Application Shell](../architecture/index.md#application-shell), MUST also read again the manifest of every provider it uses, directly or through other providers, and start afresh each one that has an `entry`, so that an edited provider takes effect. A provider started afresh is stopped with the reloaded plugin under [Stopping](#stopping), and goes on answering calls until that stop ends. A call another plugin was still waiting on from it when the stop ended MUST reject, exactly as when a provider fails, and the first call once the stop has finished MUST start it afresh.
 - Removing a marketplace SHOULD report the plugins of other marketplaces that use what it provides.
 - Provided capabilities MUST work the same on every target and in headless commands, where the providers a command uses run in the same process for as long as the command does.
 - A provider's `version` is its author's promise: changing a provided function so that existing callers break SHOULD be released as a new major version.
@@ -1013,9 +1013,9 @@ A *browser module* is an ES module a plugin offers to web pages. A page is serve
 
 The host has no home screen of its own. A plugin claims it.
 
-- A plugin claims the home screen by declaring `"home": true` in its manifest entry.
-- The home screen MUST be the screen of the first plugin that claims it, owns its name and declares an `entry`, taking marketplaces in the order [Plugin Names](#plugin-names) defines and, within a marketplace, plugins in manifest order. A later claim MUST have no effect and MUST NOT be an error.
-- Which plugin has the home screen MUST be decided from manifests alone, without loading any plugin. `tx marketplace list` MUST report which plugin has it, which claims lost to it, and which were passed over for want of an `entry`.
+- A plugin claims the home screen by declaring `"home": true` and an `entry` in its manifest element. Without an `entry` it has no screen, and its `home` claims nothing.
+- The home screen MUST be the screen of the first plugin that claims it and owns its name, taking marketplaces in the order [Plugin Names](#plugin-names) defines and, within a marketplace, plugins in manifest order. A later claim MUST have no effect and MUST NOT be an error.
+- Which plugin has the home screen MUST be decided from manifests alone, without loading any plugin. `tx marketplace list` MUST report which plugin has it, which claims lost to it, and which plugins declare `home` with no `entry`.
 - The plugin that has the home screen is an ordinary plugin. It MUST be isolated, approved, withheld and refused by the same rules as any other, and MUST have no access another plugin could not declare. When it is withheld, refused, or offers no screen, the home screen MUST show that approval request or diagnostic; the host MUST NOT fall through to the next claim.
 - What the application shows when nothing claims the home screen is owned by [Architecture: Application Shell](../architecture/index.md#application-shell).
 
@@ -1352,7 +1352,7 @@ The host owns everything in this document: loading and isolating plugins, the `t
 
 ### Why Isolation Is the Default
 
-A plugin with the user's permissions is as dangerous as any program the user might run, and nothing about installing one tells the user so. With isolation the question "what can this plugin do?" has an answer the host can show — what the manifest declares — and enforce. It is also the only model that works unchanged in a browser, where there is no process or file system to hand over. Isolation makes the answer visible; it does not promise that an approved plugin is safe, which stays the user's judgement under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
+A plugin with the user's permissions is as dangerous as any program the user might run, and nothing about installing one tells the user so. With isolation the question "what can this plugin do in `tx`?" has an answer the host can show — what the manifest declares — and enforce. It is also the only model that works unchanged in a browser, where there is no process or file system to hand over. Isolation makes the answer visible; it does not promise that an approved plugin is safe, which stays the user's judgement under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 
 ### Why Declarations Live in the Manifest
 
