@@ -17,8 +17,8 @@ use oxc::{
     codegen::{Codegen, CodegenOptions},
     diagnostics::Diagnostics,
     parser::Parser,
-    semantic::SemanticBuilder,
-    span::{GetSpan, LabeledSpan, SourceType, Span},
+    semantic::{Scoping, SemanticBuilder},
+    span::{GetSpan, SourceType, Span},
     str::JSStr,
     transformer::{TransformOptions, Transformer},
     transformer_plugins::ModuleRunnerTransform,
@@ -61,20 +61,20 @@ enum Form {
     Runner,
 }
 
-struct Lines<'a> {
+pub(crate) struct Lines<'a> {
     source: &'a str,
     starts: Vec<usize>,
 }
 
 impl<'a> Lines<'a> {
-    fn new(source: &'a str) -> Self {
+    pub(crate) fn new(source: &'a str) -> Self {
         let starts = std::iter::once(0)
             .chain(source.match_indices('\n').map(|(index, _)| index + 1))
             .collect();
         Self { source, starts }
     }
 
-    fn position(&self, file: &str, offset: u32) -> Position {
+    pub(crate) fn position(&self, file: &str, offset: u32) -> Position {
         let offset = (offset as usize).min(self.source.len());
         let line = self.starts.partition_point(|start| *start <= offset);
         let start = self
@@ -95,17 +95,17 @@ impl<'a> Lines<'a> {
         }
     }
 
-    fn report(&self, file: &str, diagnostics: &Diagnostics) -> Option<Failure> {
+    pub(crate) fn report(&self, file: &str, diagnostics: &Diagnostics) -> Option<Failure> {
         let diagnostic = diagnostics.first()?;
-        let offset = diagnostic.labels.first().map_or(0, LabeledSpan::offset);
+        let label = diagnostic.labels.first();
         Some(
             Failure::new(Cause::Load, shortened(&diagnostic.message))
-                .at(Some(self.position(file, offset))),
+                .at(label.map(|label| self.position(file, label.offset()))),
         )
     }
 }
 
-fn contained<T>(
+pub(crate) fn contained<T>(
     name: &str,
     work: impl FnOnce() -> Result<T, Failure> + UnwindSafe,
 ) -> Result<T, Failure> {
@@ -234,24 +234,15 @@ fn transform(
     if form == Form::Runner {
         reserved(name, &lines, &program)?;
     }
-    let scoping = SemanticBuilder::new()
-        .with_enum_eval(true)
-        .build(&program)
-        .semantic
-        .into_scoping();
     let options = TransformOptions::default();
-    let transformed = Transformer::new(&allocator, Path::new(name), &options)
-        .build_with_scoping(scoping, &mut program);
-    lines
-        .report(name, &transformed.diagnostics)
-        .map_or(Ok(()), Err)?;
+    let scoping = transformed(name, &lines, &options, &allocator, &mut program)?;
     let (imports, dynamic) = if form == Form::Runner {
         Computed {
             builder: AstBuilder::new(&allocator),
         }
         .visit_program(&mut program);
         let (imports, dynamic) =
-            ModuleRunnerTransform::new().transform(&allocator, &mut program, transformed.scoping);
+            ModuleRunnerTransform::new().transform(&allocator, &mut program, scoping);
         (specifiers(imports), specifiers(dynamic))
     } else {
         (Vec::new(), Vec::new())
@@ -270,6 +261,25 @@ fn transform(
         imports,
         dynamic,
     })
+}
+
+pub(crate) fn transformed<'a>(
+    name: &str,
+    lines: &Lines<'_>,
+    options: &TransformOptions,
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+) -> Result<Scoping, Failure> {
+    let scoping = SemanticBuilder::new()
+        .with_enum_eval(true)
+        .build(program)
+        .semantic
+        .into_scoping();
+    let done =
+        Transformer::new(allocator, Path::new(name), options).build_with_scoping(scoping, program);
+    lines
+        .report(name, &done.diagnostics)
+        .map_or(Ok(done.scoping), Err)
 }
 
 impl Stripped {
