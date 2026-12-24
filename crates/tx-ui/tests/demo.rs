@@ -768,10 +768,10 @@ fn the_demonstration_plugin_shows_a_remote_picture_only_from_its_declared_origin
             Source::Asset(plain.to_owned()),
         ]
     );
-    let mut plugin = session.launch().plugin.clone();
-    plugin.grant.images =
+    let mut launch = session.launch().clone();
+    launch.plugin.grant.images =
         tx_plugin::Origins::Listed(vec![String::from("https://pictures.example.com")]);
-    block_on(session.reload(plugin));
+    block_on(session.reload(launch));
     assert_eq!(
         remote(&session),
         [

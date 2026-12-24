@@ -5,7 +5,7 @@
 Let a web address give arguments to the plugin it names, as repeated `arg` parameters: `?plugin=notes&arg=open&arg=42` opens `notes` on the web as `tx notes open 42` opens its screen on the desktop. Implements the address rules in [Architecture: Web Target](../specs/architecture/index.md#web-target).
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0050
 
 ## Motivation
@@ -42,6 +42,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 A withheld plugin has no launch yet: the address gives an approval request (`crates/tx-web/src/deployment.rs:261`), and approving it opens the plugin again by name alone (`crates/tx-ui/src/sessions.rs:284`). The request therefore carries the arguments it was asked for with, the launch approval makes takes them from it, and reloading the request, which asks for the plugin by name too (`crates/tx-ui/src/sessions.rs:293`), keeps them. They belong to that one opening: `tx.plugins.open` and a request it leads to carry none.
 
+A reload can itself find the plugin withheld, when its declaration has widened meanwhile. The reload has then stopped the plugin's session, but approving showed that session instead of starting the plugin, so it neither ran the new code nor called `open`. A session a reload stopped is therefore remembered as stopped, and the plugin's next opening starts it afresh, with the arguments of that opening. The reload's stop has already ended the providers the plugin uses, so this opening ends none: one that another plugin has called since goes on running, with its calls, and one that does not run is started, at its first call, from the manifest read for this opening. For the home plugin that next opening asks for its approval again rather than using the launch made when `tx` started. A kept session no reload stopped is still shown as it was left, with the reach it was loaded with.
+
 ### Decisions
 
 - **Reverse the earlier rule.** [Architecture: Why an Address May Carry Arguments](../specs/architecture/index.md#why-an-address-may-carry-arguments) gives the reason.
@@ -56,7 +58,7 @@ A withheld plugin has no launch yet: the address gives an approval request (`cra
 
 ## Tasks
 
-- [ ] Web: read `arg` from the address and open with the arguments, through an approval request too, with deployment and browser tests; the manual's account of web addresses, saying that whoever wrote a link chose its arguments, so a plugin should show what they name rather than act on them
+- [x] Web: read `arg` from the address and open with the arguments, through an approval request too, with deployment and browser tests; the manual's account of web addresses, saying that whoever wrote a link chose its arguments, so a plugin should show what they name rather than act on them
 
 ## References
 

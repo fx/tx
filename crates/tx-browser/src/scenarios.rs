@@ -39,7 +39,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 44] = [
+pub const SCENARIOS: [(&str, Scenario); 45] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -100,6 +100,10 @@ pub const SCENARIOS: [(&str, Scenario); 44] = [
         pasted,
     ),
     ("each reserved key reaches the application", reserved),
+    (
+        "an address gives its arguments to the plugin it names once the plugin is approved, F8 on the plugin and on a request approved meanwhile keeps them, going back shows the screen as it was left, a plugin opened from the home screen gets none, and they stand in for no key press",
+        argued,
+    ),
     ("F8 reloads the edited plugin", reload),
     ("failure screens", failures),
     (
@@ -1732,6 +1736,86 @@ fn reload(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     deployment.rewrite(fixtures::RELOAD, &fixtures::reload(1))?;
     page.close()?;
     Ok(Vec::new())
+}
+
+fn argued(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.argue()?;
+    context.deployment.offer(&[fixtures::ARGUED])?;
+    let notes = opened_with_arguments(context);
+    context.deployment.offer(&[])?;
+    notes
+}
+
+const ARGUED: &str = "?plugin=argued&arg=open&arg=a%20b&arg=";
+const GIVEN: &str = r#"["open","a b",""]"#;
+
+fn opened_with_arguments(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, ARGUED, HEIGHT)?;
+    page.shows("argued needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    freshly_argued(&mut page)?;
+    page.key(&letter("a").down)?;
+    page.shows("argued opens 1 keys 1")?;
+    page.key(&function(8).down)?;
+    freshly_argued(&mut page)?;
+    page.key(&letter("a").down)?;
+    page.shows("argued opens 1 keys 1")?;
+    page.key(&function(9).down)?;
+    page.shows("opener ready")?;
+    page.key(&letter("o").down)?;
+    let left = page.shows("argued opens 1 keys 1")?;
+    if !left.shows(GIVEN) {
+        return Err(format!(
+            "the screen lost its arguments\n{}",
+            left.text.join("\n")
+        ));
+    }
+    page.key(&function(9).down)?;
+    page.shows("opener ready")?;
+    page.key(&letter("u").down)?;
+    let unargued = page.shows("argued opens 0 keys 0")?;
+    if !unargued.shows("given nothing") {
+        return Err(format!(
+            "a plugin opened from the home screen was given arguments\n{}",
+            unargued.text.join("\n")
+        ));
+    }
+    let approvals = page.evaluate(
+        "(() => { const kept = Object.entries(localStorage).filter(([key]) => key.endsWith(',\"argued\"]')); for (const [key] of kept) localStorage.removeItem(key); return JSON.stringify(kept); })()",
+    )?;
+    page.close()?;
+    reloaded_request(context, approvals.as_str().unwrap_or("[]"))?;
+    Ok(vec![
+        format!("open was called once with {GIVEN} after the approval, and once after F8"),
+        String::from(
+            "the home screen's plugin went back to the screen as it was left, and opened another with no call of open",
+        ),
+        format!("F8 on the request, approved meanwhile, opened the plugin with {GIVEN}"),
+    ])
+}
+
+fn freshly_argued(page: &mut Page<'_>) -> Result<(), String> {
+    let fresh = page.shows("argued opens 1 keys 0")?;
+    if fresh.shows(GIVEN) && fresh.shows("clipboard needs a key, browse needs a key") {
+        return Ok(());
+    }
+    Err(format!(
+        "open did not get the arguments, or asked for a key press's right\n{}",
+        fresh.text.join("\n")
+    ))
+}
+
+fn reloaded_request(context: &mut Context<'_>, approvals: &str) -> Result<(), String> {
+    let mut page = open(context, ARGUED, HEIGHT)?;
+    page.shows("argued needs your approval")?;
+    page.click()?;
+    page.evaluate(&format!(
+        "for (const [key, value] of {approvals}) localStorage.setItem(key, value); true"
+    ))?;
+    page.key(&function(8).down)?;
+    freshly_argued(&mut page)?;
+    page.close()
 }
 
 fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {

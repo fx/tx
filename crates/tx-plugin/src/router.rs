@@ -765,6 +765,12 @@ impl<E: Engine> Pool<E> {
             };
             self.discard(&caller, &failure);
         }
+        if self.halting.reload.is_some() {
+            let kept = self.latest.iter_mut();
+            for (_, kept) in kept.filter(|(identity, _)| stopping.ends(identity)) {
+                *kept = Arc::new(Plugin::clone(kept));
+            }
+        }
     }
 }
 

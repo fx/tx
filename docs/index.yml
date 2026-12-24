@@ -731,7 +731,7 @@ changes:
     path: changes/0088-carry-arguments-in-a-web-address.md
     description: Let a web address give arguments to the plugin it names in repeated arg parameters, handed to its screen as arguments of the command line are, through an approval request too, approving nothing and standing in for no key press
     spec: architecture
-    status: draft
+    status: complete
     depends_on: ["0050"]
   - id: "0089"
     name: update-a-marketplace-from-a-plugin

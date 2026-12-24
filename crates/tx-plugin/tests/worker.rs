@@ -3050,6 +3050,7 @@ enum Step {
     Key(&'static str),
     Event(&'static str),
     Paste(&'static str),
+    Open(&'static [&'static str]),
     View,
     Command,
     Requests,
@@ -3127,6 +3128,9 @@ fn stepped(isolate: &mut impl Dialogs, steps: &[Step]) -> Vec<Seen> {
             }
             Step::Paste(text) => {
                 Seen::Replied(isolate.call(Offer::Screen, "paste", &[json!(text)]))
+            }
+            Step::Open(args) => {
+                Seen::Replied(isolate.call(Offer::Screen, "open", &[json!(args)]))
             }
             Step::View => Seen::Replied(isolate.call(
                 Offer::Screen,
@@ -3433,12 +3437,13 @@ fn replaced_globals_change_nothing_handed_over_on_the_web_as_on_the_desktop() {
     assert_eq!(text(&seen[5]), json!("typed"));
 }
 
-const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n  event: (happened: { type: string }) => { attempt(happened.type); },\n  paste: (text: string) => { attempt(`paste ${text}`); },\n});\n";
+const GESTURES: &str = "let shown = \"none\";\nconst attempt = (label: string): void => {\n  const results: string[] = [];\n  try { tx.clipboard.write(label); results.push(\"written\"); } catch (error) { results.push((error as Error).message); }\n  try { tx.plugins.open(\"notes\"); results.push(\"opened\"); } catch (error) { results.push((error as Error).message); }\n  shown = `${label}: ${results.join(\" / \")}`;\n};\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: (key: Key) => {\n    if (key.key === \"d\") { void tx.input({ message: \"Name\" }).then(() => { attempt(\"dialog\"); }); }\n    if (key.key === \"l\") { void tx.plugins.list().then(() => { attempt(\"listed\"); }); }\n  },\n  event: (happened: { type: string }) => { attempt(happened.type); },\n  paste: (text: string) => { attempt(`paste ${text}`); },\n  open: (args: readonly string[]) => {\n    attempt(`open ${args.join(\",\")}`);\n    try { tx.browse(\"https://example.com/\"); shown += \" / browsed\"; } catch (error) { shown += ` / ${(error as Error).message}`; }\n  },\n});\n";
 
 fn gestured(steps: &[Step]) -> Vec<Seen> {
     let files = [("index.ts", GESTURES)];
     let grant = Grant {
         clipboard: true,
+        browse: true,
         plugins: true,
         ..Grant::default()
     };
@@ -3499,6 +3504,20 @@ fn a_paste_is_no_gesture_on_the_web_or_the_desktop() {
     let seen = gestured(&[Step::Show(true), Step::Paste("ab"), Step::View]);
     assert_eq!(seen[1], Seen::Replied(Ok(Reply::Value(Value::Null))));
     assert_eq!(text(&seen[2]), ungestured("paste ab"));
+}
+
+#[test]
+fn opening_with_arguments_is_no_gesture_on_the_web_or_the_desktop() {
+    let seen = gestured(&[Step::Show(true), Step::Open(&["open", "42"]), Step::View]);
+    assert_eq!(seen[1], Seen::Replied(Ok(Reply::Value(Value::Null))));
+    let refused = ungestured("open open,42");
+    let refused = refused.as_str().expect("a line of text");
+    assert_eq!(
+        text(&seen[2]),
+        json!(format!(
+            "{refused} / tx.browse is refused: it is honoured only while the plugin's screen answers a key the user pressed"
+        ))
+    );
 }
 
 #[test]

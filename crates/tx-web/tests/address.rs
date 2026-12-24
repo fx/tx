@@ -6,7 +6,8 @@ use tx_market::manifest::Manifest;
 use tx_plugin::{Body, Cause, Failure, Fetch, Plugin, PluginInfo, block_on};
 use tx_ui::{Directory, First, Home, Launch, Opening, Start};
 use tx_web::{
-    DEPLOYMENT, Deployed, FILE_BOUND, Ledger, approvals_key, opening, requested, storage_database,
+    DEPLOYMENT, Deployed, FILE_BOUND, Ledger, Requested, approvals_key, opening, requested,
+    storage_database,
 };
 
 struct Site(HashMap<String, Vec<u8>>);
@@ -102,28 +103,70 @@ fn refused(name: &str, message: &str) -> First<()> {
     }
 }
 
+fn asked(name: &str, args: &[&str]) -> Requested {
+    Requested {
+        name: name.to_owned(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+    }
+}
+
 #[test]
 fn the_plugin_parameter_is_read_from_the_query() {
-    assert_eq!(requested(""), None);
-    assert_eq!(requested("?"), None);
-    assert_eq!(requested("?theme=dark"), None);
-    assert_eq!(requested("?plugin=board"), Some(String::from("board")));
-    assert_eq!(requested("plugin=board"), Some(String::from("board")));
+    for query in ["", "?", "?theme=dark", "?arg=x", "arg=x&arg=y"] {
+        assert_eq!(requested(query), None, "{query}");
+    }
+    for (query, name) in [
+        ("?plugin=board", "board"),
+        ("plugin=board", "board"),
+        ("?a=1&plugin=board&plugin=notes&args=x", "board"),
+        ("?plugin", ""),
+        ("?pl%75gin=b%6Fard", "board"),
+        ("?plugin=a+b%2", "a b%2"),
+        ("?plugin=%zz%4", "%zz%4"),
+        ("?plugin=%ff", "\u{fffd}"),
+    ] {
+        assert_eq!(requested(query), Some(asked(name, &[])), "{query}");
+    }
+}
+
+#[test]
+fn each_arg_parameter_is_one_argument_in_order() {
+    for (query, args) in [
+        ("arg=open", vec!["open"]),
+        ("arg=open&arg=42&arg=open", vec!["open", "42", "open"]),
+        ("arg=a&args=b&&ARG=c&arg=d", vec!["a", "d"]),
+        ("arg=&arg&arg=last", vec!["", "", "last"]),
+        ("arg=a%20b&arg=a+b&arg=a%2Bb", vec!["a b", "a b", "a+b"]),
+        ("arg=a%26b%3Dc&arg=a=b", vec!["a&b=c", "a=b"]),
+        ("%61rg=x", vec!["x"]),
+        ("arg=%2&arg=%zz&arg=%ff", vec!["%2", "%zz", "\u{fffd}"]),
+        (
+            "arg=gr%C3%BC%C3%9Fe&arg=日本",
+            vec!["gr\u{fc}\u{df}e", "日本"],
+        ),
+        (
+            "arg=--help&arg=-x&arg=plugin%3Dother&arg=F8",
+            vec!["--help", "-x", "plugin=other", "F8"],
+        ),
+    ] {
+        for query in [
+            format!("?plugin=notes&{query}"),
+            format!("?{query}&plugin=notes"),
+        ] {
+            assert_eq!(requested(&query), Some(asked("notes", &args)), "{query}");
+        }
+    }
     assert_eq!(
-        requested("?a=1&plugin=board&plugin=notes&args=x"),
-        Some(String::from("board"))
+        requested("?arg=before&plugin=notes&arg=after&plugin=board"),
+        Some(asked("notes", &["before", "after"]))
     );
-    assert_eq!(requested("?plugin"), Some(String::new()));
-    assert_eq!(requested("?pl%75gin=b%6Fard"), Some(String::from("board")));
-    assert_eq!(requested("?plugin=a+b%2"), Some(String::from("a b%2")));
-    assert_eq!(requested("?plugin=%zz%4"), Some(String::from("%zz%4")));
-    assert_eq!(requested("?plugin=%ff"), Some(String::from("\u{fffd}")));
 }
 
 #[test]
 fn an_address_without_a_plugin_opens_the_home_screen() {
     assert_eq!(first(&deployment(), ""), First::Home);
     assert_eq!(first(&site(&[]), "?other=1"), First::Home);
+    assert_eq!(first(&deployment(), "?arg=board&arg=x"), First::Home);
 }
 
 #[test]
@@ -183,19 +226,23 @@ fn an_address_naming_a_plugin_opens_it_from_the_marketplace_whose_name_sorts_fir
 
 #[test]
 fn a_name_no_marketplace_offers_is_an_unknown_plugin_and_locates_no_file() {
-    assert_eq!(
-        first(&deployment(), "?plugin=chess"),
-        refused(
-            "chess",
-            "unknown plugin \"chess\": no marketplace of this deployment offers a plugin by that name"
-        )
-    );
+    for query in ["?plugin=chess", "?plugin=chess&arg=board"] {
+        assert_eq!(
+            first(&deployment(), query),
+            refused(
+                "chess",
+                "unknown plugin \"chess\": no marketplace of this deployment offers a plugin by that name"
+            ),
+            "{query}"
+        );
+    }
     for query in [
         "?plugin=",
         "?plugin=../tools/.tx/config.json",
         "?plugin=https://example.com/a.ts",
         "?plugin=.hidden",
         "?plugin=a%2Fb",
+        "?arg=board&plugin=&arg=x",
     ] {
         assert_eq!(
             first(&deployment(), query),
@@ -302,7 +349,7 @@ fn desktop(manifest: &[u8]) -> String {
 fn a_reserved_name_in_the_address_is_refused() {
     for name in ["update", "marketplace"] {
         assert_eq!(
-            first(&deployment(), &format!("?plugin={name}")),
+            first(&deployment(), &format!("?plugin={name}&arg=x")),
             refused(
                 "tx",
                 &format!("unknown plugin: {name:?} is reserved for a command of tx")
@@ -811,4 +858,53 @@ fn a_deployment_of_a_manifest_alone_offers_a_plugin_without_an_entry() {
             (String::from("board"), true)
         ]
     );
+}
+
+#[test]
+fn an_address_gives_its_arguments_to_the_plugin_it_names_and_not_to_the_home_screen() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [{ "name": "notes", "entry": "n.ts", "home": true }] }),
+    )]);
+    let ledger = Kept::default();
+    let (start, deployed) = read(
+        &site,
+        "?arg=open&plugin=notes&arg=a%20b&arg=&arg=--help",
+        &ledger,
+    );
+    let plain = launched("alpha", "n.ts", "notes");
+    assert_eq!(
+        start.first,
+        First::Plugin(Launch {
+            args: ["open", "a b", "", "--help"].map(String::from).to_vec(),
+            ..plain.clone()
+        })
+    );
+    assert_eq!(start.home, Home::Claimed(plain.clone()));
+    assert_eq!(deployed.open("notes"), Opening::Launch(plain));
+}
+
+#[test]
+fn an_approval_request_carries_the_arguments_of_the_address_and_approves_nothing_more_for_them() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [{ "name": "notes", "entry": "n.ts", "capabilities": { "storage": true } }] }),
+    )]);
+    let approved = |query: &str| {
+        let ledger = Kept::default();
+        let (first, deployed) = deployed_first(&site, query, &ledger);
+        let First::Approval(approval) = first else {
+            panic!("the plugin is withheld");
+        };
+        assert_eq!(deployed.approve(&approval), Ok(()));
+        let recorded = ledger.0.borrow()["alpha"].clone();
+        (approval, recorded)
+    };
+    let (plain, recorded) = approved("?plugin=notes");
+    let (carrying, recorded_with_arguments) = approved("?plugin=notes&arg=open&arg=");
+    assert_eq!(plain.args, [""; 0]);
+    assert_eq!(carrying.args, ["open", ""]);
+    assert_eq!(carrying.text, plain.text);
+    assert_eq!(carrying.request, plain.request);
+    assert_eq!(recorded_with_arguments, recorded);
 }

@@ -19,6 +19,7 @@ pub struct Approval {
     pub marketplace: String,
     pub text: Vec<String>,
     pub request: Value,
+    pub args: Vec<String>,
 }
 
 impl Approval {
@@ -29,6 +30,7 @@ impl Approval {
             marketplace: request.marketplace.clone(),
             text: request.text(),
             request: request.to_value(),
+            args: Vec::new(),
         }
     }
 }
@@ -38,6 +40,17 @@ pub enum Opening {
     Launch(Launch),
     Approval(Approval),
     Refused { name: String, failure: Failure },
+}
+
+impl Opening {
+    #[must_use]
+    pub fn with(self, args: Vec<String>) -> Self {
+        match self {
+            Self::Launch(launch) => Self::Launch(Launch { args, ..launch }),
+            Self::Approval(approval) => Self::Approval(Approval { args, ..approval }),
+            refused @ Self::Refused { .. } => refused,
+        }
+    }
 }
 
 pub trait Directory {

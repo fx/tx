@@ -650,7 +650,7 @@ fn a_remembered_source_is_laid_out_at_once_when_it_comes_back() {
     assert_eq!(placements(session.frame()), []);
     block_on(session.press(&pressed("b")));
     assert_eq!(placements(session.frame()), [(20, 6, true)]);
-    block_on(session.reload(session.launch().plugin.clone()));
+    block_on(session.reload(session.launch().clone()));
     assert!(session.proportions().is_empty());
     assert_eq!(placements(session.frame()), [(20, 8, false)]);
 }
@@ -753,7 +753,7 @@ fn an_arrival_from_before_a_restart_is_discarded() {
     let market = Market::new();
     let mut session = market.open();
     let before = session.run();
-    block_on(session.reload(session.launch().plugin.clone()));
+    block_on(session.reload(session.launch().clone()));
     assert_ne!(session.run(), before);
     let views = recorded(session.frame());
     block_on(session.image_arrived(&arrived(before, Some(size(84.0, 60.0)))));

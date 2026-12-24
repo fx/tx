@@ -11,7 +11,7 @@ use tx_market::{
 use tx_plugin::{Body, Cause, Failure, Fetch, PluginInfo};
 use tx_ui::{Approval, Directory, First, Home, Located, Opening, Start, admitted, refusal};
 
-use crate::requested;
+use crate::{Requested, requested};
 
 pub const DEPLOYMENT: &str = "marketplaces";
 const INDEX: &str = "_index.json";
@@ -240,7 +240,7 @@ impl Directory for Deployed {
 }
 
 fn first<I>(deployed: &Deployed, query: &str) -> First<I> {
-    let Some(name) = requested(query) else {
+    let Some(Requested { name, args }) = requested(query) else {
         return First::Home;
     };
     if !is_name(&name) {
@@ -257,7 +257,7 @@ fn first<I>(deployed: &Deployed, query: &str) -> First<I> {
             )),
         };
     }
-    match deployed.open(&name) {
+    match deployed.open(&name).with(args) {
         Opening::Launch(launch) => First::Plugin(launch),
         Opening::Approval(approval) => First::Approval(approval),
         Opening::Refused { name, failure } => First::Refused { name, failure },

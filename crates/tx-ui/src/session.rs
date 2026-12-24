@@ -488,9 +488,15 @@ impl<E: Engine> Session<E> {
         self.resume().await
     }
 
-    pub async fn reload(&mut self, plugin: Plugin) {
-        self.launch.plugin = plugin;
+    pub async fn reload(&mut self, launch: Launch) {
+        self.launch = launch;
         self.start(true).await;
+    }
+
+    pub async fn reopen(&mut self, launch: Launch) {
+        self.launch = launch;
+        self.hidden = false;
+        self.start(false).await;
     }
 
     pub async fn image_arrived(&mut self, arrival: &Arrival) {

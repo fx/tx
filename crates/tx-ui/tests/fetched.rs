@@ -231,12 +231,12 @@ impl Screen {
     }
 
     fn reload(&mut self, images: Option<Origins>) {
-        let mut plugin = self.session.launch().plugin.clone();
+        let mut launch = self.session.launch().clone();
         if let Some(images) = images {
-            plugin.grant.images = images;
+            launch.plugin.grant.images = images;
         }
         self.loader.reset();
-        block_on(self.session.reload(plugin));
+        block_on(self.session.reload(launch));
         self.loader = Self::loader(
             &self.session,
             &self.wakes,
