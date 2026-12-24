@@ -319,21 +319,25 @@ mod tests {
         (ticket, job)
     }
 
+    fn answering(
+        answers: mpsc::Sender<Result<Value, String>>,
+    ) -> impl FnOnce(Result<Value, String>) + Send + 'static {
+        move |updated| answers.send(updated).expect("the test")
+    }
+
     #[test]
     fn updates_run_in_the_order_asked_each_from_what_the_last_one_left() {
         let shop = Arc::new(Shop::new());
         let second = shop.commit("second");
         let (answers, answered) = mpsc::channel();
-        let (other, first) = (Arc::clone(&shop), answers.clone());
+        let (other, first) = (Arc::clone(&shop), answering(answers.clone()));
         let (_, one) = job(&shop, move |updated| {
             other.commit("third");
-            first.send(updated).expect("the test");
+            first(updated);
         });
-        let (abandoned, two) = job(&shop, |_| panic!("an abandoned update is not run"));
+        let (abandoned, two) = job(&shop, answering(answers.clone()));
         abandoned.abandon();
-        let (_, three) = job(&shop, move |updated| {
-            answers.send(updated).expect("the test");
-        });
+        let (_, three) = job(&shop, answering(answers));
         shop.run(vec![one, two, three]);
         let third = shop.git(&shop.author(), &["rev-parse", "HEAD"]);
         let answers: Vec<_> = answered.iter().collect();
@@ -363,9 +367,7 @@ mod tests {
                 }
             });
             let (answers, answered) = mpsc::channel();
-            let (_, two) = job(&shop, move |updated| {
-                answers.send(updated).expect("the test");
-            });
+            let (_, two) = job(&shop, answering(answers));
             shop.run(vec![one, two]);
             assert_eq!(
                 answered.recv().expect("an answer"),
@@ -387,8 +389,7 @@ mod tests {
         let installed = Installed::new(shop.environment.clone());
         let asked = |name: &str| {
             let (answers, answered) = mpsc::channel();
-            let done = move |updated| answers.send(updated).expect("the test");
-            installed.update(name, Arc::default(), Box::new(done));
+            installed.update(name, Arc::default(), Box::new(answering(answers)));
             answered.recv().expect("an answer")
         };
         assert_eq!(
