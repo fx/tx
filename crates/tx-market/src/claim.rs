@@ -66,6 +66,17 @@ impl Claim {
         }
     }
 
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        identity(self.git.metadata()) == identity(other.git.metadata())
+    }
+
+    pub fn again(&self) -> Result<Self, Refused> {
+        let own = Self::of(&self.checkout);
+        self.check()?;
+        own.and_then(|own| self.same(&own).then_some(own).ok_or(Refused::Replaced))
+    }
+
     pub fn take(&self) -> Result<(), Refused> {
         self.git.try_lock().map_err(Refused::Lock)?;
         self.check()

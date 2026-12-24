@@ -17,7 +17,7 @@ use tx_plugin::{
     MarketplaceFile, Notify, Plugin, Routed, Shelf, Shelved, Shelving, Signal, Sizes, Stocked,
     Stopping, Ticket, Updating, Value,
 };
-use tx_update::{Named, Told, Updated, update_one};
+use tx_update::{Named, Shared, Told, Updated, update_one};
 
 pub struct Storage(Result<Store, String>);
 
@@ -81,6 +81,7 @@ struct Job {
 
 pub struct Installed {
     environment: Environment,
+    shared: Shared,
     jobs: OnceLock<mpsc::Sender<Job>>,
 }
 
@@ -108,6 +109,7 @@ impl Installed {
     pub fn new(environment: Environment) -> Self {
         Self {
             environment,
+            shared: Shared::default(),
             jobs: OnceLock::new(),
         }
     }
@@ -145,7 +147,7 @@ impl Library for Installed {
         match Named::find(&self.environment, marketplace) {
             Err(told) => done(Err(told.plugin)),
             Ok(named) => drop(self.jobs().send(Job {
-                named,
+                named: self.shared.share(named),
                 ticket,
                 done,
             })),
@@ -296,6 +298,16 @@ mod tests {
             self.git(&author, &["rev-parse", "HEAD"])
         }
 
+        fn open(&self) -> usize {
+            let root = self.root.path().canonicalize().expect("a path");
+            let git = root.join("tx/marketplaces/tools/.git");
+            fs::read_dir("/proc/self/fd")
+                .expect("the descriptors")
+                .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+                .filter(|link| link.to_string_lossy().starts_with(&*git.to_string_lossy()))
+                .count()
+        }
+
         fn run(&self, jobs: Vec<Job>) {
             let (sender, receiver) = mpsc::channel();
             for job in jobs {
@@ -400,6 +412,71 @@ mod tests {
             asked("gone"),
             Err(String::from("no marketplace of that name is installed"))
         );
+    }
+
+    fn occupied(installed: &Installed) -> mpsc::Sender<()> {
+        let (reached, reaching) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let done = move |_| {
+            reached.send(()).expect("the test");
+            released.recv().expect("the end of the wait");
+        };
+        installed.update("tools", Arc::default(), Box::new(done));
+        reaching.recv().expect("an update that is not over");
+        release
+    }
+
+    #[test]
+    fn updates_that_wait_for_one_clone_hold_it_open_once() {
+        let shop = Shop::new();
+        let installed = Installed::new(shop.environment.clone());
+        let release = occupied(&installed);
+        let (answers, answered) = mpsc::channel();
+        for asked in 1..=64 {
+            let ticket = Arc::new(Ticket::default());
+            let done = answering(answers.clone());
+            installed.update("tools", Arc::clone(&ticket), Box::new(done));
+            if asked % 32 != 0 {
+                ticket.abandon();
+            }
+        }
+        drop(answers);
+        assert_eq!(shop.open(), 1);
+        release.send(()).expect("the update that is not over");
+        let first = shop.git(&shop.author(), &["rev-parse", "HEAD"]);
+        let answers: Vec<_> = answered.iter().collect();
+        assert_eq!(
+            answers,
+            [(); 2].map(|()| Ok(json!({ "commit": first, "moved": false })))
+        );
+        assert_eq!(shop.open(), 0);
+    }
+
+    #[test]
+    fn a_clone_replaced_between_two_waiting_updates_is_told_apart() {
+        let shop = Shop::new();
+        let installed = Installed::new(shop.environment.clone());
+        let release = occupied(&installed);
+        let (answers, answered) = mpsc::channel();
+        let ask = || {
+            let done = answering(answers.clone());
+            installed.update("tools", Arc::default(), Box::new(done));
+        };
+        ask();
+        fs::remove_dir_all(shop.installed()).expect("removed");
+        let [from, to] = [shop.author(), shop.installed()].map(|path| path.display().to_string());
+        shop.git(shop.root.path(), &["clone", "--quiet", &from, &to]);
+        ask();
+        ask();
+        assert_eq!(shop.open(), 2);
+        release.send(()).expect("the update that is not over");
+        let first = shop.git(&shop.author(), &["rev-parse", "HEAD"]);
+        let current = Ok(json!({ "commit": first, "moved": false }));
+        let absent = Err(String::from("no marketplace of that name is installed"));
+        for expected in [absent, current.clone(), current] {
+            assert_eq!(answered.recv().expect("an answer"), expected);
+        }
+        assert_eq!(shop.open(), 0);
     }
 
     fn refused() -> Admit {

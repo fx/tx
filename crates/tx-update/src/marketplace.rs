@@ -1,3 +1,8 @@
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, PoisonError, Weak},
+};
+
 use tx_market::{
     Version, approval,
     catalog::Catalog,
@@ -111,7 +116,7 @@ struct Entry<'a> {
 pub struct Named {
     store: Store,
     installed: Installed,
-    claim: Claim,
+    claim: Arc<Claim>,
 }
 
 impl Named {
@@ -131,10 +136,27 @@ impl Named {
             return Err(Told::both(UNSUITABLE.to_owned()));
         }
         Ok(Self {
-            claim: Claim::of(&installed.path)?,
+            claim: Arc::new(Claim::of(&installed.path)?),
             store,
             installed,
         })
+    }
+}
+
+#[derive(Default)]
+pub struct Shared(Mutex<BTreeMap<String, Weak<Claim>>>);
+
+impl Shared {
+    #[must_use]
+    pub fn share(&self, named: Named) -> Named {
+        let mut shared = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = shared
+            .get(&named.installed.name)
+            .and_then(Weak::upgrade)
+            .filter(|held| held.same(&named.claim));
+        let claim = held.unwrap_or_else(|| Arc::clone(&named.claim));
+        shared.insert(named.installed.name.clone(), Arc::downgrade(&claim));
+        Named { claim, ..named }
     }
 }
 
@@ -157,9 +179,9 @@ pub fn update_one(
         store,
         installed,
     };
-    claim.check()?;
+    let own = claim.again()?;
     let planned = marketplace.plan(&marketplace.checkout(), true);
-    marketplace.apply(&claim, planned.map(drop), begin)
+    marketplace.apply(&own, planned.map(drop), begin)
 }
 
 fn labelled(checkout: &Checkout<'_>, commit: &str) -> Result<Told, String> {
