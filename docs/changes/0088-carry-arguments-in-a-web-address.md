@@ -38,7 +38,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-`crates/tx-web/src/address.rs` reads one parameter today and gains the list of the others by the same decoding. A launch already carries arguments (`crates/tx-ui/src/session.rs:60`) and gives them to `open` each time the plugin starts, a reload included (`crates/tx-ui/src/session.rs:624`), so for a plugin that may run the web fills in a field it leaves empty now.
+`crates/tx-web/src/address.rs` reads one parameter today and gains the list of the others by the same decoding. A launch already carries arguments (`crates/tx-ui/src/session.rs:60`) and gives them to `open` each time the plugin starts, a reload included (`crates/tx-ui/src/session.rs:628`), so for a plugin that may run the web fills in a field it leaves empty now.
 
 A withheld plugin has no launch yet: the address gives an approval request (`crates/tx-web/src/deployment.rs:261`), and approving it opens the plugin again by name alone (`crates/tx-ui/src/sessions.rs:284`). The request therefore carries the arguments it was asked for with, the launch approval makes takes them from it, and reloading the request, which asks for the plugin by name too (`crates/tx-ui/src/sessions.rs:293`), keeps them. They belong to that one opening: `tx.plugins.open` and a request it leads to carry none.
 
