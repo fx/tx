@@ -137,7 +137,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         launched,
     ),
     (
-        "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, the held-bytes bound fails a stream nobody reads, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
+        "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, a body of 64 MiB nobody reads at first stops the page asking the browser for more at the held bound and is then read whole, closing, leaving the loop, a failure and F8 close a stream paused there, a connection dropped there rejects the next step with nothing held delivered, a connection dropped behind a chunk not yet delivered rejects the step that waits, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
         streamed,
     ),
     (
@@ -2609,16 +2609,6 @@ fn closing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> 
     page.key(&letter("t").down)?;
     page.shows("timed out: 0 bytes")?;
     let silent = ended(server, server::SILENT)?;
-    server.reset();
-    page.key(&letter("h").down)?;
-    page.shows("holding: nothing taken")?;
-    let flooded = ended(server, server::FLOOD)?;
-    page.key(&letter("n").down)?;
-    let held = displays(
-        page,
-        "held:",
-        &format!("held more than {} bytes", tx_plugin::HELD_BOUND),
-    )?;
     Ok(vec![
         format!(
             "leaving the loop after one chunk closed an endless body after {} bytes",
@@ -2628,11 +2618,209 @@ fn closing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> 
             "a sleep of 1000 ms closed a silent stream; the server saw its connection closed having sent {} bytes of body",
             silent.sent
         ),
-        format!(
-            "a stream nobody read was closed after {} bytes: {held}",
-            flooded.sent
-        ),
     ])
+}
+
+const READS: &str = r#"(() => {
+  const reset = () => {
+    window.txReads = { asked: 0, answered: 0, early: 0, read: 0, largest: 0, most: 0, taken: 0, failed: 0 };
+  };
+  reset();
+  window.txResetReads = reset;
+  let withheld;
+  const deliver = () => {
+    const messages = withheld;
+    withheld = undefined;
+    for (const { worker, data } of messages) {
+      worker.dispatchEvent(new MessageEvent("message", { data }));
+    }
+  };
+  const read = ReadableStreamDefaultReader.prototype.read;
+  ReadableStreamDefaultReader.prototype.read = function () {
+    const reads = window.txReads;
+    reads.asked += 1;
+    if (reads.read - reads.taken >= BOUND) {
+      reads.early += 1;
+    }
+    const step = read.call(this);
+    step.then(({ done, value }) => {
+      reads.answered += 1;
+      if (!done) {
+        reads.read += value.length;
+        reads.largest = Math.max(reads.largest, value.length);
+        reads.most = Math.max(reads.most, reads.read - reads.taken);
+        if (withheld !== undefined) {
+          fetch("TEAR");
+        }
+      }
+    }, () => {
+      reads.answered += 1;
+      if (withheld !== undefined) {
+        setTimeout(deliver);
+      }
+    });
+    return step;
+  };
+  const Original = window.Worker;
+  window.Worker = class extends Original {
+    constructor(url, options) {
+      super(url, options);
+      this.addEventListener("message", (event) => {
+        const { data } = event;
+        if (withheld !== undefined) {
+          event.stopImmediatePropagation();
+          withheld.push({ worker: this, data });
+          return;
+        }
+        if (typeof data?.request !== "string") {
+          return;
+        }
+        const [, kind, json] = JSON.parse(data.request);
+        if (kind === "taken") {
+          window.txReads.taken += JSON.parse(json)[1];
+        }
+      });
+    }
+    postMessage(message, ...rest) {
+      if (typeof message === "string" && message.includes('"key":"m"')) {
+        withheld = [];
+        fetch("TEAR");
+      }
+      super.postMessage(message, ...rest);
+      if (typeof message?.settle === "string" && message.settle.includes("tx.fetch failed")) {
+        window.txReads.failed += 1;
+      }
+    }
+  };
+})();"#;
+
+struct Reads {
+    asked: u64,
+    answered: u64,
+    early: u64,
+    read: u64,
+    largest: u64,
+    most: u64,
+    taken: u64,
+    failed: u64,
+}
+
+impl Reads {
+    fn of(value: &Value) -> Option<Self> {
+        let count = |name: &str| value[name].as_u64();
+        Some(Self {
+            asked: count("asked")?,
+            answered: count("answered")?,
+            early: count("early")?,
+            read: count("read")?,
+            largest: count("largest")?,
+            most: count("most")?,
+            taken: count("taken")?,
+            failed: count("failed")?,
+        })
+    }
+
+    fn paused(&self) -> bool {
+        self.read >= tx_plugin::HELD_BOUND && self.asked == self.answered
+    }
+
+    fn within(&self) -> Result<(), String> {
+        if self.early == 0 && self.most < tx_plugin::HELD_BOUND + self.largest {
+            return Ok(());
+        }
+        Err(format!(
+            "the page held {} bytes with reads of at most {} bytes, and asked for more {} times while at the bound",
+            self.most, self.largest, self.early
+        ))
+    }
+}
+
+fn reads(page: &mut Page<'_>, what: &str, done: impl Fn(&Reads) -> bool) -> Result<Reads, String> {
+    let started = Instant::now();
+    loop {
+        let value = page.evaluate("window.txReads")?;
+        if let Some(reads) = Reads::of(&value).filter(&done) {
+            return Ok(reads);
+        }
+        if started.elapsed() > Duration::from_secs(120) {
+            return Err(format!(
+                "timed out waiting for {what}: the reads were {value}"
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn paused(page: &mut Page<'_>, server: &Server, key: &'static str) -> Result<Reads, String> {
+    server.reset();
+    page.evaluate("window.txResetReads()")?;
+    page.key(&letter(key).down)?;
+    page.shows("holding: nothing taken")?;
+    reads(
+        page,
+        "the page to stop asking the browser for more at the held bound",
+        Reads::paused,
+    )
+}
+
+fn outpaced(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
+    let held = paused(page, server, "i")?;
+    held.within()?;
+    let sent = server.stream(server::WHOLE).sent;
+    page.key(&letter("v").down)?;
+    let all = server::WHOLE_SIZE as u64;
+    let end = reads(page, "the plugin to take the whole body", |reads| {
+        reads.taken >= all
+    })?;
+    page.shows(&format!("whole: {all} bytes, all in place"))?;
+    end.within()?;
+    Ok(format!(
+        "with nothing taken the page asked the browser for nothing more at {} bytes, the server having sent {sent}, and then the plugin read {} bytes, each in its place, with never more than {} held and no read larger than {}",
+        held.read, end.taken, end.most, end.largest
+    ))
+}
+
+fn dropping(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> {
+    let mut notes = Vec::new();
+    for (key, shown) in [
+        (letter("c"), "gone: closed the stream"),
+        (letter("l"), "gone: left the loop"),
+        (letter("f"), "broken while holding"),
+        (function(8), "streamer ready"),
+    ] {
+        let held = paused(page, server, "h")?;
+        page.key(&key.down)?;
+        page.shows(shown)?;
+        ended(server, server::FLOOD)?;
+        notes.push(format!(
+            "paused at {} bytes, the stream's connection closed: {shown}",
+            held.read
+        ));
+        if shown == "broken while holding" {
+            page.key(&function(8).down)?;
+            page.shows("streamer ready")?;
+        }
+    }
+    Ok(notes)
+}
+
+fn dropped(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
+    let held = paused(page, server, "d")?;
+    server.release(server::DROPPED);
+    ended(server, server::DROPPED)?;
+    page.key(&letter("n").down)?;
+    let first = displays(page, "step 1:", "bytes")?;
+    reads(page, "the plugin to be given the failure", |reads| {
+        reads.failed > 0
+    })?;
+    page.key(&letter("n").down)?;
+    let second = displays(page, "step 2:", "tx.fetch failed: the request to")?;
+    page.key(&letter("n").down)?;
+    page.shows("step 3: finished")?;
+    Ok(format!(
+        "a connection dropped with {} bytes held gave {first}, then with the rest discarded {second}",
+        held.read
+    ))
 }
 
 fn refusing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> {
@@ -2690,16 +2878,44 @@ fn followed(context: &mut Context<'_>) -> Result<String, String> {
     ))
 }
 
+fn torn(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
+    server.reset();
+    page.evaluate("window.txResetReads()")?;
+    page.key(&letter("e").down)?;
+    page.shows("holding: nothing taken")?;
+    page.key(&letter("m").down)?;
+    let shown = displays(page, "torn:", "tx.fetch failed: the request to")?;
+    let end = reads(page, "the chunk before the failure", |reads| reads.read > 0)?;
+    if end.taken > 0 {
+        return Err(format!(
+            "the step took {} bytes the failure had overtaken",
+            end.taken
+        ));
+    }
+    Ok(format!(
+        "a failure found while {} bytes waited behind a busy plugin rejected its step: {shown}",
+        end.read
+    ))
+}
+
 fn streaming(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let server = context.server;
     server.reset();
-    let mut page = open(context, "?plugin=streamer", TALL)?;
+    let url = server.address("?plugin=streamer");
+    let recorder = READS
+        .replace("BOUND", &tx_plugin::HELD_BOUND.to_string())
+        .replace("TEAR", server::TEAR);
+    let mut page = Page::prepared(context.browser, &url, TALL, &[&recorder])?;
     page.shows("streamer needs your approval")?;
     page.click()?;
     page.key(&letter("y").down)?;
     page.shows("streamer ready")?;
     let mut notes = vec![pieces(&mut page, server)?, batched(&mut page, server)?];
     notes.extend(closing(&mut page, server)?);
+    notes.push(outpaced(&mut page, server)?);
+    notes.extend(dropping(&mut page, server)?);
+    notes.push(dropped(&mut page, server)?);
+    notes.push(torn(&mut page, server)?);
     notes.extend(refusing(&mut page, server)?);
     page.close()?;
     let mut page = open(context, "?plugin=unstreamed", HEIGHT)?;

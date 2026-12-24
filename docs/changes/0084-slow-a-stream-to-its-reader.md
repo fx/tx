@@ -5,7 +5,7 @@
 Stop reading a stream while a plugin has a full bound of a streamed body waiting, and read on once it has taken some, instead of failing the stream. A body of any size can then be read by a plugin slower than its server. Implements the holding rule in [Plugin System: Streamed Responses](../specs/plugin-system/index.md#streamed-responses).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0065
 
 ## Motivation
@@ -60,7 +60,7 @@ On the desktop, once the host reads nothing, the operating system's buffers fill
 ## Tasks
 
 - [x] Desktop: pause and resume reading in the engine, remove the failure and its message, tests against a local server; the row in the manual's bounds and its account of streamed responses
-- [ ] Web: the same in the page's reader, with worker and browser tests. Until this lands the web keeps failing past the bound, and the manual says so
+- [x] Web: the same in the page's reader, with worker and browser tests. Until this lands the web keeps failing past the bound, and the manual says so
 
 ## References
 

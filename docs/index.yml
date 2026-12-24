@@ -703,7 +703,7 @@ changes:
     path: changes/0084-slow-a-stream-to-its-reader.md
     description: Stop reading a streamed tx.fetch body while a full bound of it waits for the plugin, and read on once the plugin takes some, so the server is slowed to the plugin's pace, on the web as far as the browser slows it, and a stream no longer fails for being read slowly
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0065"]
   - id: "0085"
     name: let-plugins-accept-http-requests

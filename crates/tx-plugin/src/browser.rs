@@ -163,12 +163,6 @@ fn in_transit(url: &str, reason: &str) -> String {
     format!("tx.fetch failed: the request to {url} failed: {reason}")
 }
 
-fn overheld(url: &str) -> String {
-    format!(
-        "tx.fetch failed: the stream from {url} held more than {HELD_BOUND} bytes the plugin had not taken"
-    )
-}
-
 fn web_origin(url: &str) -> Option<String> {
     let parsed = Url::new(url).ok()?;
     if !parsed.username().is_empty() || !parsed.password().is_empty() {
@@ -266,6 +260,7 @@ struct Tap {
     controller: AbortController,
     held: Cell<u64>,
     failed: Cell<bool>,
+    waker: Cell<Option<Waker>>,
 }
 
 impl Tapped for Rc<Tap> {
@@ -277,16 +272,31 @@ impl Tapped for Rc<Tap> {
 impl Tap {
     fn cancel(&self) {
         self.controller.abort();
+        self.waker.take().into_iter().for_each(Waker::wake);
     }
 
     fn taken(&self, bytes: u64) {
         self.held.set(self.held.get().saturating_sub(bytes));
+        self.waker.take().into_iter().for_each(Waker::wake);
     }
 
-    fn arrived(&self, bytes: u32) -> u64 {
-        let held = self.held.get().saturating_add(u64::from(bytes));
-        self.held.set(held);
-        held
+    fn arrived(&self, bytes: u32) {
+        self.held
+            .set(self.held.get().saturating_add(u64::from(bytes)));
+    }
+
+    async fn below(&self, bound: u64) -> Option<()> {
+        poll_fn(|context| {
+            if self.controller.signal().aborted() {
+                return Poll::Ready(None);
+            }
+            if self.held.get() < bound {
+                return Poll::Ready(Some(()));
+            }
+            self.waker.set(Some(context.waker().clone()));
+            Poll::Pending
+        })
+        .await
     }
 }
 
@@ -315,7 +325,7 @@ impl Stream {
 
     async fn read(&self, reader: &ReadableStreamDefaultReader, url: &str) -> Result<(), String> {
         let mut splitter = Splitter::default();
-        loop {
+        while self.tap.below(HELD_BOUND).await.is_some() {
             let read = JsFuture::from(reader.read())
                 .await
                 .map_err(|error| in_transit(url, &described(&error)))?;
@@ -329,14 +339,12 @@ impl Stream {
                 return Ok(());
             }
             let chunk = Uint8Array::new(&field("value"));
-            if self.tap.arrived(chunk.length()) > HELD_BOUND {
-                self.tap.cancel();
-                return Err(overheld(url));
-            }
+            self.tap.arrived(chunk.length());
             for piece in splitter.push(&chunk.to_vec()) {
                 self.part(Flow::Part, Ok(piece.delivery()));
             }
         }
+        Ok(())
     }
 
     async fn streamed(self, request: FetchRequest) {
@@ -757,6 +765,7 @@ impl Page {
             controller,
             held: Cell::new(0),
             failed: Cell::new(false),
+            waker: Cell::default(),
         });
         self.arrivals.borrow_mut().open(asked.id, Rc::clone(&tap));
         let stream = Stream {

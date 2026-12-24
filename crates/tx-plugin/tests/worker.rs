@@ -16,11 +16,11 @@ use rquickjs::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    AUDIO_BOUND, Answer, Asked, Body, CLIPBOARD_BOUND, Cause, Completion, Context as Moment,
-    Delivery, Desktop, DesktopIsolate, Effect, ExecRequest, Failure, Fetch, FetchRequest, Fetched,
-    Gate, Grant, HostRequest, Limits, Member, Offer, Offered, Origins, Plugin, PluginInfo,
-    Position, Posted, Reply, Script, Settlement, SpawnRequest, Target, block_on, listing,
-    oversized_clipboard, unentered,
+    AUDIO_BOUND, Answer, Asked, Body, CHUNK_BOUND, CLIPBOARD_BOUND, Cause, Completion,
+    Context as Moment, Delivery, Desktop, DesktopIsolate, Effect, ExecRequest, Failure, Fetch,
+    FetchRequest, Fetched, Gate, Grant, HELD_BOUND, HostRequest, Limits, Member, Offer, Offered,
+    Origins, Plugin, PluginInfo, Position, Posted, Reply, Script, Settlement, SpawnRequest, Target,
+    block_on, listing, oversized_clipboard, unentered,
 };
 use tx_plugin::{
     Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
@@ -5640,6 +5640,79 @@ fn on_the_web_a_stream_fails_or_ends_as_the_page_settles_it() {
     assert_eq!(page.shown(), json!({ "ok": "done" }));
     page.order(&json!({ "open": "https://api.example.com/c", "stream": false }));
     assert_eq!(page.asked()[0].kind, "fetch");
+}
+
+#[test]
+fn on_the_web_the_page_is_told_of_each_chunk_as_it_is_taken_and_of_nothing_while_none_is() {
+    let mut page = streaming();
+    page.order(&json!({ "open": "https://api.example.com/large", "stream": true }));
+    let id = page.asked()[0].id;
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery::value(json!({ "status": 200, "headers": {} }))),
+    })
+    .expect("the headers are settled");
+    let text = |index: usize| ["a", "b", "c", "d", "e"][index % 5].repeat(CHUNK_BOUND);
+    let full = usize::try_from(HELD_BOUND).expect("a size") / CHUNK_BOUND;
+    let told_once = format!("[{id},{CHUNK_BOUND}]");
+    let mut given = 0;
+    for round in 1..=3 {
+        while given < round * full {
+            page.complete(Completion {
+                id,
+                outcome: Ok(Delivery {
+                    value: json!({ "text": text(given) }),
+                    bytes: Some(text(given).into_bytes()),
+                }),
+            })
+            .expect("a chunk is held");
+            given += 1;
+        }
+        assert_eq!(page.asked(), []);
+        for index in given - full..given {
+            page.order(&json!({ "next": true }));
+            assert_eq!(told(&page.asked()), [(0, "taken", told_once.as_str())]);
+            assert_eq!(page.shown(), json!({ "ok": text(index) }));
+        }
+    }
+}
+
+#[test]
+fn on_the_web_a_failure_found_after_a_pause_discards_the_chunks_still_held() {
+    let mut page = streaming();
+    page.order(&json!({ "open": "https://api.example.com/dropped", "stream": true }));
+    let id = page.asked()[0].id;
+    page.complete(Completion {
+        id,
+        outcome: Ok(Delivery::value(json!({ "status": 200, "headers": {} }))),
+    })
+    .expect("the headers are settled");
+    for text in ["first", "second", "third"] {
+        page.complete(Completion {
+            id,
+            outcome: Ok(Delivery {
+                value: json!({ "text": text }),
+                bytes: Some(text.as_bytes().to_vec()),
+            }),
+        })
+        .expect("a chunk is held");
+    }
+    page.order(&json!({ "next": true }));
+    assert_eq!(page.shown(), json!({ "ok": "first" }));
+    page.asked();
+    page.complete(Completion {
+        id,
+        outcome: Err(String::from("tx.fetch failed: the connection dropped")),
+    })
+    .expect("the failure is settled");
+    page.order(&json!({ "next": true }));
+    assert_eq!(
+        page.shown(),
+        json!({ "error": "tx.fetch failed: the connection dropped", "name": "Error" })
+    );
+    page.order(&json!({ "next": true }));
+    assert_eq!(page.shown(), json!({ "ok": "done" }));
+    assert_eq!(page.asked(), []);
 }
 
 const TOP_LEVEL_STREAM: &str = r#"

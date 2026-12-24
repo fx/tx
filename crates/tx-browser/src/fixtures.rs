@@ -460,11 +460,28 @@ const timed = async (): Promise<void> => {
   response.close();
   show("timed out", `${pieces} bytes`);
 };
-const drained = async (): Promise<void> => {
-  let taken = 0;
-  for await (const chunk of current?.body ?? []) taken += chunk.bytes.length;
-  show("drained", `${taken} bytes`);
+const holding = (path: string): Promise<void> =>
+  opened(path).then(() => show("holding", "nothing taken"), failed("holding"));
+const word = (index: number): number =>
+  0x30303030 + (index & 63) + ((index & 4032) << 2) + ((index & 258048) << 4) + ((index & 16515072) << 6);
+const whole = async (): Promise<void> => {
+  let total = 0;
+  for await (const chunk of current?.body ?? []) {
+    const { bytes } = chunk;
+    for (let index = 0; index < bytes.length; index += 1) {
+      if (bytes[index] !== ((word(total >>> 2) >>> ((total & 3) * 8)) & 255)) throw new Error(`byte ${total} is out of place`);
+      total += 1;
+    }
+  }
+  show("whole", `${total} bytes, all in place`);
 };
+const leave = async (): Promise<void> => {
+  for await (const _ of current?.body ?? []) break;
+  show("gone", "left the loop");
+};
+let steps = 0;
+const stepped = (label: string): Promise<void> | undefined =>
+  current?.body.next().then((step) => show(label, step.done ? "finished" : `${step.value.bytes.length} bytes`), failed(label));
 const seen: number[] = [];
 let taken = 0;
 const bounded = async (): Promise<void> => {
@@ -490,8 +507,22 @@ tx.mount({
     if (key.key === "b") return follow("left", "FLOOD", 1).catch(failed("left"));
     if (key.key === "t") return timed().catch(failed("timed"));
     if (key.key === "w") return follow("waited", "SILENT", 0).catch(failed("waited"));
-    if (key.key === "h") return opened("FLOOD").then(() => show("holding", "nothing taken")).catch(failed("holding"));
-    if (key.key === "n") return drained().catch(failed("held"));
+    if (key.key === "h") return holding("FLOOD");
+    if (key.key === "i") return holding("WHOLE");
+    if (key.key === "d") return holding("DROPPED");
+    if (key.key === "e") return holding("TORN");
+    if (key.key === "m") return stepped("torn");
+    if (key.key === "v") return whole().catch(failed("whole"));
+    if (key.key === "l") return leave();
+    if (key.key === "n") {
+      steps += 1;
+      return stepped(`step ${steps}`);
+    }
+    if (key.key === "c") {
+      current?.close();
+      show("gone", "closed the stream");
+    }
+    if (key.key === "f") throw new Error("broken while holding");
     if (key.key === "u") return refused("undeclared", "https://undeclared.example/");
     if (key.key === "x") return refused("blocked", `${other}ECHO`);
     if (key.key === "r") return refused("bounced", `${base}BOUNCE`);
@@ -1754,6 +1785,9 @@ impl Deployment {
             .replace("SLOW", crate::server::SLOW.trim_start_matches('/'))
             .replace("SILENT", crate::server::SILENT.trim_start_matches('/'))
             .replace("FLOOD", crate::server::FLOOD.trim_start_matches('/'))
+            .replace("WHOLE", crate::server::WHOLE.trim_start_matches('/'))
+            .replace("TORN", crate::server::TORN.trim_start_matches('/'))
+            .replace("DROPPED", crate::server::DROPPED.trim_start_matches('/'))
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'))
             .replace("BURST", crate::server::BURST.trim_start_matches('/'))
