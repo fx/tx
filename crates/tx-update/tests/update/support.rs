@@ -3,7 +3,8 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::{OsStr, OsString},
-    fs, io,
+    fs::{self, File},
+    io,
     io::{BufRead, BufReader, Write},
     net::TcpListener,
     os::unix::process::ExitStatusExt,
@@ -412,6 +413,16 @@ pub struct Failing {
     pub hook: Hook,
 }
 
+impl Failing {
+    fn answer(&self, arguments: &[&OsStr]) -> Option<Output> {
+        let texts: Vec<String> = arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        (self.hook)(&texts).map(|message| printed(1, "", &message))
+    }
+}
+
 impl Git for Failing {
     fn run(
         &self,
@@ -419,17 +430,22 @@ impl Git for Failing {
         arguments: &[&OsStr],
         environment: &Environment,
     ) -> io::Result<Output> {
-        let texts: Vec<String> = arguments
-            .iter()
-            .map(|argument| argument.to_string_lossy().into_owned())
-            .collect();
-        match (self.hook)(&texts) {
-            Some(message) => Ok(Output {
-                status: status(1),
-                stdout: Vec::new(),
-                stderr: message.into_bytes(),
-            }),
+        match self.answer(arguments) {
+            Some(output) => Ok(output),
             None => SystemGit.run(directory, arguments, environment),
+        }
+    }
+
+    fn carry(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+        lock: &File,
+    ) -> io::Result<Output> {
+        match self.answer(arguments) {
+            Some(output) => Ok(output),
+            None => SystemGit.carry(directory, arguments, environment, lock),
         }
     }
 }

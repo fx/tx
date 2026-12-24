@@ -10,6 +10,7 @@ use std::{ffi::OsString, io, io::Write, path::PathBuf};
 use tx_market::git::{Environment, Git};
 
 pub use executable::{Build, PUBLISHED, RELEASES, RELEASES_OVERRIDE, platform, releases};
+pub use marketplace::{Named, Told, Updated, update_one};
 pub use programs::{Programs, SystemPrograms};
 pub use release::Releases;
 
@@ -56,7 +57,7 @@ pub enum Outcome {
 pub trait Item {
     fn report(&self) -> &Report;
     fn apply(&mut self) -> Outcome;
-    fn finish(&self) {}
+    fn finish(&mut self) {}
 }
 
 pub struct Context<'a> {

@@ -10,6 +10,7 @@ use std::{
 use crate::{
     approval::{self, Record, Request as Asking, Standing},
     catalog::{Catalog, Marketplace, State},
+    claim,
     compatibility::{self, Compatibility, OVERRIDE},
     configured,
     export::{self, Request},
@@ -415,8 +416,26 @@ impl Context<'_> {
         let [name] = arguments else {
             return self.usage();
         };
+        let installed = match store.installed() {
+            Ok(installed) => installed,
+            Err(error) => {
+                return self.fail(&format!(
+                    "cannot read {}: {error}; marketplace {name} was not removed",
+                    store.marketplaces().display()
+                ));
+            }
+        };
+        let found = installed
+            .iter()
+            .find(|marketplace| marketplace.name == *name);
+        let _claim = match found.map(claim::secure).transpose() {
+            Ok(claim) => claim,
+            Err(refused) => {
+                return self.fail(&format!("marketplace {name} was not removed: {refused}"));
+            }
+        };
         let mut aside = None;
-        if is_name(name) && store.contains(name) {
+        if found.is_some() {
             aside = match storage::set_aside(store, name) {
                 Ok(aside) => aside,
                 Err(message) => {

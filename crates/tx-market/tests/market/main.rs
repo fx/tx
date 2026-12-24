@@ -1,5 +1,6 @@
 mod add;
 mod approval;
+mod claim;
 mod cli;
 mod configured;
 mod diamond;

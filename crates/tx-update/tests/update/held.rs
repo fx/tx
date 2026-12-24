@@ -6,22 +6,22 @@ use std::{
 
 use crate::support::{Failing, MANIFEST, RUNNING, Sandbox, Server, Setup, notes};
 
-const DAY: u64 = 24 * 60 * 60;
+pub const DAY: u64 = 24 * 60 * 60;
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("a time after 1970")
         .as_secs()
 }
 
-fn server() -> Server {
+pub fn server() -> Server {
     let server = Server::start();
     server.release(&format!("v{RUNNING}"), &[]);
     server
 }
 
-fn installed(sandbox: &Sandbox) -> String {
+pub fn installed(sandbox: &Sandbox) -> String {
     sandbox.install(
         "tools",
         &[
@@ -32,11 +32,11 @@ fn installed(sandbox: &Sandbox) -> String {
     sandbox.head("tools")
 }
 
-fn change(sandbox: &Sandbox, text: &str) -> String {
+pub fn change(sandbox: &Sandbox, text: &str) -> String {
     sandbox.commit("tools", &[("plugins/notes/index.ts", text)])
 }
 
-fn held(sandbox: &Sandbox) -> Vec<(u64, String)> {
+pub fn held(sandbox: &Sandbox) -> Vec<(u64, String)> {
     sandbox
         .git(
             &sandbox.checkout("tools"),
@@ -56,7 +56,7 @@ fn held(sandbox: &Sandbox) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn hold(sandbox: &Sandbox, age: u64) -> String {
+pub fn hold(sandbox: &Sandbox, age: u64) -> String {
     let commit = sandbox.head("tools");
     let name = format!("refs/tx/held/{}-{commit}", now() - age);
     sandbox.git(&sandbox.checkout("tools"), &["update-ref", &name, &commit]);
