@@ -1275,7 +1275,7 @@ tx.mount({
     type: "col",
     children: [
       { type: "text", text: `argued opens ${opens} keys ${keys}` },
-      { type: "text", text: given },
+      { type: "text", text: `given ${given}` },
       { type: "text", text: asked },
     ],
   }),
@@ -1287,6 +1287,18 @@ tx.mount({
     given = JSON.stringify(args);
     const written = attempt("clipboard", () => tx.clipboard.write("from an address"));
     asked = `${written}, ${attempt("browse", () => tx.browse("https://example.com/"))}`;
+  },
+});
+"#;
+
+const OPENER: &str = r#"const names: Record<string, string> = { o: "argued", u: "unargued" };
+tx.mount({
+  view: () => ({ type: "text", text: "opener ready" }),
+  key: (key: Key) => {
+    const name = names[key.key];
+    if (name !== undefined) {
+      tx.plugins.open(name);
+    }
   },
 });
 "#;
@@ -1595,12 +1607,15 @@ impl Deployment {
         let argued = self.marketplace(ARGUED);
         let manifest = json!({ "plugins": [
             { "name": "argued", "entry": "index.ts", "capabilities": { "browse": true, "clipboard": true } },
+            { "name": "unargued", "entry": "index.ts", "capabilities": { "clipboard": true } },
+            { "name": "opener", "entry": "opener.ts", "home": true, "capabilities": { "plugins": true } },
         ] });
         write(
             &argued.join(".tx/config.json"),
             manifest.to_string().as_bytes(),
         )?;
-        write(&argued.join("index.ts"), ARGUED_PLUGIN.as_bytes())
+        write(&argued.join("index.ts"), ARGUED_PLUGIN.as_bytes())?;
+        write(&argued.join("opener.ts"), OPENER.as_bytes())
     }
 
     pub fn audible(&self) -> Result<(), String> {
