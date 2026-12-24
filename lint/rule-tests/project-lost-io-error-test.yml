@@ -1,0 +1,22 @@
+id: project-lost-io-error
+valid:
+  - |
+    fn write(stream: &TcpStream) {
+        match stream.try_write(b"a") {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            written => drop(written),
+        }
+    }
+  - |
+    fn length(text: &str) -> usize {
+        text.parse().unwrap_or_default()
+    }
+invalid:
+  - |
+    fn write(stream: &TcpStream) -> usize {
+        stream.try_write(b"a").unwrap_or_default()
+    }
+  - |
+    fn read(&self, bytes: &mut [u8]) -> usize {
+        self.stream().try_read(bytes).unwrap_or(0)
+    }

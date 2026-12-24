@@ -59,6 +59,7 @@ pub(crate) trait Tapped {
 struct Running<T> {
     tap: T,
     given: u64,
+    parts: u64,
 }
 
 pub(crate) struct Arrivals<T> {
@@ -83,14 +84,23 @@ impl<T> Default for Arrivals<T> {
 
 impl<T: Tapped> Arrivals<T> {
     pub(crate) fn open(&mut self, id: u32, tap: T) {
-        self.open.insert(id, Running { tap, given: 0 });
+        self.open.insert(
+            id,
+            Running {
+                tap,
+                given: 0,
+                parts: 0,
+            },
+        );
     }
 
     pub(crate) fn credit(&mut self, id: u32, bytes: u64) -> Result<Option<&T>, String> {
         let Some(running) = self.open.get_mut(&id) else {
             return Ok(None);
         };
+        let parts = running.parts.checked_sub(1).ok_or(UNKNOWN)?;
         running.given = running.given.checked_sub(bytes).ok_or(UNKNOWN)?;
+        running.parts = parts;
         Ok(Some(&running.tap))
     }
 
@@ -153,6 +163,7 @@ impl<T: Tapped> Arrivals<T> {
                 let bytes = delivery.and_then(|delivery| delivery.bytes.as_deref());
                 let length = bytes.map_or(0, <[u8]>::len);
                 running.given += u64::try_from(length).unwrap_or(0);
+                running.parts += 1;
             }
             Flow::Shut | Flow::Ended => {
                 self.open.remove(&id)?;
@@ -369,7 +380,7 @@ mod tests {
         assert_eq!(arrivals.credit(1, 2), Err(UNKNOWN.to_owned()));
         assert!(arrivals.next(&mut || None).is_some());
         assert_eq!(arrivals.credit(1, 5), Ok(Some(&"tap")));
-        assert_eq!(arrivals.credit(1, 1), Err(UNKNOWN.to_owned()));
+        assert_eq!(arrivals.credit(1, 0), Err(UNKNOWN.to_owned()));
         assert_eq!(arrivals.credit(2, 1), Ok(None));
     }
 
@@ -396,7 +407,7 @@ mod tests {
         let mut arrivals = Arrivals::default();
         arrivals.open(1, "tap");
         arrivals.open(2, "other");
-        assert_eq!(arrivals.credit(1, 0), Ok(Some(&"tap")));
+        assert_eq!(arrivals.credit(1, 0), Err(UNKNOWN.to_owned()));
         arrivals.hold(true);
         assert_eq!(
             drained(&mut arrivals, vec![arrival(1, Flow::Part)]),

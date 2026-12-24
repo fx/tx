@@ -580,7 +580,7 @@ fn a_head_that_takes_too_long_is_answered_with_408_and_an_idle_connection_is_clo
         "const answer = (): Answer => ({});",
         impatient(|reception| reception.head = brief),
     );
-    for begun in ["G", "GET / HTTP/1.1\r\nhost: a\r\n"] {
+    for begun in ["G", "\r\n", "GET / HTTP/1.1\r\nhost: a\r\n"] {
         let mut client = server.connect();
         client.send(begun);
         assert_eq!(client.response().status, 408);
@@ -594,7 +594,7 @@ fn a_head_that_takes_too_long_is_answered_with_408_and_an_idle_connection_is_clo
     assert_eq!(server.connect().rest(), b"");
     let answer = std::iter::from_fn(|| {
         let mut client = server.connect();
-        let request = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n\r\n";
+        let request = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n";
         let _ = client.0.get_mut().write_all(request);
         Some(client.rest())
     })

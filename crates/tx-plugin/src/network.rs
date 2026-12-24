@@ -31,7 +31,7 @@ use tokio::{
 use crate::{
     Listener,
     capability::Delivery,
-    chunk::Splitter,
+    chunk::{Piece, Splitter},
     exchange::{Accepting, Fresh, Guest, HEAD_BOUND, HEADERS, Io, Place, Said, Wire},
     flow::{Arrival, Flow, ended},
     perform::{Post, Tap, reason},
@@ -358,11 +358,7 @@ impl Porter {
             return;
         }
         let parting = async {
-            let mut rest = reply;
-            while !rest.is_empty() && wire.stream().writable().await.is_ok() {
-                let written = wire.stream().try_write(rest).unwrap_or_default();
-                rest = rest.get(written..).unwrap_or_default();
-            }
+            written(wire.stream(), reply).await;
             let _ = rustix::net::shutdown(wire.stream(), rustix::net::Shutdown::Write);
             poll_fn(|context| wire.poll_drained(context)).await;
         };
@@ -449,6 +445,16 @@ impl Porter {
     }
 }
 
+async fn written(stream: &TcpStream, mut rest: &[u8]) {
+    while !rest.is_empty() && stream.writable().await.is_ok() {
+        match stream.try_write(rest) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) | Ok(0) => return,
+            Ok(length) => rest = rest.get(length..).unwrap_or_default(),
+        }
+    }
+}
+
 struct Held(Arc<Wire>);
 
 impl Drop for Held {
@@ -512,6 +518,10 @@ async fn frame(body: &mut Incoming) -> Option<Result<Vec<u8>, String>> {
 
 async fn pump(id: u32, mut body: Incoming, tap: Arc<Tap>, post: Post, held: u64) -> bool {
     let send = |flow, outcome| post.post(Arrival::new(id, flow, outcome));
+    let part = |piece: Piece| {
+        tap.queued();
+        send(Flow::Part, Ok(piece.delivery()));
+    };
     let mut splitter = Splitter::default();
     while tap.below(held).await.is_some()
         && let Some(read) = tap.until(frame(&mut body)).await
@@ -519,9 +529,7 @@ async fn pump(id: u32, mut body: Incoming, tap: Arc<Tap>, post: Post, held: u64)
         match read {
             Some(Ok(bytes)) => {
                 tap.arrived(bytes.len());
-                for piece in splitter.push(&bytes) {
-                    send(Flow::Part, Ok(piece.delivery()));
-                }
+                splitter.push(&bytes).into_iter().for_each(part);
             }
             Some(Err(message)) => {
                 tap.fail();
@@ -529,9 +537,7 @@ async fn pump(id: u32, mut body: Incoming, tap: Arc<Tap>, post: Post, held: u64)
                 return false;
             }
             None => {
-                if let Some(piece) = splitter.finish() {
-                    send(Flow::Part, Ok(piece.delivery()));
-                }
+                splitter.finish().into_iter().for_each(part);
                 send(Flow::Ended, Ok(ended()));
                 return true;
             }
@@ -558,7 +564,7 @@ mod tests {
     };
 
     use hyper::{StatusCode, header::HeaderMap, rt::Write as _};
-    use rustix::io::Errno;
+    use rustix::{io::Errno, net::sockopt::set_socket_linger};
     use serde_json::{Value, json};
     use tokio::{
         net::{TcpListener, TcpStream},
@@ -568,14 +574,15 @@ mod tests {
     };
 
     use super::{
-        Door, Io, Network, Phase, Porter, Reception, UNREAD, Wire, admitted, ended, poll_fn,
+        Door, Io, Network, Phase, Porter, Reception, UNPARSED, UNREAD, Wire, admitted, ended,
+        poll_fn, written,
     };
     use crate::{
         Clock, Identity, Stopping,
         chunk::CHUNK_BOUND,
         exchange::{Accepted, Form, Opening, Place, Said},
         flow::{Arrival, Flow},
-        perform::Post,
+        perform::{Post, QUEUED_BOUND},
         stop::{Stop, refused_while_stopping},
     };
 
@@ -880,6 +887,85 @@ mod tests {
             client.read_to_string(&mut answer).expect("the answer");
             assert!(answer.contains("content-length: 3\r\n"), "{answer}");
             assert!(answer.ends_with("\r\n\r\nabc"), "{answer}");
+        });
+    }
+
+    #[test]
+    fn a_piece_is_asked_for_once_whatever_else_the_client_sends_meanwhile() {
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let porter = porter(post, watched);
+        run(async {
+            let (mut client, wire) = wired("GET / HTTP/1.1\r\nhost: a\r\n\r\n").await;
+            let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+            accepted.said.send(whole(4)).expect("it is answered");
+            asked(&arrivals, Flow::Take).await;
+            client.write_all(b"GET /next").expect("it is sent");
+            settle().await;
+            assert!(arrivals.try_recv().is_err());
+            conversing.abort();
+        });
+    }
+
+    #[test]
+    fn a_reply_to_a_client_that_reset_its_connection_is_given_up() {
+        run(async {
+            let (client, wire) = wired("nonsense").await;
+            set_socket_linger(&client, Some(Duration::ZERO)).expect("it resets");
+            drop(client);
+            written(wire.stream(), UNPARSED).await;
+            written(wire.stream(), UNPARSED).await;
+        });
+    }
+
+    #[test]
+    fn line_ends_in_a_body_do_not_cut_it_into_more_deliveries() {
+        const SIZE: usize = 65536;
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let mut porter = porter(post, watched);
+        porter.reception.held = Reception::default().held;
+        run(async {
+            let head = "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n10000\r\n";
+            let body = "\r\n".repeat(SIZE / 2);
+            let (_client, wire) = wired(format!("{head}{body}\r\n0\r\n\r\n")).await;
+            let (conversing, _accepted) = conversing(&porter, &arrivals, wire).await;
+            let (mut deliveries, mut length) = (0, 0);
+            while length < SIZE {
+                let part = asked(&arrivals, Flow::Part).await;
+                let part = part.completion.outcome.expect("a part");
+                length += part.bytes.map_or(0, |bytes| bytes.len());
+                deliveries += 1;
+            }
+            assert_eq!(length, SIZE);
+            assert!(deliveries <= 32, "{deliveries}");
+            conversing.abort();
+        });
+    }
+
+    #[test]
+    fn a_body_of_tiny_chunks_is_read_only_while_few_enough_wait_for_the_plugin() {
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let mut porter = porter(post, watched);
+        porter.reception.held = Reception::default().held;
+        run(async {
+            let head = "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n";
+            let body = "1\r\nx\r\n".repeat(4 * QUEUED_BOUND);
+            let (_client, wire) = wired(format!("{head}{body}")).await;
+            let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+            let tap = accepted.tap.as_ref().expect("a body");
+            for _ in 0..3 {
+                for _ in 0..QUEUED_BOUND {
+                    asked(&arrivals, Flow::Part).await;
+                }
+                settle().await;
+                assert!(arrivals.try_recv().is_err());
+                for _ in 0..QUEUED_BOUND {
+                    tap.taken(1);
+                }
+            }
+            conversing.abort();
         });
     }
 

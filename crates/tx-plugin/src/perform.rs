@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     task::{Poll, Waker},
@@ -313,10 +313,13 @@ struct Cut {
     waker: Option<Waker>,
 }
 
+pub(crate) const QUEUED_BOUND: usize = 256;
+
 #[derive(Default)]
 pub(crate) struct Tap {
     cut: Mutex<Cut>,
     held: AtomicU64,
+    queued: AtomicUsize,
     failed: AtomicBool,
 }
 
@@ -346,7 +349,15 @@ impl Tap {
         self.held.fetch_add(bytes, Ordering::SeqCst);
     }
 
+    pub(crate) fn queued(&self) {
+        self.queued.fetch_add(1, Ordering::SeqCst);
+    }
+
     pub(crate) fn taken(&self, bytes: u64) {
+        self.queued
+            .update(Ordering::SeqCst, Ordering::SeqCst, |queued| {
+                queued.saturating_sub(1)
+            });
         self.held
             .update(Ordering::SeqCst, Ordering::SeqCst, |held| {
                 held.saturating_sub(bytes)
@@ -356,7 +367,8 @@ impl Tap {
 
     pub(crate) async fn below(&self, bound: u64) -> Option<()> {
         self.until(poll_fn(|_| {
-            if self.held.load(Ordering::SeqCst) < bound {
+            let queued = self.queued.load(Ordering::SeqCst);
+            if self.held.load(Ordering::SeqCst) < bound && queued < QUEUED_BOUND {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -1556,7 +1568,6 @@ mod tests {
         assert_eq!(host.request(0, "taken", "[9, 3]", None), None);
         let refused = r#"{"url":"http://127.0.0.1:1/"}"#;
         assert_eq!(host.request(7, "stream", refused, None), None);
-        assert_eq!(host.request(0, "taken", "[7, 0]", None), None);
         assert!(host.request(0, "taken", "[7, 3]", None).is_some());
         assert_eq!(host.request(0, "close", "7", None), None);
         assert_eq!(

@@ -687,7 +687,8 @@ These are the current limits; they may be tuned.
 | Connections to every listener of one running `tx` together | 256, further ones waiting for a place |
 | Head of one request to a listener | 64 KiB and 4,096 header lines, and 10 seconds from its first byte to arrive whole |
 | An idle connection to a listener, until the first byte of a head | 60 seconds |
-| Bytes of one request's body the plugin has not taken | 256 KiB, the client waiting past it |
+| A connection `tx` closes, until the client closes it too | 2 seconds, what still arrives being read and dropped |
+| One request's body the plugin has not taken | 256 KiB and 256 chunks, the client waiting past either |
 | Headers of one answer | 64 KiB, names and values together, and 4,096 header lines |
 | Bytes of one answer taken from the plugin and not yet sent | 256 KiB, the plugin waiting past it |
 | Output collected from one program | 1 MiB each for standard output and standard error, for `exec` and `spawn` alike |

@@ -1,0 +1,12 @@
+id: project-lost-io-error
+language: Rust
+severity: error
+message: A socket that failed is not one that moved no bytes. Match the result, wait again only on `WouldBlock`, and stop on every other error and on zero.
+rule:
+  any:
+    - pattern: $SOCKET.$MOVE($$$).unwrap_or_default()
+    - pattern: $SOCKET.$MOVE($$$).unwrap_or($$$)
+    - pattern: $SOCKET.$MOVE($$$).unwrap_or_else($$$)
+constraints:
+  MOVE:
+    regex: ^try_(read|write)(_vectored)?$

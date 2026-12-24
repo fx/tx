@@ -1737,7 +1737,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | Head of one request to a listener | 64 KiB and 4,096 header lines, and 10 seconds from its first byte to arrive whole |
 | An idle connection to a listener, until the first byte of a head | 60 seconds |
 | A connection the host closes, until the client closes it too | 2 seconds, what still arrives being read and dropped |
-| Bytes of one request's body held for a plugin that has not taken them, at which the host stops reading | 256 KiB |
+| What is held of one request's body for a plugin that has not taken it, at which the host stops reading | 256 KiB, or 256 chunks |
 | Headers a plugin gives one answer | 64 KiB, names and values together, and 4,096 header lines |
 | Bytes of one answer the host has taken and not yet sent, headers and compressed ones included | 256 KiB |
 | The shortest sleep | 16 milliseconds |

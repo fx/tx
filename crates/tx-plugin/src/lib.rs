@@ -8,6 +8,8 @@ mod body;
 mod browser;
 mod capability;
 mod chunk;
+#[cfg(not(target_family = "wasm"))]
+mod coding;
 mod command;
 #[cfg(not(target_family = "wasm"))]
 mod desktop;

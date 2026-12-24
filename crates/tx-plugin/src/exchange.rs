@@ -34,6 +34,7 @@ use tokio::{
 use crate::{
     capability::{Delivery, joined},
     chunk::CHUNK_BOUND,
+    coding::Coding,
     flow::{Arrival, Flow},
     perform::{Post, Tap},
 };
@@ -42,7 +43,6 @@ pub(crate) const HEAD_BOUND: usize = 64 * 1024;
 pub(crate) const HEADERS: usize = 4096;
 const SEPARATORS: usize = ": \r\n".len();
 const READ: usize = 16 * 1024;
-const BLANK: &[u8] = b"\r\n\r\n";
 const NOTHING: Feed = Feed::Sized(0);
 const OWNED: [&str; 7] = [
     "connection",
@@ -120,7 +120,7 @@ impl Drop for Counted {
 enum Feed {
     Head,
     Sized(u64),
-    Chunked,
+    Chunked(Coding),
 }
 
 pub(crate) type Place = Arc<OwnedSemaphorePermit>;
@@ -258,7 +258,6 @@ struct State {
     ahead: Vec<u8>,
     eof: bool,
     head: Vec<u8>,
-    tail: Vec<u8>,
     since: Option<Instant>,
     idle: Instant,
     feed: Feed,
@@ -287,22 +286,21 @@ impl State {
                 self.feed = Feed::Sized(left);
                 length
             }
-            Feed::Chunked => {
-                let before = self.tail.len();
-                self.tail
-                    .extend_from_slice(self.ahead.get(..most).unwrap_or_default());
-                let end = blank(&self.tail).unwrap_or(self.tail.len());
-                self.tail.truncate(end);
-                self.tail.drain(..end.saturating_sub(BLANK.len() - 1));
-                end - before
+            Feed::Chunked(mut coding) => {
+                let length = coding.pass(self.ahead.get(..most).unwrap_or_default());
+                self.feed = if coding == Coding::Whole {
+                    NOTHING
+                } else {
+                    Feed::Chunked(coding)
+                };
+                length
             }
         };
         self.ahead.drain(..length).collect()
     }
 
     fn noticed(&mut self) {
-        let started = |bytes: &[u8]| bytes.iter().any(|byte| !matches!(byte, b'\r' | b'\n'));
-        if self.feed == Feed::Head && self.since.is_none() && started(&self.ahead) {
+        if self.feed == Feed::Head && self.since.is_none() && !self.ahead.is_empty() {
             self.since = Some(Instant::now());
         }
     }
@@ -327,19 +325,11 @@ impl State {
         self.exchange = None;
         self.feed = if self.closing { NOTHING } else { Feed::Head };
         self.head.clear();
-        self.tail.clear();
         self.since = None;
         self.replied = false;
         self.idle = Instant::now();
         self.noticed();
     }
-}
-
-fn blank(chunked: &[u8]) -> Option<usize> {
-    chunked
-        .windows(BLANK.len())
-        .position(|bytes| bytes == BLANK)
-        .map(|start| start + BLANK.len())
 }
 
 fn terminated(head: &[u8], before: usize) -> Option<usize> {
@@ -454,7 +444,6 @@ impl Wire {
                 ahead: Vec::new(),
                 eof: false,
                 head: Vec::new(),
-                tail: Vec::new(),
                 since: None,
                 idle: Instant::now(),
                 feed: Feed::Head,
@@ -540,7 +529,8 @@ impl Wire {
         };
         let received = body.is_end_stream();
         if !received {
-            state.feed = body.size_hint().exact().map_or(Feed::Chunked, Feed::Sized);
+            let length = body.size_hint().exact();
+            state.feed = length.map_or(Feed::Chunked(Coding::Start), Feed::Sized);
         }
         let (said, heard) = mpsc::unbounded_channel();
         let over = Arc::new(AtomicBool::new(false));
