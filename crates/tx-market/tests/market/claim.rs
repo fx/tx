@@ -56,6 +56,19 @@ fn a_claim_on_what_became_a_reference_is_refused() {
 }
 
 #[test]
+fn a_claim_on_what_is_no_directory_is_refused_at_once() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.store().path("tools");
+    fs::create_dir_all(&path).expect("a directory");
+    let git = path.join(".git");
+    mknodat(CWD, &git, FileType::Fifo, Mode::RWXU, 0).expect("a pipe");
+    assert_eq!(
+        said(Claim::of(&path).map(drop)),
+        "its .git directory cannot be locked: Not a directory (os error 20)"
+    );
+}
+
+#[test]
 fn a_claim_on_what_is_gone_is_refused() {
     let sandbox = Sandbox::new();
     let path = repository(&sandbox, "tools");

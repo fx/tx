@@ -46,12 +46,13 @@ fn identity(metadata: io::Result<Metadata>) -> Option<(u64, u64)> {
 
 impl Claim {
     pub fn of(checkout: &Path) -> Result<Self, Refused> {
-        match File::open(checkout.join(".git")) {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        match rustix::fs::open(checkout.join(".git"), flags, Mode::empty()) {
             Ok(git) => Ok(Self {
-                git,
+                git: File::from(git),
                 checkout: checkout.to_owned(),
             }),
-            Err(error) => Err(Refused::Lock(TryLockError::Error(error))),
+            Err(error) => Err(Refused::Lock(TryLockError::Error(error.into()))),
         }
     }
 
