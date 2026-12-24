@@ -567,7 +567,9 @@ mod tests {
         task::{JoinHandle, yield_now},
     };
 
-    use super::{Door, UNREAD, ended, Io, Network, Phase, Porter, Reception, Wire, admitted, poll_fn};
+    use super::{
+        Door, Io, Network, Phase, Porter, Reception, UNREAD, Wire, admitted, ended, poll_fn,
+    };
     use crate::{
         Clock, Identity, Stopping,
         chunk::CHUNK_BOUND,
@@ -669,6 +671,15 @@ mod tests {
         let conversing = tokio::spawn(async move { serving.converse(&wire).await });
         let request = asked(arrivals, Flow::Request).await;
         (conversing, accepted(porter, request.completion.id))
+    }
+
+    fn whole(length: u64) -> Said {
+        Said::Began(Opening {
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            size: 0,
+            form: Form::Whole(length),
+        })
     }
 
     fn streamed() -> Said {
@@ -791,20 +802,12 @@ mod tests {
             bytes: vec![b'x'; length],
             more,
         };
-        let whole = || {
-            Said::Began(Opening {
-                status: StatusCode::OK,
-                headers: HeaderMap::new(),
-                size: 0,
-                form: Form::Whole(4),
-            })
-        };
         for (begun, wrong) in [
-            (whole(), part(5, false)),
-            (whole(), part(3, false)),
-            (whole(), part(4, true)),
-            (whole(), Said::Ended),
-            (whole(), whole()),
+            (whole(4), part(5, false)),
+            (whole(4), part(3, false)),
+            (whole(4), part(4, true)),
+            (whole(4), Said::Ended),
+            (whole(4), whole(4)),
             (streamed(), Said::Failed),
         ] {
             let (post, arrivals) = Post::detached();
@@ -853,6 +856,30 @@ mod tests {
             let mut answer = String::new();
             client.read_to_string(&mut answer).expect("the answer");
             assert!(answer.ends_with("\r\n\r\n2\r\nok\r\n0\r\n\r\n"), "{answer}");
+        });
+    }
+
+    #[test]
+    fn a_whole_answer_ends_with_its_last_piece() {
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let porter = porter(post, watched);
+        run(async {
+            let request = "GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n";
+            let (mut client, wire) = wired(request).await;
+            let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+            accepted.said.send(whole(3)).expect("it is answered");
+            for (chunk, more) in [("ab", true), ("c", false)] {
+                asked(&arrivals, Flow::Take).await;
+                let bytes = chunk.as_bytes().to_vec();
+                let part = Said::Part { bytes, more };
+                accepted.said.send(part).expect("a piece is given");
+            }
+            assert_eq!(conversing.await.expect("the connection ends"), b"");
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).expect("the answer");
+            assert!(answer.contains("content-length: 3\r\n"), "{answer}");
+            assert!(answer.ends_with("\r\n\r\nabc"), "{answer}");
         });
     }
 
