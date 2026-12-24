@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs, future,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -3864,6 +3864,7 @@ fn provider_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
 fn providers(source: &str) -> (DesktopIsolate, Page) {
     providers_granted(
         source,
+        &Desktop::new(VERSION, Limits::default()),
         &Grant {
             uses: vec![String::from("words")],
             ..Grant::default()
@@ -3871,10 +3872,10 @@ fn providers(source: &str) -> (DesktopIsolate, Page) {
     )
 }
 
-fn providers_granted(source: &str, grant: &Grant) -> (DesktopIsolate, Page) {
+fn providers_granted(source: &str, engine: &Desktop, grant: &Grant) -> (DesktopIsolate, Page) {
     let files = [("index.ts", source)];
     let marketplace = Marketplace::new(&files);
-    let desktop = Desktop::new(VERSION, Limits::default())
+    let desktop = engine
         .start(&Plugin {
             provides: true,
             grant: grant.clone(),
@@ -4372,21 +4373,11 @@ const kinds: Record<string, () => unknown> = {
 "#;
 
 const PLAIN_CALLS: &str = r#"
-const attempted = async (attempt: () => Promise<unknown>): Promise<string> => {
-  let said = "accepted";
-  (async () => attempt())().catch((error: Error) => { said = error.message; });
-  for (let tick = 0; tick < 16; tick += 1) {
-    await undefined;
-  }
-  return said;
-};
 tx.provide({
   returns: (_call: Call, kind: string) => kinds[kind](),
   sends: (_call: Call, kind: string) =>
-    attempted(() =>
-      tx.use<{ count: (value: unknown) => Promise<unknown> }>("words").count(kinds[kind]()),
-    ),
-  stores: (_call: Call, kind: string) => attempted(() => tx.storage.write("kept", kinds[kind]())),
+    tx.use<{ count: (value: unknown) => Promise<unknown> }>("words").count(kinds[kind]()),
+  stores: (_call: Call, kind: string) => tx.storage.write("kept", kinds[kind]()),
   logged: () => kinds.logged(),
 });
 "#;
@@ -4396,9 +4387,107 @@ const PLAIN_RESULT: &str = "tx.command((invocation) => kinds[invocation.args[0]]
 const UNSHELVED: &str =
     "tx.storage is refused: this target does not provide the storage capability";
 
-fn plain_walkers() -> (DesktopIsolate, Page) {
+#[derive(Default)]
+struct Ledger(Mutex<Vec<String>>);
+
+impl Shelf for Ledger {
+    fn read(&self, _scope: &str, _key: &str) -> Shelving<Option<String>> {
+        kept(None)
+    }
+
+    fn write(&self, _scope: &str, _key: &str, value: &str, _admit: Admit) -> Shelving<()> {
+        self.0.lock().expect("the ledger").push(value.to_owned());
+        kept(())
+    }
+
+    fn remove(&self, _scope: &str, _key: &str) -> Shelving<()> {
+        kept(())
+    }
+
+    fn keys(&self, _scope: &str) -> Shelving<Vec<String>> {
+        kept(Vec::new())
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Handed {
+    answer: Option<(bool, Value)>,
+    sent: Vec<Value>,
+    written: Vec<String>,
+}
+
+type Writes<I> = Box<dyn Fn(&mut I) -> Vec<String>>;
+
+struct Walker<I> {
+    isolate: I,
+    writes: Writes<I>,
+    calls: u64,
+}
+
+impl<I: Dialogs> Walker<I> {
+    fn new(isolate: I, writes: impl Fn(&mut I) -> Vec<String> + 'static) -> Self {
+        Self {
+            isolate,
+            writes: Box::new(writes),
+            calls: 0,
+        }
+    }
+
+    fn call(&mut self, function: &str, kind: &str) -> Handed {
+        self.calls += 1;
+        let caller = json!({ "marketplace": "notes", "plugin": "issues" });
+        self.isolate
+            .call(
+                Offer::Provider,
+                "",
+                &[json!(self.calls), caller, json!(function), json!([kind])],
+            )
+            .expect("the provider is called");
+        let mut handed = self.requested();
+        handed.written = (self.writes)(&mut self.isolate);
+        handed
+    }
+
+    fn requested(&mut self) -> Handed {
+        let mut handed = Handed::default();
+        for request in self.isolate.requests().expect("the requests are read") {
+            let argument = request.argument;
+            if request.member == "answer" {
+                assert_eq!(argument["call"], json!(self.calls));
+                handed.answer = Some((argument["ok"] == json!(true), argument["value"].clone()));
+            } else {
+                handed.sent.push(argument);
+            }
+        }
+        handed
+    }
+
+    fn log(&mut self) -> Value {
+        let (ok, log) = self.call("logged", "").answer.expect("the log is answered");
+        assert!(ok);
+        log
+    }
+}
+
+fn page_writes(page: &mut Page) -> Vec<String> {
+    page.asked()
+        .into_iter()
+        .map(|asked| {
+            assert_eq!(asked.kind, "storage");
+            asked
+                .json
+                .strip_prefix(r#"{"op":"write","key":"kept","value":"#)
+                .and_then(|rest| rest.strip_suffix('}'))
+                .expect("a write under the key")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn walker_isolates(engine: &Desktop) -> (DesktopIsolate, Page) {
     providers_granted(
         &format!("{PLAIN_KINDS}{PLAIN_CALLS}"),
+        engine,
         &Grant {
             uses: vec![String::from("words")],
             storage: Some(String::from("tools/notes")),
@@ -4407,27 +4496,16 @@ fn plain_walkers() -> (DesktopIsolate, Page) {
     )
 }
 
-fn provided_text(isolate: &mut impl Dialogs, function: &str, kind: &str) -> String {
-    let caller = json!({ "marketplace": "notes", "plugin": "issues" });
-    isolate
-        .call(
-            Offer::Provider,
-            "",
-            &[json!(1), caller, json!(function), json!([kind])],
-        )
-        .expect("the provider is called");
-    let asked = isolate.requests().expect("the answer is asked for");
-    let answer = asked
-        .iter()
-        .find(|request| request.member == "answer")
-        .expect("the call is answered");
-    if function == "returns" && answer.argument["ok"] == json!(true) {
-        return String::from("accepted");
-    }
-    answer.argument["value"]
-        .as_str()
-        .expect("the answer is a text")
-        .to_owned()
+fn plain_walkers() -> (Walker<DesktopIsolate>, Walker<Page>) {
+    let ledger = Arc::new(Ledger::default());
+    let shelf = Arc::clone(&ledger);
+    let (desktop, page) = walker_isolates(&Desktop::new(VERSION, Limits::default()).storing(shelf));
+    (
+        Walker::new(desktop, move |_| {
+            std::mem::take(&mut *ledger.0.lock().expect("the ledger"))
+        }),
+        Walker::new(page, page_writes),
+    )
 }
 
 fn plain_results(kinds: &[&str]) -> Vec<Result<Reply, Failure>> {
@@ -4446,37 +4524,63 @@ fn copied_problem(kind: &str) -> String {
         .message
 }
 
-struct Walked {
-    stored: String,
-    returned: String,
-    sent: String,
+#[derive(Clone, Copy)]
+enum Walk<'a> {
+    Accepted(&'a str),
+    Refused(&'a str),
 }
 
-fn walked(isolate: &mut impl Dialogs, kind: &str) -> Walked {
-    let mut problem = |function: &str, prefix: &str| {
-        let text = provided_text(isolate, function, kind);
-        if text == UNSHELVED {
-            return String::from("accepted");
-        }
-        text.strip_prefix(prefix).unwrap_or(&text).to_owned()
-    };
-    Walked {
-        stored: problem("stores", "tx.storage.write cannot store the value: "),
-        returned: problem(
-            "returns",
-            "the provider returned a value that is not plain data: ",
-        ),
-        sent: problem("sends", "words.count expects plain data: "),
+fn refused_with(message: &str) -> Handed {
+    Handed {
+        answer: Some((false, json!(message))),
+        ..Handed::default()
     }
 }
 
-fn assert_walked(cases: &[(&str, &str, &str)]) {
+fn walk_refused(function: &str, problem: &str) -> Handed {
+    let (root, prefix) = match function {
+        "stores" => ("value", "tx.storage.write cannot store the value: "),
+        "returns" => (
+            "result",
+            "the provider returned a value that is not plain data: ",
+        ),
+        _ => ("arguments[0]", "words.count expects plain data: "),
+    };
+    refused_with(&format!("{prefix}{}", problem.replace('@', root)))
+}
+
+fn walk_accepted(function: &str, copy: &str) -> Handed {
+    let value = || serde_json::from_str::<Value>(copy).expect("the copy is JSON");
+    match function {
+        "stores" => Handed {
+            written: vec![copy.to_owned()],
+            ..Handed::default()
+        },
+        "returns" => Handed {
+            answer: Some((true, value())),
+            ..Handed::default()
+        },
+        _ => Handed {
+            sent: vec![json!({ "provider": "words", "function": "count", "args": [value()] })],
+            ..Handed::default()
+        },
+    }
+}
+
+fn assert_walked(cases: &[(&str, Walk<'_>, Walk<'_>)]) {
     let (mut desktop, mut page) = plain_walkers();
     for (kind, stored, carried) in cases {
-        for seen in [walked(&mut desktop, kind), walked(&mut page, kind)] {
-            assert_eq!(seen.stored, stored.replace('@', "value"), "{kind}");
-            assert_eq!(seen.returned, carried.replace('@', "result"), "{kind}");
-            assert_eq!(seen.sent, carried.replace('@', "arguments[0]"), "{kind}");
+        for (function, walk) in [("stores", stored), ("returns", carried), ("sends", carried)] {
+            let expected = || match walk {
+                Walk::Accepted(copy) => walk_accepted(function, copy),
+                Walk::Refused(problem) => walk_refused(function, problem),
+            };
+            assert_eq!(
+                desktop.call(function, kind),
+                expected(),
+                "{function} {kind}"
+            );
+            assert_eq!(page.call(function, kind), expected(), "{function} {kind}");
         }
     }
 }
@@ -4494,7 +4598,7 @@ fn assert_copy_refused(kind: &str, problem: &str) {
 
 fn assert_refused_everywhere(cases: &[(&str, &str)]) {
     for (kind, problem) in cases {
-        assert_walked(&[(*kind, *problem, *problem)]);
+        assert_walked(&[(*kind, Walk::Refused(problem), Walk::Refused(problem))]);
         assert_copy_refused(kind, problem);
     }
 }
@@ -4520,70 +4624,85 @@ fn a_member_that_is_not_plain_data_is_reported_over_an_earlier_value_json_cannot
 #[test]
 fn a_getter_that_throws_wins_over_an_earlier_value_json_cannot_hold_but_not_over_a_function() {
     let (mut desktop, mut page) = plain_walkers();
-    for seen in [
-        walked(&mut desktop, "number then getter"),
-        walked(&mut page, "number then getter"),
-        walked(&mut desktop, "surrogate then getter"),
-        walked(&mut page, "surrogate then getter"),
-    ] {
-        assert_eq!(seen.stored, "getter broke");
-        assert_eq!(seen.returned, "getter broke");
-        assert_eq!(seen.sent, "getter broke");
-    }
     for kind in ["number then getter", "surrogate then getter"] {
+        for (function, message) in [
+            ("stores", "getter broke"),
+            (
+                "returns",
+                "the provider returned a value that is not plain data: getter broke",
+            ),
+            ("sends", "getter broke"),
+        ] {
+            let expected = || refused_with(message);
+            assert_eq!(
+                desktop.call(function, kind),
+                expected(),
+                "{function} {kind}"
+            );
+            assert_eq!(page.call(function, kind), expected(), "{function} {kind}");
+        }
         assert_eq!(copied_problem(kind), "Error: getter broke");
     }
-    provided_text(&mut desktop, "logged", "");
-    provided_text(&mut page, "logged", "");
-    walked(&mut desktop, "function then getter");
-    walked(&mut page, "function then getter");
-    assert_eq!(provided_text(&mut desktop, "logged", ""), "");
-    assert_eq!(provided_text(&mut page, "logged", ""), "");
+    let reads = json!("broken, broken, broken, broken, broken, broken");
+    assert_eq!([desktop.log(), page.log()], [reads.clone(), reads]);
+    for function in ["stores", "returns", "sends"] {
+        desktop.call(function, "function then getter");
+        page.call(function, "function then getter");
+    }
+    assert_eq!([desktop.log(), page.log()], [json!(""), json!("")]);
     assert_refused_everywhere(&[("function then getter", "@.bad is a function")]);
 }
 
 #[test]
 fn the_first_of_several_values_json_cannot_hold_is_the_one_reported() {
-    let key = "a key of @ holds an unpaired surrogate";
-    let accepted = "accepted";
+    use Walk::{Accepted, Refused};
+    let key = Refused("a key of @ holds an unpaired surrogate");
     assert_walked(&[
         (
             "undefined then number",
-            "@.a[1].b is undefined",
-            "@.a[1].b is undefined",
+            Refused("@.a[1].b is undefined"),
+            Refused("@.a[1].b is undefined"),
         ),
         (
             "surrogate then number",
-            "@.n is not a finite number",
-            "@.text holds an unpaired surrogate",
+            Refused("@.n is not a finite number"),
+            Refused("@.text holds an unpaired surrogate"),
         ),
         (
             "zero then undefined",
-            "@[1] is undefined",
-            "@[0] is negative zero",
+            Refused("@[1] is undefined"),
+            Refused("@[0] is negative zero"),
         ),
-        ("key and its value", accepted, key),
-        ("value then key", "@.a is undefined", "@.a is undefined"),
-        ("key then value", "@.a is undefined", key),
+        (
+            "key and its value",
+            Accepted(r#"{"fine":1,"k\ud800":0}"#),
+            key,
+        ),
+        (
+            "value then key",
+            Refused("@.a is undefined"),
+            Refused("@.a is undefined"),
+        ),
+        ("key then value", Refused("@.a is undefined"), key),
         (
             "inner value then outer key",
-            accepted,
-            "@.a.b[0] is negative zero",
+            Accepted(r#"{"a":{"b":[0]},"k\ud800":1}"#),
+            Refused("@.a.b[0] is negative zero"),
         ),
         (
             "whole key",
-            "@.1 is not a finite number",
-            "@.1 is not a finite number",
+            Refused("@.1 is not a finite number"),
+            Refused("@.1 is not a finite number"),
         ),
         (
             "own __proto__",
-            "@.__proto__.b[0] is undefined",
-            "@.__proto__.b[0] is undefined",
+            Refused("@.__proto__.b[0] is undefined"),
+            Refused("@.__proto__.b[0] is undefined"),
         ),
         (
             "mixed path",
-            "@.a[1].b is undefined",
-            "@.a[1].b is undefined",
+            Refused("@.a[1].b is undefined"),
+            Refused("@.a[1].b is undefined"),
         ),
     ]);
     assert_eq!(
@@ -4610,7 +4729,7 @@ fn the_first_of_several_values_json_cannot_hold_is_the_one_reported() {
 
 #[test]
 fn a_proxy_naming_whole_keys_last_is_read_in_its_order_and_reported_in_the_copy_s() {
-    let number = "@.1 is not a finite number";
+    let number = Walk::Refused("@.1 is not a finite number");
     assert_walked(&[("unordered values", number, number)]);
     assert_refused_everywhere(&[("unordered functions", "@.b is a symbol")]);
 }
@@ -4639,20 +4758,52 @@ fn an_array_holding_any_name_but_its_own_whole_indices_is_refused() {
 #[test]
 fn an_array_is_copied_up_to_the_length_it_reports_and_a_key_keeps_its_name() {
     for (kind, copy) in [
-        ("array of missing length", json!([])),
-        ("array of fractional length", json!([7, 8])),
-        ("array of negative length", json!([])),
-        ("array key in exponent form", json!([])),
-        ("array keys beyond every array", json!([])),
-        ("array keys out of order", json!([5, 6, 7])),
+        ("array of missing length", "[]"),
+        ("array of fractional length", "[7,8]"),
+        ("array of negative length", "[]"),
+        ("array key in exponent form", "[]"),
+        ("array keys beyond every array", "[]"),
+        ("array keys out of order", "[5,6,7]"),
         (
             "kept __proto__",
-            json!({ "1": "one", "2": "two", "__proto__": { "b": 1 } }),
+            r#"{"1":"one","2":"two","__proto__":{"b":1}}"#,
         ),
     ] {
-        assert_eq!(plain_results(&[kind]), [Ok(Reply::Value(copy))], "{kind}");
-        assert_walked(&[(kind, "accepted", "accepted")]);
+        let value = serde_json::from_str(copy).expect("the copy is JSON");
+        assert_eq!(plain_results(&[kind]), [Ok(Reply::Value(value))], "{kind}");
+        assert_walked(&[(kind, Walk::Accepted(copy), Walk::Accepted(copy))]);
     }
+}
+
+#[test]
+fn storage_a_target_does_not_provide_is_reported_only_for_a_value_it_could_keep() {
+    let (desktop, page) = walker_isolates(&Desktop::new(VERSION, Limits::default()));
+    let mut desktop = Walker::new(desktop, |_| Vec::new());
+    *page.kept.absent.borrow_mut() = Some(String::from("no database"));
+    let mut page = Walker::new(page, page_writes);
+    for (kind, problem) in [
+        ("mixed path", "@.a[1].b is undefined"),
+        ("mixed path to a function", "@.a[1].b[0][0] is a function"),
+    ] {
+        let expected = || walk_refused("stores", problem);
+        assert_eq!(desktop.call("stores", kind), expected(), "{kind}");
+        assert_eq!(page.call("stores", kind), expected(), "{kind}");
+    }
+    let kind = "array of fractional length";
+    assert_eq!(desktop.call("stores", kind), refused_with(UNSHELVED));
+    page.writes = Box::new(|_| Vec::new());
+    assert_eq!(page.call("stores", kind), Handed::default());
+    for asked in page.isolate.asked() {
+        let completion = page.isolate.respond(asked);
+        page.isolate
+            .complete(completion)
+            .expect("the write settles");
+    }
+    assert_eq!(
+        page.requested(),
+        refused_with(&format!("{UNSHELVED}: no database"))
+    );
+    assert!(page.isolate.kept.is_empty());
 }
 
 #[test]
@@ -4668,8 +4819,16 @@ fn a_cycle_is_reported_inside_the_nesting_bound_and_the_bound_at_it() {
         "[0]".repeat(64)
     );
     assert_walked(&[
-        ("ring inside the bound", &cycle(63), &cycle(63)),
-        ("ring at the bound", &cycle(64), &deep),
+        (
+            "ring inside the bound",
+            Walk::Refused(&cycle(63)),
+            Walk::Refused(&cycle(63)),
+        ),
+        (
+            "ring at the bound",
+            Walk::Refused(&cycle(64)),
+            Walk::Refused(&deep),
+        ),
     ]);
     assert_copy_refused("ring inside the bound", &cycle(63));
     assert_copy_refused("ring at the bound", &cycle(64));
@@ -4687,10 +4846,10 @@ fn each_member_is_read_once_in_order_whatever_is_wrong_with_the_value() {
         ("watched with a bad array key", unread),
     ] {
         for function in ["returns", "sends", "stores"] {
-            provided_text(&mut desktop, function, kind);
-            provided_text(&mut page, function, kind);
-            assert_eq!(provided_text(&mut desktop, "logged", ""), log, "{function}");
-            assert_eq!(provided_text(&mut page, "logged", ""), log, "{function}");
+            desktop.call(function, kind);
+            page.call(function, kind);
+            assert_eq!(desktop.log(), json!(log), "{function} {kind}");
+            assert_eq!(page.log(), json!(log), "{function} {kind}");
         }
     }
     assert_eq!(
