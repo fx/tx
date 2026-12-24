@@ -182,21 +182,20 @@ impl Shell {
         if !same {
             self.images.clear();
             let woken = self.woken.clone();
-            self.shown = showing.map(|(plugin, run)| Shown {
-                assets: Arc::new(Assets::new(
-                    &plugin.marketplace,
-                    plugin.entry.as_deref().unwrap_or_default(),
-                )),
-                loader: Loader::new(
-                    Pictures::new(),
-                    plugin.grant.images.clone(),
-                    Arc::new(move || {
-                        let _ = woken.try_send(());
-                    }),
-                    draw::picture,
-                ),
-                plugin,
-                run,
+            self.shown = showing.and_then(|(plugin, run)| {
+                Some(Shown {
+                    assets: Arc::new(Assets::new(&plugin.marketplace, plugin.entry.as_deref()?)),
+                    loader: Loader::new(
+                        Pictures::new(),
+                        plugin.grant.images.clone(),
+                        Arc::new(move || {
+                            let _ = woken.try_send(());
+                        }),
+                        draw::picture,
+                    ),
+                    plugin,
+                    run,
+                })
             });
         }
         let retry = self.pointer.receive(update.reach);

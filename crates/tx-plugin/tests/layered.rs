@@ -619,3 +619,39 @@ fn a_provider_that_gained_an_entry_starts_on_the_next_call_of_any_plugin_that_us
     assert_eq!(answer(&mut second, "g"), "c for second");
     assert_eq!(layers.started(), ["first", "second", "first", "c"]);
 }
+
+#[test]
+fn a_changed_provider_that_never_ran_is_replaced_by_what_the_next_user_reads() {
+    let layers = Layers::new();
+    let before = layers.asking("first", &layers.lowest());
+    let mut first = block_on(layers.routed.start(&before)).expect("the first user runs");
+    assert_eq!(answer(&mut first, "g"), "c for first");
+    let changed = layers.asking("first", &layers.reloaded());
+    let mut first = block_on(layers.routed.reload(&changed)).expect("the first is reloaded");
+    let mut second = block_on(
+        layers
+            .routed
+            .start(&layers.asking("second", &layers.unentered())),
+    )
+    .expect("the second user runs");
+    assert_eq!(answer(&mut second, "g"), NO_ENTRY);
+    assert_eq!(answer(&mut first, "g"), NO_ENTRY);
+    assert_eq!(layers.started(), ["first", "c", "first", "second"]);
+}
+
+#[test]
+fn a_running_provider_that_lost_its_entry_opens_as_its_diagnostic_and_still_answers_calls() {
+    let layers = Layers::new();
+    let user = layers.asking("user", &layers.lowest());
+    let mut user = block_on(layers.routed.start(&user)).expect("the user runs");
+    assert_eq!(answer(&mut user, "g"), "c for user");
+    let failure = block_on(layers.routed.start(&layers.unentered()))
+        .err()
+        .expect("there is nothing to show");
+    assert_eq!(
+        failure.message,
+        "c has no screen or command: it declares only a browser module"
+    );
+    assert_eq!(answer(&mut user, "g"), "c for user");
+    assert_eq!(layers.started(), ["user", "c"]);
+}

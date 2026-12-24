@@ -153,10 +153,7 @@ fn start_with(
 
 fn start(home: Home, first: First<<Desktop as tx_plugin::Engine>::Isolate>) -> Sessions<Desktop> {
     let directory = Listed {
-        root: match &home {
-            Home::Claimed(launch) => launch.plugin.marketplace.clone(),
-            _ => std::env::temp_dir(),
-        },
+        root: std::env::temp_dir(),
         approved: Rc::default(),
         grants: Rc::default(),
     };
@@ -816,15 +813,21 @@ fn a_plugin_without_an_entry_opens_as_its_diagnostic_until_a_reload_finds_one() 
 }
 
 #[test]
-fn a_home_screen_first_shown_later_is_opened_as_its_manifest_then_stands() {
+fn the_home_screen_stays_the_plugin_startup_found_when_another_takes_its_name() {
     let market = Market::new();
-    let mut claimed = market.launch("home", &[]);
-    claimed.plugin.entry = Some(String::from("gone.ts"));
-    let mut sessions = start_with(
-        &Listed::of(&market),
-        Home::Claimed(claimed),
-        First::Plugin(market.launch("board", &[])),
-    );
-    block_on(sessions.press(&key("f9")));
-    assert_eq!(shown(&sessions), "home 0  60x6");
+    let other = Market::new();
+    other.write("home", &COUNTER.replace("NAME", "other"));
+    for (lost, wanted) in [(false, "home 0  60x6"), (true, "home failed")] {
+        let mut sessions = start_with(
+            &Listed::of(&other),
+            Home::Claimed(market.launch("home", &[])),
+            First::Plugin(market.launch("board", &[])),
+        );
+        if lost {
+            fs::remove_file(market.root().join("home.ts")).expect("the entry is removed");
+        }
+        block_on(sessions.press(&key("f9")));
+        let screen = shown(&sessions);
+        assert!(screen.starts_with(wanted), "{screen}");
+    }
 }

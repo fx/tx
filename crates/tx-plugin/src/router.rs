@@ -82,7 +82,7 @@ struct Entry<I> {
     waiting: BTreeMap<u64, Waiter>,
     next: u64,
     stashed: Vec<HostRequest>,
-    plugin: Plugin,
+    plugin: Arc<Plugin>,
     dirty: bool,
     touched: bool,
     offered: Offered,
@@ -298,11 +298,11 @@ impl<E: Engine> Pool<E> {
                 continue;
             }
             read.extend(plugin.uses.values().cloned());
-            let loaded = self.entries.contains_key(&plugin.identity)
-                && self
-                    .latest
-                    .get(&plugin.identity)
-                    .is_some_and(|kept| kept.entry.is_some());
+            let loaded = self
+                .entries
+                .get(&plugin.identity)
+                .zip(self.latest.get(&plugin.identity))
+                .is_some_and(|(entry, kept)| Arc::ptr_eq(&entry.plugin, kept));
             if !loaded {
                 self.latest.insert(plugin.identity.clone(), plugin);
             }
@@ -333,8 +333,8 @@ impl<E: Engine> Pool<E> {
         self.generations += 1;
         let identity = plugin.identity.clone();
         let caller = (identity.clone(), self.generations);
-        self.latest
-            .insert(identity.clone(), Arc::new(plugin.clone()));
+        let plugin = Arc::new(plugin.clone());
+        self.latest.insert(identity.clone(), Arc::clone(&plugin));
         if self.entries.contains_key(&identity) {
             self.fail(
                 &(identity.clone(), self.entries[&identity].generation),
@@ -350,7 +350,7 @@ impl<E: Engine> Pool<E> {
                 waiting: BTreeMap::new(),
                 next: 1,
                 stashed: Vec::new(),
-                plugin: plugin.clone(),
+                plugin,
                 dirty: true,
                 touched: false,
                 offered,
@@ -932,6 +932,7 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let routed = self.clone();
         let plugin = plugin.clone();
         async move {
+            plugin.entry()?;
             let live = routed.pool.borrow().live(&plugin.identity);
             if let Some(caller) = live {
                 return Ok(routed.handle(caller));
