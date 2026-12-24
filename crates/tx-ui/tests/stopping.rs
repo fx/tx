@@ -907,7 +907,12 @@ impl Engine for Reloaded {
     }
 }
 
-fn resized_while_the_reload_stops(world: &World, reloading: Asking) -> Vec<(String, bool)> {
+const RESIZED: Size = Size {
+    columns: 60,
+    rows: 5,
+};
+
+fn resized_while_the_reload_stops(world: &World, reloading: Asking) -> Vec<Update> {
     let notes = world.launch(
         "notes",
         "let views = 0;\ntx.mount({ view: (size: Size) => { views += 1; return { type: \"text\", text: `${size.columns}x${size.rows} ${views}` }; } });\ntx.stopping(async () => { await tx.sleep(100); await tx.storage.write(\"views\", views); });\n",
@@ -936,22 +941,14 @@ fn resized_while_the_reload_stops(world: &World, reloading: Asking) -> Vec<(Stri
                 assert!(stopping.reload(&notes.plugin));
                 Waited::Message(Message::Stopping(Duration::ZERO))
             }) as Step,
-            Box::new(|| {
-                Waited::Message(Message::Resize(Size {
-                    columns: 60,
-                    rows: 5,
-                }))
-            }),
+            Box::new(|| Waited::Message(Message::Resize(RESIZED))),
         ]),
         clock: world.clock.clone(),
         stopping: Arc::clone(&world.stopping),
     };
     let mut updates = Vec::new();
     block_on(serve(sessions, &mut inbox, &mut |update: Update| {
-        updates.push((
-            update.frame.text().join("\n").trim_end().to_owned(),
-            update.quit,
-        ));
+        updates.push(update);
         true
     }));
     updates
@@ -960,11 +957,16 @@ fn resized_while_the_reload_stops(world: &World, reloading: Asking) -> Vec<(Stri
 #[test]
 fn a_window_resized_while_a_reload_stops_the_plugin_shows_it_afresh_at_the_new_size() {
     let world = world(Limits::default());
+    let updates = resized_while_the_reload_stops(&world, Rc::default());
+    let shown: Vec<_> = updates
+        .iter()
+        .map(|update| (text(update), update.frame.size(), update.quit))
+        .collect();
     assert_eq!(
-        resized_while_the_reload_stops(&world, Rc::default()),
+        shown,
         [
-            (String::from("40x4 1"), false),
-            (String::from("60x5 1"), false)
+            (String::from("40x4 1"), SIZE, false),
+            (String::from("60x5 1"), RESIZED, false)
         ]
     );
     assert_eq!(world.order(), ["tools/notes views=1"]);
@@ -977,13 +979,11 @@ fn a_quit_after_a_resize_during_a_reload_keeps_the_last_frame_and_shows_no_diagn
     let quitting: Asking = Rc::new(RefCell::new(Some(Box::new(move || {
         stopping.quit(None);
     }))));
-    assert_eq!(
-        resized_while_the_reload_stops(&world, quitting),
-        [
-            (String::from("40x4 1"), false),
-            (String::from("40x4 1"), true)
-        ]
-    );
+    let updates = resized_while_the_reload_stops(&world, quitting);
+    let quits: Vec<bool> = updates.iter().map(|update| update.quit).collect();
+    assert_eq!(quits, [false, true]);
+    assert_eq!(text(&updates[0]), "40x4 1");
+    assert_eq!(updates[1].frame, updates[0].frame);
     assert_eq!(world.order(), ["tools/notes views=1"]);
 }
 
