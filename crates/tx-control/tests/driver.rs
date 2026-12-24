@@ -76,6 +76,7 @@ fn update(frame: Frame, answered: bool) -> Update {
         recorded: Vec::new(),
         reach: Reach::default(),
         paced: None,
+        stop: 0,
         quit: false,
     }
 }

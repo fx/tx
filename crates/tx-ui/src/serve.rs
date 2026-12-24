@@ -109,6 +109,7 @@ pub struct Update {
     pub recorded: Vec<Recorded>,
     pub reach: Reach,
     pub paced: Option<u64>,
+    pub stop: u64,
     pub quit: bool,
 }
 
@@ -148,6 +149,7 @@ fn update<E: Engine + Clone>(
             wheeling: Wheeling::default(),
         },
         paced: sessions.paced(),
+        stop: sessions.finished(),
         quit: false,
     }
 }

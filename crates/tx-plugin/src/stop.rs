@@ -56,6 +56,7 @@ struct State {
     current: Option<Current>,
     cut: BTreeSet<Identity>,
     serial: u64,
+    finished: u64,
     status: Option<u8>,
 }
 
@@ -262,6 +263,16 @@ impl Stopping {
     }
 
     #[must_use]
+    pub fn begun(&self) -> u64 {
+        locked(&self.state).serial
+    }
+
+    #[must_use]
+    pub fn finished(&self) -> u64 {
+        locked(&self.state).finished
+    }
+
+    #[must_use]
     pub fn ends(&self, identity: &Identity) -> bool {
         let state = locked(&self.state);
         state.cut.contains(identity)
@@ -338,6 +349,7 @@ impl Stopping {
     pub fn finish(&self) {
         let mut state = locked(&self.state);
         state.current = None;
+        state.finished = state.serial;
         state.cut.clear();
     }
 
@@ -529,6 +541,33 @@ mod tests {
         assert!(stopping.cut_short().is_empty());
         stopping.end();
         assert_eq!(stopping.status(), None);
+    }
+
+    #[test]
+    fn a_stop_is_counted_as_it_begins_and_again_once_it_finishes() {
+        let (_, stopping, _) = stopping();
+        let counted = || (stopping.begun(), stopping.finished());
+        assert_eq!(counted(), (0, 0));
+        stopping.finish();
+        assert_eq!(counted(), (0, 0));
+        assert!(stopping.reload(&plugin("a", &[])));
+        assert_eq!(counted(), (1, 0));
+        assert!(stopping.reload(&plugin("a", &[])));
+        stopping.end();
+        assert_eq!(counted(), (1, 0));
+        stopping.finish();
+        assert_eq!(counted(), (1, 1));
+        assert!(stopping.reload(&plugin("a", &[])));
+        stopping.quit(None);
+        assert_eq!(counted(), (3, 1));
+        stopping.finish();
+        assert_eq!(counted(), (3, 3));
+        assert!(stopping.reload(&plugin("a", &[])));
+        stopping.discard();
+        assert_eq!(counted(), (5, 3));
+        stopping.finish();
+        stopping.finish();
+        assert_eq!(counted(), (5, 5));
     }
 
     #[test]

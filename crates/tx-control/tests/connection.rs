@@ -117,6 +117,7 @@ fn runtime(
             recorded: Vec::new(),
             reach: Reach::default(),
             paced: None,
+            stop: 0,
             quit: false,
         };
         if frames.send_blocking(update).is_err() {

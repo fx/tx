@@ -885,6 +885,7 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
             wheeling: Wheeling::default(),
         },
         paced: None,
+        stop: 0,
         quit: false,
     };
     assert_eq!(
@@ -912,6 +913,11 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
             ..update(false, Some("b"), true, false)
         }
     );
+    let stopped = |stop| Update {
+        stop,
+        ..update(false, None, false, false)
+    };
+    assert_eq!(stopped(1).merged(stopped(2)).stop, 2);
 }
 
 #[test]
