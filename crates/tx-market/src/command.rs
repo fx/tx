@@ -456,8 +456,8 @@ impl Context<'_> {
                 let index = catalog
                     .marketplaces
                     .iter()
-                    .position(|marketplace| marketplace.name == *name)?;
-                Some(dependents(&catalog.offerings(), index))
+                    .position(|marketplace| marketplace.name == *name);
+                index.map(|index| dependents(&catalog.offerings(), index))
             })
             .unwrap_or_default();
         if let Err(message) = store.remove(name) {
