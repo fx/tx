@@ -57,11 +57,11 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision**: Waiting wheel events are combined as the first of them is dispatched, not as they are queued.
   - **Why**: Only then is the frame known against which each event's region, and each movement between them, can be judged.
   - **Alternatives considered**: Adding a new event to the last one in the queue, which any pointer movement between two turns would defeat, and which would join events whose regions have since moved apart.
-- **Decision**: Combining passes over a movement that would deliver nothing under the current frame and leaves it queued. It stops at everything else.
+- **Decision**: Combining passes over a movement that would deliver nothing under the current frame and leaves it queued. It stops at everything else, a waiting wheel event that is itself dropped included.
   - **Why**: A hand on the wheel jitters the pointer, and stopping there would leave the backlog combining exists to prevent. The movement stays because the plugin's answer may move another region under it.
   - **Alternatives considered**: Dropping such movements, which can lose an `enter`; stopping at every movement.
 - **Decision**: A sum of zero delivers nothing.
-  - **Why**: `rows` is never zero, and turning down and back up asks for no change.
+  - **Why**: `rows` is never zero, and turning down and back up by as much asks for no change, even though a plugin that clamps at an end of its content could have ended elsewhere one turn at a time.
   - **Alternatives considered**: Delivering zero, which asks for a description that shows nothing new.
 - **Decision**: A node drawn over a wheel region hides it only by setting `wheel` itself.
   - **Why**: A list whose rows are click targets is the usual case, and would otherwise scroll only between its rows.
