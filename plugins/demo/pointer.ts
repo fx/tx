@@ -36,7 +36,7 @@ const help = (): Node[] => {
   if (helping) {
     return [
       { type: "text", text: "click a row to choose it, double click to open it" },
-      { type: "text", text: "click pin to pin a row, clear to start again" },
+      { type: "text", text: "pin pins a row, clear starts again, the wheel chooses" },
     ];
   }
   return [{ type: "text", text: "point here, or press h", variable: "muted" }];
@@ -44,6 +44,10 @@ const help = (): Node[] => {
 
 const choose = (index: number): void => {
   chosen = index;
+};
+
+const move = (rows: number): void => {
+  choose(Math.max(0, Math.min(chosen + rows, items.length - 1)));
 };
 
 const open = (index: number): void => {
@@ -88,7 +92,7 @@ export const pointerView = (): Node[] => [
     round: true,
     padX: 1,
     children: [
-      ...items.map(item),
+      { type: "col", wheel: "items", children: items.map(item) },
       { type: "rule" },
       {
         type: "row",
@@ -111,10 +115,10 @@ export const pointerView = (): Node[] => [
 
 export const pointerKey = (pressed: Key): void => {
   if (pressed.key === "j" || pressed.key === "down") {
-    choose(Math.min(chosen + 1, items.length - 1));
+    move(1);
   }
   if (pressed.key === "k" || pressed.key === "up") {
-    choose(Math.max(chosen - 1, 0));
+    move(-1);
   }
   if (pressed.key === "enter") {
     open(chosen);
@@ -142,5 +146,9 @@ export const pointerEvent = (happened: NodeEvent): void => {
   if (happened.type === "leave") {
     heard = `leave ${happened.id}`;
     helping = false;
+  }
+  if (happened.type === "wheel") {
+    heard = `wheel ${happened.id} ${happened.rows}`;
+    move(happened.rows);
   }
 };

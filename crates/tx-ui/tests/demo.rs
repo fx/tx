@@ -967,6 +967,45 @@ fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
     );
 }
 
+#[test]
+fn the_demonstration_plugin_s_pointer_screen_moves_its_choice_with_the_wheel_and_stops_at_its_ends()
+{
+    let mut session = open_on(&Manual::default(), SIZE, &["pointer"]);
+    let mut pointer = Pointer::default();
+    let screen = session.screen();
+    let reach = Reach {
+        screen,
+        ..Reach::default()
+    };
+    assert_eq!(pointer.receive(reach), None);
+    let wheels: Vec<(&str, String)> = session
+        .frame()
+        .wheels()
+        .iter()
+        .map(|region| (region.id.as_str(), region.area.to_string()))
+        .collect();
+    assert_eq!(wheels, [("items", String::from("2,1 56x3"))]);
+    let over = Some(Spot { column: 55, row: 2 });
+    for (rows, chosen, heard) in [
+        (1.0, 2, "│ heard wheel items 1"),
+        (5.0, 3, "│ heard wheel items 5"),
+        (-1.0, 2, "│ heard wheel items -1"),
+        (-9.0, 1, "│ heard wheel items -9"),
+    ] {
+        let aim = pointer
+            .wheel(over, Some(session.frame()), rows)
+            .expect("a whole row over the items");
+        let message = pointer.resolve(Some(session.frame()), Input::Pointer(aim));
+        let Some(Message::Pointer(tag, event)) = message else {
+            panic!("the wheel is delivered, not {message:?}");
+        };
+        assert_eq!(block_on(session.point(tag, &event)), Delivery::Delivered);
+        let text = session.frame().text();
+        assert!(text[chosen].starts_with("│ > "), "{rows}: {text:?}");
+        assert!(text[10].starts_with(heard), "{rows}: {text:?}");
+    }
+}
+
 fn entered(session: &mut Session<Desktop>, pointer: &mut Pointer) {
     pointer.show(session.frame());
     let press = pointer.noticed(key("enter"));
@@ -1159,7 +1198,7 @@ fn the_demonstration_plugin_s_pointer_screen_does_by_key_what_the_pointer_does()
     );
     assert_eq!(
         text[8],
-        "│ │click pin to pin a row, clear to start again          │ │"
+        "│ │pin pins a row, clear starts again, the wheel chooses │ │"
     );
     keys(&mut session, &["p", "c", "h", "down", "up"]);
     let text = session.frame().text();
