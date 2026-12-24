@@ -142,6 +142,7 @@ pub fn update_one(
         store,
         installed,
     };
+    claim.check()?;
     let planned = marketplace.plan(&marketplace.checkout(), true);
     marketplace.apply(&claim, planned.map(drop), begin)
 }
@@ -164,9 +165,16 @@ pub fn gather<'a>(
     running: &'a str,
 ) -> Result<Vec<Box<dyn Item + 'a>>, String> {
     let (store, installed) = installed(environment)?;
-    Ok(installed
+    let claimed: Vec<_> = installed
         .into_iter()
         .map(|installed| {
+            let claim = is_clone(&installed).then(|| Claim::of(&installed.path));
+            (installed, claim)
+        })
+        .collect();
+    Ok(claimed
+        .into_iter()
+        .map(|(installed, claim)| {
             let marketplace = Marketplace {
                 git,
                 environment,
@@ -174,7 +182,7 @@ pub fn gather<'a>(
                 store: store.clone(),
                 installed,
             };
-            let (claim, report) = marketplace.gather();
+            let (claim, report) = marketplace.gather(claim);
             Box::new(Entry {
                 marketplace,
                 claim,
@@ -203,7 +211,7 @@ impl Marketplace<'_> {
         Checkout::new(self.git, &self.installed.path, self.environment)
     }
 
-    fn gather(&self) -> (Option<Claim>, Report) {
+    fn gather(&self, claim: Option<Result<Claim, Refused>>) -> (Option<Claim>, Report) {
         let name = self.name();
         if matches!(self.installed.kind, Kind::Reference(_)) {
             let report = Report {
@@ -215,10 +223,10 @@ impl Marketplace<'_> {
             };
             return (None, report);
         }
-        if !is_clone(&self.installed) {
+        let Some(claim) = claim else {
             return (None, Report::failed(name, UNSUITABLE.to_owned()));
-        }
-        match Claim::of(&self.installed.path) {
+        };
+        match claim.and_then(|claim| claim.check().map(|()| claim)) {
             Ok(claim) => {
                 let report = self.reported();
                 let report = report.unwrap_or_else(|told| Report::failed(name, told.terminal));

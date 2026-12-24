@@ -43,6 +43,19 @@ fn a_claim_is_taken_once() {
 }
 
 #[test]
+fn a_claim_on_what_became_a_reference_is_refused() {
+    let sandbox = Sandbox::new();
+    let path = repository(&sandbox, "tools");
+    let claim = Claim::of(&path).expect("a claim");
+    assert_eq!(said(claim.check()), "");
+    let away = sandbox.path("away");
+    fs::rename(&path, &away).expect("the marketplace goes");
+    symlink(&away, &path).expect("a reference to it");
+    assert_eq!(said(claim.check()), REPLACED);
+    assert_eq!(said(claim.take()), REPLACED);
+}
+
+#[test]
 fn a_claim_on_what_is_gone_is_refused() {
     let sandbox = Sandbox::new();
     let path = repository(&sandbox, "tools");

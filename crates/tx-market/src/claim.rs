@@ -35,7 +35,7 @@ impl fmt::Display for Refused {
 #[derive(Debug)]
 pub struct Claim {
     git: File,
-    path: PathBuf,
+    checkout: PathBuf,
 }
 
 fn identity(metadata: io::Result<Metadata>) -> Option<(u64, u64)> {
@@ -46,20 +46,28 @@ fn identity(metadata: io::Result<Metadata>) -> Option<(u64, u64)> {
 
 impl Claim {
     pub fn of(checkout: &Path) -> Result<Self, Refused> {
-        let path = checkout.join(".git");
-        match File::open(&path) {
-            Ok(git) => Ok(Self { git, path }),
+        match File::open(checkout.join(".git")) {
+            Ok(git) => Ok(Self {
+                git,
+                checkout: checkout.to_owned(),
+            }),
             Err(error) => Err(Refused::Lock(TryLockError::Error(error))),
+        }
+    }
+
+    pub fn check(&self) -> Result<(), Refused> {
+        let installed = identity(fs::metadata(self.checkout.join(".git")));
+        if Kind::of(&self.checkout) == Kind::Checkout && identity(self.git.metadata()) == installed
+        {
+            Ok(())
+        } else {
+            Err(Refused::Replaced)
         }
     }
 
     pub fn take(&self) -> Result<(), Refused> {
         self.git.try_lock().map_err(Refused::Lock)?;
-        if identity(self.git.metadata()) == identity(fs::metadata(&self.path)) {
-            Ok(())
-        } else {
-            Err(Refused::Replaced)
-        }
+        self.check()
     }
 
     #[must_use]

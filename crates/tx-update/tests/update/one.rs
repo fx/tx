@@ -393,6 +393,58 @@ fn a_marketplace_removed_or_installed_again_meanwhile_is_left_alone() {
 }
 
 #[test]
+fn a_marketplace_replaced_while_an_earlier_one_is_fetched_is_not_fetched() {
+    let server = server();
+    for kind in ["cloned", "referenced", "removed"] {
+        let sandbox = Rc::new(Sandbox::new());
+        sandbox.install("alpha", &[(MANIFEST, &notes("")), (ENTRY, "export {};")]);
+        let alpha = sandbox.commit("alpha", &[(ENTRY, "export const a = 1;")]);
+        let first = installed(&sandbox);
+        change(&sandbox, "export const a = 1;");
+        let fetches = Rc::new(Cell::new(0));
+        let (other, counted) = (Rc::clone(&sandbox), Rc::clone(&fetches));
+        let after = Rc::new(Cell::new(String::new()));
+        let kept = Rc::clone(&after);
+        let hook = at_the_fetch(move || {
+            counted.set(counted.get() + 1);
+            if counted.get() > 1 {
+                return;
+            }
+            let checkout = other.checkout("tools");
+            let away = other.path("work/tools");
+            let url = other.git(&checkout, &["remote", "get-url", "origin"]);
+            fs::rename(&checkout, &away).expect("the marketplace goes");
+            match kind {
+                "cloned" => {
+                    let [from, to] = [&away, &checkout].map(|path| path.display().to_string());
+                    other.git(&away, &["clone", "--quiet", &from, &to]);
+                    other.git(&checkout, &["remote", "set-url", "origin", &url]);
+                }
+                "referenced" => symlink(&away, &checkout).expect("a live reference"),
+                _ => return,
+            }
+            hold(&other, 8 * DAY);
+            kept.set(refs(&other, "tools"));
+        });
+        let failing = Failing { hook };
+        let mut setup = Setup::new(&sandbox, &server);
+        setup.git = &failing;
+        let outcome = setup.run(&[]);
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert_eq!(outcome.err, format!("tx: tools: {REPLACED}\n"), "{kind}");
+        assert!(!outcome.out.contains("tools"), "{outcome:?}");
+        assert_eq!(sandbox.head("alpha"), alpha, "{kind}");
+        assert_eq!(fetches.get(), 1, "{kind}");
+        if kind == "removed" {
+            assert!(!sandbox.checkout("tools").exists());
+        } else {
+            assert_eq!(sandbox.head("tools"), first, "{kind}");
+            assert_eq!(refs(&sandbox, "tools"), after.take(), "{kind}");
+        }
+    }
+}
+
+#[test]
 fn an_index_lock_left_behind_blocks_with_its_remedy() {
     let sandbox = Sandbox::new();
     let server = server();
