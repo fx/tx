@@ -218,7 +218,7 @@ type Invocation = {
 
 ### Capabilities
 
-A capability is access to something outside the plugin. The host provides ten; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
+A capability is access to something outside the plugin. The host provides eleven; plugins provide the rest, under [Provided Capabilities](#provided-capabilities).
 
 ```ts
 type FetchRequest = {

@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     AUDIO_BOUND, CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation,
-    Isolate, Limits, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo, RESPONSE_BOUND, Reply,
-    Streams, Terminal, block_on, browsed_again, unopenable,
+    Isolate, Library, Limits, MarketplaceFile, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo,
+    RESPONSE_BOUND, Reply, Streams, Terminal, block_on, browsed_again, unopenable,
 };
 
 const SCREEN: &str = r#"
@@ -36,7 +36,9 @@ const probes: Record<string, (input: any) => Promise<unknown>> = {
   args: (input) => tx.exec({ program: "printf", args: input }),
   stdin: (input) => tx.exec({ program: "printf", stdin: input }),
   spawn: (input) => tx.spawn(input),
+  marketplace: (input) => tx.marketplaces.read(input),
 };
+const deeply = (value: unknown): boolean => typeof value !== "object" || value === null || (Object.isFrozen(value) && Object.values(value).every(deeply));
 const hostile = (): Promise<unknown> => {
   const outcomes: Record<string, string> = {};
   const settling: Promise<void>[] = [];
@@ -98,6 +100,8 @@ const act = (order: any): Promise<unknown> => {
     return sent(order.exec, "stdin", tx.exec).then((ran) => ran.stdout.length > 64 ? { ...ran, stdout: ran.stdout.length } : ran);
   }
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
+  if (order.installed) return tx.marketplaces.list().then((installed) => ({ installed, frozen: deeply(installed) }));
+  if (order.file !== undefined) return tx.marketplaces.read(order.file).then((bytes) => ({ bytes: Array.from(bytes), array: Object.getPrototypeOf(bytes) === Uint8Array.prototype }));
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -164,8 +168,42 @@ fn listing() -> Vec<PluginInfo> {
     ]
 }
 
+struct Stock;
+
+impl Library for Stock {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!([
+            { "name": "tools", "live": false, "commit": "c", "manifest": { "plugins": [{ "name": "notes" }], "title": null }, "withheld": ["notes"] },
+            { "name": "work", "live": true, "withheld": [], "problem": "p" }
+        ]))
+    }
+
+    fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        match file.path.as_str() {
+            "absent" => Err(format!("{file:?}")),
+            _ => Ok(vec![0, 255, 10]),
+        }
+    }
+}
+
+struct Nothing;
+
+impl Library for Nothing {
+    fn list(&self) -> Result<Value, String> {
+        Err(String::from("the marketplaces cannot be read"))
+    }
+
+    fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+}
+
 impl Rig {
     fn new(grant: Grant) -> Self {
+        Self::started(grant, |engine| engine)
+    }
+
+    fn started(grant: Grant, prepare: impl FnOnce(Desktop) -> Desktop) -> Self {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), SCREEN).expect("the entry is written");
         fs::write(
@@ -180,7 +218,7 @@ impl Rig {
             })),
             Arc::new(listing),
         );
-        let isolate = engine
+        let isolate = prepare(engine)
             .start(&Plugin {
                 marketplace: market.path().to_path_buf(),
                 entry: Some(String::from("index.ts")),
@@ -380,6 +418,15 @@ fn a_capability_that_is_not_granted_is_refused_by_name() {
     assert_eq!(rig.act(&json!({ "clip": "text" })), refused("clipboard"));
     assert_eq!(rig.act(&json!({ "open": "notes" })), refused("plugins"));
     assert_eq!(rig.act(&json!({ "list": true })), refused("plugins"));
+    for order in [
+        json!({ "installed": true }),
+        json!({ "file": { "marketplace": "tools", "path": "a.ts" } }),
+    ] {
+        assert_eq!(rig.act(&order), refused("marketplaces"));
+        let printed = rig.command(&order);
+        let printed: Value = serde_json::from_str(&printed[0]).expect("JSON");
+        assert_eq!(printed["error"], refused("marketplaces")["error"]);
+    }
     assert_eq!(
         rig.act(&json!({ "fetch": { "url": "https://api.example.com/" } })),
         refused("fetch")
@@ -551,6 +598,79 @@ fn plugins_are_listed_and_opened_only_from_a_key_on_screen() {
         ], "frozen": true } })
     );
     assert_eq!(rig.isolate.effects(), []);
+}
+
+#[test]
+fn installed_marketplaces_are_listed_and_read_by_a_screen_and_a_command() {
+    let granted = Grant {
+        marketplaces: true,
+        ..Grant::default()
+    };
+    let mut rig = Rig::started(granted.clone(), |engine| engine.reading(Arc::new(Stock)));
+    let installed = json!({ "ok": {
+        "installed": Stock.list().expect("a list"),
+        "frozen": true
+    } });
+    let bytes = json!({ "ok": { "bytes": [0, 255, 10], "array": true } });
+    let list = json!({ "installed": true });
+    let read = json!({ "file": { "marketplace": "tools", "path": "a.bin" } });
+    for (order, expected) in [(&list, &installed), (&read, &bytes)] {
+        assert_eq!(rig.act(order), *expected);
+    }
+    for (file, passed) in [
+        (json!({ "marketplace": "tools", "path": "absent" }), "None"),
+        (
+            json!({ "marketplace": "tools", "path": "absent", "commit": "c", "extra": 1 }),
+            "Some(\"c\")",
+        ),
+    ] {
+        assert_eq!(
+            rig.act(&json!({ "file": file })),
+            error(&format!(
+                "tx.marketplaces.read failed: MarketplaceFile {{ marketplace: \"tools\", path: \"absent\", commit: {passed} }}"
+            ))
+        );
+    }
+    for (file, message) in [
+        (json!("tools"), "a file object"),
+        (json!({ "path": "a" }), "file.marketplace to be a string"),
+        (
+            json!({ "marketplace": "tools", "path": 1 }),
+            "file.path to be a string",
+        ),
+        (
+            json!({ "marketplace": "tools", "path": "a", "commit": null }),
+            "file.commit to be a string",
+        ),
+    ] {
+        assert_eq!(
+            rig.act(&json!({ "file": file })),
+            type_error(&format!("tx.marketplaces.read expects {message}"))
+        );
+    }
+    for (order, expected) in [(&list, &installed), (&read, &bytes)] {
+        let printed = rig.command(order);
+        assert_eq!(
+            serde_json::from_str::<Value>(&printed[0]).expect("JSON"),
+            *expected
+        );
+    }
+    let mut unread = Rig::started(granted.clone(), |engine| engine.reading(Arc::new(Nothing)));
+    assert_eq!(
+        unread.act(&list),
+        error("tx.marketplaces.list failed: the marketplaces cannot be read")
+    );
+    assert_eq!(
+        unread.act(&read),
+        json!({ "ok": { "bytes": [], "array": true } })
+    );
+    let mut without = Rig::new(granted);
+    assert_eq!(
+        without.act(&list),
+        error(
+            "tx.marketplaces is refused: this target does not provide the marketplaces capability"
+        )
+    );
 }
 
 #[test]
@@ -1377,11 +1497,23 @@ fn every_failure_rejected() -> Value {
         "exec trap",
         "spawn getter",
         "spawn trap",
+        "marketplace trap",
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
-        "read", "remove", "list", "key", "write", "fetch", "headers", "body", "exec", "args",
-        "stdin", "spawn",
+        "read",
+        "remove",
+        "list",
+        "key",
+        "write",
+        "fetch",
+        "headers",
+        "body",
+        "exec",
+        "args",
+        "stdin",
+        "spawn",
+        "marketplace",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

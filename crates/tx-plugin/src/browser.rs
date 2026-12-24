@@ -869,6 +869,13 @@ impl Page {
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }
+            kind if kind.starts_with(MARKETPLACES) => {
+                let outcome = self
+                    .gate
+                    .marketplaces()
+                    .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
             "play" => self
                 .output
                 .play(asked.id, &self.gate, &asked.json, asked.bytes),

@@ -332,6 +332,26 @@ interface Plugins {
   readonly open: (name: string) => void;
 }
 
+interface InstalledMarketplace {
+  readonly name: string;
+  readonly live: boolean;
+  readonly commit?: string;
+  readonly manifest?: unknown;
+  readonly withheld: readonly string[];
+  readonly problem?: string;
+}
+
+interface MarketplaceFile {
+  marketplace: string;
+  path: string;
+  commit?: string;
+}
+
+interface Marketplaces {
+  readonly list: () => Promise<readonly InstalledMarketplace[]>;
+  readonly read: (file: MarketplaceFile) => Promise<Uint8Array>;
+}
+
 interface Clipboard {
   readonly write: (text: string) => void;
 }
@@ -365,6 +385,7 @@ interface Tx {
   readonly spawn: (request: SpawnRequest) => Promise<Spawned>;
   readonly audio: Audio;
   readonly plugins: Plugins;
+  readonly marketplaces: Marketplaces;
   readonly sleep: (ms: number) => Promise<void>;
 }
 

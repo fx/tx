@@ -10,7 +10,6 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::{
-    describe,
     grammar::trim,
     name::{RESERVED, is_name},
     range::Range,
@@ -85,6 +84,7 @@ pub struct Capabilities {
     pub exec: Vec<String>,
     pub audio: bool,
     pub plugins: bool,
+    pub marketplaces: bool,
     pub memory: Option<u64>,
     pub response: Option<u64>,
 }
@@ -179,6 +179,7 @@ pub enum ManifestError {
     Missing,
     Content(String),
     Path(String),
+    Unread { problem: String, cause: String },
 }
 
 impl fmt::Display for ManifestError {
@@ -188,6 +189,19 @@ impl fmt::Display for ManifestError {
             Self::Content(message) | Self::Path(message) => {
                 write!(formatter, "invalid manifest {MANIFEST}: {message}")
             }
+            Self::Unread { problem, cause } => {
+                write!(formatter, "invalid manifest {MANIFEST}: {problem}: {cause}")
+            }
+        }
+    }
+}
+
+impl ManifestError {
+    #[must_use]
+    pub fn told(&self) -> String {
+        match self {
+            Self::Unread { problem, .. } => Self::Path(problem.clone()).to_string(),
+            _ => self.to_string(),
         }
     }
 }
@@ -218,7 +232,7 @@ fn requirement(value: &Value, field: &str) -> Check<Requirement> {
     }
 }
 
-fn is_commit(text: &str) -> bool {
+pub(crate) fn is_commit(text: &str) -> bool {
     matches!(text.len(), 40 | 64)
         && text
             .bytes()
@@ -347,6 +361,7 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
             "storage" => capabilities.storage = flag(member, &field)?,
             "audio" => capabilities.audio = flag(member, &field)?,
             "plugins" => capabilities.plugins = flag(member, &field)?,
+            "marketplaces" => capabilities.marketplaces = flag(member, &field)?,
             "fetch" => {
                 capabilities.fetch = origins(
                     member,
@@ -628,11 +643,8 @@ impl Manifest {
             _ => {}
         }
         let resolved = resolve_file(&resolved_root, &path, MANIFEST)?;
-        let text = describe(
-            fs::read(&resolved),
-            format_args!("{MANIFEST} cannot be read"),
-        )
-        .map_err(ManifestError::Path)?;
+        let text = fs::read(&resolved)
+            .map_err(|error| unread(&format!("{MANIFEST} cannot be read"), &error))?;
         Self::parse(&text)
     }
 
@@ -661,19 +673,25 @@ impl Manifest {
     }
 }
 
+fn unread(problem: &str, cause: &dyn fmt::Display) -> ManifestError {
+    ManifestError::Unread {
+        problem: problem.to_owned(),
+        cause: cause.to_string(),
+    }
+}
+
 fn resolve_root(root: &Path) -> Result<PathBuf, ManifestError> {
     fs::canonicalize(root).map_err(|error| {
-        ManifestError::Path(format!(
-            "the marketplace directory {} cannot be resolved: {error}",
-            root.display()
-        ))
+        unread(
+            "the marketplace directory cannot be resolved",
+            &format_args!("{}: {error}", root.display()),
+        )
     })
 }
 
 fn resolve_file(root: &Path, path: &Path, field: &str) -> Result<PathBuf, ManifestError> {
-    let resolved = fs::canonicalize(path).map_err(|error| {
-        ManifestError::Path(format!("{field}: does not resolve to a file: {error}"))
-    })?;
+    let resolved = fs::canonicalize(path)
+        .map_err(|error| unread(&format!("{field}: does not resolve to a file"), &error))?;
     if !resolved.starts_with(root) {
         return Err(ManifestError::Path(format!(
             "{field}: resolves outside the marketplace"

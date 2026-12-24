@@ -246,11 +246,13 @@ fn audio_is_declared_as_true() {
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
-            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true, "memory": 256, "response": 16}"#,
+            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "marketplaces": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true, "memory": 256, "response": 16}"#,
         )
         .as_bytes(),
     )
     .expect("valid capabilities");
+    let images = ["https://img.example.com", "https://[::1]:8443"].map(str::to_owned);
+    let images = images.to_vec();
     assert_eq!(
         parsed.plugins[0].capabilities,
         Capabilities {
@@ -262,13 +264,11 @@ fn capabilities_are_validated_for_shape() {
                 "http://[::1]:8080".to_owned(),
                 "http://localhost".to_owned()
             ]),
-            images: Origins::Listed(vec![
-                "https://img.example.com".to_owned(),
-                "https://[::1]:8443".to_owned()
-            ]),
+            images: Origins::Listed(images),
             exec: vec!["git".to_owned()],
             audio: true,
             plugins: true,
+            marketplaces: true,
             memory: Some(256),
             response: Some(16),
         }
@@ -631,7 +631,9 @@ fn entries_must_resolve_to_files_inside_the_marketplace() {
     for (entry, expected) in cases {
         fs::write(root.join(MANIFEST), manifest(&plugin("a", entry))).expect("a manifest");
         match Manifest::load(&root) {
-            Err(ManifestError::Path(message)) => assert!(message.contains(expected), "{message}"),
+            Err(error @ (ManifestError::Path(_) | ManifestError::Unread { .. })) => {
+                assert!(error.told().contains(expected), "{error}");
+            }
             other => panic!("expected a path error for {entry}, got {other:?}"),
         }
     }
@@ -655,7 +657,7 @@ fn the_manifest_file_itself_must_resolve_inside_the_marketplace() {
     );
     assert!(matches!(
         Manifest::load(&sandbox.path("absent")),
-        Err(ManifestError::Path(message)) if message.contains("cannot be resolved")
+        Err(error) if error.told() == format!("invalid manifest {MANIFEST}: the marketplace directory cannot be resolved")
     ));
 }
 
@@ -818,11 +820,13 @@ fn every_file_a_browser_module_names_must_resolve_inside_the_marketplace() {
             ),
         ] {
             let message = match load(&declared) {
-                Err(ManifestError::Path(message)) => message,
+                Err(error @ (ManifestError::Path(_) | ManifestError::Unread { .. })) => {
+                    error.told()
+                }
                 other => panic!("expected a path error for {declared}, got {other:?}"),
             };
             assert!(
-                message.starts_with(&format!("plugins[0].{field} {path:?}: {expected}")),
+                message.contains(&format!("plugins[0].{field} {path:?}: {expected}")),
                 "{message}"
             );
         }

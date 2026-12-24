@@ -79,7 +79,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [x] Desktop: validating an update's target before its checkout moves, and keeping and expiring earlier commits; the manual's account of updates
-- [ ] Desktop: `marketplaces` in the manifest, approval and the grant; `list`, `read` and `module`; the refusal on the web with its test; their declarations and type fixtures; the demonstration plugin; the manual's capability, bounds and data directory sections
+- [ ] Desktop: `marketplaces` in the manifest, approval and the grant; `list` and `read`; the refusal on the web with its test; their declarations and type fixtures; a demonstration plugin that lists what is installed; the manual's capability, bounds and data directory sections
+- [ ] Desktop: `module`, its declarations and type fixtures; the demonstration plugin showing a module's code and imports; its part of the manual
 
 ## References
 

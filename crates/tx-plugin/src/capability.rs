@@ -9,6 +9,7 @@ pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
 pub const OUTPUT_BOUND: usize = 1024 * 1024;
 pub const QUEUED_BOUND: usize = 4 * 1024 * 1024;
 pub const HOPS: usize = 10;
+pub const MARKETPLACES: &str = "marketplaces.";
 pub const UNKNOWN: &str = "the plugin asked for a capability in a form tx does not know";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub struct Grant {
     pub exec: Vec<String>,
     pub audio: bool,
     pub plugins: bool,
+    pub marketplaces: bool,
     pub uses: Vec<String>,
     pub memory: Option<usize>,
     pub response: Option<u64>,
@@ -227,11 +229,11 @@ pub struct SpawnRequest {
 
 pub(crate) const MALFORMED: &str = "the plugin's request is malformed";
 
-fn text(value: &Value, key: &str) -> Option<String> {
+pub(crate) fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn optional(value: &Value, key: &str) -> Result<Option<String>, String> {
+pub(crate) fn optional(value: &Value, key: &str) -> Result<Option<String>, String> {
     match value.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -479,6 +481,20 @@ impl Gate {
         }
     }
 
+    pub fn marketplaces(&self) -> Result<(), String> {
+        if self.target == Target::Web {
+            return Err(unprovided(
+                "marketplaces",
+                ", because a deployment has no installed marketplaces to read or update",
+            ));
+        }
+        if self.grant.marketplaces {
+            Ok(())
+        } else {
+            Err(refused("marketplaces"))
+        }
+    }
+
     pub fn exec(&self, context: Context, request: &ExecRequest) -> Result<(), String> {
         self.running("tx.exec", &request.program)?;
         if request.attach && !context.headless {
@@ -667,6 +683,29 @@ mod tests {
             );
             assert_eq!(Gate::new(granted.clone(), target).audio(), Ok(()));
         }
+    }
+
+    #[test]
+    fn marketplaces_are_refused_unless_approved_and_always_on_the_web() {
+        let granted = Grant {
+            marketplaces: true,
+            ..Grant::default()
+        };
+        for grant in [Grant::default(), granted.clone()] {
+            assert_eq!(
+                Gate::new(grant, Target::Web).marketplaces(),
+                Err(String::from(
+                    "tx.marketplaces is refused: this target does not provide the marketplaces capability, because a deployment has no installed marketplaces to read or update"
+                ))
+            );
+        }
+        assert_eq!(
+            Gate::new(Grant::default(), Target::Desktop).marketplaces(),
+            Err(String::from(
+                "tx.marketplaces is refused: the plugin has not declared the marketplaces capability, or it was not approved"
+            ))
+        );
+        assert_eq!(Gate::new(granted, Target::Desktop).marketplaces(), Ok(()));
     }
 
     #[test]

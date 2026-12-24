@@ -124,6 +124,7 @@ fn declared_origins_are_compared_in_canonical_form() {
         storage: true,
         audio: true,
         plugins: true,
+        marketplaces: true,
         ..Capabilities::default()
     };
     assert_eq!(beyond(&flags, &Capabilities::default()), flags);
@@ -363,7 +364,7 @@ fn browse_is_shown_recorded_and_withheld_until_approved() {
 #[test]
 fn the_request_marks_only_what_is_new_since_the_last_approval() {
     let everything = declaring(
-        r#"{"clipboard": true, "browse": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "audio": true, "plugins": true}"#,
+        r#"{"clipboard": true, "browse": true, "storage": true, "fetch": ["https://a.example", "https://b.example"], "exec": ["git", "jq"], "audio": true, "plugins": true, "marketplaces": true}"#,
     );
     let manifest = parsed(&everything);
     let fresh = request("tools", &manifest, &Record::default());
@@ -395,6 +396,7 @@ fn the_request_marks_only_what_is_new_since_the_last_approval() {
             "      jq (new)",
             "    audio: play sound (new)",
             "    plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access (new)",
+            "    marketplaces: read every file of your installed marketplaces, private ones and local directories included, and update them from their remotes (new)",
         ]
     );
     let shown = Request::from_value(&widened.to_value()).expect("the request reads back");

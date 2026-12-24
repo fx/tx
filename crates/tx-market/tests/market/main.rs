@@ -8,6 +8,7 @@ mod export;
 mod git;
 mod home;
 mod install;
+mod library;
 mod list;
 mod manifest;
 mod provided;

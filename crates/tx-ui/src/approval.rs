@@ -83,6 +83,7 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
         exec: capabilities.exec.clone(),
         audio: capabilities.audio,
         plugins: capabilities.plugins,
+        marketplaces: capabilities.marketplaces,
         uses: Vec::new(),
         memory: capabilities
             .memory

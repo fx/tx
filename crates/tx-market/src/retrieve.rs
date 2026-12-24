@@ -135,7 +135,7 @@ fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
                 Err(_) => Reduction::Unsupported,
             };
         }
-        Err(ManifestError::Path(_)) => return Reduction::Complete,
+        Err(ManifestError::Path(_) | ManifestError::Unread { .. }) => return Reduction::Complete,
         Err(error) => return Reduction::Rejected(error),
     };
     if widen(git, staging, remote, &directories(&manifest)).is_err() {

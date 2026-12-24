@@ -2,10 +2,18 @@ use std::{
     cell::{Cell, RefCell},
     fs,
     os::unix::fs::symlink,
+    path::Path,
     rc::Rc,
 };
 
-use tx_market::{launch::Offering, manifest::Manifest, provided::Graph, store::Store};
+use tx_market::{
+    git::{Environment, SystemGit},
+    launch::Offering,
+    library::Library,
+    manifest::Manifest,
+    provided::Graph,
+    store::Store,
+};
 
 use crate::support::{Failing, MANIFEST, RUNNING, Sandbox, Server, Setup, notes};
 
@@ -546,6 +554,59 @@ fn an_untracked_file_in_a_directory_new_to_the_target_is_kept() {
     );
     assert_eq!(fs::read_to_string(&mine).expect("the file"), "mine");
     assert_eq!(sandbox.head("tools"), head);
+}
+
+fn library<'a>(data: &Path, environment: &'a Environment) -> Library<'a> {
+    Library {
+        store: Store::new(data.to_path_buf()),
+        git: &SystemGit,
+        environment,
+        running: RUNNING,
+    }
+}
+
+#[test]
+fn a_reader_is_told_of_the_commit_installed_while_an_update_runs_and_keeps_it_after() {
+    let entry = "plugins/notes/index.ts";
+    for valid in [false, true] {
+        let sandbox = retrieved(false, &borrowed(&files(&notes(""))));
+        let server = server();
+        let first = sandbox.head("tools");
+        let changed = notes(if valid { r#""title": "Tools", "# } else { "{" });
+        let next = sandbox.commit("tools", &[(MANIFEST, &changed), (entry, "changed")]);
+        let (data, environment) = (sandbox.path("data/tx"), sandbox.environment());
+        let listed = {
+            let (data, environment) = (data.clone(), environment.clone());
+            move || library(&data, &environment).list().expect("a list")[0]["commit"].clone()
+        };
+        let read = move |commit: Option<&str>| {
+            let read = library(&data, &environment).read("tools", entry, commit);
+            read.expect("the entry")
+        };
+        let reader = Rc::new((listed, read));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (asked, saw) = (Rc::clone(&reader), Rc::clone(&seen));
+        let watched = watched(move |arguments| {
+            if matches!(arguments[0].as_str(), "cat-file" | "read-tree" | "checkout") {
+                saw.borrow_mut().push((asked.0(), asked.1(None)));
+            }
+            None
+        });
+        assert_eq!(watched.update(&sandbox, &server).code, u8::from(!valid));
+        assert!(!seen.borrow().is_empty());
+        for (commit, bytes) in seen.borrow().iter() {
+            assert_eq!(commit, first.as_str());
+            assert_eq!(bytes, b"export {};");
+        }
+        let (commit, bytes) = if valid {
+            (&next, &b"changed"[..])
+        } else {
+            (&first, &b"export {};"[..])
+        };
+        assert_eq!(reader.0(), commit.as_str());
+        assert_eq!(reader.1(None), bytes);
+        assert_eq!(reader.1(Some(&first)), b"export {};");
+    }
 }
 
 #[test]

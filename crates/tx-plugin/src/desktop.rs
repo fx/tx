@@ -27,7 +27,7 @@ use crate::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
     },
     marketplace::Marketplace,
-    perform::{Clocked, Host, Listing, Notify, Shelved},
+    perform::{Clocked, Host, Listing, Notify, Shelved, Stocked},
     sleep::Clock,
     speaker::System,
     stop::{Stop, stopped},
@@ -40,12 +40,16 @@ const PRELUDE_NAME: &str = "tx:prelude";
 const PLAIN: &str = include_str!("plain.ts");
 const CAPABILITIES: &str = include_str!("capabilities.ts");
 const CAPABILITIES_NAME: &str = "tx:capabilities";
-const FETCH: &str = include_str!("fetch.ts");
-const FETCH_NAME: &str = "tx:fetch";
-const PROGRAMS: &str = include_str!("programs.ts");
-const PROGRAMS_NAME: &str = "tx:programs";
-const AUDIO: &str = include_str!("audio.ts");
-const AUDIO_NAME: &str = "tx:audio";
+const MAKERS: [(&str, &str, &str); 4] = [
+    ("fetching", "tx:fetch", include_str!("fetch.ts")),
+    ("programs", "tx:programs", include_str!("programs.ts")),
+    (
+        "library",
+        "tx:marketplaces",
+        include_str!("marketplaces.ts"),
+    ),
+    ("sounds", "tx:audio", include_str!("audio.ts")),
+];
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
 const REQUESTS_NAME: &str = "tx:requests";
@@ -92,6 +96,7 @@ pub struct Desktop {
     notify: Option<Notify>,
     listing: Listing,
     shelf: Option<Shelved>,
+    library: Option<Stocked>,
     clock: Clocked,
     stopping: Option<Arc<Stopping>>,
     output: Output,
@@ -106,6 +111,7 @@ impl Desktop {
             notify: None,
             listing: Arc::new(Vec::new),
             shelf: None,
+            library: None,
             clock: Arc::new(Started(Instant::now())),
             stopping: None,
             output: Output::new(Arc::new(System)),
@@ -146,6 +152,14 @@ impl Desktop {
     pub fn storing(self, store: Shelved) -> Self {
         Self {
             shelf: Some(store),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn reading(self, library: Stocked) -> Self {
+        Self {
+            library: Some(library),
             ..self
         }
     }
@@ -685,6 +699,7 @@ impl Desktop {
             stop,
             self.output.clone(),
         )
+        .reading(self.library.clone())
     }
 
     pub fn start(&self, plugin: &Plugin) -> Result<DesktopIsolate, Failure> {
@@ -728,9 +743,10 @@ impl Desktop {
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
-        let fetch = strip(FETCH_NAME, FETCH, Language::TypeScript)?;
-        let programs = strip(PROGRAMS_NAME, PROGRAMS, Language::TypeScript)?;
-        let audio = strip(AUDIO_NAME, AUDIO, Language::TypeScript)?;
+        let mut made = Vec::new();
+        for (export, name, source) in MAKERS {
+            made.push((export, name, strip(name, source, Language::TypeScript)?));
+        }
         let provided = strip(PROVIDED_NAME, PROVIDED, Language::TypeScript)?;
         let invocation = strip(INVOCATION_NAME, INVOCATION, Language::TypeScript)?;
         let streams: Slot = Rc::default();
@@ -745,14 +761,11 @@ impl Desktop {
                 let (copied, stored, carried) = copiers(&ctx, &plain.code)?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
-                let fetching = exported(&ctx, FETCH_NAME, &fetch.code, "fetching")?;
-                let programs = exported(&ctx, PROGRAMS_NAME, &programs.code, "programs")?;
-                let sounds = exported(&ctx, AUDIO_NAME, &audio.code, "sounds")?;
                 let request = requester(&ctx, &capabilities, &sandbox.watch)?;
                 let makers = Object::new(ctx.clone())?;
-                makers.set("fetching", fetching)?;
-                makers.set("programs", programs)?;
-                makers.set("sounds", sounds)?;
+                for (export, name, stripped) in &made {
+                    makers.set(*export, exported(&ctx, name, &stripped.code, export)?)?;
+                }
                 let connection: Object = connect.call((request, stored, makers))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("ask", ask)?;
