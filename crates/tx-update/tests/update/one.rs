@@ -2,7 +2,6 @@ use std::{
     cell::Cell,
     env, fs,
     os::unix::fs::{PermissionsExt, symlink},
-    path::Path,
     process::{Command, Stdio},
     rc::Rc,
     thread,
@@ -575,17 +574,6 @@ fn until(mut reached: impl FnMut() -> bool) {
     }
 }
 
-fn feed(pipe: &Path, mut runs: impl FnMut() -> bool) {
-    let pipe = pipe.to_owned();
-    let writing = thread::spawn(move || fs::write(pipe, PIPED));
-    until(|| {
-        assert!(writing.is_finished() || runs(), "it ended before it read");
-        writing.is_finished()
-    });
-    let written = writing.join().expect("no panic");
-    written.expect("the file is written");
-}
-
 #[test]
 fn a_move_outlives_the_process_that_began_it() {
     if env::var_os("TX_TEST_UPDATES").is_some() {
@@ -606,29 +594,21 @@ fn a_move_outlives_the_process_that_began_it() {
     let entry = "plugins/todo/index.ts";
     let two = r#"{"plugins": [{"name": "notes", "entry": "plugins/notes/index.ts"}, {"name": "todo", "entry": "plugins/todo/index.ts"}]}"#;
     let next = sandbox.commit("tools", &[(MANIFEST, two), (entry, PIPED)]);
-    let pipe = sandbox.path("pipe");
+    let pipe = checkout.join("plugins/todo/.gitattributes");
+    fs::create_dir(checkout.join("plugins/todo")).expect("a directory");
     let made = Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("mkfifo runs").success());
-    let reading = r#"cat "$TX_TEST_PIPE""#;
-    sandbox.git(&checkout, &["config", "filter.wait.smudge", reading]);
-    fs::write(
-        checkout.join(".git/info/attributes"),
-        format!("{entry} filter=wait\n"),
-    )
-    .expect("attributes");
     let mut updating = Command::new(env::current_exe().expect("this program"))
         .args(["--exact", "one::a_move_outlives_the_process_that_began_it"])
         .env_clear()
         .envs(sandbox.environment().iter())
         .env("TX_TEST_UPDATES", "1")
-        .env("TX_TEST_PIPE", &pipe)
         .current_dir(sandbox.path("work"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .expect("another process");
     let mut runs = || updating.try_wait().expect("its state").is_none();
-    feed(&pipe, &mut runs);
     until(|| {
         assert!(runs(), "it ended before the move");
         !held(&sandbox).is_empty() && checkout.join(".git/index.lock").exists()
@@ -637,8 +617,12 @@ fn a_move_outlives_the_process_that_began_it() {
     updating.wait().expect("it has ended");
     assert_eq!(answer(one(&sandbox, "tools")), Err(BUSY.to_owned()));
     assert_eq!(sandbox.head("tools"), first);
-    feed(&pipe, || true);
+    let written = pipe.clone();
+    let writing = thread::spawn(move || fs::write(written, "\n"));
     until(|| sandbox.head("tools") == next);
+    let written = writing.join().expect("no panic");
+    written.expect("the move goes on");
+    fs::remove_file(&pipe).expect("the pipe goes");
     assert_eq!(
         fs::read_to_string(checkout.join(entry)).expect("the entry"),
         PIPED
