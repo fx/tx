@@ -113,6 +113,15 @@ fn only_a_directive_that_chooses_a_runtime_is_hidden_and_never_a_source_s_name()
         ("/* @jsxImportSource\n @jsxRuntime classic */", "react"),
         ("/* @jsxImportSource \n @jsxRuntime classic */", "react"),
         ("/* see a@jsx or @jsxy h */", "react"),
+        (
+            "/** @@jsxRuntime classic @@@jsx h a@@jsxFrag F *@@jsxRuntime classic */",
+            "react",
+        ),
+        ("/* @@jsxImportSource @jsx */", "@jsx"),
+        (
+            "/* @jsx@@jsxImportSource @jsx h @jsxRuntime classic */",
+            "react",
+        ),
     ] {
         let served = served("a.tsx", &format!("{comment}\n{panel}"));
         assert_eq!(

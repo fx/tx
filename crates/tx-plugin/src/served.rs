@@ -24,6 +24,7 @@ pub const MODULE_STACK: usize = 256 * 1024 * 1024;
 const NESTING: usize = 10_000;
 const MARK: char = '\u{feff}';
 const SOURCE: &str = "@jsxImportSource";
+const PRAGMA: &str = "@jsx";
 const CHOOSERS: [&str; 3] = ["@jsx", "@jsxFrag", "@jsxRuntime"];
 const SPACES: [char; 6] = [' ', '\t', '\r', '\n', '\u{b}', '\u{c}'];
 
@@ -199,15 +200,22 @@ fn overnested(source: &str) -> Option<usize> {
     })
 }
 
+fn directive(word: &str) -> Option<usize> {
+    word.match_indices(PRAGMA)
+        .map(|(at, _)| at)
+        .find(|&at| word[..at].is_empty() || word[..at].ends_with(['*', '@']))
+}
+
 fn choosers(comment: &str) -> Vec<usize> {
     let mut found = Vec::new();
     let mut offset = 0;
     let mut value = false;
     for piece in comment.split_inclusive(SPACES) {
         let word = piece.trim_end_matches(SPACES);
-        let name = word.rsplit('*').next().unwrap_or(word);
+        let at = directive(word).unwrap_or(word.len());
+        let name = &word[at..];
         if !value && CHOOSERS.contains(&name) {
-            found.push(offset + word.len() - name.len());
+            found.push(offset + at);
         }
         value = piece.ends_with([' ', '\t'])
             && if value {

@@ -1170,7 +1170,7 @@ if (first !== undefined) {
 - A live marketplace is read as it is at that moment, and a `commit` given for one is refused.
 - Nothing is ever fetched. A file that a [reduced retrieval](#sources) left out is refused with an error naming `tx marketplace add --full`.
 
-`tx.marketplaces.module({ marketplace, path, commit })` reads one file by the same rules and resolves with it as JavaScript a browser runs, `code`, and what it imports, `imports`. It is how a plugin that serves pages gets the [browser modules](#browser-modules) other plugins declare; leave out those of a plugin `withheld` names:
+`tx.marketplaces.module({ marketplace, path, commit })` reads one file by the same rules and resolves with it as JavaScript a browser runs, `code`, and what it imports, `imports`. It is how a plugin that serves pages gets the [browser modules](#browser-modules) other plugins declare; leave out those of a plugin `withheld` names. A manifest may write a path with `.` parts, such as `./clock.ts`, which `module` and `read` refuse, so drop those parts from a declared path first:
 
 ```ts
 const compiled = await tx.marketplaces.module({ marketplace: "tools", path: "clock.ts" });

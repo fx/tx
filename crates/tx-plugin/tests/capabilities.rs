@@ -702,11 +702,6 @@ fn a_module_is_compiled_for_a_screen_and_a_command_outside_the_time_bound() {
     }, "frozen": true } });
     for path in ["shown.ts", "slow.ts"] {
         assert_eq!(rig.act(&order(path)), compiled);
-        let printed = rig.command(&order(path));
-        assert_eq!(
-            serde_json::from_str::<Value>(&printed[0]).expect("JSON"),
-            compiled
-        );
     }
     let broken = rig.act(&order("broken.ts"));
     let problem = &broken["ok"]["compiled"];
@@ -732,6 +727,13 @@ fn a_module_is_compiled_for_a_screen_and_a_command_outside_the_time_bound() {
         rig.act(&json!({ "module": { "marketplace": "tools" } })),
         type_error("tx.marketplaces.module expects file.path to be a string")
     );
+    for path in ["shown.ts", "slow.ts"] {
+        let printed = rig.command(&order(path));
+        assert_eq!(
+            serde_json::from_str::<Value>(&printed[0]).expect("JSON"),
+            compiled
+        );
+    }
 }
 
 #[test]

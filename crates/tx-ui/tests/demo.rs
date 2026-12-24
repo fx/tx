@@ -516,7 +516,8 @@ impl Library for Stock {
             { "name": "demo", "live": true, "withheld": [], "manifest": manifest },
             { "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
                 { "name": "notes", "web": "notes.ts" },
-                { "name": "chart", "web": { "module": "chart.ts" } },
+                { "name": "chart", "web": { "module": "./chart.ts" } },
+                { "name": "types", "web": "types.ts" },
                 { "name": "gone", "web": "gone.ts" }
             ] } },
             { "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }
@@ -526,6 +527,7 @@ impl Library for Stock {
     fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
         match file.path.as_str() {
             "chart.ts" => Ok(b"const = 1;".to_vec()),
+            "types.ts" => Ok(Vec::new()),
             path => fs::read(demo().join(path)).map_err(|_| String::from("the file is missing")),
         }
     }
@@ -582,6 +584,7 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         ]
         .as_slice(),
         &["─tools/chart.ts─", " at 1:7 "],
+        &["─tools/types.ts─"],
         &[
             "─tools/gone.ts─",
             "tx.marketplaces.module failed: the file is missing",

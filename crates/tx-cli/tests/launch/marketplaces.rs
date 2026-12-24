@@ -32,8 +32,18 @@ fn an_approved_command_lists_and_reads_what_is_installed() {
     git(&root, &["add", "--all"]);
     git(&root, &["commit", "--quiet", "-m", "first"]);
     let commit = git(&root, &["rev-parse", "HEAD"]);
-    let withheld = sandbox.run(&["reader"]);
-    assert_eq!(withheld.code, Some(1), "{withheld:?}");
+    for args in [
+        ["reader"].as_slice(),
+        &["reader", "tools", "part.ts", &commit, "compile"],
+    ] {
+        let withheld = sandbox.run(args);
+        assert_eq!(withheld.code, Some(1), "{withheld:?}");
+        assert_eq!(withheld.out, "");
+        assert!(
+            withheld.err.contains("is withheld until approved"),
+            "{withheld:?}"
+        );
+    }
     sandbox.approved("tools");
     let ran = sandbox.run(&["reader"]);
     assert_eq!(ran.code, Some(0), "{ran:?}");
