@@ -6,7 +6,7 @@ A plugin does not draw. It returns a description of its whole screen — a tree 
 
 This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, links, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; [Change 0072](../../changes/0072-show-remote-images.md) plans remote images; and [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) plans asking a plugin being stopped for no description. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; [Change 0072](../../changes/0072-show-remote-images.md) plans remote images; [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) plans asking a plugin being stopped for no description; and [Change 0083](../../changes/0083-deliver-the-mouse-wheel.md) plans the mouse wheel. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -43,7 +43,9 @@ type NodeEvent =
   | { readonly id: string; readonly type: "cancel" }
   | { readonly id: string; readonly type: "click"; readonly count: number }
   | { readonly id: string; readonly type: "enter" }
-  | { readonly id: string; readonly type: "leave" };
+  | { readonly id: string; readonly type: "leave" }
+  /** `rows` is a whole number, never zero: positive towards the end of the content. */
+  | { readonly id: string; readonly type: "wheel"; readonly rows: number };
 ```
 
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
@@ -112,6 +114,8 @@ type Style = {
   click?: string;
   /** Report the pointer entering and leaving the node as events with this id. */
   hover?: string;
+  /** Report the mouse wheel turning over the node as events with this id. */
+  wheel?: string;
   /** Make the node a link to this address, which the host opens. Owned by Links below. */
   href?: string;
   /** Take keys first, as the focused link. Only with href; owned by Links below. */
@@ -150,7 +154,7 @@ type ImageNode = Sizing & {
 ```
 
 - A description MUST be plain data: objects, arrays, strings, numbers and booleans. Functions, class instances, and cyclic structures are not descriptions.
-- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, a `click` or `hover` that is not a non-empty string, an `href` that is not an address the host accepts under [Links](#links), or, on a node whose type takes `Style` and on an image node, a `focus` that is not a boolean or that is `true` without an `href`, MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
+- A description MUST be validated as a whole before any of it is drawn. A node of an unknown `type`, a missing required member, a member of the wrong type, a `width`, `height`, `gap`, `pad`, `padX` or `padY` that is not a whole number of cells, zero or more, a colour in `fg` or `bg` that is not `#rrggbb`, an `outline` that is neither a boolean nor a `#rrggbb` colour, a `click`, `hover` or `wheel` that is not a non-empty string, an `href` that is not an address the host accepts under [Links](#links), or, on a node whose type takes `Style` and on an image node, a `focus` that is not a boolean or that is `true` without an `href`, MUST be a plugin failure under [Plugin System: Isolation](../plugin-system/index.md#isolation), reported with the path to the offending node. A partly valid description MUST NOT be partly drawn.
 - A member the host does not define MUST be ignored, so a description written for a later `tx` degrades rather than fails where it can. A member is defined only on the node types whose type above includes it: `pad` on a text node is ignored, not validated.
 - `text` draws its string in cells, left to right. A line break in the string starts a new line. Text MUST NOT be wrapped by the host, and MUST be cut off at the edge of the space it has.
 - `row` places its children left to right and `col` places them top to bottom, separated by `gap` cells, zero when absent.
@@ -161,7 +165,7 @@ type ImageNode = Sizing & {
 - `round: true` rounds the corners of what the node draws around itself; `false`, like an absent `round`, rounds nothing. It rounds a box's frame, together with the box's background; the background of any other node, which is a pill when it is one row tall; the node's outline; and, for a click target, its hover highlight under [Pointer Input](#pointer-input).
 - `outline` draws a line along the edges of the part of the node visible on screen. It takes no space, occupies no cell and changes no glyph: layout and the cells are as if it were absent. `true` draws it in the colour of the `chrome` appearance; a colour draws it in that colour; `false`, like an absent `outline`, draws none.
 - `pad` insets a row's, column's, box's or layer's children from its edges by that many cells on every side. `padX` sets the left and right inset and `padY` the top and bottom, each taking precedence over `pad` on its own axis. A box's padding is inside its frame. Padding MUST add twice its inset to the node's content size along each axis; a node with a fixed `width` or `height` keeps it, and its children are given what is left inside the padding.
-- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover`, `href`, `focus` and the padding members apply only to the node that sets them.
+- Explicit `fg`, `bg` and `bold` on a node MUST take precedence over its `variable`. A container's style is the default for its children; `round`, `outline`, `click`, `hover`, `wheel`, `href`, `focus` and the padding members apply only to the node that sets them.
 - The vocabulary MAY grow. Removing a node type or a member, or changing what one means, is a breaking change to the plugin API.
 
 #### Scenario: An invalid description is refused whole
@@ -397,21 +401,25 @@ The user pastes text into a screen as into any text field: with a paste shortcut
 
 ### Pointer Input
 
-The pointer reaches a plugin only through nodes that ask for it, with `click` and `hover`, and only as the `NodeEvent` members [Screens](#screens) lists. Only the primary button acts.
+The pointer reaches a plugin only through nodes that ask for it, with `click`, `hover` and `wheel`, and only as the `NodeEvent` members [Screens](#screens) lists. Of the buttons, only the primary one acts.
 
 - A node with `click` is a click target, and so is a link under [Links](#links). A click — pressing and releasing the primary button with the pointer staying in the cell it was pressed in — on a click target that sets `click` MUST be delivered to the screen's `event` as `{ id, type: "click", count }`, where `id` is the target's `click` and `count` is the number of clicks made in quick succession at that place, as the platform counts them: 1 for a single click, 2 for the second click of a double click, 3 for the third.
 - When click targets overlap, a click MUST be delivered only to the topmost target under the pointer: a node drawn later is above one drawn earlier, so a child is above its container and a later child of a layer above an earlier one. One click delivers at most one event, and opens at most one link.
 - A press that moves to another cell before it is released selects, under [Selection and Copying](#selection-and-copying), and MUST NOT be delivered as a click.
 - A node with `hover` is a hover region. When the topmost region under the pointer changes, the host MUST deliver `{ id, type: "leave" }` for the region the pointer left and then `{ id, type: "enter" }` for the region it entered. Regions are told apart by `id`: moving between two nodes with the same `hover` delivers nothing. The pointer leaving the screen leaves its region.
 - For each id, the host MUST deliver `enter` and `leave` alternately, beginning with `enter`: a plugin never receives a `leave` for a region it was not told it entered, nor two `enter`s without a `leave` between them.
+- A node with `wheel` is a wheel region. Turning the wheel, or scrolling with a trackpad, over a wheel region MUST be delivered to the screen's `event` as `{ id, type: "wheel", rows }`, where `id` is the region's `wheel` and `rows` is a whole number of rows, never zero: positive towards the end of the content, which is the wheel turned down, and negative towards its start. It MUST be delivered only to the topmost wheel region under the pointer, whatever node is focused. A node drawn over a region that sets no `wheel` does not hide it, whether or not it is a click target or a hover region. Scrolling sideways and scrolling by touch deliver nothing, and a modifier held while the wheel turns changes nothing.
+- The host MUST turn what the platform reports into rows — a line is one row, and a distance is measured in cell heights — and MUST keep the part of a row left over and add it to what the wheel reports next, so a slow trackpad still scrolls. The part left over MUST be dropped when the wheel next turns over another region or over none, when it reverses direction, when another screen is shown, and when pointer events are held; time alone never drops it. A report of no movement changes nothing.
+- A wheel event MUST be dropped when, as it is about to be delivered, its region is no longer the topmost wheel region at the cell the wheel turned over.
+- Wheel events for one region that wait behind an unanswered event MUST be delivered as one whose `rows` is their sum, so scrolling stops when the hand does. A sum of zero delivers nothing. Only wheel events with nothing between them but movements that change no region are combined: a key, a paste, a click, a wheel event for another region, or a movement that changes the hover region keeps its place between them, and a waiting wheel event that is itself dropped, because its region is no longer the topmost at its cell, separates those around it as well. A movement between them that changes no region as the first is delivered stays in its place after it, and still delivers its `leave` and `enter` if the description that follows makes it change one.
 - A target's or a region's area is the part of its node that is visible on screen. A node cut off entirely is neither.
 - While the pointer is over a click target, the host MUST show the platform's pointing cursor and MUST draw the theme's hover highlight over the topmost target's area, rounded when that node sets `round`. [Theming: Highlights](../theming/index.md#highlights) owns the highlight's appearance. No hover highlight is drawn while a selection is being dragged.
-- A `click` or `hover` id is the plugin's own. Several nodes MAY share one, and one MAY equal an interactive node's `id`; the event's `type` tells them apart.
-- Pointer events MUST NOT be delivered while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, or to a plugin whose screen is not shown or has failed. While they are not delivered, the host MUST show no hover highlight and no pointing cursor, and movement changes no region; the first movement after delivery resumes delivers the `leave` and `enter` that bring the region up to date.
-- Keys and pointer events MUST be delivered in the order the user produced them, and each MUST be answered — its handler run and the next description drawn — before the next is delivered.
+- A `click`, `hover` or `wheel` id is the plugin's own. Several nodes MAY share one, and one MAY equal an interactive node's `id`; the event's `type` tells them apart.
+- Pointer events MUST NOT be delivered while a dialog the plugin asked for through `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, or to a plugin whose screen is not shown or has failed. While they are not delivered, the host MUST show no hover highlight and no pointing cursor, and movement changes no region; the first movement after delivery resumes delivers the `leave` and `enter` that bring the region up to date. Nothing makes up for the wheel turned meanwhile.
+- Keys and pointer events MUST be delivered in the order the user produced them, and each MUST be answered — its handler run and the next description drawn — before the next is delivered. Wheel events delivered as one, as above, are the one exception.
 - A pointer event is neither a key the user pressed nor an event such a key caused. The capabilities [Plugin System: Capabilities](../plugin-system/index.md#capabilities) honours only while a plugin answers a key — writing to the clipboard, opening a plugin, and opening an address — are therefore refused while it answers a pointer event.
-- A select, input, grid or grid-select node answers no pointer input of its own. A click on one reaches only a target that contains it.
-- Pointer input is additional to the keyboard, which [Architecture: Product Shape](../architecture/index.md#product-shape) requires to operate everything. A plugin SHOULD offer a key for everything a click target or a hover region does; the host cannot know what a click means, so it does not check.
+- A select, input, grid or grid-select node answers no pointer input of its own. A click on one reaches only a target that contains it, and the wheel turned over one only a wheel region that contains it.
+- Pointer input is additional to the keyboard, which [Architecture: Product Shape](../architecture/index.md#product-shape) requires to operate everything. A plugin SHOULD offer a key for everything a click target, a hover region or a wheel region does; the host cannot know what a click means, so it does not check.
 
 #### Scenario: A double click
 
@@ -441,7 +449,31 @@ The pointer reaches a plugin only through nodes that ask for it, with `click` an
 
 - **GIVEN** a plugin approved for `clipboard` that writes to the clipboard in `event`
 - **WHEN** the user clicks one of its click targets
-- **THEN** the write is refused, as it is in a plugin that writes while answering `enter` or `leave`
+- **THEN** the write is refused, as it is in a plugin that writes while answering `enter`, `leave` or `wheel`
+
+#### Scenario: The wheel turns through a click target
+
+- **GIVEN** a column with `wheel: "list"` whose rows are click targets that set no `wheel`, beside a focused input
+- **WHEN** the user turns the wheel down by three lines over one of the rows, and then up by one
+- **THEN** `event` receives `{ id: "list", type: "wheel", rows: 3 }` and then `{ id: "list", type: "wheel", rows: -1 }`
+
+#### Scenario: A slow trackpad still scrolls
+
+- **GIVEN** a node with `wheel: "list"` and cells 20 pixels tall
+- **WHEN** a trackpad reports 10 pixels down over it, and then 10 more
+- **THEN** `event` receives nothing for the first, and `{ id: "list", type: "wheel", rows: 1 }` for the second
+
+#### Scenario: Waiting wheel events are combined
+
+- **GIVEN** a screen still answering a key, with a wheel region
+- **WHEN** the user turns the wheel down by one row four times over the region, presses another key, and turns it down once more
+- **THEN** `event` receives one wheel event with `rows: 4`, then `key` receives the key, then `event` receives one with `rows: 1`
+
+#### Scenario: A dialog holds the wheel
+
+- **GIVEN** a plugin awaiting `tx.select` over a wheel region
+- **WHEN** the user turns the wheel over the region, and then answers the dialog
+- **THEN** no wheel event is delivered, while the dialog is open or after it closes
 
 ### Links
 
@@ -610,6 +642,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - The copied text MUST be built from what the selected cells show when it is copied: on each row, the characters of the selected cells from left to right, with a blank cell, a cell holding a line glyph, and a spinner's cell each copied as a space — only a glyph the host drew, under [Drawing](#drawing) and [Animation](#animation); the same character a text node supplied copies as itself; a two-cell character copied whole when either of its cells is selected; trailing spaces removed from every row; and the rows joined by line feeds. Text that is empty once built MUST NOT be written, leaving the clipboard as it was.
 - Copying MUST NOT need a capability, MUST NOT run any plugin, and MUST NOT tell a plugin what was selected or copied. Where the platform refuses the write, the clipboard is left as it was and nothing fails.
 - The selection stays shown after it is copied, until the user presses any key other than Ctrl+Shift+C, clicks without moving, or starts another selection. A key that clears the selection is still handled as it would be otherwise; a modifier pressed on its own is not a key press. A click without moving that lands on a click target is also delivered as a click.
+- Turning the wheel MUST leave the selection as it is, and is delivered under [Pointer Input](#pointer-input) while a selection is being dragged.
 - Selecting MUST work while pointer events are held under [Pointer Input](#pointer-input), so text under a dialog, on the approval screen or in a diagnostic can be copied.
 
 #### Scenario: A selection across boxes leaves the frames out
@@ -967,6 +1000,12 @@ Delivering every press and movement with its cell would hand plugins a stream of
 
 A plugin that expands a menu on `enter` and collapses it on `leave` breaks if it ever sees one without the other. The host therefore holds the region still while it cannot deliver — under a dialog, under approval — rather than dropping the events it could not send, and brings the plugin up to date with the next movement. It does not re-check the region after every description, because a plugin whose `enter` moves the region away from a still pointer would then be sent `leave` and `enter` without end.
 
+### Why the Wheel Arrives as Rows
+
+A plugin that draws its own scrolling content moves it by rows, because a row is the smallest step a grid of cells can show. Platforms report the wheel in lines or in pixels, in steps that differ by device, and only the host knows how tall a cell is, so the host does the arithmetic once and keeps the part of a row left over. That part belongs to one movement over one region: carried to another region, or into the opposite direction, it would move content the user did not mean to move. What is left is always less than a row, so it needs no timer to drop it.
+
+A wheel can turn faster than a plugin draws. Delivering each turn on its own would keep the content moving after the hand has stopped, so the turns that wait are added up; a plugin that moves by the sum ends where it would have ended one turn at a time, unless it clamps at an end of its content that turns in both directions met. A click target inside a list takes the click from what is beneath it but not the wheel, because a list of clickable rows is the most common thing to scroll.
+
 ### Why Links Are the Host's
 
 A link is the user asking to go somewhere, at the moment they ask. If a click had to reach the plugin and the plugin had to ask the host to open the address, the opening would wait on plugin code, could be made by a plugin at any other moment, and on the web would arrive at the page from the plugin's worker rather than inside the click the browser saw. The host already knows which node was clicked and what it names, so it opens the address itself: no plugin code runs, the plugin cannot open anything a link did not show, and on the web the page opens it while the user's click or key press still counts as an activation, which a browser requires before it opens a new browsing context.
@@ -1028,7 +1067,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 ## Constraints
 
 - There is no scrolling container, no text wrapping, and no absolute positioning in 3.0.0. A plugin that shows more than fits must window its own content or use a node that has a viewport of its own.
-- Touch input is not delivered to plugins, buttons other than the primary one and the scroll wheel do nothing, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input).
+- Touch input is not delivered to plugins, buttons other than the primary one do nothing, the wheel is delivered only vertically and moves nothing by itself, a select or grid-select included, and a row of an interactive node cannot be activated with the pointer: pointer input reaches only the nodes that ask for it, under [Pointer Input](#pointer-input).
 - The interface is drawn on a GPU surface and exposes no accessibility tree. This is a known gap.
 - The spinner is the only animation a description can express; everything else on a plugin's screen is static until the next description, which a plugin can time with `tx.sleep`.
 - On a desktop whose window manager takes Alt with a drag for itself, the rectangular selection is not available; nothing replaces it.
@@ -1045,7 +1084,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 
 - How is touch input delivered, and how is a row of a select or grid-select activated, a column opened, or a dialog dismissed with the pointer? This gates any phone target.
 - Should a click count as a key the user pressed for the capabilities that need one — writing to the clipboard, opening a plugin, and opening an address? Today it does not, so a launcher opens a plugin from a key only, and a click opens an address only through a link. A click is as deliberate as a key press; entering and leaving a region are not, and would not count whatever the answer.
-- Should the scroll wheel be delivered, or move a node's viewport? It does nothing today.
+- Should the wheel move the viewport of a select, a grid-select or a dialog? It moves none today.
 - Should there be a scrolling container, and wrapped text?
 - Should a selection on the Linux desktop also become the primary selection, pasted with the middle button, as terminals do?
 - How is the interface made accessible to screen readers, given that it is drawn rather than composed of platform elements?
@@ -1073,6 +1112,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
 - [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
+- [Change 0083: Deliver the Mouse Wheel](../../changes/0083-deliver-the-mouse-wheel.md)
 - [WHATWG URL Standard](https://url.spec.whatwg.org/)
 - [HTML: User activation](https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation)
 
@@ -1096,3 +1136,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-15 | A remote image's request stays in flight, holding one of the six, until its picture is decoded, fails, is cancelled, or arrives with no image given a share of the drawing budget; the bytes a request in flight received count against the bytes kept and are never dropped to make room, and a kept picture an image waits to have decoded is dropped only when no other can be, and requested again when it is; a request cancelled after its picture was received in full ends and its picture stays kept | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
 | 2026-12-15 | A plugin being stopped is asked for no description, and its screen keeps the last one drawn until the stop has finished; a plugin that fails while being stopped is given no failure screen | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |
 | 2026-12-15 | A run of wake-ups queued while the host is busy is answered with one round of delivery and at most one frame, moving no other message; in an application driven without a window nothing is drawn and the cells alone are composed, no picture is read, requested or decoded and every image is laid out as one whose proportions are not known, never drawn and never a placeholder, a paste shortcut reads no clipboard, and a link's address is recorded rather than handed to the platform | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
+| 2026-12-24 | Deliver the mouse wheel and trackpad scrolling to nodes that ask with `wheel`, in whole rows with the part of a row left over kept, to the topmost wheel region under the pointer; combine wheel events for one region that wait behind an unanswered event; resolve whether the wheel is delivered, leaving open whether it moves a node's viewport | [0083-deliver-the-mouse-wheel](../../changes/0083-deliver-the-mouse-wheel.md) |

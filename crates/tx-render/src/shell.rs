@@ -3,8 +3,8 @@ use std::{borrow::Cow, mem, ops::Range, process::ExitCode, sync::Arc};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, RenderImage, TitlebarOptions, UTF16Selection, Window, WindowBounds,
-    WindowOptions, div, font, prelude::*, px, rgb, size,
+    Pixels, Point, RenderImage, ScrollEvent, ScrollSource, TitlebarOptions, UTF16Selection, Window,
+    WindowBounds, WindowOptions, div, font, prelude::*, px, rgb, size,
 };
 use tx_plugin::{Pictures, Plugin, Stopping};
 use tx_ui::{
@@ -292,6 +292,20 @@ impl Shell {
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let at = self.spot(event.position);
         self.moved(at, event.pressed_button != Some(MouseButton::Left), cx);
+    }
+
+    fn scrolled(&mut self, event: &ScrollEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.stopping.asked() || event.source == ScrollSource::Touch {
+            return;
+        }
+        let Some(cell) = self.cell else {
+            return;
+        };
+        let at = self.spot(event.position);
+        let aim = self
+            .pointer
+            .wheel(at, self.frame.as_ref(), cell.turned(event.delta));
+        self.pace(aim);
     }
 
     fn mouse_exit(&mut self, _: &MouseExitEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -647,6 +661,7 @@ impl Render for Shell {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .capture_any_mouse_up(cx.listener(Self::mouse_up))
+            .on_scroll(cx.listener(Self::scrolled))
             .on_mouse_exit(cx.listener(Self::mouse_exit))
             .cursor(cursor)
             .size_full()

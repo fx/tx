@@ -282,6 +282,10 @@ impl<'a> Page<'a> {
         self.browser.mouse(&self.session, kind, at, count)
     }
 
+    pub fn wheel(&mut self, at: (f64, f64), down: f64) -> Result<(), String> {
+        self.browser.wheel(&self.session, at, down)
+    }
+
     pub fn clicked(&mut self, at: (f64, f64), count: u32) -> Result<(), String> {
         for kind in ["mousePressed", "mouseReleased"] {
             self.mouse(kind, at, count)?;

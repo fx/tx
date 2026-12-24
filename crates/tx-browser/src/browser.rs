@@ -305,6 +305,15 @@ impl Browser {
         .map(drop)
     }
 
+    pub fn wheel(&mut self, session: &str, (x, y): (f64, f64), down: f64) -> Result<(), String> {
+        self.call(
+            Some(session),
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": down }),
+        )
+        .map(drop)
+    }
+
     pub fn drag(
         &mut self,
         session: &str,

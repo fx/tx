@@ -691,3 +691,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0048", "0053"]
+  - id: "0083"
+    name: deliver-the-mouse-wheel
+    path: changes/0083-deliver-the-mouse-wheel.md
+    description: Deliver the mouse wheel and trackpad scrolling to nodes that ask with wheel, in whole rows with the part of a row left over kept, to the topmost wheel region under the pointer, combining the turns that wait behind an unanswered event
+    spec: ui
+    status: complete
+    depends_on: ["0062"]

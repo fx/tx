@@ -65,6 +65,7 @@ pub struct Style {
     pub outline: Option<Outline>,
     pub click: Option<String>,
     pub hover: Option<String>,
+    pub wheel: Option<String>,
     pub href: Option<String>,
     pub focus: bool,
 }
@@ -341,6 +342,7 @@ impl<'a> Members<'a> {
             outline: self.outline()?,
             click: self.named("click")?,
             hover: self.named("hover")?,
+            wheel: self.named("wheel")?,
             href,
             focus,
             ..self.style()?
@@ -761,18 +763,21 @@ mod tests {
     #[test]
     fn decoration_is_read_on_styled_nodes_only() {
         let description = validate(
-            &json!({ "type": "probe", "id": "a", "round": true, "outline": true, "click": "a", "hover": 1 }),
+            &json!({ "type": "probe", "id": "a", "round": true, "outline": true, "click": "a", "hover": 1, "wheel": 1 }),
             &["probe"],
         )
         .expect("the description is valid");
         assert_eq!(description.root.style, Style::default());
         assert_eq!(
-            valid(&json!({ "type": "grid", "rows": [["a"]], "outline": 1, "click": "" })).style,
+            valid(
+                &json!({ "type": "grid", "rows": [["a"]], "outline": 1, "click": "", "wheel": "" })
+            )
+            .style,
             Style::default()
         );
         assert_eq!(
             valid(
-                &json!({ "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "hover": 2 })
+                &json!({ "type": "image", "svg": "<svg/>", "width": 1, "height": 1, "hover": 2, "wheel": 3 })
             )
             .style,
             Style::default()
@@ -822,6 +827,28 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_wheel_id_is_read_on_every_styled_node() {
+        for node in [
+            json!({ "type": "text", "text": "a", "wheel": "list" }),
+            json!({ "type": "row", "children": [], "wheel": "list" }),
+            json!({ "type": "col", "children": [], "wheel": "list" }),
+            json!({ "type": "box", "children": [], "wheel": "list" }),
+            json!({ "type": "layer", "children": [], "wheel": "list" }),
+            json!({ "type": "rule", "wheel": "list" }),
+            json!({ "type": "spinner", "wheel": "list" }),
+        ] {
+            assert_eq!(
+                valid(&node).style,
+                Style {
+                    wheel: Some(String::from("list")),
+                    ..Style::default()
+                },
+                "{node}"
+            );
+        }
     }
 
     #[test]
@@ -1076,6 +1103,14 @@ mod tests {
             (
                 json!({ "type": "layer", "children": [], "hover": "" }),
                 "root has an empty hover, not a non-empty string",
+            ),
+            (
+                json!({ "type": "row", "children": [{ "type": "text", "text": "", "wheel": "" }] }),
+                "root.children[0] has an empty wheel, not a non-empty string",
+            ),
+            (
+                json!({ "type": "col", "children": [], "wheel": 3 }),
+                "root has wheel a number, not a non-empty string",
             ),
         ];
         for (description, reason) in cases {

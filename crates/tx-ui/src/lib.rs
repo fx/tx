@@ -44,7 +44,7 @@ pub use picture::{
     Request, State, Stated, inline, oversized, rendered, shrunk, stated,
 };
 pub use pointer::{
-    Aim, Button, Delivery, Keyed, Pointed, Pointer, Pointing, Reach, Released, Screen,
+    Aim, Button, Delivery, Keyed, Pointed, Pointer, Pointing, Reach, Released, Screen, Wheeling,
 };
 pub use proportions::{Arrival, CELL, Dimensions, Fingerprint, PROPORTIONS_BOUND, Proportions};
 pub use remote::{Command, DRAWN_BOUND, Decode, IN_FLIGHT, KEPT_BOUND, Remote, Shown, requested};

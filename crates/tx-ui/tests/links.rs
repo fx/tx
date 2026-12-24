@@ -19,7 +19,7 @@ use tx_ui::{
     Aim, Approval, Arrival, Button, Clock, Delivery, Dimensions, Directory, Fingerprint, First,
     Home, Inbox, Input, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed, Pointer,
     Pointing, Press, Reach, Rect, Released, Session, Sessions, Size, Source, Spot, Start, Update,
-    Waited, Waiting, press, serve,
+    Waited, Waiting, Wheeling, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -177,6 +177,7 @@ impl<E: Engine> Driven<E> {
             held: self.session.holds_pointer(),
             withheld: delivery == Delivery::Withheld,
             behind: delivery == Delivery::Behind,
+            wheeling: Wheeling::default(),
         })
     }
 

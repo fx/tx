@@ -131,6 +131,7 @@ struct Painter<'a> {
     edges: Vec<(Edge, u32)>,
     targets: Vec<Target>,
     regions: Vec<Region>,
+    wheels: Vec<Region>,
     focus: Option<String>,
 }
 
@@ -484,12 +485,12 @@ impl Painter<'_> {
                 corners,
             });
         }
-        if let Some(id) = &style.hover {
-            self.regions.push(Region {
-                id: id.clone(),
-                area: visible,
-            });
-        }
+        let region = |id: &String| Region {
+            id: id.clone(),
+            area: visible,
+        };
+        self.regions.extend(style.hover.as_ref().map(region));
+        self.wheels.extend(style.wheel.as_ref().map(region));
     }
 
     fn cover(&mut self, cover: &Drawing, canvas: Ink) {
@@ -566,6 +567,7 @@ impl Painter<'_> {
             edges,
             targets: self.targets,
             regions: self.regions,
+            wheels: self.wheels,
             focus: self.focus,
         }
     }
@@ -611,6 +613,7 @@ pub fn compose(
         edges: Vec::new(),
         targets: Vec::new(),
         regions: Vec::new(),
+        wheels: Vec::new(),
         focus: None,
     };
     let (width, height) = match node.content {

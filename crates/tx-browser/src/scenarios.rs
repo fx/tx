@@ -72,7 +72,7 @@ pub const SCENARIOS: [(&str, Scenario); 44] = [
         dialogs,
     ),
     (
-        "the pointer clicks, double-clicks and hovers through the nodes that ask, under the pointing cursor and the highlight, never during approval or a dialog, and never as a key press",
+        "the pointer clicks, double-clicks and hovers and the wheel turns through the nodes that ask, under the pointing cursor and the highlight, the wheel in whole rows, never during approval or a dialog, and never as a key press",
         pointed,
     ),
     (
@@ -1053,6 +1053,30 @@ fn unpointed(page: &mut Page<'_>, what: &str) -> Result<Pointer, String> {
     })
 }
 
+fn wheeling(
+    page: &mut Page<'_>,
+    [inner, row, away]: [(f64, f64); 3],
+) -> Result<Vec<String>, String> {
+    page.wheel(inner, 20.0)?;
+    page.shows("seen 11 leave:zone wheel:listx1")?;
+    let refused = displays(page, "note wheel", &format!("note wheel: {UNGESTURED}"))?;
+    page.wheel(row, -40.0)?;
+    page.shows("seen 12 wheel:listx1 wheel:listx-2")?;
+    page.wheel(row, 10.0)?;
+    page.wheel(row, 10.0)?;
+    page.shows("seen 13 wheel:listx-2 wheel:listx1")?;
+    page.wheel(away, 60.0)?;
+    page.wheel(inner, 60.0)?;
+    let turned = page.shows("seen 14 wheel:listx1 wheel:listx3")?;
+    Ok(vec![
+        refused,
+        format!(
+            "the wheel reached the region beneath the click targets, down, up and in two halves of a row: {}",
+            turned.text[2].trim_end()
+        ),
+    ])
+}
+
 fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let graphics = context.browser.graphics;
     let mut page = open(context, "?plugin=pointed", HEIGHT)?;
@@ -1070,12 +1094,13 @@ fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         page.mouse("mouseMoved", at, 0)?;
         page.clicked(at, 1)?;
     }
+    page.wheel(inner, 60.0)?;
     unpointed(&mut page, "no highlight on the approval screen")?;
     page.mouse("mouseMoved", away, 0)?;
     page.key(&letter("y").down)?;
     page.shows("seen 0")?;
     let mut notes = vec![String::from(
-        "nothing delivered for clicks and hovering on the approval screen",
+        "nothing delivered for clicks, hovering and the wheel on the approval screen",
     )];
     let over = hovering(&mut page, inner, "inner")?;
     notes.push(format!(
@@ -1135,6 +1160,7 @@ fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.mouse("mouseMoved", away, 0)?;
     page.mouse("mouseMoved", row, 0)?;
     page.clicked(row, 1)?;
+    page.wheel(row, 60.0)?;
     unpointed(&mut page, "no highlight while the dialog is open")?;
     page.key(&named("Escape", "Escape", 27, "escape").down)?;
     let closed = page.shows("inside zone")?;
@@ -1149,6 +1175,7 @@ fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     notes.push(String::from(
         "nothing delivered while tx.select was open, and the first movement after it left the zone",
     ));
+    notes.extend(wheeling(&mut page, [inner, row, away])?);
     page.close()?;
     Ok(notes)
 }
