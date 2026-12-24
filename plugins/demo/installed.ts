@@ -1,5 +1,4 @@
 const short = 7;
-const here = /^(?:\.\/+)+/u;
 
 let marketplaces: readonly InstalledMarketplace[] = [];
 let status = "listing the installed marketplaces";
@@ -49,6 +48,12 @@ const member = (value: unknown, name: string): unknown => {
   return undefined;
 };
 
+const plain = (path: string): string =>
+  path
+    .split("/")
+    .filter((part) => part !== "" && part !== ".")
+    .join("/");
+
 const modules = ({ name, commit, manifest, withheld }: InstalledMarketplace): MarketplaceFile[] => {
   const plugins = member(manifest, "plugins");
   if (!Array.isArray(plugins)) {
@@ -60,7 +65,7 @@ const modules = ({ name, commit, manifest, withheld }: InstalledMarketplace): Ma
     if (typeof path !== "string" || withheld.includes(String(member(plugin, "name")))) {
       return [];
     }
-    const file: MarketplaceFile = { marketplace: name, path: path.replace(here, "") };
+    const file: MarketplaceFile = { marketplace: name, path: plain(path) };
     if (commit !== undefined) {
       file.commit = commit;
     }

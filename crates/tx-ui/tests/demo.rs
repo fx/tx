@@ -517,6 +517,9 @@ impl Library for Stock {
             { "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
                 { "name": "notes", "web": "notes.ts" },
                 { "name": "chart", "web": { "module": "./chart.ts" } },
+                { "name": "dotted", "web": "ui/./dotted.ts" },
+                { "name": "doubled", "web": { "module": ".//ui//doubled.ts" } },
+                { "name": "above", "web": "ui/../above.ts" },
                 { "name": "types", "web": "types.ts" },
                 { "name": "gone", "web": "gone.ts" }
             ] } },
@@ -527,7 +530,7 @@ impl Library for Stock {
     fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
         match file.path.as_str() {
             "chart.ts" => Ok(b"const = 1;".to_vec()),
-            "types.ts" => Ok(Vec::new()),
+            "types.ts" | "ui/dotted.ts" | "ui/doubled.ts" | "ui/../above.ts" => Ok(Vec::new()),
             path => fs::read(demo().join(path)).map_err(|_| String::from("the file is missing")),
         }
     }
@@ -584,6 +587,9 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         ]
         .as_slice(),
         &["─tools/chart.ts─", " at 1:7 "],
+        &["─tools/ui/dotted.ts─"],
+        &["─tools/ui/doubled.ts─"],
+        &["─tools/ui/../above.ts─"],
         &["─tools/types.ts─"],
         &[
             "─tools/gone.ts─",
