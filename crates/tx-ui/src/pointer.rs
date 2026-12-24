@@ -25,19 +25,35 @@ pub enum Delivery {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wheeling {
+    #[default]
+    Unbroken,
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reach {
     pub screen: Option<Screen>,
     pub held: bool,
     pub withheld: bool,
     pub behind: bool,
+    pub wheeling: Wheeling,
 }
 
 impl Reach {
     #[must_use]
     pub fn merged(self, newer: Self) -> Self {
+        let interrupted = self.held
+            || self.screen != newer.screen
+            || [self.wheeling, newer.wheeling].contains(&Wheeling::Interrupted);
         Self {
             withheld: self.withheld || newer.withheld,
             behind: self.behind || newer.behind,
+            wheeling: if interrupted {
+                Wheeling::Interrupted
+            } else {
+                Wheeling::Unbroken
+            },
             ..newer
         }
     }
@@ -174,7 +190,7 @@ impl Pointer {
         if let Some(pressed) = self.pressed.as_mut().filter(|_| reach.held || elsewhere) {
             pressed.clicks = false;
         }
-        if reach.held || elsewhere {
+        if reach.held || elsewhere || reach.wheeling == Wheeling::Interrupted {
             self.turning = None;
         }
         let unsure = reach.held || reach.withheld || elsewhere;

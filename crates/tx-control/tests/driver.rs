@@ -15,7 +15,7 @@ use tx_control::{Command, Driver, Event, Flow, Reply, START, forward, parse, run
 use tx_plugin::{Plugin, Stopping};
 use tx_ui::{
     Clock, Frame, Key, Message, Modifiers, Node, Press, Reach, Recorded, Reserved, Size, Steady,
-    Theme, Update, layout, validate,
+    Theme, Update, Wheeling, layout, validate,
 };
 
 #[derive(Clone, Default)]
@@ -366,6 +366,7 @@ fn enter_carries_the_address_the_focus_line_showed_as_it_was_pressed() {
             held: false,
             withheld: false,
             behind: false,
+            wheeling: Wheeling::default(),
         },
         ..update(layout(&link.root, START, &Theme::DEFAULT), false)
     };

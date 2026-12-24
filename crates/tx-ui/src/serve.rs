@@ -2,7 +2,9 @@ use std::{future::Future, pin::Pin, time::Duration};
 
 use tx_plugin::{Engine, Halted, Plugin};
 
-use crate::{Arrival, Delivery, Dimensions, Frame, Pointed, Press, Reach, Screen, Sessions, Size};
+use crate::{
+    Arrival, Delivery, Dimensions, Frame, Pointed, Press, Reach, Screen, Sessions, Size, Wheeling,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -113,6 +115,7 @@ fn update<E: Engine + Clone>(
             held: sessions.holds_pointer(),
             withheld: delivery == Delivery::Withheld,
             behind: delivery == Delivery::Behind,
+            wheeling: Wheeling::default(),
         },
         paced: sessions.paced(),
         quit: false,

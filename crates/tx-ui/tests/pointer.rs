@@ -7,7 +7,7 @@ use tx_ui::{
     Aim, Approval, Button, Clock, Color, Corner, Corners, Delivery, Directory, First, Frame, Home,
     Inbox, Input, Launch, Message, Modifier, Modifiers, Node, Opening, Pacer, Pointed, Pointer,
     Pointing, Press, Reach, Rect, Region, Released, Screen, Session, Sessions, Size, Spot, Start,
-    Target, Theme, Update, Waited, Waiting, layout, press, serve, validate,
+    Target, Theme, Update, Waited, Waiting, Wheeling, layout, press, serve, validate,
 };
 
 const SIZE: Size = Size {
@@ -223,6 +223,7 @@ impl Driven {
             held: self.session.holds_pointer(),
             withheld: delivery == WITHHELD,
             behind: delivery == BEHIND,
+            wheeling: Wheeling::default(),
         };
         self.pointer.receive(reach)
     }
@@ -880,13 +881,22 @@ fn coalesced_updates_keep_the_newest_frame_and_every_answer_copy_and_withheld_ev
             held,
             withheld,
             behind: withheld,
+            wheeling: Wheeling::default(),
         },
         paced: None,
         quit: false,
     };
     assert_eq!(
         update(true, Some("a"), true, true).merged(update(false, None, false, false)),
-        update(true, Some("a"), false, true)
+        Update {
+            reach: Reach {
+                withheld: true,
+                behind: true,
+                wheeling: Wheeling::Interrupted,
+                ..Reach::default()
+            },
+            ..update(true, Some("a"), false, true)
+        }
     );
     let merged =
         update(false, Some("a"), false, false).merged(update(false, Some("b"), true, false));
@@ -1527,6 +1537,81 @@ fn what_is_left_over_is_dropped_by_a_hold_and_by_another_screen() {
             id: String::from("list"),
             rows: 1,
         })
+    );
+}
+
+fn after(updates: &[Reach], rows: f64) -> Option<i64> {
+    let shown = two_lists();
+    let at = Some(spot(1, 0));
+    let mut pointer = Pointer::default();
+    assert_eq!(pointer.wheel(at, Some(&shown), 0.75), None);
+    let merged = updates.iter().copied().reduce(Reach::merged);
+    assert_eq!(pointer.receive(merged.expect("an update")), None);
+    match pointer.wheel(at, Some(&shown), rows) {
+        Some(Aim::Wheel { rows, .. }) => Some(rows),
+        other => {
+            assert_eq!(other, None, "a wheel aims a wheel");
+            None
+        }
+    }
+}
+
+#[test]
+fn what_is_left_over_is_dropped_by_a_hold_or_another_screen_merged_away() {
+    let elsewhere = Reach {
+        screen: Market::new(SCREEN).open().screen(),
+        ..Reach::default()
+    };
+    let here = Reach::default();
+    for updates in [
+        vec![held(true), here],
+        vec![here, held(true), here],
+        vec![held(true), here, here],
+        vec![elsewhere, here],
+        vec![here, elsewhere, here],
+        vec![elsewhere, here, here],
+    ] {
+        assert_eq!(after(&updates, 0.25), None, "{updates:?}");
+        assert_eq!(after(&updates, 1.0), Some(1), "{updates:?}");
+        let nested = updates[1..].iter().copied().reduce(Reach::merged);
+        let nested = updates[0].merged(nested.expect("a newer update"));
+        assert_eq!(after(&[nested], 0.25), None, "{updates:?}");
+    }
+}
+
+#[test]
+fn what_is_left_over_is_kept_across_merged_updates_without_a_hold_or_another_screen() {
+    let here = Reach::default();
+    let withheld = Reach {
+        withheld: true,
+        ..here
+    };
+    for updates in [vec![here], vec![here, here], vec![withheld, here, here]] {
+        assert_eq!(after(&updates, 0.25), Some(1), "{updates:?}");
+    }
+}
+
+#[test]
+fn a_hold_merged_away_leaves_hover_highlight_and_press_as_they_were() {
+    let shown = frame(
+        &json!({ "type": "text", "text": "go", "click": "go", "hover": "go" }),
+        SIZE,
+    );
+    let at = Some(spot(1, 0));
+    let mut pointer = Pointer::default();
+    let aim = pointer.moved(at);
+    assert_eq!(
+        sent(&mut pointer, &shown, aim),
+        Some(message(hover(Some("go"))))
+    );
+    pointer.pressed(primary(at, 1));
+    assert_eq!(pointer.receive(held(true).merged(held(false))), None);
+    assert_eq!(pointer.moved(at), None);
+    assert!(pointer.highlight(&shown).is_some());
+    let aim = clicking(pointer.released(Some(&shown), primary(at, 1)));
+    assert_eq!(
+        sent(&mut pointer, &shown, aim),
+        Some(message(click("go", 1)))
     );
 }
 
