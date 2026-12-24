@@ -5,7 +5,7 @@ use tx_market::{
     claim::{Claim, Refused},
     compatibility::{OVERRIDE, unsatisfied},
     git::{Environment, Git},
-    manifest::{Manifest, ManifestError},
+    manifest::Manifest,
     provided::Graph,
     retrieve::Target,
     select::{Selection, compatible, describe, select},
@@ -16,6 +16,8 @@ use crate::{Item, Outcome, Report};
 
 const LIVE: &str = "live";
 const UNSUITABLE: &str = "it is neither a Git checkout nor a reference to a directory";
+const ABSENT: &str = "no marketplace of that name is installed";
+const SHORT: usize = 7;
 const ELSEWHERE: &str = "`tx update` in a terminal shows why";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,13 +41,21 @@ impl Told {
         }
     }
 
-    fn joined(told: &[Self]) -> Option<Self> {
-        let join = |part: fn(&Self) -> &str| told.iter().map(part).collect::<Vec<_>>().join("; ");
-        (!told.is_empty()).then(|| Self {
-            terminal: join(|told| &told.terminal),
-            plugin: join(|told| &told.plugin),
-        })
+    fn each(text: impl Fn(fn(&Self) -> &str) -> String) -> Self {
+        Self {
+            terminal: text(|told| &told.terminal),
+            plugin: text(|told| &told.plugin),
+        }
     }
+
+    fn joined(told: &[Self]) -> Option<Self> {
+        (!told.is_empty())
+            .then(|| Self::each(|part| told.iter().map(part).collect::<Vec<_>>().join("; ")))
+    }
+}
+
+fn ended() -> Told {
+    Told::both("what asked for the update has ended".to_owned())
 }
 
 impl From<String> for Told {
@@ -56,7 +66,12 @@ impl From<String> for Told {
 
 impl From<Refused> for Told {
     fn from(refused: Refused) -> Self {
-        Self::both(refused.to_string())
+        let terminal = refused.to_string();
+        let plugin = match refused {
+            Refused::Replaced => ABSENT.to_owned(),
+            Refused::Lock(_) => terminal.clone(),
+        };
+        Self { terminal, plugin }
     }
 }
 
@@ -106,7 +121,7 @@ impl Named {
         let installed = installed
             .into_iter()
             .find(|marketplace| marketplace.name == name)
-            .ok_or_else(|| Told::both("no marketplace of that name is installed".to_owned()))?;
+            .ok_or_else(|| Told::both(ABSENT.to_owned()))?;
         if matches!(installed.kind, Kind::Reference(_)) {
             return Err(Told::both(
                 "it is a live reference, which is never fetched or moved".to_owned(),
@@ -145,6 +160,24 @@ pub fn update_one(
     claim.check()?;
     let planned = marketplace.plan(&marketplace.checkout(), true);
     marketplace.apply(&claim, planned.map(drop), begin)
+}
+
+fn labelled(checkout: &Checkout<'_>, commit: &str) -> Result<Told, String> {
+    Ok(Told {
+        terminal: checkout.label(commit)?,
+        plugin: commit.chars().take(SHORT).collect(),
+    })
+}
+
+fn described(checkout: &Checkout<'_>, commit: &str) -> Told {
+    let manifest = checkout.manifest_at(commit).ok();
+    let version = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.version.as_ref());
+    Told {
+        terminal: describe(checkout, commit, manifest.as_ref()),
+        plugin: version.map_or_else(|| commit.chars().take(SHORT).collect(), ToString::to_string),
+    }
 }
 
 fn is_clone(installed: &Installed) -> bool {
@@ -302,12 +335,22 @@ impl Marketplace<'_> {
         }
     }
 
+    fn pinning(subject: &str, text: impl Fn(&str) -> String) -> Told {
+        Told {
+            terminal: text(subject),
+            plugin: text("its pin"),
+        }
+    }
+
     fn pinned(&self, checkout: &Checkout<'_>, head: String, pin: &str) -> Result<Planned, Told> {
-        let resolved = checkout.resolve(pin).ok_or_else(|| Told::both(format!(
-            "its pin {pin} names no tag, branch or commit its remote publishes; pin another ref with `tx marketplace pin {} <ref>`",
+        let resolved = checkout.resolve(pin).ok_or_else(|| Self::pinning(&format!("its pin {pin}"), |subject| format!(
+            "{subject} names no tag, branch or commit its remote publishes; pin another ref with `tx marketplace pin {} <ref>`",
             self.name()
         )))?;
-        let mut detail = vec![Told::both(format!("pinned to {pin}"))];
+        let mut detail = vec![Told {
+            terminal: format!("pinned to {pin}"),
+            plugin: "pinned".to_owned(),
+        }];
         if resolved.kind == Resolution::Tag
             && let Some(tag) = higher_tag(&checkout.tags()?, &resolved.name)
         {
@@ -316,10 +359,12 @@ impl Marketplace<'_> {
         if let Ok(manifest) = checkout.manifest_at(&resolved.commit)
             && let Some(range) = unsatisfied(&manifest, self.running)
         {
-            detail.push(Told::both(format!(
-                "{pin} requires tx {range}, but this is tx {}",
-                self.running
-            )));
+            detail.push(Self::pinning(pin, |subject| {
+                format!(
+                    "{subject} requires tx {range}, but this is tx {}",
+                    self.running
+                )
+            }));
         }
         let plan = if resolved.commit == head {
             Plan::Current
@@ -335,9 +380,16 @@ impl Marketplace<'_> {
     fn unpinned(&self, checkout: &Checkout<'_>, head: String) -> Result<Planned, Told> {
         let unfetched = "its remote's default branch has not been fetched".to_owned();
         let tip = checkout.tip().ok_or(Told::both(unfetched))?;
-        let holding = |tip: &str, range: &str| {
-            let installed = describe(checkout, &head, checkout.manifest_at(&head).ok().as_ref());
-            Told::both(format!("held at {installed}: {tip} requires tx {range}"))
+        let newest = described(checkout, &tip);
+        let holding = |range: &str| {
+            let installed = described(checkout, &head);
+            Told::each(|part| {
+                format!(
+                    "held at {}: {} requires tx {range}",
+                    part(&installed),
+                    part(&newest)
+                )
+            })
         };
         let (plan, detail) = match select(checkout, &tip, self.running) {
             Selection::Tip if tip == head => (Plan::Current, Vec::new()),
@@ -351,11 +403,11 @@ impl Marketplace<'_> {
             Selection::History {
                 commit,
                 version,
-                tip,
                 range,
+                ..
             } => {
                 if commit == head {
-                    (Plan::Held, vec![holding(&tip, &range)])
+                    (Plan::Held, vec![holding(&range)])
                 } else if checkout.is_ancestor(&head, &commit)
                     || !compatible(checkout, &head, self.running)
                 {
@@ -364,38 +416,37 @@ impl Marketplace<'_> {
                             target: commit,
                             backward: true,
                         },
-                        vec![Told::both(format!(
-                            "{tip} requires tx {range}; {version} is the newest version supporting tx {}",
-                            self.running
-                        ))],
+                        vec![Told::each(|part| {
+                            format!(
+                                "{} requires tx {range}; {version} is the newest version supporting tx {}",
+                                part(&newest),
+                                self.running
+                            )
+                        })],
                     )
                 } else {
-                    (Plan::Held, vec![holding(&tip, &range)])
+                    (Plan::Held, vec![holding(&range)])
                 }
             }
-            Selection::Nothing { tip, range, reason } => {
+            Selection::Nothing { range, reason, .. } => {
                 let reason = reason.map(|reason| {
                     let unusable = "a version it names for this tx cannot be used";
                     Told::hiding(reason, unusable)
                 });
                 if !compatible(checkout, &head, self.running) {
                     let name = self.name();
-                    let failed = |reason: Option<String>| {
-                        let reason = reason.map_or(String::new(), |reason| format!("; {reason}"));
+                    return Err(Told::each(|part| {
+                        let tip = part(&newest);
+                        let reason = reason
+                            .as_ref()
+                            .map_or(String::new(), |reason| format!("; {}", part(reason)));
                         format!(
                             "no version of it supports tx {}: {tip} requires tx {range}{reason}; install a newer tx, pin a version with `tx marketplace pin {name} <ref>`, or set {OVERRIDE}=1 to load it anyway",
                             self.running
                         )
-                    };
-                    let (terminal, plugin) = reason
-                        .map(|reason| (reason.terminal, reason.plugin))
-                        .unzip();
-                    return Err(Told {
-                        terminal: failed(terminal),
-                        plugin: failed(plugin),
-                    });
+                    }));
                 }
-                let mut detail = vec![holding(&tip, &range)];
+                let mut detail = vec![holding(&range)];
                 detail.extend(reason);
                 (Plan::Held, detail)
             }
@@ -403,11 +454,16 @@ impl Marketplace<'_> {
         Ok(Planned { head, plan, detail })
     }
 
-    fn placed(&self, text: impl Fn(&str) -> String) -> Told {
+    fn place(&self) -> Told {
         Told {
-            terminal: text(&self.installed.path.display().to_string()),
-            plugin: text("its directory"),
+            terminal: self.installed.path.display().to_string(),
+            plugin: "its directory".to_owned(),
         }
+    }
+
+    fn placed(&self, text: impl Fn(&str) -> String) -> Told {
+        let place = self.place();
+        Told::each(|part| text(part(&place)))
     }
 
     fn blocked(
@@ -426,11 +482,15 @@ impl Marketplace<'_> {
             }));
         }
         if !backward && !checkout.is_ancestor(head, target) {
-            return Err(Told::both(format!(
-                "blocked: its remote's default branch was rewritten, so the installed {} is not an ancestor of {}; remove the marketplace and add it again, or pin a ref with `tx marketplace pin {name} <ref>`",
-                checkout.label(head)?,
-                checkout.label(target)?
-            )));
+            let installed = labelled(checkout, head)?;
+            let target = labelled(checkout, target)?;
+            return Err(Told::each(|part| {
+                format!(
+                    "blocked: its remote's default branch was rewritten, so the installed {} is not an ancestor of {}; remove the marketplace and add it again, or pin a ref with `tx marketplace pin {name} <ref>`",
+                    part(&installed),
+                    part(&target)
+                )
+            }));
         }
         let modified = checkout.modified()?;
         if !modified.is_empty() {
@@ -443,12 +503,15 @@ impl Marketplace<'_> {
         }
         let in_the_way = checkout.in_the_way(target)?;
         if !in_the_way.is_empty() {
-            let label = checkout.label(target)?;
+            let label = labelled(checkout, target)?;
+            let place = self.place();
             let them = if in_the_way.len() == 1 { "it" } else { "them" };
             let in_the_way = in_the_way.join(", ");
-            return Err(self.placed(|place| {
+            return Err(Told::each(|part| {
                 format!(
-                    "blocked: the untracked {in_the_way} in the way of {label}; move or remove {them} in {place}"
+                    "blocked: the untracked {in_the_way} in the way of {}; move or remove {them} in {}",
+                    part(&label),
+                    part(&place)
                 )
             }));
         }
@@ -463,14 +526,14 @@ impl Marketplace<'_> {
     ) -> Result<Updated, Told> {
         claim.take()?;
         let outcome = gathered.and_then(|()| self.move_on(claim, begin));
-        let Some(outcome) = outcome.transpose() else {
-            return Err(Told::both("what asked for the update has ended".to_owned()));
-        };
+        if !begin() {
+            return Err(ended());
+        }
         drop(self.checkout().expire());
         outcome
     }
 
-    fn move_on(&self, claim: &Claim, begin: &dyn Fn() -> bool) -> Result<Option<Updated>, Told> {
+    fn move_on(&self, claim: &Claim, begin: &dyn Fn() -> bool) -> Result<Updated, Told> {
         let checkout = self.checkout();
         let Planned {
             head,
@@ -479,44 +542,42 @@ impl Marketplace<'_> {
         } = self.plan(&checkout, false)?;
         let (target, backward) = match plan {
             Plan::Current | Plan::Held => {
-                return Ok(Some(Updated {
+                return Ok(Updated {
                     commit: head,
                     moved_to: None,
                     detail: Told::joined(&detail),
-                }));
+                });
             }
             Plan::Move { target, backward } => (target, backward),
         };
         self.blocked(&checkout, &head, &target, backward)?;
-        let label = checkout.label(&target)?;
+        let label = labelled(&checkout, &target)?;
         let validated = Target::validate(&checkout, &target).map_err(|error| {
-            let failed = format!("{label} failed validation: ");
-            let plugin = match &error {
-                ManifestError::Unread { problem, .. } => format!("{problem}; {ELSEWHERE}"),
-                _ => error.to_string(),
-            };
-            Told {
-                terminal: format!("{failed}{error}"),
-                plugin: failed + &plugin,
-            }
+            Told::hiding(
+                format!("{} failed validation: {error}", label.terminal),
+                &format!("{} failed validation", label.plugin),
+            )
         })?;
         validated
             .bring(self.git, &self.store, &self.installed.path)
             .map_err(|message| {
-                let failed = format!("cannot retrieve the files of {label}");
-                Told::hiding(format!("{failed}: {message}"), &failed)
+                let failed = |label: &str| format!("cannot retrieve the files of {label}");
+                Told::hiding(
+                    format!("{}: {message}", failed(&label.terminal)),
+                    &failed(&label.plugin),
+                )
             })?;
         detail.extend(self.withheld(&validated.manifest));
         if !begin() {
-            return Ok(None);
+            return Err(ended());
         }
         checkout.hold(&head)?;
         checkout.carry_to(&target, claim.lock())?;
-        Ok(Some(Updated {
+        Ok(Updated {
             commit: target,
-            moved_to: Some(label),
+            moved_to: Some(label.terminal),
             detail: Told::joined(&detail),
-        }))
+        })
     }
 }
 

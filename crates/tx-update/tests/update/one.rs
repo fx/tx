@@ -21,6 +21,7 @@ use crate::{
 
 const BUSY: &str = "it is being updated or removed by another tx; run it again";
 const REPLACED: &str = "it was removed or installed again meanwhile; run it again";
+const ABSENT: &str = "no marketplace of that name is installed";
 const ENTRY: &str = "plugins/notes/index.ts";
 const MODULE: &str = "plugins/notes/module";
 
@@ -95,16 +96,13 @@ fn an_update_of_one_reports_each_outcome() {
             ),
             "invalid" => (
                 Err(format!(
-                    "{} failed validation: invalid manifest .tx/config.json: plugins: must be a non-empty array",
+                    "{} failed validation; `tx update` in a terminal shows why",
                     label(&next)
                 )),
                 &first,
             ),
             "pinned" => (
-                Ok((
-                    true,
-                    Some("pinned to v1.0.0; v1.1.0 is published".to_owned()),
-                )),
+                Ok((true, Some("pinned; v1.1.0 is published".to_owned()))),
                 &next,
             ),
             _ => (
@@ -133,7 +131,7 @@ fn only_an_installed_clone_can_be_asked_for() {
     symlink(sandbox.author("tools"), sandbox.checkout("live")).expect("a reference");
     fs::create_dir(sandbox.checkout("bare")).expect("a directory");
     for (name, expected) in [
-        ("other", "no marketplace of that name is installed"),
+        ("other", ABSENT),
         (
             "live",
             "it is a live reference, which is never fetched or moved",
@@ -184,6 +182,8 @@ fn what_a_plugin_is_told_names_no_place() {
         "index",
         "history",
         "nothing",
+        "manifest",
+        "pin",
     ] {
         let sandbox = Sandbox::new();
         installed(&sandbox);
@@ -209,6 +209,13 @@ fn what_a_plugin_is_told_names_no_place() {
             }
             "edited" => fs::write(checkout.join(ENTRY), "mine").expect("an edit"),
             "untracked" => fs::write(checkout.join("more.ts"), "mine").expect("a file"),
+            "manifest" => {
+                let declared = r#"{"plugins": [{"name": "notes", "entry": "plugins/notes/index.ts", "capabilities": {"fatal: https://someone@example.invalid/tools is gone": true}}]}"#;
+                sandbox.commit("tools", &[(MANIFEST, declared)]);
+            }
+            "pin" => {
+                sandbox.git(&checkout, &["config", "tx.pin", said]);
+            }
             "index" => fs::write(checkout.join(".git/index.lock"), "").expect("a lock"),
             _ => {}
         }
@@ -244,6 +251,79 @@ fn what_a_plugin_is_told_names_no_place() {
             );
         }
     }
+}
+
+#[test]
+fn a_tag_is_named_in_the_terminal_and_never_to_a_plugin() {
+    let tag = "home/user/x";
+    let needing = notes(r#""tx": "^9.0.0", "#);
+    for (kind, terminal) in [
+        ("invalid", format!("{tag} failed validation")),
+        ("unread", format!("cannot retrieve the files of {tag}")),
+        ("untracked", format!("in the way of {tag};")),
+        ("rewritten", format!("is not an ancestor of {tag};")),
+        ("newer", format!(": {tag} requires tx ^9.0.0")),
+    ] {
+        let sandbox = Sandbox::new();
+        installed(&sandbox);
+        let checkout = sandbox.checkout("tools");
+        let author = sandbox.author("tools");
+        if kind == "rewritten" {
+            sandbox.git(&author, &["commit", "--quiet", "--amend", "-m", "again"]);
+            sandbox.git(&author, &["push", "--quiet", "--force", "origin", "main"]);
+        }
+        let next = match kind {
+            "rewritten" => sandbox.head_of_author("tools"),
+            "invalid" => sandbox.commit("tools", &[(MANIFEST, "{}")]),
+            "newer" => sandbox.commit("tools", &[(MANIFEST, &needing)]),
+            _ => sandbox.commit("tools", &[("more.ts", "")]),
+        };
+        sandbox.tag("tools", tag);
+        sandbox.git(
+            &checkout,
+            &[
+                "fetch",
+                "--quiet",
+                "origin",
+                &format!("refs/tags/{tag}:refs/tags/{tag}"),
+            ],
+        );
+        if !matches!(kind, "rewritten" | "newer") {
+            assert_eq!(sandbox.market(&["pin", "tools", tag]).code, 0);
+        }
+        if kind == "untracked" {
+            fs::write(checkout.join("more.ts"), "mine").expect("a file");
+        }
+        let hook: Hook = Box::new(move |arguments| {
+            (kind == "unread" && matches!(arguments[0].as_str(), "sparse-checkout" | "read-tree"))
+                .then(|| "it is gone".to_owned())
+        });
+        let told = match asked(&sandbox, hook, &|| true) {
+            Ok(updated) => updated.detail.expect("a detail"),
+            Err(told) => told,
+        };
+        assert!(told.terminal.contains(&terminal), "{kind}: {told:?}");
+        assert!(!told.plugin.contains(tag), "{kind}: {told:?}");
+        assert!(told.plugin.contains(&next[..7]), "{kind}: {told:?}");
+    }
+}
+
+#[test]
+fn a_staged_rename_is_told_as_the_two_paths_it_touches() {
+    let sandbox = Sandbox::new();
+    let first = installed(&sandbox);
+    change(&sandbox, "export const a = 1;");
+    let checkout = sandbox.checkout("tools");
+    sandbox.git(&checkout, &["mv", ENTRY, "plugins/notes/moved.ts"]);
+    let told = one(&sandbox, "tools").expect_err("a refusal");
+    let blocked = |place: &str| {
+        format!(
+            "blocked: tracked files carry local modifications ({ENTRY}, plugins/notes/moved.ts); commit, stash or discard them in {place}"
+        )
+    };
+    assert_eq!(told.plugin, blocked("its directory"));
+    assert_eq!(told.terminal, blocked(&checkout.display().to_string()));
+    assert_eq!(sandbox.head("tools"), first);
 }
 
 #[test]
@@ -314,17 +394,25 @@ fn a_clone_that_cannot_be_locked_is_not_updated() {
 
 #[test]
 fn an_abandoned_update_leaves_the_marketplace_as_it_was() {
-    let sandbox = Sandbox::new();
-    let first = installed(&sandbox);
-    hold(&sandbox, 8 * DAY);
-    change(&sandbox, "export const a = 1;");
-    let updated = asked(&sandbox, Box::new(|_| None), &|| false);
-    assert_eq!(
-        answer(updated),
-        Err("what asked for the update has ended".to_owned())
-    );
-    assert_eq!(sandbox.head("tools"), first);
-    assert_eq!(held(&sandbox).len(), 1);
+    for kind in ["moved", "current", "edited"] {
+        let sandbox = Sandbox::new();
+        let first = installed(&sandbox);
+        hold(&sandbox, 8 * DAY);
+        if kind != "current" {
+            change(&sandbox, "export const a = 1;");
+        }
+        if kind == "edited" {
+            fs::write(sandbox.checkout("tools").join(ENTRY), "mine").expect("an edit");
+        }
+        let updated = asked(&sandbox, Box::new(|_| None), &|| false);
+        assert_eq!(
+            answer(updated),
+            Err("what asked for the update has ended".to_owned()),
+            "{kind}"
+        );
+        assert_eq!(sandbox.head("tools"), first);
+        assert_eq!(held(&sandbox).len(), 1, "{kind}");
+    }
 }
 
 fn at_the_fetch(act: impl Fn() + 'static) -> Hook {
@@ -376,7 +464,7 @@ fn a_marketplace_removed_or_installed_again_meanwhile_is_left_alone() {
             });
             if alone {
                 let updated = asked(&sandbox, hook, &|| true);
-                assert_eq!(answer(updated), Err(REPLACED.to_owned()), "{again}");
+                assert_eq!(answer(updated), Err(ABSENT.to_owned()), "{again}");
             } else {
                 let failing = Failing { hook };
                 let mut setup = Setup::new(&sandbox, &server);
