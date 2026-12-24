@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, reading installed marketplaces, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -719,6 +719,13 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0051", "0052", "0060"]
+  - id: "0087"
+    name: read-installed-marketplaces
+    path: changes/0087-read-installed-marketplaces.md
+    description: Let a plugin approved for the marketplaces capability list the installed marketplaces with their manifests, read their files at the installed commit or an earlier one kept for a time, and get a TypeScript or JSX module as JavaScript with its imports listed; validate an update before the checkout moves
+    spec: plugin-system
+    status: draft
+    depends_on: ["0058", "0086"]
   - id: "0088"
     name: carry-arguments-in-a-web-address
     path: changes/0088-carry-arguments-in-a-web-address.md
