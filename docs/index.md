@@ -56,7 +56,7 @@
 | 0083 | [Deliver the Mouse Wheel](changes/0083-deliver-the-mouse-wheel.md) | [UI](specs/ui/) | complete | 0062 |
 | 0084 | [Slow a Stream to Its Reader](changes/0084-slow-a-stream-to-its-reader.md) | [Plugin System](specs/plugin-system/) | draft | 0065 |
 | 0085 | [Let Plugins Accept HTTP Requests](changes/0085-let-plugins-accept-http-requests.md) | [Plugin System](specs/plugin-system/) | draft | 0053, 0074, 0084 |
-| 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | draft | 0051, 0052, 0060 |
+| 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | complete | 0051, 0052, 0060 |
 | 0087 | [Read Installed Marketplaces](changes/0087-read-installed-marketplaces.md) | [Plugin System](specs/plugin-system/) | draft | 0058, 0086 |
 | 0088 | [Carry Arguments in a Web Address](changes/0088-carry-arguments-in-a-web-address.md) | [Architecture](specs/architecture/) | complete | 0050 |
 | 0089 | [Update a Marketplace From a Plugin](changes/0089-update-a-marketplace-from-a-plugin.md) | [Updates](specs/updates/) | draft | 0087 |

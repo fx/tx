@@ -37,6 +37,7 @@ pub const PICTURES: &str = "pictures";
 pub const STOPS: &str = "stops";
 pub const AUDIBLE: &str = "audible";
 pub const ARGUED: &str = "argued";
+pub const PAGED: &str = "paged";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
 const DEMO_MODULES: [&str; 12] = [
     "index.ts",
@@ -655,6 +656,28 @@ tx.mount({
     if (key.key === "s") return report("spun", words.spin());
     if (key.key === "p") return report("relayed", phrases.relay());
     if (key.key === "l") return report("listed", words.listed());
+  },
+});
+"#;
+
+const PAGED_PLUGIN: &str = r#"const clock = tx.use<{ readonly now: () => Promise<string> }>("clock");
+let shown = "waiting";
+const wrapped = (text: string) => (text.match(/.{1,40}/gu) ?? []).map((part) => ({ type: "text", text: part }));
+tx.plugins.list().then((plugins) => {
+  const ours = plugins.filter((plugin) => plugin.marketplace === "paged");
+  shown = `listed: ${ours.map((plugin) => `${plugin.name} ${plugin.entry}`).sort().join(", ")}`;
+});
+tx.mount({
+  view: () => ({ type: "col", children: wrapped(shown) }),
+  key: (key: { key: string }) => {
+    if (key.key === "o") {
+      tx.plugins.open("clock");
+    }
+    if (key.key === "c") {
+      return clock.now().catch((error: unknown) => {
+        shown = `called: ${String(error)}`;
+      });
+    }
   },
 });
 "#;
@@ -1497,6 +1520,19 @@ impl Deployment {
             write(&stops.join(name), text.as_bytes())?;
         }
         Ok(())
+    }
+
+    pub fn page(&self) -> Result<(), String> {
+        let paged = self.marketplace(PAGED);
+        let declared = json!({ "plugins": [
+            { "name": "clock", "web": "clock.ts", "provides": { "version": "1.0.0" } },
+            { "name": "opener", "entry": "opener.ts", "uses": { "clock": "^1.0.0" }, "capabilities": { "plugins": true } },
+        ] });
+        write(
+            &paged.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&paged.join("opener.ts"), PAGED_PLUGIN.as_bytes())
     }
 
     fn point(&self) -> Result<(), String> {

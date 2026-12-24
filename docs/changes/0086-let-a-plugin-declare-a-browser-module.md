@@ -5,7 +5,7 @@
 Let a manifest name a plugin's *browser module* — an ES module for an ordinary web page, loaded by whatever serves that page and never by `tx` — in a new `web` member, beside or in place of `entry`. Implements [Plugin System: Browser Modules](../specs/plugin-system/index.md#browser-modules).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0051, 0052, 0060
 
 ## Motivation
@@ -69,7 +69,7 @@ A call looks at the definition first, before it is refused for any other reason 
 ## Tasks
 
 - [x] Shared crates and desktop: the manifest, retrieval, entry checks, updates, listing, the home screen claim, `uses`, approval, export, the refusal of a call to a provider with no `entry` in the desktop engine and in the web's worker, with worker tests, the diagnostics on the command line and in the window; the declarations, with `entry` in `tx.plugins.list` on both targets, since the web fills in the same list (`crates/tx-web/src/deployment.rs:163`); the demonstration plugin; the manual's marketplace layout, approval, provided capabilities and web deployment sections, and what it, `README.md` and `site/index.md` say a plugin starts without, which holds for the code `tx` runs. The diagnostic comes from the shared crates, so the web target shows it from here on; the next task proves it in a deployment and a browser
-- [ ] Web: deployment and browser tests of the diagnostic for an address or a launcher that names such a plugin
+- [x] Web: deployment and browser tests of the diagnostic for an address or a launcher that names such a plugin
 
 ## References
 

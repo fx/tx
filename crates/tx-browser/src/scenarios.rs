@@ -39,7 +39,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 45] = [
+pub const SCENARIOS: [(&str, Scenario); 46] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -195,6 +195,10 @@ pub const SCENARIOS: [(&str, Scenario); 45] = [
     (
         "a write a reload's handler began, held by the page's storage past the bound, lands before the fresh start, while a held read or list does not hold the fresh start",
         stopping::held,
+    ),
+    (
+        "a plugin that declares only a browser module is listed without an entry, refuses a call from the plugin that uses it, opens as its diagnostic from a launcher and from the address, and nothing of it is requested",
+        paged,
     ),
 ];
 
@@ -2835,6 +2839,57 @@ fn streamed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         .deployment
         .offer(&[fixtures::STREAMED, fixtures::DEMO_STREAM])?;
     let outcome = streaming(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+const SCREENLESS: &str = "clock has no screen or command: it declares only a browser module";
+
+fn unentered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let server = context.server;
+    let mut page = open(context, "?plugin=opener", TALL)?;
+    let asked = displays(
+        &mut page,
+        "opener needs your approval",
+        "uses clock ^1.0.0 of marketplace paged",
+    )?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    let listed = displays(&mut page, "listed:", "listed: clock false, opener true")?;
+    page.key(&letter("c").down)?;
+    let called = displays(
+        &mut page,
+        "called:",
+        "called: Error: tx.use is refused: clock declares no entry, so it offers no functions here",
+    )?;
+    page.key(&letter("o").down)?;
+    let opened = displays(&mut page, "clock failed", SCREENLESS)?;
+    page.close()?;
+    let mut page = open(context, "?plugin=clock", HEIGHT)?;
+    let named = displays(&mut page, "clock failed", SCREENLESS)?;
+    page.close()?;
+    let marketplace = format!("{}marketplaces/{}/", server::PREFIX, fixtures::PAGED);
+    let manifest = format!("{marketplace}.tx/config.json");
+    let entry = format!("{marketplace}opener.ts");
+    if !requested(server, &entry) {
+        return Err(format!("the page never requested {entry}"));
+    }
+    let loaded: Vec<String> = server
+        .requests()
+        .into_iter()
+        .filter(|request| request.starts_with(&marketplace) || request.ends_with("clock.ts"))
+        .filter(|request| *request != manifest && *request != entry)
+        .collect();
+    if !loaded.is_empty() {
+        return Err(format!("the page requested {loaded:?}"));
+    }
+    Ok(vec![asked, listed, called, opened, named])
+}
+
+fn paged(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.page()?;
+    context.deployment.offer(&[fixtures::PAGED])?;
+    let outcome = unentered(context);
     context.deployment.offer(&[])?;
     outcome
 }
