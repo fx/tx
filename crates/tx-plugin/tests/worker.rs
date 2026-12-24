@@ -1093,6 +1093,57 @@ fn load_failures_match_the_desktop() {
     assert_eq!(nested.position, Some(position("b.ts", 1, 23)));
 }
 
+fn thrown_late(script: &Script) -> String {
+    let (before, _) = script
+        .text()
+        .split_once("new Error(\"late\")")
+        .expect("the script throws");
+    let before = before.replace("\r\n", "\n");
+    let lines: Vec<&str> = before.split(['\n', '\r', '\u{2028}', '\u{2029}']).collect();
+    let column = lines.last().map_or(0, |line| line.encode_utf16().count()) + 1;
+    json!({ "failure": {
+        "cause": "exception",
+        "message": "Error: late",
+        "stack": format!("Error: late\n    at {SOURCE}:{}:{column}", lines.len()),
+    } })
+    .to_string()
+}
+
+#[test]
+fn every_line_end_of_the_language_counts_when_an_error_is_located() {
+    for spread in [
+        "export const text = `one\u{2028}two\u{2028}three`;",
+        "export const text = `one\u{2029}two\u{2029}three`;",
+        "\"one\u{2028}two\u{2028}three\";",
+        "\"one\u{2029}two\u{2029}three\";",
+        "\"one\\\rtwo\\\rthree\";",
+        "\"one\\\r\ntwo\\\r\nthree\";",
+    ] {
+        let same = format!("{spread}\nthrow new Error(\"late\");\n");
+        let earlier = format!("{spread}\nimport \"./lib.ts\";\n");
+        for (script, place) in [
+            (prepared(&[("index.ts", &same)]), position("index.ts", 4, 7)),
+            (
+                prepared(&[
+                    ("index.ts", &earlier),
+                    ("lib.ts", "throw new Error(\"late\");\n"),
+                ]),
+                position("lib.ts", 1, 7),
+            ),
+        ] {
+            assert_eq!(
+                script.answer(&thrown_late(&script), SOURCE),
+                Answer::Failed(Failure {
+                    cause: Cause::Exception,
+                    message: String::from("Error: late"),
+                    position: Some(place),
+                }),
+                "{spread:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_entry_is_checked_before_anything_is_fetched() {
     for entry in ["../escape.ts", "data.json"] {

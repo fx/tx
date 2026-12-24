@@ -14,7 +14,7 @@ use crate::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, frames, oversized, overtime, shortened,
     },
     module::{self, Budget, refused},
-    strip::{Language, Stripped, strip_for_runner},
+    strip::{Language, Stripped, line_ends, number, strip_for_runner},
 };
 
 const HOSTS: [(&str, &str); 19] = [
@@ -276,7 +276,7 @@ fn hosts<'a>(sources: &[(&'a str, &str)]) -> Result<Vec<(&'a str, Stripped)>, Fa
 }
 
 fn line_count(text: &str) -> u32 {
-    u32::try_from(text.matches('\n').count()).unwrap_or(u32::MAX)
+    number(line_ends(text).count())
 }
 
 fn literal(text: &str) -> String {
