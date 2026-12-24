@@ -551,6 +551,36 @@ fn a_pointer_event_and_a_key_that_change_nothing_are_answered_with_the_same_fram
 }
 
 #[test]
+fn a_key_answered_with_the_kept_frame_is_answered_before_a_sleep_that_ends_meanwhile() {
+    let nap = act(|world| {
+        world.nap = Some(world.now + milliseconds(5));
+        world.viewing = milliseconds(5);
+    });
+    assert_eq!(
+        kept(world(), vec![nap, key("a")]),
+        [
+            "key a",
+            "first view",
+            "send first 0, answered",
+            "deliver 1",
+            "first view",
+        ]
+    );
+}
+
+#[test]
+fn a_reloaded_plugin_never_shows_the_frame_it_had_before() {
+    let mut script = vec![act(|world| world.viewed = Viewed::Unchanged)];
+    script.push(Step::Say(Message::Press(
+        press("f8", None, Modifiers::default()).expect("a key"),
+    )));
+    let served = served(world(), |_| script);
+    let last = served.frames.last().expect("an update");
+    assert_ne!(last, &served.frames[0]);
+    assert_eq!(last.text().concat(), "");
+}
+
+#[test]
 fn a_view_unchanged_before_anything_was_described_draws_an_empty_screen() {
     let mut empty = world();
     empty.viewed = Viewed::Unchanged;
