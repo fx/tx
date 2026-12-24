@@ -842,7 +842,9 @@ const UNAMBIGUOUS: u128 = 375;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
-const LEAST_POLLS: u32 = 5;
+const POLLED_FOR: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(50);
+const LEAST_POLLS: u128 = 5;
 
 fn phase(glyph: char) -> Option<usize> {
     TURN.iter().position(|turn| *turn == glyph)
@@ -968,39 +970,61 @@ fn turning(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
-    let mut page = open(context, "?plugin=idle", HEIGHT)?;
-    let shown = page.shows("keeping")?;
-    let before = settled_count(&mut page)?;
-    thread::sleep(STILL_FOR);
-    let after = page.drawn()?;
-    if after != before {
-        return Err(format!(
-            "the page drew {} frames in {} ms while view returned the same frozen object",
-            after - before,
-            STILL_FOR.as_millis()
-        ));
-    }
-    page.click()?;
+fn polled(page: &mut Page<'_>, shown: &Screen) -> Result<(Screen, u128), String> {
     page.key(&letter("a").down)?;
-    let counted = page.until_screen("the polls to be counted", |screen| {
-        screen
-            .text
-            .get(1)
-            .is_some_and(|line| !line.starts_with("0 "))
+    let counted = page.until_screen("the polls to be counted anew", |screen| {
+        screen.text.get(1) != shown.text.get(1)
     })?;
     let polls = counted
         .text
         .get(1)
         .and_then(|line| line.split(' ').next())
-        .and_then(|count| count.parse::<u32>().ok())
-        .filter(|polls| *polls >= LEAST_POLLS)
-        .ok_or_else(|| {
-            format!(
-                "the plugin did not poll while the page drew nothing\n{}",
-                counted.text.join("\n")
-            )
-        })?;
+        .and_then(|count| count.parse().ok())
+        .ok_or_else(|| format!("the page shows no count\n{}", counted.text.join("\n")))?;
+    Ok((counted, polls))
+}
+
+fn drawn_past(page: &mut Page<'_>, count: u64) -> Result<u64, String> {
+    let started = Instant::now();
+    loop {
+        let drawn = page.drawn()?;
+        if drawn > count {
+            return Ok(drawn);
+        }
+        if started.elapsed() > TURNING_FOR {
+            return Err(format!(
+                "the page still had drawn {drawn} frames while view returned new descriptions"
+            ));
+        }
+        thread::sleep(SAMPLED);
+    }
+}
+
+fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=idle", HEIGHT)?;
+    let shown = page.shows("keeping")?;
+    page.click()?;
+    let started = Instant::now();
+    let (counted, first) = polled(&mut page, &shown)?;
+    let before = settled_count(&mut page)?;
+    thread::sleep(POLLED_FOR);
+    let after = page.drawn()?;
+    if after != before || page.screen()?.as_ref() != Some(&counted) {
+        return Err(format!(
+            "the page drew {} frames in {} ms while view returned the same frozen object",
+            after - before,
+            POLLED_FOR.as_millis()
+        ));
+    }
+    let (counted, last) = polled(&mut page, &counted)?;
+    let around = started.elapsed().saturating_sub(POLLED_FOR).as_millis() / POLL.as_millis();
+    let polls = last.saturating_sub(first);
+    if polls < around + LEAST_POLLS {
+        return Err(format!(
+            "of {polls} polls up to {around} fell outside the {} ms in which the page drew nothing",
+            POLLED_FOR.as_millis()
+        ));
+    }
     page.resize(WIDTH / 2, HEIGHT / 2)?;
     let resized = page.until_screen("a narrower screen", |screen| {
         screen.size.columns < shown.size.columns
@@ -1014,21 +1038,17 @@ fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.key(&letter("k").down)?;
     page.shows("rebuilding")?;
     let began = page.drawn()?;
-    thread::sleep(STILL_FOR);
-    let drawn = page.drawn()? - began;
-    if drawn == 0 {
-        return Err(String::from(
-            "the page drew no frame while view returned new descriptions",
-        ));
-    }
+    let drawn = drawn_past(&mut page, began + 1)?;
     page.close()?;
     Ok(vec![
         format!(
-            "{polls} polls answered with the same frozen object drew no frame, after {before} in all"
+            "{polls} polls between two keys, at least {} of them in {} ms without a frame",
+            polls - around,
+            POLLED_FOR.as_millis()
         ),
         format!(
-            "{drawn} frames in {} ms with a new object each time",
-            STILL_FOR.as_millis()
+            "{} frames drawn by polls with a new object each time",
+            drawn - began
         ),
         format!(
             "the kept description was laid out again in {}x{} cells",
