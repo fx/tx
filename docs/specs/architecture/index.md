@@ -6,7 +6,7 @@
 
 On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin MAY offer a headless command that reads arguments and standard input, writes standard output, and sets an exit code.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work; [Change 0075](../../changes/0075-drive-tx-without-a-window.md) plans driving `tx` without a window, tracing the window, the driven tests and release check, and the site's `llms.txt`.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work; [Change 0075](../../changes/0075-drive-tx-without-a-window.md) plans driving `tx` without a window, tracing the window, the driven tests and release check, and the site's `llms.txt`, and [Change 0088](../../changes/0088-carry-arguments-in-a-web-address.md) plans arguments in a web address.
 
 ## Background
 
@@ -289,7 +289,8 @@ The socket:
 
 - The web target MUST present the same application shell and run the same plugins as the desktop.
 - The web target MUST open the plugin a page address names in the query parameter `plugin`, as the web equivalent of `tx <plugin>`; an address without one opens the home screen. A value that is not the name of an installed plugin MUST be reported as an unknown plugin and MUST NOT be used to locate a file.
-- An address MUST NOT be able to give a plugin arguments. A link is written by whoever sends it, not by the user who follows it, so arguments in one would let a stranger steer a plugin the user has approved.
+- An address that names a plugin MAY give it arguments, one in each query parameter `arg`: `?plugin=notes&arg=open&arg=42` is the web form of `tx notes open 42`. They MUST be decoded as the plugin's name is, kept in order, empty ones included, and handed to the plugin's screen exactly as arguments of the command line are, on a reload of the plugin too. The host MUST NOT interpret them. An `arg` in an address that names no plugin MUST be ignored.
+- Arguments from an address MUST approve nothing and count as no key press. A withheld plugin MUST show its approval request first, and open with the arguments once approved. A plugin SHOULD show what such arguments name rather than act on them, because whoever wrote the link chose them.
 - The web target MUST NOT offer host commands, headless plugin commands, marketplace management, or `tx update`. Which marketplaces a deployment offers is decided by whoever publishes it, under [Plugin System: Web Deployments](../plugin-system/index.md#web-deployments).
 - A plugin on the web MUST be subject to the same isolation and the same capability rules as on the desktop. A capability the browser cannot provide MUST be refused, per [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
 - State the web target persists MUST stay in the browser that created it; see [State Ownership](#state-ownership).
@@ -300,6 +301,12 @@ The socket:
 - **GIVEN** a web deployment offering a plugin `board`
 - **WHEN** a browser opens the application with an address naming `board`
 - **THEN** the application opens directly on that plugin's screen
+
+#### Scenario: Address carries arguments
+
+- **GIVEN** a web deployment offering a plugin `notes` that the user has not approved
+- **WHEN** a browser opens the application with the query `?plugin=notes&arg=open&arg=a%20b&arg=`, and the user approves the plugin
+- **THEN** the approval request is shown first, and the plugin's `open` is then called with `open`, `a b` and an empty string
 
 ### State Ownership
 
@@ -497,9 +504,13 @@ This is the maintainer's decision, and the rest of the specs are read in its lig
 
 `tx` is primarily a tool for building and running your own plugins. The user decides which marketplaces and plugins to install, and is responsible for that choice and for whether what they install is trustworthy. `tx` does not aim to be a secure marketplace, and it does not hand-hold users: there is no curated catalog, no review, no signing, and no warning that second-guesses a plugin the user chose.
 
-Security work in `tx` is limited to not doing anything extremely stupid. The host runs no program through a shell, sends no cookie or stored credential the plugin did not put in a request, writes nothing into a marketplace or anywhere but its data directory and a directory the user named, keeps credentials out of what it records and reports, lets no link steer a plugin, and keeps a failing plugin from taking the host or another plugin down.
+Security work in `tx` is limited to not doing anything extremely stupid. The host runs no program through a shell, sends no cookie or stored credential the plugin did not put in a request, writes nothing into a marketplace or anywhere but its data directory and a directory the user named, keeps credentials out of what it records and reports, lets no link approve anything or stand in for a key press, and keeps a failing plugin from taking the host or another plugin down.
 
 The capability declaration and approval model stays. A plugin starts with no access beyond describing its screen, its manifest declares what more it reaches, the user sees that and approves it, and the host enforces exactly what was approved. That is how the user knows what they agreed to, and it is what lets one plugin source run unchanged on every target. Beyond it, the host does not treat a plugin as an adversary it must protect the user from: what an approved plugin does with what it was approved for — keeping a credential in its storage, sending it to the service it declared — is between the user and the plugin.
+
+### Why an Address May Carry Arguments
+
+The same plugin source gets the same arguments on both targets: a plugin that opens on a note from the command line opens on it from a bookmark. A link is written by whoever sends it, which is a reason for care in the plugin, not for a rule in the host. A link can already open any plugin, what a plugin may do is what the user approved, and what needs a key press still needs one. Only the plugin knows whether an argument means "show this" or "delete this", so it is the one to decide what a link may ask for, as every web application does with its own addresses. A plugin that serves pages of its own, under [Plugin System: Accepting Requests](../plugin-system/index.md#accepting-requests), decides the same for theirs.
 
 ### Reserved Keys
 
@@ -519,7 +530,6 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 
 - What are the startup and input-latency budgets, and are they enforced in CI?
 - Which platform comes after Linux and the web: Android (unofficial backend), or macOS and Windows (official backends, untested here)?
-- Should a web address be able to carry arguments for the plugin it names, and if so how does the user confirm them before the plugin acts?
 - Should `tx` ship or recommend a launcher plugin, so that a new installation does not open on the notice that nothing claims the home screen?
 - When several plugins claim the home screen, the first wins. Should the user be able to choose?
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
@@ -549,6 +559,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
 - [Change 0085: Let Plugins Accept HTTP Requests](../../changes/0085-let-plugins-accept-http-requests.md)
 - [Change 0086: Let a Plugin Declare a Browser Module](../../changes/0086-let-a-plugin-declare-a-browser-module.md)
+- [Change 0088: Carry Arguments in a Web Address](../../changes/0088-carry-arguments-in-a-web-address.md)
 - [The /llms.txt file](https://llmstxt.org/)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
@@ -572,3 +583,4 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-15 | `tx drive serve` runs the application with no window and takes commands — keys, typed text, pastes, the size, the screen as text, waiting, timings, recorded effects and quitting — on an owner-only Unix socket in a directory only the user can change, opened once and acted through, never put over anything but a stale socket of the user's, with each connection served on its own within time bounds, and `tx drive send` sends them; a driven run draws nothing, loads no picture and lays every image out as one whose proportions are not known, records clipboard writes and opened addresses, and pastes nothing from a paste shortcut; `drive` is reserved; `TX_TRACE=1` makes the window write an unstable diagnostic line a second; the desktop is tested through the driver, and the release check drives each executable to the demonstration's opening screen; the site serves an `llms.txt` and an `llms-full.txt` generated from the plugin guide | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
 | 2026-12-24 | A plugin approved for `listen` may accept requests on a network address, and they are the plugin's; the host still opens no listener of its own, and the driver only its Unix socket | [0085-let-plugins-accept-http-requests](../../changes/0085-let-plugins-accept-http-requests.md) |
 | 2026-12-24 | The rule that one plugin source runs on every platform is about a plugin's `entry`; a browser module is for pages `tx` does not draw | [0086-let-a-plugin-declare-a-browser-module](../../changes/0086-let-a-plugin-declare-a-browser-module.md) |
+| 2026-12-24 | A web address may carry arguments for the plugin it names, in repeated `arg` parameters, reversing the earlier rule against it; they approve nothing and stand in for no key press | [0088-carry-arguments-in-a-web-address](../../changes/0088-carry-arguments-in-a-web-address.md) |
