@@ -6,7 +6,7 @@ A plugin does not draw. It returns a description of its whole screen — a tree 
 
 This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, links, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; [Change 0072](../../changes/0072-show-remote-images.md) plans remote images; [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) plans asking a plugin being stopped for no description; [Change 0083](../../changes/0083-deliver-the-mouse-wheel.md) plans the mouse wheel; and [Change 0091](../../changes/0091-deliver-waiting-results-before-asking-again.md) plans delivering waiting results before asking for a description. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; [Change 0072](../../changes/0072-show-remote-images.md) plans remote images; [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) plans asking a plugin being stopped for no description; [Change 0083](../../changes/0083-deliver-the-mouse-wheel.md) plans the mouse wheel; [Change 0091](../../changes/0091-deliver-waiting-results-before-asking-again.md) plans delivering waiting results before asking for a description; and [Change 0092](../../changes/0092-reuse-an-unchanged-view.md) plans reusing an unchanged description. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -49,7 +49,9 @@ type NodeEvent =
 ```
 
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
-- `view` MUST return the description of the entire screen. The host MUST NOT keep any part of a previous description: what is on screen is exactly the latest description.
+- `view` MUST return the description of the entire screen. What is on screen is exactly the latest description. The host MUST NOT keep any part of a previous description, except a whole one that cannot have changed, under the next requirement.
+- When `view` returns the very object that gave the previous description, and that object was frozen throughout when the host read it, the host MUST take the previous description as the latest one without reading the object again. An object is frozen throughout when it and every object and array in it are frozen, and every member and element the host reads from them is a value they hold themselves, neither an accessor nor a hole in an array. A promise that has already settled with such an object counts as the object. The host MUST read any other object in full, whether it is the same object without being frozen throughout, or a different one that is equal. The host MUST NOT freeze what `view` returned. This holds on every target.
+- Reusing a description MUST NOT be visible. The host MUST still call `view` whenever it asks for a description, and MUST still give `view` the current space. A spinner, an interactive node, a dialog, a picture that arrives, a change of the available space and a change of the cell's shape MUST reach the screen as they would had the object been read again. When only an asynchronous result asked for the description, and neither the frame nor anything else the host hands over with it has changed, the host MUST NOT draw a frame for it. A key, a paste or a pointer event MUST be answered even when nothing changed.
 - `view` MUST be given the space available to the plugin, in cells.
 - The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key, a paste or an event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available. After an asynchronous result, the host MAY first handle what is already waiting, under the two requirements that follow.
 - Asynchronous results that are already waiting when the host is about to ask for a description only because of a result MUST be delivered first, and followed by one description. Other messages waiting among them MUST NOT end this, and MUST keep their order. The host MUST NOT wait for results that are not yet there. It MUST ask for the description as soon as nothing is waiting, and otherwise, unless input is found waiting, which goes first, once 16 milliseconds have passed since just before the first delivery not yet described, plus the round of delivery or the message being handled then and at most another 16 milliseconds of looking through what is waiting, so a steady stream of results still shows its progress. No result is dropped, and results MUST NOT change their order.
@@ -103,6 +105,24 @@ type NodeEvent =
 - **GIVEN** a plugin for which results are waiting, and a key pressed behind them
 - **WHEN** the host has delivered the results ahead of the key
 - **THEN** the key is delivered before any description is asked for, and one frame shows the results and answers the key
+
+#### Scenario: Polling with nothing new
+
+- **GIVEN** a plugin that sleeps in a loop, and whose `view` returns the object it returned before, frozen throughout
+- **WHEN** a sleep ends
+- **THEN** `view` is called, the object is not read again, and no frame is drawn
+
+#### Scenario: A kept object that can still change
+
+- **GIVEN** a plugin that keeps one tree, freezes only its root, and adds a line to its `children` for each key
+- **WHEN** the user presses a key
+- **THEN** the object is read again and the screen shows the new line
+
+#### Scenario: Resizing an unchanged screen
+
+- **GIVEN** a plugin whose `view` returns the same object, frozen throughout, whatever space it is given
+- **WHEN** the window is resized
+- **THEN** `view` is called with the new size, and the description is laid out in the new space
 
 #### Scenario: Resizing
 
@@ -956,7 +976,7 @@ The plugin holds state; the host decides when to look at it. A plugin never has 
 
 ### Why Whole Descriptions
 
-Returning the whole screen each time means there is no stale state to reconcile and nothing for a plugin author — or a program writing a plugin — to keep in sync. Descriptions are small, and the host is free to draw only what changed.
+Returning the whole screen each time means there is no stale state to reconcile and nothing for a plugin author — or a program writing a plugin — to keep in sync. Descriptions are small, and the host is free to draw only what changed. It is also free not to read a description again when nothing in it can have changed, as [Why Only a Frozen Description Is Reused](#why-only-a-frozen-description-is-reused) explains.
 
 ### Why Host-Owned Interactive Nodes
 
@@ -1085,6 +1105,14 @@ The first wake-up of a run already delivers every result ready by then, so each 
 
 Combining wake-ups saves nothing when each result starts the next call, or when another message lies between two wake-ups: each result is then followed by a description that the next result makes out of date. The host therefore looks at what is waiting before it asks. The bound of 16 milliseconds is about one frame at 60 Hz. A description replaced sooner could not have been seen, so waiting costs nothing visible, and a longer bound would show the first result later. It is a time and not a number of results, because one result may cost a plugin a thousand times what another does. A key found waiting goes first even after the bound, because its answer shows the results as well, and a description before it would only make the user wait.
 
+### Why Only a Frozen Description Is Reused
+
+The host asks for a description after every result because it cannot know whether the result matters to the screen. Reading the answer costs time in proportion to the screen, so a plugin that polls would pay for its largest screen while nothing happens. The plugin does know, and returning the object it returned before says so.
+
+The same object alone is not enough. A plugin may keep one tree, change it in place and return it again, and its screen would then stop changing without any error. An object frozen throughout cannot change, so the language keeps the promise and neither the plugin nor the host has to. A getter and a hole in an array are left out because what they give is not held by the object. A plugin that freezes nothing is read as before, and pays only for one look at the root.
+
+Freezing the object on the plugin's behalf would break a plugin that changes its tree in place, and comparing two trees costs most of what reading one costs.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -1139,6 +1167,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
 - [Change 0083: Deliver the Mouse Wheel](../../changes/0083-deliver-the-mouse-wheel.md)
 - [Change 0091: Deliver Waiting Results Before Asking Again](../../changes/0091-deliver-waiting-results-before-asking-again.md)
+- [Change 0092: Reuse an Unchanged View](../../changes/0092-reuse-an-unchanged-view.md)
 - [WHATWG URL Standard](https://url.spec.whatwg.org/)
 - [HTML: User activation](https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation)
 
@@ -1165,3 +1194,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-24 | Deliver the mouse wheel and trackpad scrolling to nodes that ask with `wheel`, in whole rows with the part of a row left over kept, to the topmost wheel region under the pointer; combine wheel events for one region that wait behind an unanswered event; resolve whether the wheel is delivered, leaving open whether it moves a node's viewport | [0083-deliver-the-mouse-wheel](../../changes/0083-deliver-the-mouse-wheel.md) |
 | 2026-12-24 | A web address may open a screen with arguments | [0088-carry-arguments-in-a-web-address](../../changes/0088-carry-arguments-in-a-web-address.md) |
 | 2026-12-24 | Asynchronous results already waiting are delivered before the next description is asked for, at most 16 milliseconds after the first of them plus the round under way and at most another 16 milliseconds of looking through what is waiting, unless input is found waiting, which goes first; a key, paste or pointer event found waiting is handled before a description only a result asked for | [0091-deliver-waiting-results-before-asking-again](../../changes/0091-deliver-waiting-results-before-asking-again.md) |
+| 2026-12-24 | A description whose object `view` returns again, frozen throughout, is kept without being read again, and a result that changed neither the frame nor anything handed over with it draws no frame | [0092-reuse-an-unchanged-view](../../changes/0092-reuse-an-unchanged-view.md) |
