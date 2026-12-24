@@ -1367,7 +1367,7 @@ fn heard_behind(key: &str, waiting: &[Queued]) -> Vec<String> {
     heard.into_iter().skip(1).collect()
 }
 
-fn wheeling(pointer: &mut Pointer, shown: &Frame, at: Spot, rows: f64) -> Option<(String, i32)> {
+fn wheeling(pointer: &mut Pointer, shown: &Frame, at: Spot, rows: f64) -> Option<(String, i64)> {
     let aim = pointer.wheel(Some(at), Some(shown), rows);
     match sent(pointer, shown, aim)? {
         Message::Pointer(None, Pointed::Wheel { id, rows }) => Some((id, rows)),
@@ -1375,7 +1375,7 @@ fn wheeling(pointer: &mut Pointer, shown: &Frame, at: Spot, rows: f64) -> Option
     }
 }
 
-fn rows(id: &str, rows: i32) -> (String, i32) {
+fn rows(id: &str, rows: i64) -> (String, i64) {
     (id.to_owned(), rows)
 }
 
@@ -1526,8 +1526,8 @@ fn a_wheel_that_turns_nothing_changes_nothing_and_a_huge_one_stops_at_the_larges
         assert_eq!(turn(0, nothing), None);
     }
     assert_eq!(turn(0, 0.5), Some(rows("list", 1)));
-    assert_eq!(turn(0, f64::MAX), Some(rows("list", i32::MAX)));
-    assert_eq!(turn(0, -3.0e9), Some(rows("list", -i32::MAX)));
+    assert_eq!(turn(0, f64::MAX), Some(rows("list", i64::from(u32::MAX))));
+    assert_eq!(turn(0, f64::MIN), Some(rows("list", -i64::from(u32::MAX))));
     assert_eq!(turn(0, -1.0), Some(rows("list", -1)));
 }
 
@@ -1626,7 +1626,7 @@ fn wheels_waiting_for_one_region_are_delivered_as_one_with_their_rows_added() {
             "wheel:a 4",
         ),
         (vec![Wheel(1, 3.0), Wheel(1, -1.0)], "wheel:a 2"),
-        (vec![Wheel(1, 1.0e300), Wheel(1, 1.0)], "wheel:a 2147483647"),
+        (vec![Wheel(1, 1.0e300), Wheel(1, 1.0)], "wheel:a 4294967296"),
         (vec![Wheel(1, 1.0), Move(5), Wheel(1, 1.0)], "wheel:a 2"),
     ] {
         assert_eq!(heard_behind("k", &waiting), ["key:k", delivered]);
@@ -1644,6 +1644,14 @@ fn waiting_wheels_that_cancel_out_deliver_nothing_and_let_the_next_input_through
         heard_behind("k", &[Wheel(1, 2.0), Wheel(1, -2.0), Key("j")]),
         ["key:k", "key:j"]
     );
+}
+
+#[test]
+fn the_largest_waiting_wheels_add_up_in_full_before_they_cancel_out() {
+    use Queued::Wheel;
+    let most = f64::from(u32::MAX);
+    let waiting = [most, most, 1.0, -most, -most, -1.0].map(|rows| Wheel(1, rows));
+    assert_eq!(heard_behind("k", &waiting), ["key:k"]);
 }
 
 #[test]

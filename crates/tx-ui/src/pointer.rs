@@ -65,7 +65,7 @@ pub enum Pointed {
     Hover(Option<String>),
     Wheel {
         id: String,
-        rows: i32,
+        rows: i64,
     },
 }
 
@@ -86,7 +86,7 @@ pub enum Aim {
         screen: Option<Screen>,
         at: Spot,
         id: String,
-        rows: i32,
+        rows: i64,
     },
 }
 
@@ -150,8 +150,8 @@ fn turned(frame: Option<&Frame>, at: Option<Spot>) -> Option<&str> {
         .map(|region| region.id.as_str())
 }
 
-fn signed(rows: f64) -> i32 {
-    let count = i32::try_from(whole(rows.abs())).unwrap_or(i32::MAX);
+fn signed(rows: f64) -> i64 {
+    let count = i64::from(whole(rows.abs()));
     if rows < 0.0 { -count } else { count }
 }
 
