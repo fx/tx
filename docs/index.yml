@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -705,6 +705,13 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0065"]
+  - id: "0085"
+    name: let-plugins-accept-http-requests
+    path: changes/0085-let-plugins-accept-http-requests.md
+    description: Let a plugin approved for the listen capability accept HTTP requests on a declared address of the desktop and answer each with a function, with streamed bodies both ways, notice of a client that left, failures kept to one request, and fixed bounds
+    spec: plugin-system
+    status: draft
+    depends_on: ["0053", "0074", "0084"]
   - id: "0086"
     name: let-a-plugin-declare-a-browser-module
     path: changes/0086-let-a-plugin-declare-a-browser-module.md
