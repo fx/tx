@@ -558,8 +558,10 @@ mod tests {
         cell::Cell,
         io::{self, Read, Write},
         net::{SocketAddr, TcpListener as Plain, TcpStream as Client},
-        pin::Pin,
+        pin::{Pin, pin},
         sync::{Arc, mpsc},
+        task::Poll,
+        thread,
         time::Duration,
     };
 
@@ -915,6 +917,28 @@ mod tests {
             drop(client);
             written(wire.stream(), UNPARSED).await;
             written(wire.stream(), UNPARSED).await;
+        });
+    }
+
+    #[test]
+    fn a_reply_waits_for_a_client_that_reads_it_late() {
+        const SIZE: usize = 32 * 1024 * 1024;
+        run(async {
+            let (mut client, wire) = wired("nonsense").await;
+            let (read, told) = mpsc::channel::<()>();
+            let reading = thread::spawn(move || {
+                told.recv_timeout(PATIENCE).expect("the reply is begun");
+                let mut reply = vec![0; SIZE];
+                client.read_exact(&mut reply).expect("the reply");
+                reply
+            });
+            let reply = vec![b'x'; SIZE];
+            let mut writing = pin!(written(wire.stream(), &reply));
+            let begun = poll_fn(|context| Poll::Ready(writing.as_mut().poll(context))).await;
+            assert!(begun.is_pending());
+            read.send(()).expect("the client is told");
+            writing.await;
+            assert!(reading.join().expect("it is read") == reply);
         });
     }
 

@@ -1609,6 +1609,23 @@ mod tests {
     }
 
     #[test]
+    fn what_the_plugin_takes_makes_room_once() {
+        let host = host(Grant::default());
+        let tap = Arc::new(Tap::default());
+        host.arrivals.borrow_mut().open(1, Arc::clone(&tap));
+        tap.arrived(3);
+        let part = Delivery {
+            bytes: Some(vec![0; 3]),
+            ..Delivery::value(Value::Null)
+        };
+        host.post.post(Arrival::new(1, Flow::Part, Ok(part)));
+        assert!(host.ready().is_some());
+        assert_eq!(host.request(0, "taken", "[1, 3]", None), None);
+        assert_eq!(tap.held.load(Ordering::SeqCst), 0);
+        assert!(host.request(0, "taken", "[1, 0]", None).is_some());
+    }
+
+    #[test]
     fn a_running_program_is_asked_about_by_the_id_of_its_spawn() {
         let host = host(Grant {
             exec: vec![String::from("true"), String::from("sleep")],
