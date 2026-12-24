@@ -5,7 +5,7 @@ import { intrinsic } from "./intrinsic.ts";
 import { invocations } from "./invocation.ts";
 import { lockdown } from "./lockdown.ts";
 import { makers } from "./makers.ts";
-import { carried, copied, stored } from "./plain.ts";
+import { carried, copied, stored, viewed } from "./plain.ts";
 import { install, type Offer, type Offered } from "./prelude.ts";
 import { provision } from "./provided.ts";
 import { requests } from "./requests.ts";
@@ -58,10 +58,11 @@ const registered = (channel: Channel, host: Host): boolean => {
 };
 
 const deliver = (channel: Channel, host: Host, value: unknown, limit: number): void => {
-  const checked = host.copied(value) as {
-    problem: string | undefined;
-    copy: unknown;
-  };
+  const checked = host.judged(value);
+  if (checked === undefined) {
+    channel.unlessRejected(() => channel.send("unchanged", "true"));
+    return;
+  }
   if (checked.problem !== undefined) {
     const problem = capped(checked.problem);
     channel.unlessRejected(() =>
@@ -168,12 +169,7 @@ const call = (channel: Channel, host: Host, state: State, request: Called): void
   try {
     state.verdicts = request[3];
     state.browsed = request[3].browsed;
-    const result = host.call(request[0], request[1], request[2]);
-    if (result instanceof intrinsic.promise) {
-      settled = watch(result);
-    } else {
-      settled = (): Settled => ({ state: "fulfilled", value: result });
-    }
+    settled = watch(host.call(request[0], request[1], request[2]));
   } catch (error) {
     channel.fail("exception", error);
     return;
@@ -279,6 +275,7 @@ export function boot(units: readonly Unit[], settings: string): void {
     return;
   }
   const installed = install(configuration.version, copied, {
+    viewed,
     ask: requests,
     connection: connect(asker(channel, state), stored, makers),
     emit: (): undefined => undefined,

@@ -363,6 +363,45 @@ interface Screen {
 - A key, paste or pointer event that `tx` finds waiting behind results is handled before the redraw those results ask for. It is judged against the description still on screen, except that a dialog one of those results has asked for is open at once and takes the input, and the redraw that answers it shows the results too. Input behind more messages than `tx` can look through in 16 milliseconds waits for one redraw first.
 - A key pressed while one of your handlers or `view` is running still waits for it to finish, so keep both short.
 
+If nothing you show has changed, return the object you returned the last time. When that object is frozen throughout, `tx` keeps the description it has instead of reading the object's members again, so a plugin that polls while idle costs almost nothing to redraw, however large its screen. Freeze it with a helper such as this one, which keeps the type of what it is given:
+
+```ts
+const frozen = <T>(value: T): T => {
+  if (typeof value === "object" && value !== null) {
+    for (const held of Object.values(value)) {
+      frozen(held);
+    }
+    Object.freeze(value);
+  }
+  return value;
+};
+
+let count = 0;
+let kept: Node | undefined;
+
+tx.mount({
+  view: () => {
+    kept ??= frozen({ type: "text", text: `count ${count}` });
+    return kept;
+  },
+  key: () => {
+    count += 1;
+    kept = undefined;
+  },
+});
+```
+
+You can rely on this, on the desktop and on the web:
+
+- The object must be the very one `view` returned the last time. One that is equal but new is read in full.
+- *Frozen throughout* means that the object and every object and array in it are frozen, and that every member and element is a value the object or array itself holds, so there is no getter, no setter and no hole. `Object.freeze` on the root alone is not enough.
+- An object that is not frozen throughout is read again each time, even when it is the same one. A plugin that changes its tree in place and returns it again works as it always has. `tx` never freezes what you return.
+- `view` is still called every time, with the space the plugin has. If your description depends on the space, build a new one when `size` changes.
+- What `tx` itself draws keeps changing over a kept description: spinners turn, dialogs open, move and close, images appear when they load, and a resize lays the description out again.
+- When an asynchronous result is all that happened and `view` returned a kept description, `tx` draws nothing, provided that the description holds no spinner and no node that takes keys, such as a `select` or an `input`, that no dialog is open or has just closed, and that nothing waits to be handed over with a frame, such as an address to open, text to copy or a chunk of a paced stream. Otherwise it lays the kept description out and draws it again, which still costs less than reading it. A key, a paste or a pointer event is always answered with a frame.
+
+[Measure it](#measure-it) shows how to see the difference.
+
 `open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, from its command's `invocation.open`, or from a [web address](#web-deployments) — before the first `view`. `key` receives each key no focused node consumed, `paste` the text you paste that no dialog or focused node took ([Paste](#paste)), and `event` what an interactive node reports and what the pointer does to the nodes that ask for it ([Pointer](#pointer)). A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
 
 ### The description
@@ -1569,7 +1608,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `installed` lists the installed marketplaces, their commits and what is withheld, Up and Down choose one and `u` updates it, `r` lists them again, and `m` shows the browser modules they declare one after another, with their imports and their JavaScript; `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `installed` lists the installed marketplaces, their commits and what is withheld, Up and Down choose one and `u` updates it, `r` lists them again, and `m` shows the browser modules they declare one after another, with their imports and their JavaScript; `idle` polls with `tx.sleep` twenty times a second behind a screen of 640 cells and returns the same frozen description until you press a key, and `k` switches it to building a new one each time, so that you can [compare the two](#measure-it); `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Develop a plugin
 
@@ -1647,6 +1686,20 @@ keys 1 median 0.4 worst 0.4
 Keys you send one after another without a `wait` between them wait behind each other, so each one's `queued`, and with it its `total`, includes the time taken to answer the keys before it, and grows with the length of the queue. `answered` is what one key costs: read it, or send `wait` after each key, when you judge how fast a plugin answers.
 
 `answered` runs from the key reaching the application to the frame that answers it. It covers your plugin's handler and `view`, laying out the screen, and the [`tx.use`](#provided-capabilities) calls the plugin makes on the way together with the providers' answers to them when those answers settle at once. A provider that waits — on `tx.sleep`, a request, or anything else that does not settle at once — answers after that frame, and what your plugin draws from its result arrives in a later redraw that `answered` does not count: time such a path with `Date.now()` on the screen, as described below, or with `wait` until the result shows. Arguments and results of a call cross as copies, as [Provided capabilities](#provided-capabilities) says under "Plain data, copied", so description nodes a provider returns for its caller's screen cost in proportion to their number, and so does laying them out. A description with fewer nodes answers sooner: one `text` node for each run of identically styled text, say, rather than one for each word or cell.
+
+The first line also tells whether an idle plugin costs redraws. While a plugin polls and has nothing new to show, a [kept description](#screens) causes none, under the conditions listed there. With the [demonstration marketplace](#the-demonstration-marketplace) added, serve its `idle` plugin and read `stats` twice, a second apart:
+
+```sh
+sock="$XDG_RUNTIME_DIR/tx-idle.sock"
+tx drive serve "$sock" idle > idle.log 2>&1 &
+until [ -S "$sock" ] || ! kill -0 "$!" 2>/dev/null; do sleep 0.1; done
+tx drive send "$sock" wait
+tx drive send "$sock" stats
+sleep 1
+tx drive send "$sock" stats
+```
+
+The second answer says `updates 0`, although the plugin polled about twenty times in between. Send `key k` to have the plugin build a new description each time and read `stats` twice again: it counts an update for each poll. Do not send `wait` then, because the frames never pause long enough for it.
 
 In the window, start `tx` with `TX_TRACE=1` and it writes one line to standard error for each second in which it drew, and nothing while it draws nothing: the frames drawn with the average and longest time preparing one, the updates received from the application, the keys answered with the average and longest time from each key reaching the window to the frame that showed its answer, and the keys still waiting. A line looks like this one, with the numbers of your own session:
 

@@ -222,6 +222,7 @@ pub enum Settlement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Value(Value),
+    Unchanged,
     Waiting,
 }
 

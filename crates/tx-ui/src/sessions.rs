@@ -5,7 +5,7 @@ use tx_plugin::{Effect, Engine, Failure, Halted, Plugin};
 use crate::{
     Approval, Arrival, CELL, Clock, Delivery, Dimensions, Directory, Frame, Launch, Message,
     Modifiers, Node, Opening, Pointed, Press, Recorded, Reserved, Screen, Session, Size, Theme,
-    approval, diagnostic, layout,
+    approval, diagnostic, layout, session::mark,
 };
 
 const LONGEST_OUTDATED: Duration = Duration::from_millis(16);
@@ -62,6 +62,7 @@ pub struct Sessions<E: Engine> {
     size: Size,
     cell: Dimensions,
     notice: Frame,
+    noticed: u64,
     clipboard: Option<String>,
     addresses: Vec<String>,
     driven: bool,
@@ -87,6 +88,7 @@ impl<E: Engine + Clone> Sessions<E> {
             size,
             cell: CELL,
             notice: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+            noticed: mark(),
             clipboard: None,
             addresses: Vec::new(),
             driven: start.driven,
@@ -119,6 +121,19 @@ impl<E: Engine + Clone> Sessions<E> {
     pub fn frame(&self) -> &Frame {
         self.current()
             .map_or(&self.notice, |session| session.frame())
+    }
+
+    #[must_use]
+    pub fn framed(&self) -> u64 {
+        self.current().map_or(self.noticed, Session::framed)
+    }
+
+    #[must_use]
+    pub fn carries(&self) -> bool {
+        self.clipboard.is_some()
+            || !self.addresses.is_empty()
+            || !self.recorded.is_empty()
+            || self.paced().is_some()
     }
 
     #[must_use]
@@ -511,5 +526,6 @@ impl<E: Engine + Clone> Sessions<E> {
             Showing::Unclaimed => unclaimed(),
         };
         self.notice = layout(&shown, self.size, &Theme::DEFAULT);
+        self.noticed = mark();
     }
 }

@@ -224,6 +224,15 @@ impl<'a> Page<'a> {
         .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
     }
 
+    pub fn until_screen(
+        &mut self,
+        what: &str,
+        done: impl Fn(&Screen) -> bool,
+    ) -> Result<Screen, String> {
+        self.until(what, |screen, _| screen.is_some_and(&done))?
+            .ok_or_else(|| format!("nothing drawn while waiting for {what}"))
+    }
+
     pub fn until_sized(&mut self, columns: u16, rows: u16) -> Result<Screen, String> {
         self.until(
             &format!("the screen to measure {columns}x{rows} cells"),

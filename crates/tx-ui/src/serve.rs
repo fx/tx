@@ -168,11 +168,20 @@ struct Progress {
     delivery: Delivery,
     changed: bool,
     sent: Option<u64>,
+    framed: Option<u64>,
 }
 
 impl Progress {
     fn due<E: Engine + Clone>(&self, sessions: &Sessions<E>) -> bool {
         self.answered || self.sent != sessions.described()
+    }
+
+    fn shown<E: Engine + Clone>(&self, sessions: &Sessions<E>) -> bool {
+        self.framed == Some(sessions.framed()) && !sessions.carries()
+    }
+
+    fn differs<E: Engine + Clone>(&self, sessions: &Sessions<E>) -> bool {
+        !sessions.outdated() && !self.shown(sessions)
     }
 
     fn send<E: Engine + Clone>(
@@ -189,6 +198,7 @@ impl Progress {
             delivery: Delivery::Delivered,
             changed: false,
             sent: sessions.described(),
+            framed: Some(sessions.framed()),
         };
         shown
     }
@@ -246,14 +256,14 @@ async fn next<E: Engine + Clone>(
         }
         if !woke && sessions.woken() && !sessions.late() {
             woke = true;
-            progress.changed = true;
             sessions.wake().await;
+            progress.changed |= progress.differs(sessions);
             continue;
         }
         if sessions.outdated() {
             if !inbox.postpones(sessions) {
                 sessions.describe().await;
-                progress.changed = true;
+                progress.changed |= !progress.shown(sessions);
                 continue;
             }
         } else {
@@ -277,6 +287,7 @@ pub async fn serve<E: Engine + Clone>(
         delivery: Delivery::Delivered,
         changed: true,
         sent: None,
+        framed: None,
     };
     let mut inbox = Held {
         inbox,
@@ -291,7 +302,10 @@ pub async fn serve<E: Engine + Clone>(
             return;
         }
         progress.answered = waited.input();
-        progress.changed |= !matches!(waited, Waited::Message(Message::Drawn(_)));
+        progress.changed |= !matches!(
+            waited,
+            Waited::Message(Message::Drawn(_) | Message::Wake) | Waited::Timeout
+        );
         match waited {
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
             Waited::Message(Message::Pointer(screen, pointed)) => {
@@ -303,9 +317,10 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Wake) => {
                 inbox.combine();
                 sessions.wake().await;
+                progress.changed |= progress.differs(&sessions);
             }
             Waited::Message(Message::Drawn(mark)) => {
-                progress.changed |= sessions.drawn(mark).await;
+                progress.changed |= sessions.drawn(mark).await && progress.differs(&sessions);
             }
             Waited::Message(Message::Stopping(_)) | Waited::Timeout => {}
             Waited::Closed => return,

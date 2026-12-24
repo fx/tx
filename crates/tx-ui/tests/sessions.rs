@@ -448,7 +448,7 @@ fn hidden(isolate: &Rc<RefCell<DesktopIsolate>>, name: &str) -> Result<Value, Fa
         &[json!({ "columns": 60, "rows": 6 })],
     )? {
         Reply::Value(value) => Ok(value["text"].clone()),
-        Reply::Waiting => Ok(Value::Null),
+        Reply::Unchanged | Reply::Waiting => Ok(Value::Null),
     }
 }
 

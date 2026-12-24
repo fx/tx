@@ -754,3 +754,10 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0065", "0075"]
+  - id: "0092"
+    name: reuse-an-unchanged-view
+    path: changes/0092-reuse-an-unchanged-view.md
+    description: Keep the description and the frame when a plugin's view returns the same object as last time and that object is frozen throughout, and draw nothing after a result that changed nothing on screen
+    spec: ui
+    status: complete
+    depends_on: ["0091"]

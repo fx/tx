@@ -2,6 +2,8 @@ const intrinsic = Object.freeze({
   keys: Object.keys,
   create: Object.create,
   descriptor: Object.getOwnPropertyDescriptor,
+  isFrozen: Object.isFrozen,
+  hasOwn: Object.hasOwn,
   prototypeOf: Reflect.getPrototypeOf,
   detach: Reflect.setPrototypeOf,
   read: Reflect.get,
@@ -35,6 +37,7 @@ interface Walk {
   readonly depth: Depth;
   readonly leaf: Leaf | undefined;
   inexact: boolean;
+  frozen: boolean;
   reason: string | undefined;
   path: string;
 }
@@ -88,6 +91,18 @@ const indexed = (names: readonly string[], length: number): boolean => {
   return true;
 };
 
+const fixed = (value: object, name?: string | number): boolean => {
+  try {
+    if (name === undefined) {
+      return intrinsic.isFrozen(value);
+    }
+    const held = intrinsic.descriptor(value, name);
+    return held !== undefined && intrinsic.hasOwn(held, "value");
+  } catch {
+    return false;
+  }
+};
+
 const listed = (value: object, walk: Walk): unknown => {
   const length: unknown = intrinsic.read(value, "length");
   if (typeof length !== "number" || !indexed(intrinsic.keys(value), length)) {
@@ -97,6 +112,7 @@ const listed = (value: object, walk: Walk): unknown => {
   const copy: unknown[] = [];
   intrinsic.detach(copy, null);
   for (let position = 0; position < length; position += 1) {
+    walk.frozen &&= fixed(value, position);
     copy[position] = plain(intrinsic.read(value, position), walk);
     if (walk.reason !== undefined) {
       walk.path = `[${position}]${walk.path}`;
@@ -115,6 +131,7 @@ const named = (value: object, walk: Walk): unknown => {
     if (walk.leaf?.(name) !== undefined) {
       walk.inexact = true;
     }
+    walk.frozen &&= fixed(value, name);
     copy[name] = plain(intrinsic.read(value, name), walk);
     if (walk.reason !== undefined) {
       walk.path = `.${name}${walk.path}`;
@@ -155,6 +172,7 @@ function plain(value: unknown, walk: Walk): unknown {
   if (walk.reason !== undefined) {
     return undefined;
   }
+  walk.frozen &&= fixed(value);
   walk.holding[walk.holding.length] = value;
   let copy: unknown;
   if (intrinsic.isArray(value)) {
@@ -224,8 +242,21 @@ interface Copied {
   copy: unknown;
 }
 
-const walked = (value: unknown, path: string, depth: Depth, leaf?: Leaf): Copied => {
-  const walk: Walk = { holding: [], depth, leaf, inexact: false, reason: undefined, path: "" };
+interface Viewed extends Copied {
+  frozen: boolean;
+}
+
+const walking = (depth: Depth, leaf: Leaf | undefined, frozen: boolean): Walk => ({
+  holding: [],
+  depth,
+  leaf,
+  inexact: false,
+  frozen,
+  reason: undefined,
+  path: "",
+});
+
+const walked = (value: unknown, path: string, walk: Walk): Copied => {
   const copy = plain(value, walk);
   const result: Copied = intrinsic.create(null);
   result.problem = undefined;
@@ -235,16 +266,24 @@ const walked = (value: unknown, path: string, depth: Depth, leaf?: Leaf): Copied
     return result;
   }
   result.copy = copy;
-  if (leaf !== undefined && walk.inexact) {
-    result.problem = unrepresented(copy, path, leaf);
+  if (walk.leaf !== undefined && walk.inexact) {
+    result.problem = unrepresented(copy, path, walk.leaf);
   }
   return result;
 };
 
-export const copied = (value: unknown, path = "root"): Copied => walked(value, path, unbounded);
+export const copied = (value: unknown, path = "root"): Copied =>
+  walked(value, path, walking(unbounded, undefined, false));
+
+export const viewed = (value: unknown): Viewed => {
+  const walk = walking(unbounded, undefined, true);
+  const result = walked(value, "root", walk) as Viewed;
+  result.frozen = walk.frozen && result.problem === undefined;
+  return result;
+};
 
 export const stored = (value: unknown, path = "root"): Copied =>
-  walked(value, path, unbounded, json);
+  walked(value, path, walking(unbounded, json, false));
 
 export const carried = (value: unknown, path: string, depth: Depth): Copied =>
-  walked(value, path, depth, exact);
+  walked(value, path, walking(depth, exact, false));

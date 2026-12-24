@@ -366,7 +366,6 @@ fn a_quit_behind_a_run_of_wake_ups_is_handled_in_its_place() {
         [
             (String::from(" 1"), false, false),
             (String::from("a 2"), true, false),
-            (String::from("a 2"), false, false),
             (String::from("ab 3"), true, false),
             (String::from("ab 3"), false, true),
         ]
@@ -418,6 +417,42 @@ fn a_reload_notifies_the_plugin_and_starts_it_afresh_once_the_stop_has_finished(
     assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
     assert_eq!(world.stored("notes", "slept"), Some(String::from("true")));
     assert!(!world.stopping.asked());
+}
+
+#[test]
+fn a_reload_of_a_plugin_whose_view_is_kept_sends_one_update_made_after_the_stop() {
+    let world = world(Limits::default());
+    let still = world.launch(
+        "still",
+        "const shown = Object.freeze({ type: \"text\", text: \"still\" });\ntx.mount({ view: () => shown });\ntx.stopping(async () => { await tx.storage.write(\"draft\", \"saved\"); await tx.sleep(100); });\n",
+    );
+    let sessions = world.sessions(&still, &[&still]);
+    let stopping = Arc::clone(&world.stopping);
+    let plugin = still.plugin.clone();
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            Box::new(move || {
+                assert!(stopping.reload(&plugin));
+                Waited::Message(Message::Stopping(Duration::ZERO))
+            }) as Step,
+            Box::new(|| Waited::Message(Message::Wake)),
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push((text(&update), update.stop));
+        true
+    }));
+    assert_eq!(
+        updates,
+        [(String::from("still"), 0), (String::from("still"), 1)]
+    );
+    assert_eq!(
+        world.stored("still", "draft"),
+        Some(String::from("\"saved\""))
+    );
 }
 
 #[test]

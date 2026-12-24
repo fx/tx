@@ -210,6 +210,23 @@ fn the_view_is_given_the_space_available_and_follows_a_resize() {
 }
 
 #[test]
+fn a_frozen_view_returned_again_is_laid_out_again_only_when_the_space_changes() {
+    let mut session = Market::new(
+        "const kept = Object.freeze({ type: \"rule\" });\ntx.mount({ view: () => kept });\n",
+    )
+    .open();
+    let opened = session.framed();
+    block_on(session.delivered());
+    assert_eq!(session.framed(), opened);
+    block_on(session.resize(Size {
+        columns: 5,
+        rows: 1,
+    }));
+    assert_ne!(session.framed(), opened);
+    assert_eq!(first(&session), "─────");
+}
+
+#[test]
 fn a_new_description_is_asked_for_after_a_delivered_result_or_an_arrived_image() {
     let mut session = Market::new(
         "let views = 0;\ntx.mount({ view: () => { views += 1; return { type: \"text\", text: String(views) }; } });\n",
@@ -1623,7 +1640,6 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
             (String::from("sample needs your approval"), None),
             (String::from("copier"), None),
             (String::from("copier"), copied),
-            (String::from("copier"), None),
             (String::from("copier"), None),
         ]
     );

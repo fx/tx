@@ -2009,16 +2009,174 @@ fn the_module_budget_applies_on_the_web() {
 }
 
 #[test]
-fn a_pending_reply_to_a_request_for_dialogs_is_not_understood() {
+fn a_pending_or_unchanged_reply_to_a_request_for_dialogs_is_not_understood() {
+    for reply in [Reply::Waiting, Reply::Unchanged] {
+        assert_eq!(
+            Script::requested(reply),
+            Err(Failure {
+                cause: Cause::Exception,
+                message: String::from(
+                    "the plugin's worker sent a message the host does not understand"
+                ),
+                position: None,
+            })
+        );
+    }
+}
+
+const FROZEN: &str = r#"const frozen = <T>(value: T): T => {
+  if (typeof value === "object" && value !== null) {
+    for (const held of Object.values(value)) { frozen(held); }
+    Object.freeze(value);
+  }
+  return value;
+};
+"#;
+
+fn viewed(source: &str) -> Vec<Result<Reply, Failure>> {
+    let source = format!("{FROZEN}{source}");
+    let view: Call<'_> = (Offer::Screen, "view", json!([{ "columns": 60, "rows": 8 }]));
+    let (offered, replies) = parity(
+        &[("index.ts", &source)],
+        &[view.clone(), view.clone(), view],
+    );
+    assert!(offered.expect("the plugin starts").screen);
+    replies
+}
+
+fn line(text: &str) -> Reply {
+    Reply::Value(json!({ "type": "text", "text": text }))
+}
+
+#[test]
+fn the_same_object_frozen_throughout_is_unchanged_the_next_time_view_returns_it() {
+    let tree = "const kept = frozen({ type: \"col\", gap: undefined, children: [{ type: \"text\", text: \"a\" }] });\n";
+    let read = Ok(Reply::Value(
+        json!({ "type": "col", "children": [{ "type": "text", "text": "a" }] }),
+    ));
+    for view in [
+        "() => kept",
+        "() => Promise.resolve(kept)",
+        "async () => { await 0; return kept; }",
+    ] {
+        assert_eq!(
+            viewed(&format!("{tree}tx.mount({{ view: {view} }});\n")),
+            [read.clone(), Ok(Reply::Unchanged), Ok(Reply::Unchanged)],
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn an_object_that_could_have_changed_is_read_each_time_view_returns_it() {
+    let sources = [
+        "const kept = { type: \"text\", text: \"a\" };",
+        "const kept = Object.freeze({ type: \"col\", children: [frozen({ type: \"text\", text: \"a\" })] });",
+        "const kept = Object.freeze({ type: \"col\", children: Object.freeze([{ type: \"text\", text: \"a\" }]) });",
+        "const kept = { type: \"col\", children: frozen([{ type: \"text\", text: \"a\" }]) };",
+        "const kept = Object.freeze({ type: \"col\", children: Object.freeze([frozen({ type: \"text\", text: \"a\" }), , ]) });",
+        "const kept = undefined;",
+    ];
+    for source in sources {
+        let replies = viewed(&format!("{source}\ntx.mount({{ view: () => kept }});\n"));
+        assert!(matches!(replies[0], Ok(Reply::Value(_))), "{source}");
+        assert_eq!(
+            replies[1..],
+            [replies[0].clone(), replies[0].clone()],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_accessor_in_a_frozen_object_or_array_is_read_each_time() {
+    let read = [Ok(line("read 1")), Ok(line("read 2")), Ok(line("read 3"))];
+    let member = "let reads = 0;\nconst kept = Object.freeze({ type: \"text\", get text() { reads += 1; return `read ${reads}`; } });\ntx.mount({ view: () => kept });\n";
+    assert_eq!(viewed(member), read);
+    let element = "let reads = 0;\nconst children = [];\nObject.defineProperty(children, 0, { enumerable: true, get: () => { reads += 1; return frozen({ type: \"text\", text: `read ${reads}` }); } });\nconst kept = Object.freeze({ type: \"col\", children: Object.freeze(children) });\ntx.mount({ view: () => kept });\n";
     assert_eq!(
-        Script::requested(Reply::Waiting),
-        Err(Failure {
-            cause: Cause::Exception,
-            message: String::from(
-                "the plugin's worker sent a message the host does not understand"
-            ),
-            position: None,
+        viewed(element),
+        read.map(|reply| {
+            reply.map(|reply| match reply {
+                Reply::Value(node) => Reply::Value(json!({ "type": "col", "children": [node] })),
+                other => other,
+            })
         })
+    );
+}
+
+#[test]
+fn a_proxy_whose_trap_throws_only_when_asked_whether_it_is_frozen_is_read_each_time() {
+    let extensible = "const kept = new Proxy(frozen({ type: \"text\", text: \"a\" }), { isExtensible: () => { throw new Error(\"extensible\"); } });\ntx.mount({ view: () => kept });\n";
+    let descriptor = "let reading = false;\nconst kept = new Proxy(frozen({ type: \"text\", text: \"a\" }), {\n  get: (held, name) => { reading ||= name === \"type\"; return Reflect.get(held, name); },\n  getOwnPropertyDescriptor: (held, name) => { if (reading) { throw new Error(\"descriptor\"); } return Reflect.getOwnPropertyDescriptor(held, name); },\n});\ntx.mount({ view: () => { reading = false; return kept; } });\n";
+    for source in [extensible, descriptor] {
+        assert_eq!(
+            viewed(source),
+            [Ok(line("a")), Ok(line("a")), Ok(line("a"))],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_proxy_that_reports_itself_frozen_is_unchanged_even_once_it_is_revoked() {
+    let source = "let views = 0;\nconst kept = Proxy.revocable(frozen({ type: \"text\", text: \"a\" }), {});\ntx.mount({ view: () => { views += 1; if (views === 2) { kept.revoke(); } return kept.proxy; } });\n";
+    assert_eq!(
+        viewed(source),
+        [Ok(line("a")), Ok(Reply::Unchanged), Ok(Reply::Unchanged)]
+    );
+}
+
+#[test]
+fn an_object_changed_and_then_frozen_between_two_views_is_read_once_more() {
+    let source = "let views = 0;\nconst kept = { type: \"text\", text: \"a\" };\ntx.mount({ view: () => { views += 1; if (views === 2) { kept.text = \"b\"; Object.freeze(kept); } return kept; } });\n";
+    assert_eq!(
+        viewed(source),
+        [Ok(line("a")), Ok(line("b")), Ok(Reply::Unchanged)]
+    );
+}
+
+#[test]
+fn an_equal_object_that_is_not_the_same_is_read_and_replaces_the_one_remembered() {
+    let equal = "tx.mount({ view: () => frozen({ type: \"text\", text: \"a\" }) });\n";
+    assert_eq!(viewed(equal), [Ok(line("a")), Ok(line("a")), Ok(line("a"))]);
+    let between = "let views = 0;\nconst kept = frozen({ type: \"text\", text: \"a\" });\ntx.mount({ view: () => { views += 1; return views === 2 ? { type: \"text\", text: \"b\" } : kept; } });\n";
+    assert_eq!(
+        viewed(between),
+        [Ok(line("a")), Ok(line("b")), Ok(line("a"))]
+    );
+}
+
+#[test]
+fn a_rejection_nothing_handles_fails_an_unchanged_view_too() {
+    let source = "let views = 0;\nconst kept = frozen({ type: \"text\", text: \"a\" });\ntx.mount({ view: () => { views += 1; if (views === 2) { void Promise.reject(new Error(\"dropped\")); } return kept; } });\n";
+    let replies = viewed(source);
+    assert_eq!(replies[0], Ok(line("a")));
+    assert_eq!(
+        replies[1].clone().map_err(|failure| failure.cause),
+        Err(Cause::Exception)
+    );
+}
+
+#[test]
+fn only_what_the_screen_s_view_returned_is_compared_with_the_last_description() {
+    let source = format!(
+        "{FROZEN}const kept = frozen({{ type: \"text\", text: \"a\" }});\ntx.mount({{ view: () => kept }});\ntx.command(() => kept);\n"
+    );
+    let view: Call<'_> = (Offer::Screen, "view", json!([{ "columns": 60, "rows": 8 }]));
+    let command: Call<'_> = (Offer::Command, "", json!([]));
+    let (_, replies) = parity(
+        &[("index.ts", &source)],
+        &[view.clone(), command.clone(), command, view],
+    );
+    assert_eq!(
+        replies,
+        [
+            Ok(line("a")),
+            Ok(line("a")),
+            Ok(line("a")),
+            Ok(Reply::Unchanged)
+        ]
     );
 }
 
@@ -2041,6 +2199,8 @@ fn the_page_reads_only_messages_it_understands() {
         r#"{"started":{"screen":true,"command":false,"provider":false}}"#,
         r#"{"started":{"screen":true,"command":false,"provider":false,"stopping":0}}"#,
         r#"{"waiting":false}"#,
+        r#"{"unchanged":false}"#,
+        r#"{"unchanged":1}"#,
         r#"{"failure":{"refused":0}}"#,
         r#"{"failure":{"refused":-1}}"#,
         r#"{"failure":{"cause":"time","message":"x","stack":null}}"#,

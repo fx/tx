@@ -9,7 +9,7 @@ use tx_plugin::{
 };
 use tx_ui::{
     Approval, Dimensions, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening,
-    Pointed, Sessions, Size, Start, Update, Waited, Waiting, press, serve,
+    Pointed, Recorded, Sessions, Size, Start, Update, Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -41,6 +41,12 @@ enum Trouble {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Viewed {
+    Afresh,
+    Unchanged,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Wanting {
     Nothing,
     Dialog,
@@ -54,6 +60,8 @@ enum Step {
     Say(Message),
     Do(Act),
     Idle,
+    Pass(Duration),
+    Drawn,
     Close,
 }
 
@@ -81,6 +89,8 @@ struct World {
     stopping: Arc<Stopping>,
     courier: &'static str,
     passed: Option<usize>,
+    viewed: Viewed,
+    updates: Vec<Update>,
 }
 
 impl World {
@@ -175,6 +185,9 @@ impl Isolate for Acting {
                 world.log.push(format!("{} view", self.name));
                 let viewing = world.viewing;
                 world.now += viewing;
+                if world.viewed == Viewed::Unchanged {
+                    return future::ready(Ok(Reply::Unchanged));
+                }
                 if world.trouble == Trouble::View {
                     json!("not a node")
                 } else {
@@ -315,6 +328,14 @@ impl Script {
                 Waited::Message(Message::Drawn(0))
             }
             Step::Idle => Waited::Timeout,
+            Step::Pass(passed) => {
+                self.0.borrow_mut().now += passed;
+                Waited::Timeout
+            }
+            Step::Drawn => {
+                let paced = self.0.borrow().updates.last().and_then(|last| last.paced);
+                Waited::Message(Message::Drawn(paced.expect("a paced update")))
+            }
             Step::Close => Waited::Closed,
         })
     }
@@ -376,6 +397,8 @@ fn world() -> World {
         stopping: Arc::new(Stopping::new(Arc::new(Zero), Box::new(|_| {}))),
         courier: FIRST,
         passed: None,
+        viewed: Viewed::Afresh,
+        updates: Vec::new(),
     }
 }
 
@@ -398,11 +421,19 @@ fn sent(update: &Update) -> String {
 }
 
 fn served(world: World, script: impl FnOnce(&Sessions<Scene>) -> Vec<Step>) -> World {
+    served_when(false, world, script)
+}
+
+fn served_when(
+    driven: bool,
+    world: World,
+    script: impl FnOnce(&Sessions<Scene>) -> Vec<Step>,
+) -> World {
     let shared: Shared = Rc::new(RefCell::new(world));
     let sessions = block_on(Sessions::start(
         Scene(Rc::clone(&shared)),
         Start {
-            driven: false,
+            driven,
             home: Home::Unclaimed,
             first: First::Plugin(launch(FIRST)),
         },
@@ -418,6 +449,7 @@ fn served(world: World, script: impl FnOnce(&Sessions<Scene>) -> Vec<Step>) -> W
         &mut Script(Rc::clone(&shared)),
         &mut |update: Update| {
             let mut world = shared.borrow_mut();
+            world.updates.push(update.clone());
             if std::mem::replace(&mut started, true) {
                 let line = sent(&update);
                 world.log.push(line);
@@ -454,6 +486,292 @@ fn results_waiting_behind_other_messages_are_delivered_before_one_description() 
         log,
         ["deliver 1", "deliver 3", "first view", "send first 4"]
     );
+}
+
+fn kept(world: World, steps: Vec<Step>) -> Vec<String> {
+    let mut script = vec![act(|world| world.viewed = Viewed::Unchanged)];
+    script.extend(steps);
+    logged(world, script)
+}
+
+#[test]
+fn results_that_leave_the_description_unchanged_send_no_update_and_input_is_answered() {
+    let log = kept(
+        world(),
+        vec![
+            Step::Result,
+            Step::Idle,
+            Step::Idle,
+            Step::Result,
+            Step::Idle,
+            Step::Idle,
+            key("a"),
+            act(|world| world.viewed = Viewed::Afresh),
+            Step::Result,
+        ],
+    );
+    assert_eq!(
+        log,
+        [
+            "deliver 1",
+            "first view",
+            "deliver 1",
+            "first view",
+            "key a",
+            "first view",
+            "send first 0, answered",
+            "deliver 1",
+            "first view",
+            "send first 3a",
+        ]
+    );
+}
+
+#[test]
+fn a_wait_that_ends_before_a_sleep_is_due_sends_nothing_and_the_sleep_is_delivered_when_it_is() {
+    let script = || {
+        vec![
+            act(|world| world.nap = Some(world.now + milliseconds(5))),
+            Step::Pass(milliseconds(4)),
+            act(|world| world.log.push(String::from("early"))),
+            Step::Pass(milliseconds(1)),
+        ]
+    };
+    assert_eq!(
+        kept(world(), script()),
+        ["early", "deliver 1", "first view"]
+    );
+    assert_eq!(
+        logged(world(), script()),
+        ["early", "deliver 1", "first view", "send first 1"]
+    );
+}
+
+#[test]
+fn a_wake_up_that_brings_nothing_sends_nothing_and_one_that_brings_text_to_copy_is_sent() {
+    let wake = || Step::Say(Message::Wake);
+    for viewed in [Viewed::Unchanged, Viewed::Afresh] {
+        let served = served(world(), |_| {
+            vec![
+                act(move |world| world.viewed = viewed),
+                wake(),
+                Step::Idle,
+                act(|world| {
+                    world.log.push(String::from("nothing"));
+                    let copied = Effect::Clipboard(String::from("copied"));
+                    world.effects.push(copied);
+                }),
+                wake(),
+            ]
+        });
+        assert_eq!(served.log, ["nothing", "send first 0"]);
+        assert_eq!(served.updates[1].clipboard.as_deref(), Some("copied"));
+    }
+}
+
+#[test]
+fn a_pointer_event_and_a_key_that_change_nothing_are_answered_with_the_same_frame() {
+    let clicked = Pointed::Click {
+        id: Some(String::from("row")),
+        count: 1,
+        open: None,
+    };
+    let served = served(world(), |sessions| {
+        vec![
+            act(|world| world.viewed = Viewed::Unchanged),
+            Step::Say(Message::Pointer(sessions.screen(), clicked)),
+            key("a"),
+        ]
+    });
+    assert_eq!(
+        served.log,
+        [
+            "event click",
+            "first view",
+            "send first 0, answered",
+            "key a",
+            "first view",
+            "send first 0, answered",
+        ]
+    );
+    assert_eq!(served.updates.len(), 3);
+    assert!(
+        served
+            .updates
+            .iter()
+            .all(|update| update.frame == served.updates[0].frame)
+    );
+}
+
+#[test]
+fn a_key_answered_with_the_kept_frame_is_answered_before_a_sleep_that_ends_meanwhile() {
+    let nap = act(|world| {
+        world.nap = Some(world.now + milliseconds(5));
+        world.viewing = milliseconds(5);
+    });
+    assert_eq!(
+        kept(world(), vec![nap, key("a")]),
+        [
+            "key a",
+            "first view",
+            "send first 0, answered",
+            "deliver 1",
+            "first view",
+        ]
+    );
+}
+
+#[test]
+fn a_reloaded_plugin_never_shows_the_frame_it_had_before() {
+    let mut script = vec![act(|world| world.viewed = Viewed::Unchanged)];
+    script.push(Step::Say(Message::Press(
+        press("f8", None, Modifiers::default()).expect("a key"),
+    )));
+    let served = served(world(), |_| script);
+    let last = &served.updates.last().expect("an update").frame;
+    assert_ne!(last, &served.updates[0].frame);
+    assert_eq!(last.text().concat(), "");
+}
+
+#[test]
+fn a_view_unchanged_before_anything_was_described_draws_an_empty_screen() {
+    let mut empty = world();
+    empty.viewed = Viewed::Unchanged;
+    let log = logged(
+        empty,
+        vec![
+            key("a"),
+            Step::Result,
+            Step::Idle,
+            Step::Idle,
+            act(|world| world.viewed = Viewed::Afresh),
+            key("b"),
+        ],
+    );
+    assert_eq!(
+        log,
+        [
+            "key a",
+            "first view",
+            "send , answered",
+            "deliver 1",
+            "first view",
+            "key b",
+            "first view",
+            "send first 1ab, answered",
+        ]
+    );
+}
+
+#[test]
+fn what_waits_to_be_handed_over_is_sent_with_an_unchanged_description() {
+    let text = || String::from("copied");
+    let address = || String::from("https://example.com/");
+    for (effect, driven, clipboard, open, recorded) in [
+        (
+            Effect::Clipboard(text()),
+            false,
+            Some(text()),
+            vec![],
+            vec![],
+        ),
+        (
+            Effect::Browse(address()),
+            false,
+            None,
+            vec![address()],
+            vec![],
+        ),
+        (
+            Effect::Clipboard(text()),
+            true,
+            None,
+            vec![],
+            vec![Recorded::Clipboard(text())],
+        ),
+        (
+            Effect::Browse(address()),
+            true,
+            None,
+            vec![],
+            vec![Recorded::Open(address())],
+        ),
+    ] {
+        let served = served_when(driven, world(), |_| {
+            vec![
+                act(|world| world.viewed = Viewed::Unchanged),
+                act(|world| world.effects.push(effect)),
+                Step::Result,
+            ]
+        });
+        assert_eq!(served.log, ["deliver 1", "first view", "send first 0"]);
+        assert_eq!(served.updates.len(), 2);
+        let handed = &served.updates[1];
+        assert_eq!(handed.clipboard, clipboard);
+        assert_eq!(handed.open, open);
+        assert_eq!(handed.recorded, recorded);
+    }
+}
+
+#[test]
+fn an_unchanged_description_still_paces_a_stream() {
+    let mut streaming = world();
+    streaming.chunks = true;
+    assert_eq!(
+        kept(streaming, vec![Step::Result]),
+        ["deliver 1", "first view", "send first 0, paced"]
+    );
+}
+
+#[test]
+fn a_result_that_waited_for_a_paced_frame_and_changes_nothing_sends_no_update() {
+    let mut streaming = world();
+    streaming.chunks = true;
+    let waiting = act(|world| {
+        world.chunks = false;
+        world.ready = 1;
+    });
+    assert_eq!(
+        kept(
+            streaming,
+            vec![Step::Result, Step::Idle, Step::Idle, waiting, Step::Drawn]
+        ),
+        [
+            "deliver 1",
+            "first view",
+            "send first 0, paced",
+            "deliver 1",
+            "first view",
+        ]
+    );
+}
+
+#[test]
+fn an_update_already_due_is_sent_after_an_unchanged_description() {
+    assert_eq!(
+        kept(world(), vec![cell(), Step::Result, cell()]),
+        ["send first 0", "deliver 1", "first view", "send first 0"]
+    );
+}
+
+#[test]
+fn an_unchanged_description_is_drawn_again_with_what_the_host_draws_over_or_in_it() {
+    for root in [
+        json!({ "type": "spinner" }),
+        json!({ "type": "input", "id": "name", "request": { "message": "Name" } }),
+    ] {
+        let mut world = world();
+        world.root = root;
+        assert_eq!(
+            kept(world, vec![Step::Result]),
+            ["deliver 1", "first view", "send first 0"]
+        );
+    }
+    let mut asking = world();
+    asking.wanting = Wanting::Dialog;
+    let log = kept(asking, vec![Step::Result]);
+    assert_eq!(log[..2], ["deliver 1", "first view"]);
+    assert_eq!(log.len(), 3);
 }
 
 fn described(delivering: u64) -> Vec<String> {
@@ -1038,7 +1356,58 @@ fn a_result_of_a_hidden_plugin_asks_for_no_description() {
             "send tx: no plugin claims the home screen, answered",
             "deliver 1",
             "send tx: no plugin claims the home screen",
-            "send tx: no plugin claims the home screen",
         ]
     );
+}
+
+fn slept_while_hidden(prepare: impl FnOnce(&mut World) + 'static) -> World {
+    let mut opening = world();
+    opening.wanting = Wanting::Plugin;
+    let mut slept = served(opening, |_| {
+        vec![
+            Step::Result,
+            Step::Idle,
+            act(|world| {
+                world.nap = Some(world.now + milliseconds(5));
+                prepare(world);
+            }),
+            Step::Pass(milliseconds(5)),
+            Step::Pass(milliseconds(5)),
+        ]
+    });
+    let later = slept.log.split_off(3);
+    assert_eq!(slept.log, ["deliver 1", "second view", "send second 1"]);
+    slept.log = later;
+    slept
+}
+
+#[test]
+fn a_hidden_plugin_s_sleep_that_ends_sends_nothing_even_when_the_plugin_fails() {
+    let polling = slept_while_hidden(|world| world.again = Some(milliseconds(5)));
+    assert_eq!(polling.log, ["deliver 1", "deliver 1"]);
+    assert_eq!(polling.updates.len(), 2);
+
+    let failing = slept_while_hidden(|world| world.trouble = Trouble::Resume);
+    assert_eq!(failing.log, Vec::<String>::new());
+    assert_eq!(failing.updates.len(), 2);
+}
+
+#[test]
+fn what_waits_to_be_handed_over_when_a_hidden_plugin_s_sleep_ends_is_sent() {
+    let copying = slept_while_hidden(|world| {
+        world
+            .effects
+            .push(Effect::Clipboard(String::from("copied")));
+    });
+    assert_eq!(copying.log, ["deliver 1", "send second 1"]);
+    assert_eq!(copying.updates[2].clipboard.as_deref(), Some("copied"));
+
+    let address = "https://example.com/";
+    let browsing =
+        slept_while_hidden(move |world| world.effects.push(Effect::Browse(address.to_owned())));
+    assert_eq!(browsing.log, ["deliver 1", "send second 1"]);
+    assert_eq!(browsing.updates[2].open, [address]);
+
+    let opening = slept_while_hidden(|world| world.effects.push(Effect::Open(String::from(FIRST))));
+    assert_eq!(opening.log, ["deliver 1", "first view", "send first 2"]);
 }

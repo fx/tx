@@ -45,6 +45,11 @@
       "capabilities": { "marketplaces": true }
     },
     {
+      "name": "idle",
+      "entry": "idle.ts",
+      "description": "Polls while idle and returns the description it kept or a new one, to compare what a redraw costs"
+    },
+    {
       "name": "clock",
       "web": "clock.ts",
       "description": "Writes the time into a web page that loads it; tx itself has nothing of it to run"

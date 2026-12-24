@@ -12,6 +12,10 @@ interface Offered {
   readonly stopping: boolean;
 }
 
+type Answered = ReturnType<Copier>;
+
+type Viewer = (value: unknown) => Answered & { readonly frozen: boolean };
+
 interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly complete: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
   readonly waiting: () => boolean;
@@ -21,7 +25,7 @@ interface Host extends Pick<Requests, "taken" | "settle" | "show"> {
   readonly refuse: () => boolean;
   readonly call: (offer: Offer, member: string, args: readonly unknown[]) => unknown;
   readonly length: (text: string) => number;
-  readonly copied: Copier;
+  readonly judged: (value: unknown) => Answered | undefined;
   readonly reading: () => boolean;
   readonly deliver: (text: string | undefined) => void;
   readonly opened: () => readonly string[] | undefined;
@@ -37,6 +41,8 @@ interface Offers {
   refusable: boolean;
   problem: string | undefined;
   run: Run;
+  viewing: boolean;
+  shown: WeakRef<object> | undefined;
   readonly emit: Emit;
   readonly requests: Requests;
   readonly opening: () => void;
@@ -50,6 +56,8 @@ const intrinsic = Object.freeze({
   assign: Object.assign,
   promise: Promise,
   chain: Promise.prototype.then,
+  weak: WeakRef,
+  held: WeakRef.prototype.deref,
 });
 
 const admit = (offers: Offers, what: string, already: boolean): void => {
@@ -153,6 +161,7 @@ const notified = (offers: Offers): unknown => {
 const caller =
   (offers: Offers, hooks: Hooks) =>
   (target: Offer, member: string, args: readonly unknown[]): unknown => {
+    offers.viewing = target === "screen" && member === "view";
     if (target === "stop") {
       return notified(offers);
     }
@@ -171,7 +180,29 @@ const caller =
     return screened(offers, member, offers.requests.delivered(member, args));
   };
 
+const judging =
+  (offers: Offers, copied: Copier, viewed: Viewer) =>
+  (value: unknown): Answered | undefined => {
+    if (!offers.viewing) {
+      return copied(value);
+    }
+    if (typeof value !== "object" || value === null) {
+      offers.shown = undefined;
+      return copied(value);
+    }
+    if (offers.shown !== undefined && intrinsic.apply(intrinsic.held, offers.shown, []) === value) {
+      return undefined;
+    }
+    const read = viewed(value);
+    offers.shown = undefined;
+    if (read.frozen) {
+      offers.shown = new intrinsic.weak(value);
+    }
+    return read;
+  };
+
 interface Hooks {
+  readonly viewed: Viewer;
   readonly ask: Asking;
   readonly connection: Connection;
   readonly emit: Emit;
@@ -191,6 +222,8 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     refusable: true,
     problem: undefined,
     run: { readers: [], opened: undefined },
+    viewing: false,
+    shown: undefined,
     emit,
     requests: ask(copied, () => offers.screen !== undefined, emit),
     opening: connection.opening,
@@ -219,7 +252,7 @@ export function install(version: string, copied: Copier, hooks: Hooks): Host {
     },
     call: caller(offers, hooks),
     length: (text: string): number => text.length,
-    copied,
+    judged: judging(offers, copied, hooks.viewed),
     reading: (): boolean => offers.run.readers.length > 0,
     deliver: (text: string | undefined): void => {
       hooks.invocations.deliver(offers.run, text);
