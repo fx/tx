@@ -39,6 +39,12 @@
       "capabilities": { "fetch": true }
     },
     {
+      "name": "serve",
+      "entry": "serve.ts",
+      "description": "Serves a small page and an answer streamed second by second to a browser on this machine",
+      "capabilities": { "listen": ["127.0.0.1:7358"] }
+    },
+    {
       "name": "installed",
       "entry": "installed.ts",
       "description": "Lists the installed marketplaces, their commits and what is withheld, and shows the browser modules they declare as JavaScript",

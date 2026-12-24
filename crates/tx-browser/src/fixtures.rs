@@ -1713,6 +1713,7 @@ impl Deployment {
             "words.ts",
             "wordcount.ts",
             "request.ts",
+            "serve.ts",
             "installed.ts",
             "idle.ts",
             "assets/disc.png",
