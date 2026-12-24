@@ -1212,22 +1212,31 @@ mod tests {
         timed(grant, still())
     }
 
+    #[derive(Default)]
+    struct Asked(Mutex<Vec<(Arc<Ticket>, Updating)>>);
+
+    impl Asked {
+        fn taken(&self) -> (Arc<Ticket>, Updating) {
+            self.0.lock().expect("the updates").remove(0)
+        }
+    }
+
+    impl Library for Asked {
+        fn list(&self) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+
+        fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
+            Ok(Vec::new())
+        }
+
+        fn update(&self, _: &str, ticket: Arc<Ticket>, done: Updating) {
+            self.0.lock().expect("the updates").push((ticket, done));
+        }
+    }
+
     #[test]
     fn a_request_about_marketplaces_that_the_host_does_not_know_is_refused() {
-        struct Empty;
-        impl Library for Empty {
-            fn list(&self) -> Result<Value, String> {
-                Ok(Value::Null)
-            }
-
-            fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
-                Ok(Vec::new())
-            }
-
-            fn update(&self, _: &str, _: Arc<Ticket>, done: Updating) {
-                done(Ok(Value::Null));
-            }
-        }
         let granted = Grant {
             marketplaces: true,
             ..Grant::default()
@@ -1236,7 +1245,8 @@ mod tests {
             host(granted.clone()).request(1, "marketplaces.list", "null", None),
             Some(unprovided("marketplaces", ""))
         );
-        let host = host(granted).reading(Some(Arc::new(Empty)));
+        let asked = Arc::new(Asked::default());
+        let host = host(granted).reading(Some(Arc::clone(&asked) as super::Stocked));
         for (kind, json, refusal) in [
             ("marketplaces.nosuch", "null", UNKNOWN),
             ("marketplaces.read", "{", MALFORMED),
@@ -1253,7 +1263,6 @@ mod tests {
             ("marketplaces.list", "null"),
             ("marketplaces.read", file),
             ("marketplaces.module", file),
-            ("marketplaces.update", "\"a\""),
         ] {
             assert_eq!(host.request(1, kind, json, None), None);
             assert!(
@@ -1261,36 +1270,27 @@ mod tests {
                     .is_some_and(|completion| completion.outcome.is_ok())
             );
         }
+        assert_eq!(host.request(1, "marketplaces.update", "\"a\"", None), None);
+        let (_, done) = asked.taken();
+        done(Ok(Value::Null));
+        assert!(
+            host.wait()
+                .is_some_and(|completion| completion.outcome.is_ok())
+        );
     }
 
     #[test]
     fn an_update_that_waits_is_abandoned_with_its_plugin_and_one_begun_is_not() {
-        #[derive(Default)]
-        struct Asked(Mutex<Vec<(Arc<Ticket>, Updating)>>);
-        impl Library for Asked {
-            fn list(&self) -> Result<Value, String> {
-                Ok(Value::Null)
-            }
-
-            fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
-                Ok(Vec::new())
-            }
-
-            fn update(&self, _: &str, ticket: Arc<Ticket>, done: Updating) {
-                self.0.lock().expect("the updates").push((ticket, done));
-            }
-        }
         let asked = Arc::new(Asked::default());
         let host = host(Grant {
             marketplaces: true,
             ..Grant::default()
         })
         .reading(Some(Arc::clone(&asked) as super::Stocked));
-        let taken = || asked.0.lock().expect("the updates").remove(0);
         for id in 1..=3 {
             assert_eq!(host.request(id, "marketplaces.update", "\"a\"", None), None);
         }
-        let (first, done) = taken();
+        let (first, done) = asked.taken();
         assert!(first.begin());
         done(Ok(json!({ "moved": true })));
         drop(first);
@@ -1298,9 +1298,9 @@ mod tests {
         assert_eq!(answered.id, 1);
         assert_eq!(host.request(4, "marketplaces.update", "\"a\"", None), None);
         assert_eq!(host.tickets.borrow().len(), 3);
-        let (begun, _) = taken();
+        let (begun, _) = asked.taken();
         assert!(begun.begin());
-        let (waiting, done) = taken();
+        let (waiting, done) = asked.taken();
         assert!(!waiting.abandoned());
         drop(host);
         assert!(begun.begin());
