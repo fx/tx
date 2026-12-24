@@ -418,7 +418,6 @@ impl Git for Failing {
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
-        input: &[u8],
     ) -> io::Result<Output> {
         let texts: Vec<String> = arguments
             .iter()
@@ -430,7 +429,7 @@ impl Git for Failing {
                 stdout: Vec::new(),
                 stderr: message.into_bytes(),
             }),
-            None => SystemGit.run(directory, arguments, environment, input),
+            None => SystemGit.run(directory, arguments, environment),
         }
     }
 }

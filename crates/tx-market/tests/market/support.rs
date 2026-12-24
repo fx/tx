@@ -261,7 +261,6 @@ impl Git for Scripted {
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
-        input: &[u8],
     ) -> io::Result<Output> {
         let texts: Vec<String> = arguments
             .iter()
@@ -295,11 +294,11 @@ impl Git for Scripted {
                             stdout: Vec::new(),
                             stderr: message.as_bytes().to_vec(),
                         }),
-                        None => SystemGit.run(directory, arguments, environment, input),
+                        None => SystemGit.run(directory, arguments, environment),
                     },
                 };
             }
         }
-        SystemGit.run(directory, arguments, environment, input)
+        SystemGit.run(directory, arguments, environment)
     }
 }

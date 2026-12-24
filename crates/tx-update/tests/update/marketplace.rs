@@ -261,6 +261,11 @@ fn a_target_that_fails_validation_is_never_checked_out() {
             "outside",
             format!("{entry}: resolves outside the marketplace"),
         ),
+        (
+            "climbing",
+            format!("{entry}: resolves outside the marketplace"),
+        ),
+        ("within", format!("{entry}: does not resolve to a file")),
         ("directory", format!("{entry}: is not a regular file")),
         (
             "slash",
@@ -286,6 +291,8 @@ fn a_target_that_fails_validation_is_never_checked_out() {
                 "repository" => link(&sandbox, "../../.git/config", index),
                 "cycle" => link(&sandbox, "index.ts", index),
                 "outside" => link(&sandbox, "/etc/passwd", index),
+                "climbing" => link(&sandbox, "../../../tools/assets/big.bin", index),
+                "within" => link(&sandbox, "../../assets/big.bin/../big.bin", index),
                 "directory" => link(&sandbox, "../../assets", index),
                 "slash" => changed.push((
                     MANIFEST,
@@ -390,7 +397,17 @@ fn every_file_a_target_needs_is_there_before_the_move() {
 #[test]
 fn a_target_with_linked_files_is_accepted() {
     for full in [false, true] {
-        for kind in ["manifest", "entry", "directory", "dotted", "climbing"] {
+        for kind in [
+            "manifest",
+            "entry",
+            "directory",
+            "dotted",
+            "climbing",
+            "inner",
+            "chained",
+            "newline",
+            "spaced",
+        ] {
             let sandbox = retrieved(full, &borrowed(&files(&notes(""))));
             let server = server();
             let entry =
@@ -413,9 +430,40 @@ fn a_target_with_linked_files_is_accepted() {
                     "tools",
                     &[(MANIFEST, &entry("./library//notes.ts")), source],
                 ),
-                _ => sandbox.commit(
+                "climbing" => sandbox.commit(
                     "tools",
                     &[(MANIFEST, &entry("plugins/../library/notes.ts")), source],
+                ),
+                "inner" => {
+                    link(&sandbox, "./library/./notes.ts", "linked.ts");
+                    sandbox.commit("tools", &[(MANIFEST, &entry("./linked.ts")), source])
+                }
+                "chained" => {
+                    link(&sandbox, "../deep/folder", "plugins/linked");
+                    link(&sandbox, "../../library", "deep/folder/further");
+                    link(
+                        &sandbox,
+                        "further/../library/notes.ts",
+                        "deep/folder/index.ts",
+                    );
+                    sandbox.commit(
+                        "tools",
+                        &[(MANIFEST, &entry("plugins/linked/index.ts")), source],
+                    )
+                }
+                "newline" => sandbox.commit(
+                    "tools",
+                    &[
+                        (MANIFEST, &entry("some\\nlibrary/the\\nnotes.ts")),
+                        ("some\nlibrary/the\nnotes.ts", source.1),
+                    ],
+                ),
+                _ => sandbox.commit(
+                    "tools",
+                    &[
+                        (MANIFEST, &entry("library /notes.ts")),
+                        ("library /notes.ts", source.1),
+                    ],
                 ),
             };
             let outcome = sandbox.update(&server, &["tools"]);
@@ -498,6 +546,38 @@ fn an_untracked_file_in_a_directory_new_to_the_target_is_kept() {
     );
     assert_eq!(fs::read_to_string(&mine).expect("the file"), "mine");
     assert_eq!(sandbox.head("tools"), head);
+}
+
+#[test]
+fn bringing_a_target_leaves_a_submodule_where_it_is() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let module = "plugins/notes/module";
+    let part = sandbox.remote("part", &[("a.ts", "export {};")]);
+    let first = sandbox.head_of_author("part");
+    let second = sandbox.commit("part", &[("b.ts", "export {};")]);
+    let allowed = "[protocol \"file\"]\n\tallow = always\n";
+    fs::write(sandbox.path("gitconfig"), allowed).expect("a Git configuration");
+    let url = sandbox.remote("tools", &borrowed(&files(&notes(""))));
+    let author = sandbox.author("tools");
+    sandbox.git(&author, &["submodule", "--quiet", "add", &part, module]);
+    sandbox.git(&author.join(module), &["checkout", "--quiet", &first]);
+    sandbox.commit("tools", &[]);
+    assert_eq!(sandbox.market(&["add", "--approve", &url]).code, 0);
+    let checkout = sandbox.checkout("tools");
+    sandbox.git(&checkout, &["submodule", "--quiet", "update", "--init"]);
+    sandbox.git(&author.join(module), &["checkout", "--quiet", &second]);
+    sandbox.commit("tools", &[]);
+    sandbox.git(&checkout, &["config", "submodule.recurse", "true"]);
+    let watched = watched(|arguments| (arguments[0] == "checkout").then(|| "refused".to_owned()));
+    let outcome = watched.update(&sandbox, &server);
+    assert_eq!(outcome.err, "tx: tools: refused\n");
+    assert_eq!(watched.called("read-tree"), 1);
+    assert_eq!(
+        sandbox.git(&checkout.join(module), &["rev-parse", "HEAD"]),
+        first
+    );
+    assert!(!checkout.join(module).join("b.ts").exists());
 }
 
 #[test]

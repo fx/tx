@@ -169,6 +169,12 @@ fn plain(path: &str) -> Option<String> {
     Some(named.join("/"))
 }
 
+fn has_pattern(directory: &Path) -> bool {
+    directory
+        .to_str()
+        .is_some_and(|name| !name.contains('\n') && name.trim() == name)
+}
+
 pub struct Target<'a> {
     checkout: &'a Checkout<'a>,
     commit: &'a str,
@@ -191,7 +197,8 @@ impl<'a> Target<'a> {
                 reducible = false;
             }
         }
-        let directories = reducible.then(|| directories(&manifest));
+        let directories = Some(directories(&manifest))
+            .filter(|named| reducible && named.iter().all(|directory| has_pattern(directory)));
         Ok(Self {
             checkout,
             commit,
@@ -230,7 +237,13 @@ impl<'a> Target<'a> {
         git::run(
             git,
             path,
-            &git::args(&["read-tree", "--reset", "-u", self.commit]),
+            &git::args(&[
+                "read-tree",
+                "--reset",
+                "--no-recurse-submodules",
+                "-u",
+                self.commit,
+            ]),
             &environment,
         )
         .map(drop)

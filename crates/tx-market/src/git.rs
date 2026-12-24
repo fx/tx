@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    io::{self, Write},
+    io,
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -51,7 +51,6 @@ pub trait Git {
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
-        input: &[u8],
     ) -> io::Result<Output>;
 }
 
@@ -64,20 +63,15 @@ impl Git for SystemGit {
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
-        input: &[u8],
     ) -> io::Result<Output> {
-        let mut child = Command::new("git")
+        Command::new("git")
             .args(arguments)
             .current_dir(directory)
             .env_clear()
             .envs(environment.iter())
             .env("GIT_NO_REPLACE_OBJECTS", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        drop(child.stdin.take().map(|mut stdin| stdin.write_all(input)));
-        child.wait_with_output()
+            .stdin(Stdio::null())
+            .output()
     }
 }
 
@@ -86,9 +80,8 @@ pub fn ask(
     directory: &Path,
     arguments: &[&OsStr],
     environment: &Environment,
-    input: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let output = match git.run(directory, arguments, environment, input) {
+    let output = match git.run(directory, arguments, environment) {
         Ok(output) => output,
         Err(error) => return Err(format!("git could not be started: {error}")),
     };
@@ -109,7 +102,7 @@ pub fn run(
     arguments: &[&OsStr],
     environment: &Environment,
 ) -> Result<String, String> {
-    ask(git, directory, arguments, environment, b"")
+    ask(git, directory, arguments, environment)
         .map(|printed| String::from_utf8_lossy(&printed).into_owned())
 }
 

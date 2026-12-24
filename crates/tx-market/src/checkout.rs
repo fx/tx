@@ -237,16 +237,17 @@ impl<'a> Checkout<'a> {
     pub fn expire(&self) -> Result<(), String> {
         let held = self.local(&["for-each-ref", "--format=%(refname)", HELD])?;
         let now = now();
+        let mut outcome = Ok(());
         for name in held.lines() {
             let time = name
                 .strip_prefix(HELD)
                 .and_then(|name| name.split_once('-'))
                 .and_then(|(time, _)| time.parse::<u64>().ok());
             if time.is_some_and(|time| now.saturating_sub(time) >= KEPT) {
-                self.local(&["update-ref", "-d", name])?;
+                outcome = outcome.and(self.local(&["update-ref", "-d", name]).map(drop));
             }
         }
-        Ok(())
+        outcome
     }
 
     #[must_use]

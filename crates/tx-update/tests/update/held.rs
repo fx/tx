@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     fs,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -199,6 +200,30 @@ fn letting_go_that_fails_does_not_fail_the_update() {
     assert_eq!(held(&sandbox).len(), 2);
     assert_eq!(sandbox.update(&server, &["tools"]).code, 0);
     assert_eq!(held(&sandbox).len(), 1);
+}
+
+#[test]
+fn one_commit_that_cannot_be_let_go_does_not_keep_the_others() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    installed(&sandbox);
+    for age in [10, 9, 8] {
+        hold(&sandbox, age * DAY);
+    }
+    let failures = Cell::new(1);
+    let failing = Failing {
+        hook: Box::new(move |arguments| {
+            (arguments.starts_with(&["update-ref".to_owned(), "-d".to_owned()])
+                && failures.replace(0) > 0)
+                .then(|| "locked".to_owned())
+        }),
+    };
+    let mut setup = Setup::new(&sandbox, &server);
+    setup.git = &failing;
+    assert_eq!(setup.run(&["tools"]).code, 0);
+    let kept = held(&sandbox);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].0 < now() - 9 * DAY, "{kept:?}");
 }
 
 #[test]
