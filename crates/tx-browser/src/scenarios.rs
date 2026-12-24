@@ -20,7 +20,7 @@ use tx_ui::{
 };
 
 use crate::{
-    browser::{Browser, Graphics, HEIGHT},
+    browser::{Browser, Graphics, HEIGHT, WIDTH},
     fixtures::{self, Deployment},
     page::{Images, Page, Pointer, Screen},
     server::{self, Server},
@@ -66,6 +66,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "a spinner turns through its four glyphs with nothing delivered and without running the plugin, and with none on screen the page draws nothing",
         turning,
+    ),
+    (
+        "a plugin that polls while idle and returns the same frozen object draws no frame, answers a key with what it then shows, and is laid out again on a resize",
+        idle,
     ),
     (
         "a promise-form dialog takes keys, settles after its flash and refuses a second",
@@ -838,6 +842,7 @@ const UNAMBIGUOUS: u128 = 375;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
+const LEAST_POLLS: u32 = 5;
 
 fn phase(glyph: char) -> Option<usize> {
     TURN.iter().position(|turn| *turn == glyph)
@@ -961,6 +966,75 @@ fn turning(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     ));
     page.close()?;
     Ok(notes)
+}
+
+fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=idle", HEIGHT)?;
+    let shown = page.shows("keeping")?;
+    let before = settled_count(&mut page)?;
+    thread::sleep(STILL_FOR);
+    let after = page.drawn()?;
+    if after != before {
+        return Err(format!(
+            "the page drew {} frames in {} ms while view returned the same frozen object",
+            after - before,
+            STILL_FOR.as_millis()
+        ));
+    }
+    page.click()?;
+    page.key(&letter("a").down)?;
+    let counted = page.until_screen("the polls to be counted", |screen| {
+        screen
+            .text
+            .get(1)
+            .is_some_and(|line| !line.starts_with("0 "))
+    })?;
+    let polls = counted
+        .text
+        .get(1)
+        .and_then(|line| line.split(' ').next())
+        .and_then(|count| count.parse::<u32>().ok())
+        .filter(|polls| *polls >= LEAST_POLLS)
+        .ok_or_else(|| {
+            format!(
+                "the plugin did not poll while the page drew nothing\n{}",
+                counted.text.join("\n")
+            )
+        })?;
+    page.resize(WIDTH / 2, HEIGHT / 2)?;
+    let resized = page.until_screen("a narrower screen", |screen| {
+        screen.size.columns < shown.size.columns
+    })?;
+    if resized.text.get(1) != counted.text.get(1) || resized.text.get(3) == counted.text.get(3) {
+        return Err(format!(
+            "the kept description was not laid out in the new space\n{}",
+            resized.text.join("\n")
+        ));
+    }
+    page.key(&letter("k").down)?;
+    page.shows("rebuilding")?;
+    let began = page.drawn()?;
+    thread::sleep(STILL_FOR);
+    let drawn = page.drawn()? - began;
+    if drawn == 0 {
+        return Err(String::from(
+            "the page drew no frame while view returned new descriptions",
+        ));
+    }
+    page.close()?;
+    Ok(vec![
+        format!(
+            "{polls} polls answered with the same frozen object drew no frame, after {before} in all"
+        ),
+        format!(
+            "{drawn} frames in {} ms with a new object each time",
+            STILL_FOR.as_millis()
+        ),
+        format!(
+            "the kept description was laid out again in {}x{} cells",
+            resized.size.columns, resized.size.rows
+        ),
+    ])
 }
 
 fn chosen(page: &mut Page<'_>, position: usize) -> Result<(), String> {

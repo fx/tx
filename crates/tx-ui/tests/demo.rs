@@ -431,6 +431,7 @@ fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
             ("wordcount", false, false),
             ("request", false, false),
             ("installed", false, false),
+            ("idle", false, false),
             ("clock", false, false)
         ]
     );
@@ -1647,6 +1648,63 @@ impl Clock for Ticking {
     fn now(&self) -> Duration {
         Duration::from_millis(self.0.load(std::sync::atomic::Ordering::SeqCst))
     }
+}
+
+#[test]
+fn the_demonstration_idle_plugin_draws_nothing_new_while_it_polls_until_it_rebuilds() {
+    let clock = Ticking::default();
+    let mut session = block_on(Session::open(
+        Desktop::new("3.0.0-test", Limits::default()).timing(Arc::new(clock.clone())),
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: Some(String::from("idle.ts")),
+                ..Plugin::default()
+            },
+            name: String::from("idle"),
+            args: Vec::new(),
+        },
+        Rc::new(clock.clone()),
+        SIZE,
+    ));
+    let poll = |session: &mut Session<Desktop>| {
+        clock.advance(50);
+        assert!(block_on(session.resume()));
+        block_on(session.describe());
+        session.framed()
+    };
+    let lines = |session: &Session<Desktop>| session.frame().text()[..5].to_vec();
+    assert_eq!(
+        lines(&session),
+        [
+            "keeping: view returns the description it returned before",
+            "0 polls before the last key",
+            "k keep or rebuild   any other key count again",
+            "┌─cells────────────────────────────────────────────────────┐",
+            "│000 001 002 003 004 005 006 007 008 009 010 011 012 013 01│",
+        ]
+    );
+    let opened = session.framed();
+    assert_eq!([(); 3].map(|()| poll(&mut session)), [opened; 3]);
+    keys(&mut session, &["a"]);
+    assert_eq!(lines(&session)[1], "3 polls before the last key");
+    let counted = session.framed();
+    assert_ne!(counted, opened);
+    assert_eq!(poll(&mut session), counted);
+    keys(&mut session, &["k"]);
+    assert_eq!(
+        lines(&session)[..2],
+        [
+            "rebuilding: view returns a new description each time",
+            "4 polls before the last key",
+        ]
+    );
+    let rebuilt = poll(&mut session);
+    assert_ne!(poll(&mut session), rebuilt);
+    keys(&mut session, &["k"]);
+    let kept = session.framed();
+    assert_eq!(poll(&mut session), kept);
+    assert_eq!(lines(&session)[1], "6 polls before the last key");
 }
 
 #[test]

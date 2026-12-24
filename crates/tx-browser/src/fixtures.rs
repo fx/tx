@@ -40,7 +40,7 @@ pub const AUDIBLE: &str = "audible";
 pub const ARGUED: &str = "argued";
 pub const PAGED: &str = "paged";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
-const DEMO_MODULES: [&str; 12] = [
+const DEMO_MODULES: [&str; 13] = [
     "index.ts",
     "dialogs.ts",
     "grid.ts",
@@ -53,6 +53,7 @@ const DEMO_MODULES: [&str; 12] = [
     "storage.ts",
     "stream.ts",
     "sound.ts",
+    "idle.ts",
 ];
 pub const LINKED: &str = "linked";
 
@@ -1676,9 +1677,12 @@ impl Deployment {
         let demo = self.marketplace(DEMO);
         write(
             &demo.join(".tx/config.json"),
-            json!({ "plugins": [{ "name": "demo", "entry": "index.ts" }] })
-                .to_string()
-                .as_bytes(),
+            json!({ "plugins": [
+                { "name": "demo", "entry": "index.ts" },
+                { "name": "idle", "entry": "idle.ts" },
+            ] })
+            .to_string()
+            .as_bytes(),
         )?;
         for module in DEMO_MODULES {
             let bytes = fs::read(source.join(module)).map_err(|error| error.to_string())?;
@@ -1710,6 +1714,7 @@ impl Deployment {
             "wordcount.ts",
             "request.ts",
             "installed.ts",
+            "idle.ts",
             "assets/disc.png",
         ] {
             let bytes = fs::read(source.join(name)).map_err(|error| error.to_string())?;
