@@ -1,7 +1,9 @@
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    io,
+    fs::File,
+    io::{self, Read, Seek},
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -52,10 +54,29 @@ pub trait Git {
         arguments: &[&OsStr],
         environment: &Environment,
     ) -> io::Result<Output>;
+
+    fn carry(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+        lock: &File,
+    ) -> io::Result<Output>;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemGit;
+
+fn command(directory: &Path, arguments: &[&OsStr], environment: &Environment) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(arguments)
+        .current_dir(directory)
+        .env_clear()
+        .envs(environment.iter())
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    command
+}
 
 impl Git for SystemGit {
     fn run(
@@ -64,14 +85,33 @@ impl Git for SystemGit {
         arguments: &[&OsStr],
         environment: &Environment,
     ) -> io::Result<Output> {
-        Command::new("git")
-            .args(arguments)
-            .current_dir(directory)
-            .env_clear()
-            .envs(environment.iter())
-            .env("GIT_NO_REPLACE_OBJECTS", "1")
+        command(directory, arguments, environment)
             .stdin(Stdio::null())
             .output()
+    }
+
+    fn carry(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+        lock: &File,
+    ) -> io::Result<Output> {
+        let mut printed = tempfile::tempfile()?;
+        let ran = command(directory, arguments, environment)
+            .stdin(lock.try_clone()?)
+            .stdout(printed.try_clone()?)
+            .stderr(printed.try_clone()?)
+            .process_group(0)
+            .status();
+        let mut stderr = Vec::new();
+        drop(printed.rewind());
+        drop(printed.read_to_end(&mut stderr));
+        Ok(Output {
+            status: ran?,
+            stdout: Vec::new(),
+            stderr,
+        })
     }
 }
 
@@ -81,7 +121,11 @@ pub fn ask(
     arguments: &[&OsStr],
     environment: &Environment,
 ) -> Result<Vec<u8>, String> {
-    let output = match git.run(directory, arguments, environment) {
+    printed(git.run(directory, arguments, environment))
+}
+
+pub fn printed(ran: io::Result<Output>) -> Result<Vec<u8>, String> {
+    let output = match ran {
         Ok(output) => output,
         Err(error) => return Err(format!("git could not be started: {error}")),
     };

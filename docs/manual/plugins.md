@@ -140,6 +140,9 @@ A cloned marketplace is fetched from its recorded remote, and its target commit 
 - **Unpinned** marketplaces track the remote's default branch and only move forward. A checkout whose commit is not an ancestor of the target, as after a force push, is reported as blocked.
 - **Pinned** marketplaces move to what their pin resolves to, in either direction. When the pin is a tag and the remote publishes a higher release tag, the detail says so without moving you.
 - **Local edits** to tracked files block the update and are never discarded. Untracked files block only when the new commit tracks the same path.
+- **One at a time.** While one `tx` updates a marketplace, another update or removal of it fails at once and says to run it again.
+- **Interruption.** Once Git has begun to move the checkout, neither Ctrl+C nor the end of `tx` stops it. If Git itself is killed, the next update is blocked until you delete the `.git/index.lock` it left, as the message says.
+- **Submodules** are neither fetched nor checked out; one you initialized stays where you left it.
 - **Compatibility.** When the default branch requires a `tx` you are not running, the target is the newest release in its `versions` history that supports yours. A marketplace already on a commit that works is *held* there with nothing to apply (`held at 1.5.0: 2.0.0 requires tx ^4.0.0`). One whose installed commit your `tx` refuses moves back to that release, or fails with the remedies when there is none.
 - **Approval.** An update whose new manifest declares more than you approved is still applied, but approves nothing: the detail names each plugin that is now withheld and `tx marketplace approve <name>`. A dry run reports the same, so you learn about wider access before taking it.
 

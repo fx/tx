@@ -6,6 +6,7 @@ use std::{
 
 use serde_json::json;
 use tx_market::{
+    claim::Claim,
     manifest::MANIFEST,
     storage::{read, write},
 };
@@ -393,4 +394,70 @@ fn removing_another_marketplace_deletes_a_completed_leftover_and_keeps_values_a_
     assert_eq!((second.code, second.err.as_str()), (0, ""), "{second:?}");
     assert_eq!(entries(&sandbox, "data/tx/removed"), ["tools.1"]);
     assert_eq!(read(&unrestored, "settings"), Ok(Some(String::from("1"))));
+}
+
+#[test]
+fn a_removal_is_turned_away_before_it_changes_anything() {
+    let sandbox = Sandbox::new();
+    checkout(&sandbox);
+    stored(&sandbox, "tools", "settings", "1");
+    let approvals = sandbox.write("data/tx/approvals/tools.json", "{}");
+    let path = sandbox.store().path("tools");
+    let other = Claim::of(&path).expect("a claim");
+    other.take().expect("the lock");
+    let outcome = sandbox.run(&["remove", "tools"]);
+    assert_eq!(
+        (outcome.code, outcome.out.as_str(), outcome.err.as_str()),
+        (
+            1,
+            "",
+            "tx: marketplace tools was not removed: it is being updated or removed by another tx; run it again\n"
+        )
+    );
+    assert!(path.join(MANIFEST).is_file());
+    assert_eq!(fs::read_to_string(&approvals).expect("approvals"), "{}");
+    assert_eq!(kept(&sandbox, "tools", "settings"), Some(String::from("1")));
+    drop(other);
+    assert_eq!(sandbox.run(&["remove", "tools"]).code, 0);
+    assert!(!path.exists());
+    assert!(!approvals.exists());
+}
+
+#[test]
+fn a_checkout_that_cannot_be_looked_into_is_not_removed() {
+    let sandbox = Sandbox::new();
+    checkout(&sandbox);
+    stored(&sandbox, "tools", "settings", "1");
+    let approvals = sandbox.write("data/tx/approvals/tools.json", "{}");
+    let path = sandbox.store().path("tools");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("sealed");
+    let outcome = sandbox.run(&["remove", "tools"]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("open");
+    assert_eq!(fs::read_to_string(&approvals).expect("approvals"), "{}");
+    assert_eq!(kept(&sandbox, "tools", "settings"), Some(String::from("1")));
+    assert!(path.join(MANIFEST).is_file());
+    assert_eq!(
+        (outcome.code, outcome.err.as_str()),
+        (
+            1,
+            "tx: marketplace tools was not removed: its .git directory cannot be locked: Permission denied (os error 13)\n"
+        )
+    );
+}
+
+#[test]
+fn marketplaces_that_cannot_be_read_are_not_removed() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.write("data/tx/marketplaces", "");
+    let outcome = sandbox.run(&["remove", "tools"]);
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome
+            .err
+            .starts_with(&format!("tx: cannot read {}/tools: ", path.display()))
+            && outcome
+                .err
+                .ends_with("; marketplace tools was not removed\n"),
+        "{outcome:?}"
+    );
 }

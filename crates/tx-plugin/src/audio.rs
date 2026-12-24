@@ -652,6 +652,7 @@ impl Playing {
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::Cell,
         io, mem,
         num::NonZero,
         sync::{
@@ -745,11 +746,23 @@ mod tests {
         }
     }
 
-    fn until(count: &AtomicUsize, reached: usize, what: &str) {
+    fn until(reached: &dyn Fn() -> bool, what: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while count.load(Ordering::SeqCst) < reached {
+        while !reached() {
             assert!(Instant::now() < deadline, "{what}");
             thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_wait_ends_once_its_condition_holds() {
+        for before in [0_u8, 2] {
+            let left = Cell::new(before);
+            until(
+                &|| left.replace(left.get().saturating_sub(1)) == 0,
+                "it never holds",
+            );
+            assert_eq!(left.get(), 0);
         }
     }
 
@@ -761,11 +774,13 @@ mod tests {
         }
 
         fn closes(&self, count: usize) {
-            until(&self.closed, count, "the device stays open");
+            let closed = || self.closed.load(Ordering::SeqCst) >= count;
+            until(&closed, "the device stays open");
         }
 
         fn asks(&self, count: usize) {
-            until(&self.asked, count, "no device is asked for");
+            let asked = || self.asked.load(Ordering::SeqCst) >= count;
+            until(&asked, "no device is asked for");
         }
 
         fn fails(&self, kind: CpalErrorKind) {
@@ -1562,11 +1577,8 @@ mod tests {
         assert_eq!(rig.playing.close("1"), Ok(()));
         rig.probe.closes(1);
         assert_eq!(rig.started(2, PCM, None), Ok(()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while rig.output.0.slot.try_lock().is_ok() {
-            assert!(Instant::now() < deadline, "the playback never opens");
-            thread::sleep(Duration::from_millis(1));
-        }
+        let opening = || rig.output.0.slot.try_lock().is_err();
+        until(&opening, "the playback never opens");
         rig.playing.clear();
         rig.probe.acknowledges();
         assert_eq!(rig.outcome(2), Ok(()));

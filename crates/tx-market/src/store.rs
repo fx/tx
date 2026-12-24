@@ -22,6 +22,17 @@ pub enum Kind {
     Unrecognised,
 }
 
+impl Kind {
+    #[must_use]
+    pub fn of(path: &Path) -> Self {
+        match fs::read_link(path) {
+            Ok(target) => Self::Reference(target),
+            Err(_) if path.is_dir() => Self::Checkout,
+            Err(_) => Self::Unrecognised,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
     pub name: String,
@@ -156,11 +167,7 @@ impl Store {
                 continue;
             };
             let path = entry.path();
-            let kind = match fs::read_link(&path) {
-                Ok(target) => Kind::Reference(target),
-                Err(_) if path.is_dir() => Kind::Checkout,
-                Err(_) => Kind::Unrecognised,
-            };
+            let kind = Kind::of(&path);
             installed.push(Installed { name, path, kind });
         }
         installed.sort_by(|left, right| left.name.cmp(&right.name));

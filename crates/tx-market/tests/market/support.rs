@@ -2,7 +2,8 @@ use std::{
     cell::RefCell,
     env,
     ffi::{OsStr, OsString},
-    fs, io,
+    fs::{self, File},
+    io,
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Output},
@@ -234,6 +235,41 @@ impl Scripted {
         }
     }
 
+    fn answer(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+    ) -> Option<io::Result<Output>> {
+        let texts: Vec<String> = arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        self.calls
+            .borrow_mut()
+            .push((texts.clone(), environment.clone()));
+        let printed = |code: i32, stdout: &str, stderr: &str| {
+            Ok(Output {
+                status: status(code),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            })
+        };
+        let (_, response) = self.rules.iter().find(|(prefix, _)| {
+            texts
+                .iter()
+                .map(String::as_str)
+                .take(prefix.len())
+                .eq(prefix.iter().copied())
+        })?;
+        match response {
+            Response::Fail(message) => Some(printed(1, "", message)),
+            Response::Print(text) => Some(printed(0, text, "")),
+            Response::Unstartable => Some(Err(io::Error::other("not startable"))),
+            Response::Hook(hook) => hook(directory, &texts).map(|message| printed(1, "", message)),
+        }
+    }
+
     pub fn calls_to(&self, prefix: &[&str]) -> Vec<(Vec<String>, Environment)> {
         self.calls
             .borrow()
@@ -262,43 +298,18 @@ impl Git for Scripted {
         arguments: &[&OsStr],
         environment: &Environment,
     ) -> io::Result<Output> {
-        let texts: Vec<String> = arguments
-            .iter()
-            .map(|argument| argument.to_string_lossy().into_owned())
-            .collect();
-        self.calls
-            .borrow_mut()
-            .push((texts.clone(), environment.clone()));
-        for (prefix, response) in &self.rules {
-            if texts
-                .iter()
-                .map(String::as_str)
-                .take(prefix.len())
-                .eq(prefix.iter().copied())
-            {
-                return match response {
-                    Response::Fail(message) => Ok(Output {
-                        status: status(1),
-                        stdout: Vec::new(),
-                        stderr: message.as_bytes().to_vec(),
-                    }),
-                    Response::Print(text) => Ok(Output {
-                        status: status(0),
-                        stdout: text.as_bytes().to_vec(),
-                        stderr: Vec::new(),
-                    }),
-                    Response::Unstartable => Err(io::Error::other("not startable")),
-                    Response::Hook(hook) => match hook(directory, &texts) {
-                        Some(message) => Ok(Output {
-                            status: status(1),
-                            stdout: Vec::new(),
-                            stderr: message.as_bytes().to_vec(),
-                        }),
-                        None => SystemGit.run(directory, arguments, environment),
-                    },
-                };
-            }
-        }
-        SystemGit.run(directory, arguments, environment)
+        self.answer(directory, arguments, environment)
+            .unwrap_or_else(|| SystemGit.run(directory, arguments, environment))
+    }
+
+    fn carry(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+        lock: &File,
+    ) -> io::Result<Output> {
+        self.answer(directory, arguments, environment)
+            .unwrap_or_else(|| SystemGit.carry(directory, arguments, environment, lock))
     }
 }

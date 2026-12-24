@@ -147,8 +147,10 @@ fn removal_deletes_only_the_entry() {
     store.publish(staging, "cloned").expect("a checkout");
     store.remove("cloned").expect("the checkout is removed");
     assert!(!store.contains("cloned"));
-    assert_eq!(
-        store.remove("cloned"),
-        Err("marketplace cloned is not installed".to_owned())
-    );
+    for absent in ["cloned", ".."] {
+        assert_eq!(
+            store.remove(absent),
+            Err(format!("marketplace {absent} is not installed"))
+        );
+    }
 }

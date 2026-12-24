@@ -1,6 +1,7 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
+    fs::File,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -64,6 +65,16 @@ fn contents(found: Result<Lookup, String>, field: &str) -> Result<Vec<u8>, Manif
 #[must_use]
 pub fn is_repository(path: &Path) -> bool {
     path.join(".git").exists()
+}
+
+fn moving(commit: &str) -> [&str; 5] {
+    [
+        "checkout",
+        "--quiet",
+        "--no-recurse-submodules",
+        "--detach",
+        commit,
+    ]
 }
 
 impl<'a> Checkout<'a> {
@@ -166,6 +177,7 @@ impl<'a> Checkout<'a> {
         self.network(&git::args(&[
             "fetch",
             "--quiet",
+            "--no-recurse-submodules",
             "--prune",
             "origin",
             "+refs/heads/*:refs/remotes/origin/*",
@@ -301,8 +313,14 @@ impl<'a> Checkout<'a> {
     }
 
     pub fn fetch_commit(&self, commit: &str) -> Result<(), String> {
-        self.network(&git::args(&["fetch", "--quiet", "origin", commit]))
-            .map(drop)
+        self.network(&git::args(&[
+            "fetch",
+            "--quiet",
+            "--no-recurse-submodules",
+            "origin",
+            commit,
+        ]))
+        .map(drop)
     }
 
     #[must_use]
@@ -312,43 +330,77 @@ impl<'a> Checkout<'a> {
     }
 
     pub fn modified(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .local(&["status", "--porcelain=v1", "-z", "--untracked-files=no"])?
+        let mut modified: BTreeSet<String> = self
+            .local(&[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=no",
+                "--ignore-submodules=all",
+            ])?
             .split('\0')
             .filter_map(|entry| entry.get(3..))
-            .filter(|path| !path.is_empty())
             .map(str::to_owned)
-            .collect())
+            .collect();
+        let staged = self.local(&[
+            "diff-index",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--ignore-submodules=none",
+            "HEAD",
+        ])?;
+        modified.extend(staged.split('\0').map(str::to_owned));
+        modified.remove("");
+        Ok(modified.into_iter().collect())
     }
 
     pub fn in_the_way(&self, target: &str) -> Result<Vec<String>, String> {
         let untracked = self.local(&["ls-files", "--others", "-z"])?;
-        let tracked = self.local(&["ls-tree", "-r", "--name-only", "-z", target])?;
-        let tracked: BTreeSet<&str> = tracked
+        let tracked = self.local(&["ls-tree", "-r", "-z", target])?;
+        let tracked: BTreeMap<&str, bool> = tracked
             .split('\0')
-            .filter(|path| !path.is_empty())
+            .filter_map(|entry| entry.split_once('\t'))
+            .map(|(described, path)| (path, described.starts_with("160000 ")))
             .collect();
         Ok(untracked
             .split('\0')
-            .filter(|path| {
-                !path.is_empty()
-                    && (tracked.contains(path)
-                        || tracked
-                            .range(format!("{path}/").as_str()..)
-                            .next()
-                            .is_some_and(|next| next.starts_with(&format!("{path}/")))
-                        || Path::new(path)
-                            .ancestors()
-                            .skip(1)
-                            .filter_map(Path::to_str)
-                            .any(|ancestor| tracked.contains(ancestor)))
+            .filter(|entry| !entry.is_empty())
+            .filter(|entry| {
+                let path = entry.trim_end_matches('/');
+                let below = format!("{path}/");
+                tracked
+                    .get(path)
+                    .is_some_and(|module| !module || path == *entry)
+                    || tracked
+                        .range(below.as_str()..)
+                        .next()
+                        .is_some_and(|(next, _)| next.starts_with(&below))
+                    || Path::new(path)
+                        .ancestors()
+                        .skip(1)
+                        .filter_map(Path::to_str)
+                        .any(|ancestor| tracked.contains_key(ancestor))
             })
             .map(str::to_owned)
             .collect())
     }
 
+    #[must_use]
+    pub fn index_is_locked(&self) -> bool {
+        self.path.join(".git/index.lock").exists()
+    }
+
     pub fn move_to(&self, commit: &str) -> Result<(), String> {
-        self.network(&git::args(&["checkout", "--quiet", "--detach", commit]))
-            .map(drop)
+        self.network(&git::args(&moving(commit))).map(drop)
+    }
+
+    pub fn carry_to(&self, commit: &str, lock: &File) -> Result<(), String> {
+        let arguments = moving(commit);
+        git::printed(
+            self.git
+                .carry(self.path, &git::args(&arguments), &self.remote, lock),
+        )
+        .map(drop)
     }
 }

@@ -8,6 +8,8 @@ pub mod catalog;
 #[cfg(not(target_family = "wasm"))]
 pub mod checkout;
 #[cfg(not(target_family = "wasm"))]
+pub mod claim;
+#[cfg(not(target_family = "wasm"))]
 pub mod command;
 pub mod compatibility;
 #[cfg(not(target_family = "wasm"))]
