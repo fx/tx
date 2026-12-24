@@ -1098,11 +1098,13 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use std::{
+        pin::pin,
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc,
         },
+        task::{self, Poll, Wake, Waker},
         thread,
         time::Duration,
     };
@@ -1110,7 +1112,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Clocked, Host, Library, MarketplaceFile, Ticket, Updating, desktop_origin, reason,
+        Clocked, Host, Library, MarketplaceFile, Tap, Ticket, Updating, desktop_origin, reason,
     };
     use crate::{
         Identity, Stopping,
@@ -1660,6 +1662,43 @@ mod tests {
         assert_eq!(reason(failed, "cannot"), Err("cannot: gone".to_owned()));
         let kept: Result<(), &str> = Ok(());
         assert_eq!(reason(kept, "cannot"), Ok(()));
+    }
+
+    #[derive(Default)]
+    struct Woken(AtomicU64);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_wait_below_a_bound_is_woken_by_each_take_and_ended_by_the_cut() {
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(Arc::clone(&woken));
+        let mut context = task::Context::from_waker(&waker);
+        let tap = Tap::default();
+        tap.arrived(9);
+        assert_eq!(
+            pin!(tap.below(10)).poll(&mut context),
+            Poll::Ready(Some(()))
+        );
+        tap.arrived(6);
+        let mut waiting = pin!(tap.below(10));
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
+        tap.taken(5);
+        assert_eq!(woken.0.load(Ordering::SeqCst), 1);
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
+        tap.taken(1);
+        assert_eq!(woken.0.load(Ordering::SeqCst), 2);
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Ready(Some(())));
+        tap.arrived(1);
+        let mut waiting = pin!(tap.below(10));
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
+        tap.cancel();
+        assert_eq!(woken.0.load(Ordering::SeqCst), 3);
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Ready(None));
     }
 
     fn once(id: u32) -> Arrival {

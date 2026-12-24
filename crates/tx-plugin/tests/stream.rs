@@ -1,8 +1,9 @@
 use std::{
     cell::RefCell,
     fs,
-    io::{BufRead, BufReader, ErrorKind, Read, Write},
-    net::{TcpListener, TcpStream},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
+    iter,
+    net::{Shutdown, TcpListener, TcpStream},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -17,13 +18,31 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Grant, HELD_BOUND, HOPS, Invocation,
-    Isolate, Limits, Offer, Origins, Plugin, Reply, Streams, Terminal, block_on,
+    Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Streams, Terminal, block_on,
 };
 
 const SOURCE: &str = r#"
 let current: any;
 const results: Record<string, unknown> = {};
 const step = (s: any): unknown => s.done ? { done: true } : { text: s.value.text, bytes: Array.from(s.value.bytes) };
+const word = (index: number): number =>
+  0x30303030 + (index & 63) + ((index & 4032) << 2) + ((index & 258048) << 4) + ((index & 16515072) << 6);
+const placed = (at: number, bytes: Uint8Array): boolean => {
+  const alone = (from: number, to: number): boolean => {
+    for (let index = from; index < to; index += 1) {
+      const place = at + index;
+      if (bytes[index] !== ((word(place >>> 2) >>> ((place & 3) * 8)) & 255)) return false;
+    }
+    return true;
+  };
+  const lead = Math.min(bytes.length, -at & 3);
+  const words = new Uint32Array(bytes.slice(lead, lead + ((bytes.length - lead) & ~3)).buffer);
+  const first = (at + lead) >>> 2;
+  for (let index = 0; index < words.length; index += 1) {
+    if (words[index] !== word(first + index)) return false;
+  }
+  return alone(0, lead) && alone(lead + words.length * 4, bytes.length);
+};
 const orders: Record<string, (order: any) => unknown> = {
   open: (order) => tx.fetch({ url: order.open, method: order.method, headers: order.headers, body: order.body, stream: true }).then((s: any) => {
     current = s;
@@ -50,6 +69,35 @@ const orders: Record<string, (order: any) => unknown> = {
       results.counted = total;
     }
     return total;
+  },
+  check: async () => {
+    results.checked = 0;
+    let total = 0;
+    for await (const chunk of current.body) {
+      if (!placed(total, chunk.bytes)) throw new Error(`the body differs after ${total} bytes`);
+      total += chunk.bytes.length;
+      results.checked = total;
+    }
+    return total;
+  },
+  take: async (order) => {
+    let total = 0;
+    while (total <= order.take) {
+      const step: any = await current.body.next();
+      if (step.done || !placed(total, step.value.bytes)) throw new Error(`the body differs after ${total} bytes`);
+      total += step.value.bytes.length;
+    }
+    return "taken";
+  },
+  leave: async () => {
+    for await (const _ of current.body) break;
+    return "left";
+  },
+  park: async (order) => {
+    current = await tx.fetch({ url: order.park, stream: true });
+    const gate: any = await tx.fetch({ url: order.gate, stream: true });
+    await gate.body.next();
+    return "parked";
   },
   timed: async (order) => {
     const s: any = await tx.fetch({ url: order.timed, stream: true });
@@ -100,6 +148,8 @@ tx.command(async (invocation) => {
 });
 "#;
 
+const BODY: usize = 64 * 1024 * 1024;
+const PATIENCE: Duration = Duration::from_secs(60);
 const PARAMETERS: [&str; 5] = ["body", "headers", "method", "ms", "stream"];
 
 type Trip = Box<dyn FnOnce() + Send>;
@@ -140,7 +190,7 @@ impl Posts {
         self.woken
             .lock()
             .expect("the wakes")
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(PATIENCE)
             .expect("a delivery arrives");
     }
 
@@ -155,6 +205,8 @@ struct Rig {
     isolate: DesktopIsolate,
     posts: Arc<Posts>,
     clock: Manual,
+    notify: Notify,
+    idle: usize,
     _market: TempDir,
 }
 
@@ -166,15 +218,17 @@ impl Rig {
         let count = Arc::new(AtomicU64::new(0));
         let posted = Arc::clone(&count);
         let clock = Manual::default();
-        let engine = Desktop::new("3.0.0-test", Limits::default())
+        let notify: Notify = Arc::new(move || {
+            posted.fetch_add(1, Ordering::SeqCst);
+            let _ = wake.send(());
+        });
+        let limits = Limits {
+            time: PATIENCE,
+            ..Limits::default()
+        };
+        let engine = Desktop::new("3.0.0-test", limits)
             .timing(Arc::new(clock.clone()))
-            .serving(
-                Some(Arc::new(move || {
-                    posted.fetch_add(1, Ordering::SeqCst);
-                    let _ = wake.send(());
-                })),
-                Arc::new(Vec::new),
-            );
+            .serving(Some(Arc::clone(&notify)), Arc::new(Vec::new));
         let isolate = engine
             .start(&Plugin {
                 marketplace: market.path().to_path_buf(),
@@ -183,6 +237,7 @@ impl Rig {
                 ..Plugin::default()
             })
             .expect("the plugin starts");
+        drop(engine);
         Self {
             isolate,
             posts: Arc::new(Posts {
@@ -190,6 +245,8 @@ impl Rig {
                 woken: Mutex::new(woken),
             }),
             clock,
+            idle: Arc::strong_count(&notify),
+            notify,
             _market: market,
         }
     }
@@ -239,6 +296,14 @@ impl Rig {
     fn delivered(&mut self) {
         self.posts.woken();
         self.isolate.resume().expect("the delivery is taken");
+    }
+
+    fn quiet(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        while Arc::strong_count(&self.notify) > self.idle {
+            assert!(Instant::now() < deadline, "a request is still under way");
+            thread::yield_now();
+        }
     }
 
     fn arrived(&mut self, posts: u64) {
@@ -303,15 +368,17 @@ enum Say {
     Raw(Vec<u8>),
     End,
     Hang,
-    Flood,
+    Pour,
     Steady,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Heard {
     Request(String),
+    Stalled(usize),
+    Hung(usize),
+    Poured,
     Closed,
-    Flooded,
 }
 
 struct Source {
@@ -341,9 +408,55 @@ fn chunk(bytes: &[u8]) -> Vec<u8> {
     framed
 }
 
-fn flood(mut stream: &TcpStream) {
-    let block = chunk(&vec![b'x'; CHUNK_BOUND]);
-    while stream.write_all(&block).is_ok() {}
+fn placed(index: usize) -> Vec<u8> {
+    let first = index * CHUNK_BOUND / 4;
+    (first..first + CHUNK_BOUND / 4)
+        .flat_map(|word| {
+            [0, 6, 12, 18].map(|shift| b'0' + u8::try_from(word >> shift & 63).expect("six bits"))
+        })
+        .collect()
+}
+
+fn carried(sent: usize) -> usize {
+    let empty = chunk(&[]).len() + 4;
+    let framed = CHUNK_BOUND + empty;
+    sent / framed * CHUNK_BOUND + (sent % framed).saturating_sub(empty - 2).min(CHUNK_BOUND)
+}
+
+fn waiting(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+fn pour(mut stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<Heard>) -> bool {
+    stream
+        .set_write_timeout(Some(Duration::from_secs(1)))
+        .expect("a write timeout");
+    let frames = (0..BODY / CHUNK_BOUND)
+        .map(|index| chunk(&placed(index)))
+        .chain([b"0\r\n\r\n".to_vec()]);
+    let mut sent = 0;
+    for frame in frames {
+        let mut rest = frame.as_slice();
+        while !rest.is_empty() {
+            match stream.write(rest) {
+                Ok(written) => {
+                    sent += written;
+                    rest = &rest[written..];
+                }
+                Err(error) if waiting(&error) => {
+                    drop(hear.send(Heard::Stalled(carried(sent))));
+                    if said.try_recv().is_ok() {
+                        drop(stream.shutdown(Shutdown::Write));
+                        drop(hear.send(Heard::Hung(carried(sent))));
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+    }
+    drop(hear.send(Heard::Poured));
+    true
 }
 
 fn closed(mut stream: &TcpStream) -> bool {
@@ -351,7 +464,7 @@ fn closed(mut stream: &TcpStream) -> bool {
     match stream.read(&mut byte) {
         Ok(0) => true,
         Ok(_) => false,
-        Err(error) => !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+        Err(error) => !waiting(&error),
     }
 }
 
@@ -373,10 +486,13 @@ fn speak(stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<Hea
                 drop(hear.send(Heard::Closed));
                 return;
             }
-            Ok(Say::Flood) => {
-                flood(stream);
-                drop(hear.send(Heard::Flooded));
-                return;
+            Ok(Say::Pour) => {
+                if !pour(stream, said, hear) {
+                    while !closed(stream) {}
+                    drop(hear.send(Heard::Closed));
+                    return;
+                }
+                Ok(())
             }
             Err(mpsc::TryRecvError::Empty) => Ok(()),
         };
@@ -428,7 +544,7 @@ impl Source {
 
     fn heard(&self) -> Heard {
         self.heard
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(PATIENCE)
             .expect("the source hears something")
     }
 
@@ -439,8 +555,27 @@ impl Source {
         head
     }
 
+    fn held_back(&self) -> usize {
+        let mut last = 0;
+        loop {
+            let Heard::Stalled(written) = self.heard() else {
+                panic!("the server is held back");
+            };
+            if written == last && u64::try_from(written).expect("a size") >= HELD_BOUND {
+                return written;
+            }
+            last = written;
+        }
+    }
+
+    fn settled(&self) -> Heard {
+        iter::repeat_with(|| self.heard())
+            .find(|heard| !matches!(heard, Heard::Stalled(_)))
+            .expect("the source hears without end")
+    }
+
     fn closed(&self) {
-        assert_eq!(self.heard(), Heard::Closed);
+        assert_eq!(self.settled(), Heard::Closed);
     }
 }
 
@@ -640,27 +775,117 @@ fn a_failure_after_the_headers_rejects_the_next_step_naming_the_request() {
 }
 
 #[test]
-fn a_plugin_that_never_reads_fails_its_stream_past_the_held_bound() {
+fn a_server_faster_than_the_plugin_is_held_back_and_its_whole_body_is_read() {
     let source = streaming();
     let mut rig = Rig::new(fetching(&source.origin));
     opened(&mut rig, &source);
-    source.say(Say::Flood);
-    assert_eq!(source.heard(), Heard::Flooded);
+    source.say(Say::Pour);
+    assert!(source.held_back() < BODY);
+    assert_eq!(rig.isolate.resume(), Ok(true));
+    let most = HELD_BOUND + u64::try_from(CHUNK_BOUND).expect("a size");
+    rig.press(&json!({ "check": true }));
+    let mut checked = 0;
+    loop {
+        let now = rig.result("checked").as_u64().expect("a count");
+        assert!(
+            now - checked < most,
+            "{} bytes were held at once",
+            now - checked
+        );
+        checked = now;
+        if rig.result("check") != Value::Null {
+            break;
+        }
+        rig.delivered();
+    }
+    assert_eq!(rig.result("check"), json!({ "ok": BODY }));
+    assert_eq!(source.settled(), Heard::Poured);
+}
+
+fn parked() -> (Source, Rig) {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    source.say(Say::Pour);
+    source.held_back();
     rig.isolate.resume().expect("the deliveries are taken");
-    let failed = rig.act(&json!({ "next": true }));
-    assert_eq!(
-        failed,
-        json!({
-            "error": format!(
-                "tx.fetch failed: the stream from {} held more than {HELD_BOUND} bytes the plugin had not taken",
-                source.url()
-            ),
-            "name": "Error",
-        })
+    (source, rig)
+}
+
+#[test]
+fn closing_or_leaving_a_stream_whose_reading_is_paused_drops_the_connection() {
+    for (leaving, left) in [
+        (json!({ "close": true }), json!({ "ok": "closed" })),
+        (json!({ "return": true }), finished()),
+        (json!({ "leave": true }), json!({ "ok": "left" })),
+    ] {
+        let (source, mut rig) = parked();
+        assert_eq!(rig.act(&leaving), left);
+        source.closed();
+        assert_eq!(rig.act(&json!({ "next": true })), finished());
+    }
+}
+
+#[test]
+fn a_plugin_that_fails_or_is_dropped_while_reading_is_paused_drops_the_connection() {
+    let (source, mut rig) = parked();
+    assert!(
+        rig.isolate
+            .call(
+                Offer::Screen,
+                "key",
+                &[json!({ "key": "{\"fail\": true}" })]
+            )
+            .is_err()
     );
-    assert_eq!(
-        rig.act(&json!({ "close": true })),
-        json!({ "ok": "closed" })
+    source.closed();
+
+    let (source, rig) = parked();
+    drop(rig);
+    source.closed();
+}
+
+#[test]
+fn a_command_that_ends_while_reading_is_paused_drops_the_connection() {
+    let source = streaming();
+    let gate = streaming();
+    let mut rig = Rig::new(Grant {
+        fetch: Origins::Listed(vec![source.origin.clone(), gate.origin.clone()]),
+        ..Grant::default()
+    });
+    let order = json!({ "park": source.url(), "gate": gate.url() });
+    let watching = thread::spawn(move || {
+        source.say(Say::Pour);
+        source.requested();
+        source.held_back();
+        gate.say(Say::End);
+        source
+    });
+    assert_eq!(rig.command(&order), json!({ "park": { "ok": "parked" } }));
+    let source = watching.join().expect("the server is held back");
+    source.closed();
+}
+
+#[test]
+fn a_connection_dropped_while_reading_is_paused_discards_what_is_held_once_it_is_found() {
+    let (source, mut rig) = parked();
+    source.say(Say::Hang);
+    let Heard::Hung(written) = source.settled() else {
+        panic!("the server hangs up");
+    };
+    let past = written - usize::try_from(HELD_BOUND).expect("a size");
+    assert_eq!(rig.act(&json!({ "take": past })), json!({ "ok": "taken" }));
+    source.closed();
+    rig.quiet();
+    rig.isolate.resume().expect("the failure is taken");
+    let failed = rig.act(&json!({ "next": true }));
+    let message = failed["error"].as_str().expect("a message");
+    assert!(
+        message.starts_with(&format!(
+            "tx.fetch failed: the response to {} could not be read",
+            source.url()
+        )),
+        "{message}"
     );
     assert_eq!(rig.act(&json!({ "next": true })), finished());
 }
