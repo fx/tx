@@ -1523,6 +1523,24 @@ fn a_quit_asked_for_as_a_reload_reports_a_handler_still_notifies_the_plugins_it_
 }
 
 #[test]
+fn a_reload_driven_while_a_stop_is_asked_for_is_refused_and_leaves_the_plugin_to_the_stop() {
+    let world = world();
+    let notes = world.plugin("notes", &screen(&writes("draft")));
+    let _notes = world.start(&notes);
+    world.stopping.quit(None);
+    assert_eq!(
+        block_on(world.routed.reload(&notes))
+            .err()
+            .map(|failure| failure.cause),
+        Some(Cause::Stopped)
+    );
+    assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+    assert_eq!(world.log.order(), ["tools/notes draft=0"]);
+    assert_eq!(world.lines(), Vec::<String>::new());
+    assert_eq!(world.started(), ["notes"]);
+}
+
+#[test]
 fn a_stop_asked_for_while_a_provider_starts_keeps_it_out_and_refuses_the_call() {
     let world = world();
     let vault = world.provider(

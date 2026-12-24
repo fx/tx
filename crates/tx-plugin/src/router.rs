@@ -959,6 +959,9 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         async move {
             let (engine, judged) = {
                 let mut pool = routed.pool.borrow_mut();
+                if pool.halted() {
+                    return Err(stopped());
+                }
                 pool.retire(&plugin, &plugin.identity.plugin);
                 (pool.engine.clone(), pool.judged(&plugin))
             };

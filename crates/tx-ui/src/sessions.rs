@@ -195,14 +195,19 @@ impl<E: Engine + Clone> Sessions<E> {
         for session in &mut self.opened {
             session.halted();
         }
-        let about = self
-            .current()
-            .map(|session| session.launch().plugin.identity.clone());
-        let halted = self.engine.halt(about).await;
-        if let Halted::Reload(_) = halted {
+        loop {
+            let about = self
+                .current()
+                .map(|session| session.launch().plugin.identity.clone());
+            let halted = self.engine.halt(about).await;
+            if !matches!(halted, Halted::Reload(_)) {
+                return halted;
+            }
             self.reload().await;
+            if !self.asked() {
+                return halted;
+            }
         }
-        halted
     }
 
     pub fn resized(&mut self, size: Size) {
@@ -364,7 +369,7 @@ impl<E: Engine + Clone> Sessions<E> {
                 let Launch { name, args, .. } = session.launch().clone();
                 let opening = self.directory.open(&name).with(args);
                 if let Opening::Launch(launch) = opening {
-                    session.resize(self.size).await;
+                    session.fit(self.size);
                     session.reload(launch).await;
                     return;
                 }
