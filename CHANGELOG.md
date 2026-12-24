@@ -1,5 +1,32 @@
 # Changelog
 
+## [3.4.0](https://github.com/fx/tx/compare/v3.3.0...v3.4.0) (2026-12-24)
+
+
+### Features
+
+* **plugins:** let a plugin declare a browser module ([#171](https://github.com/fx/tx/issues/171)) ([f6543b8](https://github.com/fx/tx/commit/f6543b859bc7817cc2885b3020611e72a6a1f0b7))
+* **plugins:** let a plugin get a module as JavaScript ([#176](https://github.com/fx/tx/issues/176)) ([5107510](https://github.com/fx/tx/commit/5107510abd20bb9d19debc4a74f56f777234456e))
+* **plugins:** let a plugin list and read installed marketplaces ([#175](https://github.com/fx/tx/issues/175)) ([59830d8](https://github.com/fx/tx/commit/59830d82505bc680bc1bb56f1f696c99f06ffef7))
+* **plugins:** let a plugin update a marketplace ([#180](https://github.com/fx/tx/issues/180)) ([c16ecba](https://github.com/fx/tx/commit/c16ecbacaffd9ae76b224f7e9ea4b4446d184d5e))
+* **updates:** apply one update of a marketplace at a time ([#178](https://github.com/fx/tx/issues/178)) ([a92cc26](https://github.com/fx/tx/commit/a92cc26ea12a9e2b4b9b383ae5a5fb981965d6de))
+* **updates:** validate an update before its checkout moves ([#173](https://github.com/fx/tx/issues/173)) ([6e49a54](https://github.com/fx/tx/commit/6e49a5478788b255a5b4908212e2ff8e72b671c0))
+* **web:** carry arguments in a web address ([#172](https://github.com/fx/tx/issues/172)) ([1042373](https://github.com/fx/tx/commit/1042373ce285ed03f5bb3e4f9f0bd4e3000487b1))
+
+
+### Bug Fixes
+
+* **drive:** make a wait after F8 answer with the reloaded screen ([#181](https://github.com/fx/tx/issues/181)) ([32e87ce](https://github.com/fx/tx/commit/32e87ce486b6cafc441183743cd2a1f1f55e802b))
+* **plugins:** slow a stream to its reader on the desktop ([#184](https://github.com/fx/tx/issues/184)) ([a7af0b8](https://github.com/fx/tx/commit/a7af0b86c33784c9c6c1bf9238b0a123e9c19fc4))
+* **web:** count every line end when locating an error ([#183](https://github.com/fx/tx/issues/183)) ([b477aeb](https://github.com/fx/tx/commit/b477aeb1e56fd3c783238439cd849f755eb340c4))
+* **web:** slow a stream to its reader in the page ([#185](https://github.com/fx/tx/issues/185)) ([9066403](https://github.com/fx/tx/commit/9066403bdd7eec34635b9c084d9eec335fb667d7))
+
+
+### Performance Improvements
+
+* **ui:** deliver waiting results before asking for a description ([#179](https://github.com/fx/tx/issues/179)) ([e2beeab](https://github.com/fx/tx/commit/e2beeab22dcd2854424b4259cea1a0a8b6f47e2a))
+* **ui:** reuse the description when view returns the same frozen object ([#182](https://github.com/fx/tx/issues/182)) ([1456a1b](https://github.com/fx/tx/commit/1456a1b738dc3eb911265ca2225b910b4adea09e))
+
 ## [3.3.0](https://github.com/fx/tx/compare/v3.2.0...v3.3.0) (2026-12-24)
 
 
