@@ -299,11 +299,13 @@ impl Rig {
     }
 
     fn quiet(&self) {
-        let deadline = Instant::now() + PATIENCE;
-        while Arc::strong_count(&self.notify) > self.idle {
-            assert!(Instant::now() < deadline, "a request is still under way");
+        let started = Instant::now();
+        let holders = iter::repeat_with(|| {
             thread::yield_now();
-        }
+            Arc::strong_count(&self.notify)
+        })
+        .find(|holders| *holders == self.idle || started.elapsed() > PATIENCE);
+        assert_eq!(holders, Some(self.idle), "a request is still under way");
     }
 
     fn arrived(&mut self, posts: u64) {
@@ -787,11 +789,8 @@ fn a_server_faster_than_the_plugin_is_held_back_and_its_whole_body_is_read() {
     let mut checked = 0;
     loop {
         let now = rig.result("checked").as_u64().expect("a count");
-        assert!(
-            now - checked < most,
-            "{} bytes were held at once",
-            now - checked
-        );
+        let held = now - checked;
+        assert!(held < most, "{held} bytes were held at once");
         checked = now;
         if rig.result("check") != Value::Null {
             break;
