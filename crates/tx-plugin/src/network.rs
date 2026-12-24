@@ -523,11 +523,12 @@ async fn pump(id: u32, mut body: Incoming, tap: Arc<Tap>, post: Post, held: u64)
         send(Flow::Part, Ok(piece.delivery()));
     };
     let mut splitter = Splitter::default();
-    while tap.below(held).await.is_some()
-        && let Some(read) = tap.until(frame(&mut body)).await
-    {
+    while let Some(read) = tap.until(frame(&mut body)).await {
         match read {
             Some(Ok(bytes)) => {
+                if !bytes.is_empty() && tap.below(held).await.is_none() {
+                    break;
+                }
                 tap.arrived(bytes.len());
                 splitter.push(&bytes).into_iter().for_each(part);
             }
@@ -573,6 +574,7 @@ mod tests {
         runtime::Builder,
         sync::{Semaphore, watch},
         task::{JoinHandle, yield_now},
+        time::timeout,
     };
 
     use super::{
@@ -968,6 +970,36 @@ mod tests {
     }
 
     #[test]
+    fn an_unread_body_that_just_fills_a_bound_is_known_to_have_arrived_whole() {
+        let sized = format!(
+            "content-length: {CHUNK_BOUND}\r\n\r\n{}",
+            "x".repeat(CHUNK_BOUND)
+        );
+        let chunked = format!(
+            "transfer-encoding: chunked\r\n\r\n{}0\r\na: b\r\n\r\n",
+            "1\r\nx\r\n".repeat(QUEUED_BOUND)
+        );
+        for body in [sized, chunked] {
+            let (post, arrivals) = Post::detached();
+            let (_phase, watched) = watch::channel(Phase::Open);
+            let mut porter = porter(post, watched);
+            porter.reception.held = u64::try_from(CHUNK_BOUND).expect("a length");
+            run(async {
+                let next = "GET /next HTTP/1.1\r\nhost: a\r\n\r\n";
+                let head = "POST / HTTP/1.1\r\nhost: a\r\n";
+                let (_client, wire) = wired(format!("{head}{body}{next}")).await;
+                let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+                let ended = timeout(PATIENCE, asked(&arrivals, Flow::Ended)).await;
+                assert!(ended.expect("the end").completion.outcome.is_ok());
+                accepted.said.send(empty()).expect("it is answered");
+                let next = timeout(PATIENCE, asked(&arrivals, Flow::Request)).await;
+                assert!(next.is_ok());
+                conversing.abort();
+            });
+        }
+    }
+
+    #[test]
     fn a_body_of_tiny_chunks_is_read_only_while_few_enough_wait_for_the_plugin() {
         let (post, arrivals) = Post::detached();
         let (_phase, watched) = watch::channel(Phase::Open);
@@ -1100,13 +1132,14 @@ mod tests {
     #[test]
     fn a_body_the_plugin_left_is_read_to_its_end_before_the_next_request() {
         let next = "GET /next HTTP/1.1\r\nhost: a\r\n\r\n";
-        for (rest, whole) in [("2\r\nok\r\n0\r\n\r\n", true), ("nope\r\n", false)] {
+        let chunks = "2\r\nab\r\n".repeat(3);
+        for (rest, whole) in [("0\r\n\r\n", true), ("nope\r\n", false)] {
             let (post, arrivals) = Post::detached();
             let (_phase, watched) = watch::channel(Phase::Open);
             let porter = porter(post, watched);
             run(async {
                 let (mut client, wire) = wired(&format!(
-                    "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n2\r\nab\r\n{rest}{next}"
+                    "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n{chunks}{rest}{next}"
                 ))
                 .await;
                 let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
