@@ -510,12 +510,15 @@ const EVERY: Option<&[&str]> = Some(&["demo", "tools", "broken"]);
 struct Stock {
     asked: AtomicUsize,
     lists: &'static [Option<&'static [&'static str]>],
+    hold: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 impl Library for Stock {
     fn list(&self) -> Result<Value, String> {
-        let names = self.lists[self.asked.fetch_add(1, Ordering::SeqCst)]
-            .ok_or("the marketplaces cannot be read")?;
+        let names = self.lists[self.asked.fetch_add(1, Ordering::SeqCst)];
+        let hold = self.hold.lock().expect("the hold").take();
+        for () in hold.iter().flatten().take(2) {}
+        let names = names.ok_or("the marketplaces cannot be read")?;
         let manifest: Value =
             serde_json::from_slice(&fs::read(demo().join(".tx/config.json")).expect("a manifest"))
                 .expect("JSON");
@@ -559,6 +562,13 @@ impl Library for Stock {
 fn listing(
     lists: &'static [Option<&'static [&'static str]>],
 ) -> (Session<Desktop>, mpsc::Receiver<()>) {
+    holding(lists, None)
+}
+
+fn holding(
+    lists: &'static [Option<&'static [&'static str]>],
+    hold: Option<mpsc::Receiver<()>>,
+) -> (Session<Desktop>, mpsc::Receiver<()>) {
     let (wake, woken) = mpsc::channel();
     let engine = Desktop::new("3.0.0-test", Limits::default())
         .serving(
@@ -570,6 +580,7 @@ fn listing(
         .reading(Arc::new(Stock {
             asked: AtomicUsize::new(0),
             lists,
+            hold: Mutex::new(hold),
         }));
     let session = block_on(Session::open(
         engine,
@@ -637,8 +648,29 @@ fn the_demonstration_keeps_the_marketplace_chosen_when_the_list_changes() {
 }
 
 #[test]
+fn the_demonstration_ignores_a_list_answered_after_a_newer_one() {
+    const FAILED: &str = "tx.marketplaces.list failed: the marketplaces";
+    let cases: [(&'static [_], _); 2] =
+        [(&[EVERY, None], FAILED), (&[None, EVERY], "> demo live ")];
+    for (lists, newest) in cases {
+        let (step, hold) = mpsc::sync_channel(0);
+        let (mut session, woken) = holding(lists, Some(hold));
+        step.send(()).expect("the first list is asked for");
+        keys(&mut session, &["r"]);
+        while !session.frame().text()[1].contains(newest) {
+            arrive(&mut session, &woken, "the second list is answered");
+        }
+        while woken.try_recv().is_ok() {}
+        step.send(()).expect("the first list is waiting");
+        arrive(&mut session, &woken, "the first list is answered");
+        let text = session.frame().text();
+        assert!(text[1].contains(newest), "{text:?}");
+    }
+}
+
+#[test]
 fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() {
-    let (mut session, woken) = listing(&[EVERY, EVERY, EVERY, None]);
+    let (mut session, woken) = listing(&[EVERY, Some(&["demo", "tools"]), EVERY, None]);
     assert_eq!(session.failure(), None);
     assert!(session.frame().text()[1].starts_with("│listing the installed marketplaces"));
     woken.recv().expect("the list completes");
@@ -655,15 +687,22 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         "{text:?}"
     );
     let pressed = |name: &str| press(name, None, Modifiers::default()).expect("a known key");
-    for (key, expected) in [
-        ("up", "demo: nothing to move, at 0123456"),
-        ("down", "tools: moved to 9876543; pinned"),
-        ("down", "tx.marketplaces.update failed: it is blocked"),
+    for (key, expected, broken) in [
+        ("up", "demo: nothing to move, at 0123456", false),
+        ("down", "tools: moved to 9876543; pinned", true),
+        ("down", "tx.marketplaces.update failed: it is blocked", true),
     ] {
         block_on(session.press(&pressed(key)));
         block_on(session.press(&pressed("u")));
-        while !session.frame().text().join("\n").contains(expected) {
-            arrive(&mut session, &woken, "the update is answered");
+        while {
+            let text = session.frame().text().join("\n");
+            !text.contains(expected) || text.contains("broken commit unknown") != broken
+        } {
+            arrive(
+                &mut session,
+                &woken,
+                "the update and the list after it are answered",
+            );
         }
     }
     for expected in [

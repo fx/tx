@@ -4,6 +4,7 @@ let marketplaces: readonly InstalledMarketplace[] = [];
 let status = "listing the installed marketplaces";
 let shown = "";
 let turn = 0;
+let looked = 0;
 let picked = 0;
 let wanted: string | undefined;
 let updated = "";
@@ -149,8 +150,13 @@ const pick = (index: number): void => {
 };
 
 const look = (): void => {
+  looked += 1;
+  const asked = looked;
   tx.marketplaces.list().then(
     (listed) => {
+      if (looked !== asked) {
+        return;
+      }
       const kept = listed.findIndex(({ name }) => name === wanted);
       marketplaces = listed;
       if (kept < 0) {
@@ -161,6 +167,9 @@ const look = (): void => {
       status = "no marketplace is installed";
     },
     (error: unknown) => {
+      if (looked !== asked) {
+        return;
+      }
       marketplaces = [];
       status = String(error);
     },
