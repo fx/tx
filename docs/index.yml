@@ -705,3 +705,10 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0053", "0074", "0084"]
+  - id: "0086"
+    name: let-a-plugin-declare-a-browser-module
+    path: changes/0086-let-a-plugin-declare-a-browser-module.md
+    description: Let a manifest name a plugin's browser module, style sheets and type declarations in web, beside or in place of entry, for pages other plugins serve; the host installs, checks and updates those files and never runs them, and a plugin with no entry has no screen or command and offers no functions to tx.use
+    spec: plugin-system
+    status: draft
+    depends_on: ["0051", "0052", "0060"]
