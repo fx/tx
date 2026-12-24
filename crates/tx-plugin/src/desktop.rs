@@ -3,6 +3,7 @@ use std::{
     collections::HashMap,
     convert::identity,
     future,
+    iter::once,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -31,7 +32,7 @@ use crate::{
     sleep::Clock,
     speaker::System,
     stop::{Stop, stopped},
-    strip::{Language, Stripped, strip},
+    strip::{Language, Lines, Stripped, line_ends, number, strip},
     text::Utf8,
 };
 
@@ -59,6 +60,7 @@ const INVOCATION: &str = include_str!("invocation.ts");
 const INVOCATION_NAME: &str = "tx:invocation";
 const AMBIENT: [&str; 4] = ["InternalError", "queueMicrotask", "atob", "btoa"];
 const CUT: &str = "tx stopped the plugin";
+const SEPARATORS: [char; 2] = ['\u{2028}', '\u{2029}'];
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const UNFINISHED: &str =
     "the entry module did not finish evaluating: it awaits something that never settles";
@@ -323,9 +325,19 @@ impl Modules {
     }
 
     fn locate(&self, stack: &str) -> Option<Position> {
-        frames(stack)
-            .find_map(|(file, line, column)| self.stripped.get(file)?.original(line, column))
+        frames(stack).find_map(|(file, line, column)| {
+            let stripped = self.stripped.get(file)?;
+            let place = generated(&stripped.code, file, line, column)?;
+            stripped.original(place.line, place.column)
+        })
     }
+}
+
+fn generated(code: &str, file: &str, line: u32, column: u32) -> Option<Position> {
+    let starts = line_ends(code).filter(|end| !code[..*end].ends_with(SEPARATORS));
+    let start = once(0).chain(starts).nth(line.checked_sub(1)? as usize)?;
+    let offset = code.floor_char_boundary(start + column.saturating_sub(1) as usize);
+    Some(Lines::new(code).position(file, number(offset)))
 }
 
 type Shared = Rc<RefCell<Modules>>;

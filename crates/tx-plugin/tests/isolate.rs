@@ -868,6 +868,72 @@ fn every_line_end_of_the_language_counts_the_same_in_every_position() {
 }
 
 #[test]
+fn a_line_separator_or_wide_text_does_not_move_an_error_on_the_desktop() {
+    let first = "export const first = 1;";
+    let late = "throw new Error(\"late\");";
+    let nested = "${(() => { throw new Error(\"late\"); })()}";
+    for (source, line, column) in [
+        (
+            format!("{first}\nexport const text = `one\u{2028}two\u{2028}three`;\n{late}\n"),
+            5,
+            11,
+        ),
+        (
+            format!("{first}\nexport const text = `one\u{2029}two\u{2029}three`;\n{late}\n"),
+            5,
+            11,
+        ),
+        (
+            format!("\"one\u{2028}two\u{2028}three\";\n{first}\n{late}\n"),
+            5,
+            11,
+        ),
+        (
+            format!("\"one\u{2029}two\u{2029}three\";\n{first}\n{late}\n"),
+            5,
+            11,
+        ),
+        (
+            format!("\"one\\\rtwo\\\rthree\";\n{first}\n{late}\n"),
+            5,
+            11,
+        ),
+        (
+            format!("\"one\\\r\ntwo\\\r\nthree\";\n{first}\n{late}\n"),
+            5,
+            11,
+        ),
+        (
+            format!("{first}\nexport const text = `one\u{2028}two{nested}`;\n"),
+            3,
+            25,
+        ),
+        (
+            format!("{first}\nexport const text = `one\u{2028}two${{missing}}`;\n"),
+            3,
+            6,
+        ),
+        (
+            format!("{first}\nexport const text = `one\u{2029}é😀${{missing}}${{first}}`;\n"),
+            3,
+            6,
+        ),
+        (
+            format!("{first}\nexport const text = \"é😀é😀é😀é😀\" + missing + first;\n"),
+            2,
+            38,
+        ),
+    ] {
+        let failure = single(&source).failure("index.ts");
+        assert_eq!(
+            failure.position,
+            Some(position("index.ts", line, column)),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn thrown_values_that_are_not_errors_are_described() {
     assert_eq!(
         single("throw \"plain text\";\n")
