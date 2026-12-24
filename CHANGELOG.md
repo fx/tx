@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.3.0](https://github.com/fx/tx/compare/v3.2.0...v3.3.0) (2026-12-24)
+
+
+### Features
+
+* **ui:** deliver the mouse wheel to plugins ([#163](https://github.com/fx/tx/issues/163)) ([8f91a94](https://github.com/fx/tx/commit/8f91a94277aff72474a8b3ad05dcc2fd45a8ad18))
+
+
+### Performance Improvements
+
+* **plugin:** check and copy plain data in one walk ([#164](https://github.com/fx/tx/issues/164)) ([552284f](https://github.com/fx/tx/commit/552284f56b183668b83fd3ceb19136ba9d01473d))
+
 ## [3.2.0](https://github.com/fx/tx/compare/v3.1.0...v3.2.0) (2026-12-20)
 
 
