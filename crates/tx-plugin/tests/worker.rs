@@ -782,12 +782,11 @@ fn arguments_of(arguments: &Value) -> Vec<Value> {
     arguments.as_array().cloned().unwrap_or_default()
 }
 
-fn parity_with(
+fn parity(
     files: &[(&str, &str)],
-    limits: Limits,
     calls: &[Call<'_>],
 ) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
-    let (started, replies) = on_desktop(files, "index.ts", limits, calls);
+    let (started, replies) = on_desktop(files, "index.ts", Limits::default(), calls);
     let desktop = (
         started.map_err(unpositioned_in_time),
         replies
@@ -795,7 +794,7 @@ fn parity_with(
             .map(|reply| reply.map_err(unpositioned_in_time))
             .collect::<Vec<_>>(),
     );
-    let web = on_the_web(files, "index.ts", limits, calls);
+    let web = on_the_web(files, "index.ts", Limits::default(), calls);
     assert_eq!(
         web, desktop,
         "the web and the desktop disagree on {files:?}"
@@ -812,13 +811,6 @@ fn unpositioned_in_time(failure: Failure) -> Failure {
     } else {
         failure
     }
-}
-
-fn parity(
-    files: &[(&str, &str)],
-    calls: &[Call<'_>],
-) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
-    parity_with(files, Limits::default(), calls)
 }
 
 fn start_failure(files: &[(&str, &str)]) -> Failure {
@@ -1626,30 +1618,26 @@ fn results_cross_as_plain_data_as_on_the_desktop() {
 
 #[test]
 fn a_run_past_the_time_bound_is_stopped_as_on_the_desktop() {
-    let limits = Limits {
-        time: Duration::from_millis(50),
-        ..Limits::default()
-    };
-    let (_, replies) = parity_with(
+    let (_, replies) = parity(
         &[("index.ts", "tx.command(() => { for (;;) {} });\n")],
-        limits,
         &[(Offer::Command, "", json!([]))],
     );
     assert_eq!(
         replies[0].as_ref().map_err(|failure| failure.cause),
         Err(Cause::Time)
     );
-    let start = parity_with(&[("index.ts", "for (;;) {}\n")], limits, &[]).0;
+    let start = parity(&[("index.ts", "for (;;) {}\n")], &[]).0;
     assert_eq!(start.map_err(|failure| failure.cause), Err(Cause::Time));
 }
 
 #[test]
 fn the_time_a_worker_takes_to_start_is_not_charged_to_the_time_bound() {
-    let limits = Limits {
-        time: Duration::from_millis(50),
-        ..Limits::default()
-    };
-    let setup = "const Pair = globalThis.MessageChannel; globalThis.MessageChannel = class { constructor() { const end = Date.now() + 200; while (Date.now() < end) {} return new Pair(); } };";
+    let limits = Limits::default();
+    let slow = limits.time + Duration::from_millis(200);
+    let setup = &format!(
+        "const Pair = globalThis.MessageChannel; globalThis.MessageChannel = class {{ constructor() {{ const end = Date.now() + {}; while (Date.now() < end) {{}} return new Pair(); }} }};",
+        slow.as_millis()
+    );
     let script = prepared(&[("index.ts", "tx.command(() => 1);\n")]);
     let mut page = Page::boot(script, limits, setup).expect("the plugin starts");
     assert_eq!(
@@ -1674,10 +1662,7 @@ fn spawned(source: &str, limits: Limits, setup: &str) -> Result<Page, Failure> {
 
 #[test]
 fn the_entry_module_waits_for_the_page_to_begin_and_a_late_beginning_is_not_charged() {
-    let limits = Limits {
-        time: Duration::from_millis(50),
-        ..Limits::default()
-    };
+    let limits = Limits::default();
     let mut page = spawned(
         "tx.fetch({ url: \"https://example.com/\" }).catch(() => undefined);\ntx.command(() => 1);\n",
         limits,
@@ -1685,7 +1670,7 @@ fn the_entry_module_waits_for_the_page_to_begin_and_a_late_beginning_is_not_char
     )
     .expect("the worker reports ready");
     assert_eq!(page.asked, []);
-    std::thread::sleep(limits.time * 4);
+    std::thread::sleep(limits.time + Duration::from_millis(200));
     page.begun().expect("the plugin starts");
     assert_eq!(page.asked.len(), 1);
     assert_eq!(page.asked[0].kind, "fetch");
@@ -3224,10 +3209,7 @@ fn awaiting(source: &str, grant: Grant) -> Result<Page, Failure> {
     Page::granted(
         &[("index.ts", source)],
         "index.ts",
-        Limits {
-            time: Duration::from_millis(200),
-            ..Limits::default()
-        },
+        Limits::default(),
         Gate::new(grant, Target::Web),
     )
 }

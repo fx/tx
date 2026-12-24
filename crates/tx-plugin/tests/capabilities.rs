@@ -1507,20 +1507,14 @@ fn a_rejection_left_unhandled_after_a_completion_fails_the_plugin() {
 fn loaded(grant: Grant, source: &str) -> Result<DesktopIsolate, tx_plugin::Failure> {
     let market = tempfile::tempdir().expect("a temporary directory");
     fs::write(market.path().join("index.ts"), source).expect("the entry is written");
-    Desktop::new(
-        "3.0.0-test",
-        Limits {
-            time: Duration::from_millis(200),
-            ..Limits::default()
-        },
-    )
-    .serving(None, Arc::new(listing))
-    .start(&Plugin {
-        marketplace: market.path().to_path_buf(),
-        entry: Some(String::from("index.ts")),
-        grant,
-        ..Plugin::default()
-    })
+    Desktop::new("3.0.0-test", Limits::default())
+        .serving(None, Arc::new(listing))
+        .start(&Plugin {
+            marketplace: market.path().to_path_buf(),
+            entry: Some(String::from("index.ts")),
+            grant,
+            ..Plugin::default()
+        })
 }
 
 const AWAITED: &str = r#"
