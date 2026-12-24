@@ -15,7 +15,7 @@ const intrinsic = Object.freeze({
   objectPrototype: Object.prototype,
 });
 
-type Checked = readonly [string | undefined, unknown];
+const noArguments: readonly unknown[] = Object.freeze([]);
 
 interface Depth {
   readonly levels: number;
@@ -28,7 +28,16 @@ interface Copy {
   [key: string]: unknown;
 }
 
-const refused = (path: string, reason: string): Checked => [`${path} ${reason}`, undefined];
+type Leaf = (value: unknown) => string | undefined;
+
+interface Walk {
+  readonly holding: object[];
+  readonly depth: Depth;
+  readonly leaf: Leaf | undefined;
+  inexact: boolean;
+  reason: string | undefined;
+  path: string;
+}
 
 const primitive = (value: unknown): string | undefined => {
   if (typeof value === "function") {
@@ -62,12 +71,16 @@ const contains = (holding: readonly object[], value: object): boolean => {
   return false;
 };
 
+const isIndex = (name: string, length: number): boolean => {
+  const value = intrinsic.number(name);
+  return `${value}` === name && value % 1 === 0 && value >= 0 && !(value >= length);
+};
+
 const indexed = (names: readonly string[], length: number): boolean => {
   let position = 0;
   while (position < names.length) {
     const name = names[position] ?? "";
-    const index = intrinsic.number(name);
-    if (`${index}` !== name || index % 1 !== 0 || index < 0 || index >= length) {
+    if ((name !== `${position}` || position >= length) && !isIndex(name, length)) {
       return false;
     }
     position += 1;
@@ -75,138 +88,163 @@ const indexed = (names: readonly string[], length: number): boolean => {
   return true;
 };
 
-const listed = (value: object, path: string, holding: object[], depth: Depth): Checked => {
+const listed = (value: object, walk: Walk): unknown => {
   const length: unknown = intrinsic.read(value, "length");
   if (typeof length !== "number" || !indexed(intrinsic.keys(value), length)) {
-    return refused(path, "is not a plain array");
+    walk.reason = "is not a plain array";
+    return undefined;
   }
   const copy: unknown[] = [];
   intrinsic.detach(copy, null);
-  for (let index = 0; index < length; index += 1) {
-    const checked = plain(intrinsic.read(value, index), `${path}[${index}]`, holding, depth);
-    if (checked[0] !== undefined) {
-      return checked;
+  for (let position = 0; position < length; position += 1) {
+    copy[position] = plain(intrinsic.read(value, position), walk);
+    if (walk.reason !== undefined) {
+      walk.path = `[${position}]${walk.path}`;
+      return undefined;
     }
-    copy[index] = checked[1];
   }
-  return [undefined, copy];
+  return copy;
 };
 
-const named = (value: object, path: string, holding: object[], depth: Depth): Checked => {
+const named = (value: object, walk: Walk): unknown => {
   const names = intrinsic.keys(value);
   const copy: Copy = intrinsic.create(null);
-  let index = 0;
-  while (index < names.length) {
-    const name = names[index] ?? "";
-    const checked = plain(intrinsic.read(value, name), `${path}.${name}`, holding, depth);
-    if (checked[0] !== undefined) {
-      return checked;
+  let position = 0;
+  while (position < names.length) {
+    const name = names[position] ?? "";
+    if (walk.leaf?.(name) !== undefined) {
+      walk.inexact = true;
     }
-    copy[name] = checked[1];
-    index += 1;
+    copy[name] = plain(intrinsic.read(value, name), walk);
+    if (walk.reason !== undefined) {
+      walk.path = `.${name}${walk.path}`;
+      return undefined;
+    }
+    position += 1;
   }
-  return [undefined, copy];
+  return copy;
 };
 
-const structure = (value: object, path: string, holding: object[], depth: Depth): Checked => {
+const refusal = (value: object, walk: Walk): string | undefined => {
+  if (walk.holding.length >= walk.depth.levels) {
+    return walk.depth.reason;
+  }
+  if (contains(walk.holding, value)) {
+    return "refers to a node that contains it";
+  }
   const prototype: object | null = intrinsic.prototypeOf(value);
   if (intrinsic.isArray(value)) {
     if (prototype !== intrinsic.arrayPrototype) {
-      return refused(path, "is not a plain array");
+      return "is not a plain array";
     }
-    return listed(value, path, holding, depth);
+  } else if (prototype !== intrinsic.objectPrototype && prototype !== null) {
+    return construction(prototype);
   }
-  if (prototype !== intrinsic.objectPrototype && prototype !== null) {
-    return refused(path, construction(prototype));
-  }
-  return named(value, path, holding, depth);
+  return undefined;
 };
 
-function plain(value: unknown, path: string, holding: object[], depth: Depth): Checked {
-  const kind = primitive(value);
-  if (kind !== undefined) {
-    return refused(path, kind);
+function plain(value: unknown, walk: Walk): unknown {
+  if (typeof value !== "object" || value === null) {
+    walk.reason = primitive(value);
+    if (walk.leaf?.(value) !== undefined) {
+      walk.inexact = true;
+    }
+    return value;
+  }
+  walk.reason = refusal(value, walk);
+  if (walk.reason !== undefined) {
+    return undefined;
+  }
+  walk.holding[walk.holding.length] = value;
+  let copy: unknown;
+  if (intrinsic.isArray(value)) {
+    copy = listed(value, walk);
+  } else {
+    copy = named(value, walk);
+  }
+  walk.holding.length -= 1;
+  return copy;
+}
+
+const json: Leaf = (value: unknown): string | undefined => {
+  if (value === undefined) {
+    return "is undefined";
+  }
+  if (typeof value === "number" && !intrinsic.finite(value)) {
+    return "is not a finite number";
+  }
+  return undefined;
+};
+
+const exact: Leaf = (value: unknown): string | undefined => {
+  if (typeof value === "string") {
+    if (!intrinsic.apply(intrinsic.wellFormed, value, noArguments)) {
+      return "holds an unpaired surrogate";
+    }
+    return undefined;
+  }
+  if (typeof value === "number" && intrinsic.same(value, -0)) {
+    return "is negative zero";
+  }
+  return json(value);
+};
+
+const unrepresented = (value: unknown, path: string, leaf: Leaf): string | undefined => {
+  const found = leaf(value);
+  if (found !== undefined) {
+    return `${path} ${found}`;
   }
   if (typeof value !== "object" || value === null) {
-    return [undefined, value];
+    return undefined;
   }
-  if (holding.length >= depth.levels) {
-    return refused(path, depth.reason);
+  const inArray = intrinsic.isArray(value);
+  const names = intrinsic.keys(value);
+  let position = 0;
+  while (position < names.length) {
+    const name = names[position] ?? "";
+    const key = leaf(name);
+    if (key !== undefined) {
+      return `a key of ${path} ${key}`;
+    }
+    let inner = `${path}.${name}`;
+    if (inArray) {
+      inner = `${path}[${name}]`;
+    }
+    const problem = unrepresented(intrinsic.read(value, name), inner, leaf);
+    if (problem !== undefined) {
+      return problem;
+    }
+    position += 1;
   }
-  if (contains(holding, value)) {
-    return refused(path, "refers to a node that contains it");
-  }
-  holding[holding.length] = value;
-  const checked = structure(value, path, holding, depth);
-  holding.length -= 1;
-  return checked;
-}
+  return undefined;
+};
 
 interface Copied {
   problem: string | undefined;
   copy: unknown;
 }
 
-type Leaf = (value: unknown, path: string) => string | undefined;
-
-const json: Leaf = (value: unknown, path: string): string | undefined => {
-  if (value === undefined) {
-    return `${path} is undefined`;
-  }
-  if (typeof value === "number" && !intrinsic.finite(value)) {
-    return `${path} is not a finite number`;
-  }
-  return undefined;
-};
-
-const exact: Leaf = (value, path) => {
-  if (typeof value === "number" && intrinsic.same(value, -0)) {
-    return `${path} is negative zero`;
-  }
-  if (typeof value === "string" && !intrinsic.apply(intrinsic.wellFormed, value, [])) {
-    return `${path} holds an unpaired surrogate`;
-  }
-  return json(value, path);
-};
-
-const unrepresented = (value: unknown, path: string, leaf: Leaf): string | undefined => {
-  const found = leaf(value, path);
-  if (found !== undefined || typeof value !== "object" || value === null) {
-    return found;
-  }
-  const inArray = intrinsic.isArray(value);
-  for (const name of intrinsic.keys(value)) {
-    let inner = `${path}.${name}`;
-    if (inArray) {
-      inner = `${path}[${name}]`;
-    }
-    const problem =
-      leaf(name, `a key of ${path}`) ?? unrepresented(intrinsic.read(value, name), inner, leaf);
-    if (problem !== undefined) {
-      return problem;
-    }
-  }
-  return undefined;
-};
-
-const bounded = (value: unknown, path: string, depth: Depth): Copied => {
-  const checked = plain(value, path, [], depth);
+const walked = (value: unknown, path: string, depth: Depth, leaf?: Leaf): Copied => {
+  const walk: Walk = { holding: [], depth, leaf, inexact: false, reason: undefined, path: "" };
+  const copy = plain(value, walk);
   const result: Copied = intrinsic.create(null);
-  result.problem = checked[0];
-  result.copy = checked[1];
+  result.problem = undefined;
+  result.copy = undefined;
+  if (walk.reason !== undefined) {
+    result.problem = `${path}${walk.path} ${walk.reason}`;
+    return result;
+  }
+  result.copy = copy;
+  if (leaf !== undefined && walk.inexact) {
+    result.problem = unrepresented(copy, path, leaf);
+  }
   return result;
 };
 
-export const copied = (value: unknown, path = "root"): Copied => bounded(value, path, unbounded);
+export const copied = (value: unknown, path = "root"): Copied => walked(value, path, unbounded);
 
-export const stored = (value: unknown, path = "root"): Copied => {
-  const result = copied(value, path);
-  result.problem ??= unrepresented(result.copy, path, json);
-  return result;
-};
+export const stored = (value: unknown, path = "root"): Copied =>
+  walked(value, path, unbounded, json);
 
-export const carried = (value: unknown, path: string, depth: Depth): Copied => {
-  const result = bounded(value, path, depth);
-  result.problem ??= unrepresented(result.copy, path, exact);
-  return result;
-};
+export const carried = (value: unknown, path: string, depth: Depth): Copied =>
+  walked(value, path, depth, exact);
