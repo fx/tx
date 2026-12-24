@@ -93,12 +93,14 @@ impl Rig {
         while !self.text().iter().any(|line| line.contains(shown)) {
             if let Some(mark) = self.session.paced() {
                 block_on(self.session.drawn(mark));
+                block_on(self.session.describe());
                 continue;
             }
             self.woken
                 .recv_timeout(Duration::from_secs(10))
                 .unwrap_or_else(|_| panic!("{shown:?} is never shown: {:?}", self.text()));
             block_on(self.session.resume());
+            block_on(self.session.describe());
         }
     }
 }
@@ -280,6 +282,7 @@ impl Rig {
             .recv_timeout(Duration::from_secs(10))
             .expect("the older request completes");
         block_on(self.session.resume());
+        block_on(self.session.describe());
     }
 }
 

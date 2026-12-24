@@ -201,6 +201,8 @@ pub struct Session<E: Engine> {
     composed: Duration,
     hidden: bool,
     pacing: Option<u64>,
+    outdated: Option<Duration>,
+    described: u64,
     opens: Vec<String>,
     proportions: Proportions,
     run: u64,
@@ -254,6 +256,8 @@ impl<E: Engine> Session<E> {
             composed: Duration::ZERO,
             hidden: false,
             pacing: None,
+            outdated: None,
+            described: mark(),
             opens: Vec::new(),
             proportions: Proportions::default(),
             run: mark(),
@@ -438,15 +442,21 @@ impl<E: Engine> Session<E> {
     }
 
     pub async fn resume(&mut self) -> bool {
+        self.resume_since(self.clock.now()).await
+    }
+
+    pub async fn resume_since(&mut self, since: Duration) -> bool {
         let now = self.clock.now();
         let Shown::Running(running) = &mut self.shown else {
             return false;
         };
-        match running.isolate.resume().await {
+        let resumed = match running.isolate.resume().await {
+            Ok(true) => Self::asked(running, now).await.map(|()| true),
+            resumed => resumed,
+        };
+        match resumed {
             Ok(true) => {
-                let outcome = Self::asked(running, now).await;
-                self.after(outcome).await;
-                self.pace();
+                self.outdate(since).await;
                 true
             }
             Ok(false) => false,
@@ -454,6 +464,29 @@ impl<E: Engine> Session<E> {
                 self.fail(failure);
                 true
             }
+        }
+    }
+
+    async fn outdate(&mut self, since: Duration) {
+        self.outdated.get_or_insert(since);
+        if self.hidden || self.stopping() {
+            self.view().await;
+        }
+    }
+
+    #[must_use]
+    pub fn outdated(&self) -> Option<Duration> {
+        self.outdated
+    }
+
+    #[must_use]
+    pub fn described(&self) -> u64 {
+        self.described
+    }
+
+    pub async fn describe(&mut self) {
+        if self.outdated.is_some() {
+            self.view().await;
         }
     }
 
@@ -514,7 +547,11 @@ impl<E: Engine> Session<E> {
 
     pub fn measure(&mut self, cell: Dimensions) {
         if self.proportions.measure(cell) && !self.hidden {
+            let before = self.frame.clone();
             self.recompose(self.clock.now());
+            if self.frame != before {
+                self.described = mark();
+            }
         }
     }
 
@@ -784,9 +821,16 @@ impl<E: Engine> Session<E> {
     }
 
     async fn view(&mut self) {
+        self.outdated = None;
+        self.redescribe().await;
+        self.pace();
+    }
+
+    async fn redescribe(&mut self) {
         if self.hidden || self.stopping() {
             return;
         }
+        self.described = mark();
         let now = self.clock.now();
         let running = match &mut self.shown {
             Shown::Running(running) => running,
@@ -872,7 +916,9 @@ impl<E: Engine> Session<E> {
         let shown = diagnostic(&self.launch.name, &failure, marketplace, self.size);
         self.shown = Shown::Failed(failure);
         self.pacing = None;
+        self.outdated = None;
         if !stopping {
+            self.described = mark();
             self.frame = layout(&shown, self.size, &Theme::DEFAULT);
         }
     }

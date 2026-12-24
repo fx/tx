@@ -747,3 +747,10 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0085"]
+  - id: "0091"
+    name: deliver-waiting-results-before-asking-again
+    path: changes/0091-deliver-waiting-results-before-asking-again.md
+    description: Deliver the asynchronous results already waiting before asking a plugin for its next description, within a bound so a steady stream still shows its progress unless input is found waiting, and handle a key, paste or pointer event found waiting before a description only a result asked for
+    spec: ui
+    status: complete
+    depends_on: ["0065", "0075"]

@@ -1461,6 +1461,119 @@ fn the_loop_wakes_a_plugin_whose_sleep_has_ended_and_draws_it() {
     assert_eq!(seen, ["asleep", "awake"]);
 }
 
+const SWITCHING: &str = r#"let count = 0;
+const tick = async (): Promise<void> => {
+  for (;;) {
+    await tx.sleep(1000);
+    count += 1;
+  }
+};
+void tick();
+const field = (id: string, focus: boolean) => ({
+  type: "input",
+  id,
+  focus,
+  request: { message: id },
+  keyHints: false,
+});
+tx.mount({
+  view: (size: Size) => ({
+    type: "col",
+    children: [
+      { type: "text", text: `count ${count}` },
+      field("one", size.columns <= 40),
+      field("two", size.columns > 40),
+    ],
+  }) as unknown as Node,
+});
+"#;
+
+fn fields(update: &Update) -> (String, Vec<String>, bool) {
+    let lines = update.frame.text();
+    let entered = lines
+        .iter()
+        .filter(|line| line.contains('│'))
+        .map(|line| line.replace('│', "").trim().to_owned())
+        .collect();
+    (lines[0].trim_end().to_owned(), entered, update.answered)
+}
+
+struct Hurried {
+    clock: Atomic,
+    script: VecDeque<(u64, Message)>,
+}
+
+impl Hurried {
+    fn next(&mut self) -> Option<Waited> {
+        let (after, message) = self.script.pop_front()?;
+        self.clock.0.fetch_add(after, Ordering::SeqCst);
+        Some(Waited::Message(message))
+    }
+}
+
+impl Inbox for Hurried {
+    fn wait(&mut self, _: Option<Duration>) -> Waiting<'_> {
+        let waited = self.next().unwrap_or(Waited::Closed);
+        Box::pin(std::future::ready(waited))
+    }
+
+    fn take(&mut self) -> Waited {
+        self.next().unwrap_or(Waited::Timeout)
+    }
+}
+
+fn switched(accepted: usize) -> Vec<(String, Vec<String>, bool)> {
+    let clock = Atomic::default();
+    let market = Market::new(SWITCHING);
+    let sessions = block_on(Sessions::start(
+        Desktop::new("3.0.0-test", Limits::default()).timing(Arc::new(clock.clone())),
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(market.launch(&[])),
+        },
+        Rc::new(clock.clone()),
+        Box::new(Served(market.launch(&[]))),
+        Size {
+            columns: 40,
+            rows: 12,
+        },
+    ));
+    let wider = Size {
+        columns: 50,
+        rows: 12,
+    };
+    let typed = press("x", Some("x"), Modifiers::default()).expect("a key the table knows");
+    let mut inbox = Hurried {
+        clock,
+        script: VecDeque::from([(1000, Message::Resize(wider)), (0, Message::Press(typed))]),
+    };
+    let mut seen = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        seen.push(fields(&update));
+        seen.len() <= accepted
+    }));
+    seen
+}
+
+#[test]
+fn a_key_behind_a_resize_and_a_due_sleep_lands_where_the_frame_sent_before_it_shows_the_focus() {
+    let shown = |count: &str, one: &str, two: &str, answered: bool| {
+        (
+            count.to_owned(),
+            vec![one.to_owned(), two.to_owned()],
+            answered,
+        )
+    };
+    let expected = [
+        shown("count 0", "█", "", false),
+        shown("count 0", "", "█", false),
+        shown("count 1", "", "x█", true),
+    ];
+    assert_eq!(switched(3), expected);
+    assert_eq!(switched(1), expected[..2]);
+}
+
 const COPIER: &str = "tx.mount({\n  view: () => ({ type: \"text\", text: \"copier\" }),\n  key: () => { tx.clipboard.write(\"copied\"); },\n});\n";
 
 #[test]

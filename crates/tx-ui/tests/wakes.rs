@@ -303,7 +303,8 @@ impl Inbox for Streamed {
 }
 
 #[test]
-fn forty_results_ready_while_a_key_is_answered_are_delivered_with_one_frame_before_the_next_key() {
+fn forty_results_ready_while_a_key_is_answered_are_delivered_before_the_next_key_and_shown_with_its_answer()
+ {
     let market = Market::new(STREAMER);
     let (sender, wakes) = mpsc::channel();
     let sender = Mutex::new(sender);
@@ -331,9 +332,8 @@ fn forty_results_ready_while_a_key_is_answered_are_delivered_with_one_frame_befo
         },
     ));
     assert!(inbox.wakes.try_recv().is_err());
-    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(seen.len(), 3, "{seen:?}");
     assert_eq!(seen[0], (String::from("|0"), false));
     assert!(seen[1].0.starts_with("a|") && seen[1].1, "{seen:?}");
-    assert_eq!(seen[2], (String::from("a|40"), false));
-    assert_eq!(seen[3], (String::from("ab|40"), true));
+    assert_eq!(seen[2], (String::from("ab|40"), true));
 }

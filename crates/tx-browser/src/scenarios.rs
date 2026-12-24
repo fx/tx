@@ -39,7 +39,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 46] = [
+pub const SCENARIOS: &[(&str, Scenario)] = &[
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -114,6 +114,10 @@ pub const SCENARIOS: [(&str, Scenario); 46] = [
     (
         "a screen and a provider that declare nothing sleep, a screen ticks with tx.sleep, a sleep lasts no less than asked, a loop of empty sleeps turns no faster than the shortest sleep while keys are answered, a result arrives beside a pending sleep, time asleep is not bounded but what runs after it is, and a failure or F8 drops a pending sleep",
         sleeping,
+    ),
+    (
+        "several chains of results, each result asked for by the one before it, show their progress, answer a key pressed midway before they end, show their last result and are described fewer times than they have results",
+        chained,
     ),
     ("the worker reaches no browser facility", isolation),
     (
@@ -1978,6 +1982,55 @@ fn sleeping(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     waking(&mut page, &mut notes)?;
     page.close()?;
     Ok(notes)
+}
+
+fn chained(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.offer(&[fixtures::CHAINED])?;
+    let outcome = chaining(context);
+    context.deployment.offer(&[])?;
+    outcome
+}
+
+fn chaining(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=chained", HEIGHT)?;
+    page.shows("chained needs your approval")?;
+    page.click()?;
+    page.key(&letter("y").down)?;
+    page.shows("idle")?;
+    page.key(&letter("b").down)?;
+    let under_way = page.shows("chaining")?;
+    let seen = figures(&under_way, "chaining")?;
+    page.key(&letter("p").down)?;
+    let pressed = page.shows("pressed after")?;
+    if !pressed.shows("chaining") {
+        return Err(format!(
+            "the key was answered once the chains had ended\n{}",
+            pressed.text.join("\n")
+        ));
+    }
+    let answered = figures(&pressed, "pressed after")?;
+    page.key(&letter("e").down)?;
+    let ended = page.shows("chained")?;
+    let (results, last) = (figures(&ended, "chained")?, figures(&ended, "ends at")?);
+    let views = figures(&ended, "viewed")?;
+    let ([seen], [answered], [results], [last], [views]) = (
+        &seen[..],
+        &answered[..],
+        &results[..],
+        &last[..],
+        &views[..],
+    ) else {
+        return Err(format!("the chains reported\n{}", ended.text.join("\n")));
+    };
+    if seen > answered || answered >= results || results != last || views >= results {
+        return Err(format!(
+            "the chains showed {seen} results, answered a key after {answered}, and ended with {results} results for {last} and {views} descriptions"
+        ));
+    }
+    page.close()?;
+    Ok(vec![format!(
+        "the chains showed {seen} results on the way, answered a key after {answered} and ended with {results} results in {views} descriptions"
+    )])
 }
 
 fn waking(page: &mut Page<'_>, notes: &mut Vec<String>) -> Result<(), String> {

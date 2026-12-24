@@ -186,6 +186,7 @@ fn a_fast_stream_asks_for_one_description_per_frame_drawn() {
     let viewed = engine.views();
     engine.arrive(1);
     assert!(block_on(session.resume()));
+    block_on(session.describe());
     assert_eq!(engine.views(), viewed + 1);
     let drawing = session.paced().expect("the stream is paced");
     engine.arrive(50);
@@ -196,6 +197,7 @@ fn a_fast_stream_asks_for_one_description_per_frame_drawn() {
     assert!(!block_on(session.drawn(drawing + 1000)));
     assert_eq!(engine.held(), 50);
     assert!(block_on(session.drawn(drawing)));
+    block_on(session.describe());
     assert_eq!(engine.held(), 0);
     assert_eq!(engine.views(), viewed + 2);
     assert_eq!(first(&session).len(), 40);
@@ -214,6 +216,7 @@ fn chunks_ready_before_the_stream_is_paced_are_delivered_together_before_one_des
     let viewed = engine.views();
     engine.arrive(5);
     assert!(block_on(session.resume()));
+    block_on(session.describe());
     assert_eq!(engine.held(), 0);
     assert_eq!(engine.views(), viewed + 1);
     assert_eq!(first(&session), "01234");
@@ -230,6 +233,7 @@ fn a_key_is_never_held_behind_chunks() {
     let mut session = engine.session();
     engine.arrive(1);
     block_on(session.resume());
+    block_on(session.describe());
     let drawing = session.paced().expect("the stream is paced");
     engine.arrive(3);
     let viewed = engine.views();
@@ -246,6 +250,7 @@ fn a_hidden_screen_takes_its_chunks_as_they_arrive() {
     let mut session = engine.session();
     engine.arrive(1);
     block_on(session.resume());
+    block_on(session.describe());
     engine.arrive(2);
     block_on(session.shown(false));
     assert_eq!(session.paced(), None);
@@ -257,6 +262,7 @@ fn a_hidden_screen_takes_its_chunks_as_they_arrive() {
     assert_eq!(session.paced(), None);
     block_on(session.shown(true));
     assert_eq!(first(&session), "00101");
+    assert_eq!(session.paced(), None);
 }
 
 #[test]
@@ -265,6 +271,7 @@ fn a_stream_that_fails_its_plugin_or_its_view_stops_pacing() {
     let mut session = engine.session();
     engine.arrive(1);
     block_on(session.resume());
+    block_on(session.describe());
     let drawing = session.paced().expect("the stream is paced");
     engine.0.borrow_mut().trouble = Trouble::Resume;
     assert!(block_on(session.drawn(drawing)));
@@ -277,6 +284,7 @@ fn a_stream_that_fails_its_plugin_or_its_view_stops_pacing() {
     engine.0.borrow_mut().trouble = Trouble::View;
     engine.arrive(1);
     assert!(block_on(session.resume()));
+    block_on(session.describe());
     assert_eq!(session.paced(), None);
     assert!(session.failure().is_some());
 }
@@ -324,6 +332,7 @@ fn a_plugin_being_stopped_takes_its_chunks_as_they_arrive_and_is_asked_for_no_de
     ));
     engine.arrive(1);
     assert!(block_on(session.resume()));
+    block_on(session.describe());
     assert!(session.paced().is_some());
     engine.arrive(2);
     stopping.quit(None);
@@ -435,7 +444,7 @@ fn the_loop_sends_one_update_per_drawn_frame_and_none_for_a_frame_that_delivered
 }
 
 #[test]
-fn a_frame_drawn_while_no_plugin_is_shown_delivers_nothing() {
+fn a_frame_drawn_while_no_plugin_is_shown_delivers_nothing_and_asks_for_no_description() {
     let mut sessions = block_on(Sessions::start(
         Streaming::default(),
         Start {
@@ -449,4 +458,8 @@ fn a_frame_drawn_while_no_plugin_is_shown_delivers_nothing() {
     ));
     assert_eq!(sessions.paced(), None);
     assert!(!block_on(sessions.drawn(1)));
+    let before = sessions.frame().clone();
+    block_on(sessions.describe());
+    assert!(!sessions.outdated());
+    assert_eq!(sessions.frame(), &before);
 }

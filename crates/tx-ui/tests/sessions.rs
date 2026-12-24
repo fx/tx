@@ -557,6 +557,7 @@ fn a_plugin_on_screen_writes_the_clipboard_and_opens_plugins_through_the_shell()
     assert_eq!(shown(&sessions), "opener");
     woken.recv().expect("the listing completes");
     block_on(sessions.wake());
+    block_on(sessions.describe());
     assert_eq!(shown(&sessions), "listed 5");
     block_on(sessions.wake());
     block_on(sessions.press(&key("o")));
@@ -612,6 +613,7 @@ fn a_plugin_on_screen_writes_the_clipboard_and_opens_plugins_through_the_shell()
     block_on(sessions.press(&key("x")));
     woken.recv().expect("the listing completes");
     block_on(sessions.wake());
+    block_on(sessions.describe());
     assert!(
         shown(&sessions).starts_with("opener failed"),
         "{}",
@@ -619,6 +621,7 @@ fn a_plugin_on_screen_writes_the_clipboard_and_opens_plugins_through_the_shell()
     );
     block_on(sessions.press(&key("c")));
     block_on(sessions.wake());
+    block_on(sessions.describe());
     assert_eq!(sessions.clipboard(), None);
 }
 
@@ -714,6 +717,7 @@ fn a_session_left_for_the_home_screen_takes_its_completions_but_is_not_asked_for
     assert!(shown(&sessions).starts_with("home"), "{}", shown(&sessions));
     woken.recv().expect("the listing completes");
     block_on(sessions.wake());
+    block_on(sessions.describe());
     block_on(sessions.resize(Size {
         columns: 50,
         rows: 6,
