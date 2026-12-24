@@ -169,6 +169,13 @@ impl<E: Engine + Clone> Sessions<E> {
             .is_some_and(|stopping| stopping.asked())
     }
 
+    #[must_use]
+    pub fn finished(&self) -> u64 {
+        self.engine
+            .stopping()
+            .map_or(0, |stopping| stopping.finished())
+    }
+
     pub async fn halt(&mut self) -> Halted {
         for session in &mut self.opened {
             session.halted();

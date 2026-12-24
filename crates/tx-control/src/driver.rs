@@ -60,7 +60,7 @@ pub struct Driver {
     timings: Timings,
     effects: Vec<String>,
     waits: Vec<Wait>,
-    stop: bool,
+    stop: u64,
 }
 
 fn millis(duration: Duration) -> String {
@@ -120,7 +120,7 @@ impl Driver {
             size: START,
             effects: Vec::new(),
             waits: Vec::new(),
-            stop: false,
+            stop: 0,
         }
     }
 
@@ -147,7 +147,7 @@ impl Driver {
     }
 
     fn receive(&mut self, update: Update) -> Flow {
-        self.stop = self.stopping.asked();
+        self.stop = update.stop;
         self.effects.extend(update.recorded.into_iter().map(effect));
         if update.quit {
             return Flow::Exit;
@@ -254,12 +254,11 @@ impl Driver {
             Command::Effects => Reply::ok(mem::take(&mut self.effects)),
             Command::Quit => Reply::ok(Vec::new()),
         };
-        self.stop |= self.stopping.asked();
         drop(reply.send(answer));
     }
 
     fn settled(&self) -> bool {
-        self.frame.is_some() && self.timings.pending() == 0 && !self.stop && !self.stopping.asked()
+        self.frame.is_some() && self.timings.pending() == 0 && self.stop == self.stopping.begun()
     }
 
     #[must_use]

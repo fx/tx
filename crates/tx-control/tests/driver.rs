@@ -12,7 +12,7 @@ use std::{
 
 use serde_json::json;
 use tx_control::{Command, Driver, Event, Flow, Reply, START, forward, parse, run};
-use tx_plugin::{Plugin, Stopping};
+use tx_plugin::{Listener, Plugin, Stopping};
 use tx_ui::{
     Clock, Frame, Key, Message, Modifiers, Node, Press, Reach, Recorded, Reserved, Size, Steady,
     Theme, Update, Wheeling, layout, validate,
@@ -76,6 +76,7 @@ fn update(frame: Frame, answered: bool) -> Update {
         recorded: Vec::new(),
         reach: Reach::default(),
         paced: None,
+        stop: 0,
         quit: false,
     }
 }
@@ -116,6 +117,22 @@ impl Rig {
             self.receive(update(frame(text, START), answered)),
             Flow::Continue
         );
+    }
+
+    fn shows_after(&mut self, stop: u64, text: &str) {
+        let shown = Update {
+            stop,
+            ..update(frame(text, START), false)
+        };
+        assert_eq!(self.receive(shown), Flow::Continue);
+    }
+
+    fn shows_a_plugin(&mut self, text: &str) {
+        let shown = Update {
+            plugin: Some(Plugin::default()),
+            ..update(frame(text, START), false)
+        };
+        assert_eq!(self.receive(shown), Flow::Continue);
     }
 
     fn sent(&self) -> Vec<Message> {
@@ -333,12 +350,47 @@ fn f8_reloads_a_plugin_on_screen_through_the_stop_and_otherwise_is_paced_droppin
     rig.stopping.finish();
     rig.driver.settle();
     assert!(reloading.try_recv().is_err());
-    rig.shows("reloaded", false);
+    rig.shows_after(1, "reloaded");
     let settled = reloading
         .try_recv()
         .expect("the wait settles once the reload is shown");
     assert_eq!(settled.status, tx_control::Status::Ok);
     assert_eq!(settled.lines[0], "reloaded");
+}
+
+#[test]
+fn a_wait_after_f8_answers_with_the_reloaded_screen_however_soon_the_stop_finishes() {
+    let mut rig = rig();
+    rig.shows_a_plugin("before");
+    let stopping = Arc::clone(&rig.stopping);
+    let finishing: Listener = Arc::new(move |_| stopping.finish());
+    rig.stopping.listen(&finishing);
+    assert_eq!(rig.answered("key f8"), Reply::ok(Vec::new()));
+    assert!(!rig.stopping.asked());
+    let reloading = rig.ask("wait 0 1000");
+    assert!(reloading.try_recv().is_err());
+    assert_eq!(rig.driver.deadline(), Some(Duration::from_millis(1000)));
+    rig.shows_after(1, "reloaded");
+    assert_eq!(
+        reloading.try_recv().expect("the reload is shown"),
+        Reply::ok(frame("reloaded", START).text())
+    );
+}
+
+#[test]
+fn a_frame_made_before_the_stop_finished_and_received_after_it_settles_no_wait() {
+    let mut rig = rig();
+    rig.shows_a_plugin("before");
+    rig.answered("key f8");
+    let reloading = rig.ask("wait 0 1000");
+    rig.stopping.finish();
+    rig.shows_after(0, "still before");
+    assert!(reloading.try_recv().is_err());
+    rig.shows_after(1, "reloaded");
+    assert_eq!(
+        reloading.try_recv().expect("the reload is shown"),
+        Reply::ok(frame("reloaded", START).text())
+    );
 }
 
 #[test]

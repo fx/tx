@@ -407,6 +407,14 @@ fn a_reload_notifies_the_plugin_and_starts_it_afresh_once_the_stop_has_finished(
         "{:?}",
         updates.iter().map(text).collect::<Vec<_>>()
     );
+    let (before, after) = updates.split_at(updates.partition_point(|update| update.stop == 0));
+    assert_eq!(before.last().map(text), Some(String::from("a 2")));
+    assert_eq!(after.first().map(text), Some(String::from(" 1")));
+    assert!(
+        after
+            .iter()
+            .all(|update| update.stop == 1 && text(update) == " 1")
+    );
     assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
     assert_eq!(world.stored("notes", "slept"), Some(String::from("true")));
     assert!(!world.stopping.asked());
@@ -629,6 +637,35 @@ fn an_engine_that_stops_its_plugins_itself_quits_at_once() {
     assert!(last.quit);
     assert_eq!(text(last), "a 2");
     assert_eq!(world.stored("notes", "draft"), None);
+}
+
+#[test]
+fn the_updates_of_an_engine_that_cannot_be_stopped_carry_no_stop() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", NOTES);
+    let sessions = block_on(Sessions::start(
+        Desktop::new(VERSION, Limits::default()),
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(notes),
+        },
+        Rc::new(Steady::started()),
+        Box::new(Named(BTreeMap::new())),
+        SIZE,
+    ));
+    let mut inbox = Scripted {
+        steps: VecDeque::from([key("a")]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    assert_eq!(updates.last().map(text), Some(String::from("a 2")));
+    assert!(updates.iter().all(|update| update.stop == 0));
 }
 
 #[test]
