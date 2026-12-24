@@ -83,7 +83,7 @@ description = "Run every test and hold line and function coverage at 100%"
 #   crates/tx-browser: the harness drives a real browser; check:web runs it against the built bundle.
 #   crates/tx-plugin/src/speaker.rs: opening the system's audio output needs a sound card, and CI has none.
 env = { TX_COVERAGE_EXCLUDED = "/crates/(tx-render|tx-browser)/|/crates/tx-plugin/src/speaker\\.rs$" }
-run = "cargo llvm-cov --workspace --locked --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
+run = "cargo llvm-cov --workspace --locked --show-missing-lines --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
 
 [tasks."check:dependencies"]
 description = "Check dependency advisories, bans and sources"
