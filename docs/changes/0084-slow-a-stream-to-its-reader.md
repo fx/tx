@@ -2,7 +2,7 @@
 
 ## Summary
 
-Stop reading from the connection while a plugin has a full bound of a streamed body waiting, and read on once it has taken some, instead of failing the stream. A body of any size can then be read by a plugin slower than its server. Implements the holding rule in [Plugin System: Streamed Responses](../specs/plugin-system/index.md#streamed-responses).
+Stop reading a stream while a plugin has a full bound of a streamed body waiting, and read on once it has taken some, instead of failing the stream. A body of any size can then be read by a plugin slower than its server. Implements the holding rule in [Plugin System: Streamed Responses](../specs/plugin-system/index.md#streamed-responses).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
 **Status:** draft
@@ -20,7 +20,7 @@ Stop reading from the connection while a plugin has a full bound of a streamed b
 This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and the web MUST be tested on both, the web's in the worker harness (`crates/tx-plugin/tests/worker.rs`) and the browser harness (`crates/tx-browser/src/scenarios.rs`).
-- A body of 64 MiB from a server that sends as fast as the connection takes it MUST be tested read whole and byte for byte by a plugin that takes nothing at first, with the bytes held never passing the bound by more than one read, and the server seen held back.
+- A body of 64 MiB from a server that sends as fast as the connection takes it MUST be tested on both targets, read whole and byte for byte by a plugin that takes nothing at first, with the bytes the host holds never passing the bound by more than one read. On the desktop the server MUST be seen held back; on the web the host MUST be seen asking the browser's reader for nothing while at the bound.
 - `close()`, leaving the loop, a reload, a plugin failure and a command ending MUST each be tested dropping the connection while reading is paused.
 - A server that drops the connection while reading is paused MUST be tested: the plugin takes what was held, and then the iteration rejects.
 - The tests that expect a stream to fail past the bound MUST be replaced by these.
@@ -42,13 +42,13 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 The runtime already tells the host how many bytes the plugin took, at each step of the iteration (`crates/tx-plugin/src/fetch.ts:161`), and both engines already count what is held. What changes is what they do with the count: the reading loop awaits "below the bound" before it asks for more, in place of the check that ends the stream (`crates/tx-plugin/src/perform.rs:360` on the desktop, `crates/tx-plugin/src/browser.rs:319` on the web). That wait is raced against the close exactly as a read is, so a paused stream closes as promptly as a waiting one.
 
-Once the host reads nothing, the operating system's buffers and the browser's fill, and the protocol's own flow control holds the server back. The host needs no signal of its own to the server.
+On the desktop, once the host reads nothing, the operating system's buffers fill and the protocol's own flow control holds the server back; the host needs no signal of its own to the server. On the web the host stops asking the response's reader. What the browser then buffers, and when it slows the server, is the browser's, so there the bound is on what `tx` holds.
 
 ### Decisions
 
 - **Slow the sender rather than raise the bound.** A larger bound moves the failure to a larger body and costs every plugin memory; no bound fits a body of unknown size.
 - **The host pauses, not the plugin.** A `pause` and `resume` on the stream would ask every plugin to watch a count it cannot see. Taking the next chunk already says everything the host needs.
-- **Failing is not kept as a safeguard.** What is held stays bounded, so a plugin that never reads costs the host 4 MiB and one connection, which end with the plugin.
+- **Failing is not kept as a safeguard.** What is held stays bounded, so a plugin that never reads costs the host 4 MiB, the last read and one connection, which end with the plugin.
 
 ### Non-Goals
 

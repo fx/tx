@@ -29,6 +29,7 @@ Related specs: [Architecture](../architecture/) owns the command line, the appli
 - TypeScript constructs that have runtime meaning, such as enums, MUST behave as the TypeScript compiler would make them behave.
 - By the time its entry module has finished evaluating, a plugin MUST have offered at least one of a screen, a command, and a provided capability. Offering none, or offering any of them twice, MUST be reported as a plugin failure.
 - Loading a plugin MUST NOT write anything into its marketplace.
+- When a cloned marketplace moves to another commit while one of its plugins is running, a module that plugin first imports after the move MUST be read as committed at the commit the plugin was loaded from, for as long as that commit stays readable under [Updates: Marketplace Updates](../updates/index.md#marketplace-updates). After that the import MUST be refused with an error saying that the marketplace was updated and the plugin needs reloading. This holds whatever moved the marketplace: code from the new commit MUST NOT run with a grant decided for the old one.
 - A plugin whose manifest declares no `entry` has no code the host can load. [Browser Modules](#browser-modules) states what it is and what asking for it does.
 - A plugin MUST NOT be loaded until it is asked for: named on the command line, opened in the application, named by a web address, or called by a plugin that uses it.
 
@@ -100,7 +101,7 @@ declare const tx: {
 
 ### Isolation
 
-- Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another is a call under [Provided Capabilities](#provided-capabilities). Opening another plugin's screen under the `plugins` capability passes nothing.
+- Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another through the host is a call under [Provided Capabilities](#provided-capabilities); what a plugin sends to an address another plugin listens on is a request like any other program's. A plugin approved for `marketplaces` reads installed marketplaces, and may have one updated, only as [Reading Marketplaces](#reading-marketplaces) allows. Opening another plugin's screen under the `plugins` capability passes nothing.
 - A plugin MUST have no ambient authority: no file access, no network access, no process access, no environment variables, no clipboard, no timers, and no way to load code from outside its marketplace. The only route to any of these is a capability, except waiting, which is `tx.sleep` under [Waiting](#waiting) and needs none.
 - A single synchronous run of plugin code — evaluating its modules, describing its screen, answering a key, an event, a call or the stop notice, or continuing after an asynchronous result — MUST be bounded in time. A plugin that exceeds the bound MUST be stopped and reported as a plugin failure — while a stop that ends the plugin is in progress, as [Stopping](#stopping) reports one — and the application MUST remain responsive throughout.
 - A plugin's memory MUST be bounded wherever the target can enforce a bound. Exceeding it MUST be a plugin failure and MUST NOT terminate the host.
@@ -496,7 +497,7 @@ type FetchChunk = {
 - A streamed request MUST need the `fetch` capability exactly as any other request, with no further declaration, and everything [Capabilities](#capabilities) requires of `fetch` MUST apply to it unchanged: the declared origins, the redirect rules, sending only what the plugin put in the request, the browser's cross-origin rules on the web, resolving whatever the status, and rejecting a request that was refused, blocked, or failed before its headers arrived.
 - The bytes of all chunks, taken in order, MUST be the body exactly as received. Each chunk MUST hold at least one byte and at most the bound [Initial Limits](#initial-limits) sets for one chunk.
 - A chunk MUST end on a character boundary: the bytes of one UTF-8 character that arrive split across reads are held until the rest arrives, so no character is split between chunks. Its `text` MUST be its `bytes` decoded as UTF-8, a sequence that is not valid UTF-8 decoding as U+FFFD as the `text` of a whole response does, and an incomplete sequence at the end of the body decoding as U+FFFD in the last chunk.
-- Bytes that have arrived and that the plugin has not yet taken MUST be held for it. While the bytes held are at or over the bound [Initial Limits](#initial-limits) sets, the host MUST NOT start another read from the connection, and once the plugin has taken enough to bring them below it, the host MUST read on. What is held therefore passes the bound by at most what one read returned. The connection's own flow control then slows the server to the plugin's pace. A stream MUST NOT fail because it is read slowly. A server that gives up on a connection held back this way has dropped it, and the stream fails as for any dropped connection.
+- Bytes that have arrived and that the plugin has not yet taken MUST be held for it. While the bytes held are at or over the bound [Initial Limits](#initial-limits) sets, the host MUST NOT start another read from the connection, and once the plugin has taken enough to bring them below it, the host MUST read on. What is held therefore passes the bound by at most what one read returned. The connection's own flow control then slows the server to the plugin's pace. On the web a read is one step of the browser's response reader: the bound and the pause apply to what the host asks that reader for, the browser MAY buffer more of its own, and the server is slowed only as far as the browser slows it. A stream MUST NOT fail because it is read slowly. A server that gives up on a connection held back this way has dropped it, and the stream fails as for any dropped connection.
 - A stream MUST NOT be otherwise bounded: not in its total size, not in its duration, and not in how long it may go without delivering anything.
 - The iteration MUST finish, a step resolving `{ done: true }`, once the server has ended the body and the plugin has taken every chunk held for it. A failure after the headers arrived — the connection dropping, or a body the protocol cannot read — MUST make the iteration's pending or next step reject with a message naming the request and the reason, and MUST close the connection.
 - A stream is *settled* once the plugin has been given its end, a step resolving `{ done: true }`, or its failure, a step rejecting. The server ending the body does not settle it: until the plugin has been given the end, the chunks still held are the plugin's to take or to discard by closing.
@@ -541,7 +542,7 @@ type FetchChunk = {
 
 - **GIVEN** a server that sends a 64 MiB body as fast as the connection takes it, and a plugin that asks for no chunk at first
 - **WHEN** the bytes held reach their bound, and the plugin later iterates the body to its end
-- **THEN** the server is held back while what is held stays within the bound and one read, nothing fails, and the plugin receives the whole body byte for byte
+- **THEN** the host stops reading while what it holds is at the bound, which on the desktop holds the server back, nothing fails, and the plugin receives the whole body byte for byte
 
 #### Scenario: A stream is held to the declared origins
 
@@ -563,13 +564,13 @@ type ListenRequest = {
 
 type Incoming = {
   readonly method: string;
-  /** The path and query, exactly as sent. */
+  /** The path and query, exactly as sent, or "*". */
   readonly url: string;
   /** By lower-case name. */
   readonly headers: Readonly<Record<string, string>>;
   /** The request's body as it arrives. */
   readonly body: AsyncIterableIterator<FetchChunk>;
-  /** Resolve "sent" once the whole answer is handed to the system, or "left" once the client is seen to have gone; the same promise on every call. */
+  /** Resolve "sent" once the whole answer is handed to the system, or "left" once the connection has ended before that; the same promise on every call. */
   readonly wait: () => Promise<"sent" | "left">;
 };
 
@@ -604,18 +605,18 @@ type Listener = {
 **The protocol**
 
 - A listener MUST speak HTTP/1.1 without TLS, with persistent connections. It MUST NOT offer HTTP/2 or any protocol upgrade: an `upgrade` header MUST be answered as if it were absent. The host MUST refuse `CONNECT` itself.
-- `method` MUST be as sent. `url` MUST be the path and query exactly as sent, with nothing decoded or normalised; a request that names its target as a whole URL gives that URL's path and query. A header sent more than once MUST be joined with `, `, and `cookie` with `; `.
-- The host MUST answer a malformed request itself, without calling the plugin: 400 for one it cannot read, 431 for a head over its bound, and 408 for one that does not arrive in time.
+- `method` MUST be as sent. `url` MUST be the path and query exactly as sent, with nothing decoded or normalised; a request that names its target as a whole URL gives that URL's path and query, and `OPTIONS *` gives `*`. A header sent more than once MUST be joined with `, `, and `cookie` with `; `.
+- The host MUST answer a request whose head it refuses itself, without calling the plugin: 400 for a head it cannot read, its framing of the body included, 431 for one over its bound, and 408 for one that does not arrive in time. The time for a head runs from its first byte; before that byte the connection is idle. `answer` is called as soon as the head is accepted, so a body that turns out malformed or cut short is found later: the iteration of `body` MUST reject, and the host MUST close the connection after the answer.
 - The host MUST own how a body is framed. It MUST ignore the `connection`, `content-length`, `keep-alive`, `te`, `trailer`, `transfer-encoding` and `upgrade` headers of an answer, so a plugin can pass on the headers of a response it fetched. An answer to `HEAD`, and one with status 204 or 304, MUST be sent without its body.
 - The host MUST add no header of its own that names `tx` or the plugin, and no cookie. It MAY add `date`, and adds what framing and compression need. It MUST NOT guess a content type.
 
 **Answering**
 
 - `answer` MUST be called once for each request, as an asynchronous delivery like a finished `fetch`: requests in progress interleave where they await, and a screen being shown is asked for a new description afterwards. A request is not a key the user pressed.
-- `body` of a request MUST follow the rules [Streamed Responses](#streamed-responses) sets for chunks, for holding them and slowing the sender, and for pacing, with a bound of its own in [Initial Limits](#initial-limits). A client that waits for permission to send its body MUST be given it when the plugin first asks for a chunk. The iteration MUST reject when the client leaves before the body is whole. A plugin MAY leave a body unread; the host MAY then close the connection after the answer.
-- The host MUST send the status and headers as soon as it has the answer, before it asks a streamed body for its first chunk. It MUST ask for one chunk at a time, only while the bytes not yet sent are under their bound, and MUST send each chunk on without waiting for the next. A `FetchChunk` sends its `bytes`.
-- When the client leaves, `wait()` MUST settle `"left"` as soon as the connection shows it, and the host MUST stop asking for chunks. `wait()` MUST NOT reject. A client that leaves while part of its own body is unread MAY be noticed only when the host next reads or writes.
-- The host MUST call `return` on a streamed body's iterator, when it has one, as soon as the body will not be sent to its end: the client left, before the body was begun included, or the answer is sent without its body. It MUST NOT wait for a pending `next` first. A `FetchStream`'s `body` given as an answer's body is therefore closed when the client leaves. A generator that is waiting at an `await` runs its `finally` only once it continues, so one that waits on something slow races it against `wait()`.
+- `body` of a request MUST follow the rules [Streamed Responses](#streamed-responses) sets for chunks, for holding them and slowing the sender, and for pacing, with a bound of its own in [Initial Limits](#initial-limits). A client that waits for permission to send its body MUST be given it when the plugin first asks for a chunk. A plugin MAY leave a body unread; the host MAY then close the connection after the answer.
+- The host MUST send the status and headers as soon as it has the answer, before it asks a streamed body for its first chunk. It MUST ask for one chunk at a time, only while the bytes not yet sent are under their bound, and MUST send each chunk on without waiting for the next. A `FetchChunk` sends its `bytes`. The bound holds however large a chunk or a whole body is: the host MUST take no more of it at a time than the bound leaves room for, and what it has not taken stays in the plugin's memory and counts against that. What compression has produced and not yet sent counts toward the bound.
+- `wait()` MUST resolve `"sent"` once the whole answer has been handed to the system, and `"left"` as soon as the connection has ended before that, whichever side ended it: the client left, the answer's body failed, or the host dropped the connection while the plugin still runs. It MUST NOT reject. After `"left"` the host MUST ask for no more chunks. A client that leaves while part of its own body is unread MAY be noticed only when the host next reads or writes.
+- The host MUST call `return` on a streamed body's iterator, when it has one, as soon as the body will not be sent to its end: the connection ended, before the body was begun included, the body yielded something it may not, or the answer is sent without its body. It MUST NOT wait for a pending `next` first. A `FetchStream`'s `body` given as an answer's body is therefore closed when the client leaves. A generator that is waiting at an `await` runs its `finally` only once it continues, so one that waits on something slow races it against `wait()`.
 
 **Failures**
 
@@ -625,7 +626,7 @@ type Listener = {
 
 **Ending**
 
-- `close()` MUST stop accepting connections, close idle ones and let requests in progress finish. Called again, it MUST do nothing.
+- `close()` MUST stop accepting connections, close every connection with no request in progress and let requests in progress finish. A request is in progress once `answer` has been called for it; one whose head has not wholly arrived MUST NOT be started. Each connection MUST be closed once its request in progress has finished. Called again, `close()` MUST do nothing.
 - A listener MUST end, and its connections drop, when its plugin fails, is reloaded or exits, or when the command it was made in ends. [Stopping](#stopping) states what happens during a stop. When a reload has ended a listener, its address MUST be free before the plugin starts afresh.
 - `Incoming`, `Answer` with a streamed body, and `Listener` are not plain data, and cannot cross to another plugin under [Provided Capabilities](#provided-capabilities).
 
@@ -649,9 +650,9 @@ type Listener = {
 
 #### Scenario: An answer sent as it is made
 
-- **GIVEN** an answer whose body is a generator that yields a line, sleeps for a second and yields another
+- **GIVEN** an answer whose `content-type` is `text/plain` and whose body is a generator that yields a line, sleeps for a second and yields another
 - **WHEN** a client that accepts gzip requests it
-- **THEN** the client can read the headers before the first line, and the first line before the second is made
+- **THEN** the answer is compressed, the client can read the headers before the first line is made, and it can decode the first line before the second is made
 
 #### Scenario: The client leaves
 
@@ -683,7 +684,7 @@ type Marketplaces = {
   read(file: MarketplaceFile): Promise<Uint8Array>;
   /** One module as JavaScript, with what it imports. */
   module(file: MarketplaceFile): Promise<BrowserModule | ModuleProblem>;
-  /** Update one marketplace, as tx update <name> does. */
+  /** Update one cloned marketplace from its remote. */
   update(marketplace: string): Promise<MarketplaceUpdate>;
 };
 
@@ -691,7 +692,7 @@ type InstalledMarketplace = {
   readonly name: string;
   /** True for a referenced local directory. */
   readonly live: boolean;
-  /** The full hash of the commit installed; absent for a live one. */
+  /** The full hash of the commit installed, the last one that was validated; absent for a live one. */
   readonly commit?: string;
   /** Its .tx/config.json as parsed, with members tx does not define; absent when it cannot be read. */
   readonly manifest?: unknown;
@@ -703,7 +704,7 @@ type InstalledMarketplace = {
 
 type MarketplaceFile = {
   marketplace: string;
-  /** Relative to the marketplace's root. */
+  /** Relative to the marketplace's root, with "/" between its parts. */
   path: string;
   /** A full commit hash. Absent: the commit installed. */
   commit?: string;
@@ -712,16 +713,17 @@ type MarketplaceFile = {
 type BrowserModule = { readonly code: string; readonly imports: readonly ModuleImport[] };
 
 type ModuleImport = {
-  /** As written in the source. */
+  /** The string the specifier stands for, its escapes resolved. */
   readonly specifier: string;
   readonly dynamic: boolean;
-  /** 1-based, the column in UTF-16 units; absent for an import the source does not contain. */
+  /** Where the specifier's opening quote is in the file as written, 1-based, the column in UTF-16 units; absent for an import the source does not contain. */
   readonly line?: number;
   readonly column?: number;
 };
 
 type ModuleProblem = {
   readonly problem: string;
+  /** The path that was asked for. */
   readonly file: string;
   readonly line?: number;
   readonly column?: number;
@@ -731,39 +733,41 @@ type MarketplaceUpdate = {
   /** The commit installed now. */
   readonly commit: string;
   readonly moved: boolean;
-  /** What tx update would report as the item's detail. */
+  /** What else an update reports for it, such as plugins now withheld. */
   readonly detail?: string;
 };
 ```
 
 - `marketplaces` MUST be declared as `true`, and MUST be offered to a screen, a command and a provider alike. On the web every member MUST be refused, saying that this target does not provide the `marketplaces` capability because a deployment has no installed marketplaces to read or update.
 - Each call MUST answer from what is installed when it is made. Only `update` MAY contact a remote.
+- The commit installed is the last one that was validated, by adding the marketplace or by an update. While any `tx` process moves a checkout and validates it, `list`, `read` and `module` MUST answer from the commit installed before, its manifest included; the new commit becomes the one installed once it is valid, and one that fails validation MUST never be told of or read. A marketplace that has been removed is an unknown one.
 - Reading MUST NOT load a plugin, approve anything, or give a plugin access to anything but the bytes it asked for. Whether a plugin is withheld is decided from its current manifest whatever commit is read. A plugin that serves modules SHOULD NOT serve those of a plugin `withheld` names.
-- `list` MUST include every installed marketplace, one that is refused or broken included. It MUST NOT tell a marketplace's source or where it is on disk.
+- `list` MUST include every installed marketplace, one that is refused or broken included.
+- Nothing this capability gives a plugin, in a `problem`, a `detail` or a rejection, MAY tell a marketplace's source, its remote's address, what its remote or Git printed, or an absolute path. It names the marketplace, paths relative to its root, commits, and the reason in the host's own words.
 
 **Files**
 
-- `path` MUST be a relative path that stays inside the marketplace, after symbolic links are resolved, and MUST NOT be or enter `.git`. Any other path, an unknown marketplace, a missing file, and one over the bound in [Initial Limits](#initial-limits) MUST make the call reject, naming it.
+- `path` MUST be one or more parts joined by `/`, none of them empty, `.` or `..`, the first not `.git`, with no NUL and no line break. Symbolic links MUST be followed, and what they lead to MUST be a regular file inside the marketplace and outside its `.git`. These rules are the same for a clone and a live marketplace. Any other path, an unknown marketplace, a missing file, and one over the bound in [Initial Limits](#initial-limits) MUST make the call reject, naming it.
 - A file of a cloned marketplace MUST be read as committed at `commit`, never from the working tree, so one commit and path always give the same bytes.
 - `commit` MUST be the commit installed or one that is still kept, under [Updates: Marketplace Updates](../updates/index.md#marketplace-updates). Any other MUST be refused, even when the clone holds it, because it was never installed or is no longer kept.
-- A file that a reduced retrieval did not bring, under [Minimal Clone Footprint](#minimal-clone-footprint), MUST be refused with an error naming `tx marketplace add --full`.
+- A file that exists at the commit but whose content the clone does not hold, because a reduced retrieval under [Minimal Clone Footprint](#minimal-clone-footprint) did not bring it, MUST be refused with an error naming `tx marketplace add --full`. One the clone holds MUST be read, whether or not the manifest names its directory.
 - A file of a live marketplace MUST be read as it is at that moment, and a `commit` given for one MUST be refused.
 
 **Modules**
 
 - `module` MUST accept `.ts` and `.mts`, whose types it removes as [Plugin Model](#plugin-model) requires for a plugin; `.tsx`, whose JSX it also compiles to the automatic runtime, importing from `react/jsx-runtime`, or from `<source>/jsx-runtime` when the file names a source with `@jsxImportSource`; and `.js` and `.mjs`, whose code it MUST return unchanged. Any other extension MUST be refused.
-- `imports` MUST list every specifier left in the returned code, in order: static imports, re-exports, and dynamic imports whose specifier is a literal. Specifiers MUST be as written, in the list and in the code. An import only of types is gone from both.
+- `imports` MUST have one element for each import left in the returned code, a specifier imported twice listed twice: static imports, re-exports, and dynamic imports whose specifier is a literal. Those the source contains come first, in the order they stand in it, and those compiling JSX added come last. The host MUST NOT resolve or rewrite a specifier. An import only of types is gone from the list and the code.
 - Source that does not parse MUST resolve with a `ModuleProblem` giving the position, not reject.
 - The work MUST NOT count against the plugin's bound on one synchronous run.
 - An `entry` MUST NOT be a `.tsx` file.
 
 **Updating**
 
-- `update` MUST do for the named marketplace exactly what `tx update <name>` does under [Updates](../updates/), its refusals, validation and restoring included. It MUST NOT update the executable, even when the name given is `tx`, and MUST NOT approve anything.
-- It MUST resolve whether or not the checkout moved, and MUST reject with the reason `tx update` would report when the update is blocked or fails. For a live marketplace it MUST reject, since there is nothing to update.
+- `update` MUST gather and apply the one marketplace named, by the rules [Updates: Marketplace Updates](../updates/index.md#marketplace-updates) and the sections it names set for a cloned marketplace, refusals, validation and restoring included. It MUST contact that marketplace's remote and no other, MUST NOT gather or touch any other update item, the executable included even when the name given is `tx`, and MUST NOT approve anything.
+- It MUST resolve whether or not the checkout moved, and MUST reject with the reason when the update is blocked or fails. For a live marketplace it MUST reject, since there is nothing to update.
 - Updates asked for by the plugins of one process MUST run one at a time, in the order asked.
 - When the plugin that asked ends, an update that has begun to move the checkout MUST be finished, its validation and any restoring included, and `tx` MUST NOT exit before it is, whatever bound a stop has. One that has not MUST be abandoned, leaving the marketplace as it was.
-- A running plugin keeps the code it was loaded with until it is reloaded, whatever an update installs.
+- A running plugin keeps the code of the commit it was loaded from until it is reloaded, whatever an update installs, as [Plugin Model](#plugin-model) states.
 
 #### Scenario: A module served to a page
 
@@ -785,9 +789,21 @@ type MarketplaceUpdate = {
 
 #### Scenario: A file that was not brought
 
-- **GIVEN** a marketplace installed with a reduced retrieval, and a file outside every directory its manifest names
+- **GIVEN** a marketplace installed with a reduced retrieval, and a file whose content that retrieval did not bring
 - **WHEN** a plugin reads that file
 - **THEN** the read is refused naming `tx marketplace add --full`, and nothing is sent to the remote
+
+#### Scenario: Reading while an update is validated
+
+- **GIVEN** an update that has moved a checkout to a commit whose manifest is invalid, and has not finished validating it
+- **WHEN** a plugin lists the marketplaces and reads a file, then and after the update has failed
+- **THEN** both times it is told of the commit held before the update and given that commit's manifest and bytes
+
+#### Scenario: A module first imported after an update
+
+- **GIVEN** a running plugin that imports a module only when a key is pressed, and an update that has since changed that module
+- **WHEN** the key is pressed
+- **THEN** the module is the one of the commit the plugin was loaded from, and after a reload it is the new one
 
 #### Scenario: Updating from a plugin
 
@@ -821,13 +837,13 @@ tx.command(async () => {
 - A plugin's manifest entry MAY declare `provides`, an object carrying a `version` that is a semantic version, and MAY declare `uses`, a non-empty object mapping the name of each plugin it uses to the range of that plugin's versions it accepts. Ranges are read by the grammar [Marketplace Compatibility](#marketplace-compatibility) defines. Any other shape, and a plugin naming itself, MUST make the manifest invalid.
 - A plugin provides at most one capability, and it is named by the plugin's own name. A plugin that declares `provides` and an `entry` MUST offer its functions by calling `tx.provide` once while its entry module evaluates; declaring without offering, or offering without declaring, MUST be a plugin failure.
 - `tx.use` MUST be given a name the plugin's `uses` declares, and MUST otherwise be refused with an error naming it. What it returns has a function for every name called on it except `then`, which MUST read as undefined so that the value can be awaited; each function sends a call to the provider and returns a promise of the result. `then` is reserved: a function a provider offers under that name cannot be called through `tx.use`.
-- A call made through `tx.use` while the calling plugin's entry module evaluates MUST be delivered once evaluation has finished. When evaluation cannot finish because it awaits such a call, every call made through `tx.use` that has not yet been delivered MUST reject with an error saying that `tx.use` is answered only after the entry module has evaluated, MUST NOT be delivered afterwards, and evaluation MUST continue; if it still cannot finish, the plugin fails to load as an entry module that never finishes. The members of [Capabilities](#capabilities) are not affected by this rule.
+- A call made through `tx.use` to a provider with an `entry` while the calling plugin's entry module evaluates MUST be delivered once evaluation has finished. When evaluation cannot finish because it awaits such a call, every call made through `tx.use` that has not yet been delivered MUST reject with an error saying that `tx.use` is answered only after the entry module has evaluated, MUST NOT be delivered afterwards, and evaluation MUST continue; if it still cannot finish, the plugin fails to load as an entry module that never finishes. The members of [Capabilities](#capabilities) are not affected by this rule.
 - The provider of a name MUST be the plugin that owns that name under [Plugin Names](#plugin-names). Which plugin provides what, and whether every `uses` is satisfied, MUST be decided from manifests alone, without loading any plugin.
 - A plugin MUST NOT run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, the owner's version is outside the accepted range, the owner is itself refused or withheld, or the declarations form a cycle. The diagnostic MUST name the plugin that is needed, the range that was asked for, what was found, and the remedy. The host MUST NOT install, update, or approve anything in order to satisfy a `uses`.
-- A provider that declares no `entry` satisfies a `uses` like any other: its `version` describes what its browser module exports. It offers no functions to plugin code, so `tx.use` MUST return as usual and every call made through it MUST reject with `tx.use is refused: <name> declares no entry, so it offers no functions here`, decided from the manifest and loading nothing.
+- A provider that declares no `entry` satisfies a `uses` like any other: its `version` describes what its browser module exports. It offers no functions to plugin code, so `tx.use` MUST return as usual and every call made through it MUST reject with `tx.use is refused: <name> declares no entry, so it offers no functions here`, decided from the manifest and loading nothing. That refusal comes first: it is given while the caller's entry module evaluates and during a stop as at any other time.
 - Arguments and results MUST be plain data and MUST cross as copies; a function, a class instance, or anything else that is not plain data MUST make the call reject. A call to a function the provider does not offer MUST reject with an error naming it. The size of a call's arguments and of its result is bounded.
 - Every call MUST carry the identity of the calling plugin, supplied by the host. A caller MUST NOT be able to set or alter it.
-- The host MUST NOT load a plugin because another plugin declares that it uses it. A provider that is not already running MUST be loaded when a call first reaches it, except before a stop under way has finished, when [Stopping](#stopping) refuses the call instead. It runs in its own isolate under [Isolation](#isolation), and there MUST be exactly one running instance of a plugin per running `tx`: every caller reaches the same instance, and so do the plugin's own screen and command when it has them.
+- The host MUST NOT load a plugin because another plugin declares that it uses it. A provider with an `entry` that is not already running MUST be loaded when a call first reaches it, except before a stop under way has finished, when [Stopping](#stopping) refuses the call instead. It runs in its own isolate under [Isolation](#isolation), and there MUST be exactly one running instance of a plugin per running `tx`: every caller reaches the same instance, and so do the plugin's own screen and command when it has them.
 - Calls MUST be delivered to a provider in the order they were made. A call lasts until the value the provider's function returned settles.
 - A provider acts with its own approved capabilities and no others. Using a provider MUST NOT give the caller any capability: the caller receives results, and nothing else.
 - A provider answering a call is not answering a key and is not showing a screen. The `clipboard` capability's key-press rule is therefore not met by a call, and the members of `tx` that show something are refused, as [Dialogs: Dialog Forms](../dialogs/index.md#dialog-forms) states. A provider MAY return [UI](../ui/) description nodes as data for the caller to place in its own screen; it MUST NOT be able to draw on a caller's screen.
@@ -900,7 +916,7 @@ A *stop* is `tx` ending running plugins on purpose. There are exactly these:
   - A command's `open` MUST be refused, because the process is ending.
   - `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` MUST be refused from the moment the stop is asked for, even in a run still answering a key the user pressed before it, such as a run already in progress then. No key, pointer event or paste is delivered during a stop, as [Architecture: Application Shell](../architecture/index.md#application-shell) states, so no later run answers one either. A plugin a reload leaves running is not being stopped, and their rules apply to it as at any other time.
   - `tx.listen` MUST be refused, and a listener the plugin has MUST accept no request from the moment the stop is asked for. Requests in progress go on being answered until the stop ends.
-- From the moment a stop is asked for until it has finished — while it waits, and after it has ended while its storage work is done — `tx` MUST NOT start a provider, or start one afresh, for any caller: a plugin being stopped, and a plugin a reload leaves running, alike. A call through `tx.use` from any plugin to a provider that is not running — never started, failed before the stop, or failed during it — MUST reject with an error saying that `tx` is stopping. A call to a provider that is running, one being stopped included, MUST be delivered as at any other time. Once the stop has finished, the first call starts the provider under [Provided Capabilities](#provided-capabilities), afresh when it failed or the reload retired it. Only a reload leaves plugins running to make a call between a stop's end and its finish: at a quit or the end of a command no plugin's code runs after the stop ends, and `tx` exits once it has finished.
+- From the moment a stop is asked for until it has finished — while it waits, and after it has ended while its storage work is done — `tx` MUST NOT start a provider, or start one afresh, for any caller: a plugin being stopped, and a plugin a reload leaves running, alike. A call through `tx.use` from any plugin to a provider with an `entry` that is not running — never started, failed before the stop, or failed during it — MUST reject with an error saying that `tx` is stopping. A call to a provider that is running, one being stopped included, MUST be delivered as at any other time. Once the stop has finished, the first call starts the provider under [Provided Capabilities](#provided-capabilities), afresh when it failed or the reload retired it. Only a reload leaves plugins running to make a call between a stop's end and its finish: at a quit or the end of a command no plugin's code runs after the stop ends, and `tx` exits once it has finished.
 - A plugin being stopped is asked for no description, and the chunks of a streamed response are not held for one to be drawn, under [UI: Screens](../ui/index.md#screens); a handler reading a stream takes its chunks as they arrive.
 - For a plugin given the notice, whatever this spec ends when a plugin is reloaded or exits, or when its command ends — a pending sleep, an open stream, a request still in flight, a listener with its requests in progress, a running program — ends when the stop ends instead, whether it was begun before the notice or during it.
 - A plugin can fail while a stop that ends it is in progress: its handler throws, returns a promise that rejects or exceeds the bound on one synchronous run, or any other run of its own — answering a call, continuing after an asynchronous result, a command's value settling after a signal, or a run already in progress when the stop was asked for — meets a plugin failure under [Isolation](#isolation). The failure ends that plugin as it would at any other time: none of its code runs again, its handler is never called if it has not been, and calls waiting on it reject as [Provided Capabilities](#provided-capabilities) states. Such a failure, a handler still pending when the stop ends, and a handler the stop ended before calling MUST NOT be shown as a diagnostic or change the exit status, and none of them affects another plugin's notice. On the desktop `tx` MUST write one line to standard error for each, naming the plugin and what happened: the failure's message, with its source position where known; that the handler did not finish before the stop ended; or that the stop ended before it was notified. On the web it MUST write that line to the browser's console. A run that the stop's bound or a repeated request stops is not a failure and has no line of its own. A plugin a reload leaves running is not being stopped: its failure during the reload's wait MUST be reported as at any other time, under [Isolation](#isolation).
@@ -1101,7 +1117,7 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 
 - A plugin MUST NOT run while its manifest declares, for it, a capability or a `uses` the user has not approved. A plugin that declares neither needs no approval, and a bound at or below its default needs none.
 - Approval MUST be an explicit act of the user who will run the plugin: a confirmation given interactively, or an option given on the command that states the intent. It MUST NOT be inferred from installing, updating, or having approved something else.
-- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `listen`, `listen: accept HTTP requests on these addresses` with every declared address, each followed by `(this machine only, including web pages open in a browser on it)` when it is a loopback address and `(any machine that can reach this one)` otherwise, or, when `listen` is declared as `true`, `listen: accept HTTP requests on any address and port, including from other machines that can reach this one`; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; for `audio`, a statement that the plugin can play sound; for `marketplaces`, `marketplaces: read every file of your installed marketplaces, private ones and local directories included, and update them from their remotes`; for `memory` or `response` above its default, the bound declared, as `memory: up to 256 MiB` or `response: fetch responses up to 16 MiB`; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn. For a plugin that declares `web` and has something to approve, the request MUST also show `web: its browser module may share a page with other plugins' modules; there, any of them can use what this plugin is approved for, and it can use what they are`. That line is information, not something approved or recorded.
+- What is approved MUST be exactly what was shown. Each request for approval MUST show, for every plugin in the marketplace that declares something to approve: the plugin's name; each capability; for `fetch`, every declared origin, or, when `fetch` is declared as `true`, a plain statement that the plugin can send requests to any address, including addresses on the user's own machine and network; for `listen`, `listen: accept HTTP requests on these addresses` with every declared address, each followed by `(this machine only, including web pages open in a browser on it)` when it is a loopback address and `(any machine that can reach this one)` otherwise, or, when `listen` is declared as `true`, `listen: accept HTTP requests on any address and port, including from other machines that can reach this one`; for `images`, every declared origin, or, when `images` is declared as `true`, a plain statement that the plugin can load and show pictures from any `https` address, including addresses on the user's own machine and network; every program name for `exec`, with a statement that the program runs with the user's permissions; for `audio`, a statement that the plugin can play sound; for `marketplaces`, `marketplaces: read every file of your installed marketplaces, private ones and local directories included, and update them from their remotes`; for `memory` or `response` above its default, the bound declared, as `memory: up to 256 MiB` or `response: fetch responses up to 16 MiB`; and, for every plugin it uses, that plugin's name, the marketplace that provides it, and what that provider is itself approved to reach, including through the plugins it uses in turn. For a plugin that declares `web` and has something to approve, the request MUST also show `web: its browser module may share a page with other plugins' modules; a page does not keep them apart, so whatever it lets one reach, over the network included, all can`. That line is information, not something approved or recorded.
 - A `uses` whose provider cannot be shown — because [Provided Capabilities](#provided-capabilities) finds it missing, not providing, outside the accepted range, refused, or part of a cycle — MUST be shown as unsatisfied and MUST NOT be approved, by a confirmation or by `--approve`. The plugin's capabilities MAY still be approved. Once the provider can be shown, the plugin MUST stay withheld until the user approves that `uses`.
 - The host MUST record, per marketplace and plugin, the capabilities approved and, for each plugin it uses, the marketplace that provided it and what that provider was shown as able to reach. A record MUST hold nothing else.
 - An entry of a record that this `tx` cannot read MUST count as approving nothing for its plugin, which is then treated exactly as a plugin that was never approved: withheld until approved again when it declares a capability or a `uses`, and run without approval when it declares neither. Such an entry MUST NOT keep the other entries of the record from being read. Writing the record MAY drop such an entry; it MUST keep every entry that was read.
@@ -1593,7 +1609,7 @@ The web target cannot clone a repository. A deployment offers the marketplaces i
 
 - **GIVEN** two installed marketplaces exported into a web bundle's `marketplaces/` directory
 - **WHEN** a browser opens the deployment
-- **THEN** the plugins of those two marketplaces, and no others, can be opened and are what `tx.plugins.list` reports
+- **THEN** the plugins of those two marketplaces, and no others, are what `tx.plugins.list` reports, and those with an `entry` can be opened
 
 ## Design
 
@@ -1649,7 +1665,7 @@ The approval names an address so the user can see who can reach the plugin: this
 
 ### Why a Browser Module Is Not Approved
 
-Approval covers what the host gives a plugin, and the host gives a browser module nothing: it never runs one, and cannot know which page, if any, will. Asking the user to approve `web` would withhold a plugin's screen for something the host neither does nor can prevent. What the user should know is that a shared page has no walls between plugins, so the request says that wherever there is something to approve, and the plugin that serves the page, which the user does approve, is the one trusted to choose what it serves.
+Approval covers what the host gives a plugin, and the host gives a browser module nothing: it never runs one, and cannot know which page, if any, will. Asking the user to approve `web` would withhold a plugin's screen for something the host neither does nor can prevent. What the user should know is that a shared page has no walls between plugins, network access included, so the request says that wherever there is something to approve, and the plugin that serves the page, which the user does approve, is the one trusted to choose what it serves.
 
 ### Why an Earlier Commit Stays Readable
 
@@ -1712,12 +1728,12 @@ These are starting values, most of them taken from the prototype. They are desig
 | One raster picture, decoded | 8,192 pixels on each side, and 256 MiB of pixels |
 | Proportions remembered for one plugin's images | 4,096 sources, the least recently shown forgotten first, per [UI: Images](../ui/index.md#images) |
 | One chunk of a streamed response | 64 KiB |
-| Bytes of a streamed response held for a plugin that has not taken them, at which the host stops reading from the connection until the plugin takes some | 4 MiB |
+| Bytes of a streamed response held for a plugin that has not taken them, at which the host stops reading until the plugin takes some | 4 MiB |
 | Connections to one listener | 256, further ones waiting for a place |
-| Head of one request to a listener | 64 KiB, and 10 seconds to arrive |
+| Head of one request to a listener | 64 KiB, and 10 seconds to arrive from its first byte |
 | A connection to a listener with no request in progress | 60 seconds |
 | Bytes of one request's body held for a plugin that has not taken them, at which the host stops reading | 256 KiB |
-| Bytes of one answer not yet sent, at which the host stops asking for chunks | 256 KiB |
+| Bytes of one answer the host has taken and not yet sent, compressed ones included | 256 KiB |
 | Shortest answer compressed, when its body is not streamed | 1 KiB |
 | The shortest sleep | 16 milliseconds |
 | The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |
@@ -1757,7 +1773,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - Approving `browse` is trusting a plugin to open addresses of its choosing when the user presses a key in it. The host limits what it can open — a key press, one address for each key, and only an address a link could name, opened exactly as checked — and does not show the address before opening it, because what a key means is the plugin's to decide. A link shows its address first and needs no approval, under [UI: Links](../ui/index.md#links).
 - Approving `fetch` as `true` lets a plugin send requests to any address it chooses, and approving `images` as `true` lets it load pictures from any `https` address it chooses, the user's own machine and network included in both. The host keeps what it sends and the bounds as they are for a list, and where the approval of a list shows every declared origin, the approval of `true` states the reach plainly; whether to trust a plugin that far is the user's decision, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 - A listener has no sign-in, no TLS and no limit on how often it is asked. Whatever can reach its address can send it requests: on a loopback address that is every program on the machine and every web page open in a browser on it, so a plugin that acts on a request checks its `host` and `origin` headers. Approving `listen` beside another capability lets whoever reaches the address use that capability as far as the plugin's code allows.
-- Plugins are not separated from each other inside a page. A plugin that serves pages gives browser modules what it chooses to, and modules that share a page can use whatever any of them was given, what their plugins are approved for included. A plugin that declares only `web` is asked for no approval and can do the same. Whoever runs a plugin that serves pages therefore trusts every marketplace whose modules it serves.
+- Plugins are not separated from each other inside a page. The host gives a browser module nothing, and what its plugin is approved for does not come with it. Modules that share a page share the page's network access and everything the plugin serving it exposes there, whichever of them that was meant for, and the host can neither limit nor divide it. A plugin that declares only `web` is asked for no approval and can do the same. Whoever runs a plugin that serves pages therefore trusts every marketplace whose modules it serves.
 - Approving `marketplaces` lets a plugin read private marketplaces and every file in a local directory added as one, and a plugin that also has `fetch`, `listen` or `exec` can send what it read wherever those reach.
 - Approving `plugins` is trusting a launcher to open what the user picked. The host limits what opening can do — a key press is required, nothing passes to the opened plugin, and the opened plugin has only what the user approved for it — and does not put a confirmation between a launcher and every plugin it opens, because a launcher that needs one is no launcher.
 - Timers other than `tx.sleep`, background work while nothing has asked for the plugin, file access other than reading installed marketplaces, environment variables, sockets other than an HTTP listener, and clipboard reads are not offered. A paste the user makes reaches a screen under [UI: Paste](../ui/index.md#paste).
@@ -1861,4 +1877,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-24 | While the bytes held for a stream are at their bound, the host reads no more from its connection, which slows the server, and reads on once the plugin has taken some; a stream no longer fails for being read slowly | [0084-slow-a-stream-to-its-reader](../../changes/0084-slow-a-stream-to-its-reader.md) |
 | 2026-12-24 | Add the `listen` capability: on the desktop a plugin accepts HTTP/1.1 requests on declared addresses, or any with `true`, and answers each with a function, with streamed bodies both ways, notice of a client that left, gzip compression by the host, and bounds; an answer that fails is one failed request and not a plugin failure, while an exceeded bound still ends the plugin | [0085-let-plugins-accept-http-requests](../../changes/0085-let-plugins-accept-http-requests.md) |
 | 2026-12-24 | A plugin may name a browser module, with its style sheets and type declarations, in `web`, beside or in place of `entry`; the host checks, retrieves and updates those files and never runs them; a plugin with no `entry` is installed, listed and named, has no screen or command, may satisfy a `uses` and offers no functions to `tx.use`; approval says what sharing a page means | [0086-let-a-plugin-declare-a-browser-module](../../changes/0086-let-a-plugin-declare-a-browser-module.md) |
-| 2026-12-24 | Add the `marketplaces` capability: on the desktop a plugin lists the installed marketplaces with their manifests, reads their files at the commit installed or an earlier one still kept, gets a TypeScript or JSX module as JavaScript with its imports listed, and updates one marketplace as `tx update <name>` does | [0087-read-installed-marketplaces](../../changes/0087-read-installed-marketplaces.md) |
+| 2026-12-24 | Add the `marketplaces` capability: on the desktop a plugin lists the installed marketplaces with their manifests, reads their files at the commit installed or an earlier one still kept, gets a TypeScript or JSX module as JavaScript with its imports listed, and updates one marketplace; a module a running plugin first imports after its marketplace moved comes from the commit it was loaded from | [0087-read-installed-marketplaces](../../changes/0087-read-installed-marketplaces.md) |
