@@ -398,7 +398,7 @@ You can rely on this, on the desktop and on the web:
 - An object that is not frozen throughout is read again each time, even when it is the same one. A plugin that changes its tree in place and returns it again works as it always has. `tx` never freezes what you return.
 - `view` is still called every time, with the space the plugin has. If your description depends on the space, build a new one when `size` changes.
 - What `tx` itself draws keeps changing over a kept description: spinners turn, dialogs open, move and close, images appear when they load, and a resize lays the description out again.
-- When an asynchronous result is all that happened and `view` returned a kept description, `tx` draws nothing. A description with a spinner, a `select`, an `input` or another node that takes keys is laid out and drawn again, which still costs less than reading it. A key, a paste or a pointer event is always answered with a frame.
+- When an asynchronous result is all that happened and `view` returned a kept description, `tx` draws nothing, provided that the description holds no spinner and no node that takes keys, such as a `select` or an `input`, that no dialog is open or has just closed, and that nothing waits to be handed over with a frame, such as an address to open, text to copy or a chunk of a paced stream. Otherwise it lays the kept description out and draws it again, which still costs less than reading it. A key, a paste or a pointer event is always answered with a frame.
 
 [Measure it](#measure-it) shows how to see the difference.
 
@@ -1687,7 +1687,7 @@ Keys you send one after another without a `wait` between them wait behind each o
 
 `answered` runs from the key reaching the application to the frame that answers it. It covers your plugin's handler and `view`, laying out the screen, and the [`tx.use`](#provided-capabilities) calls the plugin makes on the way together with the providers' answers to them when those answers settle at once. A provider that waits — on `tx.sleep`, a request, or anything else that does not settle at once — answers after that frame, and what your plugin draws from its result arrives in a later redraw that `answered` does not count: time such a path with `Date.now()` on the screen, as described below, or with `wait` until the result shows. Arguments and results of a call cross as copies, as [Provided capabilities](#provided-capabilities) says under "Plain data, copied", so description nodes a provider returns for its caller's screen cost in proportion to their number, and so does laying them out. A description with fewer nodes answers sooner: one `text` node for each run of identically styled text, say, rather than one for each word or cell.
 
-The first line also tells whether an idle plugin costs redraws. While a plugin polls and has nothing new to show, a [kept description](#screens) causes none. With the [demonstration marketplace](#the-demonstration-marketplace) added, serve its `idle` plugin and read `stats` twice, a second apart:
+The first line also tells whether an idle plugin costs redraws. While a plugin polls and has nothing new to show, a [kept description](#screens) causes none, under the conditions listed there. With the [demonstration marketplace](#the-demonstration-marketplace) added, serve its `idle` plugin and read `stats` twice, a second apart:
 
 ```sh
 sock="$XDG_RUNTIME_DIR/tx-idle.sock"

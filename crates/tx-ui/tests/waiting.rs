@@ -8,8 +8,8 @@ use tx_plugin::{
     Settlement, Stopping, block_on,
 };
 use tx_ui::{
-    Approval, Dimensions, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening,
-    Pointed, Sessions, Size, Start, Update, Waited, Waiting, press, serve,
+    Approval, Dimensions, Directory, First, Frame, Home, Inbox, Launch, Message, Modifiers,
+    Opening, Pointed, Sessions, Size, Start, Update, Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -88,6 +88,7 @@ struct World {
     courier: &'static str,
     passed: Option<usize>,
     viewed: Viewed,
+    frames: Vec<Frame>,
 }
 
 impl World {
@@ -387,6 +388,7 @@ fn world() -> World {
         courier: FIRST,
         passed: None,
         viewed: Viewed::Afresh,
+        frames: Vec::new(),
     }
 }
 
@@ -437,6 +439,7 @@ fn served_when(
         &mut Script(Rc::clone(&shared)),
         &mut |update: Update| {
             let mut world = shared.borrow_mut();
+            world.frames.push(update.frame.clone());
             if std::mem::replace(&mut started, true) {
                 let line = sent(&update);
                 world.log.push(line);
@@ -516,6 +519,35 @@ fn results_that_leave_the_description_unchanged_send_no_update_and_input_is_answ
             "send first 3a",
         ]
     );
+}
+
+#[test]
+fn a_pointer_event_and_a_key_that_change_nothing_are_answered_with_the_same_frame() {
+    let clicked = Pointed::Click {
+        id: Some(String::from("row")),
+        count: 1,
+        open: None,
+    };
+    let served = served(world(), |sessions| {
+        vec![
+            act(|world| world.viewed = Viewed::Unchanged),
+            Step::Say(Message::Pointer(sessions.screen(), clicked)),
+            key("a"),
+        ]
+    });
+    assert_eq!(
+        served.log,
+        [
+            "event click",
+            "first view",
+            "send first 0, answered",
+            "key a",
+            "first view",
+            "send first 0, answered",
+        ]
+    );
+    assert_eq!(served.frames.len(), 3);
+    assert!(served.frames.iter().all(|frame| *frame == served.frames[0]));
 }
 
 #[test]

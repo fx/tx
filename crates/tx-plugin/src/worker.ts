@@ -169,12 +169,7 @@ const call = (channel: Channel, host: Host, state: State, request: Called): void
   try {
     state.verdicts = request[3];
     state.browsed = request[3].browsed;
-    const result = host.call(request[0], request[1], request[2]);
-    if (result instanceof intrinsic.promise) {
-      settled = watch(result);
-    } else {
-      settled = (): Settled => ({ state: "fulfilled", value: result });
-    }
+    settled = watch(host.call(request[0], request[1], request[2]));
   } catch (error) {
     channel.fail("exception", error);
     return;

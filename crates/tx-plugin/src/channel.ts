@@ -46,9 +46,20 @@ type Settled =
   | { readonly state: "fulfilled"; readonly value: unknown }
   | { readonly state: "rejected"; readonly reason: unknown };
 
-const watch = (promise: Promise<unknown>): (() => Settled) => {
+const promised = (value: unknown): value is Promise<unknown> => {
+  try {
+    return value instanceof intrinsic.promise;
+  } catch {
+    return false;
+  }
+};
+
+const watch = (outcome: unknown): (() => Settled) => {
+  if (!promised(outcome)) {
+    return () => ({ state: "fulfilled", value: outcome });
+  }
   let settled: Settled = { state: "pending" };
-  promise.then(
+  outcome.then(
     (value: unknown) => {
       settled = { state: "fulfilled", value };
     },

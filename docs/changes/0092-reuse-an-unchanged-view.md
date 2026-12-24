@@ -39,7 +39,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - Whether an object is the same and frozen throughout MUST be decided inside the plugin's isolate, in the code both isolates share, so nothing crosses to the host for an unchanged description.
 - An object that is not frozen MUST cost no more to read than one check of its root.
 - The reuse of the description and of the frame MUST be decided in `tx-ui`, in the code that the window, the web page and the application driven without a window share.
-- Tests MUST cover, in both isolates, an unchanged object, one that is not frozen, one frozen only at its root, one with an accessor, one with a hole, one changed and then frozen between two calls, and an equal object that is not the same.
+- Tests MUST cover, in both isolates, an unchanged object, one that is not frozen, one frozen only at its root, one with an accessor, one with a hole, a proxy that throws when asked whether it is frozen, a frozen proxy revoked between two calls, one changed and then frozen between two calls, and an equal object that is not the same.
 - Tests MUST cover, for an unchanged description, a resize, a spinner, a picture that arrives, a changed cell shape while the screen is shown and while it is hidden, pointer events, a dialog that opens, moves and closes, interactive nodes, a key that changes nothing, a paced stream, a reload, and switching to another plugin and back.
 - The web target MUST be tested through the built bundle: a plugin that polls while idle draws no frame, and still answers a key and a resize.
 - `docs/manual/plugins.md` MUST say what a plugin can rely on.
@@ -48,9 +48,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Approach
 
-The walk that copies what `view` returned also notes whether everything it visits is frozen. It looks at an object before it reads the object's members, so a change made while reading cannot be missed, and it stops looking at the first object that is not frozen. If the whole tree is frozen, the isolate remembers that one object. When the next call of `view` returns the same object, the isolate answers "unchanged" in place of a description.
+The walk that copies what `view` returned also notes whether everything it visits is frozen. It looks at an object before it reads the object's members, so a change made while reading cannot be missed, and it stops looking at the first object that is not frozen. A proxy that throws when asked counts as not frozen, so asking never fails a view that could be read. If the whole tree is frozen, the isolate remembers that one object through a weak reference. When the next call of `view` returns the same object, the isolate answers "unchanged" in place of a description.
 
-On that answer the session keeps the description it holds, so nothing is validated and the interactive nodes keep their state. It keeps the frame as well when the frame could not come out differently: the description holds no interactive node and no spinner, no dialog is open or was drawn over the frame, and neither the space, the shape of a cell nor the size of a picture has changed since it was laid out. Otherwise the kept description is laid out again, which is still cheaper than reading it.
+On that answer the session keeps the description it holds, so nothing is validated and the interactive nodes keep their state. It keeps the frame as well when the frame could not come out differently: the description holds no interactive node and no spinner, no dialog is open or has closed since the frame was laid out, and neither the space, the shape of a cell nor the size of a picture has changed since it was laid out. Otherwise the kept description is laid out again, which is still cheaper than reading it.
 
 The loop that asks for a description after a result compares the frame with the one it sent last. If it is the same and nothing else is waiting to be handed over, such as an address to open, text to copy or a mark that paces a stream, it sends nothing, so nothing is drawn. Every other update is sent as before, and an input is always answered.
 
@@ -69,6 +69,9 @@ This is one pull request. The rule lives in code that every target shares, and e
 - **Decision**: An accessor, or a hole in an array, makes an object count as not frozen.
   - **Why**: A frozen object can still have a getter that returns something else each time, and reading a hole finds whatever the prototype holds. Only values the object itself holds are fixed by freezing it.
   - **Alternatives considered**: Documenting the exception, which leaves a way for a screen to go stale silently.
+- **Decision**: The object is remembered through a `WeakRef`.
+  - **Why**: A plugin that builds a new frozen tree for each view would otherwise have two of them in its memory at once, the last one held only by `tx`. An object the plugin has let go of can never be returned again, so nothing is lost with it.
+  - **Alternatives considered**: Holding the object itself, which counts up to a whole screen more towards the plugin's memory bound.
 - **Decision**: `view` is still called every time.
   - **Why**: Only the plugin knows whether its state changed. Returning a kept object costs it almost nothing.
   - **Alternatives considered**: Asking the plugin for a version first, which is a new member that says less than the object itself.

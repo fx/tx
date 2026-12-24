@@ -42,7 +42,7 @@ interface Offers {
   problem: string | undefined;
   run: Run;
   viewing: boolean;
-  shown: unknown;
+  shown: WeakRef<object> | undefined;
   readonly emit: Emit;
   readonly requests: Requests;
   readonly opening: () => void;
@@ -56,6 +56,8 @@ const intrinsic = Object.freeze({
   assign: Object.assign,
   promise: Promise,
   chain: Promise.prototype.then,
+  weak: WeakRef,
+  held: WeakRef.prototype.deref,
 });
 
 const admit = (offers: Offers, what: string, already: boolean): void => {
@@ -184,13 +186,17 @@ const judging =
     if (!offers.viewing) {
       return copied(value);
     }
-    if (value !== undefined && value === offers.shown) {
+    if (typeof value !== "object" || value === null) {
+      offers.shown = undefined;
+      return copied(value);
+    }
+    if (offers.shown !== undefined && intrinsic.apply(intrinsic.held, offers.shown, []) === value) {
       return undefined;
     }
     const read = viewed(value);
     offers.shown = undefined;
     if (read.frozen) {
-      offers.shown = value;
+      offers.shown = new intrinsic.weak(value);
     }
     return read;
   };

@@ -2044,8 +2044,8 @@ fn viewed(source: &str) -> Vec<Result<Reply, Failure>> {
     replies
 }
 
-fn line(text: &str) -> Result<Reply, Failure> {
-    Ok(Reply::Value(json!({ "type": "text", "text": text })))
+fn line(text: &str) -> Reply {
+    Reply::Value(json!({ "type": "text", "text": text }))
 }
 
 #[test]
@@ -2090,7 +2090,7 @@ fn an_object_that_could_have_changed_is_read_each_time_view_returns_it() {
 
 #[test]
 fn an_accessor_in_a_frozen_object_or_array_is_read_each_time() {
-    let read = [line("read 1"), line("read 2"), line("read 3")];
+    let read = [Ok(line("read 1")), Ok(line("read 2")), Ok(line("read 3"))];
     let member = "let reads = 0;\nconst kept = Object.freeze({ type: \"text\", get text() { reads += 1; return `read ${reads}`; } });\ntx.mount({ view: () => kept });\n";
     assert_eq!(viewed(member), read);
     let element = "let reads = 0;\nconst children = [];\nObject.defineProperty(children, 0, { enumerable: true, get: () => { reads += 1; return frozen({ type: \"text\", text: `read ${reads}` }); } });\nconst kept = Object.freeze({ type: \"col\", children: Object.freeze(children) });\ntx.mount({ view: () => kept });\n";
@@ -2106,24 +2106,52 @@ fn an_accessor_in_a_frozen_object_or_array_is_read_each_time() {
 }
 
 #[test]
+fn a_proxy_whose_trap_throws_only_when_asked_whether_it_is_frozen_is_read_each_time() {
+    let extensible = "const kept = new Proxy(frozen({ type: \"text\", text: \"a\" }), { isExtensible: () => { throw new Error(\"extensible\"); } });\ntx.mount({ view: () => kept });\n";
+    let descriptor = "let reading = false;\nconst kept = new Proxy(frozen({ type: \"text\", text: \"a\" }), {\n  get: (held, name) => { reading ||= name === \"type\"; return Reflect.get(held, name); },\n  getOwnPropertyDescriptor: (held, name) => { if (reading) { throw new Error(\"descriptor\"); } return Reflect.getOwnPropertyDescriptor(held, name); },\n});\ntx.mount({ view: () => { reading = false; return kept; } });\n";
+    for source in [extensible, descriptor] {
+        assert_eq!(
+            viewed(source),
+            [Ok(line("a")), Ok(line("a")), Ok(line("a"))],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_proxy_that_reports_itself_frozen_is_unchanged_even_once_it_is_revoked() {
+    let source = "let views = 0;\nconst kept = Proxy.revocable(frozen({ type: \"text\", text: \"a\" }), {});\ntx.mount({ view: () => { views += 1; if (views === 2) { kept.revoke(); } return kept.proxy; } });\n";
+    assert_eq!(
+        viewed(source),
+        [Ok(line("a")), Ok(Reply::Unchanged), Ok(Reply::Unchanged)]
+    );
+}
+
+#[test]
 fn an_object_changed_and_then_frozen_between_two_views_is_read_once_more() {
     let source = "let views = 0;\nconst kept = { type: \"text\", text: \"a\" };\ntx.mount({ view: () => { views += 1; if (views === 2) { kept.text = \"b\"; Object.freeze(kept); } return kept; } });\n";
-    assert_eq!(viewed(source), [line("a"), line("b"), Ok(Reply::Unchanged)]);
+    assert_eq!(
+        viewed(source),
+        [Ok(line("a")), Ok(line("b")), Ok(Reply::Unchanged)]
+    );
 }
 
 #[test]
 fn an_equal_object_that_is_not_the_same_is_read_and_replaces_the_one_remembered() {
     let equal = "tx.mount({ view: () => frozen({ type: \"text\", text: \"a\" }) });\n";
-    assert_eq!(viewed(equal), [line("a"), line("a"), line("a")]);
+    assert_eq!(viewed(equal), [Ok(line("a")), Ok(line("a")), Ok(line("a"))]);
     let between = "let views = 0;\nconst kept = frozen({ type: \"text\", text: \"a\" });\ntx.mount({ view: () => { views += 1; return views === 2 ? { type: \"text\", text: \"b\" } : kept; } });\n";
-    assert_eq!(viewed(between), [line("a"), line("b"), line("a")]);
+    assert_eq!(
+        viewed(between),
+        [Ok(line("a")), Ok(line("b")), Ok(line("a"))]
+    );
 }
 
 #[test]
 fn a_rejection_nothing_handles_fails_an_unchanged_view_too() {
     let source = "let views = 0;\nconst kept = frozen({ type: \"text\", text: \"a\" });\ntx.mount({ view: () => { views += 1; if (views === 2) { void Promise.reject(new Error(\"dropped\")); } return kept; } });\n";
     let replies = viewed(source);
-    assert_eq!(replies[0], line("a"));
+    assert_eq!(replies[0], Ok(line("a")));
     assert_eq!(
         replies[1].clone().map_err(|failure| failure.cause),
         Err(Cause::Exception)
@@ -2143,7 +2171,12 @@ fn only_what_the_screen_s_view_returned_is_compared_with_the_last_description() 
     );
     assert_eq!(
         replies,
-        [line("a"), line("a"), line("a"), Ok(Reply::Unchanged)]
+        [
+            Ok(line("a")),
+            Ok(line("a")),
+            Ok(line("a")),
+            Ok(Reply::Unchanged)
+        ]
     );
 }
 

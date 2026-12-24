@@ -91,9 +91,16 @@ const indexed = (names: readonly string[], length: number): boolean => {
   return true;
 };
 
-const fixed = (value: object, name: string | number): boolean => {
-  const held = intrinsic.descriptor(value, name);
-  return held !== undefined && intrinsic.hasOwn(held, "value");
+const fixed = (value: object, name?: string | number): boolean => {
+  try {
+    if (name === undefined) {
+      return intrinsic.isFrozen(value);
+    }
+    const held = intrinsic.descriptor(value, name);
+    return held !== undefined && intrinsic.hasOwn(held, "value");
+  } catch {
+    return false;
+  }
 };
 
 const listed = (value: object, walk: Walk): unknown => {
@@ -165,7 +172,7 @@ function plain(value: unknown, walk: Walk): unknown {
   if (walk.reason !== undefined) {
     return undefined;
   }
-  walk.frozen &&= intrinsic.isFrozen(value);
+  walk.frozen &&= fixed(value);
   walk.holding[walk.holding.length] = value;
   let copy: unknown;
   if (intrinsic.isArray(value)) {

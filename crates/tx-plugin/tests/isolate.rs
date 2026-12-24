@@ -785,6 +785,22 @@ fn a_plugin_s_own_memory_bound_replaces_the_default() {
 }
 
 #[test]
+fn a_description_the_plugin_no_longer_holds_does_not_count_towards_its_memory() {
+    let source = "tx.mount({ view: () => Object.freeze(Object.defineProperty({ type: \"text\", text: \"a\" }, \"weight\", { value: \"x\".repeat(40_000_000) })) });\n";
+    let mut isolate = single(source).start("index.ts").expect("the plugin starts");
+    for _ in 0..4 {
+        assert_eq!(
+            isolate.call(
+                Offer::Screen,
+                "view",
+                &[json!({ "columns": 80, "rows": 24 })]
+            ),
+            Ok(Reply::Value(json!({ "type": "text", "text": "a" })))
+        );
+    }
+}
+
+#[test]
 fn a_plugin_s_own_memory_bound_sets_its_module_and_result_bounds() {
     let oversized = format!(
         "export type Text = \"{}\";\ntx.command(() => 1);\n",
