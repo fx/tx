@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -705,3 +705,10 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0065"]
+  - id: "0086"
+    name: let-a-plugin-declare-a-browser-module
+    path: changes/0086-let-a-plugin-declare-a-browser-module.md
+    description: Let a manifest name a plugin's browser module, style sheets and type declarations in web, beside or in place of entry, for web pages tx does not draw; the host installs, checks and updates those files and never runs them, and a plugin with no entry has no screen or command and offers no functions to tx.use
+    spec: plugin-system
+    status: draft
+    depends_on: ["0051", "0052", "0060"]
