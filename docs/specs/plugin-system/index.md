@@ -6,7 +6,7 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice, [0078](../../changes/0078-play-audio.md) the `audio` capability, [0079](../../changes/0079-share-the-desktop-audio-output.md) the output device every plugin shares on the desktop, [0080](../../changes/0080-pass-bytes-to-the-host-as-bytes.md) how bytes reach the host, [0081](../../changes/0081-pass-bytes-to-the-page-as-bytes.md) how they reach the page on the web, [0084](../../changes/0084-slow-a-stream-to-its-reader.md) slowing a stream to its reader, [0085](../../changes/0085-let-plugins-accept-http-requests.md) the `listen` capability, [0086](../../changes/0086-let-a-plugin-declare-a-browser-module.md) browser modules, [0087](../../changes/0087-read-installed-marketplaces.md) the `marketplaces` capability, and [0089](../../changes/0089-update-a-marketplace-from-a-plugin.md) its `update`.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice, [0078](../../changes/0078-play-audio.md) the `audio` capability, [0079](../../changes/0079-share-the-desktop-audio-output.md) the output device every plugin shares on the desktop, [0080](../../changes/0080-pass-bytes-to-the-host-as-bytes.md) how bytes reach the host, [0081](../../changes/0081-pass-bytes-to-the-page-as-bytes.md) how they reach the page on the web, [0084](../../changes/0084-slow-a-stream-to-its-reader.md) slowing a stream to its reader, [0085](../../changes/0085-let-plugins-accept-http-requests.md) the `listen` capability, [0086](../../changes/0086-let-a-plugin-declare-a-browser-module.md) browser modules, [0087](../../changes/0087-read-installed-marketplaces.md) the `marketplaces` capability, [0089](../../changes/0089-update-a-marketplace-from-a-plugin.md) its `update`, and [0090](../../changes/0090-compress-answers.md) compressed answers.
 
 ## Background
 
@@ -580,6 +580,8 @@ type Answer = {
   headers?: Readonly<Record<string, string | readonly string[]>>;
   /** Text is sent as UTF-8. Absent: an empty body. */
   body?: string | Uint8Array | AsyncIterable<string | Uint8Array | FetchChunk>;
+  /** Compress the body for a client that accepts gzip. Absent: false. */
+  gzip?: boolean;
 };
 
 type Listener = {
@@ -618,6 +620,11 @@ type Listener = {
 - `wait()` MUST resolve `"sent"` once the whole answer has been handed to the system, and `"left"` when the connection ends before that, whichever side ended it. It MUST NOT reject. The host MUST notice a client that leaves while the answer has nothing to send, too, unless bytes the client sent before leaving are still held for the plugin. A client that ends only its sending side counts as having left.
 - The host MUST call `return` on a streamed body's iterator, when it has one, as soon as the body will not be sent to its end, without waiting for a pending `next`, and MUST ignore what `return` throws or rejects with. A `FetchStream`'s `body` given as an answer's body is therefore closed when the client leaves. A generator waiting at an `await` runs its `finally` only once it continues, so one that waits on something slow races it against `wait()`. The host MUST NOT call `return` once the plugin has failed or its stop has ended, when no plugin code runs and what the plugin held ends with it.
 
+**Compression**
+
+- An answer whose `gzip` is `true`, that has a body and names no `content-encoding`, MUST have it compressed with gzip when the request accepts that: the host sets `content-encoding`, and MUST send what each streamed chunk compresses to without holding it back for a later one. Whether or not the request accepts gzip, the host MUST add `accept-encoding` to such an answer's `vary`. It MUST change no other header: a plugin that sets `gzip` answers for its validators, digests and ranges fitting a compressed body.
+- An answer to `HEAD` MUST get the headers it would have to `GET`. One with status 204, 205 or 304 has no body, so `gzip` changes nothing about it. No other answer is ever compressed.
+
 **Failures**
 
 - An `answer` that throws or rejects, or that gives something that is not an `Answer`, a streamed body whose iterator cannot be taken, or headers HTTP does not allow or over their bound, MUST be answered with status 500 and a body that says nothing of the cause. A streamed body that fails, or yields something it may not, after the headers were sent MUST have its connection closed without the body being completed, so the client can tell.
@@ -647,6 +654,12 @@ type Listener = {
 - **GIVEN** an answer whose body is a generator that yields a line, sleeps for a second and yields another
 - **WHEN** a client requests it
 - **THEN** the client can read the headers before the first line is made, and the first line before the second is made
+
+#### Scenario: A compressed stream
+
+- **GIVEN** the same answer with `gzip` as `true`
+- **WHEN** a client that accepts gzip requests it
+- **THEN** the answer is compressed, and the client can decode the first line before the second is made
 
 #### Scenario: The client leaves
 
@@ -1725,7 +1738,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | An idle connection to a listener, until the first byte of a head | 60 seconds |
 | Bytes of one request's body held for a plugin that has not taken them, at which the host stops reading | 256 KiB |
 | Headers a plugin gives one answer, names and values together | 64 KiB |
-| Bytes of one answer the host has taken and not yet sent, headers included | 256 KiB |
+| Bytes of one answer the host has taken and not yet sent, headers and compressed ones included | 256 KiB |
 | The shortest sleep | 16 milliseconds |
 | The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |
 | Collected output of one program | 1 MiB for each of standard output and standard error, for `exec` and `spawn` alike |
@@ -1823,6 +1836,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0086: Let a Plugin Declare a Browser Module](../../changes/0086-let-a-plugin-declare-a-browser-module.md)
 - [Change 0087: Read Installed Marketplaces](../../changes/0087-read-installed-marketplaces.md)
 - [Change 0089: Update a Marketplace From a Plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md)
+- [Change 0090: Compress Answers](../../changes/0090-compress-answers.md)
 - [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
 - [RFC 9112: HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112)
 - [HTML: the `pagehide` event](https://html.spec.whatwg.org/multipage/indices.html#event-pagehide)
@@ -1871,3 +1885,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-24 | A plugin may name a browser module, with its style sheets and type declarations, in `web`, beside or in place of `entry`; the host checks, retrieves and updates those files and never runs them; a plugin with no `entry` is installed, listed and named, has no screen or command, may satisfy a `uses` and offers no functions to `tx.use`; approval says what sharing a page means | [0086-let-a-plugin-declare-a-browser-module](../../changes/0086-let-a-plugin-declare-a-browser-module.md) |
 | 2026-12-24 | Add the `marketplaces` capability: on the desktop a plugin lists the installed marketplaces with their manifests, reads their files at the commit installed or an earlier one still kept, and gets a TypeScript or JSX module as JavaScript with its imports listed | [0087-read-installed-marketplaces](../../changes/0087-read-installed-marketplaces.md) |
 | 2026-12-24 | A plugin approved for `marketplaces` may have one cloned marketplace updated from its remote, through `tx.marketplaces.update` | [0089-update-a-marketplace-from-a-plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md) |
+| 2026-12-24 | An answer to an HTTP request may ask for its body to be compressed with gzip | [0090-compress-answers](../../changes/0090-compress-answers.md) |
