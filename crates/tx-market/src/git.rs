@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    io,
+    io::{self, Write},
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -51,6 +51,7 @@ pub trait Git {
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
+        input: &[u8],
     ) -> io::Result<Output>;
 }
 
@@ -63,14 +64,42 @@ impl Git for SystemGit {
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
+        input: &[u8],
     ) -> io::Result<Output> {
-        Command::new("git")
+        let mut child = Command::new("git")
             .args(arguments)
             .current_dir(directory)
             .env_clear()
             .envs(environment.iter())
-            .stdin(Stdio::null())
-            .output()
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        drop(child.stdin.take().map(|mut stdin| stdin.write_all(input)));
+        child.wait_with_output()
+    }
+}
+
+pub fn ask(
+    git: &dyn Git,
+    directory: &Path,
+    arguments: &[&OsStr],
+    environment: &Environment,
+    input: &[u8],
+) -> Result<Vec<u8>, String> {
+    let output = match git.run(directory, arguments, environment, input) {
+        Ok(output) => output,
+        Err(error) => return Err(format!("git could not be started: {error}")),
+    };
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if message.is_empty() {
+        Err(format!("git failed with {}", output.status))
+    } else {
+        Err(message)
     }
 }
 
@@ -80,19 +109,8 @@ pub fn run(
     arguments: &[&OsStr],
     environment: &Environment,
 ) -> Result<String, String> {
-    let output = match git.run(directory, arguments, environment) {
-        Ok(output) => output,
-        Err(error) => return Err(format!("git could not be started: {error}")),
-    };
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
-    }
-    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    if message.is_empty() {
-        Err(format!("git failed with {}", output.status))
-    } else {
-        Err(message)
-    }
+    ask(git, directory, arguments, environment, b"")
+        .map(|printed| String::from_utf8_lossy(&printed).into_owned())
 }
 
 pub fn args<'a>(arguments: &'a [&'a str]) -> Vec<&'a OsStr> {

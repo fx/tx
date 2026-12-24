@@ -1,12 +1,20 @@
-use std::{collections::BTreeSet, ffi::OsStr, path::Path};
+use std::{
+    collections::BTreeSet,
+    ffi::OsStr,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use crate::{
     git::{self, Environment, Git},
-    manifest::{MANIFEST, Manifest},
+    manifest::{MANIFEST, Manifest, ManifestError},
+    objects::{Lookup, look_up},
 };
 
 pub const PIN: &str = "tx.pin";
 pub const TIP: &str = "refs/tx/tip";
+const HELD: &str = "refs/tx/held/";
+const KEPT: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -29,11 +37,29 @@ pub struct Checkout<'a> {
     remote: Environment,
 }
 
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 fn is_hex(text: &str) -> bool {
     (4..=64).contains(&text.len())
         && text
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte.to_ascii_lowercase()))
+}
+
+fn contents(found: Result<Lookup, String>, field: &str) -> Result<Vec<u8>, ManifestError> {
+    let problem = match found {
+        Ok(Lookup::File(bytes)) => return Ok(bytes),
+        Ok(Lookup::Absent) => "does not resolve to a file".to_owned(),
+        Ok(Lookup::Outside) => "resolves outside the marketplace".to_owned(),
+        Ok(Lookup::Other) => "is not a regular file".to_owned(),
+        Err(message) => format!("cannot be read: {message}"),
+    };
+    Err(ManifestError::Path(format!("{field}: {problem}")))
 }
 
 #[must_use]
@@ -167,12 +193,60 @@ impl<'a> Checkout<'a> {
             .collect())
     }
 
-    pub fn manifest_at(&self, commit: &str) -> Result<Manifest, String> {
-        let shown = format!("{commit}:{MANIFEST}");
-        let text = self
-            .network(&git::args(&["show", &shown]))
-            .map_err(|message| format!("cannot be read: {message}"))?;
-        Manifest::parse(text.as_bytes()).map_err(|error| format!("is invalid: {error}"))
+    pub fn manifest_at(&self, commit: &str) -> Result<Manifest, ManifestError> {
+        match self.look_up(commit, MANIFEST) {
+            Ok(Lookup::Absent) => Err(ManifestError::Missing),
+            found => Manifest::parse(&contents(found, MANIFEST)?),
+        }
+    }
+
+    fn look_up(&self, commit: &str, path: &str) -> Result<Lookup, String> {
+        look_up(self.git, self.path, &self.remote, commit, path)
+    }
+
+    pub(crate) fn check_file(
+        &self,
+        commit: &str,
+        path: &str,
+        field: &str,
+    ) -> Result<(), ManifestError> {
+        contents(self.look_up(commit, path), field).map(drop)
+    }
+
+    pub(crate) fn regular_files(
+        &self,
+        commit: &str,
+        paths: &[&str],
+    ) -> Result<BTreeSet<String>, String> {
+        let mut arguments = vec!["ls-tree", "-z", commit, "--"];
+        arguments.extend(paths);
+        Ok(self
+            .local(&arguments)?
+            .split('\0')
+            .filter(|entry| entry.starts_with("100"))
+            .filter_map(|entry| entry.split_once('\t'))
+            .map(|(_, path)| path.to_owned())
+            .collect())
+    }
+
+    pub fn hold(&self, commit: &str) -> Result<(), String> {
+        let name = format!("{HELD}{}-{commit}", now());
+        self.local(&["update-ref", &name, commit]).map(drop)
+    }
+
+    pub fn expire(&self) -> Result<(), String> {
+        let held = self.local(&["for-each-ref", "--format=%(refname)", HELD])?;
+        let now = now();
+        for name in held.lines() {
+            let time = name
+                .strip_prefix(HELD)
+                .and_then(|name| name.split_once('-'))
+                .and_then(|(time, _)| time.parse::<u64>().ok());
+            if time.is_some_and(|time| now.saturating_sub(time) >= KEPT) {
+                self.local(&["update-ref", "-d", name])?;
+            }
+        }
+        Ok(())
     }
 
     #[must_use]

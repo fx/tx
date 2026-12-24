@@ -1,4 +1,9 @@
-use std::{collections::BTreeSet, ffi::OsStr, path::Path};
+use std::{
+    collections::BTreeSet,
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use tempfile::TempDir;
 
@@ -77,6 +82,39 @@ fn manifest_in_tree(git: &dyn Git, staging: &Path, remote: &Environment) -> Resu
     }))
 }
 
+fn directories(manifest: &Manifest) -> BTreeSet<PathBuf> {
+    manifest
+        .plugins
+        .iter()
+        .flat_map(crate::manifest::Plugin::directories)
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .collect()
+}
+
+fn widen(
+    git: &dyn Git,
+    path: &Path,
+    remote: &Environment,
+    directories: &BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    if directories.is_empty() {
+        return Ok(());
+    }
+    let mut arguments = git::args(&["sparse-checkout", "add", "--"]);
+    arguments.extend(directories.iter().map(|directory| directory.as_os_str()));
+    git::run(git, path, &arguments, remote).map(drop)
+}
+
+fn complete(git: &dyn Git, path: &Path, remote: &Environment) -> Result<(), String> {
+    git::run(
+        git,
+        path,
+        &git::args(&["sparse-checkout", "disable"]),
+        remote,
+    )
+    .map(drop)
+}
+
 fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
     if git::run(
         git,
@@ -100,18 +138,8 @@ fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
         Err(ManifestError::Path(_)) => return Reduction::Complete,
         Err(error) => return Reduction::Rejected(error),
     };
-    let directories: BTreeSet<_> = manifest
-        .plugins
-        .iter()
-        .flat_map(crate::manifest::Plugin::directories)
-        .filter(|directory| !directory.as_os_str().is_empty())
-        .collect();
-    if !directories.is_empty() {
-        let mut arguments = git::args(&["sparse-checkout", "add", "--"]);
-        arguments.extend(directories.iter().map(|directory| directory.as_os_str()));
-        if git::run(git, staging, &arguments, remote).is_err() {
-            return Reduction::Unsupported;
-        }
+    if widen(git, staging, remote, &directories(&manifest)).is_err() {
+        return Reduction::Unsupported;
     }
     match manifest.check_files(staging) {
         Ok(()) => Reduction::Validated(manifest),
@@ -119,43 +147,94 @@ fn reduce(git: &dyn Git, staging: &Path, remote: &Environment) -> Reduction {
     }
 }
 
-fn sparse(git: &dyn Git, path: &Path, remote: &Environment) -> bool {
+fn flag(git: &dyn Git, path: &Path, remote: &Environment, key: &str) -> bool {
     git::run(
         git,
         path,
-        &git::args(&[
-            "config",
-            "--bool",
-            "--default",
-            "false",
-            "--get",
-            "core.sparseCheckout",
-        ]),
+        &git::args(&["config", "--bool", "--default", "false", "--get", key]),
         remote,
     )
     .is_ok_and(|value| value.trim() == "true")
 }
 
-pub fn materialize(
-    git: &dyn Git,
-    path: &Path,
-    remote: &Environment,
-) -> Result<Manifest, ManifestError> {
-    if sparse(git, path, remote) {
-        match reduce(git, path, remote) {
-            Reduction::Validated(manifest) => return Ok(manifest),
-            Reduction::Rejected(error) => return Err(error),
-            Reduction::Complete | Reduction::Unsupported => {
-                drop(git::run(
-                    git,
-                    path,
-                    &git::args(&["sparse-checkout", "disable"]),
-                    remote,
-                ));
+fn plain(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.contains(&"..") || matches!(parts.last(), Some(&("" | "."))) {
+        return None;
+    }
+    let named: Vec<&str> = parts
+        .into_iter()
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    Some(named.join("/"))
+}
+
+pub struct Target<'a> {
+    checkout: &'a Checkout<'a>,
+    commit: &'a str,
+    pub manifest: Manifest,
+    directories: Option<BTreeSet<PathBuf>>,
+}
+
+impl<'a> Target<'a> {
+    pub fn validate(checkout: &'a Checkout<'a>, commit: &'a str) -> Result<Self, ManifestError> {
+        let manifest = checkout.manifest_at(commit)?;
+        let files = manifest.files();
+        let named: Vec<String> = files.iter().filter_map(|(_, path)| plain(path)).collect();
+        let mut paths = vec![MANIFEST];
+        paths.extend(named.iter().map(String::as_str));
+        let regular = checkout.regular_files(commit, &paths).unwrap_or_default();
+        let mut reducible = regular.contains(MANIFEST);
+        for (field, path) in files {
+            if !plain(path).is_some_and(|path| regular.contains(&path)) {
+                checkout.check_file(commit, path, &field)?;
+                reducible = false;
             }
         }
+        let directories = reducible.then(|| directories(&manifest));
+        Ok(Self {
+            checkout,
+            commit,
+            manifest,
+            directories,
+        })
     }
-    Manifest::load(path)
+
+    pub fn bring(&self, git: &dyn Git, store: &Store, path: &Path) -> Result<(), String> {
+        let remote = self.checkout.remote();
+        if flag(git, path, remote, "core.sparseCheckout") {
+            if let Some(directories) = &self.directories
+                && widen(git, path, remote, directories).is_ok()
+                && self.rehearse(git, store, path).is_ok()
+            {
+                return Ok(());
+            }
+            complete(git, path, remote)?;
+        }
+        self.rehearse(git, store, path)
+    }
+
+    fn rehearse(&self, git: &dyn Git, store: &Store, path: &Path) -> Result<(), String> {
+        let remote = self.checkout.remote();
+        if !flag(git, path, remote, "remote.origin.promisor") {
+            return Ok(());
+        }
+        let context = format_args!("cannot create a staging directory");
+        let staging = describe(store.stage(), context)?;
+        let tree = staging.path().join("tree");
+        describe(fs::create_dir(&tree), context)?;
+        let environment = remote
+            .clone()
+            .with("GIT_INDEX_FILE", staging.path().join("index"))
+            .with("GIT_WORK_TREE", tree);
+        git::run(
+            git,
+            path,
+            &git::args(&["read-tree", "--reset", "-u", self.commit]),
+            &environment,
+        )
+        .map(drop)
+    }
 }
 
 impl Retrieval<'_> {
@@ -255,14 +334,7 @@ impl Retrieval<'_> {
                     return self.clone(candidate, false, remote, leftovers);
                 }
                 Reduction::Complete => {
-                    if self
-                        .git(
-                            staging.path(),
-                            &git::args(&["sparse-checkout", "disable"]),
-                            remote,
-                        )
-                        .is_err()
-                    {
+                    if complete(self.git, staging.path(), remote).is_err() {
                         leftovers.extend(discard(staging));
                         return self.clone(candidate, false, remote, leftovers);
                     }
