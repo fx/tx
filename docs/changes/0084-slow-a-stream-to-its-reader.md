@@ -37,7 +37,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - Reading from the connection MUST pause and resume as [Plugin System: Streamed Responses](../specs/plugin-system/index.md#streamed-responses) states, on both targets. The bound stays 4 MiB, in [Plugin System: Initial Limits](../specs/plugin-system/index.md#initial-limits).
 - No message MAY remain that says a stream held too much.
-- This change replaces the part of [0065](./0065-stream-fetch-responses.md) that ends a stream whose held bytes pass the bound: that case in its functional requirement on closing, its decision that past 4 MiB the stream fails, and the tests of the held-bytes bound its tasks name. The rest of 0065 stands.
+- This change replaces the part of [0065](./0065-stream-fetch-responses.md) that ends a stream whose held bytes pass the bound: that case in its functional requirement on closing, the sentence of its design that fails the stream past the bound, its decision that past 4 MiB the stream fails, and the tests of the held-bytes bound its tasks name. The rest of 0065 stands.
 
 ## Design
 
