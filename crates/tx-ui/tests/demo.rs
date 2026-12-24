@@ -3,13 +3,19 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
+use serde_json::{Value, json};
 use tx_market::manifest::{Manifest, Origins};
 use tx_plugin::{
-    Admit, Desktop, Effect, Grant, Limits, Plugin, PluginInfo, Shelf, Shelving, Sizes, block_on,
+    Admit, Desktop, Effect, Grant, Library, Limits, MarketplaceFile, Plugin, PluginInfo, Shelf,
+    Shelving, Sizes, block_on,
 };
 use tx_ui::{
     Arrival, Assets, Button, Clock, Color, Corners, Delivery, Fingerprint, Input, Launch, Message,
@@ -423,6 +429,7 @@ fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
             ("words", false, false),
             ("wordcount", false, false),
             ("request", false, false),
+            ("installed", false, false),
             ("clock", false, false)
         ]
     );
@@ -492,6 +499,75 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
         block_on(session.press(&press(name, None, Modifiers::default()).expect("a known key")));
     }
     assert_eq!(session.effects(), [Effect::Open(String::from("demo"))]);
+}
+
+struct Stock(AtomicBool);
+
+impl Library for Stock {
+    fn list(&self) -> Result<Value, String> {
+        if self.0.fetch_not(Ordering::SeqCst) {
+            return Err(String::from("the marketplaces cannot be read"));
+        }
+        Ok(json!([
+            { "name": "demo", "live": true, "withheld": [] },
+            { "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"] },
+            { "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }
+        ]))
+    }
+
+    fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn the_demonstration_lists_the_installed_marketplaces() {
+    let (wake, woken) = mpsc::channel();
+    let engine = Desktop::new("3.0.0-test", Limits::default())
+        .serving(
+            Some(Arc::new(move || {
+                let _ = wake.send(());
+            })),
+            Arc::new(Vec::new),
+        )
+        .reading(Arc::new(Stock(AtomicBool::new(false))));
+    let mut session = block_on(Session::open(
+        engine,
+        Launch {
+            plugin: Plugin {
+                marketplace: demo(),
+                entry: Some(String::from("installed.ts")),
+                grant: Grant {
+                    marketplaces: true,
+                    ..Grant::default()
+                },
+                ..Plugin::default()
+            },
+            name: String::from("installed"),
+            args: Vec::new(),
+        },
+        Rc::new(Manual::default()),
+        SIZE,
+    ));
+    assert_eq!(session.failure(), None);
+    assert!(session.frame().text()[1].starts_with("│listing the installed marketplaces"));
+    woken.recv().expect("the list completes");
+    block_on(session.resume());
+    let text = session.frame().text();
+    assert!(text[1].starts_with("│demo live "), "{text:?}");
+    assert!(
+        text[2].starts_with("│tools 0123456 withheld: notes, board"),
+        "{text:?}"
+    );
+    assert!(text[3].contains("it is broken"), "{text:?}");
+    block_on(session.press(&press("r", None, Modifiers::default()).expect("a known key")));
+    woken.recv().expect("the list fails");
+    block_on(session.resume());
+    let text = session.frame().text();
+    assert!(
+        text[1].contains("tx.marketplaces.list failed: the marketplaces"),
+        "{text:?}"
+    );
 }
 
 #[test]

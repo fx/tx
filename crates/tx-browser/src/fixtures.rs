@@ -1574,6 +1574,7 @@ impl Deployment {
             "words.ts",
             "wordcount.ts",
             "request.ts",
+            "installed.ts",
             "assets/disc.png",
         ] {
             let bytes = fs::read(source.join(name)).map_err(|error| error.to_string())?;
