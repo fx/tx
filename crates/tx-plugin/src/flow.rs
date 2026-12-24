@@ -40,6 +40,10 @@ pub(crate) fn ended() -> Delivery {
     Delivery::value(json!({ "end": true }))
 }
 
+pub(crate) trait Tapped {
+    fn failed(&self) -> bool;
+}
+
 pub(crate) struct Arrivals<T> {
     holding: bool,
     chunked: bool,
@@ -60,7 +64,7 @@ impl<T> Default for Arrivals<T> {
     }
 }
 
-impl<T> Arrivals<T> {
+impl<T: Tapped> Arrivals<T> {
     pub(crate) fn open(&mut self, id: u32, tap: T) {
         self.open.insert(id, tap);
     }
@@ -101,8 +105,11 @@ impl<T> Arrivals<T> {
         let id = arrival.completion.id;
         match arrival.flow {
             Flow::Once => return Some(arrival),
-            Flow::Opened | Flow::Part => {
-                self.open.contains_key(&id).then_some(())?;
+            Flow::Opened => {
+                self.open.get(&id)?;
+            }
+            Flow::Part => {
+                self.open.get(&id).filter(|tap| !tap.failed())?;
             }
             Flow::Shut | Flow::Ended => {
                 self.open.remove(&id)?;
@@ -139,18 +146,36 @@ impl<T> Arrivals<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
+    use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
     use serde_json::json;
 
-    use super::{Arrival, Arrivals, Flow, ended, opened};
+    use super::{Arrival, Arrivals, Flow, Tapped, ended, opened};
     use crate::capability::Delivery;
+
+    impl Tapped for () {
+        fn failed(&self) -> bool {
+            false
+        }
+    }
+
+    impl Tapped for &str {
+        fn failed(&self) -> bool {
+            false
+        }
+    }
+
+    impl Tapped for Rc<Cell<bool>> {
+        fn failed(&self) -> bool {
+            self.get()
+        }
+    }
 
     fn arrival(id: u32, flow: Flow) -> Arrival {
         Arrival::new(id, flow, Ok(Delivery::value(json!(id))))
     }
 
-    fn drained<T>(arrivals: &mut Arrivals<T>, fresh: Vec<Arrival>) -> Vec<(u32, Flow)> {
+    fn drained<T: Tapped>(arrivals: &mut Arrivals<T>, fresh: Vec<Arrival>) -> Vec<(u32, Flow)> {
         let mut fresh: VecDeque<Arrival> = fresh.into();
         let mut taken = Vec::new();
         while let Some(arrival) = arrivals.next(&mut || fresh.pop_front()) {
@@ -225,6 +250,36 @@ mod tests {
         arrivals.gather(queued.drain(..));
         assert_eq!(arrivals.clear(), ["tap"]);
         assert_eq!(drained(&mut arrivals, Vec::new()), [] as [(u32, Flow); 0]);
+    }
+
+    #[test]
+    fn chunks_a_failure_overtook_are_dropped_wherever_they_wait_and_no_others() {
+        let mut arrivals = Arrivals::default();
+        let failed = Rc::new(Cell::new(false));
+        arrivals.open(1, Rc::clone(&failed));
+        arrivals.open(2, Rc::default());
+        arrivals.hold(true);
+        let held = vec![arrival(1, Flow::Part), arrival(2, Flow::Part)];
+        assert_eq!(drained(&mut arrivals, held), [] as [(u32, Flow); 0]);
+        arrivals.hold(false);
+        arrivals.gather([arrival(1, Flow::Part), arrival(2, Flow::Part)]);
+        failed.set(true);
+        let fresh = vec![
+            arrival(1, Flow::Part),
+            arrival(2, Flow::Part),
+            arrival(1, Flow::Ended),
+            arrival(2, Flow::Ended),
+        ];
+        assert_eq!(
+            drained(&mut arrivals, fresh),
+            [
+                (2, Flow::Part),
+                (2, Flow::Part),
+                (2, Flow::Part),
+                (1, Flow::Ended),
+                (2, Flow::Ended),
+            ]
+        );
     }
 
     #[test]

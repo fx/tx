@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     task::{Poll, Waker},
@@ -38,7 +38,7 @@ use crate::{
     audio::{Output, Playing},
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
-    flow::{Arrival, Arrivals, Flow, ended, opened},
+    flow::{Arrival, Arrivals, Flow, Tapped, ended, opened},
     served::{Dialect, MODULE_STACK, module},
     sleep::{Clock, Sleeps},
     sound::AudioRequest,
@@ -316,6 +316,13 @@ struct Cut {
 pub(crate) struct Tap {
     cut: Mutex<Cut>,
     held: AtomicU64,
+    failed: AtomicBool,
+}
+
+impl Tapped for Arc<Tap> {
+    fn failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst)
+    }
 }
 
 impl Tap {
@@ -327,6 +334,10 @@ impl Tap {
         let mut cut = self.cut();
         cut.cancelled = true;
         cut.waker.take().into_iter().for_each(Waker::wake);
+    }
+
+    fn fail(&self) {
+        self.failed.store(true, Ordering::SeqCst);
     }
 
     fn arrived(&self, bytes: usize) {
@@ -462,6 +473,7 @@ impl Stream<'_> {
 
     fn streamed(&self, request: FetchRequest) {
         if let Err((flow, message)) = self.run(request) {
+            self.tap.fail();
             self.part(flow, Err(message));
         }
     }

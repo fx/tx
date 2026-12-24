@@ -17,8 +17,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Grant, HELD_BOUND, HOPS, Invocation,
-    Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Streams, Terminal, block_on,
+    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Engine, Grant, HELD_BOUND, HOPS,
+    Invocation, Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Routed, Streams, Terminal,
+    block_on,
 };
 
 const SOURCE: &str = r#"
@@ -866,6 +867,65 @@ fn a_command_that_ends_while_reading_is_paused_drops_the_connection() {
 }
 
 #[test]
+fn a_reload_while_reading_is_paused_drops_the_connection() {
+    let source = streaming();
+    let market = tempfile::tempdir().expect("a temporary directory");
+    fs::write(market.path().join("index.ts"), SOURCE).expect("the entry is written");
+    let plugin = Plugin {
+        marketplace: market.path().to_path_buf(),
+        entry: Some(String::from("index.ts")),
+        grant: fetching(&source.origin),
+        ..Plugin::default()
+    };
+    let routed = Routed::new(Desktop::new("3.0.0-test", Limits::default()));
+    let mut before = block_on(routed.start(&plugin)).expect("the plugin starts");
+    let order = json!({ "key": json!({ "open": source.url() }).to_string() });
+    block_on(before.call(Offer::Screen, "key", &[order])).expect("the key is answered");
+    source.requested();
+    source.say(Say::Pour);
+    source.held_back();
+    let mut after = block_on(routed.reload(&plugin)).expect("the plugin is reloaded");
+    source.closed();
+    let size = json!({"columns": 80, "rows": 24});
+    assert_eq!(
+        block_on(after.call(Offer::Screen, "view", &[size])),
+        Ok(Reply::Value(json!({ "type": "text", "text": "{}" })))
+    );
+    drop(before);
+}
+
+fn unread(source: &Source, failed: &Value) {
+    let message = failed["error"].as_str().expect("a message");
+    assert!(
+        message.starts_with(&format!(
+            "tx.fetch failed: the response to {} could not be read",
+            source.url()
+        )),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_failure_found_behind_a_chunk_not_yet_delivered_rejects_the_pending_step() {
+    for held in [false, true] {
+        let source = streaming();
+        let mut rig = Rig::new(fetching(&source.origin));
+        opened(&mut rig, &source);
+        rig.press(&json!({ "next": true }));
+        rig.isolate.hold(held);
+        source.write(b"late");
+        rig.posts.reach(2);
+        source.say(Say::Hang);
+        rig.posts.reach(3);
+        assert_eq!(rig.isolate.resume(), Ok(!held));
+        rig.isolate.hold(false);
+        assert_eq!(rig.isolate.resume(), Ok(held));
+        unread(&source, &rig.result("next"));
+        assert_eq!(rig.act(&json!({ "next": true })), finished());
+    }
+}
+
+#[test]
 fn a_connection_dropped_while_reading_is_paused_discards_what_is_held_once_it_is_found() {
     let (source, mut rig) = parked();
     source.say(Say::Hang);
@@ -878,14 +938,7 @@ fn a_connection_dropped_while_reading_is_paused_discards_what_is_held_once_it_is
     rig.quiet();
     rig.isolate.resume().expect("the failure is taken");
     let failed = rig.act(&json!({ "next": true }));
-    let message = failed["error"].as_str().expect("a message");
-    assert!(
-        message.starts_with(&format!(
-            "tx.fetch failed: the response to {} could not be read",
-            source.url()
-        )),
-        "{message}"
-    );
+    unread(&source, &failed);
     assert_eq!(rig.act(&json!({ "next": true })), finished());
 }
 
