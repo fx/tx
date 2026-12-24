@@ -131,7 +131,7 @@ tx update tools
 
 `tx update` exits `0` when every item applied or had nothing to apply, and `1` when anything failed to gather or apply; one failure never stops the other items. A dry run exits `0` whenever gathering succeeded, whether or not something is out of date.
 
-`tx` never checks for updates on its own. No other invocation contacts a remote to learn what is available, prints a notice, or remembers that an update exists, and nothing turns such a check on.
+`tx` never checks for updates on its own. A plugin approved for [`marketplaces`](#capabilities-and-approval) may ask for one marketplace to be updated; otherwise no other invocation contacts a remote to learn what is available, prints a notice, or remembers that an update exists, and nothing turns such a check on.
 
 ### Marketplaces
 
@@ -758,7 +758,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `exec` | non-empty array of program names | `tx.exec(request)` and `tx.spawn(request)` for those programs |
 | `audio` | `true` | `tx.audio.play(request)` |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
-| `marketplaces` | `true` | `tx.marketplaces.list()`, `tx.marketplaces.read(file)` and `tx.marketplaces.module(file)`, for every installed marketplace |
+| `marketplaces` | `true` | `tx.marketplaces.list()`, `tx.marketplaces.read(file)`, `tx.marketplaces.module(file)` and `tx.marketplaces.update(name)`, for every installed marketplace |
 | `memory` | a whole number of MiB from 1 to 1,024 | Its own [memory bound](#memory-and-response-bounds) in place of 64 MiB |
 | `response` | a whole number of MiB from 1 to 256, at most a quarter of its memory | Its own [bound on one `fetch` response](#memory-and-response-bounds) in place of 4 MiB |
 
@@ -1197,7 +1197,19 @@ if ("problem" in compiled) {
 - A file that does not parse, is not UTF-8 or nests more than 10,000 brackets resolves with `problem` and `file`, and `line` and `column` where they are known. A file that cannot be read rejects, as `read` does.
 - Compiling happens beside your plugin and does not count against its [bound](#bounds-and-failures) on one run.
 
-An error or a `problem` never tells where a marketplace came from, what Git printed, or an absolute path. The approval covers every installed marketplace, private ones included, and names updating them too, which `tx.marketplaces` does not offer yet. `plugins/demo/installed.ts` lists what is installed and shows the modules it declares.
+`tx.marketplaces.update(name)` updates one cloned marketplace by the rules of [`tx update`](#update-what-is-installed), and nothing else: not another marketplace, and never `tx` itself.
+
+```ts
+const { commit, moved, detail } = await tx.marketplaces.update("tools");
+```
+
+- `commit` is the full hash of the commit installed afterwards, and `moved` says whether that is another one than before. `detail`, when there is any, is one line about the result, such as plugins now withheld until you approve them. An update approves nothing.
+- It rejects when `tx update` would report the marketplace as blocked or failed, and for a live marketplace or a name not installed. The checkout then stays at its installed commit, and commits it held earlier may [expire](#the-data-directory) as after any update.
+- Updates run one at a time in the order asked for. A call rejects, rather than waits, when another process is updating or removing the marketplace as its turn comes.
+- When your plugin ends before the checkout begins to move, the marketplace stays as it was. A move that has begun is finished, even when `tx` exits.
+- Plugins already running keep running what they started with, so list again to see what changed.
+
+An error, a `detail` or a `problem` never tells where a marketplace came from, what Git printed, or an absolute path. The approval covers every installed marketplace, private ones included, and updating them too. `plugins/demo/installed.ts` lists what is installed, updates it and shows the modules it declares.
 
 ### The home screen
 
@@ -1205,7 +1217,7 @@ An error or a `problem` never tells where a marketplace came from, what Git prin
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.marketplaces` is refused because a deployment has no installed marketplaces to read, `tx.audio` plays only once the page has been clicked or a key pressed on it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.marketplaces` is refused because a deployment has no installed marketplaces to read or update, `tx.audio` plays only once the page has been clicked or a key pressed on it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -1557,7 +1569,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `installed` lists the installed marketplaces, their commits and what is withheld, `r` lists them again, and `m` shows the browser modules they declare one after another, with their imports and their JavaScript; `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `installed` lists the installed marketplaces, their commits and what is withheld, Up and Down choose one and `u` updates it, `r` lists them again, and `m` shows the browser modules they declare one after another, with their imports and their JavaScript; `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Develop a plugin
 

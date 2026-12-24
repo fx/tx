@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
     time::Duration,
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tx_market::manifest::{Manifest, Origins};
 use tx_plugin::{
     Admit, Desktop, Effect, Grant, Library, Limits, MarketplaceFile, Plugin, PluginInfo, Shelf,
-    Shelving, Sizes, block_on,
+    Shelving, Sizes, Ticket, Updating, block_on,
 };
 use tx_ui::{
     Arrival, Assets, Button, Clock, Color, Corners, Delivery, Fingerprint, Input, Launch, Message,
@@ -503,19 +503,28 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
     assert_eq!(session.effects(), [Effect::Open(String::from("demo"))]);
 }
 
-struct Stock(AtomicBool);
+const PATIENCE: Duration = Duration::from_secs(60);
+
+const EVERY: Option<&[&str]> = Some(&["demo", "tools", "broken"]);
+
+struct Stock {
+    asked: AtomicUsize,
+    lists: &'static [Option<&'static [&'static str]>],
+    hold: Mutex<Option<mpsc::Receiver<()>>>,
+}
 
 impl Library for Stock {
     fn list(&self) -> Result<Value, String> {
-        if self.0.fetch_not(Ordering::SeqCst) {
-            return Err(String::from("the marketplaces cannot be read"));
-        }
+        let names = self.lists[self.asked.fetch_add(1, Ordering::SeqCst)];
+        let hold = self.hold.lock().expect("the hold").take();
+        for () in hold.iter().flatten().take(2) {}
+        let names = names.ok_or("the marketplaces cannot be read")?;
         let manifest: Value =
             serde_json::from_slice(&fs::read(demo().join(".tx/config.json")).expect("a manifest"))
                 .expect("JSON");
-        Ok(json!([
-            { "name": "demo", "live": true, "withheld": [], "manifest": manifest },
-            { "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
+        let known = [
+            json!({ "name": "demo", "live": true, "withheld": [], "manifest": manifest }),
+            json!({ "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
                 { "name": "notes", "web": "notes.ts" },
                 { "name": "chart", "web": { "module": "./chart.ts" } },
                 { "name": "dotted", "web": "ui/./dotted.ts" },
@@ -523,9 +532,14 @@ impl Library for Stock {
                 { "name": "above", "web": "ui/../above.ts" },
                 { "name": "types", "web": "types.ts" },
                 { "name": "gone", "web": "gone.ts" }
-            ] } },
-            { "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }
-        ]))
+            ] } }),
+            json!({ "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }),
+        ];
+        Ok(names
+            .iter()
+            .flat_map(|name| known.iter().filter(move |listed| listed["name"] == **name))
+            .cloned()
+            .collect())
     }
 
     fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
@@ -535,10 +549,26 @@ impl Library for Stock {
             path => fs::read(demo().join(path)).map_err(|_| String::from("the file is missing")),
         }
     }
+
+    fn update(&self, marketplace: &str, _: Arc<Ticket>, done: Updating) {
+        done(match marketplace {
+            "tools" => Ok(json!({ "commit": "9876543210", "moved": true, "detail": "pinned" })),
+            "demo" => Ok(json!({ "commit": "0123456789", "moved": false })),
+            _ => Err(String::from("it is blocked")),
+        });
+    }
 }
 
-#[test]
-fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() {
+fn listing(
+    lists: &'static [Option<&'static [&'static str]>],
+) -> (Session<Desktop>, mpsc::Receiver<()>) {
+    holding(lists, None)
+}
+
+fn holding(
+    lists: &'static [Option<&'static [&'static str]>],
+    hold: Option<mpsc::Receiver<()>>,
+) -> (Session<Desktop>, mpsc::Receiver<()>) {
     let (wake, woken) = mpsc::channel();
     let engine = Desktop::new("3.0.0-test", Limits::default())
         .serving(
@@ -547,8 +577,12 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
             })),
             Arc::new(Vec::new),
         )
-        .reading(Arc::new(Stock(AtomicBool::new(false))));
-    let mut session = block_on(Session::open(
+        .reading(Arc::new(Stock {
+            asked: AtomicUsize::new(0),
+            lists,
+            hold: Mutex::new(hold),
+        }));
+    let session = block_on(Session::open(
         engine,
         Launch {
             plugin: Plugin {
@@ -566,21 +600,111 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         Rc::new(Manual::default()),
         SIZE,
     ));
+    (session, woken)
+}
+
+fn arrive(session: &mut Session<Desktop>, woken: &mpsc::Receiver<()>, expected: &str) {
+    woken.recv_timeout(PATIENCE).expect(expected);
+    block_on(session.resume());
+    block_on(session.describe());
+}
+
+#[test]
+fn the_demonstration_keeps_the_marketplace_chosen_when_the_list_changes() {
+    let (mut session, woken) = listing(&[
+        EVERY,
+        Some(&["broken", "demo", "tools"]),
+        Some(&["broken", "demo"]),
+        Some(&[]),
+        Some(&["broken", "tools", "demo"]),
+    ]);
+    let until = |session: &mut Session<Desktop>, expected: &[&str]| loop {
+        let text = session.frame().text();
+        let shown: Vec<_> = text[1..]
+            .iter()
+            .take_while(|line| line.starts_with('│'))
+            .map(|line| {
+                line.trim_matches(['│', ' '])
+                    .split(' ')
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        if shown == expected {
+            break;
+        }
+        arrive(session, &woken, "the list is answered");
+    };
+    until(&mut session, &["> demo", "tools 0123456", "broken commit"]);
+    keys(&mut session, &["down", "r"]);
+    until(&mut session, &["broken commit", "demo live", "> tools"]);
+    keys(&mut session, &["r"]);
+    until(&mut session, &["broken commit", "> demo"]);
+    keys(&mut session, &["r"]);
+    until(&mut session, &["no marketplace"]);
+    keys(&mut session, &["r"]);
+    until(&mut session, &["broken commit", "tools 0123456", "> demo"]);
+}
+
+#[test]
+fn the_demonstration_ignores_a_list_answered_after_a_newer_one() {
+    const FAILED: &str = "tx.marketplaces.list failed: the marketplaces";
+    let cases: [(&'static [_], _); 2] =
+        [(&[EVERY, None], FAILED), (&[None, EVERY], "> demo live ")];
+    for (lists, newest) in cases {
+        let (step, hold) = mpsc::sync_channel(0);
+        let (mut session, woken) = holding(lists, Some(hold));
+        step.send(()).expect("the first list is asked for");
+        keys(&mut session, &["r"]);
+        while !session.frame().text()[1].contains(newest) {
+            arrive(&mut session, &woken, "the second list is answered");
+        }
+        while woken.try_recv().is_ok() {}
+        step.send(()).expect("the first list is waiting");
+        arrive(&mut session, &woken, "the first list is answered");
+        let text = session.frame().text();
+        assert!(text[1].contains(newest), "{text:?}");
+    }
+}
+
+#[test]
+fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() {
+    let (mut session, woken) = listing(&[EVERY, Some(&["demo", "tools"]), EVERY, None]);
     assert_eq!(session.failure(), None);
     assert!(session.frame().text()[1].starts_with("│listing the installed marketplaces"));
     woken.recv().expect("the list completes");
     block_on(session.resume());
     block_on(session.describe());
     let text = session.frame().text();
-    assert!(text[1].starts_with("│demo live "), "{text:?}");
+    assert!(text[1].starts_with("│> demo live "), "{text:?}");
     assert!(
-        text[2].starts_with("│tools 0123456 withheld: notes, board"),
+        text[2].starts_with("│  tools 0123456 withheld: notes, board"),
         "{text:?}"
     );
     assert!(
-        text[3].starts_with("│broken commit unknown it is broken"),
+        text[3].starts_with("│  broken commit unknown it is broken"),
         "{text:?}"
     );
+    let pressed = |name: &str| press(name, None, Modifiers::default()).expect("a known key");
+    for (key, expected, broken) in [
+        ("up", "demo: nothing to move, at 0123456", false),
+        ("down", "tools: moved to 9876543; pinned", true),
+        ("down", "tx.marketplaces.update failed: it is blocked", true),
+    ] {
+        block_on(session.press(&pressed(key)));
+        block_on(session.press(&pressed("u")));
+        while {
+            let text = session.frame().text().join("\n");
+            !text.contains(expected) || text.contains("broken commit unknown") != broken
+        } {
+            arrive(
+                &mut session,
+                &woken,
+                "the update and the list after it are answered",
+            );
+        }
+    }
     for expected in [
         [
             "─demo/clock.ts─",
@@ -601,23 +725,18 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
     ] {
         block_on(session.press(&press("m", None, Modifiers::default()).expect("a known key")));
         assert!(session.frame().text().join("\n").contains("compiling"));
-        woken.recv().expect("the module is answered");
-        block_on(session.resume());
-        block_on(session.describe());
+        while session.frame().text().join("\n").contains("compiling") {
+            arrive(&mut session, &woken, "the module is answered");
+        }
         let text = session.frame().text().join("\n");
         for part in expected {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
     block_on(session.press(&press("r", None, Modifiers::default()).expect("a known key")));
-    woken.recv().expect("the list fails");
-    block_on(session.resume());
-    block_on(session.describe());
-    let text = session.frame().text();
-    assert!(
-        text[1].contains("tx.marketplaces.list failed: the marketplaces"),
-        "{text:?}"
-    );
+    while !session.frame().text()[1].contains("tx.marketplaces.list failed: the marketplaces") {
+        arrive(&mut session, &woken, "the list fails");
+    }
     block_on(session.press(&press("m", None, Modifiers::default()).expect("a known key")));
     let text = session.frame().text().join("\n");
     assert!(

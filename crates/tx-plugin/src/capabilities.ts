@@ -191,7 +191,7 @@ const delivered = (link: Link, answer: Answer, kind: string): unknown => {
   if (kind === "marketplaces.read") {
     return bytes;
   }
-  if (kind === "marketplaces.list" || kind === "marketplaces.module") {
+  if (link.library.tells(kind)) {
     return link.library.told(json);
   }
   const value: unknown = intrinsic.parse(json);

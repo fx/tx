@@ -335,6 +335,7 @@ impl<'a> Checkout<'a> {
                 "status",
                 "--porcelain=v1",
                 "-z",
+                "--no-renames",
                 "--untracked-files=no",
                 "--ignore-submodules=all",
             ])?

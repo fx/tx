@@ -5,7 +5,7 @@
 Add `tx.marketplaces.update`: a plugin approved for `marketplaces` has one cloned marketplace updated by the rules of `tx update`. At most one update of a marketplace is applied at a time, whichever process asked. Implements [Plugin System: Reading Marketplaces](../specs/plugin-system/index.md#reading-marketplaces) and [Updates: Marketplace Updates](../specs/updates/index.md#marketplace-updates).
 
 **Spec:** [Updates](../specs/updates/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0087
 
 ## Motivation
@@ -42,7 +42,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-**Updating.** The gather and apply of one marketplace item (`crates/tx-update/src/marketplace.rs:290`) become callable without the command around them, and `tx.marketplaces.update` calls them on a thread, one at a time. A request opens the marketplace's `.git` directory when it is made and keeps it open, and compares it with the one installed when its turn comes. An open directory, unlike a remembered inode number, cannot be mistaken for one created after it was removed. Each failure and detail has a text for the terminal and one for a plugin. The second is composed of the marketplace's name, relative paths, commits and `tx`'s own words, never cut out of the first, and refers to `tx update` where Git's words are left out. What the result says, plugins now withheld included, is worked out from the validated target before the checkout moves, which it does with one Git command. Whether the update is abandoned, because what asked for it has ended, is decided once, just before that: until then the installed commit and every file are as they were, and what was fetched or added to a reduced retrieval is of use to the next update. So nothing is left to do after it but expiring commits, which the next update can do as well.
+**Updating.** The gather and apply of one marketplace item (`crates/tx-update/src/marketplace.rs:290`) become callable without the command around them, and `tx.marketplaces.update` calls them on a thread, one at a time. A request opens the marketplace's `.git` directory when it is made and keeps it open, sharing it with the other requests that wait for the same one, and compares it with the one installed when its turn comes. The update then opens its own to lock. An open directory, unlike a remembered inode number, cannot be mistaken for one created after it was removed. Each failure and detail has a text for the terminal and one for a plugin. The second is composed of the marketplace's name, relative paths, commits and `tx`'s own words, never cut out of the first, and refers to `tx update` where Git's words are left out. What the result says, plugins now withheld included, is worked out from the validated target before the checkout moves, which it does with one Git command. Whether the update is abandoned, because what asked for it has ended, is decided once, just before that: until then the installed commit and every file are as they were, and what was fetched or added to a reduced retrieval is of use to the next update. So nothing is left to do after it but expiring commits, which the next update can do as well.
 
 **One update at a time.** An update holds an exclusive advisory lock on the clone's `.git` directory while it plans the move, validates, moves the checkout and lets expired commits go; a removal of a clone takes it before it touches anything and holds it to its end. Removing a live reference, or a directory that is no clone, needs no lock, since nothing updates either. Every removal looks up what is installed once, and ends without touching anything when something else is installed under the name by the time it would begin. Taking it writes nothing, and it is tried and never waited for. It ends with the update, or with the last process that holds it when `tx` ends first, so the lock itself never needs recovering. Where a file system refuses such a lock, the update or removal fails and says so. Once it holds the lock, it checks that the directory it locked is still the one installed under that name, and otherwise ends without touching anything. Readers never take the lock.
 
@@ -65,7 +65,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [x] Command line: one update of a marketplace at a time, no submodules, a move that outlives `tx`, and a removal that makes sure of the lock before it changes anything; the manual's account of them
-- [ ] Desktop: `tx.marketplaces.update` with its declaration, type fixtures and refusal on the web; the demonstration plugin; the manual's account of it beside `tx update`
+- [x] Desktop: `tx.marketplaces.update` with its declaration, type fixtures and refusal on the web; the demonstration plugin; the manual's account of it beside `tx update`
 
 ## References
 

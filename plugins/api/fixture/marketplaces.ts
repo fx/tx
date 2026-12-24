@@ -39,4 +39,9 @@ const imported = async (file: MarketplaceFile): Promise<string[]> => {
   ];
 };
 
-export { both, imported, titles };
+const updated = async (marketplace: string): Promise<string> => {
+  const update: MarketplaceUpdate = await tx.marketplaces.update(marketplace);
+  return [update.commit, String(update.moved), update.detail ?? ""].join(" ");
+};
+
+export { both, imported, titles, updated };

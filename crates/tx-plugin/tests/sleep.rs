@@ -198,11 +198,11 @@ tx.mount({
 });
 "#;
 
-fn ticker(clock: &Manual, limits: Limits, kept: &Kept) -> DesktopIsolate {
+fn ticker(clock: &Manual, kept: &Kept) -> DesktopIsolate {
     let market = Market::new(&[("ticker.ts", TICKER)]);
     let mut plugin = market.plugin("ticker");
     plugin.grant.storage = Some(String::from("tools/ticker"));
-    Desktop::new(VERSION, limits)
+    Desktop::new(VERSION, Limits::default())
         .timing(Arc::new(clock.clone()))
         .storing(Arc::new(kept.clone()))
         .start(&plugin)
@@ -231,7 +231,7 @@ fn text(isolate: &mut DesktopIsolate) -> String {
 #[test]
 fn a_screen_that_declares_nothing_ticks_by_the_clock_and_stops() {
     let clock = Manual::default();
-    let mut isolate = ticker(&clock, Limits::default(), &Kept::default());
+    let mut isolate = ticker(&clock, &Kept::default());
     assert_eq!(isolate.until(), None);
     isolate
         .call(Offer::Screen, "open", &[json!([])])
@@ -258,7 +258,7 @@ fn a_screen_that_declares_nothing_ticks_by_the_clock_and_stops() {
 #[test]
 fn an_empty_sleep_lasts_the_shortest_sleep() {
     let clock = Manual::default();
-    let mut isolate = ticker(&clock, Limits::default(), &Kept::default());
+    let mut isolate = ticker(&clock, &Kept::default());
     assert_eq!(key(&mut isolate, "empty"), Reply::Waiting);
     assert_eq!(isolate.until(), Some(SHORTEST_SLEEP));
     clock.at(15);
@@ -271,7 +271,7 @@ fn an_empty_sleep_lasts_the_shortest_sleep() {
 #[test]
 fn sleeps_resolve_by_deadline_and_then_in_the_order_they_were_made() {
     let clock = Manual::default();
-    let mut isolate = ticker(&clock, Limits::default(), &Kept::default());
+    let mut isolate = ticker(&clock, &Kept::default());
     key(&mut isolate, "order");
     clock.at(1000);
     assert_eq!(isolate.resume(), Ok(true));
@@ -281,12 +281,9 @@ fn sleeps_resolve_by_deadline_and_then_in_the_order_they_were_made() {
 #[test]
 fn sleeping_is_not_running_and_what_runs_after_it_is_bounded() {
     let clock = Manual::default();
-    let limits = Limits {
-        time: Duration::from_millis(50),
-        ..Limits::default()
-    };
-    let mut isolate = ticker(&clock, limits, &Kept::default());
+    let mut isolate = ticker(&clock, &Kept::default());
     assert_eq!(key(&mut isolate, "long"), Reply::Waiting);
+    assert!(isolate.until() > Some(Limits::default().time));
     clock.at(5000);
     assert_eq!(isolate.resume(), Ok(true));
     assert_eq!(text(&mut isolate), "0 changed ");
@@ -302,7 +299,7 @@ fn sleeping_is_not_running_and_what_runs_after_it_is_bounded() {
 fn a_pending_sleep_ends_with_its_plugin_and_runs_nothing() {
     let clock = Manual::default();
     let kept = Kept::default();
-    let mut isolate = ticker(&clock, Limits::default(), &kept);
+    let mut isolate = ticker(&clock, &kept);
     assert_eq!(key(&mut isolate, "store"), Reply::Waiting);
     assert!(isolate.until().is_some());
     let pressed =
@@ -315,13 +312,13 @@ fn a_pending_sleep_ends_with_its_plugin_and_runs_nothing() {
     assert_eq!(isolate.resume(), Err(failure));
     assert_eq!(kept.written(), 0);
 
-    let mut exiting = ticker(&clock, Limits::default(), &kept);
+    let mut exiting = ticker(&clock, &kept);
     assert_eq!(key(&mut exiting, "store"), Reply::Waiting);
     drop(exiting);
     clock.at(40_000);
     assert_eq!(kept.written(), 0);
 
-    let mut kept_running = ticker(&clock, Limits::default(), &kept);
+    let mut kept_running = ticker(&clock, &kept);
     assert_eq!(key(&mut kept_running, "store"), Reply::Waiting);
     clock.at(50_000);
     assert_eq!(kept_running.resume(), Ok(true));
@@ -446,9 +443,10 @@ fn a_command_waits_for_a_provider_that_sleeps() {
 const COMMAND: &str = r#"tx.command(async (invocation: Invocation): Promise<number> => {
   const asked = invocation.args[0];
   if (asked === "sleep") {
+    const asleep = Number(invocation.args[1]);
     const started = Date.now();
-    await tx.sleep(120);
-    invocation.out(String(Date.now() - started >= 120));
+    await tx.sleep(asleep);
+    invocation.out(String(Date.now() - started >= asleep));
     return 0;
   }
   if (asked === "spin") {
@@ -475,9 +473,9 @@ const COMMAND: &str = r#"tx.command(async (invocation: Invocation): Promise<numb
 tx.mount({ view: () => ({ type: "text", text: "screen" }) });
 "#;
 
-fn commanded(args: &[&str], limits: Limits) -> (DesktopIsolate, Recorder, Ending) {
+fn commanded(args: &[&str]) -> (DesktopIsolate, Recorder, Ending) {
     let market = Market::new(&[("command.ts", COMMAND)]);
-    let mut isolate = Desktop::new(VERSION, limits)
+    let mut isolate = Desktop::new(VERSION, Limits::default())
         .start(&market.plugin("command"))
         .expect("the plugin starts");
     let recorder = Recorder::default();
@@ -496,13 +494,10 @@ fn commanded(args: &[&str], limits: Limits) -> (DesktopIsolate, Recorder, Ending
 
 #[test]
 fn a_command_that_declares_nothing_sleeps_longer_than_the_bound_on_a_run() {
-    let limits = Limits {
-        time: Duration::from_millis(40),
-        ..Limits::default()
-    };
+    let asleep = Limits::default().time + Duration::from_millis(200);
     let started = Instant::now();
-    let (isolate, recorder, ending) = commanded(&["sleep"], limits);
-    assert!(started.elapsed() >= Duration::from_millis(120));
+    let (isolate, recorder, ending) = commanded(&["sleep", &asleep.as_millis().to_string()]);
+    assert!(started.elapsed() >= asleep);
     assert_eq!(ending, Ending::Status(0));
     assert_eq!(recorder.out(), ["true"]);
     assert_eq!(isolate.until(), None);
@@ -510,12 +505,8 @@ fn a_command_that_declares_nothing_sleeps_longer_than_the_bound_on_a_run() {
 
 #[test]
 fn what_a_command_runs_after_a_sleep_is_bounded() {
-    let limits = Limits {
-        time: Duration::from_millis(40),
-        ..Limits::default()
-    };
     let market = Market::new(&[("command.ts", COMMAND)]);
-    let mut isolate = Desktop::new(VERSION, limits)
+    let mut isolate = Desktop::new(VERSION, Limits::default())
         .start(&market.plugin("command"))
         .expect("the plugin starts");
     let failure = isolate
@@ -538,7 +529,7 @@ fn a_sleep_still_pending_when_its_command_ends_never_resolves() {
         ("leave", Ending::Status(3)),
         ("open", Ending::Open(vec![String::from("screen")])),
     ] {
-        let (mut isolate, recorder, ending) = commanded(&[asked], Limits::default());
+        let (mut isolate, recorder, ending) = commanded(&[asked]);
         assert_eq!(ending, expected);
         assert_eq!(isolate.until(), None);
         std::thread::sleep(Duration::from_millis(40));

@@ -63,7 +63,9 @@ pub use command::{Ending, Invocation, Streams, Terminal};
 pub use desktop::{Desktop, DesktopIsolate};
 pub use failure::{Cause, Failure, Position};
 #[cfg(not(target_family = "wasm"))]
-pub use perform::{Clocked, Library, Listing, MarketplaceFile, Notify, Shelved, Stocked};
+pub use perform::{
+    Clocked, Library, Listing, MarketplaceFile, Notify, Shelved, Stocked, Ticket, Updating,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use picture::{Pictures, Transfer};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};

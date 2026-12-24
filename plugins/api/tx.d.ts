@@ -351,11 +351,13 @@ type Position = Readonly<Partial<Record<"line" | "column", number>>>;
 type ModuleImport = Position & { readonly specifier: string; readonly dynamic: boolean };
 type BrowserModule = Readonly<{ code: string; imports: readonly ModuleImport[] }>;
 type ModuleProblem = Position & { readonly problem: string; readonly file: string };
+type MarketplaceUpdate = Readonly<{ commit: string; moved: boolean; detail?: string }>;
 
 interface Marketplaces {
   readonly list: () => Promise<readonly InstalledMarketplace[]>;
   readonly read: (file: MarketplaceFile) => Promise<Uint8Array>;
   readonly module: (file: MarketplaceFile) => Promise<BrowserModule | ModuleProblem>;
+  readonly update: (marketplace: string) => Promise<MarketplaceUpdate>;
 }
 
 interface Clipboard {

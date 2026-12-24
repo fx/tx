@@ -4,6 +4,10 @@ let marketplaces: readonly InstalledMarketplace[] = [];
 let status = "listing the installed marketplaces";
 let shown = "";
 let turn = 0;
+let looked = 0;
+let picked = 0;
+let wanted: string | undefined;
+let updated = "";
 let imports: readonly string[] = [];
 let code = "";
 
@@ -24,10 +28,18 @@ const version = (marketplace: InstalledMarketplace): string => {
   return marketplace.commit?.slice(0, short) ?? "commit unknown";
 };
 
-const described = (marketplace: InstalledMarketplace): Node => ({
+const marker = (index: number): string => {
+  if (index === picked) {
+    return ">";
+  }
+  return " ";
+};
+
+const described = (marketplace: InstalledMarketplace, index: number): Node => ({
   type: "row",
   gap: 1,
   children: [
+    { type: "text", text: marker(index) },
     { type: "text", text: marketplace.name },
     { type: "text", text: version(marketplace), variable: "muted" },
     { type: "text", text: state(marketplace), variable: "muted", grow: true },
@@ -132,17 +144,69 @@ const compiled = (): Node[] => {
   ];
 };
 
+const pick = (index: number): void => {
+  picked = Math.max(0, Math.min(marketplaces.length - 1, index));
+  wanted = marketplaces[picked]?.name ?? wanted;
+};
+
 const look = (): void => {
+  looked += 1;
+  const asked = looked;
   tx.marketplaces.list().then(
     (listed) => {
+      if (looked !== asked) {
+        return;
+      }
+      const kept = listed.findIndex(({ name }) => name === wanted);
       marketplaces = listed;
+      if (kept < 0) {
+        pick(picked);
+      } else {
+        pick(kept);
+      }
       status = "no marketplace is installed";
     },
     (error: unknown) => {
+      if (looked !== asked) {
+        return;
+      }
       marketplaces = [];
       status = String(error);
     },
   );
+};
+
+const outcome = ({ commit, moved, detail }: MarketplaceUpdate): string => {
+  const at = commit.slice(0, short);
+  let told = `nothing to move, at ${at}`;
+  if (moved) {
+    told = `moved to ${at}`;
+  }
+  return [told, detail ?? ""].filter(Boolean).join("; ");
+};
+
+const update = (): void => {
+  const name = marketplaces[picked]?.name;
+  if (name === undefined) {
+    return;
+  }
+  updated = `updating ${name}`;
+  tx.marketplaces.update(name).then(
+    (result) => {
+      updated = `${name}: ${outcome(result)}`;
+      look();
+    },
+    (error: unknown) => {
+      updated = String(error);
+    },
+  );
+};
+
+const progress = (): Node[] => {
+  if (updated === "") {
+    return [];
+  }
+  return [{ type: "text", text: updated }];
 };
 
 look();
@@ -153,8 +217,13 @@ tx.mount({
     gap: 1,
     children: [
       { type: "box", title: "marketplaces", children: shelves() },
+      ...progress(),
       ...compiled(),
-      { type: "text", text: "r list again   m next module", variable: "chrome" },
+      {
+        type: "text",
+        text: "↑↓ choose   u update   r list again   m next module",
+        variable: "chrome",
+      },
     ],
   }),
   key: (pressed: Key) => {
@@ -163,6 +232,15 @@ tx.mount({
     }
     if (pressed.key === "m") {
       compile();
+    }
+    if (pressed.key === "u") {
+      update();
+    }
+    if (pressed.key === "up") {
+      pick(picked - 1);
+    }
+    if (pressed.key === "down") {
+      pick(picked + 1);
     }
   },
 });

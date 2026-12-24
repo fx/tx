@@ -66,6 +66,44 @@ pub trait Library {
     fn list(&self) -> Result<Value, String>;
 
     fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String>;
+
+    fn update(&self, marketplace: &str, ticket: Arc<Ticket>, done: Updating);
+}
+
+pub type Updating = Box<dyn FnOnce(Result<Value, String>) + Send>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Waiting,
+    Begun,
+    Abandoned,
+}
+
+#[derive(Debug, Default)]
+pub struct Ticket(Mutex<Stage>);
+
+impl Ticket {
+    fn leave(&self, next: Stage) -> Stage {
+        let mut stage = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if *stage == Stage::Waiting {
+            *stage = next;
+        }
+        *stage
+    }
+
+    pub fn begin(&self) -> bool {
+        self.leave(Stage::Begun) == Stage::Begun
+    }
+
+    pub fn abandon(&self) {
+        self.leave(Stage::Abandoned);
+    }
+
+    #[must_use]
+    pub fn abandoned(&self) -> bool {
+        self.leave(Stage::Waiting) == Stage::Abandoned
+    }
 }
 
 impl MarketplaceFile {
@@ -587,6 +625,7 @@ pub(crate) struct Host {
     listing: Listing,
     shelf: Option<Shelved>,
     library: Option<Stocked>,
+    tickets: RefCell<Vec<Arc<Ticket>>>,
     client: OnceCell<Result<Client, String>>,
     sleeps: RefCell<Sleeps>,
     running: RefCell<Running>,
@@ -643,6 +682,7 @@ impl Host {
             listing,
             shelf,
             library: None,
+            tickets: RefCell::default(),
             client: OnceCell::new(),
             sleeps: RefCell::default(),
             running: RefCell::default(),
@@ -771,6 +811,9 @@ impl Host {
         self.sleeps.borrow_mut().clear();
         self.running.borrow().clear();
         self.playing.borrow_mut().clear();
+        for ticket in self.tickets.take() {
+            ticket.abandon();
+        }
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
@@ -945,6 +988,11 @@ impl Host {
             });
             return Ok(());
         }
+        if kind == "marketplaces.update" {
+            let name = serde_json::from_str::<String>(json).map_err(|_| MALFORMED.to_owned())?;
+            self.update(id, &*library, &name);
+            return Ok(());
+        }
         if kind == "marketplaces.module" {
             return self.module(id, library, MarketplaceFile::parse(json)?);
         }
@@ -960,6 +1008,23 @@ impl Host {
             })
         });
         Ok(())
+    }
+
+    fn update(&self, id: u32, library: &dyn Library, name: &str) {
+        let ticket = Arc::new(Ticket::default());
+        let mut tickets = self.tickets.borrow_mut();
+        tickets.retain(|ticket| Arc::strong_count(ticket) > 1);
+        tickets.push(Arc::clone(&ticket));
+        self.expect();
+        let post = self.post.clone();
+        library.update(
+            name,
+            ticket,
+            Box::new(move |updated| {
+                let updated = reason(updated, "tx.marketplaces.update failed");
+                post.post(Arrival::new(id, Flow::Once, updated.map(Delivery::value)));
+            }),
+        );
     }
 
     fn module(&self, id: u32, library: Stocked, file: MarketplaceFile) -> Result<(), String> {
@@ -1035,7 +1100,9 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{Clocked, Host, Library, MarketplaceFile, desktop_origin, reason};
+    use super::{
+        Clocked, Host, Library, MarketplaceFile, Ticket, Updating, desktop_origin, reason,
+    };
     use crate::{
         Identity, Stopping,
         audio::{Closer, Lost, Opened, Output, Speaker},
@@ -1145,18 +1212,31 @@ mod tests {
         timed(grant, still())
     }
 
+    #[derive(Default)]
+    struct Asked(Mutex<Vec<(Arc<Ticket>, Updating)>>);
+
+    impl Asked {
+        fn taken(&self) -> (Arc<Ticket>, Updating) {
+            self.0.lock().expect("the updates").remove(0)
+        }
+    }
+
+    impl Library for Asked {
+        fn list(&self) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+
+        fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
+            Ok(Vec::new())
+        }
+
+        fn update(&self, _: &str, ticket: Arc<Ticket>, done: Updating) {
+            self.0.lock().expect("the updates").push((ticket, done));
+        }
+    }
+
     #[test]
     fn a_request_about_marketplaces_that_the_host_does_not_know_is_refused() {
-        struct Empty;
-        impl Library for Empty {
-            fn list(&self) -> Result<Value, String> {
-                Ok(Value::Null)
-            }
-
-            fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
-                Ok(Vec::new())
-            }
-        }
         let granted = Grant {
             marketplaces: true,
             ..Grant::default()
@@ -1165,13 +1245,15 @@ mod tests {
             host(granted.clone()).request(1, "marketplaces.list", "null", None),
             Some(unprovided("marketplaces", ""))
         );
-        let host = host(granted).reading(Some(Arc::new(Empty)));
+        let asked = Arc::new(Asked::default());
+        let host = host(granted).reading(Some(Arc::clone(&asked) as super::Stocked));
         for (kind, json, refusal) in [
             ("marketplaces.nosuch", "null", UNKNOWN),
             ("marketplaces.read", "{", MALFORMED),
             ("marketplaces.read", "{}", MALFORMED),
             ("marketplaces.read", "{\"marketplace\": \"a\"}", MALFORMED),
             ("marketplaces.module", "{}", MALFORMED),
+            ("marketplaces.update", "{}", MALFORMED),
         ] {
             assert_eq!(host.request(1, kind, json, None).as_deref(), Some(refusal));
         }
@@ -1188,6 +1270,44 @@ mod tests {
                     .is_some_and(|completion| completion.outcome.is_ok())
             );
         }
+        assert_eq!(host.request(1, "marketplaces.update", "\"a\"", None), None);
+        let (_, done) = asked.taken();
+        done(Ok(Value::Null));
+        assert!(
+            host.wait()
+                .is_some_and(|completion| completion.outcome.is_ok())
+        );
+    }
+
+    #[test]
+    fn an_update_that_waits_is_abandoned_with_its_plugin_and_one_begun_is_not() {
+        let asked = Arc::new(Asked::default());
+        let host = host(Grant {
+            marketplaces: true,
+            ..Grant::default()
+        })
+        .reading(Some(Arc::clone(&asked) as super::Stocked));
+        for id in 1..=3 {
+            assert_eq!(host.request(id, "marketplaces.update", "\"a\"", None), None);
+        }
+        let (first, done) = asked.taken();
+        assert!(first.begin());
+        done(Ok(json!({ "moved": true })));
+        drop(first);
+        let answered = host.wait().expect("an answer");
+        assert_eq!(answered.id, 1);
+        assert_eq!(host.request(4, "marketplaces.update", "\"a\"", None), None);
+        assert_eq!(host.tickets.borrow().len(), 3);
+        let (begun, _) = asked.taken();
+        assert!(begun.begin());
+        let (waiting, done) = asked.taken();
+        assert!(!waiting.abandoned());
+        drop(host);
+        assert!(begun.begin());
+        assert!(!begun.abandoned());
+        assert!(waiting.abandoned());
+        assert!(!waiting.begin());
+        done(Ok(Value::Null));
     }
 
     #[test]
