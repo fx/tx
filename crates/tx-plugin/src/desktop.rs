@@ -764,7 +764,7 @@ impl Desktop {
                 for name in AMBIENT {
                     globals.remove(name)?;
                 }
-                let copiers = copiers(&ctx, &plain.code)?;
+                let plain = copiers(&ctx, &plain.code)?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let request = requester(&ctx, &capabilities, &sandbox.watch)?;
@@ -772,21 +772,18 @@ impl Desktop {
                 for (export, name, stripped) in &made {
                     makers.set(*export, exported(&ctx, name, &stripped.code, export)?)?;
                 }
-                let connection: Object = connect.call((request, copiers.stored, makers))?;
+                let connection: Object = connect.call((request, plain.stored, makers))?;
                 let hooks = Object::new(ctx.clone())?;
-                hooks.set("viewed", copiers.viewed)?;
+                hooks.set("viewed", plain.viewed)?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;
                 hooks.set("emit", emitter(&ctx, &streams)?)?;
                 let provision = exported(&ctx, PROVIDED_NAME, &provided.code, "provision")?;
-                hooks.set(
-                    "provision",
-                    provision.call::<_, Object>((copiers.carried,))?,
-                )?;
+                hooks.set("provision", provision.call::<_, Object>((plain.carried,))?)?;
                 let invocations = exported(&ctx, INVOCATION_NAME, &invocation.code, "invocations")?;
                 hooks.set("invocations", invocations.call::<_, Object>(())?)?;
                 let install = exported(&ctx, PRELUDE_NAME, &prelude.code, "install")?;
-                install.call((self.version.as_str(), copiers.copied, hooks))
+                install.call((self.version.as_str(), plain.copied, hooks))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
