@@ -422,9 +422,17 @@ fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
             ("demo", false, false),
             ("words", false, false),
             ("wordcount", false, false),
-            ("request", false, false)
+            ("request", false, false),
+            ("clock", false, false)
         ]
     );
+    let pages: Vec<(&str, bool)> = manifest
+        .plugins
+        .iter()
+        .filter(|plugin| plugin.web.is_some())
+        .map(|plugin| (plugin.name.as_str(), plugin.entry.is_some()))
+        .collect();
+    assert_eq!(pages, [("clock", false)]);
     let fetch: Vec<(&str, &Origins)> = manifest
         .plugins
         .iter()

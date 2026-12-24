@@ -37,6 +37,11 @@
       "entry": "request.ts",
       "description": "Requests any address you type and shows the answer",
       "capabilities": { "fetch": true }
+    },
+    {
+      "name": "clock",
+      "web": "clock.ts",
+      "description": "Writes the time into a web page that loads it; tx itself has nothing of it to run"
     }
   ]
 }
