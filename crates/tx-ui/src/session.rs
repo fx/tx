@@ -488,8 +488,8 @@ impl<E: Engine> Session<E> {
         self.resume().await
     }
 
-    pub async fn reload(&mut self, plugin: Plugin) {
-        self.launch.plugin = plugin;
+    pub async fn reload(&mut self, launch: Launch) {
+        self.launch = launch;
         self.start(true).await;
     }
 

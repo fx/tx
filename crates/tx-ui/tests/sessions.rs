@@ -115,6 +115,7 @@ impl Directory for Listed {
                     "Marketplace market declares access that needs your approval:",
                 )],
                 request: json!({ "plugin": name }),
+                args: Vec::new(),
             });
         }
         Opening::Launch(self.launch(name))
@@ -830,4 +831,140 @@ fn the_home_screen_stays_the_plugin_startup_found_when_another_takes_its_name() 
         let screen = shown(&sessions);
         assert!(screen.starts_with(wanted), "{screen}");
     }
+}
+
+fn a_plugin_withheld_on_a_reload_starts_afresh_with_its_arguments_once_approved() {
+    let market = Market::new();
+    market.write("gated", &COUNTER.replace("NAME", "gated"));
+    let directory = Listed::of(&market);
+    directory.approved.borrow_mut().push(String::from("gated"));
+    let mut sessions = start_with(
+        &directory,
+        Home::Unclaimed,
+        First::Plugin(market.launch("gated", &["open", "", "a b"])),
+    );
+    block_on(sessions.press(&key("a")));
+    assert_eq!(shown(&sessions), "gated 1 open,,a b 60x6");
+    directory.approved.borrow_mut().clear();
+    market.write("gated", &COUNTER.replace("NAME", "edited"));
+    for _ in 0..2 {
+        block_on(sessions.press(&key("f8")));
+        assert!(shown(&sessions).starts_with("gated needs your approval"));
+    }
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), "edited 0 open,,a b 60x6");
+}
+
+const OPENED: &str = "let opens = 0;\nlet given = \"nothing\";\nlet keys = 0;\ntx.mount({\n  view: () => ({ type: \"text\", text: `opens ${opens} ${given} keys ${keys}` }),\n  key: () => { keys += 1; },\n  open: (args: readonly string[]) => { opens += 1; given = JSON.stringify(args); },\n});\n";
+
+fn opening_from(
+    market: &Market,
+    directory: &Listed,
+    first: First<<Desktop as tx_plugin::Engine>::Isolate>,
+) -> Sessions<Desktop> {
+    market.write("opener", OPENER);
+    market.write("board", OPENED);
+    market.write("gated", OPENED);
+    directory.grants.borrow_mut().push((
+        String::from("opener"),
+        Grant {
+            plugins: true,
+            ..Grant::default()
+        },
+    ));
+    let listed = engine().serving(None, Arc::new(names));
+    block_on(Sessions::start(
+        listed,
+        Start {
+            home: Home::Claimed(directory.launch("opener")),
+            first,
+            driven: false,
+        },
+        Rc::new(Steady::started()),
+        Box::new(directory.clone()),
+        SIZE,
+    ))
+}
+
+#[test]
+fn an_approved_plugin_opens_with_the_arguments_its_request_carried() {
+    for approved_elsewhere in [false, true] {
+        let market = Market::new();
+        let directory = Listed::of(&market);
+        let request = directory
+            .open("gated")
+            .with(vec![String::from("open"), String::new()]);
+        let Opening::Approval(approval) = request else {
+            panic!("the plugin is withheld");
+        };
+        let mut sessions = opening_from(&market, &directory, First::Approval(approval));
+        block_on(sessions.press(&key("f8")));
+        assert!(shown(&sessions).starts_with("gated needs your approval"));
+        if approved_elsewhere {
+            directory.approved.borrow_mut().push(String::from("gated"));
+            block_on(sessions.press(&key("f8")));
+        } else {
+            block_on(sessions.press(&key("y")));
+        }
+        assert_eq!(shown(&sessions), "opens 1 [\"open\",\"\"] keys 0");
+        block_on(sessions.press(&key("a")));
+        block_on(sessions.press(&key("f8")));
+        assert_eq!(shown(&sessions), "opens 1 [\"open\",\"\"] keys 0");
+    }
+}
+
+#[test]
+fn returning_to_a_screen_opened_with_arguments_shows_it_as_it_was_left() {
+    let market = Market::new();
+    let directory = Listed::of(&market);
+    let first = First::Plugin(market.launch("board", &["sprint-12"]));
+    let mut sessions = opening_from(&market, &directory, first);
+    block_on(sessions.press(&key("a")));
+    let left = "opens 1 [\"sprint-12\"] keys 1";
+    assert_eq!(shown(&sessions), left);
+    block_on(sessions.press(&key("f9")));
+    assert_eq!(shown(&sessions), "opener");
+    block_on(sessions.press(&key("o")));
+    assert_eq!(shown(&sessions), left);
+}
+
+#[test]
+fn a_plugin_first_opened_from_a_launcher_gets_no_arguments() {
+    let market = Market::new();
+    let directory = Listed::of(&market);
+    let request = directory.open("gated").with(vec![String::from("open")]);
+    let Opening::Approval(approval) = request else {
+        panic!("the plugin is withheld");
+    };
+    let mut sessions = opening_from(&market, &directory, First::Approval(approval));
+    block_on(sessions.press(&key("f9")));
+    block_on(sessions.press(&key("o")));
+    assert_eq!(shown(&sessions), "opens 0 nothing keys 0");
+    block_on(sessions.press(&key("f9")));
+    block_on(sessions.press(&key("g")));
+    assert!(shown(&sessions).starts_with("gated needs your approval"));
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), "opens 0 nothing keys 0");
+}
+
+#[test]
+fn a_home_claim_withheld_on_a_reload_is_not_returned_to_before_it_is_approved() {
+    let market = Market::new();
+    market.write("gated", &COUNTER.replace("NAME", "gated"));
+    let directory = Listed::of(&market);
+    directory.approved.borrow_mut().push(String::from("gated"));
+    let home = Home::Claimed(directory.launch("gated"));
+    let mut sessions = start_with(&directory, home, First::Home);
+    assert_eq!(shown(&sessions), "gated 0  60x6");
+    directory.approved.borrow_mut().clear();
+    market.write("gated", &COUNTER.replace("NAME", "edited"));
+    for reserved in ["f8", "f9"] {
+        block_on(sessions.press(&key(reserved)));
+        assert!(shown(&sessions).starts_with("gated needs your approval"));
+    }
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), "edited 0  60x6");
+    block_on(sessions.press(&key("a")));
+    block_on(sessions.press(&key("f9")));
+    assert_eq!(shown(&sessions), "edited 1  60x6");
 }

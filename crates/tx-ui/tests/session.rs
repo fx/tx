@@ -1474,6 +1474,7 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
         marketplace: String::from("market"),
         text: vec![String::from("Marketplace market declares the clipboard.")],
         request: serde_json::Value::Null,
+        args: Vec::new(),
     };
     let sessions = block_on(Sessions::start(
         Desktop::new("3.0.0-test", Limits::default()),

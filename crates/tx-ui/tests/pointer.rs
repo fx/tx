@@ -776,6 +776,7 @@ fn the_approval_screen_holds_the_pointer_until_the_plugin_is_shown() {
         marketplace: String::from("market"),
         text: vec![String::from("Marketplace market declares the clipboard.")],
         request: serde_json::Value::Null,
+        args: Vec::new(),
     };
     let mut sessions = market.sessions(First::Approval(approval));
     assert!(sessions.holds_pointer());
@@ -1764,6 +1765,7 @@ fn the_approval_screen_holds_the_wheel() {
         marketplace: String::from("market"),
         text: vec![String::from("Marketplace market declares the clipboard.")],
         request: serde_json::Value::Null,
+        args: Vec::new(),
     };
     let mut sessions = market.sessions(First::Approval(approval));
     let wheel = Pointed::Wheel {

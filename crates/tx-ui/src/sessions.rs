@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc, time::Duration};
+use std::{collections::BTreeSet, path::Path, rc::Rc, time::Duration};
 
 use tx_plugin::{Effect, Engine, Failure, Halted, Plugin};
 
@@ -55,6 +55,7 @@ pub struct Sessions<E: Engine> {
     directory: Box<dyn Directory>,
     home: Home,
     opened: Vec<Session<E>>,
+    stopped: BTreeSet<String>,
     showing: Showing,
     size: Size,
     cell: Dimensions,
@@ -79,6 +80,7 @@ impl<E: Engine + Clone> Sessions<E> {
             directory,
             home: start.home,
             opened: Vec::new(),
+            stopped: BTreeSet::new(),
             showing: Showing::Unclaimed,
             size,
             cell: CELL,
@@ -281,32 +283,27 @@ impl<E: Engine + Clone> Sessions<E> {
 
     async fn approve(&mut self, approval: &Approval) {
         let opening = match self.directory.approve(approval) {
-            Ok(()) => self.directory.open(&approval.name),
+            Ok(()) => self
+                .directory
+                .open(&approval.name)
+                .with(approval.args.clone()),
             Err(message) => approval::refusal(&approval.name, message),
         };
         self.go(opening).await;
     }
 
     async fn reload(&mut self) {
-        let name = match &self.showing {
-            Showing::Session(index) => self.opened[*index].launch().name.clone(),
-            Showing::Approval(approval) => approval.name.clone(),
+        let (name, args) = match &self.showing {
+            Showing::Session(index) => {
+                let launch = self.opened[*index].launch();
+                self.stopped.insert(launch.name.clone());
+                (&launch.name, &launch.args)
+            }
+            Showing::Approval(approval) => (&approval.name, &approval.args),
             Showing::Refused { .. } | Showing::Unclaimed => return,
         };
-        match self.directory.open(&name) {
-            Opening::Launch(launch) => {
-                let size = self.size;
-                if let Some(index) = self.kept(&name) {
-                    let session = &mut self.opened[index];
-                    session.resize(size).await;
-                    session.reload(launch.plugin).await;
-                    self.show(Showing::Session(index)).await;
-                } else {
-                    self.open(launch).await;
-                }
-            }
-            other => self.go(other).await,
-        }
+        let opening = self.directory.open(name).with(args.clone());
+        self.go(opening).await;
     }
 
     async fn go(&mut self, opening: Opening) {
@@ -377,7 +374,11 @@ impl<E: Engine + Clone> Sessions<E> {
     pub async fn open(&mut self, launch: Launch) {
         let size = self.size;
         let index = if let Some(index) = self.kept(&launch.name) {
-            self.opened[index].resize(size).await;
+            let session = &mut self.opened[index];
+            session.resize(size).await;
+            if self.stopped.remove(&launch.name) {
+                session.reload(launch).await;
+            }
             index
         } else {
             let clock = Rc::clone(&self.clock);
@@ -391,9 +392,11 @@ impl<E: Engine + Clone> Sessions<E> {
 
     pub async fn home(&mut self) {
         match &self.home {
-            Home::Claimed(launch) => self.open(launch.clone()).await,
-            Home::Approval(approval) => {
-                let opening = self.directory.open(&approval.name);
+            Home::Claimed(launch) if !self.stopped.contains(&launch.name) => {
+                self.open(launch.clone()).await;
+            }
+            Home::Claimed(Launch { name, .. }) | Home::Approval(Approval { name, .. }) => {
+                let opening = self.directory.open(name);
                 self.go(opening).await;
             }
             Home::Refused { name, failure } => {
