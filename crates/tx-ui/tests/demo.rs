@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     collections::BTreeMap,
+    fs,
     path::PathBuf,
     rc::Rc,
     sync::{
@@ -508,20 +509,30 @@ impl Library for Stock {
         if self.0.fetch_not(Ordering::SeqCst) {
             return Err(String::from("the marketplaces cannot be read"));
         }
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(demo().join(".tx/config.json")).expect("a manifest"))
+                .expect("JSON");
         Ok(json!([
-            { "name": "demo", "live": true, "withheld": [] },
-            { "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"] },
+            { "name": "demo", "live": true, "withheld": [], "manifest": manifest },
+            { "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
+                { "name": "notes", "web": "notes.ts" },
+                { "name": "chart", "web": { "module": "chart.ts" } },
+                { "name": "gone", "web": "gone.ts" }
+            ] } },
             { "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }
         ]))
     }
 
-    fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
-        Ok(Vec::new())
+    fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        match file.path.as_str() {
+            "chart.ts" => Ok(b"const = 1;".to_vec()),
+            path => fs::read(demo().join(path)).map_err(|_| String::from("the file is missing")),
+        }
     }
 }
 
 #[test]
-fn the_demonstration_lists_the_installed_marketplaces() {
+fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() {
     let (wake, woken) = mpsc::channel();
     let engine = Desktop::new("3.0.0-test", Limits::default())
         .serving(
@@ -563,6 +574,29 @@ fn the_demonstration_lists_the_installed_marketplaces() {
         text[3].starts_with("│broken commit unknown it is broken"),
         "{text:?}"
     );
+    for expected in [
+        [
+            "─demo/clock.ts─",
+            "│imports ./digits.ts at 1:24 ",
+            "│import { padded } from \"./digits.ts\"; ",
+        ]
+        .as_slice(),
+        &["─tools/chart.ts─", " at 1:7 "],
+        &[
+            "─tools/gone.ts─",
+            "tx.marketplaces.module failed: the file is missing",
+        ],
+        &["─demo/clock.ts─"],
+    ] {
+        block_on(session.press(&press("m", None, Modifiers::default()).expect("a known key")));
+        assert!(session.frame().text().join("\n").contains("compiling"));
+        woken.recv().expect("the module is answered");
+        block_on(session.resume());
+        let text = session.frame().text().join("\n");
+        for part in expected {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+    }
     block_on(session.press(&press("r", None, Modifiers::default()).expect("a known key")));
     woken.recv().expect("the list fails");
     block_on(session.resume());
@@ -570,6 +604,12 @@ fn the_demonstration_lists_the_installed_marketplaces() {
     assert!(
         text[1].contains("tx.marketplaces.list failed: the marketplaces"),
         "{text:?}"
+    );
+    block_on(session.press(&press("m", None, Modifiers::default()).expect("a known key")));
+    let text = session.frame().text().join("\n");
+    assert!(
+        text.contains("no plugin declares a browser module"),
+        "{text}"
     );
 }
 

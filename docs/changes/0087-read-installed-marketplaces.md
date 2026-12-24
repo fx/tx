@@ -5,7 +5,7 @@
 Add the `marketplaces` capability: `tx.marketplaces` lists the installed marketplaces with their manifests, reads files from them at an exact commit, and turns a TypeScript module into JavaScript with its imports listed. An update validates its target before the checkout moves, and the commit it leaves stays readable for a time. Implements [Plugin System: Reading Marketplaces](../specs/plugin-system/index.md#reading-marketplaces).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0058, 0086
 
 ## Motivation
@@ -81,7 +81,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - [x] Desktop: validating an update's target before its checkout moves, and keeping and expiring earlier commits; the manual's account of updates
 - [x] Desktop: `marketplaces` in the manifest, approval and the grant; `list` and `read`; the refusal on the web with its test; their declarations and type fixtures; a demonstration plugin that lists what is installed; the manual's capability, bounds and data directory sections
-- [ ] Desktop: `module`, its declarations and type fixtures; the demonstration plugin showing a module's code and imports; its part of the manual
+- [x] Desktop: `module`, its declarations and type fixtures; the demonstration plugin showing a module's code and imports; its part of the manual
 
 ## References
 

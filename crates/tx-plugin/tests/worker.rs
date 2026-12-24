@@ -2207,6 +2207,7 @@ const act = (order: any): Promise<unknown> => {
   }
   if (order.installed) return tx.marketplaces.list();
   if (order.file) return tx.marketplaces.read(order.file);
+  if (order.module) return tx.marketplaces.module(order.module);
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -2856,6 +2857,11 @@ fn on_the_web_marketplaces_are_refused_although_approved() {
             json!(null),
         ),
         (json!({ "file": file }), "marketplaces.read", file.clone()),
+        (
+            json!({ "module": file }),
+            "marketplaces.module",
+            file.clone(),
+        ),
     ] {
         assert_eq!(page.order(&order), Reply::Waiting);
         let asked = page.asked().remove(0);

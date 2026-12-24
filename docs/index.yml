@@ -724,7 +724,7 @@ changes:
     path: changes/0087-read-installed-marketplaces.md
     description: Let a plugin approved for the marketplaces capability list the installed marketplaces with their manifests, read their files at the installed commit or an earlier one kept for a time, and get a TypeScript or JSX module as JavaScript with its imports listed; validate an update before the checkout moves
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0058", "0086"]
   - id: "0088"
     name: carry-arguments-in-a-web-address

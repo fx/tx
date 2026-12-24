@@ -23,4 +23,20 @@ const both = async (): Promise<(number | undefined)[]> => [
   await first({ marketplace: "tools", path: "docs/guide.md", commit }),
 ];
 
-export { both, titles };
+const place = ({ line, column }: ModuleImport | ModuleProblem): string =>
+  `${line ?? ""}:${column ?? ""}`;
+
+const imported = async (file: MarketplaceFile): Promise<string[]> => {
+  const compiled: BrowserModule | ModuleProblem = await tx.marketplaces.module(file);
+  if ("problem" in compiled) {
+    return [`${compiled.file} ${place(compiled)} ${compiled.problem}`];
+  }
+  return [
+    compiled.code,
+    ...compiled.imports.map((found) =>
+      [found.specifier, String(found.dynamic), place(found)].join(" "),
+    ),
+  ];
+};
+
+export { both, imported, titles };
