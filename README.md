@@ -59,7 +59,7 @@ tx marketplace list
 tx marketplace remove repository
 ```
 
-A plugin starts with no access to files, the network, processes or the clipboard. It declares what it needs in its marketplace's manifest, and `tx marketplace add` asks you to approve those declarations; anything undeclared or unapproved is refused. See the [plugin guide](docs/manual/plugins.md) for managing marketplaces, writing plugins, capabilities, and web deployments.
+The code `tx` runs for a plugin starts with no access to files, the network, processes or the clipboard. A plugin declares what it needs in its marketplace's manifest, and `tx marketplace add` asks you to approve those declarations; anything undeclared or unapproved is refused. See the [plugin guide](docs/manual/plugins.md) for managing marketplaces, writing plugins, capabilities, and web deployments.
 
 ## Write a plugin
 

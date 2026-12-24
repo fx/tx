@@ -2,9 +2,9 @@
 
 This guide is for people who install plugins into `tx` 3 and for people who write them. Coming from `tx` 2? Read [Migrating from tx 2](#migrating-from-tx-2) first: no plugin written for `tx` 2 runs under `tx` 3. Writing a plugin, or having an agent write one? [Develop a plugin](#develop-a-plugin) shows how to run, reload, read and measure it, with or without a window.
 
-A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. It starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, your browser, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
+A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. The code `tx` runs starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, your browser, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
 
-Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser.
+Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser. A plugin may also, or only, carry a [browser module](#browser-modules) for web pages, which `tx` never runs.
 
 The specs are normative where this guide is not precise enough: [Plugin System](../specs/plugin-system/), [UI](../specs/ui/), [Dialogs](../specs/dialogs/), [Grid](../specs/grid/), [Theming](../specs/theming/), [Config](../specs/config/), [Updates](../specs/updates/) and [Architecture](../specs/architecture/).
 
@@ -47,7 +47,7 @@ A source that names an existing directory is a **local source**. `tx` records a 
 
 The local name is `--name` when you give one, otherwise the last component of the source: with a `.git` suffix removed for a Git source, exactly as on disk for a local one. A name begins with an ASCII letter or digit and continues with ASCII letters, digits, `.`, `_` or `-`. A name that is already installed is refused.
 
-By default a Git source is retrieved partially: only the manifest and the directories its plugin entries live in are checked out. If a plugin imports modules or shows images outside its entry's directory, add the marketplace with `--full` to check out the complete tree.
+By default a Git source is retrieved partially: only the manifest and the directories its plugins' files live in are checked out: each entry and each file of a [browser module](#browser-modules). If a plugin imports modules or shows images outside those directories, add the marketplace with `--full` to check out the complete tree.
 
 ### What adding does
 
@@ -55,7 +55,7 @@ By default a Git source is retrieved partially: only the manifest and the direct
 
 ### Listing
 
-`tx marketplace list` reads only what is installed and contacts nothing. Each marketplace is one line of its name, its version label, its source and the `version` its manifest declares (`<none>` when it declares none). The version label is the nearest tag or the commit for a clone, and `live` for a local reference. Each plugin follows on an indented line with its description and anything standing in its way: withheld until approved, unable to run because something it uses is missing, hidden by another marketplace's plugin of the same name, or refused because the marketplace does not support this `tx`. The listing also says which plugin has the home screen and which claims lost to it. A marketplace whose manifest has become invalid, or whose local directory has gone, stays listed as broken and can still be removed.
+`tx marketplace list` reads only what is installed and contacts nothing. Each marketplace is one line of its name, its version label, its source and the `version` its manifest declares (`<none>` when it declares none). The version label is the nearest tag or the commit for a clone, and `live` for a local reference. Each plugin follows on an indented line with its description and anything standing in its way: withheld until approved, unable to run because something it uses is missing, hidden by another marketplace's plugin of the same name, or refused because the marketplace does not support this `tx`. The listing also says which plugin has the home screen, which claims lost to it, and which have no effect because the plugin declares no `entry`. A marketplace whose manifest has become invalid, or whose local directory has gone, stays listed as broken and can still be removed.
 
 ### Plugin names
 
@@ -212,7 +212,8 @@ The manifest is a JSON object with a non-empty `plugins` array, and may carry `v
 | Member | Required | Meaning |
 |---|---|---|
 | `name` | yes | The plugin's name: an ASCII letter or digit, then letters, digits, `.`, `_` or `-`. Unique in the manifest, and not `marketplace`, `update` or `drive`. |
-| `entry` | yes | Path of the entry module relative to the marketplace root. It must resolve, after symbolic links, to a regular file inside the marketplace. |
+| `entry` | unless `web` is there | Path of the entry module relative to the marketplace root. It must resolve, after symbolic links, to a regular file inside the marketplace. |
+| `web` | unless `entry` is there | The plugin's [browser module](#browser-modules) for web pages. |
 | `description` | no | One line, shown by `tx --help`, `tx marketplace list` and launchers. |
 | `home` | no | `true` claims the [home screen](#the-home-screen). |
 | `capabilities` | no | What the plugin may reach. See [Capabilities and approval](#capabilities-and-approval). |
@@ -225,9 +226,35 @@ The order of `plugins` is the order plugins are listed in. A manifest that break
 - a capability `tx` does not know, so that a plugin written for a later `tx` never runs with less than it declared;
 - a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, an `images` that is neither `true` nor a non-empty array of `https` origins with nothing after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
 - a `memory` that is not a whole number of MiB from 1 to 1,024, a `response` that is not a whole number of MiB from 1 to 256, and a `response` above a quarter of the plugin's memory, as in `plugins[0].capabilities.memory: must be a whole number of MiB from 1 to 1024`;
-- a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself.
+- a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself;
+- an element with neither `entry` nor `web`, a member of `web` `tx` does not know, and an empty `styles`.
 
 `tx` writes nothing into a marketplace when it loads a plugin.
+
+### Browser modules
+
+A browser module is an ES module your plugin offers to web pages. Whatever serves a page reads it from the marketplace and decides whether to load it and what to give it; `tx` never loads, runs or type-checks it, and neither does the [web target](#web-deployments), which runs a plugin's `entry`. Declare it in `web`, beside `entry` or in place of it, as a path or as an object:
+
+```json
+{
+  "name": "clock",
+  "description": "A clock for web pages",
+  "web": { "module": "clock/clock.ts", "styles": ["clock/clock.css"], "types": "clock/clock.d.ts" }
+}
+```
+
+| Member | Required | Meaning |
+|---|---|---|
+| `module` | yes | Path of the module. `"web": "clock/clock.ts"` is short for an object with only this. |
+| `styles` | no | A non-empty array of paths: the style sheets the page links before it uses the module. |
+| `types` | no | Path of the TypeScript declarations of the module's exports. |
+| `sandbox` | no | `true` asks whoever serves the page to keep the module apart from other plugins' modules. |
+
+Each path obeys the rule for `entry`, and `tx` checks that the files are there when the marketplace is added and before an update is applied. It does nothing else with them.
+
+A plugin with no `entry` is installed, listed, named and approved like any other, but there is nothing for `tx` to run: `tx clock` exits `1` with `tx: clock has no screen or command: it declares only a browser module`, opening it in the application shows the same, and its `home` claims nothing. Another plugin may still [use](#provided-capabilities) it.
+
+A `tx` from before browser modules refuses a whole manifest that has a plugin with no `entry`, and ignores `web` beside one. Once you declare such a plugin, set the manifest's [`tx` range](#take-part-as-a-marketplace-publisher) to begin at the first version you know runs it, so that an older `tx` says what it needs instead.
 
 ## Write a plugin
 
@@ -769,7 +796,7 @@ A failure names the bound in force, as in `the plugin exceeded the memory bound 
 
 A plugin that declares a capability or a `uses` does not run until you approve it; a [bound](#memory-and-response-bounds) at or below its default needs no approval. Approval is always your explicit act:
 
-- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` or `images` declared as `true` the statement of what it can then reach, each [bound raised above its default](#memory-and-response-bounds), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. It then asks `Approve? [y/N]`.
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` or `images` declared as `true` the statement of what it can then reach, each [bound raised above its default](#memory-and-response-bounds), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. For a plugin that also declares a [browser module](#browser-modules) it adds that modules sharing a page are not kept apart; that line is information, not something you approve. It then asks `Approve? [y/N]`.
 - **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
 - **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
 - **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
@@ -1110,11 +1137,11 @@ tx.command(async (): Promise<number> => {
 
 ### The plugins capability
 
-`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, and `description` when it has one — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
+`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, `description` when it has one, and `entry`, which is `false` for a plugin with only a [browser module](#browser-modules) — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
 
 ### The home screen
 
-`tx` has no home screen of its own. A plugin claims it with `"home": true`; the first claim wins, taking marketplaces in name order and plugins in manifest order, and `tx marketplace list` says which plugin has it. The plugin with the home screen is an ordinary plugin: approved, withheld and isolated like any other, and when it is withheld or failing the home screen shows that rather than falling through to the next claim. With no claim, `tx` opens on a notice saying so and how to open a plugin by name. `tx` with no arguments opens the home screen, and F9 returns to it.
+`tx` has no home screen of its own. A plugin claims it with `"home": true` and an `entry`; the first claim wins, taking marketplaces in name order and plugins in manifest order, and `tx marketplace list` says which plugin has it. The plugin with the home screen is an ordinary plugin: approved, withheld and isolated like any other, and when it is withheld or failing the home screen shows that rather than falling through to the next claim. With no claim, `tx` opens on a notice saying so and how to open a plugin by name. `tx` with no arguments opens the home screen, and F9 returns to it.
 
 ### Desktop and web
 
@@ -1431,10 +1458,11 @@ tx.command(async (invocation: Invocation): Promise<number> => {
 The rules of a call:
 
 - **Declared names only.** `tx.use` with a name the manifest's `uses` does not declare is refused with an error naming it. What it returns has a function for every name except `then`, which reads as `undefined` so the value can be awaited; a provider function named `then` cannot be called through `tx.use`. A call to a function the provider does not offer rejects, naming it.
+- **A provider with no `entry`.** A plugin with only a [browser module](#browser-modules) may declare `provides`, and its version then describes what that module exports. It satisfies a `uses`, so your plugin runs, but every call rejects with `tx.use is refused: clock declares no entry, so it offers no functions here`, before any other reason, while the entry module evaluates and during a stop too.
 - **Plain data, copied.** Arguments and results must be plain data — `null`, booleans, finite numbers, strings, and arrays and plain objects of these — and cross as copies. A function, a class instance, `undefined` as or inside an argument, negative zero, a structure that contains itself, or a string with an unpaired surrogate makes the call reject. A provider whose function returns nothing resolves the caller's promise with `undefined`. The arguments of one call, taken together, and its result are each at most 1 MiB as JSON text, and each argument and the result nest at most 64 levels of arrays and objects.
 - **After the entry module.** A call made while the calling plugin's entry module is still evaluating is delivered once evaluation finishes, so start calls at the top level but await them in a command, a key, an event or a continuation. If the entry module awaits such a call and so cannot finish, every undelivered call rejects with `tx.use is answered only after the plugin's entry module has evaluated` and evaluation continues; an entry module that still cannot finish fails to load.
 - **One instance, in order.** A provider that is not running is loaded when a call first reaches it, in its own isolate, and every caller reaches the same instance as the provider's own screen and command do. Calls are delivered in the order made, and a call lasts until the provider's returned value settles. A provider answering a call is not answering a key or showing a screen: the clipboard is refused to it, and so are `tx.select`, `tx.input` and `tx.grid.select`. It may return description nodes as data for the caller to place in its own screen.
-- **Failures are contained.** A provider function that throws or rejects rejects the caller's promise with the provider's message; the caller keeps running. When the provider itself fails, every waiting call rejects, and the next call starts it afresh. Reloading a plugin with F8 also starts afresh the providers it uses, directly or through others, so an edited provider takes effect.
+- **Failures are contained.** A provider function that throws or rejects rejects the caller's promise with the provider's message; the caller keeps running. When the provider itself fails, every waiting call rejects, and the next call starts it afresh. Reloading a plugin with F8 also starts afresh the providers it uses, directly or through others, so an edited provider takes effect; until the stop that ends them is over, they go on answering calls.
 - **Satisfied from manifests.** Who provides what is decided from manifests alone, without loading anything. A plugin does not run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, its version is outside the range, it is withheld or refused, or the declarations form a cycle. The diagnostic names the plugin needed, the range asked for, what was found and the remedy. `tx` never installs, updates or approves anything to satisfy a `uses`, and `remove` reports the plugins left without their provider.
 
 A provider's `version` is its promise to callers: release a change that breaks them as a new major version. The provider's type declarations are its author's to publish and its users' to copy; `tx` does not check that they match. A provider cannot push to callers: there are only calls and their results. `plugins/demo/words.ts` and `plugins/demo/wordcount.ts` are a working pair.
@@ -1453,7 +1481,7 @@ The web target runs the same plugins in a browser that provides WebGPU or WebGL 
 
 3. Serve the directory with any static file server. No cross-origin isolation headers are needed, and the deployment works from a path below the origin root.
 
-`export` writes an index and one directory per marketplace with its `.tx/config.json` and the directories its plugin entries live in, for all installed marketplaces or the ones you name. `--full` writes every file of each marketplace except version control metadata, for plugins that import modules or show images outside their entry's directory; a marketplace installed with a partial checkout is completed first. Before writing, `export` warns that everything it writes is readable by anyone who can reach the deployment, so keep out anything that is not meant to be public. It refuses a directory that is not empty unless an earlier export produced it, and warns when an exported plugin uses a plugin you did not export.
+`export` writes an index and one directory per marketplace with its `.tx/config.json` and the directories its plugins' `entry` files live in, for all installed marketplaces or the ones you name. The web target loads no [browser module](#browser-modules), so a plugin with no `entry` adds only its manifest element. `--full` writes every file of each marketplace except version control metadata, for plugins that import modules or show images outside their entry's directory; a marketplace installed with a partial checkout is completed first. Before writing, `export` warns that everything it writes is readable by anyone who can reach the deployment, so keep out anything that is not meant to be public. It refuses a directory that is not empty unless an earlier export produced it, and warns when an exported plugin uses a plugin you did not export.
 
 The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address cannot give a plugin arguments, because a link is written by whoever sends it. A name that no exported plugin owns is reported as unknown.
 
@@ -1469,7 +1497,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Develop a plugin
 
