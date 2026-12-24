@@ -64,6 +64,7 @@ A call looks at the definition first, before it is refused for any other reason 
 - Enforcing `sandbox`, or keeping modules that share a page apart.
 - Loading a browser module in the web target.
 - Checking that a module's exports match its `types` or its `version`.
+- Checking a running plugin's `uses` again, or changing which providers its stop covers, when another plugin's reload changes a provider it uses: as before this change, that happens when the plugin itself is opened or reloaded.
 
 ## Tasks
 
