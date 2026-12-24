@@ -622,8 +622,8 @@ type Listener = {
 
 **Compression**
 
-- An answer whose `gzip` is `true`, that has a body and names no `content-encoding`, MUST have it compressed with gzip when the request accepts that: the host sets `content-encoding`, and MUST send what each streamed chunk compresses to without holding it back for a later one. Whether or not the request accepts gzip, the host MUST add `accept-encoding` to such an answer's `vary`. It MUST change no other header: a plugin that sets `gzip` answers for its validators, digests and ranges fitting a compressed body.
-- An answer to `HEAD` MUST get the headers it would have to `GET`. One with status 204, 205 or 304 has no body, so `gzip` changes nothing about it. No other answer is ever compressed.
+- An answer whose `gzip` is `true` and that names no `content-encoding` MUST have `accept-encoding` added to its `vary`, whatever its status and whether or not the request accepts gzip. When it has a body and the request accepts gzip, the host MUST compress the body with gzip and set `content-encoding`, and MUST send what each streamed chunk compresses to without holding it back for a later one. It MUST change no other header: a plugin that sets `gzip` answers for its validators, digests and ranges fitting a compressed body.
+- An answer to `HEAD` MUST get the headers the same answer to `GET` would get. One with status 204, 205 or 304 is never compressed, and neither is any answer that does not set `gzip`.
 
 **Failures**
 
