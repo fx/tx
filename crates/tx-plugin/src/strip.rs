@@ -66,6 +66,14 @@ pub(crate) fn number(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
+pub(crate) fn line_ends(source: &str) -> impl Iterator<Item = usize> {
+    source
+        .match_indices(LINE_ENDS)
+        .map(|(index, end)| (end, index + end.len()))
+        .filter(move |&(end, next)| end != "\r" || !source[next..].starts_with('\n'))
+        .map(|(_, next)| next)
+}
+
 pub(crate) struct Lines<'a> {
     source: &'a str,
     starts: Vec<usize>,
@@ -73,15 +81,7 @@ pub(crate) struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     pub(crate) fn new(source: &'a str) -> Self {
-        let starts = std::iter::once(0)
-            .chain(
-                source
-                    .match_indices(LINE_ENDS)
-                    .map(|(index, end)| (end, index + end.len()))
-                    .filter(|&(end, next)| end != "\r" || !source[next..].starts_with('\n'))
-                    .map(|(_, next)| next),
-            )
-            .collect();
+        let starts = std::iter::once(0).chain(line_ends(source)).collect();
         Self { source, starts }
     }
 

@@ -1829,6 +1829,7 @@ fn reloaded_request(context: &mut Context<'_>, approvals: &str) -> Result<(), St
 fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let cases = [
         ("?plugin=crash", "broken on purpose"),
+        ("?plugin=separated", "at separated/lib.ts:2:7"),
         ("?plugin=nosuch", "unknown plugin \"nosuch\""),
         (
             "?plugin=nosuch",
