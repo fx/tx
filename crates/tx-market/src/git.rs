@@ -98,17 +98,17 @@ impl Git for SystemGit {
         lock: &File,
     ) -> io::Result<Output> {
         let mut printed = tempfile::tempfile()?;
-        let status = command(directory, arguments, environment)
+        let ran = command(directory, arguments, environment)
             .stdin(lock.try_clone()?)
             .stdout(printed.try_clone()?)
             .stderr(printed.try_clone()?)
             .process_group(0)
-            .status()?;
+            .status();
         let mut stderr = Vec::new();
         drop(printed.rewind());
         drop(printed.read_to_end(&mut stderr));
         Ok(Output {
-            status,
+            status: ran?,
             stdout: Vec::new(),
             stderr,
         })

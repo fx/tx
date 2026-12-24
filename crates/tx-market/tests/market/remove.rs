@@ -432,7 +432,7 @@ fn marketplaces_that_cannot_be_read_are_not_removed() {
     assert!(
         outcome
             .err
-            .starts_with(&format!("tx: cannot read {}: ", path.display()))
+            .starts_with(&format!("tx: cannot read {}/tools: ", path.display()))
             && outcome
                 .err
                 .ends_with("; marketplace tools was not removed\n"),

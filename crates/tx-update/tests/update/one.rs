@@ -1,10 +1,17 @@
 use std::{
-    fs,
+    cell::Cell,
+    env, fs,
     os::unix::fs::{PermissionsExt, symlink},
+    process::{Command, Stdio},
     rc::Rc,
+    thread,
+    time::{Duration, Instant},
 };
 
-use tx_market::{claim::Claim, git::SystemGit};
+use tx_market::{
+    claim::Claim,
+    git::{Environment, SystemGit},
+};
 use tx_update::{Named, Told, Updated, update_one};
 
 use crate::{
@@ -429,7 +436,11 @@ fn a_submodule_is_left_alone() {
         sandbox.git(&author, &["submodule", "--quiet", "add", &part, MODULE]);
         sandbox.git(&author.join(MODULE), &["checkout", "--quiet", &first]);
         let start = sandbox.commit("tools", &[]);
-        assert_eq!(sandbox.market(&["add", "--approve", &url]).code, 0);
+        let mut arguments = vec!["add", "--approve", &url];
+        if pinned {
+            arguments.push("--full");
+        }
+        assert_eq!(sandbox.market(&arguments).code, 0);
         let checkout = sandbox.checkout("tools");
         sandbox.git(&checkout, &["submodule", "--quiet", "update", "--init"]);
         sandbox.git(&checkout, &["config", "submodule.recurse", "true"]);
@@ -438,19 +449,19 @@ fn a_submodule_is_left_alone() {
         fs::rename(sandbox.path("remotes/part.git"), sandbox.path("gone")).expect("no remote");
         let move_to = |target: &str| {
             if pinned {
-                sandbox.git(
-                    &author,
-                    &[
-                        "push",
-                        "--quiet",
-                        "--force",
-                        "origin",
-                        &format!("{start}:main"),
-                    ],
-                );
-                assert_eq!(sandbox.market(&["pin", "tools", target]).code, 0);
+                let back = format!("{start}:main");
+                sandbox.git(&author, &["push", "--quiet", "--force", "origin", &back]);
+                sandbox.git(&checkout, &["config", "tx.pin", target]);
             }
-            answer(one(&sandbox, "tools")).map(|(moved, _)| {
+            let fetched = Rc::new(Cell::new(false));
+            let (noted, commit) = (Rc::clone(&fetched), target.to_owned());
+            let hook: Hook = Box::new(move |arguments| {
+                noted.set(noted.get() || arguments[0] == "fetch" && arguments.contains(&commit));
+                None
+            });
+            let updated = answer(asked(&sandbox, hook, &|| true));
+            assert_eq!(fetched.get(), pinned);
+            updated.map(|(moved, _)| {
                 assert!(moved);
                 assert_eq!(sandbox.head("tools"), target);
             })
@@ -459,6 +470,22 @@ fn a_submodule_is_left_alone() {
         let left = || sandbox.git(&module, &["rev-parse", "HEAD"]);
         assert_eq!(move_to(&sandbox.head_of_author("tools")), Ok(()));
         assert_eq!(left(), first);
+        let staged = format!("160000,{second},{MODULE}");
+        sandbox.git(
+            &checkout,
+            &[
+                "update-index",
+                "--cacheinfo",
+                &format!("160000,{first},{MODULE}"),
+            ],
+        );
+        assert_eq!(
+            move_to(&change(&sandbox, "export const b = 1;")),
+            Err(format!(
+                "blocked: tracked files carry local modifications ({MODULE}); commit, stash or discard them in its directory"
+            ))
+        );
+        sandbox.git(&checkout, &["update-index", "--cacheinfo", &staged]);
         assert_eq!(move_to(&change(&sandbox, "export const a = 1;")), Ok(()));
         assert_eq!(left(), first);
         sandbox.git(&author, &["rm", "--quiet", "--force", MODULE]);
@@ -483,4 +510,72 @@ fn a_submodule_is_left_alone() {
         assert_eq!(move_to(&sandbox.commit("tools", &[])), Ok(()));
         assert_eq!(left(), first);
     }
+}
+
+const PIPED: &str = "export const todo = 1;";
+
+fn until(mut reached: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(120);
+    while !reached() {
+        assert!(Instant::now() < end, "it did not happen in time");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_move_outlives_the_process_that_began_it() {
+    if env::var_os("TX_TEST_UPDATES").is_some() {
+        let environment: Environment = env::vars_os().collect();
+        let named = Named::find(&environment, "tools").expect("installed");
+        drop(update_one(
+            &SystemGit,
+            &environment,
+            RUNNING,
+            named,
+            &|| true,
+        ));
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let first = installed(&sandbox);
+    let checkout = sandbox.checkout("tools");
+    let entry = "plugins/todo/index.ts";
+    let two = r#"{"plugins": [{"name": "notes", "entry": "plugins/notes/index.ts"}, {"name": "todo", "entry": "plugins/todo/index.ts"}]}"#;
+    let next = sandbox.commit("tools", &[(MANIFEST, two), (entry, PIPED)]);
+    let pipe = sandbox.path("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo runs").success());
+    let reading = format!("cat {}", pipe.display());
+    sandbox.git(&checkout, &["config", "filter.wait.smudge", &reading]);
+    fs::write(
+        checkout.join(".git/info/attributes"),
+        format!("{entry} filter=wait\n"),
+    )
+    .expect("attributes");
+    let mut updating = Command::new(env::current_exe().expect("this program"))
+        .args(["--exact", "one::a_move_outlives_the_process_that_began_it"])
+        .env_clear()
+        .envs(sandbox.environment().iter())
+        .env("TX_TEST_UPDATES", "1")
+        .current_dir(sandbox.path("work"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("another process");
+    fs::write(&pipe, PIPED).expect("the file is brought");
+    until(|| !held(&sandbox).is_empty() && checkout.join(".git/index.lock").exists());
+    updating.kill().expect("it ends");
+    updating.wait().expect("it has ended");
+    assert_eq!(answer(one(&sandbox, "tools")), Err(BUSY.to_owned()));
+    assert_eq!(sandbox.head("tools"), first);
+    fs::write(&pipe, PIPED).expect("the move goes on");
+    until(|| sandbox.head("tools") == next);
+    assert_eq!(
+        fs::read_to_string(checkout.join(entry)).expect("the entry"),
+        PIPED
+    );
+    let again = Claim::of(&checkout).expect("a claim");
+    until(|| again.take().is_ok());
+    drop(again);
+    assert_eq!(answer(one(&sandbox, "tools")), Ok((false, None)));
 }

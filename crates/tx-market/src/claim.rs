@@ -6,10 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{
-    checkout::is_repository,
-    store::{Installed, Kind},
-};
+use rustix::fs::{Mode, OFlags};
+
+use crate::{checkout::is_repository, store::Kind};
 
 #[derive(Debug)]
 pub enum Refused {
@@ -75,17 +74,35 @@ impl Drop for Claim {
     }
 }
 
-pub fn secure(installed: &Installed) -> Result<Option<Claim>, Refused> {
-    let claim = if installed.kind == Kind::Checkout && is_repository(&installed.path) {
-        let claim = Claim::of(&installed.path)?;
-        claim.take()?;
-        Some(claim)
-    } else {
-        None
-    };
-    if Kind::of(&installed.path) == installed.kind {
-        Ok(claim)
-    } else {
-        Err(Refused::Replaced)
+#[derive(Debug)]
+pub struct Entry {
+    path: PathBuf,
+    kind: Kind,
+    entry: File,
+}
+
+impl Entry {
+    pub fn look(path: PathBuf) -> io::Result<Self> {
+        let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let entry = File::from(rustix::fs::open(&path, flags, Mode::empty())?);
+        Ok(Self {
+            kind: Kind::of(&path),
+            path,
+            entry,
+        })
+    }
+
+    pub fn secure(&self) -> Result<Option<Claim>, Refused> {
+        let mut secured = None;
+        if self.kind == Kind::Checkout && is_repository(&self.path) {
+            let claim = Claim::of(&self.path)?;
+            claim.take()?;
+            secured = Some(claim);
+        }
+        if identity(self.entry.metadata()) == identity(fs::symlink_metadata(&self.path)) {
+            Ok(secured)
+        } else {
+            Err(Refused::Replaced)
+        }
     }
 }

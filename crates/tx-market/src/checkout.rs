@@ -330,7 +330,7 @@ impl<'a> Checkout<'a> {
     }
 
     pub fn modified(&self) -> Result<Vec<String>, String> {
-        Ok(self
+        let mut modified: BTreeSet<String> = self
             .local(&[
                 "status",
                 "--porcelain=v1",
@@ -340,9 +340,19 @@ impl<'a> Checkout<'a> {
             ])?
             .split('\0')
             .filter_map(|entry| entry.get(3..))
-            .filter(|path| !path.is_empty())
             .map(str::to_owned)
-            .collect())
+            .collect();
+        let staged = self.local(&[
+            "diff-index",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--ignore-submodules=none",
+            "HEAD",
+        ])?;
+        modified.extend(staged.split('\0').map(str::to_owned));
+        modified.remove("");
+        Ok(modified.into_iter().collect())
     }
 
     pub fn in_the_way(&self, target: &str) -> Result<Vec<String>, String> {

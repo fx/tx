@@ -10,9 +10,8 @@ use std::{
 
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use tx_market::{
-    claim::{Claim, Refused, secure},
+    claim::{Claim, Entry, Refused},
     git::{Git, SystemGit},
-    store::Installed,
 };
 
 use crate::support::Sandbox;
@@ -69,25 +68,25 @@ fn a_claim_on_what_is_gone_is_refused() {
 fn only_what_was_looked_up_is_secured() {
     let sandbox = Sandbox::new();
     let path = repository(&sandbox, "tools");
-    let look = || -> Installed {
-        let mut installed = sandbox.store().installed().expect("the marketplaces");
-        installed.remove(0)
-    };
-    let secured = |installed: &Installed| secure(installed).map(|claim| claim.is_some());
+    let look = || Entry::look(path.clone()).expect("an entry");
+    let secured = |found: &Entry| found.secure().map(|claim| claim.is_some());
     let cloned = look();
     assert!(matches!(secured(&cloned), Ok(true)));
+    fs::remove_dir_all(&path).expect("removed");
+    assert!(matches!(secured(&cloned), Err(Refused::Replaced)));
+    repository(&sandbox, "tools");
+    assert!(matches!(secured(&cloned), Err(Refused::Replaced)));
     fs::remove_dir_all(&path).expect("removed");
     symlink(sandbox.path("work"), &path).expect("a reference");
     let referenced = look();
     assert!(matches!(secured(&referenced), Ok(false)));
     assert!(matches!(secured(&cloned), Err(Refused::Replaced)));
     fs::remove_file(&path).expect("removed");
-    symlink(sandbox.path("home"), &path).expect("another reference");
+    symlink(sandbox.path("work"), &path).expect("the reference again");
     assert!(matches!(secured(&referenced), Err(Refused::Replaced)));
     fs::remove_file(&path).expect("removed");
     fs::create_dir(&path).expect("a directory");
     assert!(matches!(secured(&look()), Ok(false)));
-    assert!(matches!(secured(&referenced), Err(Refused::Replaced)));
 }
 
 fn leader(argument: &Path) -> Option<String> {

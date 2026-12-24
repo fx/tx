@@ -3,14 +3,14 @@ mod pin;
 use std::{
     ffi::OsString,
     fs,
-    io::{BufRead, Write},
+    io::{BufRead, ErrorKind, Write},
     path::PathBuf,
 };
 
 use crate::{
     approval::{self, Record, Request as Asking, Standing},
     catalog::{Catalog, Marketplace, State},
-    claim,
+    claim::Entry,
     compatibility::{self, Compatibility, OVERRIDE},
     configured,
     export::{self, Request},
@@ -416,38 +416,39 @@ impl Context<'_> {
         let [name] = arguments else {
             return self.usage();
         };
-        let installed = match store.installed() {
-            Ok(installed) => installed,
+        if !is_name(name) {
+            return self.fail(&format!("marketplace {name} is not installed"));
+        }
+        let path = store.path(name);
+        let found = match Entry::look(path.clone()) {
+            Ok(found) => found,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return self.fail(&format!("marketplace {name} is not installed"));
+            }
             Err(error) => {
                 return self.fail(&format!(
                     "cannot read {}: {error}; marketplace {name} was not removed",
-                    store.marketplaces().display()
+                    path.display()
                 ));
             }
         };
-        let found = installed
-            .iter()
-            .find(|marketplace| marketplace.name == *name);
-        let _claim = match found.map(claim::secure).transpose() {
+        let _claim = match found.secure() {
             Ok(claim) => claim,
             Err(refused) => {
                 return self.fail(&format!("marketplace {name} was not removed: {refused}"));
             }
         };
-        let mut aside = None;
-        if found.is_some() {
-            aside = match storage::set_aside(store, name) {
-                Ok(aside) => aside,
-                Err(message) => {
-                    return self.fail(&format!("{message}; marketplace {name} was not removed"));
-                }
-            };
-            if let Err(message) = store.forget_approvals(name) {
-                return self.fail(&format!(
-                    "{message}; marketplace {name} was not removed{}",
-                    storage::undo(aside)
-                ));
+        let aside = match storage::set_aside(store, name) {
+            Ok(aside) => aside,
+            Err(message) => {
+                return self.fail(&format!("{message}; marketplace {name} was not removed"));
             }
+        };
+        if let Err(message) = store.forget_approvals(name) {
+            return self.fail(&format!(
+                "{message}; marketplace {name} was not removed{}",
+                storage::undo(aside)
+            ));
         }
         let dependents = Catalog::read(store, &self.environment, &self.version)
             .ok()
