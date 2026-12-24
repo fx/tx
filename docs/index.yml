@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, reading installed marketplaces, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -32,7 +32,7 @@ specs:
     status: active
   - name: updates
     path: specs/updates/
-    description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited.
+    description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited.
     status: active
 
 changes:

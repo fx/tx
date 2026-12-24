@@ -22,9 +22,10 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and the web MUST be tested on both, the web's in the worker harness (`crates/tx-plugin/tests/worker.rs`), the deployment tests (`crates/tx-web/tests/address.rs`) and the browser harness.
 - The manifest MUST be tested accepting `entry`, `web` and both, `web` as a path and as an object with each optional member; and refusing an element with neither, an unknown member of `web`, an empty `styles`, a value of the wrong shape, and each path when it is empty, absolute, escapes the marketplace or names no regular file, with a message naming the field.
+- `entry` in `tx.plugins.list` MUST be tested true and false on both targets.
 - A plugin with no `entry` MUST be tested listed, approved, owning its name, passed over for the home screen with `marketplace list` saying so, and asked for on the command line, in the window, driven and by a web address, with nothing loaded each time.
 - A provider with no `entry` MUST be tested satisfying a `uses`, with every call made to it rejecting with that reason, while the caller's entry module evaluates and during a stop too, and the caller running on; and still refused when its version is outside the range.
-- Reduced retrieval MUST be tested bringing the directories of the module, each style and the declarations, and an update MUST be tested restoring the previous commit when one of those files is missing.
+- Reduced retrieval MUST be tested bringing the directories of the module, each style and the declarations, and an update to a commit missing one of those files MUST be tested leaving the marketplace at its earlier commit.
 - Export MUST be tested writing only the manifest for a plugin with no `entry`, and the web target MUST be tested accepting that deployment.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -62,7 +63,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Shared crates and desktop: the manifest, retrieval, entry checks, updates, listing, the home screen claim, `uses`, approval, export, the diagnostics on the command line and in the window, `entry` in `tx.plugins.list`; the declarations; the demonstration plugin; the manual's marketplace layout, approval, provided capabilities and web deployment sections. Until the next task lands, the web target refuses to open a plugin with no `entry` by its manifest
+- [ ] Shared crates and desktop: the manifest, retrieval, entry checks, updates, listing, the home screen claim, `uses`, approval, export, the diagnostics on the command line and in the window; the declarations, with `entry` in `tx.plugins.list` on both targets, since the web fills in the same list (`crates/tx-web/src/deployment.rs:163`); the demonstration plugin; the manual's marketplace layout, approval, provided capabilities and web deployment sections. Until the next task lands, the web target refuses to open a plugin with no `entry` by its manifest
 - [ ] Web: the diagnostic for an address or a launcher that names such a plugin, and the provider rule in the worker, with worker, deployment and browser tests
 
 ## References

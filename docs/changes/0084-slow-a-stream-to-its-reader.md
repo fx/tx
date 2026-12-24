@@ -22,7 +22,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and the web MUST be tested on both, the web's in the worker harness (`crates/tx-plugin/tests/worker.rs`) and the browser harness (`crates/tx-browser/src/scenarios.rs`).
 - A body of 64 MiB from a server that sends as fast as the connection takes it MUST be tested on both targets, read whole and byte for byte by a plugin that takes nothing at first, with the bytes the host holds never passing the bound by more than one read. On the desktop the server MUST be seen held back; on the web the host MUST be seen asking the browser's reader for nothing while at the bound.
 - `close()`, leaving the loop, a reload, a plugin failure and a command ending MUST each be tested dropping the connection while reading is paused.
-- A server that drops the connection while reading is paused MUST be tested: the plugin takes what was held, and then the iteration rejects.
+- A server that drops the connection while reading is paused MUST be tested: the iteration's next step rejects, what was held being dropped as at any other failure.
 - The tests that expect a stream to fail past the bound MUST be replaced by these.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
