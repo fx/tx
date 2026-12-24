@@ -6,6 +6,7 @@ use crate::{
 };
 
 const LINKS: usize = 40;
+const TARGET: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup {
@@ -55,6 +56,12 @@ impl Tree<'_> {
         git::ask(self.git, self.directory, &git::args(arguments), &literal)
     }
 
+    fn size(&self, object: &str) -> Result<usize, String> {
+        let printed = self.print(&["cat-file", "-s", object])?;
+        let size = String::from_utf8_lossy(&printed).trim().parse();
+        Ok(size.unwrap_or(usize::MAX))
+    }
+
     fn resolve(&self, path: &str) -> Result<Found, String> {
         let mut trees = vec![self.commit.to_owned()];
         let mut file = None;
@@ -85,10 +92,12 @@ impl Tree<'_> {
                 "040000" => trees.push(object),
                 "120000" if links < LINKS => {
                     links += 1;
-                    let target = match self.print(&["cat-file", "blob", &object]) {
-                        Ok(target) => target,
+                    match self.size(&object) {
+                        Ok(size) if size > TARGET => return Ok(Found::Not(Lookup::Absent)),
+                        Ok(_) => {}
                         Err(message) => return Ok(Found::Unread(message)),
-                    };
+                    }
+                    let target = self.print(&["cat-file", "blob", &object])?;
                     let Ok(target) = String::from_utf8(target) else {
                         return Ok(Found::Not(Lookup::Absent));
                     };
@@ -118,13 +127,10 @@ impl Tree<'_> {
             Found::Unread(_) => return Ok(Lookup::Unbrought),
             Found::Not(lookup) => return Ok(lookup),
         };
-        let Ok(size) = self.print(&["cat-file", "-s", &object]) else {
-            return Ok(Lookup::Unbrought);
-        };
-        let size = String::from_utf8_lossy(&size).trim().parse::<usize>();
-        if size.is_ok_and(|size| size > BOUND) {
-            return Ok(Lookup::Large);
+        match self.size(&object) {
+            Ok(size) if size > BOUND => Ok(Lookup::Large),
+            Ok(_) => self.print(&["cat-file", "blob", &object]).map(Lookup::File),
+            Err(_) => Ok(Lookup::Unbrought),
         }
-        self.print(&["cat-file", "blob", &object]).map(Lookup::File)
     }
 }

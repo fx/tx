@@ -25,8 +25,9 @@ use crate::{
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
-        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
-        PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin, overheld,
+        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
+        MARKETPLACES, Origins, PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
+        overheld,
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},

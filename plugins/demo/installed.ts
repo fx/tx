@@ -13,12 +13,19 @@ const state = (marketplace: InstalledMarketplace): string => {
   return "";
 };
 
+const version = (marketplace: InstalledMarketplace): string => {
+  if (marketplace.live) {
+    return "live";
+  }
+  return marketplace.commit?.slice(0, short) ?? "commit unknown";
+};
+
 const described = (marketplace: InstalledMarketplace): Node => ({
   type: "row",
   gap: 1,
   children: [
     { type: "text", text: marketplace.name },
-    { type: "text", text: marketplace.commit?.slice(0, short) ?? "live", variable: "muted" },
+    { type: "text", text: version(marketplace), variable: "muted" },
     { type: "text", text: state(marketplace), variable: "muted", grow: true },
   ],
 });

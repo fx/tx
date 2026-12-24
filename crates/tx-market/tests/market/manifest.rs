@@ -1,4 +1,8 @@
-use std::{fs, os::unix::fs::symlink, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+};
 
 use tx_market::manifest::{
     Capabilities, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError, Module,
@@ -607,6 +611,18 @@ fn errors_describe_themselves() {
         ManifestError::Path("x".to_owned()).to_string(),
         format!("invalid manifest {MANIFEST}: x")
     );
+}
+
+#[test]
+fn a_manifest_that_cannot_be_read_is_told_without_the_cause() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.directory("market", &[(MANIFEST, "{}")]);
+    let closed = fs::Permissions::from_mode(0o000);
+    fs::set_permissions(root.join(MANIFEST), closed).expect("a closed file");
+    let error = Manifest::load(&root).expect_err("the manifest cannot be read");
+    let told = format!("invalid manifest {MANIFEST}: {MANIFEST} cannot be read");
+    assert_eq!(error.told(), told);
+    assert!(error.to_string().starts_with(&format!("{told}: ")));
 }
 
 #[test]

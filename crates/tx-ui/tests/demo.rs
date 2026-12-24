@@ -559,7 +559,10 @@ fn the_demonstration_lists_the_installed_marketplaces() {
         text[2].starts_with("│tools 0123456 withheld: notes, board"),
         "{text:?}"
     );
-    assert!(text[3].contains("it is broken"), "{text:?}");
+    assert!(
+        text[3].starts_with("│broken commit unknown it is broken"),
+        "{text:?}"
+    );
     block_on(session.press(&press("r", None, Modifiers::default()).expect("a known key")));
     woken.recv().expect("the list fails");
     block_on(session.resume());

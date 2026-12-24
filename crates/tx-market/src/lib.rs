@@ -36,11 +36,13 @@ pub mod storage;
 #[cfg(not(target_family = "wasm"))]
 pub mod store;
 
+#[cfg(not(target_family = "wasm"))]
 use std::{fmt, io};
 
 pub use range::{InvalidRange, Range};
 pub use version::Version;
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn describe<T>(result: io::Result<T>, context: fmt::Arguments<'_>) -> Result<T, String> {
     match result {
         Ok(value) => Ok(value),

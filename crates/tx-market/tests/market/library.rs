@@ -375,6 +375,35 @@ fn links_are_followed_to_files_inside_and_outside_the_repository() {
 }
 
 #[test]
+fn a_link_is_followed_only_when_a_file_system_could_hold_its_target() {
+    let sandbox = Sandbox::new();
+    clone(&sandbox, true, &files(&notes()));
+    let checkout = sandbox.store().path("tools");
+    for (parts, expected) in [
+        (2041, Ok("guide".to_owned())),
+        (
+            2042,
+            Err("long of marketplace tools does not resolve to a file".to_owned()),
+        ),
+    ] {
+        let target = format!("{}docs/guide.md", "./".repeat(parts));
+        let target = sandbox.write("target", &target).display().to_string();
+        let blob = sandbox.git(&checkout, &["hash-object", "-w", &target]);
+        let entry = format!("120000,{},long", blob.trim());
+        sandbox.git(&checkout, &["update-index", "--add", "--cacheinfo", &entry]);
+        let tree = sandbox.git(&checkout, &["write-tree"]);
+        let commit = sandbox.git(&checkout, &["commit-tree", "-m", "long", tree.trim()]);
+        let commit = commit.trim();
+        let name = format!("refs/tx/held/1-{commit}");
+        sandbox.git(&checkout, &["update-ref", &name, commit]);
+        assert_eq!(
+            asked(&sandbox, &SystemGit, "tools", "long", Some(commit)),
+            expected
+        );
+    }
+}
+
+#[test]
 fn a_live_file_is_read_as_it_is_and_nothing_else_is_opened() {
     let sandbox = Sandbox::new();
     let root = refer(&sandbox, "live", &files(&notes()));
@@ -448,6 +477,8 @@ fn a_file_that_was_not_brought_is_refused_with_nothing_sent() {
     let author = sandbox.path("authors/tools");
     fs::create_dir_all(&author).expect("a directory");
     symlink("docs/guide.md", author.join("guide")).expect("a link");
+    fs::create_dir_all(author.join("docs")).expect("a directory");
+    symlink("../plugins/notes/index.ts", author.join("docs/link")).expect("a link");
     fs::create_dir_all(author.join("plugins/notes")).expect("a directory");
     symlink("../../docs/guide.md", author.join("plugins/notes/guide")).expect("a link");
     clone(&sandbox, false, &files(&notes()));
@@ -460,7 +491,7 @@ fn a_file_that_was_not_brought_is_refused_with_nothing_sent() {
     };
     let before = missing();
     assert!(before > 0);
-    for path in ["docs/guide.md", "plugins/notes/guide"] {
+    for path in ["docs/guide.md", "plugins/notes/guide", "docs/link"] {
         assert_eq!(
             read(&sandbox, "tools", path),
             Err(format!(
