@@ -276,10 +276,13 @@ fn one_plugin_uses_another_loaded_on_the_first_call_and_receives_a_copy() {
 
 #[test]
 fn a_provider_reads_marketplaces_with_its_own_approval() {
-    let compiled = "{\"code\":\"import \\\"b\\\";\",\"imports\":[{\"column\":8,\"dynamic\":false,\"line\":1,\"specifier\":\"b\"}]}";
+    let compiled = json!({
+        "code": "import \"b\";",
+        "imports": [{ "specifier": "b", "dynamic": false, "line": 1, "column": 8 }],
+    });
     for (asked, expected) in [
-        ("installed", "[\"tools\"]"),
-        ("stocked", "[0,255]"),
+        ("installed", json!(["tools"])),
+        ("stocked", json!([0, 255])),
         ("compiled", compiled),
     ] {
         let fixture = fixture();
@@ -289,7 +292,8 @@ fn a_provider_reads_marketplaces_with_its_own_approval() {
             fixture.woken.recv().expect("the answer arrives");
             block_on(caller.resume()).expect("the provider continues");
         }
-        assert_eq!(shown(&mut caller), expected);
+        let answer: Value = serde_json::from_str(&shown(&mut caller)).expect("JSON");
+        assert_eq!(answer, expected);
     }
 }
 
