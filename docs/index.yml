@@ -712,6 +712,13 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0051", "0052", "0060"]
+  - id: "0087"
+    name: read-installed-marketplaces
+    path: changes/0087-read-installed-marketplaces.md
+    description: Let a plugin approved for the marketplaces capability list the installed marketplaces with their manifests, read their files at the installed commit or an earlier one kept for a time, get a TypeScript or JSX module as JavaScript with its imports listed, and update one marketplace; run a cloned marketplace's plugins as committed at the commit installed, and validate an update before the checkout moves
+    spec: plugin-system
+    status: draft
+    depends_on: ["0058", "0086"]
   - id: "0088"
     name: carry-arguments-in-a-web-address
     path: changes/0088-carry-arguments-in-a-web-address.md
