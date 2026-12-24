@@ -356,6 +356,13 @@ interface Screen {
 
 `view` returns a description of the whole screen for the space the plugin has, in cells. `tx` asks for a new description after the screen opens, after each key, paste or event, after an asynchronous result the plugin was waiting on arrives, after another plugin's call is delivered to it, when the space changes, and when an image arrives. You never ask for a redraw; you change your state and `tx` looks again. `tx` may also ask at other times and more than once for the same state, so `view` must not change anything.
 
+`view` is not called once for each asynchronous result. When results are already waiting, `tx` delivers them before it asks for the next description. You can rely on this:
+
+- `tx` asks at the latest 16 milliseconds after the first result not yet shown, plus the delivery under way and at most another 16 milliseconds of looking through what is waiting, unless input is found waiting, which goes first. A steady stream of results therefore still shows its progress. A result with nothing waiting behind it is shown at once.
+- No result is dropped, and results keep their order.
+- A key, paste or pointer event that `tx` finds waiting behind results is handled before the redraw those results ask for. It is judged against the description still on screen, except that a dialog one of those results has asked for is open at once and takes the input, and the redraw that answers it shows the results too. Input behind more messages than `tx` can look through in 16 milliseconds waits for one redraw first.
+- A key pressed while one of your handlers or `view` is running still waits for it to finish, so keep both short.
+
 `open` receives the arguments the screen was opened with — from `tx <plugin> [arguments]` when the plugin offers no command, from its command's `invocation.open`, or from a [web address](#web-deployments) — before the first `view`. `key` receives each key no focused node consumed, `paste` the text you paste that no dialog or focused node took ([Paste](#paste)), and `event` what an interactive node reports and what the pointer does to the nodes that ask for it ([Pointer](#pointer)). A screen that is not shown is not asked for a description; returning to the home screen keeps its state for when you come back.
 
 ### The description
@@ -601,7 +608,7 @@ tx.mount({ view: (): Node => ({ type: "text", text: `${seconds} seconds` }), ope
 
 - Sleeping needs no capability and no declaration, and works in a screen and a provider on every target, and in a command on the desktop.
 - No sleep is shorter than 16 milliseconds, about one frame at 60 Hz: `tx.sleep(0)`, a negative value or anything below the floor sleeps 16 milliseconds, so a loop of sleeps never runs the plugin without pause. An `ms` that is not a finite number — `NaN`, `Infinity`, a string — rejects.
-- A resolved sleep is delivered as any other asynchronous result: while the screen is shown, `tx` asks for a new description, so the example above redraws each second by itself.
+- A resolved sleep is delivered as any other asynchronous result: while the screen is shown, `tx` asks for a new description, so the example above redraws each second by itself. Results already waiting beside it may share that description, as [Screens](#screens) describes.
 - Time asleep does not count against the bound on one synchronous run; the code after the sleep is a run of its own, bounded like any other.
 - Sleeps resolve in the order their deadlines fall, and two with the same deadline in the order they were made.
 - A sleep ends with its plugin: when the plugin fails, is reloaded with F8 or exits, or the command it was made in ends, a pending sleep never resolves and runs nothing. For a plugin given the [stop notice](#stopping), it ends when the stop ends instead, so a handler can still await one.
@@ -995,7 +1002,7 @@ const ask = async (question: string): Promise<void> => {
 - `close()` closes the stream at once, whatever the server is doing: it drops the connection if one is open and discards every chunk not yet taken, even after the server has ended the body, and a step that was waiting, and every later one, finishes as if the body had ended. Leaving the loop between chunks — `break`, `return` or an exception — does the same. Once the loop has been given its end or a failure, `close()` does nothing, and calling it twice is harmless.
 - A stream has no time bound: not on its length, its duration, or how long the server may go without sending. A loop waiting on a silent server cannot `break`, so to keep a time bound race a sleep against it and call `close()`, as above; a key that cancels does the same from `key`.
 - What has arrived and you have not taken is held for you up to 4 MiB; past that the stream fails and its connection closes. A plugin that reads its stream never comes near it.
-- While the screen is shown, chunks are paced by drawing: chunks that arrive before the description that followed the previous delivery has been drawn are held and delivered together, followed by one description, so a fast stream asks for at most one description per frame.
+- While the screen is shown, chunks are paced by drawing: chunks that arrive before the description that followed the previous delivery has been drawn are held and delivered together, followed by one description, so a fast stream asks for at most one description per frame. Holding starts with the description that shows a chunk; until `tx` asks for it, more chunks already waiting may be delivered too. Other results waiting beside them share that description, as [Screens](#screens) describes.
 - An open stream is closed when its plugin fails, is reloaded or exits, and, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data, so a provider cannot return one or pass one on; [provided capabilities](#provided-capabilities) stay calls and their results.
 
@@ -1615,7 +1622,7 @@ The `until` line waits for the socket to appear, and stops waiting if `tx drive 
 
 ### Measure it
 
-Each key reaches a plugin only after the screen has answered the one before it, as [Keys](#keys) describes, so a slow `view` or a flood of redraws makes keys wait. Two measures show where the time goes.
+Each key reaches a plugin only after the screen has answered the one before it, as [Keys](#keys) describes, so a slow `view` or a flood of redraws makes keys wait. A key `tx` finds waiting behind asynchronous results goes before the redraw they ask for, as [Screens](#screens) describes, but not before the results queued ahead of it. Two measures show where the time goes.
 
 `tx drive send "$sock" stats` reports, since it was last read, the frames the application sent and the longest gap between two, the keys still waiting, and for each key answered how long it waited behind earlier keys, how long the application took to answer it once sent, and the sum; then the count, median and worst of those sums. Its format is fixed in [Sending](#sending), so a script or a test may read it, and reading it starts the count afresh, so you can measure one interaction at a time. Sent right after the commands in [Read the screen as text](#read-the-screen-as-text), it prints the following, with times that differ from run to run:
 

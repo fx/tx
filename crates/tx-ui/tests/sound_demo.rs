@@ -119,6 +119,7 @@ impl Rig {
                 .recv_timeout(Duration::from_secs(10))
                 .unwrap_or_else(|_| panic!("{shown:?} is never shown: {:?}", self.text()));
             block_on(self.session.resume());
+            block_on(self.session.describe());
         }
         self.text()
     }

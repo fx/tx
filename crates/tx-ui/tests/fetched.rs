@@ -665,6 +665,7 @@ tx.mount({ view: (): Node => ({ type: "col", children: [shown] }) });
             break;
         }
         block_on(session.resume());
+        block_on(session.describe());
     }
     assert_eq!(session.failure(), None);
     session

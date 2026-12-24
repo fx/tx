@@ -8,7 +8,7 @@ use std::{
 };
 
 use image::{ImageFormat, Rgba, RgbaImage};
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 pub const MARKETPLACE: &str = "fixtures";
@@ -29,6 +29,7 @@ pub const REJECT_THROW: &str = "rejectthrow/index.ts";
 pub const UNSET: &str = "unset/index.ts";
 pub const SELECTED: &str = "selected";
 pub const PASTED: &str = "pasted";
+pub const CHAINED: &str = "chained";
 pub const STREAMED: &str = "streamed";
 pub const DEMO_STREAM: &str = "demostream";
 pub const ANYWHERE: &str = "anywhere";
@@ -928,6 +929,48 @@ tx.mount({
 pub const SLEEPER: &str = "sleeper/index.ts";
 const NAPPER: &str = "napper/index.ts";
 
+const CHAINING: &str = r#"let results = 0;
+let views = 0;
+let last = Number.POSITIVE_INFINITY;
+let ends = "when told";
+let pressed = "nothing";
+const chain = async (): Promise<void> => {
+  while (results < last) {
+    await tx.plugins.list();
+    if (results < last) {
+      results += 1;
+    }
+  }
+};
+const under = (): string => (results === 0 ? "idle" : results < last ? "chaining" : "chained");
+const lines = (): string[] => [
+  `${under()} ${results} results`,
+  `viewed ${views} times`,
+  `pressed ${pressed}`,
+  `ends ${ends}`,
+];
+tx.mount({
+  view: () => {
+    views += 1;
+    return { type: "col", children: lines().map((text) => ({ type: "text", text })) };
+  },
+  key: (key: Key) => {
+    if (key.key === "b") {
+      for (let started = 0; started < 8; started += 1) {
+        void chain();
+      }
+    }
+    if (key.key === "p") {
+      pressed = `after ${results}`;
+    }
+    if (key.key === "e") {
+      last = results + 300;
+      ends = `at ${last}`;
+    }
+  },
+});
+"#;
+
 const SLEEPING: &str = r#"const napper = tx.use<{ readonly nap: (ms: number) => Promise<string> }>("napper");
 let ticks = 0;
 let turns = "none";
@@ -1374,6 +1417,33 @@ fn held() -> Result<Vec<u8>, String> {
     Ok(bytes.into_inner())
 }
 
+fn listed() -> Value {
+    json!({ "plugins": [
+        { "name": "board", "entry": "board/index.ts" },
+        { "name": "drawn", "entry": DRAWN },
+        { "name": "sizing", "entry": SIZING },
+        { "name": "crash", "entry": "crash/index.ts" },
+        { "name": "spin", "entry": "spin/index.ts" },
+        { "name": "turning", "entry": "turning/index.ts" },
+        { "name": "probe", "entry": "probe/index.ts" },
+        { "name": "reload", "entry": RELOAD },
+        { "name": "endless", "entry": "endless/index.ts" },
+        { "name": "narrowed", "entry": "narrowed/index.ts", "capabilities": { "memory": 32 } },
+        { "name": "huge", "entry": "huge/index.ts" },
+        { "name": "moved", "entry": "moved/index.ts" },
+        { "name": "away", "entry": "away/index.ts" },
+        { "name": "astray", "entry": "astray/index.ts" },
+        { "name": "rejectstart", "entry": REJECT_START },
+        { "name": "rejectkey", "entry": REJECT_KEY },
+        { "name": "rejectview", "entry": REJECT_VIEW },
+        { "name": "rejectthrow", "entry": REJECT_THROW },
+        { "name": "unset", "entry": UNSET },
+        { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
+        { "name": "sleeper", "entry": SLEEPER, "capabilities": { "storage": true }, "uses": { "napper": "^1.0.0" } },
+        { "name": "napper", "entry": NAPPER, "provides": { "version": "1.0.0" } },
+    ] })
+}
+
 impl Deployment {
     pub fn write(repository: &Path) -> Result<Self, String> {
         let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -1382,31 +1452,8 @@ impl Deployment {
             demo: repository.join("plugins/demo"),
         };
         let fixtures = deployment.marketplace(MARKETPLACE);
-        let manifest = json!({ "plugins": [
-            { "name": "board", "entry": "board/index.ts" },
-            { "name": "drawn", "entry": DRAWN },
-            { "name": "sizing", "entry": SIZING },
-            { "name": "crash", "entry": "crash/index.ts" },
-            { "name": "spin", "entry": "spin/index.ts" },
-            { "name": "turning", "entry": "turning/index.ts" },
-            { "name": "probe", "entry": "probe/index.ts" },
-            { "name": "reload", "entry": RELOAD },
-            { "name": "endless", "entry": "endless/index.ts" }, { "name": "narrowed", "entry": "narrowed/index.ts", "capabilities": { "memory": 32 } },
-            { "name": "huge", "entry": "huge/index.ts" },
-            { "name": "moved", "entry": "moved/index.ts" },
-            { "name": "away", "entry": "away/index.ts" },
-            { "name": "astray", "entry": "astray/index.ts" },
-            { "name": "rejectstart", "entry": REJECT_START },
-            { "name": "rejectkey", "entry": REJECT_KEY },
-            { "name": "rejectview", "entry": REJECT_VIEW },
-            { "name": "rejectthrow", "entry": REJECT_THROW },
-            { "name": "unset", "entry": UNSET },
-            { "name": "secret", "entry": "secret/index.ts", "capabilities": { "plugins": true } },
-            { "name": "sleeper", "entry": SLEEPER, "capabilities": { "storage": true }, "uses": { "napper": "^1.0.0" } },
-            { "name": "napper", "entry": NAPPER, "provides": { "version": "1.0.0" } },
-        ] });
         let files: [(&str, Vec<u8>); 26] = [
-            (".tx/config.json", manifest.to_string().into_bytes()),
+            (".tx/config.json", listed().to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
             ("board/red.png", red()?),
@@ -1472,6 +1519,7 @@ impl Deployment {
         deployment.point()?;
         deployment.select()?;
         deployment.paste()?;
+        deployment.chain()?;
         deployment.demonstrate(&deployment.demo)?;
         deployment.stops()?;
         deployment.offer(&[])?;
@@ -1571,6 +1619,18 @@ impl Deployment {
         )?;
         write(&pasted.join("index.ts"), PASTED_PLUGIN.as_bytes())?;
         write(&pasted.join("unpasted.ts"), UNPASTED_PLUGIN.as_bytes())
+    }
+
+    fn chain(&self) -> Result<(), String> {
+        let chained = self.marketplace(CHAINED);
+        let declared = json!({ "plugins": [
+            { "name": "chained", "entry": "index.ts", "capabilities": { "plugins": true } },
+        ] });
+        write(
+            &chained.join(".tx/config.json"),
+            declared.to_string().as_bytes(),
+        )?;
+        write(&chained.join("index.ts"), CHAINING.as_bytes())
     }
 
     fn demonstrate(&self, source: &Path) -> Result<(), String> {

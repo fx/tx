@@ -8,6 +8,8 @@ use crate::{
     approval, diagnostic, layout,
 };
 
+const LONGEST_OUTDATED: Duration = Duration::from_millis(16);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Home {
     Claimed(Launch),
@@ -240,8 +242,49 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     pub async fn wake(&mut self) {
-        for session in &mut self.opened {
-            session.resume().await;
+        let since = self.now();
+        let current = self.index();
+        for (index, session) in self.opened.iter_mut().enumerate() {
+            if Some(index) != current {
+                session.resume_since(since).await;
+            }
+        }
+        if let Some(session) = self.current_mut() {
+            session.resume_since(since).await;
+        }
+        self.effects().await;
+    }
+
+    #[must_use]
+    pub fn outdated(&self) -> bool {
+        self.current().and_then(Session::outdated).is_some()
+    }
+
+    #[must_use]
+    pub fn described(&self) -> Option<u64> {
+        self.current().map(Session::described)
+    }
+
+    #[must_use]
+    pub fn now(&self) -> Duration {
+        self.clock.now()
+    }
+
+    #[must_use]
+    pub fn passed(&self, since: Duration) -> bool {
+        self.now().saturating_sub(since) >= LONGEST_OUTDATED
+    }
+
+    #[must_use]
+    pub fn late(&self) -> bool {
+        self.current()
+            .and_then(Session::outdated)
+            .is_some_and(|since| self.passed(since))
+    }
+
+    pub async fn describe(&mut self) {
+        if let Some(session) = self.current_mut() {
+            session.describe().await;
         }
         self.effects().await;
     }

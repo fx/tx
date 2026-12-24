@@ -6,7 +6,7 @@ A plugin does not draw. It returns a description of its whole screen — a tree 
 
 This spec owns the screen contract, the description vocabulary common to every plugin, layout, animation, keys, paste, pointer input, links, selection and copying, images, and what the user sees when a plugin fails. The interactive nodes are owned by [Dialogs](../dialogs/), the tabular nodes by [Grid](../grid/), and what a named appearance looks like by [Theming](../theming/).
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; [Change 0072](../../changes/0072-show-remote-images.md) plans remote images; [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) plans asking a plugin being stopped for no description; and [Change 0083](../../changes/0083-deliver-the-mouse-wheel.md) plans the mouse wheel. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0049](../../changes/0049-render-the-ui-tree.md) plans the work; [Change 0061](../../changes/0061-draw-shapes-and-layers.md) plans rules, layers, rounding, outlines, padding, drawn frames and the cross-axis stretch; [Change 0062](../../changes/0062-deliver-pointer-events.md) plans pointer input; [Change 0063](../../changes/0063-select-and-copy-text.md) plans selection and copying; [Change 0065](../../changes/0065-stream-fetch-responses.md) plans pacing a streamed response by drawing; [Change 0067](../../changes/0067-draw-a-spinner.md) plans the spinner; [Change 0068](../../changes/0068-paste-into-screens.md) plans pasting into a screen; [Change 0069](../../changes/0069-open-links-on-nodes.md) plans links; [Change 0071](../../changes/0071-size-images-by-their-proportions.md) plans sizing an image by its picture's proportions; [Change 0072](../../changes/0072-show-remote-images.md) plans remote images; [Change 0074](../../changes/0074-give-plugins-a-stop-notice.md) plans asking a plugin being stopped for no description; [Change 0083](../../changes/0083-deliver-the-mouse-wheel.md) plans the mouse wheel; and [Change 0091](../../changes/0091-deliver-waiting-results-before-asking-again.md) plans delivering waiting results before asking for a description. The prototype described in [Architecture: Background](../architecture/index.md#background) exercised text, rows, columns, boxes, images, keys, and the failure screen on Linux and in Chromium; the screen size, arguments, events, and focus routing below were not prototyped.
 
 ## Background
 
@@ -51,9 +51,11 @@ type NodeEvent =
 - A plugin offers a screen by calling `tx.mount` with an object of this shape, once, while its entry module is evaluating, per [Plugin System: Plugin Model](../plugin-system/index.md#plugin-model).
 - `view` MUST return the description of the entire screen. The host MUST NOT keep any part of a previous description: what is on screen is exactly the latest description.
 - `view` MUST be given the space available to the plugin, in cells.
-- The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key, a paste or an event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available.
-- Chunks of a streamed response, under [Plugin System: Streamed Responses](../plugin-system/index.md#streamed-responses), that arrive for a plugin while the description that followed its previous delivery has not yet been drawn MUST be held, and then delivered together and followed by one description, so a stream asks for at most one description per frame drawn. Holding chunks MUST NOT hold back a key, a paste or a pointer event.
-- The host learns that an asynchronous result is ready for delivery through a wake-up, one for each. A run of wake-ups queued directly behind one another while the host is busy MUST be answered as one: one round of delivering every result ready by then, and at most one frame, not one frame for each. Combining them MUST NOT move, drop or combine any other message the host has queued — a key, a paste, a pointer event, a change of the available space, a frame's acknowledgement or a picture's arrival — and MUST NOT combine wake-ups on either side of one. This holds on every target.
+- The host MUST ask for a new description after each of the following, and MUST NOT require the plugin to request one: the screen being opened; a key, a paste or an event being delivered; an asynchronous result the plugin was waiting on being delivered; a call from another plugin being delivered to it, under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities); the available space changing; an image the description names becoming available. After an asynchronous result, the host MAY first handle what is already waiting, under the two requirements that follow.
+- Asynchronous results that are already waiting when the host is about to ask for a description only because of a result MUST be delivered first, and followed by one description. Other messages waiting among them MUST NOT end this, and MUST keep their order. The host MUST NOT wait for results that are not yet there. It MUST ask for the description as soon as nothing is waiting, and otherwise, unless input is found waiting, which goes first, once 16 milliseconds have passed since just before the first delivery not yet described, plus the round of delivery or the message being handled then and at most another 16 milliseconds of looking through what is waiting, so a steady stream of results still shows its progress. No result is dropped, and results MUST NOT change their order.
+- A key, a paste or a pointer event that the host finds already waiting when it is about to ask for a description only because of a result MUST be handled before that description, even after those 16 milliseconds, with the messages queued ahead of it keeping their place. It is judged against the description still on screen, except that a dialog a delivered result has asked for is open at once and takes the input, and the frame that answers it MUST show the results delivered before it. A handler, a `view` or a round of delivery already running when the input arrives is finished first. A result delivered after the plugin has answered an input MUST NOT hold that answer back: it is described after the answer has been sent. Nor MUST a later result, or a dialog that settles meanwhile, hold back a description that anything other than a result asked for, such as a resize: that description MUST be sent before the next input is handled, so input is judged against a description that has been sent. Results already there when the first screen opens MAY be delivered before its first frame.
+- Chunks of a streamed response, under [Plugin System: Streamed Responses](../plugin-system/index.md#streamed-responses), that arrive for a plugin while the description that followed its previous delivery has not yet been drawn MUST be held, and then delivered together and followed by one description, so a stream asks for at most one description per frame drawn. Chunks delivered before the description that is to show them has been asked for are results like any other, and more chunks already waiting MAY be delivered after them: holding starts with that description. Holding chunks MUST NOT hold back a key, a paste or a pointer event.
+- The host learns that an asynchronous result is ready for delivery through a wake-up, one for each. A run of wake-ups queued directly behind one another while the host is busy MUST be answered as one: one round of delivering every result ready by then, and at most one frame, not one frame for each. That frame follows the requirements above on what is already waiting. Combining them MUST NOT move, drop or combine any other message the host has queued — a key, a paste, a pointer event, a change of the available space, a frame's acknowledgement or a picture's arrival — and MUST NOT combine wake-ups on either side of one. This holds on every target.
 - The host MAY ask for a description at any other time, and MAY ask more than once for the same state. `view` MUST therefore be free of side effects the user could observe; a plugin that changes its state in `view` has undefined presentation.
 - When a screen is opened with arguments — from the command line, by its own command, or by a web address under [Architecture: Web Target](../architecture/index.md#web-target) — `open` MUST be called with them before the first `view`. A screen with no `open` ignores arguments.
 - A plugin whose screen is not being shown MUST NOT be asked for a description.
@@ -77,11 +79,30 @@ type NodeEvent =
 - **WHEN** that description has been drawn
 - **THEN** the plugin receives all fifty chunks, and one description follows them
 
-#### Scenario: A run of wake-ups costs one frame
+#### Scenario: A run of wake-ups is one round of delivery
 
 - **GIVEN** a plugin for which forty results become ready while it answers a key, each queuing a wake-up, and a second key pressed after them
 - **WHEN** the first key's description has been drawn
-- **THEN** the forty results are delivered and followed by one frame, and the second key is delivered next and answered by a frame of its own
+- **THEN** the forty results are delivered in one round, the second key is delivered next, and one frame shows the results and answers the key
+
+#### Scenario: A burst of results costs one description
+
+- **GIVEN** a plugin for which several results are waiting, with a frame's acknowledgement queued between them, and which takes less than 16 milliseconds to receive them all
+- **WHEN** the host delivers the first of them
+- **THEN** the others are delivered too, and one description follows them all
+
+#### Scenario: A steady stream of results shows its progress
+
+- **GIVEN** a plugin that takes 4 milliseconds for each result, and for which another result is waiting after every delivery
+- **GIVEN** no input is waiting, and looking through what is waiting takes no time
+- **WHEN** results keep arriving
+- **THEN** a description is asked for after every four results, 16 milliseconds after the first of them began to be delivered
+
+#### Scenario: A key pressed during a burst goes first
+
+- **GIVEN** a plugin for which results are waiting, and a key pressed behind them
+- **WHEN** the host has delivered the results ahead of the key
+- **THEN** the key is delivered before any description is asked for, and one frame shows the results and answers the key
 
 #### Scenario: Resizing
 
@@ -1060,6 +1081,10 @@ The text arrives through its own handler rather than on a key, so a plugin that 
 
 The first wake-up of a run already delivers every result ready by then, so each later one finds nothing new and costs only a frame, which the window must take while any key queued behind those wake-ups waits. A plugin that streams answers into a large window can queue wake-ups faster than frames are drawn, and key response then falls behind by the length of the run. Combining stops at the first message that is not a wake-up, so input keeps its place and only frames that could show nothing new are saved.
 
+### Why Waiting Results Come Before a Description
+
+Combining wake-ups saves nothing when each result starts the next call, or when another message lies between two wake-ups: each result is then followed by a description that the next result makes out of date. The host therefore looks at what is waiting before it asks. The bound of 16 milliseconds is about one frame at 60 Hz. A description replaced sooner could not have been seen, so waiting costs nothing visible, and a longer bound would show the first result later. It is a time and not a number of results, because one result may cost a plugin a thousand times what another does. A key found waiting goes first even after the bound, because its answer shows the results as well, and a description before it would only make the user wait.
+
 ### Font
 
 The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is a design choice; the requirement is that one does, and that a cell is the same shape everywhere.
@@ -1113,6 +1138,7 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 - [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
 - [Change 0083: Deliver the Mouse Wheel](../../changes/0083-deliver-the-mouse-wheel.md)
+- [Change 0091: Deliver Waiting Results Before Asking Again](../../changes/0091-deliver-waiting-results-before-asking-again.md)
 - [WHATWG URL Standard](https://url.spec.whatwg.org/)
 - [HTML: User activation](https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation)
 
@@ -1138,3 +1164,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-15 | A run of wake-ups queued while the host is busy is answered with one round of delivery and at most one frame, moving no other message; in an application driven without a window nothing is drawn and the cells alone are composed, no picture is read, requested or decoded and every image is laid out as one whose proportions are not known, never drawn and never a placeholder, a paste shortcut reads no clipboard, and a link's address is recorded rather than handed to the platform | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
 | 2026-12-24 | Deliver the mouse wheel and trackpad scrolling to nodes that ask with `wheel`, in whole rows with the part of a row left over kept, to the topmost wheel region under the pointer; combine wheel events for one region that wait behind an unanswered event; resolve whether the wheel is delivered, leaving open whether it moves a node's viewport | [0083-deliver-the-mouse-wheel](../../changes/0083-deliver-the-mouse-wheel.md) |
 | 2026-12-24 | A web address may open a screen with arguments | [0088-carry-arguments-in-a-web-address](../../changes/0088-carry-arguments-in-a-web-address.md) |
+| 2026-12-24 | Asynchronous results already waiting are delivered before the next description is asked for, at most 16 milliseconds after the first of them plus the round under way and at most another 16 milliseconds of looking through what is waiting, unless input is found waiting, which goes first; a key, paste or pointer event found waiting is handled before a description only a result asked for | [0091-deliver-waiting-results-before-asking-again](../../changes/0091-deliver-waiting-results-before-asking-again.md) |

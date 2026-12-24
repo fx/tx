@@ -493,6 +493,7 @@ fn the_launcher_lists_the_installed_plugins_and_opens_the_chosen_one() {
     );
     woken.recv().expect("the listing completes");
     block_on(session.resume());
+    block_on(session.describe());
     let text = session.frame().text();
     assert!(text[1].starts_with("│> launcher"), "{text:?}");
     assert!(text[2].starts_with("│  demo"), "{text:?}");
@@ -569,6 +570,7 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
     assert!(session.frame().text()[1].starts_with("│listing the installed marketplaces"));
     woken.recv().expect("the list completes");
     block_on(session.resume());
+    block_on(session.describe());
     let text = session.frame().text();
     assert!(text[1].starts_with("│demo live "), "{text:?}");
     assert!(
@@ -601,6 +603,7 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         assert!(session.frame().text().join("\n").contains("compiling"));
         woken.recv().expect("the module is answered");
         block_on(session.resume());
+        block_on(session.describe());
         let text = session.frame().text().join("\n");
         for part in expected {
             assert!(text.contains(part), "{part}: {text}");
@@ -609,6 +612,7 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
     block_on(session.press(&press("r", None, Modifiers::default()).expect("a known key")));
     woken.recv().expect("the list fails");
     block_on(session.resume());
+    block_on(session.describe());
     let text = session.frame().text();
     assert!(
         text[1].contains("tx.marketplaces.list failed: the marketplaces"),
@@ -1568,6 +1572,7 @@ fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops
     for second in 1..=61 {
         clock.advance(1000);
         block_on(session.resume());
+        block_on(session.describe());
         assert_eq!(session.slept(), Some(Duration::from_secs(1)), "{second}");
     }
     assert_eq!(
@@ -1577,6 +1582,7 @@ fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops
     keys(&mut session, &["space", "space"]);
     clock.advance(1000);
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(
         session.frame().text()[1],
         "│ 01:02                                                    │"
@@ -1588,6 +1594,7 @@ fn the_demonstration_timer_counts_seconds_with_sleeps_and_a_key_starts_and_stops
     );
     clock.advance(1000);
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(session.slept(), None);
     keys(&mut session, &["r"]);
     assert_eq!(
@@ -1666,6 +1673,7 @@ fn the_demonstration_plugin_keeps_reads_lists_and_removes_values_on_a_screen_of_
     assert_eq!(session.failure(), None);
     woken.recv().expect("the draft is looked for");
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(
         session.frame().text()[2..5],
         [
@@ -1680,6 +1688,7 @@ fn the_demonstration_plugin_keeps_reads_lists_and_removes_values_on_a_screen_of_
         keys(&mut session, &[name]);
         woken.recv().expect("the storage call completes");
         block_on(session.resume());
+        block_on(session.describe());
         session.frame().text()[2].clone()
     };
     assert!(shown("w").starts_with("│write: notes/1 "));

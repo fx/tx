@@ -865,6 +865,7 @@ fn a_link_drawn_by_another_plugin_opens_without_running_either() {
             break;
         }
         block_on(session.resume());
+        block_on(session.describe());
     }
     assert_eq!(session.failure(), None);
     assert_eq!(session.frame().text()[0], "report");

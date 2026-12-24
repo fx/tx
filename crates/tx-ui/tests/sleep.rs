@@ -187,11 +187,13 @@ fn a_resolved_sleep_is_followed_by_a_description_only_while_the_screen_is_shown(
     clock.advance(Duration::from_millis(100));
     assert_eq!(session.slept(), Some(Duration::ZERO));
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(first(&session), "views 3 woke 1");
     block_on(session.press(&key("s")));
     block_on(session.shown(false));
     clock.advance(Duration::from_millis(100));
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(session.slept(), None);
     block_on(session.shown(true));
     assert_eq!(first(&session), "views 5 woke 2");
@@ -216,11 +218,13 @@ fn a_sleep_pending_when_its_plugin_is_reloaded_runs_nothing() {
     assert_eq!(session.slept(), None);
     clock.advance(Duration::from_secs(20));
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(kept.written(), 0);
 
     block_on(session.press(&key("w")));
     clock.advance(Duration::from_secs(10));
     block_on(session.resume());
+    block_on(session.describe());
     assert_eq!(kept.written(), 1);
 }
 
@@ -358,5 +362,123 @@ fn a_loop_of_empty_sleeps_turns_no_faster_than_the_shortest_sleep() {
         inbox.timeouts[1..]
             .iter()
             .all(|timeout| *timeout == Some(SHORTEST_SLEEP))
+    );
+}
+
+const INSISTING: &str = r#"tx.mount({
+  view: () => ({ type: "text", text: "insisting" }),
+  key: async () => {
+    await tx.sleep(100);
+    for (;;) {
+      await tx.select({ message: "Pick", options: [] }).catch(() => undefined);
+    }
+  },
+});
+"#;
+
+#[test]
+fn a_plugin_that_asks_again_after_every_refusal_once_a_sleep_ends_fails() {
+    let clock = Shared::default();
+    let market = Market::new(INSISTING);
+    let mut session = block_on(Session::open(
+        engine(&clock, &Kept::default()),
+        market.launch(),
+        Rc::new(clock.clone()),
+        SIZE,
+    ));
+    block_on(session.press(&key("a")));
+    assert_eq!(session.failure(), None);
+    clock.advance(Duration::from_millis(100));
+    assert!(block_on(session.resume()));
+    assert_eq!(session.outdated(), None);
+    assert!(!block_on(session.resume()));
+    assert_eq!(
+        session.failure().map(|failure| failure.message.as_str()),
+        Some("the plugin asked for a dialog again each time it was refused, 100 times")
+    );
+}
+
+struct Hurried {
+    clock: Shared,
+    script: VecDeque<(Duration, Waited)>,
+}
+
+impl Hurried {
+    fn next(&mut self) -> Option<Waited> {
+        let (after, waited) = self.script.pop_front()?;
+        self.clock.advance(after);
+        Some(waited)
+    }
+}
+
+impl Inbox for Hurried {
+    fn wait(&mut self, _: Option<Duration>) -> Waiting<'_> {
+        let waited = self.next().unwrap_or(Waited::Closed);
+        Box::pin(std::future::ready(waited))
+    }
+
+    fn take(&mut self) -> Waited {
+        self.next().unwrap_or(Waited::Timeout)
+    }
+}
+
+const TYPING: &str = r#"let count = 0;
+const tick = async (): Promise<void> => {
+  for (;;) {
+    await tx.sleep(1000);
+    count += 1;
+  }
+};
+void tick();
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "text", text: `count ${count}` },
+      { type: "input", id: "name", focus: true, request: { message: "Name" } },
+    ],
+  }),
+});
+"#;
+
+#[test]
+fn a_key_an_input_takes_shows_the_sleep_that_ended_before_it_and_not_the_one_that_ends_after_it() {
+    let clock = Shared::default();
+    let market = Market::new(TYPING);
+    let sessions = block_on(Sessions::start(
+        engine(&clock, &Kept::default()),
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(market.launch()),
+        },
+        Rc::new(clock.clone()),
+        Box::new(Served(market.launch())),
+        SIZE,
+    ));
+    let second = Duration::from_secs(1);
+    let mut inbox = Hurried {
+        clock,
+        script: VecDeque::from([
+            (second, Waited::Message(Message::Wake)),
+            (Duration::ZERO, Waited::Message(Message::Press(key("a")))),
+            (second, Waited::Message(Message::Press(key("b")))),
+        ]),
+    };
+    let mut seen = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        let line = update.frame.text().into_iter().next().unwrap_or_default();
+        seen.push((line.trim_end().to_owned(), update.answered));
+        true
+    }));
+    let line = |text: &str, answered: bool| (text.to_owned(), answered);
+    assert_eq!(
+        seen,
+        [
+            line("count 0", false),
+            line("count 1", true),
+            line("count 1", true),
+            line("count 2", false),
+        ]
     );
 }
