@@ -1126,11 +1126,15 @@ mod tests {
                 Ok(Vec::new())
             }
         }
-        let host = host(Grant {
+        let granted = Grant {
             marketplaces: true,
             ..Grant::default()
-        })
-        .reading(Some(Arc::new(Empty)));
+        };
+        assert_eq!(
+            host(granted.clone()).request(1, "marketplaces.list", "null", None),
+            Some(unprovided("marketplaces", ""))
+        );
+        let host = host(granted).reading(Some(Arc::new(Empty)));
         for (kind, json, refusal) in [
             ("marketplaces.nosuch", "null", UNKNOWN),
             ("marketplaces.read", "{", MALFORMED),
