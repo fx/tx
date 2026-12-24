@@ -293,16 +293,25 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     async fn reload(&mut self) {
-        let (name, args) = match &self.showing {
+        let opening = match &self.showing {
             Showing::Session(index) => {
-                let launch = self.opened[*index].launch();
-                self.stopped.insert(launch.name.clone());
-                (&launch.name, &launch.args)
+                let session = &mut self.opened[*index];
+                let Launch { name, args, .. } = session.launch().clone();
+                let opening = self.directory.open(&name).with(args);
+                if let Opening::Launch(launch) = opening {
+                    session.resize(self.size).await;
+                    session.reload(launch).await;
+                    return;
+                }
+                self.stopped.insert(name);
+                opening
             }
-            Showing::Approval(approval) => (&approval.name, &approval.args),
+            Showing::Approval(approval) => self
+                .directory
+                .open(&approval.name)
+                .with(approval.args.clone()),
             Showing::Refused { .. } | Showing::Unclaimed => return,
         };
-        let opening = self.directory.open(name).with(args.clone());
         self.go(opening).await;
     }
 
@@ -377,7 +386,7 @@ impl<E: Engine + Clone> Sessions<E> {
             let session = &mut self.opened[index];
             session.resize(size).await;
             if self.stopped.remove(&launch.name) {
-                session.reload(launch).await;
+                session.reopen(launch).await;
             }
             index
         } else {

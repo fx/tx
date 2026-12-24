@@ -833,6 +833,7 @@ fn the_home_screen_stays_the_plugin_startup_found_when_another_takes_its_name() 
     }
 }
 
+#[test]
 fn a_plugin_withheld_on_a_reload_starts_afresh_with_its_arguments_once_approved() {
     let market = Market::new();
     market.write("gated", &COUNTER.replace("NAME", "gated"));
@@ -853,6 +854,28 @@ fn a_plugin_withheld_on_a_reload_starts_afresh_with_its_arguments_once_approved(
     }
     block_on(sessions.press(&key("y")));
     assert_eq!(shown(&sessions), "edited 0 open,,a b 60x6");
+}
+
+#[test]
+fn a_plugin_started_afresh_once_approved_may_ask_from_open() {
+    let market = Market::new();
+    market.write(
+        "gated",
+        "let said = \"asked\";\ntx.mount({\n  view: () => ({ type: \"text\", text: said }),\n  open: () => { tx.input({ message: \"a name\" }).then((name) => { said = `given ${name}`; }, (error: unknown) => { said = String(error); }); },\n});\n",
+    );
+    let directory = Listed::of(&market);
+    directory.approved.borrow_mut().push(String::from("gated"));
+    let first = First::Plugin(market.launch("gated", &["open"]));
+    let mut sessions = start_with(&directory, Home::Unclaimed, first);
+    let asked = shown(&sessions);
+    assert!(asked.contains("a name"), "{asked}");
+    directory.approved.borrow_mut().clear();
+    block_on(sessions.press(&key("f8")));
+    assert!(shown(&sessions).starts_with("gated needs your approval"));
+    block_on(sessions.press(&key("y")));
+    assert_eq!(shown(&sessions), asked);
+    block_on(sessions.press(&key("enter")));
+    assert_eq!(shown(&sessions), "given");
 }
 
 const OPENED: &str = "let opens = 0;\nlet given = \"nothing\";\nlet keys = 0;\ntx.mount({\n  view: () => ({ type: \"text\", text: `opens ${opens} ${given} keys ${keys}` }),\n  key: () => { keys += 1; },\n  open: (args: readonly string[]) => { opens += 1; given = JSON.stringify(args); },\n});\n";
@@ -967,4 +990,25 @@ fn a_home_claim_withheld_on_a_reload_is_not_returned_to_before_it_is_approved() 
     block_on(sessions.press(&key("a")));
     block_on(sessions.press(&key("f9")));
     assert_eq!(shown(&sessions), "edited 1  60x6");
+}
+
+#[test]
+fn reloading_a_request_approved_meanwhile_shows_a_plugin_still_running_as_it_was_left() {
+    let market = Market::new();
+    let directory = Listed::of(&market);
+    directory.approved.borrow_mut().push(String::from("gated"));
+    let first = First::Plugin(market.launch("gated", &["open"]));
+    let mut sessions = opening_from(&market, &directory, first);
+    block_on(sessions.press(&key("a")));
+    let left = "opens 1 [\"open\"] keys 1";
+    assert_eq!(shown(&sessions), left);
+    directory.approved.borrow_mut().clear();
+    block_on(sessions.press(&key("f9")));
+    block_on(sessions.press(&key("g")));
+    assert!(shown(&sessions).starts_with("gated needs your approval"));
+    directory.approved.borrow_mut().push(String::from("gated"));
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), left);
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "opens 1 [\"open\"] keys 0");
 }

@@ -493,6 +493,12 @@ impl<E: Engine> Session<E> {
         self.start(true).await;
     }
 
+    pub async fn reopen(&mut self, launch: Launch) {
+        self.launch = launch;
+        self.hidden = false;
+        self.start(false).await;
+    }
+
     pub async fn image_arrived(&mut self, arrival: &Arrival) {
         if arrival.run != self.run {
             return;

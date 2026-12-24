@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, VecDeque},
     fs, future,
     rc::Rc,
@@ -780,4 +781,137 @@ fn a_reload_that_finds_a_provider_without_its_entry_lets_it_answer_until_the_sto
         screen.starts_with("Error: tx.use is refused: vault declares"),
         "{screen}"
     );
+}
+
+struct Gated {
+    launch: Launch,
+    approved: Rc<Cell<bool>>,
+}
+
+impl Directory for Gated {
+    fn open(&self, name: &str) -> Opening {
+        if self.approved.get() {
+            return Opening::Launch(self.launch.clone());
+        }
+        Opening::Approval(Approval {
+            name: name.to_owned(),
+            marketplace: String::from("tools"),
+            text: Vec::new(),
+            request: serde_json::Value::Null,
+            args: Vec::new(),
+        })
+    }
+
+    fn approve(&self, _: &Approval) -> Result<(), String> {
+        self.approved.set(true);
+        Ok(())
+    }
+}
+
+const TIMER: &str = "const timer = tx.use<{ readonly now: () => Promise<string>; readonly later: () => Promise<string> }>(\"timer\");\n";
+const USER: &str = "let shown = \"\";\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  open: (args: readonly string[]) => { shown = `given ${args.join(\",\")}`; },\n  key: async () => { shown = `${shown} ${await timer.now()}`; },\n});\n";
+const CALLER: &str = "let shown = \"\";\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: async (key: Key) => {\n    shown = await timer.now();\n    if (key.key === \"c\") {\n      await tx.sleep(50);\n      shown = await timer.later().catch(String);\n    }\n  },\n});\n";
+
+fn using(world: &World, name: &str, source: &str, provider: &Launch) -> Launch {
+    let mut launch = world.launch(name, &format!("{TIMER}{source}"));
+    launch.plugin.grant.uses = vec![String::from("timer")];
+    launch
+        .plugin
+        .uses
+        .insert(String::from("timer"), Arc::new(provider.plugin.clone()));
+    launch
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Approved,
+    ApprovedElsewhere,
+    Launched,
+}
+
+fn reopened(route: Route, meanwhile: bool) {
+    let label = format!("{route:?}, called meanwhile: {meanwhile}");
+    let world = world(Limits::default());
+    let timer = |source: &str, now: &str| {
+        let mut launch = world.launch(
+            source,
+            &format!(
+                "tx.provide({{ now: () => \"{now}\", later: async () => {{ await tx.sleep(50); return \"answered\"; }} }});\n"
+            ),
+        );
+        launch.plugin.identity.plugin = String::from("timer");
+        launch.plugin.provides = true;
+        launch
+    };
+    let old = timer("old", "old");
+    let caller = using(&world, "caller", CALLER, &old);
+    let mut user = using(&world, "user", USER, &old);
+    user.args = vec![String::from("draft")];
+    let mut widened = using(&world, "user", USER, &timer("new", "new"));
+    let approved = Rc::new(Cell::new(false));
+    let mut sessions = block_on(Sessions::start(
+        world.routed.clone(),
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(caller.clone()),
+        },
+        Rc::new(Steady::started()),
+        Box::new(Gated {
+            launch: widened.clone(),
+            approved: Rc::clone(&approved),
+        }),
+        Size {
+            columns: 80,
+            rows: 12,
+        },
+    ));
+    let line = |sessions: &Sessions<Routed<Desktop>>| {
+        let shown = sessions.frame().text();
+        shown.join("\n").trim_end().to_owned()
+    };
+    let pressed = |name: &str| press(name, Some(name), Modifiers::default()).expect("a key");
+    block_on(sessions.press(&pressed(if meanwhile { "c" } else { "n" })));
+    assert_eq!(line(&sessions), "old", "{label}");
+    block_on(sessions.open(user.clone()));
+    assert!(world.stopping.reload(&user.plugin));
+    assert_eq!(
+        block_on(sessions.halt()),
+        Halted::Reload(user.plugin.identity.clone())
+    );
+    assert!(line(&sessions).starts_with("user needs your approval"));
+    world.clock.at(50);
+    block_on(sessions.wake());
+    match route {
+        Route::Approved => block_on(sessions.press(&pressed("y"))),
+        Route::ApprovedElsewhere => {
+            approved.set(true);
+            block_on(sessions.press(&Press::Reserved(Reserved::Reload)));
+        }
+        Route::Launched => {
+            widened.args = vec![String::from("draft")];
+            block_on(sessions.open(widened));
+        }
+    }
+    assert_eq!(line(&sessions), "given draft", "{label}");
+    block_on(sessions.press(&pressed("x")));
+    let provider = if meanwhile { "old" } else { "new" };
+    assert_eq!(
+        line(&sessions),
+        format!("given draft {provider}"),
+        "{label}"
+    );
+    world.clock.at(100);
+    block_on(sessions.wake());
+    block_on(sessions.open(caller));
+    let answer = if meanwhile { "answered" } else { "old" };
+    assert_eq!(line(&sessions), answer, "{label}");
+}
+
+#[test]
+fn a_plugin_withheld_on_a_reload_starts_afresh_beside_a_provider_called_meanwhile() {
+    for route in [Route::Approved, Route::ApprovedElsewhere, Route::Launched] {
+        reopened(route, true);
+        reopened(route, false);
+    }
 }
