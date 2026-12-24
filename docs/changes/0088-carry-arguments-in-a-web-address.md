@@ -21,7 +21,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 
 - New observable behavior MUST have automated tests, in the deployment tests (`crates/tx-web/tests/address.rs`) and the browser harness (`crates/tx-browser/src/scenarios.rs`).
 - Addresses MUST be tested with no argument, one, several in order, an empty one, an `arg` with no `=`, percent-escapes, `+`, text outside ASCII, an argument that looks like an option, `arg` before `plugin`, and `arg` with no `plugin`.
-- A withheld plugin MUST be tested showing its approval first and then opening with the arguments, and a reload with F8, of the plugin and of the approval request, MUST be tested keeping them. The same plugin opened afterwards from a launcher MUST be tested getting none.
+- A withheld plugin MUST be tested showing its approval first and then opening with the arguments, and a reload with F8, of the plugin and of the approval request, MUST be tested keeping them. Going back to a screen that was opened from an address MUST be tested showing it as it was left, with no second call of `open`, and a plugin first opened from a launcher MUST be tested getting no arguments.
 - A plugin opened with arguments MUST be tested still refused a clipboard write and `tx.browse` in `open`.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -40,7 +40,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 `crates/tx-web/src/address.rs` reads one parameter today and gains the list of the others by the same decoding. A launch already carries arguments (`crates/tx-ui/src/session.rs:60`) and gives them to `open` each time the plugin starts, a reload included (`crates/tx-ui/src/session.rs:624`), so for a plugin that may run the web fills in a field it leaves empty now.
 
-A withheld plugin has no launch yet: the address gives an approval request (`crates/tx-web/src/deployment.rs:261`), and approving it opens the plugin again by name alone (`crates/tx-ui/src/sessions.rs:284`). The request therefore carries the arguments it was asked for with, and the launch approval makes takes them from it. They belong to that one opening: `tx.plugins.open` and a request it leads to carry none.
+A withheld plugin has no launch yet: the address gives an approval request (`crates/tx-web/src/deployment.rs:261`), and approving it opens the plugin again by name alone (`crates/tx-ui/src/sessions.rs:284`). The request therefore carries the arguments it was asked for with, the launch approval makes takes them from it, and reloading the request, which asks for the plugin by name too (`crates/tx-ui/src/sessions.rs:293`), keeps them. They belong to that one opening: `tx.plugins.open` and a request it leads to carry none.
 
 ### Decisions
 
