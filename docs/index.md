@@ -8,7 +8,7 @@
 | [Config](specs/config/) | The per-user settings document, plugin storage kept one file per key, and the storage capability scoped to one plugin, on the desktop and in the browser. | active |
 | [Dialogs](specs/dialogs/) | Host-owned select and input dialogs as promise forms and description nodes, covering type-to-filter, a bounded viewport, sub-dialog columns, per-column multi-select, user-provided options, and the Norton Commander presentation. | active |
 | [Grid](specs/grid/) | Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations. | active |
-| [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
+| [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
 | [Theming](specs/theming/) | Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
 | [UI](specs/ui/) | The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images sized by their proportions and loaded from the network, and the failure screen. | active |
 | [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited. | active |
@@ -54,6 +54,7 @@
 | 0081 | [Pass Bytes to the Page as Bytes](changes/0081-pass-bytes-to-the-page-as-bytes.md) | [Plugin System](specs/plugin-system/) | complete | 0080 |
 | 0082 | [Configure Plugin Bounds](changes/0082-configure-plugin-bounds.md) | [Plugin System](specs/plugin-system/) | complete | 0048, 0053 |
 | 0084 | [Slow a Stream to Its Reader](changes/0084-slow-a-stream-to-its-reader.md) | [Plugin System](specs/plugin-system/) | draft | 0065 |
+| 0085 | [Let Plugins Accept HTTP Requests](changes/0085-let-plugins-accept-http-requests.md) | [Plugin System](specs/plugin-system/) | draft | 0053, 0074, 0084 |
 | 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | draft | 0051, 0052, 0060 |
 | 0088 | [Carry Arguments in a Web Address](changes/0088-carry-arguments-in-a-web-address.md) | [Architecture](specs/architecture/) | draft | 0050 |
 
