@@ -1610,6 +1610,68 @@ fn the_wheel_reaches_the_screen_in_rows_and_never_while_pointer_events_are_held(
 }
 
 #[test]
+fn the_wheel_turns_through_a_click_target_and_leaves_a_focused_input_alone() {
+    let mut driven = Driven::new(
+        r#"const seen: string[] = [];
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "text", text: seen.join(" ") },
+      {
+        type: "row",
+        children: [
+          {
+            type: "col",
+            width: 8,
+            wheel: "list",
+            children: [
+              { type: "text", text: "one", click: "one" },
+              { type: "text", text: "two", click: "two" },
+            ],
+          },
+          { type: "input", id: "name", focus: true, request: { message: "Name" } },
+        ],
+      },
+    ],
+  }),
+  key: (key: Key) => {
+    seen.push(`key:${key.key}`);
+  },
+  event: (happened: NodeEvent) => {
+    const rows = happened.type === "wheel" ? ` ${happened.rows}` : "";
+    seen.push(`${happened.type}:${happened.id}${rows}`);
+  },
+});
+"#,
+    );
+    let below = |driven: &Driven| driven.session.frame().text()[1..].join("\n");
+    let typed = |driven: &mut Driven, name| {
+        let now = driven.pacer.input(pressing(name));
+        driven.run(now);
+    };
+    typed(&mut driven, "q");
+    let before = below(&driven);
+    assert!(before.contains('q'), "{before}");
+    let over = spot(1, 2);
+    let target = driven.session.frame().target(over);
+    assert_eq!(
+        target.and_then(|target| target.click.as_deref()),
+        Some("two")
+    );
+    for rows in [3.0, -1.0] {
+        let aim = driven
+            .pointer
+            .wheel(Some(over), Some(driven.session.frame()), rows);
+        driven.send(aim);
+        assert_eq!(below(&driven), before);
+    }
+    typed(&mut driven, "z");
+    assert!(below(&driven).contains("qz"), "{}", below(&driven));
+    assert_eq!(line(&driven.session, 0), "wheel:list 3 wheel:list -1");
+}
+
+#[test]
 fn the_approval_screen_holds_the_wheel() {
     let market = Market::new(WHEELED);
     let approval = Approval {
