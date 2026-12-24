@@ -6,7 +6,7 @@ A plugin is TypeScript source that the host loads, strips of its types, and runs
 
 Plugins are distributed in marketplaces: Git repositories, or local directories, carrying a `.tx/config.json` manifest. The host owns installing, validating, listing, pinning and removing marketplaces, and decides from manifests alone which plugin a name refers to and which plugins depend on which.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice, [0078](../../changes/0078-play-audio.md) the `audio` capability, [0079](../../changes/0079-share-the-desktop-audio-output.md) the output device every plugin shares on the desktop, [0080](../../changes/0080-pass-bytes-to-the-host-as-bytes.md) how bytes reach the host, [0081](../../changes/0081-pass-bytes-to-the-page-as-bytes.md) how they reach the page on the web, [0084](../../changes/0084-slow-a-stream-to-its-reader.md) slowing a stream to its reader, [0085](../../changes/0085-let-plugins-accept-http-requests.md) the `listen` capability, [0086](../../changes/0086-let-a-plugin-declare-a-browser-module.md) browser modules, and [0087](../../changes/0087-read-installed-marketplaces.md) the `marketplaces` capability.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0048](../../changes/0048-run-plugins-in-an-isolate.md), [0051](../../changes/0051-add-marketplaces.md), [0052](../../changes/0052-add-the-launch-surface.md), [0053](../../changes/0053-grant-declared-capabilities.md) and [0060](../../changes/0060-let-plugins-provide-capabilities.md) plan the work; [0065](../../changes/0065-stream-fetch-responses.md) plans streamed responses, [0066](../../changes/0066-let-plugins-sleep.md) `tx.sleep`, [0068](../../changes/0068-paste-into-screens.md) the size of a paste into a screen, [0069](../../changes/0069-open-links-on-nodes.md) the length of a link's address, [0070](../../changes/0070-let-plugins-open-addresses.md) `tx.browse`, [0071](../../changes/0071-size-images-by-their-proportions.md) the proportions remembered for images, [0072](../../changes/0072-show-remote-images.md) the `images` capability, [0073](../../changes/0073-let-a-plugin-allow-any-origin.md) declaring any origin, [0074](../../changes/0074-give-plugins-a-stop-notice.md) the stop notice, [0078](../../changes/0078-play-audio.md) the `audio` capability, [0079](../../changes/0079-share-the-desktop-audio-output.md) the output device every plugin shares on the desktop, [0080](../../changes/0080-pass-bytes-to-the-host-as-bytes.md) how bytes reach the host, [0081](../../changes/0081-pass-bytes-to-the-page-as-bytes.md) how they reach the page on the web, [0084](../../changes/0084-slow-a-stream-to-its-reader.md) slowing a stream to its reader, [0085](../../changes/0085-let-plugins-accept-http-requests.md) the `listen` capability, [0086](../../changes/0086-let-a-plugin-declare-a-browser-module.md) browser modules, [0087](../../changes/0087-read-installed-marketplaces.md) the `marketplaces` capability, and [0089](../../changes/0089-update-a-marketplace-from-a-plugin.md) its `update`.
 
 ## Background
 
@@ -100,7 +100,7 @@ declare const tx: {
 
 ### Isolation
 
-- This section is about the code the host runs, which a plugin's `entry` names. Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another through the host is a call under [Provided Capabilities](#provided-capabilities); what a plugin sends to an address another plugin listens on is a request like any other program's. A plugin approved for `marketplaces` reads installed marketplaces only as [Reading Marketplaces](#reading-marketplaces) allows. Opening another plugin's screen under the `plugins` capability passes nothing.
+- This section is about the code the host runs, which a plugin's `entry` names. Each plugin MUST run in its own isolate. A plugin MUST NOT be able to read or change another plugin's state, the host's state, or the screen of another plugin. The only way one plugin passes anything to another through the host is a call under [Provided Capabilities](#provided-capabilities); what a plugin sends to an address another plugin listens on is a request like any other program's. A plugin approved for `marketplaces` reads installed marketplaces, and may have one updated, only as [Reading Marketplaces](#reading-marketplaces) allows. Opening another plugin's screen under the `plugins` capability passes nothing.
 - A plugin MUST have no ambient authority: no file access, no network access, no process access, no environment variables, no clipboard, no timers, and no way to load code from outside its marketplace. The only route to any of these is a capability, except waiting, which is `tx.sleep` under [Waiting](#waiting) and needs none.
 - A single synchronous run of plugin code — evaluating its modules, describing its screen, answering a key, an event, a call or the stop notice, or continuing after an asynchronous result — MUST be bounded in time. A plugin that exceeds the bound MUST be stopped and reported as a plugin failure — while a stop that ends the plugin is in progress, as [Stopping](#stopping) reports one — and the application MUST remain responsive throughout.
 - A plugin's memory MUST be bounded wherever the target can enforce a bound. Exceeding it MUST be a plugin failure and MUST NOT terminate the host.
@@ -351,7 +351,7 @@ type Plugins = {
   - A playback MUST end exactly when a program `tx.spawn` started would: when its plugin fails, is reloaded or exits, or the command it was started in ends, and for a plugin given the [stop notice](#stopping) when the stop ends. A handle kept past that still answers: `write()` MUST reject, and `wait()` MUST resolve with `"stopped"` unless the playback had already ended.
   - A handle is not plain data: it cannot cross a call between plugins.
 - **`plugins`** — learning which plugins are installed and opening one, which is what a launcher needs. `tx.plugins.list()` MUST resolve with every plugin that owns its name under [Plugin Names](#plugin-names), in marketplace order and then manifest order, and MUST NOT load any plugin to do so. `tx.plugins.open(name)` MUST open that plugin's screen in the application, with no arguments. The caller MUST NOT be able to pass the opened plugin anything: no arguments, no data, and no identity. It MUST NOT run the plugin's headless command, whether or not the plugin offers one. A plugin that is withheld, refused, or offers no screen, one with no `entry` included, MUST be shown as the approval request or diagnostic the application shows for it however it is opened, and a name no plugin owns MUST be refused. `open` MUST be honoured only while the calling plugin's screen is the one being shown and the plugin is answering a key the user pressed or an event that key caused; at any other time, and in a headless command, it MUST be refused. Once a stop that ends the plugin has been asked for, [Stopping](#stopping) refuses it even while the plugin is answering such a key. Opening a plugin gives the caller nothing of it: not its screen, its state, or its capabilities. The host cannot tell whether the user chose the plugin that is opened, so approval of `plugins` MUST say that the plugin can see which plugins are installed and can open any of them, and that an opened plugin acts with its own approved access.
-- **`marketplaces`** — reading the files of every installed marketplace. [Reading Marketplaces](#reading-marketplaces) owns it.
+- **`marketplaces`** — reading the files of every installed marketplace, and updating one. [Reading Marketplaces](#reading-marketplaces) owns it.
 - **`memory`** and **`response`** — the plugin's own memory bound, and its own bound on one `fetch` response that is not streamed, in place of the defaults [Initial Limits](#initial-limits) sets. They give access to nothing. Every bound [Initial Limits](#initial-limits) takes from the memory bound — one module, all modules of the plugin together, and the result of one run — MUST follow the plugin's own memory bound, on the web as on the desktop, although the web does not enforce the memory bound itself. A bound at or below its default MUST apply without approval; a bound above its default MUST be approved under [Approval](#approval) before the plugin runs, and the plugin MUST run with the bound it declares. A failure MUST name the bound in force. A bound is the plugin's own and MUST NOT count toward what a provider can reach for the plugins that use it. The ceilings, 1,024 MiB and 256 MiB, are part of `tx`, and neither a manifest nor an approval MAY pass them.
 - A capability MUST NOT be widened by anything a plugin does at run time. What a plugin may reach is exactly what its manifest declares and the user approved.
 
@@ -668,7 +668,7 @@ type Listener = {
 
 ### Reading Marketplaces
 
-A plugin MAY read what is installed: to serve the [browser modules](#browser-modules) plugins declare, to show a marketplace's documentation, or to say what is installed.
+A plugin MAY read what is installed: to serve the [browser modules](#browser-modules) plugins declare, to show a marketplace's documentation, or to say what is installed and update it.
 
 ```ts
 type Marketplaces = {
@@ -678,6 +678,8 @@ type Marketplaces = {
   read(file: MarketplaceFile): Promise<Uint8Array>;
   /** One module as JavaScript, with what it imports. */
   module(file: MarketplaceFile): Promise<BrowserModule | ModuleProblem>;
+  /** Update one cloned marketplace from its remote. */
+  update(marketplace: string): Promise<MarketplaceUpdate>;
 };
 
 type InstalledMarketplace = {
@@ -721,15 +723,23 @@ type ModuleProblem = {
   readonly line?: number;
   readonly column?: number;
 };
+
+type MarketplaceUpdate = {
+  /** The commit installed now. */
+  readonly commit: string;
+  readonly moved: boolean;
+  /** What else tx update would report for it, such as plugins now withheld or a higher version than the one pinned. */
+  readonly detail?: string;
+};
 ```
 
-- `marketplaces` MUST be declared as `true`, and MUST be offered to a screen, a command and a provider alike. On the web every member MUST be refused, saying that this target does not provide the `marketplaces` capability because a deployment has no installed marketplaces to read. Approving it covers having a marketplace updated from its remote as well, which no member offers yet, so that the approval still says everything once one does.
-- Each call MUST answer from what the machine holds when it is made, and MUST NOT contact a remote.
+- `marketplaces` MUST be declared as `true`, and MUST be offered to a screen, a command and a provider alike. On the web every member MUST be refused, saying that this target does not provide the `marketplaces` capability because a deployment has no installed marketplaces to read or update.
+- `list`, `read` and `module` MUST answer from what the machine holds when they are called, and MUST NOT contact a remote.
 - For a clone, the `commit` and `manifest` that `list` gives MUST be those of the commit installed, as [Updates: Marketplace Updates](../updates/index.md#marketplace-updates) defines it, and `read` and `module` MUST answer from the `commit` given, or from the commit installed when it is left out. While an update is applied that is the commit before it or the one after it, never a mix.
 - `withheld` MUST be what the host would decide if it loaded the plugins now, as `tx marketplace list` shows it. Plugins load from the checkout, so it can differ from what `manifest` suggests where the checkout was edited. A plugin that serves modules SHOULD NOT serve those of a plugin `withheld` names.
 - Reading MUST NOT load a plugin or approve anything.
 - `list` MUST include every installed marketplace, one that is refused or broken included. A live marketplace whose manifest cannot be read, or is a link to something the rules for a `path` below do not allow, has a `problem` and no `manifest`.
-- Nothing this capability gives a plugin, in a `problem` or a rejection, MAY tell a marketplace's source, its remote's address, what its remote or Git printed, or an absolute path. It names the marketplace, paths relative to its root, commits, and the reason in the host's own words. A rejection MUST repeat an argument only when it is well formed: a `path` that obeys the rule on its parts below, a full hash as `commit`, and as a marketplace's name an ASCII letter or digit followed by ASCII letters, digits, `.`, `_` or `-`.
+- Nothing this capability gives a plugin, in a `problem`, a `detail` or a rejection, MAY tell a marketplace's source, its remote's address, what its remote or Git printed, or an absolute path. It names the marketplace, paths relative to its root, commits, and the reason in the host's own words. A rejection MUST repeat an argument only when it is well formed: a `path` that obeys the rule on its parts below, a full hash as `commit`, and as a marketplace's name an ASCII letter or digit followed by ASCII letters, digits, `.`, `_` or `-`.
 
 **Files**
 
@@ -746,6 +756,14 @@ type ModuleProblem = {
 - Source MUST be UTF-8. Source that is not, or that does not parse, MUST resolve with a `ModuleProblem`, not reject: with no position for the first, and with the position where the parser has one for the second.
 - The work MUST NOT count against the plugin's bound on one synchronous run.
 - An `entry` MUST NOT be a `.tsx` file.
+
+**Updating**
+
+- `update` MUST gather and apply the one marketplace named, by the rules [Updates: Marketplace Updates](../updates/index.md#marketplace-updates) and the sections it names set for a cloned marketplace, refusals and validation included. It MUST contact that marketplace's remote and no other, MUST NOT gather or touch any other update item, the executable included even when the name given is `tx`, and MUST NOT approve anything.
+- It MUST resolve whether or not the checkout moved, and MUST reject with the reason when the update is blocked or fails. For a live marketplace it MUST reject, since there is nothing to update.
+- Updates asked for by the plugins of one process MUST run one at a time, in the order asked. Each is for the marketplace installed under the name when it was asked for, in the state it is in when its turn comes: when that marketplace has been removed or installed again before then, the call MUST reject as for an unknown one.
+- When the plugin that asked ends, an update whose checkout has not begun to move MUST be abandoned, leaving the marketplace as it was. One that has begun MUST be finished, even when `tx` exits meanwhile, and no exit or reload waits for it.
+- An update MUST NOT reload a running plugin. As after any update, a module or asset it first reads afterwards comes from the new checkout.
 
 #### Scenario: A module served to a page
 
@@ -776,6 +794,12 @@ type ModuleProblem = {
 - **GIVEN** an update whose target commit has an invalid manifest
 - **WHEN** a plugin lists the marketplaces and reads a file while the target is validated, and again after the update has failed
 - **THEN** both times it is told of the commit installed all along, and given that commit's manifest and bytes
+
+#### Scenario: Updating from a plugin
+
+- **GIVEN** a cloned marketplace whose remote has a new commit that declares a capability the user has not approved
+- **WHEN** a plugin calls `tx.marketplaces.update` with its name
+- **THEN** the checkout moves, the result says so and its detail names the plugin now withheld, and nothing is approved
 
 ### Provided Capabilities
 
@@ -1269,7 +1293,7 @@ The host has no home screen of its own. A plugin claims it.
 - The host MUST own marketplace storage, local names, discovery, ordering, Git operations, diagnostics, and the commands `tx marketplace add`, `list`, `remove`, `install`, `approve`, `pin`, `unpin` and `export`. `install` is owned by [Configured Marketplaces](#configured-marketplaces), `approve` by [Approval](#approval), `pin` and `unpin` by [Updates: Marketplace Versions and Pins](../updates/index.md#marketplace-versions-and-pins), and `export` by [Web Deployments](#web-deployments).
 - An installed marketplace MUST have a local name. `--name` sets it; otherwise it MUST be derived from the last component of the source — with a `.git` suffix removed for a Git source — and a name that cannot be derived safely MUST be reported as requiring `--name`. A name already installed MUST be rejected.
 - Installed marketplaces MUST live under the per-user data directory, one entry per name, per [Architecture: State Ownership](../architecture/index.md#state-ownership).
-- What `marketplace remove` does with approval records and with stored values, in which order, and what makes it fail instead, is owned by [Approval](#approval) for approval records and by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values.
+- What `marketplace remove` does with approval records and with stored values, in which order, and what makes it fail instead, is owned by [Approval](#approval) for approval records, by [Config: Plugin Storage](../config/index.md#plugin-storage) for stored values, and by [Updates: Marketplace Updates](../updates/index.md#marketplace-updates) for an update in progress.
 - `marketplace add` MUST accept Git clone sources and expand bare GitHub `owner/repository` shorthand to its HTTPS clone source.
 - A Git source that is HTTP(S), whether typed as such or produced by shorthand expansion, MUST be attempted over HTTP(S) first.
 - When that attempt fails, for any reason, `marketplace add` MUST retry the clone exactly once against the SSH source derived from it, under the same requested name and the same target path. A Git source that is not HTTP(S) MUST be attempted exactly once.
@@ -1798,6 +1822,7 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 - [Change 0085: Let Plugins Accept HTTP Requests](../../changes/0085-let-plugins-accept-http-requests.md)
 - [Change 0086: Let a Plugin Declare a Browser Module](../../changes/0086-let-a-plugin-declare-a-browser-module.md)
 - [Change 0087: Read Installed Marketplaces](../../changes/0087-read-installed-marketplaces.md)
+- [Change 0089: Update a Marketplace From a Plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md)
 - [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
 - [RFC 9112: HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112)
 - [HTML: the `pagehide` event](https://html.spec.whatwg.org/multipage/indices.html#event-pagehide)
@@ -1845,3 +1870,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-24 | Add the `listen` capability: on the desktop a plugin accepts HTTP/1.1 requests on declared addresses, or any with `true`, and answers each with a function, with streamed bodies both ways, notice of a client that left, and bounds; an answer that fails is one failed request and not a plugin failure, while an exceeded bound still ends the plugin | [0085-let-plugins-accept-http-requests](../../changes/0085-let-plugins-accept-http-requests.md) |
 | 2026-12-24 | A plugin may name a browser module, with its style sheets and type declarations, in `web`, beside or in place of `entry`; the host checks, retrieves and updates those files and never runs them; a plugin with no `entry` is installed, listed and named, has no screen or command, may satisfy a `uses` and offers no functions to `tx.use`; approval says what sharing a page means | [0086-let-a-plugin-declare-a-browser-module](../../changes/0086-let-a-plugin-declare-a-browser-module.md) |
 | 2026-12-24 | Add the `marketplaces` capability: on the desktop a plugin lists the installed marketplaces with their manifests, reads their files at the commit installed or an earlier one still kept, and gets a TypeScript or JSX module as JavaScript with its imports listed | [0087-read-installed-marketplaces](../../changes/0087-read-installed-marketplaces.md) |
+| 2026-12-24 | A plugin approved for `marketplaces` may have one cloned marketplace updated from its remote, through `tx.marketplaces.update` | [0089-update-a-marketplace-from-a-plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md) |

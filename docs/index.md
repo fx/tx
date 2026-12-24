@@ -11,7 +11,7 @@
 | [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, reading installed marketplaces, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
 | [Theming](specs/theming/) | Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
 | [UI](specs/ui/) | The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images sized by their proportions and loaded from the network, and the failure screen. | active |
-| [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited. | active |
+| [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited. | active |
 
 ## Changes
 
@@ -59,6 +59,7 @@
 | 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | draft | 0051, 0052, 0060 |
 | 0087 | [Read Installed Marketplaces](changes/0087-read-installed-marketplaces.md) | [Plugin System](specs/plugin-system/) | draft | 0058, 0086 |
 | 0088 | [Carry Arguments in a Web Address](changes/0088-carry-arguments-in-a-web-address.md) | [Architecture](specs/architecture/) | draft | 0050 |
+| 0089 | [Update a Marketplace From a Plugin](changes/0089-update-a-marketplace-from-a-plugin.md) | [Updates](specs/updates/) | draft | 0087 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

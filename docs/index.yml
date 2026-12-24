@@ -32,7 +32,7 @@ specs:
     status: active
   - name: updates
     path: specs/updates/
-    description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, and automatic checking prohibited.
+    description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited.
     status: active
 
 changes:
@@ -733,3 +733,10 @@ changes:
     spec: architecture
     status: draft
     depends_on: ["0050"]
+  - id: "0089"
+    name: update-a-marketplace-from-a-plugin
+    path: changes/0089-update-a-marketplace-from-a-plugin.md
+    description: Let a plugin approved for the marketplaces capability have one cloned marketplace updated by the rules of tx update, apply one update of a marketplace at a time across processes, and keep updates to the marketplace's own repository
+    spec: updates
+    status: draft
+    depends_on: ["0087"]

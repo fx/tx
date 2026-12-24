@@ -4,15 +4,15 @@
 
 `tx` keeps two kinds of installed things current: the executable itself, and the marketplaces the user has installed. One command, `tx update`, gathers what could change and applies it. Nothing about it is automatic — `tx` never checks for a new version on an invocation the user did not spend on updating.
 
-`tx update` is a host command on the desktop. The host owns both kinds of update item: installed marketplace checkouts, whose storage and manifests [Plugin System](../plugin-system/) owns, and the running `tx` executable, which is updated last. Plugins contribute nothing to it. The web target has no updates: a web deployment is whatever its publisher deployed.
+`tx update` is a host command on the desktop. The host owns both kinds of update item: installed marketplace checkouts, whose storage and manifests [Plugin System](../plugin-system/) owns, and the running `tx` executable, which is updated last. Plugins contribute no items to it; one the user approved for `marketplaces` may ask for a single marketplace to be updated, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces). The web target has no updates: a web deployment is whatever its publisher deployed.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0058](../../changes/0058-add-updates.md) plans the work, and [Change 0087](../../changes/0087-read-installed-marketplaces.md) validating a target before the checkout moves and keeping earlier commits.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0058](../../changes/0058-add-updates.md) plans the work, and [Change 0087](../../changes/0087-read-installed-marketplaces.md) validating a target before the checkout moves and keeping earlier commits, and [Change 0089](../../changes/0089-update-a-marketplace-from-a-plugin.md) updates a plugin asks for.
 
 ## Background
 
-Two things on a user's machine go out of date: the `tx` executable, and the marketplaces the user installed, each of which is a Git checkout. One command brings both up to date, and only when the user runs it.
+Two things on a user's machine go out of date: the `tx` executable, and the marketplaces the user installed, each of which is a Git checkout. One command brings both up to date, and only when the user runs it. The one other way is a plugin the user approved to ask for a marketplace's update.
 
-Updating is a host command over a fixed set of host-owned items. It runs no plugin code, so it works while a marketplace's plugins cannot be loaded, which is exactly when a user needs it. What it guarantees: it never runs unasked, a dry run changes nothing, one failure does not stop the rest, a marketplace only moves forward unless the user pinned it or the running `tx` refuses the commit it is on, and the executable is replaced atomically or not at all.
+Updating is a host command over a fixed set of host-owned items. It runs no plugin code, so it works while a marketplace's plugins cannot be loaded, which is exactly when a user needs it. What it guarantees: `tx` never runs it unasked, a dry run changes nothing, one failure does not stop the rest, a marketplace only moves forward unless the user pinned it or the running `tx` refuses the commit it is on, and the executable is replaced atomically or not at all.
 
 A marketplace's manifest declares the capabilities its plugins need and the providers they use, and a user approves them under [Plugin System: Approval](../plugin-system/index.md#approval). An update can widen that declaration. This spec owns what updating does and reports when it does.
 
@@ -22,9 +22,9 @@ Related specs: [Architecture](../architecture/) owns the command line and the re
 
 ### Never Automatic
 
-- `tx` MUST NOT check for updates of anything, ever, except while running an update command the user invoked.
-- No invocation that is not an update command MAY contact a remote to learn what version of anything is available, read a cached update result, or print an update notice. This binds opening the application, opening a plugin, running a plugin command, resolving a name on the command line, `--version`, `--help`, and every host command other than `update`. It binds update traffic only: a command whose own work is a network operation the user asked for — cloning a marketplace, resolving a ref the user named — is unaffected, and so is a request a plugin makes through an approved capability, which is that plugin's traffic and not a check `tx` makes.
-- `tx` MUST NOT install, schedule, or rely on a background process, timer, daemon, or shell hook to check for or apply updates.
+- `tx` MUST NOT check for updates of anything, ever, except while running an update command the user invoked, or while performing `tx.marketplaces.update` for a plugin the user approved for it, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces). That call concerns the one marketplace it names. `tx` MUST NOT make such a call itself, suggest one, or report to a plugin that an update is available, except in the result of the update that plugin asked for.
+- Apart from that call, no invocation that is not an update command MAY contact a remote to learn what version of anything is available, read a cached update result, or print an update notice. This binds opening the application, opening a plugin, running a plugin command, resolving a name on the command line, `--version`, `--help`, and every host command other than `update`. It binds update traffic only: a command whose own work is a network operation the user asked for — cloning a marketplace, resolving a ref the user named — is unaffected, and so is a request a plugin makes through an approved capability, which is that plugin's traffic and not a check `tx` makes.
+- `tx` MUST NOT install, schedule, or rely on a background process, timer, daemon, or shell hook to check for or apply updates. Moving a checkout, once begun, MAY finish after `tx` has exited.
 - `tx` MUST NOT persist "an update is available" as state. A gathered result lives as long as the command that gathered it.
 - These prohibitions are absolute and are not configurable. There is no opt-in flag, environment variable, or configuration key that turns automatic checking on, because a setting that exists gets set.
 
@@ -38,7 +38,7 @@ Related specs: [Architecture](../architecture/) owns the command line and the re
 
 - `tx update` MUST be a host command, under the name [Architecture: Command Line](../architecture/index.md#command-line) reserves for it. As that section requires of every host command, it MUST run without opening a window and MUST NOT require a display. `update` is the whole command: it has no subcommands.
 - The web target MUST NOT offer updating in any form, per [Architecture: Web Target](../architecture/index.md#web-target).
-- Update items are owned by the host. They MUST be exactly every installed marketplace, per [Marketplace Updates](#marketplace-updates), and the running executable, per [Executable Updates](#executable-updates). A plugin MUST NOT be able to add, remove, or change an update item.
+- Update items are owned by the host. They MUST be exactly every installed marketplace, per [Marketplace Updates](#marketplace-updates), and the running executable, per [Executable Updates](#executable-updates). A plugin MUST NOT be able to add, remove, or change an update item; asking for one marketplace's update changes nothing about what the item does.
 - `tx update` MUST gather every update item, apply everything applicable, and report the outcome.
 - `tx update --dry-run` MUST gather and report exactly what `tx update` would gather, and MUST NOT apply anything.
 - Gathering is identical in both modes and MAY contact a remote, because learning what is available is what gathering is. What it MUST NOT do — in either mode — is change anything installed: gathering MUST NOT move, replace, or delete a checkout or an executable, and MUST NOT record an approval. Bookkeeping a gather writes in order to answer the question, such as a repository's remote-tracking refs and the objects behind them, is not a change to anything installed.
@@ -97,9 +97,11 @@ Every installed marketplace is one update item. [Plugin System: Marketplace Mana
 - Applying MUST refuse a checkout carrying modifications to tracked files, and MUST report the marketplace as blocked rather than discarding them.
 - An untracked file MUST NOT block an update on its own: one that is in nothing's way is not a reason to refuse. An untracked file occupying a path the target commit tracks MUST block it: the file cannot be kept and moved to, and it MUST NOT be discarded to make room. That collision MUST be reported as blocked, naming the path.
 - An unpinned marketplace MUST only move forward: applying MUST refuse when its current commit is not an ancestor of the target, which is what a force-pushed or rewritten upstream looks like, and MUST report it as blocked with the remedy. A pin MAY move a checkout to any commit, in either direction, because the user named it. The one exception for an unpinned marketplace is a target selected from its release history, which [Compatible Marketplace Versions](#compatible-marketplace-versions) owns.
+- Among all running `tx` processes, at most one update of a cloned marketplace MUST be applied at a time, from the last look at what it will change until the checkout has moved and commits past their time are let go. Another update, or a removal of that marketplace, MUST NOT wait for it: it MUST be reported as failed, saying to run it again. A removal MUST make sure of this before it changes anything, stored values and approvals included. The same holds for an update or a removal that finds the marketplace it began with removed, or installed again, since.
+- An update MUST fetch and move the marketplace's own repository and nothing else: no submodule is fetched or checked out.
 - Before the checkout moves, the target commit MUST be validated by the rules for a marketplace being added, with its manifest and files read from the commit, which holds nothing under `.git`, since it may declare different plugins, entries, or capabilities. Every file [Plugin System: Minimal Clone Footprint](../plugin-system/index.md#minimal-clone-footprint) makes available for the target MUST be in the clone before then.
 - If validation fails, the checkout MUST NOT move, and the marketplace MUST be reported as failed.
-- A commit a checkout held before an update moved it MUST stay readable, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces), for 7 days from when that update began to move the checkout, and after that until the end of the next update of that marketplace. Every update of a marketplace that is not a dry run MUST end by no longer keeping the commits past their time, whether it moved the checkout, found nothing to do, was blocked or failed. Removing the marketplace ends the keeping of all of them. Nothing MUST run in the background for this.
+- A commit a checkout held before an update moved it MUST stay readable, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces), for 7 days from when that update began to move the checkout, and after that until the end of the next update of that marketplace. Every update of a marketplace that is not a dry run MUST end by no longer keeping the commits past their time, whether it moved the checkout, found nothing to do, was blocked or failed. One that another update turned away, that found its marketplace removed or installed again, or that ended with the plugin or the `tx` that asked for it, leaves that to the next. Removing the marketplace ends the keeping of all of them. Nothing MUST run in the background for this.
 - A marketplace with nothing to move to, already at its target or held where it is, MUST NOT be revalidated: applying nothing costs no more than letting go of commits past their time.
 - Each marketplace MUST be applied independently. A marketplace that is blocked or fails MUST NOT prevent another from updating.
 - Marketplaces MUST be gathered and applied in the marketplace name order [Plugin System: Plugin Names](../plugin-system/index.md#plugin-names) defines.
@@ -387,13 +389,13 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 
 ## Constraints
 
-- Automatic checking is prohibited by [Never Automatic](#never-automatic), which owns the rule. It is not a feature left out, and adding one would require changing that requirement rather than writing code against it.
+- Automatic checking is prohibited by [Never Automatic](#never-automatic), which owns the rule. It is not a feature left out, and adding one would require changing that requirement rather than writing code against it. A plugin approved for `marketplaces` chooses when it asks for an update, which the host cannot tell from the user asking; approving it is trusting it with that.
 - Rollback of a marketplace update is out of scope. An earlier commit that is still kept can be read, not run. A user reaches an older version by pinning to it; the only older version `tx` selects on its own is the one [Compatible Marketplace Versions](#compatible-marketplace-versions) selects when the running `tx` refuses the installed commit.
 - `tx update` gathers every item before applying any, and selects marketplace targets against the running `tx`. A run that also replaces the executable therefore selects marketplaces for the `tx` it started as, and the next run selects them for the `tx` it installed. This is tracked in [Open Questions](#open-questions) rather than solved.
 - Signing and provenance verification are out of scope for marketplaces. The executable's published checksum is an integrity check on a download, not a signature.
 - Updating one plugin inside a marketplace independently of the rest is out of scope. A marketplace is one Git checkout and moves as one.
 - The published executable exists for the platforms [Architecture: Platforms and Distribution](../architecture/index.md#platforms-and-distribution) names, and self-update reaches no further than those.
-- `tx update` is a desktop command. There is no update screen in the application in 3.0.0, and the web target has no updates at all.
+- `tx update` is a desktop command. `tx` has no update screen of its own in 3.0.0, and the web target has no updates at all.
 - Updating never approves a capability or a provider. A plugin an update leaves unapproved stays withheld until the user approves it.
 
 ## Open Questions
@@ -416,6 +418,7 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 - [Change 0058: Add Updates](../../changes/0058-add-updates.md)
 - [Change 0085: Let Plugins Accept HTTP Requests](../../changes/0085-let-plugins-accept-http-requests.md)
 - [Change 0087: Read Installed Marketplaces](../../changes/0087-read-installed-marketplaces.md)
+- [Change 0089: Update a Marketplace From a Plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md)
 - [Git fast-forward merges](https://git-scm.com/docs/git-merge#_fast_forward_merge)
 - [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 
@@ -427,3 +430,4 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 | 2026-12-13 | A directory named like a versioned source requires `--name`; release retrieval is HTTPS-only and the token never follows a redirect | [0058-add-updates](../../changes/0058-add-updates.md) |
 | 2026-12-24 | The report of plugins an update withholds covers everything approval does, addresses a plugin listens on included | [0085-let-plugins-accept-http-requests](../../changes/0085-let-plugins-accept-http-requests.md) |
 | 2026-12-24 | A commit an update moved a marketplace from stays readable for 7 days and until the next update after that; an update validates its target before the checkout moves, and moves nothing when validation fails | [0087-read-installed-marketplaces](../../changes/0087-read-installed-marketplaces.md) |
+| 2026-12-24 | A plugin approved for `marketplaces` may ask for one marketplace to be updated, by the same rules as `tx update` and touching nothing else; `tx` still checks for nothing itself; one update of a marketplace is applied at a time, and none reaches a submodule | [0089-update-a-marketplace-from-a-plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md) |

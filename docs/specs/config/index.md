@@ -30,7 +30,7 @@ Related specs: [Architecture: State Ownership](../architecture/index.md#state-ow
 - The document and the `storage` directory MUST tolerate being absent. A first write MUST create what it needs, every intermediate directory included; reading and listing MUST NOT create anything.
 - A read or write of the document MUST reject when it exists but either cannot be parsed as JSON or parses to a value whose top level is not an object, rather than silently treating it as empty, coercing it, or discarding its content. The document MUST be left exactly as it was.
 - Writes made within one running `tx` — to the document by the host, or to stored values by one plugin or several — MUST be applied in the order they were made, each preserving everything it does not own. A write that fails MUST NOT prevent later writes from proceeding.
-- Two `tx` processes writing at the same time MAY race. Neither the document nor a stored value MUST be corrupted when they do, but `tx` MUST NOT provide mutual exclusion across processes. Whichever write finishes last is what a later read observes.
+- Two `tx` processes writing at the same time MAY race. Neither the document nor a stored value MUST be corrupted when they do, but `tx` MUST NOT provide mutual exclusion across processes for them. Whichever write finishes last is what a later read observes.
 - A value written and later read back MUST be encoded and decoded as JSON.
 
 #### Scenario: First write creates what it needs
