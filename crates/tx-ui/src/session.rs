@@ -171,6 +171,7 @@ struct Asked {
 struct Running<I> {
     isolate: I,
     root: Node,
+    still: bool,
     focused: Option<Interactive>,
     asked: Option<Asked>,
     hovered: Option<String>,
@@ -198,6 +199,8 @@ pub struct Session<E: Engine> {
     shown: Shown<E::Isolate>,
     dialogs: Dialogs,
     frame: Frame,
+    framed: u64,
+    standing: bool,
     composed: Duration,
     hidden: bool,
     pacing: Option<u64>,
@@ -208,7 +211,7 @@ pub struct Session<E: Engine> {
     run: u64,
 }
 
-fn mark() -> u64 {
+pub(crate) fn mark() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -243,6 +246,17 @@ fn interactive(node: &Node) -> Vec<&Interactive> {
     }
 }
 
+fn still(node: &Node) -> bool {
+    match &node.content {
+        Content::Row { children, .. }
+        | Content::Col { children, .. }
+        | Content::Box { children, .. }
+        | Content::Layer { children } => children.iter().all(still),
+        Content::Interactive(_) | Content::Spinner => false,
+        Content::Text(_) | Content::Rule { .. } | Content::Image(_) | Content::Grid(_) => true,
+    }
+}
+
 impl<E: Engine> Session<E> {
     fn unstarted(engine: E, launch: Launch, clock: Rc<dyn Clock>, size: Size) -> Self {
         Self {
@@ -253,6 +267,8 @@ impl<E: Engine> Session<E> {
             shown: Shown::Failed(failure(NOT_STARTED)),
             dialogs: Dialogs::default(),
             frame: layout(&Node::col(Vec::new()), size, &Theme::DEFAULT),
+            framed: mark(),
+            standing: false,
             composed: Duration::ZERO,
             hidden: false,
             pacing: None,
@@ -290,6 +306,11 @@ impl<E: Engine> Session<E> {
     #[must_use]
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    #[must_use]
+    pub fn framed(&self) -> u64 {
+        self.framed
     }
 
     #[must_use]
@@ -426,6 +447,7 @@ impl<E: Engine> Session<E> {
     pub async fn resize(&mut self, size: Size) {
         if size != self.size {
             self.size = size;
+            self.standing = false;
             self.view().await;
         }
     }
@@ -537,6 +559,7 @@ impl<E: Engine> Session<E> {
             return;
         }
         self.proportions.arrived(arrival);
+        self.standing = false;
         self.view().await;
     }
 
@@ -546,7 +569,11 @@ impl<E: Engine> Session<E> {
     }
 
     pub fn measure(&mut self, cell: Dimensions) {
-        if self.proportions.measure(cell) && !self.hidden {
+        if !self.proportions.measure(cell) {
+            return;
+        }
+        self.standing = false;
+        if !self.hidden {
             let before = self.frame.clone();
             self.recompose(self.clock.now());
             if self.frame != before {
@@ -688,6 +715,7 @@ impl<E: Engine> Session<E> {
     async fn begin(&mut self, started: Result<E::Isolate, Failure>) {
         self.dialogs = Dialogs::default();
         self.proportions.forget();
+        self.standing = false;
         self.run = mark();
         self.pacing = None;
         match Self::opened(&self.launch, started, !self.hidden).await {
@@ -695,6 +723,7 @@ impl<E: Engine> Session<E> {
                 let mut running = Box::new(Running {
                     isolate,
                     root: Node::col(Vec::new()),
+                    still: true,
                     focused: None,
                     asked: None,
                     hovered: None,
@@ -830,14 +859,14 @@ impl<E: Engine> Session<E> {
         if self.hidden || self.stopping() {
             return;
         }
-        self.described = mark();
         let now = self.clock.now();
         let running = match &mut self.shown {
             Shown::Running(running) => running,
             Shown::Failed(failure) => {
                 let marketplace = &self.launch.plugin.marketplace;
                 let shown = diagnostic(&self.launch.name, failure, marketplace, self.size);
-                self.frame = layout(&shown, self.size, &Theme::DEFAULT);
+                self.described = mark();
+                self.draw(layout(&shown, self.size, &Theme::DEFAULT));
                 return;
             }
         };
@@ -847,33 +876,47 @@ impl<E: Engine> Session<E> {
             .call(Offer::Screen, "view", &[self.size.to_value()])
             .await
             .and_then(|reply| match reply {
-                Reply::Value(value) => {
-                    validate(&value, &KINDS).map_err(|invalid| failure(invalid.to_string()))
-                }
+                Reply::Value(value) => validate(&value, &KINDS)
+                    .and_then(|description| {
+                        dialogs
+                            .describe(&interactive(&description.root), now)
+                            .map(|()| Some(description))
+                    })
+                    .map_err(|invalid| failure(invalid.to_string())),
+                Reply::Unchanged => Ok(None),
                 Reply::Waiting => Err(failure(
                     "the screen's view returned a promise that has not settled, not a description",
                 )),
-            })
-            .and_then(|description| {
-                dialogs
-                    .describe(&interactive(&description.root), now)
-                    .map_err(|invalid| failure(invalid.to_string()))
-                    .map(|()| description)
             });
         match described {
-            Ok(Description { root, focused }) => {
+            Ok(Some(Description { root, focused })) => {
+                running.still = still(&root);
                 running.root = root;
                 running.focused = focused;
-                self.recompose(now);
             }
-            Err(failure) => self.fail(failure),
+            Ok(None) if self.standing && running.asked.is_none() => return,
+            Ok(None) => {}
+            Err(failure) => {
+                self.described = mark();
+                self.fail(failure);
+                return;
+            }
         }
+        self.described = mark();
+        self.recompose(now);
+    }
+
+    fn draw(&mut self, frame: Frame) {
+        self.frame = frame;
+        self.framed = mark();
     }
 
     fn recompose(&mut self, now: Duration) {
         if let Shown::Running(running) = &self.shown {
-            self.frame = Self::composed(running, self.size, &self.dialogs, &self.proportions, now)
+            let frame = Self::composed(running, self.size, &self.dialogs, &self.proportions, now)
                 .judged(&self.launch.plugin.grant.images);
+            self.standing = running.still && running.asked.is_none();
+            self.draw(frame);
             self.composed = now;
             let shown = self
                 .frame
@@ -919,7 +962,7 @@ impl<E: Engine> Session<E> {
         self.outdated = None;
         if !stopping {
             self.described = mark();
-            self.frame = layout(&shown, self.size, &Theme::DEFAULT);
+            self.draw(layout(&shown, self.size, &Theme::DEFAULT));
         }
     }
 }

@@ -168,11 +168,16 @@ struct Progress {
     delivery: Delivery,
     changed: bool,
     sent: Option<u64>,
+    framed: Option<u64>,
 }
 
 impl Progress {
     fn due<E: Engine + Clone>(&self, sessions: &Sessions<E>) -> bool {
         self.answered || self.sent != sessions.described()
+    }
+
+    fn shown<E: Engine + Clone>(&self, sessions: &Sessions<E>) -> bool {
+        self.framed == Some(sessions.framed()) && !sessions.carries()
     }
 
     fn send<E: Engine + Clone>(
@@ -189,6 +194,7 @@ impl Progress {
             delivery: Delivery::Delivered,
             changed: false,
             sent: sessions.described(),
+            framed: Some(sessions.framed()),
         };
         shown
     }
@@ -253,7 +259,7 @@ async fn next<E: Engine + Clone>(
         if sessions.outdated() {
             if !inbox.postpones(sessions) {
                 sessions.describe().await;
-                progress.changed = true;
+                progress.changed = !progress.shown(sessions);
                 continue;
             }
         } else {
@@ -277,6 +283,7 @@ pub async fn serve<E: Engine + Clone>(
         delivery: Delivery::Delivered,
         changed: true,
         sent: None,
+        framed: None,
     };
     let mut inbox = Held {
         inbox,

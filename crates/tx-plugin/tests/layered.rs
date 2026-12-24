@@ -279,6 +279,7 @@ fn shown(handle: &mut Handle<Counted>) -> Result<String, Failure> {
     let size: Value = serde_json::from_str(SIZE).expect("a size");
     match block_on(handle.call(Offer::Screen, "view", &[size]))? {
         Reply::Value(value) => Ok(value["text"].as_str().unwrap_or_default().to_owned()),
+        Reply::Unchanged => Ok(String::from("unchanged")),
         Reply::Waiting => Ok(String::from("waiting")),
     }
 }

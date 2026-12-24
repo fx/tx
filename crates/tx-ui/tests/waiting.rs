@@ -41,6 +41,12 @@ enum Trouble {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Viewed {
+    Afresh,
+    Unchanged,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Wanting {
     Nothing,
     Dialog,
@@ -81,6 +87,7 @@ struct World {
     stopping: Arc<Stopping>,
     courier: &'static str,
     passed: Option<usize>,
+    viewed: Viewed,
 }
 
 impl World {
@@ -175,6 +182,9 @@ impl Isolate for Acting {
                 world.log.push(format!("{} view", self.name));
                 let viewing = world.viewing;
                 world.now += viewing;
+                if world.viewed == Viewed::Unchanged {
+                    return future::ready(Ok(Reply::Unchanged));
+                }
                 if world.trouble == Trouble::View {
                     json!("not a node")
                 } else {
@@ -376,6 +386,7 @@ fn world() -> World {
         stopping: Arc::new(Stopping::new(Arc::new(Zero), Box::new(|_| {}))),
         courier: FIRST,
         passed: None,
+        viewed: Viewed::Afresh,
     }
 }
 
@@ -398,11 +409,19 @@ fn sent(update: &Update) -> String {
 }
 
 fn served(world: World, script: impl FnOnce(&Sessions<Scene>) -> Vec<Step>) -> World {
+    served_when(false, world, script)
+}
+
+fn served_when(
+    driven: bool,
+    world: World,
+    script: impl FnOnce(&Sessions<Scene>) -> Vec<Step>,
+) -> World {
     let shared: Shared = Rc::new(RefCell::new(world));
     let sessions = block_on(Sessions::start(
         Scene(Rc::clone(&shared)),
         Start {
-            driven: false,
+            driven,
             home: Home::Unclaimed,
             first: First::Plugin(launch(FIRST)),
         },
@@ -454,6 +473,127 @@ fn results_waiting_behind_other_messages_are_delivered_before_one_description() 
         log,
         ["deliver 1", "deliver 3", "first view", "send first 4"]
     );
+}
+
+fn kept(world: World, steps: Vec<Step>) -> Vec<String> {
+    kept_when(false, world, steps)
+}
+
+fn kept_when(driven: bool, world: World, steps: Vec<Step>) -> Vec<String> {
+    let mut script = vec![act(|world| world.viewed = Viewed::Unchanged)];
+    script.extend(steps);
+    served_when(driven, world, |_| script).log
+}
+
+#[test]
+fn results_that_leave_the_description_unchanged_send_no_update_and_input_is_answered() {
+    let log = kept(
+        world(),
+        vec![
+            Step::Result,
+            Step::Idle,
+            Step::Idle,
+            Step::Result,
+            Step::Idle,
+            Step::Idle,
+            key("a"),
+            act(|world| world.viewed = Viewed::Afresh),
+            Step::Result,
+        ],
+    );
+    assert_eq!(
+        log,
+        [
+            "deliver 1",
+            "first view",
+            "deliver 1",
+            "first view",
+            "key a",
+            "first view",
+            "send first 0, answered",
+            "deliver 1",
+            "first view",
+            "send first 3a",
+        ]
+    );
+}
+
+#[test]
+fn a_view_unchanged_before_anything_was_described_draws_an_empty_screen() {
+    let mut empty = world();
+    empty.viewed = Viewed::Unchanged;
+    let log = logged(
+        empty,
+        vec![
+            key("a"),
+            Step::Result,
+            Step::Idle,
+            Step::Idle,
+            act(|world| world.viewed = Viewed::Afresh),
+            key("b"),
+        ],
+    );
+    assert_eq!(
+        log,
+        [
+            "key a",
+            "first view",
+            "send , answered",
+            "deliver 1",
+            "first view",
+            "key b",
+            "first view",
+            "send first 1ab, answered",
+        ]
+    );
+}
+
+#[test]
+fn what_waits_to_be_handed_over_is_sent_with_an_unchanged_description() {
+    let clipboard = Effect::Clipboard(String::from("copied"));
+    let address = Effect::Browse(String::from("https://example.com/"));
+    for (effect, driven) in [
+        (clipboard.clone(), false),
+        (address.clone(), false),
+        (clipboard, true),
+        (address, true),
+    ] {
+        let handing = act(|world| world.effects.push(effect));
+        assert_eq!(
+            kept_when(driven, world(), vec![handing, Step::Result]),
+            ["deliver 1", "first view", "send first 0"]
+        );
+    }
+}
+
+#[test]
+fn an_unchanged_description_still_paces_a_stream() {
+    let mut streaming = world();
+    streaming.chunks = true;
+    assert_eq!(
+        kept(streaming, vec![Step::Result]),
+        ["deliver 1", "first view", "send first 0, paced"]
+    );
+}
+
+#[test]
+fn an_unchanged_description_is_drawn_again_with_what_the_host_draws_over_or_in_it() {
+    for root in [
+        json!({ "type": "spinner" }),
+        json!({ "type": "input", "id": "name", "request": { "message": "Name" } }),
+    ] {
+        let mut world = world();
+        world.root = root;
+        assert_eq!(
+            kept(world, vec![Step::Result]),
+            ["deliver 1", "first view", "send first 0"]
+        );
+    }
+    let mut asking = world();
+    asking.wanting = Wanting::Dialog;
+    let log = kept(asking, vec![Step::Result]);
+    assert_eq!(log[..2], ["deliver 1", "first view"]);
+    assert_eq!(log.len(), 3);
 }
 
 fn described(delivering: u64) -> Vec<String> {

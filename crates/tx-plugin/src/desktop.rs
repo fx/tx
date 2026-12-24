@@ -586,15 +586,21 @@ fn tracking(runtime: &Runtime) -> Rejections {
     rejections
 }
 
-type Copiers<'js> = (Function<'js>, Function<'js>, Function<'js>);
+struct Copiers<'js> {
+    copied: Function<'js>,
+    stored: Function<'js>,
+    carried: Function<'js>,
+    viewed: Function<'js>,
+}
 
 fn copiers<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Copiers<'js>> {
     let (module, _) = Module::declare(ctx.clone(), PLAIN_NAME, code)?.eval()?;
-    Ok((
-        module.get("copied")?,
-        module.get("stored")?,
-        module.get("carried")?,
-    ))
+    Ok(Copiers {
+        copied: module.get("copied")?,
+        stored: module.get("stored")?,
+        carried: module.get("carried")?,
+        viewed: module.get("viewed")?,
+    })
 }
 
 #[expect(
@@ -758,7 +764,7 @@ impl Desktop {
                 for name in AMBIENT {
                     globals.remove(name)?;
                 }
-                let (copied, stored, carried) = copiers(&ctx, &plain.code)?;
+                let copiers = copiers(&ctx, &plain.code)?;
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let request = requester(&ctx, &capabilities, &sandbox.watch)?;
@@ -766,17 +772,21 @@ impl Desktop {
                 for (export, name, stripped) in &made {
                     makers.set(*export, exported(&ctx, name, &stripped.code, export)?)?;
                 }
-                let connection: Object = connect.call((request, stored, makers))?;
+                let connection: Object = connect.call((request, copiers.stored, makers))?;
                 let hooks = Object::new(ctx.clone())?;
+                hooks.set("viewed", copiers.viewed)?;
                 hooks.set("ask", ask)?;
                 hooks.set("connection", connection)?;
                 hooks.set("emit", emitter(&ctx, &streams)?)?;
                 let provision = exported(&ctx, PROVIDED_NAME, &provided.code, "provision")?;
-                hooks.set("provision", provision.call::<_, Object>((carried,))?)?;
+                hooks.set(
+                    "provision",
+                    provision.call::<_, Object>((copiers.carried,))?,
+                )?;
                 let invocations = exported(&ctx, INVOCATION_NAME, &invocation.code, "invocations")?;
                 hooks.set("invocations", invocations.call::<_, Object>(())?)?;
                 let install = exported(&ctx, PRELUDE_NAME, &prelude.code, "install")?;
-                install.call((self.version.as_str(), copied, hooks))
+                install.call((self.version.as_str(), copiers.copied, hooks))
             })?;
             let code = sandbox.modules.borrow_mut().prepare(&entry)?;
             let evaluation = sandbox.run(&ctx, || {
@@ -924,10 +934,16 @@ impl DesktopIsolate {
             let Some(value) = settled else {
                 return Ok(Reply::Waiting);
             };
-            let (impure, value): (Option<JsString>, JsValue) = sandbox.run(&ctx, || {
-                let checked: Object = host.get::<_, Function>("copied")?.call((value,))?;
-                Ok((checked.get("problem")?, checked.get("copy")?))
+            let judged: Option<(Option<JsString>, JsValue)> = sandbox.run(&ctx, || {
+                let judge: Function = host.get("judged")?;
+                let Some(checked) = judge.call::<_, Option<Object>>((value,))? else {
+                    return Ok(None);
+                };
+                Ok(Some((checked.get("problem")?, checked.get("copy")?)))
             })?;
+            let Some((impure, value)) = judged else {
+                return Ok(Reply::Unchanged);
+            };
             if let Some(impurity) = impure {
                 let impurity = capped(&sandbox.slice, impurity).unwrap_or_default();
                 return Err(Failure::new(

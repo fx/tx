@@ -441,7 +441,7 @@ impl Script {
     pub fn requested(reply: Reply) -> Result<Vec<HostRequest>, Failure> {
         match reply {
             Reply::Value(list) => Ok(HostRequest::listed(&list)),
-            Reply::Waiting => Err(misunderstood()),
+            Reply::Unchanged | Reply::Waiting => Err(misunderstood()),
         }
     }
 
@@ -516,6 +516,9 @@ impl Script {
             }
             "reply" => Some(Answer::Reply(Reply::Value(payload))),
             "waiting" => (payload == Value::Bool(true)).then_some(Answer::Reply(Reply::Waiting)),
+            "unchanged" => {
+                (payload == Value::Bool(true)).then_some(Answer::Reply(Reply::Unchanged))
+            }
             "settled" => (payload == Value::Bool(true)).then_some(Answer::Settled),
             "loading" => (payload == Value::Bool(true)).then_some(Answer::Loading),
             "ready" => (payload == Value::Bool(true)).then_some(Answer::Ready),
