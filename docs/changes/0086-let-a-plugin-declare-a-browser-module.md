@@ -10,7 +10,7 @@ Let a manifest name a plugin's *browser module* — an ES module for an ordinary
 
 ## Motivation
 
-- A web page can be built from parts that plugins contribute, by whatever reads the marketplace and serves the page. A manifest has no place to say which file such a part is: `entry` is the file `tx` runs, in an isolate with no page.
+- A web page can be built from parts that plugins contribute, by whatever reads the marketplace and serves the page, a plugin that uses `listen` ([0085](./0085-let-plugins-accept-http-requests.md)) for one. A manifest has no place to say which file such a part is: `entry` is the file `tx` runs, in an isolate with no page.
 - A plugin made only for a page has nothing to put in `entry`, which is required today (`crates/tx-market/src/manifest.rs:447`), so it would have to ship a screen nobody wants.
 - What a marketplace declares is installed, listed, named, updated and checked by the host. A convention outside the manifest would have none of that: a reduced retrieval would not bring the files, and an update could lose them without anything noticing.
 
