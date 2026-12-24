@@ -712,3 +712,10 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0051", "0052", "0060"]
+  - id: "0088"
+    name: carry-arguments-in-a-web-address
+    path: changes/0088-carry-arguments-in-a-web-address.md
+    description: Let a web address give arguments to the plugin it names in repeated arg parameters, handed to its screen as arguments of the command line are, through an approval request too, approving nothing and standing in for no key press
+    spec: architecture
+    status: draft
+    depends_on: ["0050"]

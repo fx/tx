@@ -56,6 +56,7 @@
 | 0083 | [Deliver the Mouse Wheel](changes/0083-deliver-the-mouse-wheel.md) | [UI](specs/ui/) | complete | 0062 |
 | 0084 | [Slow a Stream to Its Reader](changes/0084-slow-a-stream-to-its-reader.md) | [Plugin System](specs/plugin-system/) | draft | 0065 |
 | 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | draft | 0051, 0052, 0060 |
+| 0088 | [Carry Arguments in a Web Address](changes/0088-carry-arguments-in-a-web-address.md) | [Architecture](specs/architecture/) | draft | 0050 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
