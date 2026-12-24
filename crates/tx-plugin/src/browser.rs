@@ -27,7 +27,6 @@ use crate::{
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
         MARKETPLACES, Origins, PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
-        overheld,
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
@@ -162,6 +161,12 @@ fn redirected(url: &str) -> String {
 
 fn in_transit(url: &str, reason: &str) -> String {
     format!("tx.fetch failed: the request to {url} failed: {reason}")
+}
+
+fn overheld(url: &str) -> String {
+    format!(
+        "tx.fetch failed: the stream from {url} held more than {HELD_BOUND} bytes the plugin had not taken"
+    )
 }
 
 fn web_origin(url: &str) -> Option<String> {
