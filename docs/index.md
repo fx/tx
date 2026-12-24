@@ -54,6 +54,7 @@
 | 0081 | [Pass Bytes to the Page as Bytes](changes/0081-pass-bytes-to-the-page-as-bytes.md) | [Plugin System](specs/plugin-system/) | complete | 0080 |
 | 0082 | [Configure Plugin Bounds](changes/0082-configure-plugin-bounds.md) | [Plugin System](specs/plugin-system/) | complete | 0048, 0053 |
 | 0083 | [Deliver the Mouse Wheel](changes/0083-deliver-the-mouse-wheel.md) | [UI](specs/ui/) | complete | 0062 |
+| 0084 | [Slow a Stream to Its Reader](changes/0084-slow-a-stream-to-its-reader.md) | [Plugin System](specs/plugin-system/) | draft | 0065 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
