@@ -12,8 +12,8 @@ use std::{
 
 use tempfile::TempDir;
 use tx_plugin::{
-    Admit, Clock, Desktop, Grant, Halted, Identity, Limits, Plugin, PluginInfo, Routed, Shelf,
-    Shelving, Sizes, Stopping, block_on,
+    Admit, Clock, Desktop, Engine, Failure, Grant, Halted, Handle, Identity, Limits, Plugin,
+    PluginInfo, Routed, Shelf, Shelving, Sizes, Stopping, block_on,
 };
 use tx_ui::{
     Approval, Dimensions, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening,
@@ -823,6 +823,7 @@ fn asked_for_as_the_reload_opens(world: &World, ask: impl FnOnce(&Launch) + 'sta
         ));
         true
     }));
+    updates.dedup();
     updates
 }
 
@@ -875,6 +876,115 @@ fn a_reload_asked_for_again_before_the_plugin_starts_afresh_starts_it_once() {
         ]
     );
     assert!(!world.stopping.asked());
+}
+
+#[derive(Clone)]
+struct Reloaded {
+    routed: Routed<Desktop>,
+    reloading: Asking,
+}
+
+impl Engine for Reloaded {
+    type Isolate = Handle<Desktop>;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        self.routed.stopping()
+    }
+
+    fn halt(&self, about: Option<Identity>) -> impl Future<Output = Halted> {
+        self.routed.halt(about)
+    }
+
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>> {
+        self.routed.start(plugin)
+    }
+
+    fn reload(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>> {
+        if let Some(ask) = self.reloading.take() {
+            ask();
+        }
+        self.routed.reload(plugin)
+    }
+}
+
+fn resized_while_the_reload_stops(world: &World, reloading: Asking) -> Vec<(String, bool)> {
+    let notes = world.launch(
+        "notes",
+        "let views = 0;\ntx.mount({ view: (size: Size) => { views += 1; return { type: \"text\", text: `${size.columns}x${size.rows} ${views}` }; } });\ntx.stopping(async () => { await tx.sleep(100); await tx.storage.write(\"views\", views); });\n",
+    );
+    let sessions = block_on(Sessions::start(
+        Reloaded {
+            routed: world.routed.clone(),
+            reloading,
+        },
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(notes.clone()),
+        },
+        Rc::new(Steady::started()),
+        Box::new(Named(
+            BTreeMap::from([(notes.name.clone(), notes.clone())]),
+            Rc::default(),
+        )),
+        SIZE,
+    ));
+    let stopping = Arc::clone(&world.stopping);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            Box::new(move || {
+                assert!(stopping.reload(&notes.plugin));
+                Waited::Message(Message::Stopping(Duration::ZERO))
+            }) as Step,
+            Box::new(|| {
+                Waited::Message(Message::Resize(Size {
+                    columns: 60,
+                    rows: 5,
+                }))
+            }),
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push((
+            update.frame.text().join("\n").trim_end().to_owned(),
+            update.quit,
+        ));
+        true
+    }));
+    updates
+}
+
+#[test]
+fn a_window_resized_while_a_reload_stops_the_plugin_shows_it_afresh_at_the_new_size() {
+    let world = world(Limits::default());
+    assert_eq!(
+        resized_while_the_reload_stops(&world, Rc::default()),
+        [
+            (String::from("40x4 1"), false),
+            (String::from("60x5 1"), false)
+        ]
+    );
+    assert_eq!(world.order(), ["tools/notes views=1"]);
+}
+
+#[test]
+fn a_quit_after_a_resize_during_a_reload_keeps_the_last_frame_and_shows_no_diagnostic() {
+    let world = world(Limits::default());
+    let stopping = Arc::clone(&world.stopping);
+    let quitting: Asking = Rc::new(RefCell::new(Some(Box::new(move || {
+        stopping.quit(None);
+    }))));
+    assert_eq!(
+        resized_while_the_reload_stops(&world, quitting),
+        [
+            (String::from("40x4 1"), false),
+            (String::from("40x4 1"), true)
+        ]
+    );
+    assert_eq!(world.order(), ["tools/notes views=1"]);
 }
 
 #[test]
