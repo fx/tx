@@ -1678,7 +1678,7 @@ fn the_demonstration_idle_plugin_draws_nothing_new_while_it_polls_until_it_rebui
         lines(&session),
         [
             "keeping: view returns the description it returned before",
-            "0 polls before the last key",
+            "no key pressed yet",
             "k keep or rebuild   any other key count again",
             "┌─cells────────────────────────────────────────────────────┐",
             "│000 001 002 003 004 005 006 007 008 009 010 011 012 013 01│",
@@ -1687,7 +1687,7 @@ fn the_demonstration_idle_plugin_draws_nothing_new_while_it_polls_until_it_rebui
     let opened = session.framed();
     assert_eq!([(); 3].map(|()| poll(&mut session)), [opened; 3]);
     keys(&mut session, &["a"]);
-    assert_eq!(lines(&session)[1], "3 polls before the last key");
+    assert_eq!(lines(&session)[1], "3 polls before key 1");
     let counted = session.framed();
     assert_ne!(counted, opened);
     assert_eq!(poll(&mut session), counted);
@@ -1696,7 +1696,7 @@ fn the_demonstration_idle_plugin_draws_nothing_new_while_it_polls_until_it_rebui
         lines(&session)[..2],
         [
             "rebuilding: view returns a new description each time",
-            "4 polls before the last key",
+            "4 polls before key 2",
         ]
     );
     let rebuilt = poll(&mut session);
@@ -1704,7 +1704,7 @@ fn the_demonstration_idle_plugin_draws_nothing_new_while_it_polls_until_it_rebui
     keys(&mut session, &["k"]);
     let kept = session.framed();
     assert_eq!(poll(&mut session), kept);
-    assert_eq!(lines(&session)[1], "6 polls before the last key");
+    assert_eq!(lines(&session)[1], "6 polls before key 3");
 }
 
 #[test]

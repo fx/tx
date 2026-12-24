@@ -970,10 +970,14 @@ fn turning(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-fn polled(page: &mut Page<'_>, shown: &Screen) -> Result<(Screen, u128), String> {
+fn polled(page: &mut Page<'_>, nth: u32) -> Result<(Screen, u128), String> {
     page.key(&letter("a").down)?;
-    let counted = page.until_screen("the polls to be counted anew", |screen| {
-        screen.text.get(1) != shown.text.get(1)
+    let answer = format!(" polls before key {nth}");
+    let counted = page.until_screen(&format!("the answer to key {nth}"), |screen| {
+        screen
+            .text
+            .get(1)
+            .is_some_and(|line| line.ends_with(&answer))
     })?;
     let polls = counted
         .text
@@ -1005,7 +1009,7 @@ fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let shown = page.shows("keeping")?;
     page.click()?;
     let started = Instant::now();
-    let (counted, first) = polled(&mut page, &shown)?;
+    let (counted, first) = polled(&mut page, 1)?;
     let before = settled_count(&mut page)?;
     thread::sleep(POLLED_FOR);
     let after = page.drawn()?;
@@ -1016,7 +1020,7 @@ fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             POLLED_FOR.as_millis()
         ));
     }
-    let (counted, last) = polled(&mut page, &counted)?;
+    let (counted, last) = polled(&mut page, 2)?;
     let around = started.elapsed().saturating_sub(POLLED_FOR).as_millis() / POLL.as_millis();
     let polls = last.saturating_sub(first);
     if polls < around + LEAST_POLLS {

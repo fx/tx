@@ -5,6 +5,7 @@ const DIGITS = 3;
 
 let polls = 0;
 let noted = 0;
+let pressed = 0;
 let keeping = true;
 let kept: Node | undefined;
 
@@ -43,11 +44,18 @@ const mode = (): string => {
   return "rebuilding: view returns a new description each time";
 };
 
+const tally = (): string => {
+  if (pressed === 0) {
+    return "no key pressed yet";
+  }
+  return `${noted} polls before key ${pressed}`;
+};
+
 const content = (): Node => ({
   type: "col",
   children: [
     { type: "text", text: mode(), variable: "strong" },
-    { type: "text", text: `${noted} polls before the last key` },
+    { type: "text", text: tally() },
     { type: "text", text: "k keep or rebuild   any other key count again", variable: "chrome" },
     { type: "box", title: "cells", children: Array.from({ length: ROWS }, (_, row) => line(row)) },
   ],
@@ -63,11 +71,12 @@ tx.mount({
     kept ??= frozen(content());
     return kept;
   },
-  key: (pressed: Key) => {
-    if (pressed.key === "k") {
+  key: ({ key }: Key) => {
+    if (key === "k") {
       keeping = !keeping;
     }
     noted = polls;
+    pressed += 1;
     kept = undefined;
   },
 });
