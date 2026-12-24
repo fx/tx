@@ -5,7 +5,7 @@
 When a plugin's `view` returns the very object it returned last time, and that object is frozen throughout, `tx` keeps the description it already has instead of copying, serializing, parsing and validating the object again. While the space, the shape of a cell and the pictures also stay the same, it keeps the frame too, and a result that changed nothing on screen draws nothing. Implements the reuse of a description in [UI: Screens](../specs/ui/index.md#screens).
 
 **Spec:** [UI](../specs/ui/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0091
 
 ## Motivation
@@ -92,12 +92,12 @@ This is one pull request. The rule lives in code that every target shares, and e
 
 ## Tasks
 
-- [ ] Reuse the description and the frame when `view` returns the same frozen object
-  - [ ] Judge what `view` returned in both isolates; tests for objects that are frozen, partly frozen, changed, equal, and returned through a promise
-  - [ ] Keep the description and the frame in the session, and send no update when a result changed nothing; tests for everything the host itself draws or answers
-  - [ ] Demonstration plugin `idle`, which polls while idle and switches between returning a kept description and building a new one
-  - [ ] Browser scenario under WebGPU and WebGL 2: polling draws no frame, a key shows new content, and a resize lays the screen out again
-  - [ ] The UI spec and `docs/manual/plugins.md`
+- [x] Reuse the description and the frame when `view` returns the same frozen object
+  - [x] Judge what `view` returned in both isolates; tests for objects that are frozen, partly frozen, changed, equal, and returned through a promise
+  - [x] Keep the description and the frame in the session, and send no update when a result changed nothing; tests for everything the host itself draws or answers
+  - [x] Demonstration plugin `idle`, which polls while idle and switches between returning a kept description and building a new one
+  - [x] Browser scenario under WebGPU and WebGL 2: polling draws no frame, a key shows new content, and a resize lays the screen out again
+  - [x] The UI spec and `docs/manual/plugins.md`
 
 ## Open Questions
 
