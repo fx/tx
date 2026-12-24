@@ -69,8 +69,30 @@ impl Git for SystemGit {
             .current_dir(directory)
             .env_clear()
             .envs(environment.iter())
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             .stdin(Stdio::null())
             .output()
+    }
+}
+
+pub fn ask(
+    git: &dyn Git,
+    directory: &Path,
+    arguments: &[&OsStr],
+    environment: &Environment,
+) -> Result<Vec<u8>, String> {
+    let output = match git.run(directory, arguments, environment) {
+        Ok(output) => output,
+        Err(error) => return Err(format!("git could not be started: {error}")),
+    };
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if message.is_empty() {
+        Err(format!("git failed with {}", output.status))
+    } else {
+        Err(message)
     }
 }
 
@@ -80,19 +102,8 @@ pub fn run(
     arguments: &[&OsStr],
     environment: &Environment,
 ) -> Result<String, String> {
-    let output = match git.run(directory, arguments, environment) {
-        Ok(output) => output,
-        Err(error) => return Err(format!("git could not be started: {error}")),
-    };
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
-    }
-    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    if message.is_empty() {
-        Err(format!("git failed with {}", output.status))
-    } else {
-        Err(message)
-    }
+    ask(git, directory, arguments, environment)
+        .map(|printed| String::from_utf8_lossy(&printed).into_owned())
 }
 
 pub fn args<'a>(arguments: &'a [&'a str]) -> Vec<&'a OsStr> {

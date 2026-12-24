@@ -6,7 +6,7 @@ use tx_market::{
     git::{Environment, Git},
     manifest::Manifest,
     provided::Graph,
-    retrieve::materialize,
+    retrieve::Target,
     select::{Selection, compatible, describe, select},
     store::{Installed, Kind, Store},
 };
@@ -302,37 +302,20 @@ impl Marketplace<'_> {
             Plan::Move { target, backward } => (target, backward),
         };
         self.blocked(&checkout, &head, &target, backward)?;
+        let label = checkout.label(&target)?;
+        let validated = Target::validate(&checkout, &target)
+            .map_err(|error| format!("{label} failed validation: {error}"))?;
+        validated
+            .bring(self.git, &self.store, &self.installed.path)
+            .map_err(|message| format!("cannot retrieve the files of {label}: {message}"))?;
+        checkout.hold(&head)?;
         checkout.move_to(&target)?;
-        match materialize(self.git, &self.installed.path, checkout.remote()) {
-            Ok(manifest) => {
-                let mut lines = detail;
-                lines.extend(self.withheld(&manifest));
-                Ok(Outcome::Applied(
-                    format!("updated to {}", checkout.label(&checkout.head()?)?),
-                    joined(lines),
-                ))
-            }
-            Err(error) => {
-                let restored = checkout.move_to(&head).map(|()| {
-                    drop(materialize(
-                        self.git,
-                        &self.installed.path,
-                        checkout.remote(),
-                    ));
-                });
-                Err(match restored {
-                    Ok(()) => format!(
-                        "{} failed validation: {error}; restored {}",
-                        checkout.label(&target)?,
-                        checkout.label(&head)?
-                    ),
-                    Err(message) => format!(
-                        "{} failed validation: {error}; restoring {head} failed too: {message}",
-                        checkout.label(&target)?
-                    ),
-                })
-            }
-        }
+        let mut lines = detail;
+        lines.extend(self.withheld(&validated.manifest));
+        Ok(Outcome::Applied(
+            format!("updated to {label}"),
+            joined(lines),
+        ))
     }
 }
 
@@ -347,6 +330,12 @@ impl Item for Marketplace<'_> {
             Kind::Reference(_) | Kind::Unrecognised => Outcome::Nothing(vec![
                 "a live reference is never fetched or moved".to_owned(),
             ]),
+        }
+    }
+
+    fn finish(&self) {
+        if self.installed.kind == Kind::Checkout && is_repository(&self.installed.path) {
+            drop(self.checkout().expire());
         }
     }
 }

@@ -21,6 +21,8 @@ pub mod git;
 pub mod launch;
 pub mod manifest;
 pub mod name;
+#[cfg(not(target_family = "wasm"))]
+mod objects;
 pub mod provided;
 #[cfg(not(target_family = "wasm"))]
 pub mod retrieve;

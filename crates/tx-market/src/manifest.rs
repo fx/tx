@@ -638,16 +638,20 @@ impl Manifest {
 
     pub fn check_files(&self, root: &Path) -> Result<(), ManifestError> {
         let resolved_root = resolve_root(root)?;
-        for (index, plugin) in self.plugins.iter().enumerate() {
-            for (field, path) in plugin.files() {
-                resolve_file(
-                    &resolved_root,
-                    &resolved_root.join(path),
-                    &format!("plugins[{index}].{field} {path:?}"),
-                )?;
-            }
+        for (field, path) in self.files() {
+            resolve_file(&resolved_root, &resolved_root.join(path), &field)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn files(&self) -> Vec<(String, &str)> {
+        let mut files = Vec::new();
+        for (index, plugin) in self.plugins.iter().enumerate() {
+            for (field, path) in plugin.files() {
+                files.push((format!("plugins[{index}].{field} {path:?}"), path));
+            }
+        }
+        files
     }
 
     pub fn load(root: &Path) -> Result<Self, ManifestError> {

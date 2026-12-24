@@ -1,4 +1,9 @@
-use std::{fs, os::unix::fs::symlink};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    os::unix::fs::symlink,
+    rc::Rc,
+};
 
 use tx_market::{launch::Offering, manifest::Manifest, provided::Graph, store::Store};
 
@@ -189,55 +194,416 @@ fn a_rewritten_upstream_blocks_and_other_marketplaces_still_update() {
     assert_eq!(sandbox.head("alpha"), alpha);
 }
 
+struct Watched {
+    git: Failing,
+    calls: Rc<RefCell<Vec<Vec<String>>>>,
+}
+
+fn watched(hook: impl Fn(&[String]) -> Option<String> + 'static) -> Watched {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&calls);
+    Watched {
+        git: Failing {
+            hook: Box::new(move |arguments| {
+                recorded.borrow_mut().push(arguments.to_vec());
+                hook(arguments)
+            }),
+        },
+        calls,
+    }
+}
+
+impl Watched {
+    fn called(&self, command: &str) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|arguments| arguments[0] == command)
+            .count()
+    }
+
+    fn update(&self, sandbox: &Sandbox, server: &Server) -> crate::support::Outcome {
+        let mut setup = Setup::new(sandbox, server);
+        setup.git = &self.git;
+        setup.run(&["tools"])
+    }
+}
+
+fn retrieved(full: bool, files: &[(&str, &str)]) -> Sandbox {
+    let sandbox = Sandbox::new();
+    let url = sandbox.remote("tools", files);
+    let mut arguments = vec!["add", "--approve"];
+    if full {
+        arguments.push("--full");
+    }
+    arguments.push(&url);
+    assert_eq!(sandbox.market(&arguments).code, 0);
+    sandbox
+}
+
+fn link(sandbox: &Sandbox, target: &str, path: &str) {
+    let path = sandbox.author("tools").join(path);
+    fs::create_dir_all(path.parent().expect("a parent")).expect("parent directories");
+    drop(fs::remove_file(&path));
+    symlink(target, path).expect("a link");
+}
+
 #[test]
-fn a_failed_validation_restores_the_commit() {
+fn a_target_that_fails_validation_is_never_checked_out() {
+    let entry = "plugins[0].entry \"plugins/notes/index.ts\"";
+    for (kind, cause) in [
+        ("json", "must be a JSON object".to_owned()),
+        ("absent", format!("{entry}: does not resolve to a file")),
+        ("nowhere", format!("{entry}: does not resolve to a file")),
+        ("repository", format!("{entry}: does not resolve to a file")),
+        ("cycle", format!("{entry}: does not resolve to a file")),
+        (
+            "outside",
+            format!("{entry}: resolves outside the marketplace"),
+        ),
+        (
+            "climbing",
+            format!("{entry}: resolves outside the marketplace"),
+        ),
+        ("within", format!("{entry}: does not resolve to a file")),
+        ("directory", format!("{entry}: is not a regular file")),
+        (
+            "slash",
+            "plugins[0].entry \"assets/big.bin/\": does not resolve to a file".to_owned(),
+        ),
+        (
+            "manifest",
+            ".tx/config.json: resolves outside the marketplace".to_owned(),
+        ),
+    ] {
+        for full in [false, true] {
+            let sandbox = retrieved(full, &borrowed(&files(&notes(""))));
+            let server = server();
+            let head = sandbox.head("tools");
+            let index = "plugins/notes/index.ts";
+            let mut changed = Vec::new();
+            match kind {
+                "json" => changed.push((MANIFEST, "[]")),
+                "absent" => {
+                    fs::remove_file(sandbox.author("tools").join(index)).expect("removed");
+                }
+                "nowhere" => link(&sandbox, "gone.ts", index),
+                "repository" => link(&sandbox, "../../.git/config", index),
+                "cycle" => link(&sandbox, "index.ts", index),
+                "outside" => link(&sandbox, "/etc/passwd", index),
+                "climbing" => link(&sandbox, "../../../tools/assets/big.bin", index),
+                "within" => link(&sandbox, "../../assets/big.bin/../big.bin", index),
+                "directory" => link(&sandbox, "../../assets", index),
+                "slash" => changed.push((
+                    MANIFEST,
+                    r#"{"plugins": [{"name": "notes", "entry": "assets/big.bin/"}]}"#,
+                )),
+                _ => link(&sandbox, "/etc/passwd", MANIFEST),
+            }
+            let target = sandbox.commit("tools", &changed);
+            let watched = watched(|_| None);
+            let outcome = watched.update(&sandbox, &server);
+            assert_eq!(outcome.code, 1, "{kind}: {outcome:?}");
+            assert_eq!(
+                outcome.err,
+                format!(
+                    "tx: tools: {} failed validation: invalid manifest .tx/config.json: {cause}\n",
+                    sandbox.label("tools", &target)
+                ),
+                "{kind}"
+            );
+            for command in ["checkout", "sparse-checkout", "read-tree", "update-ref"] {
+                assert_eq!(watched.called(command), 0, "{kind}: {command}");
+            }
+            assert_eq!(sandbox.head("tools"), head);
+        }
+    }
+}
+
+#[test]
+fn a_target_whose_manifest_cannot_be_read_fails() {
+    let sandbox = retrieved(false, &borrowed(&files(&notes(""))));
+    let server = server();
+    sandbox.commit("tools", &[("plugins/notes/index.ts", "")]);
+    let unread = watched(|arguments| (arguments[0] == "cat-file").then(|| "broken".to_owned()));
+    let outcome = unread.update(&sandbox, &server);
+    assert!(
+        outcome.err.ends_with(
+            "failed validation: invalid manifest .tx/config.json: .tx/config.json: cannot be read: broken\n"
+        ),
+        "{outcome:?}"
+    );
+    fs::remove_file(sandbox.author("tools").join(MANIFEST)).expect("removed");
+    sandbox.commit("tools", &[]);
+    let absent = sandbox.update(&server, &["tools"]);
+    assert!(
+        absent
+            .err
+            .ends_with("failed validation: no manifest at .tx/config.json\n"),
+        "{absent:?}"
+    );
+}
+
+#[test]
+fn every_file_a_target_needs_is_there_before_the_move() {
+    for linked in [false, true] {
+        let sandbox = retrieved(false, &borrowed(&files(&notes(""))));
+        let server = server();
+        let two = r#"{"plugins": [{"name": "notes", "entry": "plugins/notes/index.ts"}, {"name": "todo", "entry": "plugins/todo/index.ts"}]}"#;
+        if linked {
+            link(&sandbox, "../../assets/todo.ts", "plugins/todo/index.ts");
+        } else {
+            sandbox.commit("tools", &[("plugins/todo/index.ts", "export {};")]);
+        }
+        let next = sandbox.commit(
+            "tools",
+            &[
+                (MANIFEST, two),
+                ("plugins/notes/index.ts", "export const a = 1;"),
+                ("plugins/todo/more.ts", "export const b = 1;"),
+                ("plugins/shared.ts", "export const c = 1;"),
+                ("assets/todo.ts", "export {};"),
+            ],
+        );
+        let (remote, away) = (sandbox.path("remotes/tools.git"), sandbox.path("away.git"));
+        let watched = watched(move |arguments| {
+            if arguments[0] == "checkout" {
+                fs::rename(&remote, &away).expect("the remote goes away");
+            }
+            None
+        });
+        let outcome = watched.update(&sandbox, &server);
+        assert_eq!(outcome.code, 0, "{outcome:?}");
+        assert_eq!(watched.called("checkout"), 1);
+        assert_eq!(sandbox.head("tools"), next);
+        let checkout = sandbox.checkout("tools");
+        assert!(Manifest::load(&checkout).is_ok());
+        for path in ["plugins/todo/more.ts", "plugins/shared.ts"] {
+            assert!(checkout.join(path).is_file(), "{path}");
+        }
+        assert_eq!(checkout.join("assets/big.bin").exists(), linked);
+        assert_eq!(
+            sandbox.git(&checkout, &["status", "--porcelain"]),
+            "",
+            "{linked}"
+        );
+        let staged = fs::read_dir(sandbox.path("data/tx/marketplaces"))
+            .expect("the marketplaces")
+            .count();
+        assert_eq!(staged, 1);
+    }
+}
+
+#[test]
+fn a_target_with_linked_files_is_accepted() {
+    for full in [false, true] {
+        for kind in [
+            "manifest",
+            "entry",
+            "directory",
+            "dotted",
+            "climbing",
+            "inner",
+            "chained",
+            "newline",
+            "spaced",
+        ] {
+            let sandbox = retrieved(full, &borrowed(&files(&notes(""))));
+            let server = server();
+            let entry =
+                |path: &str| format!(r#"{{"plugins": [{{"name": "notes", "entry": "{path}"}}]}}"#);
+            let source = ("library/notes.ts", "export const a = 1;");
+            let next = match kind {
+                "manifest" => {
+                    link(&sandbox, "../meta/config.json", MANIFEST);
+                    sandbox.commit("tools", &[("meta/config.json", &entry(source.0)), source])
+                }
+                "entry" => {
+                    link(&sandbox, "../../library/notes.ts", "plugins/notes/index.ts");
+                    sandbox.commit("tools", &[source])
+                }
+                "directory" => {
+                    link(&sandbox, "library", "linked");
+                    sandbox.commit("tools", &[(MANIFEST, &entry("linked/notes.ts")), source])
+                }
+                "dotted" => sandbox.commit(
+                    "tools",
+                    &[(MANIFEST, &entry("./library//notes.ts")), source],
+                ),
+                "climbing" => sandbox.commit(
+                    "tools",
+                    &[(MANIFEST, &entry("plugins/../library/notes.ts")), source],
+                ),
+                "inner" => {
+                    link(&sandbox, "./library/./notes.ts", "linked.ts");
+                    sandbox.commit("tools", &[(MANIFEST, &entry("./linked.ts")), source])
+                }
+                "chained" => {
+                    link(&sandbox, "../deep/folder", "plugins/linked");
+                    link(&sandbox, "../../library", "deep/folder/further");
+                    link(
+                        &sandbox,
+                        "further/../library/notes.ts",
+                        "deep/folder/index.ts",
+                    );
+                    sandbox.commit(
+                        "tools",
+                        &[(MANIFEST, &entry("plugins/linked/index.ts")), source],
+                    )
+                }
+                "newline" => sandbox.commit(
+                    "tools",
+                    &[
+                        (MANIFEST, &entry("some\\nlibrary/the\\nnotes.ts")),
+                        ("some\nlibrary/the\nnotes.ts", source.1),
+                    ],
+                ),
+                _ => sandbox.commit(
+                    "tools",
+                    &[
+                        (MANIFEST, &entry("library /notes.ts")),
+                        ("library /notes.ts", source.1),
+                    ],
+                ),
+            };
+            let outcome = sandbox.update(&server, &["tools"]);
+            assert_eq!(outcome.code, 0, "{kind}, full {full}: {outcome:?}");
+            assert_eq!(sandbox.head("tools"), next);
+            let checkout = sandbox.checkout("tools");
+            assert!(Manifest::load(&checkout).is_ok(), "{kind}, full {full}");
+            if kind == "dotted" {
+                assert_eq!(checkout.join("assets").exists(), full);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reduced_target_that_cannot_be_brought_falls_back_to_the_complete_tree() {
+    let two = r#"{"plugins": [{"name": "notes", "entry": "plugins/todo/index.ts"}]}"#;
+    for refused in [vec!["sparse-checkout", "add"], vec!["read-tree"]] {
+        let sandbox = retrieved(false, &borrowed(&files(&notes(""))));
+        let server = server();
+        let head = sandbox.head("tools");
+        let next = sandbox.commit(
+            "tools",
+            &[(MANIFEST, two), ("plugins/todo/index.ts", "export {};")],
+        );
+        let hopeless = watched(|arguments| {
+            matches!(arguments[0].as_str(), "sparse-checkout" | "read-tree")
+                .then(|| "no such blob".to_owned())
+        });
+        let failed = hopeless.update(&sandbox, &server);
+        assert_eq!(
+            failed.err,
+            format!(
+                "tx: tools: cannot retrieve the files of {}: no such blob\n",
+                sandbox.label("tools", &next)
+            )
+        );
+        assert_eq!(sandbox.head("tools"), head);
+        assert_eq!(hopeless.called("checkout"), 0);
+        let failures = Cell::new(1);
+        let once = watched(move |arguments| {
+            let fails = arguments
+                .iter()
+                .take(refused.len())
+                .eq(refused.iter().copied())
+                && failures.replace(0) > 0;
+            fails.then(|| "unsupported".to_owned())
+        });
+        let outcome = once.update(&sandbox, &server);
+        assert_eq!(outcome.code, 0, "{outcome:?}");
+        assert_eq!(sandbox.head("tools"), next);
+        let checkout = sandbox.checkout("tools");
+        assert!(checkout.join("assets/big.bin").is_file());
+        let later = sandbox.commit("tools", &[("assets/more.bin", "more")]);
+        assert_eq!(sandbox.update(&server, &["tools"]).code, 0);
+        assert_eq!(sandbox.head("tools"), later);
+        assert!(checkout.join("assets/more.bin").is_file());
+    }
+}
+
+#[test]
+fn an_untracked_file_in_a_directory_new_to_the_target_is_kept() {
+    let sandbox = retrieved(false, &borrowed(&files(&notes(""))));
+    let server = server();
+    let head = sandbox.head("tools");
+    let two = r#"{"plugins": [{"name": "notes", "entry": "plugins/todo/index.ts"}]}"#;
+    sandbox.commit(
+        "tools",
+        &[(MANIFEST, two), ("plugins/todo/index.ts", "export {};")],
+    );
+    let mine = sandbox.checkout("tools").join("plugins/todo/index.ts");
+    fs::create_dir_all(mine.parent().expect("a parent")).expect("a directory");
+    fs::write(&mine, "mine").expect("an untracked file");
+    let outcome = sandbox.update(&server, &["tools"]);
+    assert!(
+        outcome
+            .err
+            .contains("blocked: the untracked plugins/todo/index.ts in the way of "),
+        "{outcome:?}"
+    );
+    assert_eq!(fs::read_to_string(&mine).expect("the file"), "mine");
+    assert_eq!(sandbox.head("tools"), head);
+}
+
+#[test]
+fn bringing_a_target_leaves_a_submodule_where_it_is() {
     let sandbox = Sandbox::new();
     let server = server();
-    sandbox.install("tools", &borrowed(&files(&notes(""))));
-    let head = sandbox.head("tools");
-    let broken = sandbox.commit("tools", &[(MANIFEST, "[]")]);
-    let outcome = sandbox.update(&server, &[]);
-    assert_eq!(outcome.code, 1, "{outcome:?}");
+    let module = "plugins/notes/module";
+    let part = sandbox.remote("part", &[("a.ts", "export {};")]);
+    let first = sandbox.head_of_author("part");
+    let second = sandbox.commit("part", &[("b.ts", "export {};")]);
+    let allowed = "[protocol \"file\"]\n\tallow = always\n";
+    fs::write(sandbox.path("gitconfig"), allowed).expect("a Git configuration");
+    let url = sandbox.remote("tools", &borrowed(&files(&notes(""))));
+    let author = sandbox.author("tools");
+    sandbox.git(&author, &["submodule", "--quiet", "add", &part, module]);
+    sandbox.git(&author.join(module), &["checkout", "--quiet", &first]);
+    sandbox.commit("tools", &[]);
+    assert_eq!(sandbox.market(&["add", "--approve", &url]).code, 0);
+    let checkout = sandbox.checkout("tools");
+    sandbox.git(&checkout, &["submodule", "--quiet", "update", "--init"]);
+    sandbox.git(&author.join(module), &["checkout", "--quiet", &second]);
+    sandbox.commit("tools", &[]);
+    sandbox.git(&checkout, &["config", "submodule.recurse", "true"]);
+    let watched = watched(|arguments| (arguments[0] == "checkout").then(|| "refused".to_owned()));
+    let outcome = watched.update(&sandbox, &server);
+    assert_eq!(outcome.err, "tx: tools: refused\n");
+    assert_eq!(watched.called("read-tree"), 1);
     assert_eq!(
-        outcome.err,
-        format!(
-            "tx: tools: {} failed validation: invalid manifest .tx/config.json: must be a JSON object; restored {}\n",
-            sandbox.label("tools", &broken),
-            sandbox.label("tools", &head)
-        )
+        sandbox.git(&checkout.join(module), &["rev-parse", "HEAD"]),
+        first
     );
-    assert_eq!(sandbox.head("tools"), head);
-    assert!(
-        sandbox
-            .checkout("tools")
-            .join("plugins/notes/index.ts")
-            .is_file()
-    );
-    let missing = sandbox.commit(
+    assert!(!checkout.join(module).join("b.ts").exists());
+}
+
+#[test]
+fn a_replacement_ref_is_ignored() {
+    let sandbox = retrieved(false, &borrowed(&files(&notes(""))));
+    let server = server();
+    let next = sandbox.commit(
         "tools",
-        &[(MANIFEST, &notes("")), ("plugins/notes/index.ts", "")],
+        &[("plugins/notes/index.ts", "export const a = 1;")],
     );
-    fs::remove_file(sandbox.author("tools").join("plugins/notes/index.ts")).expect("removed");
-    let gone = sandbox.commit("tools", &[]);
-    drop(missing);
-    let failing = Failing {
-        hook: Box::new(move |arguments| {
-            (arguments.first().map(String::as_str) == Some("checkout")
-                && arguments.last().map(String::as_str) != Some(gone.as_str()))
-            .then(|| "cannot check out".to_owned())
-        }),
-    };
-    let mut setup = Setup::new(&sandbox, &server);
-    setup.git = &failing;
-    let restoring = setup.run(&[]);
-    assert!(
-        restoring
-            .err
-            .contains("failed validation: invalid manifest .tx/config.json: plugins[0].entry")
-            && restoring
-                .err
-                .contains(&format!("; restoring {head} failed too: cannot check out")),
-        "{restoring:?}"
+    let checkout = sandbox.checkout("tools");
+    sandbox.git(&checkout, &["fetch", "--quiet", "origin"]);
+    let other = sandbox.path("other");
+    fs::write(&other, "{").expect("a file");
+    let other = other.display().to_string();
+    let other = sandbox.git(&checkout, &["hash-object", "-w", &other]);
+    for path in [MANIFEST, "plugins/notes/index.ts"] {
+        let replaced = sandbox.git(&checkout, &["rev-parse", &format!("{next}:{path}")]);
+        sandbox.git(&checkout, &["replace", &replaced, &other]);
+    }
+    let outcome = sandbox.update(&server, &["tools"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert_eq!(sandbox.head("tools"), next);
+    assert_eq!(
+        fs::read_to_string(checkout.join("plugins/notes/index.ts")).expect("the entry"),
+        "export const a = 1;"
     );
 }
 

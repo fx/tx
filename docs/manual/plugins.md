@@ -93,7 +93,7 @@ Everything `tx` keeps on the desktop lives in one directory: `$XDG_DATA_HOME/tx`
   removed/                 values of removed marketplaces, until they are deleted
 ```
 
-A pin is kept in its checkout's Git configuration, so it goes with the marketplace. `tx --help` and `tx --version` create nothing.
+A pin is kept in its checkout's Git configuration, so it goes with the marketplace. A commit that an update moved a checkout away from is kept in the checkout for 7 days, and then until the end of the next `tx update` of that marketplace. `tx --help` and `tx --version` create nothing.
 
 ### Versions and pins
 
@@ -135,7 +135,7 @@ tx update tools
 
 ### Marketplaces
 
-A cloned marketplace is fetched from its recorded remote and moved to its target commit, then validated as it was when added; a commit that fails validation is undone and reported as failed. A local reference is reported as `live` and never touched.
+A cloned marketplace is fetched from its recorded remote, and its target commit is validated as it was when added; only then does the checkout move to it. A commit that fails validation is reported as failed, and the checkout stays where it was. A local reference is reported as `live` and never touched.
 
 - **Unpinned** marketplaces track the remote's default branch and only move forward. A checkout whose commit is not an ancestor of the target, as after a force push, is reported as blocked.
 - **Pinned** marketplaces move to what their pin resolves to, in either direction. When the pin is a tag and the remote publishes a higher release tag, the detail says so without moving you.

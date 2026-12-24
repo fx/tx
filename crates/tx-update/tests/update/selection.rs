@@ -335,3 +335,40 @@ fn a_pin_is_never_reselected() {
     );
     assert_eq!(sandbox.head("tools"), pinned);
 }
+
+#[test]
+fn a_linked_manifest_that_needs_a_later_tx_leads_to_a_compatible_version() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let url = initial(&sandbox, &declaring("1.4.0", ">=3.0.0 <4.0.0", &[]));
+    assert_eq!(sandbox.market(&["add", "--approve", &url]).code, 0);
+    let supported = sandbox.commit(
+        "tools",
+        &[(MANIFEST, &declaring("1.5.0", ">=3.1.0 <4.0.0", &[]))],
+    );
+    let author = sandbox.author("tools");
+    std::fs::remove_file(author.join(MANIFEST)).expect("the manifest is replaced");
+    std::os::unix::fs::symlink("../meta/config.json", author.join(MANIFEST)).expect("a link");
+    sandbox.commit(
+        "tools",
+        &[(
+            "meta/config.json",
+            &declaring(
+                "2.0.0",
+                "^4.0.0",
+                &[("1.5.0", &supported, ">=3.1.0 <4.0.0")],
+            ),
+        )],
+    );
+    let detail = "2.0.0 requires tx ^4.0.0; 1.5.0 is the newest version supporting tx 3.2.0\n";
+    let dry = sandbox.update(&server, &["tools", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{dry:?}");
+    assert!(dry.out.ends_with(detail), "{dry:?}");
+    let outcome = sandbox.update(&server, &["tools"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert!(outcome.out.ends_with(detail), "{outcome:?}");
+    assert_eq!(sandbox.head("tools"), supported);
+    let added = sandbox.market(&["add", "--approve", "--name", "again", &url]);
+    assert_eq!(added.code, 0, "{added:?}");
+    assert_eq!(sandbox.head("again"), supported);
+}

@@ -1,7 +1,7 @@
 use crate::{
     checkout::Checkout,
     compatibility::unsatisfied,
-    manifest::{Manifest, Release},
+    manifest::{Manifest, ManifestError, Release},
     version::Version,
 };
 
@@ -56,9 +56,13 @@ fn usable(checkout: &Checkout<'_>, release: &Release, running: &str) -> Result<(
             release.commit
         ));
     }
-    let manifest = checkout
-        .manifest_at(&release.commit)
-        .map_err(|problem| format!("{claim}, but the manifest of its commit {problem}"))?;
+    let manifest = checkout.manifest_at(&release.commit).map_err(|error| {
+        let problem = match error {
+            ManifestError::Content(_) => "is invalid",
+            ManifestError::Missing | ManifestError::Path(_) => "cannot be read",
+        };
+        format!("{claim}, but the manifest of its commit {problem}: {error}")
+    })?;
     match unsatisfied(&manifest, running) {
         None => Ok(()),
         Some(range) => Err(format!("{claim}, but its commit declares tx {range}")),

@@ -56,6 +56,7 @@ pub enum Outcome {
 pub trait Item {
     fn report(&self) -> &Report;
     fn apply(&mut self) -> Outcome;
+    fn finish(&self) {}
 }
 
 pub struct Context<'a> {
@@ -182,20 +183,20 @@ pub fn run(arguments: &[OsString], context: &mut Context<'_>) -> u8 {
         return u8::from(failed);
     }
     for item in &mut items {
-        if item.report().failure.is_some() {
-            continue;
-        }
         let name = item.report().name.clone();
-        match item.apply() {
-            Outcome::Applied(summary, lines) => {
+        let outcome = item.report().failure.is_none().then(|| item.apply());
+        item.finish();
+        match outcome {
+            None => {}
+            Some(Outcome::Applied(summary, lines)) => {
                 line(*out, &format!("{name}: {summary}"));
                 details(*out, &lines);
             }
-            Outcome::Nothing(lines) => {
+            Some(Outcome::Nothing(lines)) => {
                 line(*out, &format!("{name}: nothing applied"));
                 details(*out, &lines);
             }
-            Outcome::Failed(message) => {
+            Some(Outcome::Failed(message)) => {
                 failed = true;
                 line(*err, &format!("tx: {name}: {message}"));
             }
