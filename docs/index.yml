@@ -740,3 +740,10 @@ changes:
     spec: updates
     status: draft
     depends_on: ["0087"]
+  - id: "0090"
+    name: compress-answers
+    path: changes/0090-compress-answers.md
+    description: Let an answer to an HTTP request ask for its body to be compressed with gzip, streamed chunks included without delay
+    spec: plugin-system
+    status: draft
+    depends_on: ["0085"]
