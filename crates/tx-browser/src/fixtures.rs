@@ -1225,6 +1225,11 @@ tx.stopping(async () => {
 
 const CRASH: &str = "const reason = \"broken on purpose\";\nthrow new Error(reason);\n";
 
+const SEPARATED: &str =
+    "export const text = `one\u{2028}two\u{2028}three`;\nimport \"./lib.ts\";\n";
+const SEPARATED_LIB: &str =
+    "const reason = \"thrown after line separators\";\nthrow new Error(reason);\n";
+
 const SPIN: &str = r#"let spins = 0;
 
 tx.mount({
@@ -1423,6 +1428,7 @@ fn listed() -> Value {
         { "name": "drawn", "entry": DRAWN },
         { "name": "sizing", "entry": SIZING },
         { "name": "crash", "entry": "crash/index.ts" },
+        { "name": "separated", "entry": "separated/index.ts" },
         { "name": "spin", "entry": "spin/index.ts" },
         { "name": "turning", "entry": "turning/index.ts" },
         { "name": "probe", "entry": "probe/index.ts" },
@@ -1452,7 +1458,7 @@ impl Deployment {
             demo: repository.join("plugins/demo"),
         };
         let fixtures = deployment.marketplace(MARKETPLACE);
-        let files: [(&str, Vec<u8>); 26] = [
+        let files: [(&str, Vec<u8>); 28] = [
             (".tx/config.json", listed().to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
@@ -1462,6 +1468,8 @@ impl Deployment {
             (SIZING, SIZED.into()),
             ("sizing/held.png", held()?),
             ("crash/index.ts", CRASH.into()),
+            ("separated/index.ts", SEPARATED.into()),
+            ("separated/lib.ts", SEPARATED_LIB.into()),
             ("spin/index.ts", SPIN.into()),
             ("turning/index.ts", TURNING.into()),
             ("probe/index.ts", PROBE.into()),
