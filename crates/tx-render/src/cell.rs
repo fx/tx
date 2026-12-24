@@ -1,3 +1,4 @@
+use gpui::ScrollDelta;
 use tx_ui::Spot;
 
 const FALLBACK_ADVANCE: f32 = 0.6;
@@ -45,6 +46,14 @@ impl Cell {
         };
         (spot.column < grid.columns && spot.row < grid.rows).then_some(spot)
     }
+
+    #[must_use]
+    pub fn turned(self, delta: ScrollDelta) -> f64 {
+        match delta {
+            ScrollDelta::Lines(lines) => -f64::from(lines.y),
+            ScrollDelta::Pixels(pixels) => -f64::from(pixels.y) / f64::from(self.height),
+        }
+    }
 }
 
 fn fit(extent: f32, step: f32) -> u16 {
@@ -59,9 +68,25 @@ fn fit(extent: f32, step: f32) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{ScrollDelta, point, px};
     use tx_ui::Spot;
 
     use super::{Cell, Grid};
+
+    #[test]
+    fn a_wheel_s_lines_are_rows_and_its_pixels_are_measured_in_cells_towards_the_end() {
+        let cell = Cell::new(Some(8.0), 14.0, 20.0);
+        for (delta, rows) in [
+            (ScrollDelta::Lines(point(0.0, -3.0)), 3.0),
+            (ScrollDelta::Lines(point(0.0, 0.5)), -0.5),
+            (ScrollDelta::Pixels(point(px(0.0), px(-20.0))), 1.0),
+            (ScrollDelta::Pixels(point(px(0.0), px(5.0))), -0.25),
+            (ScrollDelta::Lines(point(4.0, 0.0)), 0.0),
+            (ScrollDelta::Pixels(point(px(40.0), px(0.0))), 0.0),
+        ] {
+            assert_eq!(cell.turned(delta), rows, "{delta:?}");
+        }
+    }
 
     #[test]
     fn a_position_falls_in_the_cell_that_holds_it_or_in_none() {
