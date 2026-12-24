@@ -363,7 +363,7 @@ interface Screen {
 - A key, paste or pointer event that `tx` finds waiting behind results is handled before the redraw those results ask for. It is judged against the description still on screen, except that a dialog one of those results has asked for is open at once and takes the input, and the redraw that answers it shows the results too. Input behind more messages than `tx` can look through in 16 milliseconds waits for one redraw first.
 - A key pressed while one of your handlers or `view` is running still waits for it to finish, so keep both short.
 
-If nothing you show has changed, return the object you returned the last time. When that object is frozen throughout, `tx` keeps the description it has instead of reading the object again, so a plugin that polls while idle costs almost nothing to redraw, however large its screen. Freeze it with a helper such as this one, which keeps the type of what it is given:
+If nothing you show has changed, return the object you returned the last time. When that object is frozen throughout, `tx` keeps the description it has instead of reading the object's members again, so a plugin that polls while idle costs almost nothing to redraw, however large its screen. Freeze it with a helper such as this one, which keeps the type of what it is given:
 
 ```ts
 const frozen = <T>(value: T): T => {
@@ -394,7 +394,7 @@ tx.mount({
 You can rely on this, on the desktop and on the web:
 
 - The object must be the very one `view` returned the last time. One that is equal but new is read in full.
-- *Frozen throughout* means that the object and every object and array in it are frozen, and that none of them has a getter or a hole. `Object.freeze` on the root alone is not enough.
+- *Frozen throughout* means that the object and every object and array in it are frozen, and that every member and element is a value the object or array itself holds, so there is no getter, no setter and no hole. `Object.freeze` on the root alone is not enough.
 - An object that is not frozen throughout is read again each time, even when it is the same one. A plugin that changes its tree in place and returns it again works as it always has. `tx` never freezes what you return.
 - `view` is still called every time, with the space the plugin has. If your description depends on the space, build a new one when `size` changes.
 - What `tx` itself draws keeps changing over a kept description: spinners turn, dialogs open, move and close, images appear when they load, and a resize lays the description out again.

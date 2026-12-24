@@ -8,8 +8,8 @@ use tx_plugin::{
     Settlement, Stopping, block_on,
 };
 use tx_ui::{
-    Approval, Dimensions, Directory, First, Frame, Home, Inbox, Launch, Message, Modifiers,
-    Opening, Pointed, Sessions, Size, Start, Update, Waited, Waiting, press, serve,
+    Approval, Dimensions, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening,
+    Pointed, Recorded, Sessions, Size, Start, Update, Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -88,7 +88,7 @@ struct World {
     courier: &'static str,
     passed: Option<usize>,
     viewed: Viewed,
-    frames: Vec<Frame>,
+    updates: Vec<Update>,
 }
 
 impl World {
@@ -388,7 +388,7 @@ fn world() -> World {
         courier: FIRST,
         passed: None,
         viewed: Viewed::Afresh,
-        frames: Vec::new(),
+        updates: Vec::new(),
     }
 }
 
@@ -439,7 +439,7 @@ fn served_when(
         &mut Script(Rc::clone(&shared)),
         &mut |update: Update| {
             let mut world = shared.borrow_mut();
-            world.frames.push(update.frame.clone());
+            world.updates.push(update.clone());
             if std::mem::replace(&mut started, true) {
                 let line = sent(&update);
                 world.log.push(line);
@@ -479,13 +479,9 @@ fn results_waiting_behind_other_messages_are_delivered_before_one_description() 
 }
 
 fn kept(world: World, steps: Vec<Step>) -> Vec<String> {
-    kept_when(false, world, steps)
-}
-
-fn kept_when(driven: bool, world: World, steps: Vec<Step>) -> Vec<String> {
     let mut script = vec![act(|world| world.viewed = Viewed::Unchanged)];
     script.extend(steps);
-    served_when(driven, world, |_| script).log
+    logged(world, script)
 }
 
 #[test]
@@ -546,8 +542,13 @@ fn a_pointer_event_and_a_key_that_change_nothing_are_answered_with_the_same_fram
             "send first 0, answered",
         ]
     );
-    assert_eq!(served.frames.len(), 3);
-    assert!(served.frames.iter().all(|frame| *frame == served.frames[0]));
+    assert_eq!(served.updates.len(), 3);
+    assert!(
+        served
+            .updates
+            .iter()
+            .all(|update| update.frame == served.updates[0].frame)
+    );
 }
 
 #[test]
@@ -575,8 +576,8 @@ fn a_reloaded_plugin_never_shows_the_frame_it_had_before() {
         press("f8", None, Modifiers::default()).expect("a key"),
     )));
     let served = served(world(), |_| script);
-    let last = served.frames.last().expect("an update");
-    assert_ne!(last, &served.frames[0]);
+    let last = &served.updates.last().expect("an update").frame;
+    assert_ne!(last, &served.updates[0].frame);
     assert_eq!(last.text().concat(), "");
 }
 
@@ -612,19 +613,51 @@ fn a_view_unchanged_before_anything_was_described_draws_an_empty_screen() {
 
 #[test]
 fn what_waits_to_be_handed_over_is_sent_with_an_unchanged_description() {
-    let clipboard = Effect::Clipboard(String::from("copied"));
-    let address = Effect::Browse(String::from("https://example.com/"));
-    for (effect, driven) in [
-        (clipboard.clone(), false),
-        (address.clone(), false),
-        (clipboard, true),
-        (address, true),
+    let text = || String::from("copied");
+    let address = || String::from("https://example.com/");
+    for (effect, driven, clipboard, open, recorded) in [
+        (
+            Effect::Clipboard(text()),
+            false,
+            Some(text()),
+            vec![],
+            vec![],
+        ),
+        (
+            Effect::Browse(address()),
+            false,
+            None,
+            vec![address()],
+            vec![],
+        ),
+        (
+            Effect::Clipboard(text()),
+            true,
+            None,
+            vec![],
+            vec![Recorded::Clipboard(text())],
+        ),
+        (
+            Effect::Browse(address()),
+            true,
+            None,
+            vec![],
+            vec![Recorded::Open(address())],
+        ),
     ] {
-        let handing = act(|world| world.effects.push(effect));
-        assert_eq!(
-            kept_when(driven, world(), vec![handing, Step::Result]),
-            ["deliver 1", "first view", "send first 0"]
-        );
+        let served = served_when(driven, world(), |_| {
+            vec![
+                act(|world| world.viewed = Viewed::Unchanged),
+                act(|world| world.effects.push(effect)),
+                Step::Result,
+            ]
+        });
+        assert_eq!(served.log, ["deliver 1", "first view", "send first 0"]);
+        assert_eq!(served.updates.len(), 2);
+        let handed = &served.updates[1];
+        assert_eq!(handed.clipboard, clipboard);
+        assert_eq!(handed.open, open);
+        assert_eq!(handed.recorded, recorded);
     }
 }
 
