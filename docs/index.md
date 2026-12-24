@@ -56,6 +56,7 @@
 | 0084 | [Slow a Stream to Its Reader](changes/0084-slow-a-stream-to-its-reader.md) | [Plugin System](specs/plugin-system/) | draft | 0065 |
 | 0085 | [Let Plugins Accept HTTP Requests](changes/0085-let-plugins-accept-http-requests.md) | [Plugin System](specs/plugin-system/) | draft | 0053, 0074, 0084 |
 | 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | draft | 0051, 0052, 0060 |
+| 0087 | [Read Installed Marketplaces](changes/0087-read-installed-marketplaces.md) | [Plugin System](specs/plugin-system/) | draft | 0058, 0086 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
