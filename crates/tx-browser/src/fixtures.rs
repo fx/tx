@@ -778,11 +778,17 @@ tx.mount({
     type: "col",
     children: [
       {
-        type: "row",
-        click: "row",
+        type: "col",
+        wheel: "list",
         children: [
-          { type: "text", text: " inner ", click: "inner", round: true, bg: "#334455" },
-          { type: "text", text: " outer row", grow: true },
+          {
+            type: "row",
+            click: "row",
+            children: [
+              { type: "text", text: " inner ", click: "inner", round: true, bg: "#334455" },
+              { type: "text", text: " outer row", grow: true },
+            ],
+          },
         ],
       },
       { type: "text", text: inside ? "inside zone" : "outside zone", hover: "zone", width: 12 },
@@ -797,7 +803,8 @@ tx.mount({
   },
   event: (happened: NodeEvent) => {
     const count = happened.type === "click" ? `x${happened.count}` : "";
-    seen.push(`${happened.type}:${happened.id}${count}`);
+    const rows = happened.type === "wheel" ? `x${happened.rows}` : "";
+    seen.push(`${happened.type}:${happened.id}${count}${rows}`);
     if (happened.type === "enter") {
       inside = true;
     }
