@@ -20,7 +20,7 @@ specs:
     status: active
   - name: plugin-system
     path: specs/plugin-system/
-    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
+    description: Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments.
     status: active
   - name: theming
     path: specs/theming/
@@ -698,3 +698,24 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0062"]
+  - id: "0084"
+    name: slow-a-stream-to-its-reader
+    path: changes/0084-slow-a-stream-to-its-reader.md
+    description: Stop reading a streamed tx.fetch body while a full bound of it waits for the plugin, and read on once the plugin takes some, so the server is slowed to the plugin's pace, on the web as far as the browser slows it, and a stream no longer fails for being read slowly
+    spec: plugin-system
+    status: draft
+    depends_on: ["0065"]
+  - id: "0086"
+    name: let-a-plugin-declare-a-browser-module
+    path: changes/0086-let-a-plugin-declare-a-browser-module.md
+    description: Let a manifest name a plugin's browser module, style sheets and type declarations in web, beside or in place of entry, for web pages tx does not draw; the host installs, checks and updates those files and never runs them, and a plugin with no entry has no screen or command and offers no functions to tx.use
+    spec: plugin-system
+    status: draft
+    depends_on: ["0051", "0052", "0060"]
+  - id: "0088"
+    name: carry-arguments-in-a-web-address
+    path: changes/0088-carry-arguments-in-a-web-address.md
+    description: Let a web address give arguments to the plugin it names in repeated arg parameters, handed to its screen as arguments of the command line are, through an approval request too, approving nothing and standing in for no key press
+    spec: architecture
+    status: draft
+    depends_on: ["0050"]

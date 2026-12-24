@@ -6,7 +6,7 @@
 
 On the desktop the same executable is also a command-line tool: host commands manage marketplaces and updates without opening a window, and a plugin MAY offer a headless command that reads arguments and standard input, writes standard output, and sets an exit code.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work; [Change 0075](../../changes/0075-drive-tx-without-a-window.md) plans driving `tx` without a window, tracing the window, the driven tests and release check, and the site's `llms.txt`.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. Changes [0047](../../changes/0047-bootstrap-the-v3-host.md), [0050](../../changes/0050-add-the-web-target.md), [0052](../../changes/0052-add-the-launch-surface.md) and [0059](../../changes/0059-release-3-0-0.md) plan the work; [Change 0075](../../changes/0075-drive-tx-without-a-window.md) plans driving `tx` without a window, tracing the window, the driven tests and release check, and the site's `llms.txt`, and [Change 0088](../../changes/0088-carry-arguments-in-a-web-address.md) plans arguments in a web address.
 
 ## Background
 
@@ -15,7 +15,7 @@ The design rests on four decisions, each exercised by a prototype built outside 
 - A Rust host renders with a GPU-accelerated UI framework that targets Linux, macOS, Windows and the web from one codebase.
 - Plugins are TypeScript, have their types stripped by the host, and run in an embedded JavaScript engine on the desktop and in a dedicated worker on the web.
 - A plugin never touches the renderer. It returns a plain description of its screen — a tree of text, rows, columns, boxes and images measured in character cells — and the host draws it.
-- A plugin starts with no access to files, the network, processes or the clipboard, and receives only what the host hands it.
+- The code of a plugin that the host runs starts with no access to files, the network, processes or the clipboard, and receives only what the host hands it.
 
 The prototype was run on Linux (Wayland) and in Chromium with WebGPU. It rendered the same plugin on both, delivered keys, reloaded an edited plugin without restarting, showed a plugin's exception without taking the host down, stopped a plugin that never returned, copied text to the clipboard, and drew vector and raster images. It did not cover touch input, any browser other than Chromium, Android, iOS, macOS or Windows.
 
@@ -28,7 +28,7 @@ Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and
 - `tx` MUST be an application that renders its own interface as a grid of monospace cells. It MUST NOT require a terminal emulator to display that interface.
 - The host's own screens MUST be only the approval screen and its diagnostics: the screens that approve or report on plugins, which no plugin may do. Every other screen, the home screen included, MUST be supplied by a plugin through the contract [Plugin System](../plugin-system/) and [UI](../ui/) define.
 - The interface MUST be fully operable from the keyboard on the desktop and on the web. Pointer input is additional: the host's own screens and every node whose spec says it answers keys MUST work without it, and a plugin is asked to keep a key for whatever it offers a click for, under [UI: Pointer Input](../ui/index.md#pointer-input).
-- The same plugin source MUST run unmodified on every supported platform. Where a platform cannot provide something a plugin asks for, the difference MUST surface as a refused capability under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), never as a second plugin API.
+- The same plugin source, the file its `entry` names and what that imports, MUST run unmodified on every supported platform. A browser module, under [Plugin System: Browser Modules](../plugin-system/index.md#browser-modules), is for pages `tx` does not draw and is not part of this rule. Where a platform cannot provide something a plugin asks for, the difference MUST surface as a refused capability under [Plugin System: Capabilities](../plugin-system/index.md#capabilities), never as a second plugin API.
 - A failure in one plugin MUST NOT terminate the application, corrupt another plugin's screen, or prevent another plugin from running.
 
 #### Scenario: One plugin, two platforms
@@ -53,7 +53,7 @@ This section applies to the desktop executable. The web target has no command li
 - `--help` MUST print root usage to standard output and exit successfully. Root usage MUST list the host commands and the name of every installed plugin, with the description its manifest declares when it declares one.
 - The host MUST reserve the names `marketplace`, `update` and `drive` for its own commands, owned by [Plugin System](../plugin-system/), [Updates](../updates/) and [Driving Without a Window](#driving-without-a-window). Host commands MUST run without opening a window and MUST NOT require a display.
 - Any other first argument MUST name an installed plugin. Every argument after the name belongs to that plugin, including arguments that look like options; the host MUST NOT interpret them.
-- When the named plugin offers a command, `tx <plugin> [arguments]` MUST run that command headless under [Plugin System: Plugin Commands](../plugin-system/index.md#plugin-commands). When it offers only a screen, the same invocation MUST open the application on that screen and hand it the arguments. A plugin that offers neither MUST be reported as an error.
+- When the named plugin offers a command, `tx <plugin> [arguments]` MUST run that command headless under [Plugin System: Plugin Commands](../plugin-system/index.md#plugin-commands). When it offers only a screen, the same invocation MUST open the application on that screen and hand it the arguments. A plugin that offers neither, one that declares only a browser module included, MUST be reported as an error.
 - A first argument that is neither a root option, a host command, nor an installed plugin MUST be reported as an unknown command on standard error, naming it and `tx --help`, and MUST exit non-zero.
 - Resolving a name MUST read only what is installed. It MUST NOT contact a remote, and it MUST NOT run any plugin other than the one named and, when that plugin calls them, the plugins it declares it uses under [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities).
 - A headless invocation MUST write results to standard output and diagnostics to standard error, and MUST NOT open a window unless the command asks to open its screen.
@@ -99,13 +99,13 @@ This section applies to the desktop executable. The web target has no command li
 ### Application Shell
 
 - The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it whenever it is started without naming a plugin.
-- When no installed plugin claims the home screen, the application MUST show, wherever the home screen would be shown, a diagnostic that says so and says how to open a plugin by name.
+- When no installed plugin claims the home screen, also when the only ones that declare `home` have no `entry`, the application MUST show, wherever the home screen would be shown, a diagnostic that says so and says how to open a plugin by name.
 - Opening a plugin MUST replace what is shown with that plugin's screen. Exactly one plugin's screen is shown at a time.
 - The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, reloading the plugin on screen, and copying the selection — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
 - The reserved keys MUST be the same on every target: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits, each pressed with no modifier; and Ctrl+Shift+C copies the selection wherever the host receives it, as [UI: Selection and Copying](../ui/index.md#selection-and-copying) defines, including on the web, where a browser may take the key for itself before the page receives it. F10 MUST do nothing on the web, where closing the page belongs to the browser.
 - Root usage and every diagnostic the host shows MUST name the keys that return to the home screen, reload and quit.
 - Returning to the home screen MUST NOT discard the state of the plugin being left; reopening it during the same session MUST show it as it was left. Neither that nor opening another plugin stops the plugin being left, so it is given no stop notice.
-- Reloading MUST stop the plugin on screen under [Plugin System: Stopping](../plugin-system/index.md#stopping) and discard its state, and only once that stop has finished read its source again and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the providers the reloaded plugin uses, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) restarts with it, and except that a call another plugin makes before the stop has finished to a provider that is not running is refused, as [Plugin System: Stopping](../plugin-system/index.md#stopping) states.
+- Reloading MUST stop the plugin on screen under [Plugin System: Stopping](../plugin-system/index.md#stopping) and discard its state, and only once that stop has finished read its source again and start it afresh, without restarting the application. It MUST NOT disturb any other plugin, except the running providers the reloaded plugin uses, which stop with it, as [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) states, and except that a call another plugin makes before the stop has finished to a provider that is not running is refused, as [Plugin System: Stopping](../plugin-system/index.md#stopping) states.
 - A plugin that is refused — incompatible, unapproved, invalid, or failing — MUST be shown as a diagnostic screen that states the reason and the remedy, and MUST leave the reserved keys working. A plugin that fails while a stop that ends it is in progress is the exception: it is shown no diagnostic, and [Plugin System: Stopping](../plugin-system/index.md#stopping) reports its failure.
 - Quitting — F10, or a request to close the window — MUST stop every running plugin under [Plugin System: Stopping](../plugin-system/index.md#stopping), and the application MUST exit, closing its window, once that stop has finished, not before.
 - From the moment a stop is asked for until it has finished, whether for a quit or a reload, the window MUST stay open showing what it showed, MUST draw nothing of its own, and MUST deliver no key, pointer event or paste to any plugin. F10, a request to close the window and F8 end or widen the wait as Plugin System: Stopping states; every other key is ignored until the stop has finished.
@@ -289,7 +289,8 @@ The socket:
 
 - The web target MUST present the same application shell and run the same plugins as the desktop.
 - The web target MUST open the plugin a page address names in the query parameter `plugin`, as the web equivalent of `tx <plugin>`; an address without one opens the home screen. A value that is not the name of an installed plugin MUST be reported as an unknown plugin and MUST NOT be used to locate a file.
-- An address MUST NOT be able to give a plugin arguments. A link is written by whoever sends it, not by the user who follows it, so arguments in one would let a stranger steer a plugin the user has approved.
+- An address that names a plugin MAY give it arguments, one in each query parameter `arg`: `?plugin=notes&arg=open&arg=42` is the web form of `tx notes open 42`. They MUST be decoded as the plugin's name is, kept in order, empty ones included, and handed to the plugin's screen exactly as arguments of the command line are, on a reload of the plugin too. The host MUST NOT interpret them. An `arg` in an address that names no plugin MUST be ignored.
+- Arguments from an address MUST approve nothing and count as no key press. A withheld plugin MUST show its approval request first, and open with the arguments once approved. A plugin SHOULD show what such arguments name rather than act on them, because whoever wrote the link chose them.
 - The web target MUST NOT offer host commands, headless plugin commands, marketplace management, or `tx update`. Which marketplaces a deployment offers is decided by whoever publishes it, under [Plugin System: Web Deployments](../plugin-system/index.md#web-deployments).
 - A plugin on the web MUST be subject to the same isolation and the same capability rules as on the desktop. A capability the browser cannot provide MUST be refused, per [Plugin System: Capabilities](../plugin-system/index.md#capabilities).
 - State the web target persists MUST stay in the browser that created it; see [State Ownership](#state-ownership).
@@ -300,6 +301,12 @@ The socket:
 - **GIVEN** a web deployment offering a plugin `board`
 - **WHEN** a browser opens the application with an address naming `board`
 - **THEN** the application opens directly on that plugin's screen
+
+#### Scenario: Address carries arguments
+
+- **GIVEN** a web deployment offering a plugin `notes` that the user has not approved
+- **WHEN** a browser opens the application with the query `?plugin=notes&arg=open&arg=a%20b&arg=`, and the user approves the plugin
+- **THEN** the approval request is shown first, and the plugin's `open` is then called with `open`, `a b` and an empty string
 
 ### State Ownership
 
@@ -497,9 +504,13 @@ This is the maintainer's decision, and the rest of the specs are read in its lig
 
 `tx` is primarily a tool for building and running your own plugins. The user decides which marketplaces and plugins to install, and is responsible for that choice and for whether what they install is trustworthy. `tx` does not aim to be a secure marketplace, and it does not hand-hold users: there is no curated catalog, no review, no signing, and no warning that second-guesses a plugin the user chose.
 
-Security work in `tx` is limited to not doing anything extremely stupid. The host runs no program through a shell, sends no cookie or stored credential the plugin did not put in a request, writes nothing into a marketplace or anywhere but its data directory and a directory the user named, keeps credentials out of what it records and reports, lets no link steer a plugin, and keeps a failing plugin from taking the host or another plugin down.
+Security work in `tx` is limited to not doing anything extremely stupid. The host runs no program through a shell, sends no cookie or stored credential the plugin did not put in a request, writes nothing into a marketplace or anywhere but its data directory and a directory the user named, keeps credentials out of what it records and reports, lets no link approve anything or stand in for a key press, and keeps a failing plugin from taking the host or another plugin down.
 
-The capability declaration and approval model stays. A plugin starts with no access beyond describing its screen, its manifest declares what more it reaches, the user sees that and approves it, and the host enforces exactly what was approved. That is how the user knows what they agreed to, and it is what lets one plugin source run unchanged on every target. Beyond it, the host does not treat a plugin as an adversary it must protect the user from: what an approved plugin does with what it was approved for — keeping a credential in its storage, sending it to the service it declared — is between the user and the plugin.
+The capability declaration and approval model stays. The code `tx` runs for a plugin starts with no access beyond describing its screen, its manifest declares what more it reaches, the user sees that and approves it, and the host enforces exactly what was approved. That is how the user knows what they agreed to, and it is what lets one plugin source run unchanged on every target. Beyond it, the host does not treat a plugin as an adversary it must protect the user from: what an approved plugin does with what it was approved for — keeping a credential in its storage, sending it to the service it declared — is between the user and the plugin.
+
+### Why an Address May Carry Arguments
+
+The same plugin source gets the same arguments on both targets: a plugin that opens on a note from the command line opens on it from a bookmark. A link is written by whoever sends it, which is a reason for care in the plugin, not for a rule in the host. A link can already open any plugin, what a plugin may do is what the user approved, and what needs a key press still needs one. Only the plugin knows whether an argument means "show this" or "delete this", so it is the one to decide what a link may ask for, as every web application does with its own addresses.
 
 ### Reserved Keys
 
@@ -509,7 +520,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 
 ## Constraints
 
-- A plugin has no authority beyond rendering its own screen until the user approves a capability it declares. The user is responsible for which plugins they install and whether those are trustworthy, under [Trust Posture](#trust-posture). A secure marketplace — signing, provenance, review, rollback, and hosted catalogs — is out of scope.
+- The code `tx` runs for a plugin has no authority beyond rendering its own screen until the user approves a capability the plugin declares. A browser module runs in someone's page, not in `tx`, and [Plugin System: Browser Modules](../plugin-system/index.md#browser-modules) states what that means. The user is responsible for which plugins they install and whether those are trustworthy, under [Trust Posture](#trust-posture). A secure marketplace — signing, provenance, review, rollback, and hosted catalogs — is out of scope.
 - Isolation on the web relies on the browser's worker boundary and is weaker than on the desktop, where the plugin engine has no platform APIs to begin with. [Plugin System: Isolation](../plugin-system/index.md#isolation) states what is guaranteed on each.
 - The UI framework is pre-1.0 and its Android backend is unofficial. Its version is pinned exactly, and platform support follows what it supports.
 - No performance budget is specified yet. The product intent is that input-to-paint is imperceptible and startup is immediate; numbers are an open question. The driver's `stats` and the window's trace measure frames and the time from a key to its answer, which is what a budget would be stated in.
@@ -519,7 +530,6 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 
 - What are the startup and input-latency budgets, and are they enforced in CI?
 - Which platform comes after Linux and the web: Android (unofficial backend), or macOS and Windows (official backends, untested here)?
-- Should a web address be able to carry arguments for the plugin it names, and if so how does the user confirm them before the plugin acts?
 - Should `tx` ship or recommend a launcher plugin, so that a new installation does not open on the notice that nothing claims the home screen?
 - When several plugins claim the home screen, the first wins. Should the user be able to choose?
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
@@ -547,6 +557,8 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0072: Show Remote Images](../../changes/0072-show-remote-images.md)
 - [Change 0074: Give Plugins a Stop Notice](../../changes/0074-give-plugins-a-stop-notice.md)
 - [Change 0075: Drive tx Without a Window](../../changes/0075-drive-tx-without-a-window.md)
+- [Change 0086: Let a Plugin Declare a Browser Module](../../changes/0086-let-a-plugin-declare-a-browser-module.md)
+- [Change 0088: Carry Arguments in a Web Address](../../changes/0088-carry-arguments-in-a-web-address.md)
 - [The /llms.txt file](https://llmstxt.org/)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
@@ -568,3 +580,5 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-14 | Capabilities include showing pictures from the network; a request the host makes for a plugin within its approved `fetch` or `images` is the plugin's, not the host contacting a remote | [0072-show-remote-images](../../changes/0072-show-remote-images.md) |
 | 2026-12-15 | Quitting, a request to close the window, and SIGINT or SIGTERM while the application or a plugin command runs stop every running plugin under Plugin System: Stopping before the process exits, and reloading stops the plugin on screen first; until a stop has finished the window keeps its last screen, delivers no input, and F10, a close request or F8 end the wait; a run ended by a signal exits 130 or 143; leaving a screen stops nothing; a plugin that fails while it is being stopped is shown no diagnostic; on the web the notice at page close is not waited for | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |
 | 2026-12-15 | `tx drive serve` runs the application with no window and takes commands — keys, typed text, pastes, the size, the screen as text, waiting, timings, recorded effects and quitting — on an owner-only Unix socket in a directory only the user can change, opened once and acted through, never put over anything but a stale socket of the user's, with each connection served on its own within time bounds, and `tx drive send` sends them; a driven run draws nothing, loads no picture and lays every image out as one whose proportions are not known, records clipboard writes and opened addresses, and pastes nothing from a paste shortcut; `drive` is reserved; `TX_TRACE=1` makes the window write an unstable diagnostic line a second; the desktop is tested through the driver, and the release check drives each executable to the demonstration's opening screen; the site serves an `llms.txt` and an `llms-full.txt` generated from the plugin guide | [0075-drive-tx-without-a-window](../../changes/0075-drive-tx-without-a-window.md) |
+| 2026-12-24 | The rule that one plugin source runs on every platform is about a plugin's `entry`; a browser module is for pages `tx` does not draw | [0086-let-a-plugin-declare-a-browser-module](../../changes/0086-let-a-plugin-declare-a-browser-module.md) |
+| 2026-12-24 | A web address may carry arguments for the plugin it names, in repeated `arg` parameters, reversing the earlier rule against it; they approve nothing and stand in for no key press | [0088-carry-arguments-in-a-web-address](../../changes/0088-carry-arguments-in-a-web-address.md) |
