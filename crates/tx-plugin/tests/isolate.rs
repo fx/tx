@@ -674,7 +674,7 @@ fn a_synchronous_run_that_exceeds_the_time_bound_is_stopped() {
     let mut isolate = single(
         "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => { for (;;) {} } });\n",
     )
-    .start_with("index.ts", limits)
+    .start("index.ts")
     .expect("the plugin starts");
     let failure = isolate
         .call(Offer::Screen, "key", &[json!({})])
@@ -1046,15 +1046,12 @@ fn isolates_share_nothing() {
 
 #[test]
 fn a_plugin_cannot_block_waiting_on_shared_memory() {
-    let limits = Limits {
-        time: Duration::from_millis(50),
-        ..Limits::default()
-    };
-    let started = Instant::now();
-    let outcome = single("const cell = new Int32Array(new SharedArrayBuffer(4));\nconst woken = Atomics.wait(cell, 0, 0);\ntx.command(() => woken);\n")
-        .start_with("index.ts", limits);
-    assert!(started.elapsed() < Duration::from_secs(5));
-    let failure = outcome.err().expect("the wait is refused");
+    let failure = start_in_time(
+        single(
+            "const cell = new Int32Array(new SharedArrayBuffer(4));\nconst woken = Atomics.wait(cell, 0, 0);\ntx.command(() => woken);\n",
+        ),
+        Limits::default(),
+    );
     assert_eq!(failure.message, "TypeError: cannot block in this thread");
 }
 

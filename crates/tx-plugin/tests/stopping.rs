@@ -141,12 +141,8 @@ struct World {
 }
 
 fn world() -> World {
-    world_with(Limits::default())
-}
-
-fn world_with(limits: Limits) -> World {
     let clock = Manual::default();
-    assembled(limits, clock.clone(), Arc::new(clock))
+    assembled(clock.clone(), Arc::new(clock))
 }
 
 struct Real(Instant);
@@ -158,14 +154,10 @@ impl Clock for Real {
 }
 
 fn world_in_real_time() -> World {
-    assembled(
-        Limits::default(),
-        Manual::default(),
-        Arc::new(Real(Instant::now())),
-    )
+    assembled(Manual::default(), Arc::new(Real(Instant::now())))
 }
 
-fn assembled(limits: Limits, clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
+fn assembled(clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
     let log = Log::default();
     let lines: Arc<Mutex<Vec<String>>> = Arc::default();
     let heard = Arc::clone(&lines);
@@ -179,7 +171,7 @@ fn assembled(limits: Limits, clock: Manual, timing: Arc<dyn Clock + Send + Sync>
         }),
     ));
     let (wake, woken) = mpsc::channel();
-    let desktop = Desktop::new(VERSION, limits)
+    let desktop = Desktop::new(VERSION, Limits::default())
         .serving(
             Some(Arc::new(move || {
                 let _ = wake.send(());
@@ -490,10 +482,7 @@ fn a_repeated_request_stops_a_busy_handler_at_once_and_keeps_its_write() {
 
 #[test]
 fn a_slow_write_finishes_and_its_run_is_stopped_as_it_returns_not_as_a_failure() {
-    let world = world_with(Limits {
-        time: Duration::from_millis(50),
-        ..Limits::default()
-    });
+    let world = world();
     let plugin = world.plugin(
         "slow",
         &screen(
@@ -503,7 +492,7 @@ fn a_slow_write_finishes_and_its_run_is_stopped_as_it_returns_not_as_a_failure()
     let _handle = world.start(&plugin);
     let stopping = Arc::clone(&world.stopping);
     world.log.hook(move |_, _| {
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Limits::default().time + Duration::from_millis(200));
         stopping.quit(None);
         Ok(())
     });
@@ -813,10 +802,7 @@ fn a_call_still_waiting_on_a_retired_provider_when_the_stop_ends_rejects() {
 
 #[test]
 fn a_plugin_a_reload_leaves_running_is_refused_a_provider_that_failed_during_the_stop() {
-    let world = world_with(Limits {
-        time: Duration::from_millis(100),
-        ..Limits::default()
-    });
+    let world = world();
     let vault = world.provider("vault", VAULT);
     let plugin = world.user(
         "notes",

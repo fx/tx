@@ -532,10 +532,7 @@ fn a_run_stopped_with_the_stop_keeps_the_last_frame_and_shows_no_diagnostic() {
 
 #[test]
 fn a_plugin_a_reload_leaves_running_fails_as_usual_and_shows_its_diagnostic() {
-    let world = world(Limits {
-        time: Duration::from_millis(100),
-        ..Limits::default()
-    });
+    let world = world(Limits::default());
     let clock = world.launch(
         "clock",
         "tx.mount({ view: () => ({ type: \"text\", text: \"ticking\" }), key: () => { void (async () => { await tx.sleep(50); for (;;) {} })(); } });\n",

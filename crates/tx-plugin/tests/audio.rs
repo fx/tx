@@ -742,13 +742,9 @@ fn two_plugins_play_at_once_on_one_device() {
 #[test]
 fn a_device_slower_to_open_than_the_run_limit_does_not_fail_the_plugin() {
     let probe = Arc::new(Probe {
-        delay: Some(Duration::from_millis(600)),
+        delay: Some(Limits::default().time + Duration::from_millis(200)),
         ..Probe::default()
     });
-    let limits = Limits {
-        time: Duration::from_millis(200),
-        ..Limits::default()
-    };
     let source = body(
         r"
     const played = await tx.audio.play({ ...stream, data: pcm([16384]) });
@@ -756,7 +752,7 @@ fn a_device_slower_to_open_than_the_run_limit_does_not_fail_the_plugin() {
 ",
     );
     let mut rig = rigged_on(
-        sounding(&probe, limits),
+        sounding(&probe, Limits::default()),
         Arc::clone(&probe),
         allowed(),
         &source,

@@ -3,7 +3,6 @@ use std::{
     fs, future,
     rc::Rc,
     sync::{Arc, mpsc},
-    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -409,11 +408,7 @@ fn a_provider_acts_with_its_own_approval_and_answers_later() {
 
 #[test]
 fn a_failing_provider_rejects_every_waiting_call_and_starts_afresh_on_the_next() {
-    let limits = Limits {
-        time: Duration::from_millis(200),
-        ..Limits::default()
-    };
-    let fixture = fixture_with(PROVIDER, limits, None);
+    let fixture = fixture();
     let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
     assert_eq!(asked(&mut caller, "count", &json!([])), "1");
     let mut screen = start(&fixture.routed, &fixture.market.provider());
@@ -421,7 +416,7 @@ fn a_failing_provider_rejects_every_waiting_call_and_starts_afresh_on_the_next()
     assert_eq!(asked(&mut caller, "hang", &json!([])), "1");
     assert_eq!(
         asked(&mut caller, "spin", &json!([])),
-        "rejected the provider provider failed: the plugin ran longer than the time bound of 200 ms"
+        "rejected the provider provider failed: the plugin ran longer than the time bound of 1000 ms"
     );
     let size: Value = serde_json::from_str(SIZE).expect("a size");
     let failure = block_on(screen.call(Offer::Screen, "view", std::slice::from_ref(&size)))
