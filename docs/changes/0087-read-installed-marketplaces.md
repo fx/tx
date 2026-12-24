@@ -72,6 +72,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - Bundling, minifying, source maps, and compiling any other language.
 - Writing to a marketplace, or reading any file outside one.
 - Any of this on the web target.
+- Keeping an update from fetching or moving submodules: its fetch and its checkout follow the user's own `submodule.recurse` setting, as before.
+- Applying Git attributes that change a file's contents when it is checked out, such as `working-tree-encoding` or a filter, when a target is validated: it is judged by its contents as committed.
+- Following a link whose target is not valid UTF-8, or accepting a path that is not.
 
 ## Tasks
 
