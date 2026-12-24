@@ -948,3 +948,33 @@ fn a_provider_without_an_entry_in_a_deployment_satisfies_a_uses_and_opens_from_a
         )
     );
 }
+
+#[test]
+fn a_plugin_without_an_entry_that_declares_access_asks_for_approval_and_then_opens_as_its_diagnostic()
+ {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [
+            { "name": "clock", "web": "clock.ts", "capabilities": { "storage": true } }
+        ] }),
+    )]);
+    let ledger = Kept::default();
+    let (first, deployed) = deployed_first(&site, "?plugin=clock", &ledger);
+    let First::Approval(approval) = first else {
+        panic!("the declared access needs approval: {first:?}");
+    };
+    assert_eq!(deployed.approve(&approval), Ok(()));
+    let mut clock = launched("alpha", "", "clock");
+    clock.plugin.entry = None;
+    clock.plugin.grant.storage = Some(String::from("alpha/clock"));
+    assert_eq!(
+        clock.plugin.entry(),
+        Err(failure(
+            "clock has no screen or command: it declares only a browser module"
+        ))
+    );
+    assert_eq!(
+        deployed_first(&site, "?plugin=clock", &ledger).0,
+        First::Plugin(clock)
+    );
+}

@@ -2877,7 +2877,7 @@ fn unentered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let loaded: Vec<String> = server
         .requests()
         .into_iter()
-        .filter(|request| request.starts_with(&marketplace))
+        .filter(|request| request.starts_with(&marketplace) || request.ends_with("clock.ts"))
         .filter(|request| *request != manifest && *request != entry)
         .collect();
     if !loaded.is_empty() {
