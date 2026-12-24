@@ -113,7 +113,7 @@ impl Market {
         Launch {
             plugin: Plugin {
                 marketplace: self.root().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: tx_plugin::Grant {
                     storage: Some(String::from("market/sleeper")),
                     ..tx_plugin::Grant::default()

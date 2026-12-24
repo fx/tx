@@ -89,7 +89,7 @@ impl Market {
                     plugin: String::from("browsing"),
                 },
                 marketplace: self.0.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: Grant {
                     browse,
                     ..Grant::default()

@@ -139,7 +139,7 @@ impl Market {
                 plugin: name.to_owned(),
             },
             marketplace: self.0.path().to_path_buf(),
-            entry: format!("{name}.ts"),
+            entry: Some(format!("{name}.ts")),
             ..Plugin::default()
         }
     }

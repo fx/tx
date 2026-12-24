@@ -96,7 +96,7 @@ const api = (version: string, offers: Offers, hooks: Hooks): Tx =>
       }
       offers.stopping = handler;
     },
-    use: hooks.provision.use(offers.requests, hooks.connection),
+    use: hooks.provision.use(offers.requests, hooks.connection, () => offers.sealed),
     select: offers.requests.select,
     input: offers.requests.input,
     grid: offers.requests.grid,

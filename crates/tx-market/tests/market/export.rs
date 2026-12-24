@@ -554,3 +554,23 @@ fn a_linked_metadata_entry_is_skipped_before_it_is_resolved() {
         );
     }
 }
+
+#[test]
+fn an_export_writes_nothing_but_the_manifest_for_a_plugin_without_an_entry() {
+    let sandbox = Sandbox::new();
+    let contents = manifest(r#"{"name": "clock", "web": "clock/page.ts"}"#);
+    sandbox.directory(
+        "work/pages",
+        &[(MANIFEST, contents.as_str()), ("clock/page.ts", "")],
+    );
+    assert_eq!(sandbox.run(&["add", "pages"]).code, 0);
+    let outcome = export(&sandbox, &["site"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let site = sandbox.path("work/site/pages");
+    assert_eq!(read(&site.join(MANIFEST)), contents);
+    let written: Vec<_> = fs::read_dir(&site)
+        .expect("the exported marketplace")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(written, [".tx"]);
+}

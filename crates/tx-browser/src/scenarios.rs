@@ -320,7 +320,7 @@ fn run_natively(
     let launch = Launch {
         plugin: Plugin {
             marketplace: deployment.marketplace(marketplace),
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         },
@@ -610,7 +610,7 @@ fn natively_sized(
     let launch = Launch {
         plugin: Plugin {
             marketplace: marketplace.clone(),
-            entry: fixtures::SIZING.to_owned(),
+            entry: Some(fixtures::SIZING.to_owned()),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         },

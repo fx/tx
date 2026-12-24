@@ -38,7 +38,7 @@ impl Marketplace {
     fn plugin(&self, entry: &str) -> Plugin {
         Plugin {
             marketplace: self.root().to_path_buf(),
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         }
@@ -225,7 +225,7 @@ fn an_import_that_leaves_the_marketplace_is_refused_without_reading_it() {
     fs::write(marketplace.root().join("secret.ts"), "this is not a module").expect("written");
     let nested = Plugin {
         marketplace: marketplace.root().join("market"),
-        entry: "nested/index.ts".to_owned(),
+        entry: Some("nested/index.ts".to_owned()),
         grant: tx_plugin::Grant::default(),
         ..Plugin::default()
     };
@@ -316,7 +316,7 @@ fn the_entry_and_the_marketplace_are_contained_too() {
     );
     let gone = Plugin {
         marketplace: marketplace.root().join("gone"),
-        entry: "index.ts".to_owned(),
+        entry: Some("index.ts".to_owned()),
         grant: tx_plugin::Grant::default(),
         ..Plugin::default()
     };

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     Cause, Engine, Failure, Halted, HostRequest, Identity, Isolate, Kind, Offer, Offered, Plugin,
     Reply, Request, Settlement, Stopping,
-    capability::{Effect, undeclared},
+    capability::{Effect, undeclared, unentered},
     stop::{
         failed_while_stopping, refused_while_stopping, stopped, unfinished, unnotified, unstarted,
     },
@@ -82,7 +82,7 @@ struct Entry<I> {
     waiting: BTreeMap<u64, Waiter>,
     next: u64,
     stashed: Vec<HostRequest>,
-    plugin: Plugin,
+    plugin: Arc<Plugin>,
     dirty: bool,
     touched: bool,
     offered: Offered,
@@ -290,6 +290,37 @@ impl<E: Engine> Pool<E> {
         Arc::clone(self.latest.get(&provider.identity).unwrap_or(provider))
     }
 
+    fn learn(&mut self, plugin: &Plugin) {
+        let mut seen = BTreeSet::new();
+        let mut read = vec![Arc::new(plugin.clone())];
+        while let Some(plugin) = read.pop() {
+            if !seen.insert(plugin.identity.clone()) {
+                continue;
+            }
+            read.extend(plugin.uses.values().cloned());
+            let loaded = self
+                .entries
+                .get(&plugin.identity)
+                .zip(self.latest.get(&plugin.identity))
+                .is_some_and(|(entry, kept)| Arc::ptr_eq(&entry.plugin, kept));
+            if !loaded {
+                self.latest.insert(plugin.identity.clone(), plugin);
+            }
+        }
+    }
+
+    fn judged(&self, plugin: &Plugin) -> Plugin {
+        let uses = plugin
+            .uses
+            .iter()
+            .map(|(name, provider)| (name.clone(), self.definition(provider)))
+            .collect();
+        Plugin {
+            uses,
+            ..plugin.clone()
+        }
+    }
+
     fn mark(&mut self, caller: &Caller, dirty: bool, touched: bool) {
         if let Some(entry) = self.entry(caller) {
             entry.dirty |= dirty;
@@ -302,8 +333,8 @@ impl<E: Engine> Pool<E> {
         self.generations += 1;
         let identity = plugin.identity.clone();
         let caller = (identity.clone(), self.generations);
-        self.latest
-            .insert(identity.clone(), Arc::new(plugin.clone()));
+        let plugin = Arc::new(plugin.clone());
+        self.latest.insert(identity.clone(), Arc::clone(&plugin));
         if self.entries.contains_key(&identity) {
             self.fail(
                 &(identity.clone(), self.entries[&identity].generation),
@@ -319,7 +350,7 @@ impl<E: Engine> Pool<E> {
                 waiting: BTreeMap::new(),
                 next: 1,
                 stashed: Vec::new(),
-                plugin: plugin.clone(),
+                plugin,
                 dirty: true,
                 touched: false,
                 offered,
@@ -370,6 +401,12 @@ impl<E: Engine> Pool<E> {
             .and_then(|entry| entry.plugin.uses.get(&provider).cloned());
         let refusal = match &used {
             None => Some(undeclared(&provider)),
+            Some(used) if self.definition(used).entry.is_none() => Some(unentered(&provider)),
+            Some(_) if args.is_null() => {
+                self.outbox
+                    .push_back((caller.clone(), request.id, Settlement::Fulfil(None)));
+                return;
+            }
             Some(_) if !bounded(&args) => {
                 Some(oversized("call to", &format!("{provider}.{function}")))
             }
@@ -437,8 +474,11 @@ async fn begun<E: Engine + Clone>(
     pool: &Shared<E>,
     plugin: &Plugin,
 ) -> Result<E::Isolate, Failure> {
-    let engine = pool.borrow().engine.clone();
-    let started = engine.start(plugin).await;
+    let (engine, judged) = {
+        let pool = pool.borrow();
+        (pool.engine.clone(), pool.judged(plugin))
+    };
+    let started = engine.start(&judged).await;
     started.inspect_err(|failure| pool.borrow().starting_failed(plugin, failure))
 }
 
@@ -892,11 +932,13 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let routed = self.clone();
         let plugin = plugin.clone();
         async move {
+            plugin.entry()?;
             let live = routed.pool.borrow().live(&plugin.identity);
-            let caller = match live {
-                Some(caller) => caller,
-                None => started(&routed.pool, &plugin).await?,
-            };
+            if let Some(caller) = live {
+                return Ok(routed.handle(caller));
+            }
+            routed.pool.borrow_mut().learn(&plugin);
+            let caller = started(&routed.pool, &plugin).await?;
             Ok(routed.handle(caller))
         }
     }
@@ -905,12 +947,12 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         let routed = self.clone();
         let plugin = plugin.clone();
         async move {
-            routed
-                .pool
-                .borrow_mut()
-                .retire(&plugin, &plugin.identity.plugin);
-            let engine = routed.engine();
-            match engine.start(&plugin).await {
+            let (engine, judged) = {
+                let mut pool = routed.pool.borrow_mut();
+                pool.retire(&plugin, &plugin.identity.plugin);
+                (pool.engine.clone(), pool.judged(&plugin))
+            };
+            match engine.start(&judged).await {
                 Ok(isolate) => {
                     let caller = routed.pool.borrow_mut().insert(&plugin, isolate);
                     Ok(routed.handle(caller))
@@ -1253,10 +1295,10 @@ mod tests {
         type Isolate = Scripted;
 
         fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Scripted, Failure>> {
-            future::ready(if plugin.entry == "absent" {
+            future::ready(if plugin.entry.as_deref() == Some("absent") {
                 Err(Failure::new(Cause::Exception, "absent"))
             } else {
-                Ok(scripted(&plugin.entry))
+                Ok(scripted(plugin.entry.as_deref().unwrap_or_default()))
             })
         }
     }
@@ -1315,7 +1357,7 @@ mod tests {
                 marketplace: String::from("tools"),
                 plugin: name.to_owned(),
             },
-            entry: entry.to_owned(),
+            entry: Some(entry.to_owned()),
             provides: true,
             uses: uses
                 .iter()

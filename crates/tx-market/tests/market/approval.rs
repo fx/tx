@@ -881,3 +881,44 @@ fn a_recorded_bound_over_its_ceiling_approves_nothing() {
     let raised = parsed(&declaring(r#"{"memory": 128}"#));
     assert_eq!(standing(&raised, 0, &record), Standing::Withheld);
 }
+
+const SHARED: &str = "    web: its browser module may share a page with other plugins' modules; a page does not keep them apart, so whatever it lets one reach, over the network included, all can";
+
+#[test]
+fn a_browser_module_is_shown_beside_what_needs_approval_and_never_recorded() {
+    let plain = parsed(&manifest(r#"{"name": "clock", "web": "clock.ts"}"#));
+    assert_eq!(
+        standing(&plain, 0, &Record::default()),
+        Standing::Granted,
+        "a browser module needs no approval of its own"
+    );
+    assert_eq!(
+        request("tools", &plain, &Record::default()).plugins.len(),
+        0
+    );
+    let declared = |web: &str| {
+        parsed(&manifest(&format!(
+            r#"{{"name": "clock", "entry": "index.ts", "capabilities": {{"exec": ["git"]}}{web}}}"#
+        )))
+    };
+    let request_of = |web: &str, record: &Record| request("tools", &declared(web), record);
+    let asked = request_of(r#", "web": "clock.ts""#, &Record::default());
+    let without = request_of("", &Record::default());
+    let mut expected = without.text();
+    expected.push(SHARED.to_owned());
+    assert_eq!(asked.text(), expected);
+    assert_eq!(asked.to_value(), without.to_value());
+    let restored = Request::from_value(&asked.to_value()).expect("a request");
+    assert_eq!(restored.to_value(), asked.to_value());
+    let entryless = parsed(&manifest(
+        r#"{"name": "clock", "web": "clock.ts", "capabilities": {"exec": ["git"]}}"#,
+    ));
+    assert_eq!(
+        standing(&entryless, 0, &Record::default()),
+        Standing::Withheld
+    );
+    assert_eq!(
+        request("tools", &entryless, &Record::default()).text(),
+        expected
+    );
+}

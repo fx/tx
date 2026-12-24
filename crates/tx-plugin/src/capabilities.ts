@@ -233,6 +233,7 @@ export type Ask = (
 export interface Connection {
   readonly api: ReturnType<typeof capabilities>;
   readonly permit: (provider: string) => void;
+  readonly reach: (provider: string) => void;
   readonly opening: () => void;
   readonly guarded: typeof guarded;
   readonly settle: (id: number, ok: boolean, json: string, bytes: Uint8Array | undefined) => void;
@@ -269,6 +270,9 @@ export const connect = (request: Ask, copier: Copier, makers: Makers): Connectio
     api: capabilities(link),
     permit: (provider: string): void => {
       tell(link, "use", provider);
+    },
+    reach: (provider: string): void => {
+      tell(link, "reach", provider);
     },
     opening: (): void => {
       notify(link, "opening", "null");

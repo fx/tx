@@ -210,7 +210,7 @@ impl Layers {
                 plugin: name.to_owned(),
             },
             marketplace: self.directory.path().to_path_buf(),
-            entry: format!("{name}.ts"),
+            entry: Some(format!("{name}.ts")),
             provides: matches!(name, "b" | "c"),
             grant: Grant {
                 uses: uses
@@ -232,7 +232,7 @@ impl Layers {
 
     fn reloaded(&self) -> Plugin {
         Plugin {
-            entry: String::from("c2.ts"),
+            entry: Some(String::from("c2.ts")),
             grant: Grant {
                 plugins: true,
                 ..Grant::default()
@@ -248,7 +248,7 @@ impl Layers {
     fn user(&self, name: &str, lowest: &Plugin) -> Plugin {
         let middle = self.plugin("b", std::slice::from_ref(lowest));
         Plugin {
-            entry: String::from("a.ts"),
+            entry: Some(String::from("a.ts")),
             ..self.plugin(name, &[middle, lowest.clone()])
         }
     }
@@ -256,7 +256,7 @@ impl Layers {
     fn last(&self) -> (String, bool) {
         let started = self.engine.started.borrow();
         let last = started.last().expect("a plugin was started");
-        (last.entry.clone(), last.grant.plugins)
+        (last.entry.clone().unwrap_or_default(), last.grant.plugins)
     }
 
     fn started(&self) -> Vec<String> {
@@ -481,7 +481,7 @@ fn calls_from_several_callers_reach_a_provider_in_the_order_they_were_made() {
         ..layers.plugin(name, &[])
     };
     let caller = |name: &str| Plugin {
-        entry: String::from("caller.ts"),
+        entry: Some(String::from("caller.ts")),
         ..layers.plugin(name, &[provider("q"), provider("p")])
     };
     let mut z = block_on(layers.routed.start(&caller("z"))).expect("z starts");
@@ -491,4 +491,167 @@ fn calls_from_several_callers_reach_a_provider_in_the_order_they_were_made() {
     assert_eq!(press(&mut z, "r"), Ok(()));
     assert_eq!(press(&mut z, "o"), Ok(()));
     assert_eq!(shown(&mut z), Ok(String::from("z,a,z")));
+}
+
+const UNENTERED: &str = r#"type Remote = Record<string, (...args: unknown[]) => Promise<unknown>>;
+const lowest = tx.use<Remote>("c");
+let shown = "none";
+const show = (value: unknown): void => { shown = String(value); };
+await lowest.get().then(show, show);
+tx.mount({
+  view: () => ({ type: "text", text: shown }),
+  key: (key: Key) => {
+    const asked: Record<string, () => Promise<unknown>> = {
+      g: () => lowest.get(),
+      f: () => lowest.get(() => 1),
+      x: () => lowest.get("y".repeat(1100000)),
+    };
+    asked[key.key]().then(show, show);
+  },
+});
+"#;
+
+const NO_ENTRY: &str =
+    "Error: tx.use is refused: c declares no entry, so it offers no functions here";
+
+impl Layers {
+    fn asking(&self, name: &str, lowest: &Plugin) -> Plugin {
+        fs::write(self.directory.path().join("asking.ts"), UNENTERED).expect("the module");
+        Plugin {
+            entry: Some(String::from("asking.ts")),
+            ..self.plugin(name, std::slice::from_ref(lowest))
+        }
+    }
+
+    fn unentered(&self) -> Plugin {
+        Plugin {
+            entry: None,
+            ..self.lowest()
+        }
+    }
+}
+
+fn answer(handle: &mut Handle<Counted>, key: &str) -> String {
+    assert_eq!(press(handle, key), Ok(()));
+    shown(handle).expect("the screen is described")
+}
+
+#[test]
+fn a_provider_without_an_entry_refuses_every_call_before_anything_else_and_its_user_runs_on() {
+    let layers = Layers::new();
+    let user = layers.asking("user", &layers.unentered());
+    let mut user = block_on(layers.routed.start(&user)).expect("the user runs");
+    assert_eq!(shown(&mut user), Ok(String::from(NO_ENTRY)));
+    for key in ["g", "f", "x"] {
+        assert_eq!(answer(&mut user, key), NO_ENTRY, "{key}");
+    }
+    assert_eq!(layers.started(), ["user"]);
+}
+
+#[test]
+fn a_plugin_without_an_entry_is_not_started_and_nothing_of_it_is_read() {
+    let layers = Layers::new();
+    let plugin = Plugin {
+        marketplace: layers.directory.path().join("absent"),
+        ..layers.unentered()
+    };
+    let failure = block_on(layers.routed.start(&plugin))
+        .err()
+        .expect("there is nothing to run");
+    assert_eq!(
+        failure.message,
+        "c has no screen or command: it declares only a browser module"
+    );
+}
+
+#[test]
+fn whether_a_provider_has_an_entry_is_what_was_read_last_for_every_user() {
+    let layers = Layers::new();
+    let mut first = block_on(
+        layers
+            .routed
+            .start(&layers.asking("first", &layers.unentered())),
+    )
+    .expect("the first user runs");
+    assert_eq!(answer(&mut first, "g"), NO_ENTRY);
+    let entered = layers.asking("second", &layers.lowest());
+    let mut second = block_on(layers.routed.start(&entered)).expect("the second user runs");
+    assert_eq!(answer(&mut first, "g"), "c for first");
+    assert_eq!(answer(&mut second, "g"), "c for second");
+    let mut third = block_on(
+        layers
+            .routed
+            .start(&layers.asking("third", &layers.unentered())),
+    )
+    .expect("the third user runs");
+    assert_eq!(answer(&mut third, "g"), "c for third");
+    assert_eq!(layers.started(), ["first", "second", "c", "third"]);
+
+    let layers = Layers::new();
+    let mut first = block_on(
+        layers
+            .routed
+            .start(&layers.asking("first", &layers.lowest())),
+    )
+    .expect("the first user runs");
+    let _second = block_on(
+        layers
+            .routed
+            .start(&layers.asking("second", &layers.unentered())),
+    )
+    .expect("the second user runs");
+    assert_eq!(answer(&mut first, "g"), NO_ENTRY);
+    assert_eq!(layers.started(), ["first", "second"]);
+}
+
+#[test]
+fn a_provider_that_gained_an_entry_starts_on_the_next_call_of_any_plugin_that_uses_it() {
+    let layers = Layers::new();
+    let before = layers.unentered();
+    let _first =
+        block_on(layers.routed.start(&layers.asking("first", &before))).expect("the first runs");
+    let mut second =
+        block_on(layers.routed.start(&layers.asking("second", &before))).expect("the second runs");
+    assert_eq!(answer(&mut second, "g"), NO_ENTRY);
+    let after = layers.asking("first", &layers.lowest());
+    let _first = block_on(layers.routed.reload(&after)).expect("the first is reloaded");
+    assert_eq!(layers.started(), ["first", "second", "first"]);
+    assert_eq!(answer(&mut second, "g"), "c for second");
+    assert_eq!(layers.started(), ["first", "second", "first", "c"]);
+}
+
+#[test]
+fn a_changed_provider_that_never_ran_is_replaced_by_what_the_next_user_reads() {
+    let layers = Layers::new();
+    let before = layers.asking("first", &layers.lowest());
+    let mut first = block_on(layers.routed.start(&before)).expect("the first user runs");
+    assert_eq!(answer(&mut first, "g"), "c for first");
+    let changed = layers.asking("first", &layers.reloaded());
+    let mut first = block_on(layers.routed.reload(&changed)).expect("the first is reloaded");
+    let mut second = block_on(
+        layers
+            .routed
+            .start(&layers.asking("second", &layers.unentered())),
+    )
+    .expect("the second user runs");
+    assert_eq!(answer(&mut second, "g"), NO_ENTRY);
+    assert_eq!(answer(&mut first, "g"), NO_ENTRY);
+    assert_eq!(layers.started(), ["first", "c", "first", "second"]);
+}
+
+#[test]
+fn a_running_provider_that_lost_its_entry_opens_as_its_diagnostic_and_still_answers_calls() {
+    let layers = Layers::new();
+    let user = layers.asking("user", &layers.lowest());
+    let mut user = block_on(layers.routed.start(&user)).expect("the user runs");
+    assert_eq!(answer(&mut user, "g"), "c for user");
+    let failure = block_on(layers.routed.start(&layers.unentered()))
+        .err()
+        .expect("there is nothing to show");
+    assert_eq!(
+        failure.message,
+        "c has no screen or command: it declares only a browser module"
+    );
+    assert_eq!(answer(&mut user, "g"), "c for user");
+    assert_eq!(layers.started(), ["user", "c"]);
 }

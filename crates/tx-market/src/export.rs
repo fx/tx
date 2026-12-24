@@ -245,7 +245,7 @@ pub fn plan(catalog: &Catalog, request: &Request<'_>) -> Result<Plan, String> {
             manifest
                 .plugins
                 .iter()
-                .map(crate::manifest::Plugin::directory)
+                .filter_map(crate::manifest::Plugin::entry_directory)
                 .collect()
         };
         items.push(Item {

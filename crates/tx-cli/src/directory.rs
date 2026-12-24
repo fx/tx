@@ -66,6 +66,7 @@ pub fn plugins(environment: &Environment) -> Vec<PluginInfo> {
             name: found.plugin.name.clone(),
             marketplace: catalog.marketplaces[found.marketplace].name.clone(),
             description: found.plugin.description.clone(),
+            entry: found.plugin.entry.is_some(),
         })
         .collect()
 }
@@ -128,7 +129,8 @@ mod tests {
         {"name": "fetcher", "entry": "index.ts", "description": "Fetches", "capabilities": {"fetch": ["https://api.example.com"]}},
         {"name": "provider", "entry": "index.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"]}},
         {"name": "user", "entry": "index.ts", "uses": {"provider": "^1.0.0"}},
-        {"name": "orphan", "entry": "index.ts", "uses": {"missing": "^1.0.0"}}
+        {"name": "orphan", "entry": "index.ts", "uses": {"missing": "^1.0.0"}},
+        {"name": "clock", "web": "index.ts"}
     ]}"#;
 
     fn refused(opening: &Opening) -> String {
@@ -198,21 +200,31 @@ mod tests {
                     name: String::from("fetcher"),
                     marketplace: String::from("tools"),
                     description: Some(String::from("Fetches")),
+                    entry: true,
                 },
                 PluginInfo {
                     name: String::from("provider"),
                     marketplace: String::from("tools"),
                     description: None,
+                    entry: true,
                 },
                 PluginInfo {
                     name: String::from("user"),
                     marketplace: String::from("tools"),
                     description: None,
+                    entry: true,
                 },
                 PluginInfo {
                     name: String::from("orphan"),
                     marketplace: String::from("tools"),
                     description: None,
+                    entry: true,
+                },
+                PluginInfo {
+                    name: String::from("clock"),
+                    marketplace: String::from("tools"),
+                    description: None,
+                    entry: false,
                 },
             ]
         );

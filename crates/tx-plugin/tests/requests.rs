@@ -19,7 +19,7 @@ fn start(source: &str) -> Started {
     let isolate = Desktop::new("3.0.0-test", Limits::default())
         .start(&Plugin {
             marketplace: directory.path().to_path_buf(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             grant: tx_plugin::Grant::default(),
             ..Plugin::default()
         })

@@ -617,7 +617,7 @@ fn selecting_works_while_pointer_events_are_held_and_copies_a_diagnostic() {
         Launch {
             plugin: Plugin {
                 marketplace: directory.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 ..Plugin::default()
             },
             name: String::from("broken"),
@@ -705,7 +705,7 @@ fn ctrl_shift_c_never_reaches_a_plugin_whatever_would_receive_it() {
         Launch {
             plugin: Plugin {
                 marketplace: directory.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 ..Plugin::default()
             },
             name: String::from("keys"),

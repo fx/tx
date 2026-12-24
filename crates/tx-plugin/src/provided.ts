@@ -17,6 +17,13 @@ interface Taken {
   readonly id: number;
 }
 
+interface Calls {
+  readonly requests: Requests;
+  readonly connection: Connection;
+  readonly copied: Carrier;
+  readonly sealed: () => boolean;
+}
+
 type Carrier = (value: unknown, path: string, depth: Depth) => ReturnType<Copier>;
 
 const intrinsic = Object.freeze({
@@ -89,25 +96,52 @@ const answer = (requests: Requests, call: number, ok: boolean, value: unknown): 
   requests.post("answer", argument);
 };
 
+const addressed = (
+  copied: Carrier,
+  provider: string,
+  name: string,
+  args: readonly unknown[],
+): object => {
+  if (!intrinsic.apply(intrinsic.wellFormed, name, [])) {
+    throw new intrinsic.typeError(
+      `tx.use(${intrinsic.stringify(provider)}) cannot call a function whose name holds an unpaired surrogate`,
+    );
+  }
+  const checked = copied(args, "arguments", argumentsDepth);
+  if (checked.problem !== undefined) {
+    throw new intrinsic.typeError(`${provider}.${name} expects plain data: ${checked.problem}`);
+  }
+  const argument = intrinsic.create(null);
+  return intrinsic.assign(argument, { provider, function: name, args: checked.copy });
+};
+
+const unmade = (requests: Requests, provider: string, problem: unknown): Promise<unknown> => {
+  const argument = intrinsic.create(null);
+  intrinsic.assign(argument, { provider });
+  return intrinsic.apply(intrinsic.settle, requests.request("call", argument), [
+    (): never => {
+      throw problem;
+    },
+  ]) as Promise<unknown>;
+};
+
 const calling =
-  (requests: Requests, copied: Carrier, provider: string) =>
+  (calls: Calls, provider: string) =>
   (name: string, args: readonly unknown[]): Promise<unknown> => {
-    if (!intrinsic.apply(intrinsic.wellFormed, name, [])) {
-      return intrinsic.reject(
-        new intrinsic.typeError(
-          `tx.use(${intrinsic.stringify(provider)}) cannot call a function whose name holds an unpaired surrogate`,
-        ),
-      );
+    const sealed = calls.sealed();
+    if (!sealed) {
+      calls.connection.reach(provider);
     }
-    const checked = copied(args, "arguments", argumentsDepth);
-    if (checked.problem !== undefined) {
-      return intrinsic.reject(
-        new intrinsic.typeError(`${provider}.${name} expects plain data: ${checked.problem}`),
-      );
+    let argument: object;
+    try {
+      argument = addressed(calls.copied, provider, name, args);
+    } catch (problem) {
+      if (!sealed) {
+        throw problem;
+      }
+      return unmade(calls.requests, provider, problem);
     }
-    const argument = intrinsic.create(null);
-    intrinsic.assign(argument, { provider, function: name, args: checked.copy });
-    return requests.request("call", argument);
+    return calls.requests.request("call", argument);
   };
 
 const unplain = "the provider returned a value that is not plain data: ";
@@ -186,13 +220,14 @@ const refuse = (requests: Requests): boolean => {
 };
 
 const using =
-  (requests: Requests, connection: Connection, copied: Carrier) =>
+  (calls: Calls) =>
   <T>(provider: string): T => {
     if (typeof provider !== "string") {
       throw new intrinsic.typeError("tx.use expects a plugin name");
     }
+    const { connection } = calls;
     connection.permit(provider);
-    const call = calling(requests, copied, provider);
+    const call = calling(calls, provider);
     return new intrinsic.proxy(intrinsic.freeze(intrinsic.create(null)), {
       get: (_target: object, key: string | symbol): unknown => {
         if (typeof key !== "string" || key === "then") {
@@ -210,7 +245,11 @@ export interface Provision {
     provided: object | undefined,
     delivered: readonly unknown[],
   ) => void;
-  readonly use: (requests: Requests, connection: Connection) => <T>(provider: string) => T;
+  readonly use: (
+    requests: Requests,
+    connection: Connection,
+    sealed: () => boolean,
+  ) => <T>(provider: string) => T;
   readonly refuse: (requests: Requests) => boolean;
 }
 
@@ -224,7 +263,8 @@ export function provision(copier: Carrier): Provision {
     ): void => {
       deliver(requests, copier, provided, delivered);
     },
-    use: (requests: Requests, connection: Connection) => using(requests, connection, copier),
+    use: (requests: Requests, connection: Connection, sealed: () => boolean) =>
+      using({ requests, connection, copied: copier, sealed }),
     refuse,
   });
 }

@@ -94,7 +94,7 @@ impl Screen {
         fs::write(market.path().join("index.ts"), plugin(nodes)).expect("the entry is written");
         let mut plugin = Plugin {
             marketplace: market.path().to_path_buf(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             ..Plugin::default()
         };
         plugin.grant.images = images;
@@ -634,7 +634,7 @@ tx.mount({ view: (): Node => ({ type: "col", children: [shown] }) });
             plugin: name.to_owned(),
         },
         marketplace: market.path().to_path_buf(),
-        entry: entry.to_owned(),
+        entry: Some(entry.to_owned()),
         ..Plugin::default()
     };
     let mut plugin = named("user", "index.ts");

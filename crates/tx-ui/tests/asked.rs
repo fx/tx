@@ -102,7 +102,7 @@ fn a_second_dialog_asked_for_while_one_is_open_is_refused_never_dropped() {
         Launch {
             plugin: Plugin {
                 marketplace: PathBuf::new(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: tx_plugin::Grant::default(),
                 ..Plugin::default()
             },

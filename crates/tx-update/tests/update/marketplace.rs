@@ -325,3 +325,38 @@ fn a_dangling_reference_is_still_live() {
             .starts_with("dangling live (nothing available)\n")
     );
 }
+
+#[test]
+fn an_update_that_loses_a_file_of_a_browser_module_stays_at_the_earlier_commit() {
+    let manifest = r#"{"plugins": [{"name": "clock", "web": {"module": "clock/page.ts", "styles": ["styles/clock.css"], "types": "types/clock.d.ts"}}]}"#;
+    for (lost, field) in [
+        ("clock/page.ts", "web.module"),
+        ("styles/clock.css", "web.styles[0]"),
+        ("types/clock.d.ts", "web.types"),
+    ] {
+        let sandbox = Sandbox::new();
+        let server = server();
+        sandbox.install(
+            "tools",
+            &[
+                (MANIFEST, manifest),
+                ("clock/page.ts", ""),
+                ("styles/clock.css", ""),
+                ("types/clock.d.ts", ""),
+            ],
+        );
+        let head = sandbox.head("tools");
+        fs::remove_file(sandbox.author("tools").join(lost)).expect("removed");
+        sandbox.commit("tools", &[]);
+        let outcome = sandbox.update(&server, &[]);
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert!(
+            outcome
+                .err
+                .contains(&format!("plugins[0].{field} {lost:?}: does not resolve")),
+            "{outcome:?}"
+        );
+        assert_eq!(sandbox.head("tools"), head);
+        assert!(sandbox.checkout("tools").join(lost).is_file());
+    }
+}

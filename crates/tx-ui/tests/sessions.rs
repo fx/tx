@@ -9,8 +9,8 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    Cause, Desktop, DesktopIsolate, Effect, Engine, Failure, Grant, HostRequest, Isolate, Limits,
-    Offer, Offered, Plugin, PluginInfo, Reply, Settlement, block_on,
+    Cause, Desktop, DesktopIsolate, Effect, Engine, Failure, Grant, HostRequest, Identity, Isolate,
+    Limits, Offer, Offered, Plugin, PluginInfo, Reply, Settlement, block_on,
 };
 use tx_ui::{
     Approval, Arrival, Directory, Fingerprint, First, Home, KEYS, Launch, Modifier, Modifiers,
@@ -56,7 +56,7 @@ impl Market {
         Launch {
             plugin: Plugin {
                 marketplace: self.root().to_path_buf(),
-                entry: format!("{name}.ts"),
+                entry: Some(format!("{name}.ts")),
                 grant: tx_plugin::Grant::default(),
                 ..Plugin::default()
             },
@@ -92,7 +92,7 @@ impl Listed {
         Launch {
             plugin: Plugin {
                 marketplace: self.root.clone(),
-                entry: format!("{name}.ts"),
+                entry: Some(format!("{name}.ts")),
                 grant,
                 ..Plugin::default()
             },
@@ -507,6 +507,7 @@ fn names() -> Vec<PluginInfo> {
             name: name.to_owned(),
             marketplace: String::from("market"),
             description: None,
+            entry: true,
         })
         .collect()
 }
@@ -789,4 +790,44 @@ fn nothing_is_pasted_into_the_approval_screen_or_reaches_the_plugin_approved_aft
     assert_eq!(shown(&sessions), "pasted none");
     block_on(sessions.press(&Press::Paste(String::from("ab"))));
     assert_eq!(shown(&sessions), "pasted ab");
+}
+
+#[test]
+fn a_plugin_without_an_entry_opens_as_its_diagnostic_until_a_reload_finds_one() {
+    let market = Market::new();
+    let mut launch = market.launch("board", &[]);
+    launch.plugin.entry = None;
+    launch.plugin.identity = Identity {
+        marketplace: String::from("market"),
+        plugin: String::from("board"),
+    };
+    let mut sessions = start_with(&Listed::of(&market), Home::Unclaimed, First::Plugin(launch));
+    let screen = shown(&sessions).replace('\n', "");
+    assert!(
+        screen.contains("board has no screen or command: it declares only a browser module"),
+        "{screen}"
+    );
+    assert_eq!(sessions.run(), None);
+    block_on(sessions.press(&key("f8")));
+    assert_eq!(shown(&sessions), "board 0  60x6");
+}
+
+#[test]
+fn the_home_screen_stays_the_plugin_startup_found_when_another_takes_its_name() {
+    let market = Market::new();
+    let other = Market::new();
+    other.write("home", &COUNTER.replace("NAME", "other"));
+    for (lost, wanted) in [(false, "home 0  60x6"), (true, "home failed")] {
+        let mut sessions = start_with(
+            &Listed::of(&other),
+            Home::Claimed(market.launch("home", &[])),
+            First::Plugin(market.launch("board", &[])),
+        );
+        if lost {
+            fs::remove_file(market.root().join("home.ts")).expect("the entry is removed");
+        }
+        block_on(sessions.press(&key("f9")));
+        let screen = shown(&sessions);
+        assert!(screen.starts_with(wanted), "{screen}");
+    }
 }

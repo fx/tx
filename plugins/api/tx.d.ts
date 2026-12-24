@@ -324,6 +324,7 @@ interface PluginInfo {
   readonly name: string;
   readonly marketplace: string;
   readonly description?: string;
+  readonly entry: boolean;
 }
 
 interface Plugins {

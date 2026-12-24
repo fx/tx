@@ -226,7 +226,7 @@ impl Rig {
         let isolate = engine
             .start(&Plugin {
                 marketplace: market.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant,
                 ..Plugin::default()
             })

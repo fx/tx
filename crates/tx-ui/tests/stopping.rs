@@ -143,6 +143,7 @@ fn world(limits: Limits) -> World {
                     name: String::from("other"),
                     marketplace: String::from("tools"),
                     description: None,
+                    entry: true,
                 }]
             }),
         )
@@ -170,7 +171,7 @@ impl World {
                     plugin: name.to_owned(),
                 },
                 marketplace: self.directory.path().to_path_buf(),
-                entry: format!("{name}.ts"),
+                entry: Some(format!("{name}.ts")),
                 grant: Grant {
                     storage: Some(format!("tools/{name}")),
                     ..Grant::default()
@@ -729,4 +730,54 @@ fn a_screen_started_after_a_stop_was_asked_for_is_given_its_arguments_and_asked_
     );
     assert_eq!(world.stored("opener", "viewed"), None);
     assert_eq!(world.lines(), Vec::<String>::new());
+}
+
+#[test]
+fn a_reload_that_finds_a_provider_without_its_entry_lets_it_answer_until_the_stop_has_ended() {
+    let world = world(Limits::default());
+    let mut vault = world.launch(
+        "vault",
+        "tx.provide({ seal: (_call: Call, value: string) => `sealed ${value}` });\n",
+    );
+    vault.plugin.provides = true;
+    let using = |launch: &Launch, provider: Plugin| {
+        let mut launch = launch.clone();
+        launch.plugin.grant.uses = vec![String::from("vault")];
+        launch
+            .plugin
+            .uses
+            .insert(String::from("vault"), Arc::new(provider));
+        launch
+    };
+    let notes = world.launch(
+        "notes",
+        "type Vault = { seal: (value: string) => Promise<string> };\nconst vault = tx.use<Vault>(\"vault\");\nlet shown = \"none\";\ntx.mount({\n  view: () => ({ type: \"text\", text: shown }),\n  key: () => { vault.seal(\"key\").then((value) => { shown = value; }, (error: unknown) => { shown = String(error); }); },\n});\ntx.stopping(async () => { void tx.storage.write(\"draft\", await vault.seal(\"draft\")); });\n",
+    );
+    let before = using(&notes, vault.plugin.clone());
+    let after = using(
+        &notes,
+        Plugin {
+            entry: None,
+            ..vault.plugin
+        },
+    );
+    let mut sessions = world.sessions(&before, &[&after]);
+    let pressed = press("a", None, Modifiers::default()).expect("a key");
+    block_on(sessions.press(&pressed));
+    assert_eq!(sessions.frame().text()[0].trim_end(), "sealed key");
+    assert!(world.stopping.reload(&before.plugin));
+    assert_eq!(
+        block_on(sessions.halt()),
+        Halted::Reload(before.plugin.identity.clone())
+    );
+    assert_eq!(
+        world.stored("notes", "draft"),
+        Some(String::from("\"sealed draft\""))
+    );
+    block_on(sessions.press(&pressed));
+    let screen = sessions.frame().text().join(" ");
+    assert!(
+        screen.starts_with("Error: tx.use is refused: vault declares"),
+        "{screen}"
+    );
 }

@@ -256,13 +256,18 @@ fn plugin(environment: &Environment, name: &OsStr, args: &[OsString], front: Fro
         Ok(catalog) => {
             let name = name.to_string_lossy();
             match admission(environment, catalog, &name) {
-                Opening::Launch(launch) => Launch {
-                    args: args
-                        .iter()
-                        .map(|arg| arg.to_string_lossy().into_owned())
-                        .collect(),
-                    ..launch
-                },
+                Opening::Launch(launch) => {
+                    if let Err(failure) = launch.plugin.entry() {
+                        return fail(&failure.message);
+                    }
+                    Launch {
+                        args: args
+                            .iter()
+                            .map(|arg| arg.to_string_lossy().into_owned())
+                            .collect(),
+                        ..launch
+                    }
+                }
                 Opening::Approval(approval) => {
                     return fail(&withheld(&name, &approval.marketplace));
                 }

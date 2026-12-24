@@ -53,7 +53,7 @@ pub use capability::{
     CLIPBOARD_BOUND, Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched,
     Gate, Grant, HOPS, OUTPUT_BOUND, Origins, Outcome, PluginInfo, QUEUED_BOUND, RESPONSE_BOUND,
     SpawnRequest, Target, browsed_again, is_redirect, joined, listing, origin, overheld,
-    oversized_clipboard, undeclared, unopenable, unowned, unprovided,
+    oversized_clipboard, undeclared, unentered, unopenable, unowned, unprovided,
 };
 pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};
@@ -94,10 +94,24 @@ pub struct Identity {
 pub struct Plugin {
     pub identity: Identity,
     pub marketplace: PathBuf,
-    pub entry: String,
+    pub entry: Option<String>,
     pub grant: Grant,
     pub provides: bool,
     pub uses: BTreeMap<String, Arc<Plugin>>,
+}
+
+impl Plugin {
+    pub fn entry(&self) -> Result<&str, Failure> {
+        self.entry.as_deref().ok_or_else(|| {
+            Failure::new(
+                Cause::Load,
+                format!(
+                    "{} has no screen or command: it declares only a browser module",
+                    self.identity.plugin
+                ),
+            )
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

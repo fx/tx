@@ -111,6 +111,7 @@ export interface Verdicts {
   readonly addressBound: number;
   readonly names: readonly string[];
   readonly uses: readonly string[];
+  readonly unentered: readonly string[];
   readonly bound: number;
   readonly oversized: string;
 }
@@ -130,6 +131,12 @@ export const judged = (
       return;
     }
     return `tx.use is refused: the plugin's manifest does not declare that it uses ${intrinsic.stringify(value)}`;
+  }
+  if (kind === "reach") {
+    if (listed(verdicts.unentered, value)) {
+      return `tx.use is refused: ${value} declares no entry, so it offers no functions here`;
+    }
+    return;
   }
   if (kind === "clipboard") {
     if (verdicts.clipboard !== null) {

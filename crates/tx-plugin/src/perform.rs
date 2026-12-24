@@ -837,6 +837,9 @@ impl Host {
             "use" => serde_json::from_str::<String>(json)
                 .map_err(|_| UNKNOWN.to_owned())
                 .and_then(|provider| self.gate.uses(&provider)),
+            "reach" => serde_json::from_str::<String>(json)
+                .map_err(|_| UNKNOWN.to_owned())
+                .and_then(|provider| self.gate.reaches(&provider)),
             _ => Err(UNKNOWN.to_owned()),
         };
         outcome.err()
@@ -1103,7 +1106,7 @@ mod tests {
             key: true,
             ..Context::default()
         });
-        for kind in ["clipboard", "open", "use", "browse"] {
+        for kind in ["clipboard", "open", "use", "reach", "browse"] {
             assert_eq!(
                 host.request(1, kind, "not json", None),
                 Some(UNKNOWN.to_owned())
@@ -1136,6 +1139,7 @@ mod tests {
             name: String::from("board"),
             marketplace: String::from("tools"),
             description: None,
+            entry: true,
         }]
     }
 

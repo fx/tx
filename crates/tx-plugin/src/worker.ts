@@ -37,13 +37,14 @@ const asker =
   (channel: Channel, state: State): Ask =>
   (id, kind, json, bytes) => {
     let refused: string | undefined;
-    if (kind === "clipboard" || kind === "open" || kind === "use" || kind === "browse") {
+    const used = kind === "use" || kind === "reach";
+    if (used || kind === "clipboard" || kind === "open" || kind === "browse") {
       refused = judged(state.verdicts, kind, json, state.browsed);
     }
     if (refused === undefined && kind === "browse") {
       state.browsed = true;
     }
-    if (refused === undefined && kind !== "use" && kind !== "opening") {
+    if (refused === undefined && !used && kind !== "opening") {
       channel.request(intrinsic.stringify([id, kind, json]), bytes);
     }
     return refused;

@@ -384,6 +384,7 @@ impl<'o, 'a> Graph<'o, 'a> {
                     },
                 })
                 .collect(),
+            web: assessment.found.plugin.web.is_some(),
         }
     }
 

@@ -27,7 +27,7 @@ tx update
 
 ## Nothing without approval
 
-A plugin starts with no access to files, the network, processes or the clipboard. It declares what it needs — the clipboard, its own storage, the origins it fetches from, the programs it runs — and you approve those declarations when you add its marketplace. Anything undeclared or unapproved is refused.
+The code `tx` runs for a plugin starts with no access to files, the network, processes or the clipboard. A plugin declares what it needs — the clipboard, its own storage, the origins it fetches from, the programs it runs — and you approve those declarations when you add its marketplace. Anything undeclared or unapproved is refused.
 
 ## Updates on request
 

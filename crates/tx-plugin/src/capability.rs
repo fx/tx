@@ -1,6 +1,8 @@
 use serde_json::{Map, Value, json};
 
-use crate::{ADDRESS_BOUND, Offer, address, chunk::HELD_BOUND, stop::refused_while_stopping};
+use crate::{
+    ADDRESS_BOUND, Offer, Plugin, address, chunk::HELD_BOUND, stop::refused_while_stopping,
+};
 
 pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
 pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
@@ -106,6 +108,7 @@ pub struct PluginInfo {
     pub name: String,
     pub marketplace: String,
     pub description: Option<String>,
+    pub entry: bool,
 }
 
 impl PluginInfo {
@@ -120,6 +123,7 @@ impl PluginInfo {
         if let Some(description) = &self.description {
             info.insert("description".to_owned(), Value::from(description.clone()));
         }
+        info.insert("entry".to_owned(), Value::from(self.entry));
         Value::Object(info)
     }
 }
@@ -166,6 +170,11 @@ pub fn undeclared(provider: &str) -> String {
         "tx.use is refused: the plugin's manifest does not declare that it uses {}",
         Value::from(provider)
     )
+}
+
+#[must_use]
+pub fn unentered(provider: &str) -> String {
+    format!("tx.use is refused: {provider} declares no entry, so it offers no functions here")
 }
 
 fn unanswered(member: &str) -> String {
@@ -296,12 +305,30 @@ impl ExecRequest {
 pub struct Gate {
     grant: Grant,
     target: Target,
+    unentered: Vec<String>,
 }
 
 impl Gate {
     #[must_use]
     pub fn new(grant: Grant, target: Target) -> Self {
-        Self { grant, target }
+        Self {
+            grant,
+            target,
+            unentered: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn of(plugin: &Plugin, target: Target) -> Self {
+        Self {
+            unentered: plugin
+                .uses
+                .iter()
+                .filter(|(_, provider)| provider.entry.is_none())
+                .map(|(name, _)| name.clone())
+                .collect(),
+            ..Self::new(plugin.grant.clone(), target)
+        }
     }
 
     pub fn clipboard(&self, context: Context, text: &str) -> Result<(), String> {
@@ -379,6 +406,14 @@ impl Gate {
             Ok(())
         } else {
             Err(undeclared(provider))
+        }
+    }
+
+    pub fn reaches(&self, provider: &str) -> Result<(), String> {
+        if self.unentered.iter().any(|name| name == provider) {
+            Err(unentered(provider))
+        } else {
+            Ok(())
         }
     }
 
@@ -470,6 +505,7 @@ impl Gate {
             "addressBound": ADDRESS_BOUND,
             "names": if self.grant.plugins { names } else { &[] },
             "uses": self.grant.uses,
+            "unentered": self.unentered,
             "bound": CLIPBOARD_BOUND,
             "oversized": oversized_clipboard(),
         })

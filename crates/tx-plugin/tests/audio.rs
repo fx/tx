@@ -244,7 +244,7 @@ fn rigged_on(desktop: Desktop, probe: Arc<Probe>, grant: Grant, source: &str) ->
         )
         .start(&Plugin {
             marketplace: market.path().to_path_buf(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             grant,
             ..Plugin::default()
         })

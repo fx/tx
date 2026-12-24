@@ -975,3 +975,35 @@ fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
     assert_eq!(granted.uses[0].1.capabilities.memory, Some(512));
     assert_eq!(granted.uses[0].1.capabilities.response, Some(64));
 }
+
+#[test]
+fn a_provider_without_an_entry_satisfies_a_uses_within_its_range_only() {
+    let none = |_: &str| Ok(Record::default());
+    let offered = |version: &str| {
+        parsed(&format!(
+            r#"{USER},{{"name": "github", "web": "g.ts", "provides": {{"version": "{version}"}}}}"#
+        ))
+    };
+    let within = offered("2.1.0");
+    let admission = admit(&[offering("notes", &within)], "issues", &none);
+    assert!(
+        matches!(admission, Admission::Withheld { .. }),
+        "{admission:?}"
+    );
+    let approved = |_: &str| {
+        Ok(record(&[(
+            "issues",
+            approved(
+                Capabilities::default(),
+                &[("github", "notes", Capabilities::default())],
+            ),
+        )]))
+    };
+    let admission = admit(&[offering("notes", &within)], "issues", &approved);
+    assert!(matches!(admission, Admission::Granted(_)), "{admission:?}");
+    let outside = offered("1.2.0");
+    assert_eq!(
+        blocked(admit(&[offering("notes", &outside)], "issues", &approved)),
+        "plugin issues of marketplace notes cannot run: it uses github ^2.0.0, but plugin github of marketplace notes provides 1.2.0; update marketplace notes, or install a marketplace whose github provides a version in ^2.0.0"
+    );
+}

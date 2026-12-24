@@ -178,7 +178,7 @@ impl Rig {
         let isolate = engine
             .start(&Plugin {
                 marketplace: market.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant,
                 ..Plugin::default()
             })
@@ -904,7 +904,7 @@ fn an_entry_module_reads_its_stream_to_the_end_before_it_finishes_loading() {
     let mut isolate = Desktop::new("3.0.0-test", Limits::default())
         .start(&Plugin {
             marketplace: market.path().to_path_buf(),
-            entry: String::from("index.ts"),
+            entry: Some(String::from("index.ts")),
             grant: fetching(&source.origin),
             ..Plugin::default()
         })

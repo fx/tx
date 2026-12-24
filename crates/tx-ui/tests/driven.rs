@@ -79,7 +79,7 @@ impl Market {
                     plugin: String::from("effects"),
                 },
                 marketplace: self.0.path().to_path_buf(),
-                entry: String::from("index.ts"),
+                entry: Some(String::from("index.ts")),
                 grant: Grant {
                     browse: granted,
                     clipboard: granted,
