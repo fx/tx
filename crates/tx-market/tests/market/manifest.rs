@@ -174,6 +174,53 @@ fn fetch_is_true_for_any_origin_and_nothing_else_stands_for_it() {
 }
 
 #[test]
+fn listen_is_addresses_and_ports_or_true_and_nothing_else() {
+    let declared = |capabilities: &str| {
+        let text = with_plugin(&format!(r#", "capabilities": {capabilities}"#));
+        let parsed = Manifest::parse(text.as_bytes()).expect("a valid listen");
+        parsed.plugins[0].capabilities.listen.clone()
+    };
+    assert_eq!(declared(r#"{"listen": true}"#), Origins::Any);
+    for address in [
+        "0.0.0.0:1",
+        "192.0.2.7:65535",
+        "[::]:8080",
+        "[2001:db8::1]:80",
+    ] {
+        assert_eq!(
+            declared(&format!(r#"{{"listen": ["{address}"]}}"#)),
+            Origins::Listed(vec![address.to_owned()])
+        );
+    }
+    let each = "addresses, each an IP address and a port from 1 to 65535";
+    let list =
+        format!("plugins[0].capabilities.listen: must be true or a non-empty array of {each}");
+    for whole in ["false", "[]", "{}", "8080", "\"127.0.0.1:8080\""] {
+        let text = with_plugin(&format!(r#", "capabilities": {{"listen": {whole}}}"#));
+        assert_eq!(content_error(&text), list, "{whole}");
+    }
+    let one = format!("plugins[0].capabilities.listen[1]: must be {each}");
+    for address in [
+        "\"localhost:8080\"",
+        "\"127.0.0.1\"",
+        "\"127.0.0.1:0\"",
+        "\"127.0.0.1:65536\"",
+        "\"127.0.0.1:http\"",
+        "\"::1:8080\"",
+        "\"[::1]\"",
+        "\"[fe80::1%1]:8080\"",
+        "\"http://127.0.0.1:8080\"",
+        "\"*:8080\"",
+        "\"\"",
+        "true",
+    ] {
+        let capabilities = format!(r#"{{"listen": ["127.0.0.1:8080", {address}]}}"#);
+        let text = with_plugin(&format!(r#", "capabilities": {capabilities}"#));
+        assert_eq!(content_error(&text), one, "{address}");
+    }
+}
+
+#[test]
 fn images_are_https_origins_or_true_and_nothing_else() {
     let parsed = Manifest::parse(with_plugin(r#", "capabilities": {"images": true}"#).as_bytes())
         .expect("images may be true");
@@ -246,29 +293,32 @@ fn audio_is_declared_as_true() {
     }
 }
 
+fn among<const N: usize>(texts: [&str; N]) -> Origins {
+    Origins::Listed(texts.map(str::to_owned).to_vec())
+}
+
 #[test]
 fn capabilities_are_validated_for_shape() {
     let parsed = Manifest::parse(
         with_plugin(
-            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "marketplaces": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true, "memory": 256, "response": 16}"#,
+            r#", "capabilities": {"clipboard": true, "browse": true, "storage": true, "plugins": true, "marketplaces": true, "fetch": ["https://api.example.com", "http://[::1]:8080", "http://localhost"], "listen": ["127.0.0.1:8080", "[::1]:8080"], "images": ["https://img.example.com", "https://[::1]:8443"], "exec": ["git"], "audio": true, "memory": 256, "response": 16}"#,
         )
         .as_bytes(),
     )
     .expect("valid capabilities");
-    let images = ["https://img.example.com", "https://[::1]:8443"].map(str::to_owned);
-    let images = images.to_vec();
     assert_eq!(
         parsed.plugins[0].capabilities,
         Capabilities {
             clipboard: true,
             browse: true,
             storage: true,
-            fetch: Origins::Listed(vec![
-                "https://api.example.com".to_owned(),
-                "http://[::1]:8080".to_owned(),
-                "http://localhost".to_owned()
+            fetch: among([
+                "https://api.example.com",
+                "http://[::1]:8080",
+                "http://localhost"
             ]),
-            images: Origins::Listed(images),
+            listen: among(["127.0.0.1:8080", "[::1]:8080"]),
+            images: among(["https://img.example.com", "https://[::1]:8443"]),
             exec: vec!["git".to_owned()],
             audio: true,
             plugins: true,

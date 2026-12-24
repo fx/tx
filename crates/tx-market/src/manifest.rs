@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     fmt, fs,
     io::ErrorKind,
+    net::SocketAddr,
     path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
@@ -80,6 +81,7 @@ pub struct Capabilities {
     pub browse: bool,
     pub storage: bool,
     pub fetch: Origins,
+    pub listen: Origins,
     pub images: Origins,
     pub exec: Vec<String>,
     pub audio: bool,
@@ -302,6 +304,10 @@ fn is_secure_origin(text: &str) -> bool {
     text.starts_with("https://") && is_origin(text)
 }
 
+pub(crate) fn address(text: &str) -> Option<SocketAddr> {
+    text.parse().ok().filter(|_| !text.contains('%'))
+}
+
 fn is_program(text: &str) -> bool {
     !text.is_empty() && !text.contains(['/', '\\', '\0'])
 }
@@ -376,6 +382,14 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
                     &field,
                     is_secure_origin,
                     "https origins with nothing after the host and port",
+                )?;
+            }
+            "listen" => {
+                capabilities.listen = origins(
+                    member,
+                    &field,
+                    |text| address(text).is_some_and(|address| address.port() > 0),
+                    "addresses, each an IP address and a port from 1 to 65535",
                 )?;
             }
             "exec" => {

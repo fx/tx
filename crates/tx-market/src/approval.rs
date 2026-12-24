@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     launch::{Found, Offering, Resolution, resolve},
-    manifest::{Capabilities, MEMORY_DEFAULT, Origins, RESPONSE_DEFAULT, capabilities},
+    manifest::{Capabilities, MEMORY_DEFAULT, Origins, RESPONSE_DEFAULT, address, capabilities},
     name::is_name,
     provided::{Granted, Graph},
 };
@@ -47,13 +47,23 @@ fn sorted(items: impl Iterator<Item = String>) -> Vec<String> {
     items
 }
 
-fn canonical_origins(declared: &Origins) -> Origins {
+fn canonical_listed(declared: &Origins, one: fn(&str) -> String) -> Origins {
     match declared {
         Origins::Listed(listed) => {
-            Origins::Listed(sorted(listed.iter().map(|declared| origin(declared))))
+            Origins::Listed(sorted(listed.iter().map(|declared| one(declared))))
         }
         Origins::Any => Origins::Any,
     }
+}
+
+fn canonical_origins(declared: &Origins) -> Origins {
+    canonical_listed(declared, origin)
+}
+
+fn canonical_addresses(declared: &Origins) -> Origins {
+    canonical_listed(declared, |declared| {
+        address(declared).map_or_else(|| declared.to_owned(), |address| address.to_string())
+    })
 }
 
 fn origins_beyond(declared: Origins, approved: &Origins) -> Origins {
@@ -110,6 +120,7 @@ pub fn canonical(declared: &Capabilities) -> Capabilities {
         browse: declared.browse,
         storage: declared.storage,
         fetch: canonical_origins(&declared.fetch),
+        listen: canonical_addresses(&declared.listen),
         images: canonical_origins(&declared.images),
         exec: sorted(declared.exec.iter().cloned()),
         audio: declared.audio,
@@ -129,6 +140,7 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
         browse: declared.browse && !approved.browse,
         storage: declared.storage && !approved.storage,
         fetch: origins_beyond(declared.fetch, &approved.fetch),
+        listen: origins_beyond(declared.listen, &approved.listen),
         images: origins_beyond(declared.images, &approved.images),
         exec: declared
             .exec
@@ -151,6 +163,7 @@ pub fn covers(approved: &Capabilities, declared: &Capabilities) -> bool {
 #[must_use]
 pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
     let fetch = origins_union(&one.fetch, &other.fetch);
+    let listen = origins_union(&one.listen, &other.listen);
     let images = origins_union(&one.images, &other.images);
     let mut exec = one.exec.clone();
     exec.extend(other.exec.iter().cloned());
@@ -159,6 +172,7 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
         browse: one.browse || other.browse,
         storage: one.storage || other.storage,
         fetch,
+        listen,
         images,
         exec,
         audio: one.audio || other.audio,
@@ -178,6 +192,7 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
         browse: declared.browse && approved.browse,
         storage: declared.storage && approved.storage,
         fetch: origins_within(declared.fetch, approved.fetch),
+        listen: origins_within(declared.listen, approved.listen),
         images: origins_within(declared.images, approved.images),
         exec: declared
             .exec
@@ -224,6 +239,7 @@ fn shape(capabilities: &Capabilities) -> Value {
     flag("marketplaces", capabilities.marketplaces);
     for (name, origins) in [
         ("fetch", &capabilities.fetch),
+        ("listen", &capabilities.listen),
         ("images", &capabilities.images),
     ] {
         match origins {
@@ -424,6 +440,19 @@ struct Reach<'a> {
     indent: &'a str,
     listed: &'a str,
     any: &'a str,
+    note: fn(&str) -> &'static str,
+}
+
+fn unnoted(_: &str) -> &'static str {
+    ""
+}
+
+fn listeners(declared: &str) -> &'static str {
+    if address(declared).is_some_and(|address| address.ip().is_loopback()) {
+        " (this machine only, including web pages open in a browser on it)"
+    } else {
+        " (any machine that can reach this one)"
+    }
 }
 
 fn origin_lines(
@@ -436,6 +465,7 @@ fn origin_lines(
         indent,
         listed: heading,
         any,
+        note,
     } = reach;
     let marked = |is_new: bool| if is_new { NEW } else { "" };
     match declared {
@@ -444,7 +474,8 @@ fn origin_lines(
             lines.push(format!("{indent}{heading}"));
             for origin in listed {
                 lines.push(format!(
-                    "{indent}  {origin}{}",
+                    "{indent}  {origin}{}{}",
+                    note(origin),
                     marked(new.is_some_and(|new| new.contains(origin)))
                 ));
             }
@@ -487,6 +518,18 @@ fn capability_lines(
             indent,
             listed: "fetch: send HTTP requests to these origins",
             any: "fetch: send HTTP requests to any address, including ones on your own machine and network",
+            note: unnoted,
+        },
+        lines,
+    );
+    origin_lines(
+        &declared.listen,
+        new.map(|new| &new.listen),
+        &Reach {
+            indent,
+            listed: "listen: accept HTTP requests on these addresses",
+            any: "listen: accept HTTP requests on any address and port, including from other machines that can reach this one",
+            note: listeners,
         },
         lines,
     );
@@ -497,6 +540,7 @@ fn capability_lines(
             indent,
             listed: "images: load and show pictures from these origins",
             any: "images: load and show pictures from any https address, including ones on your own machine and network",
+            note: unnoted,
         },
         lines,
     );
