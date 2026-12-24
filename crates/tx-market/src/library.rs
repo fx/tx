@@ -121,7 +121,7 @@ impl Library<'_> {
         let catalog = Catalog::read(&self.store, self.environment, self.running)
             .map_err(|_| UNREADABLE.to_owned())?;
         let offerings = catalog.offerings();
-        let records = |marketplace: &str| Ok(self.store.approved(marketplace).unwrap_or_default());
+        let records = |marketplace: &str| self.store.approved(marketplace);
         let graph = Graph::new(&offerings, &records);
         let listed = catalog.marketplaces.iter().enumerate();
         Ok(listed

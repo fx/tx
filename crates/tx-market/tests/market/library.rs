@@ -225,8 +225,13 @@ fn a_plugin_is_withheld_for_each_reason_it_would_not_run_and_a_hidden_one_is_not
     );
     let record = sandbox.path("data/tx/approvals/alpha.json");
     fs::create_dir_all(record.parent().expect("a parent")).expect("a directory");
-    fs::write(&record, "{").expect("a record nobody can read");
-    assert!(list(&sandbox, &SystemGit).is_ok());
+    fs::write(&record, "secret").expect("a record nobody can read");
+    let alpha = listed(&sandbox, "alpha");
+    assert_eq!(alpha["withheld"], json!(["notes"]));
+    assert!(alpha.get("problem").is_none(), "{alpha}");
+    let all = list(&sandbox, &SystemGit).expect("a list").to_string();
+    let root = sandbox.path("data").display().to_string();
+    assert!(!all.contains("secret") && !all.contains(&root), "{all}");
 }
 
 #[test]
