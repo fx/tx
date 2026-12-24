@@ -1249,3 +1249,522 @@ fn a_paste_queued_behind_a_key_and_a_click_is_delivered_after_them_in_order() {
     assert_eq!(driven.seen(), "4 key:x click:b paste:p key:y");
     assert_eq!(driven.delivered, [DELIVERED]);
 }
+
+const WHEELED: &str = r#"let layout = "plain";
+let moves = false;
+const seen: string[] = [];
+const first = (): Node => {
+  if (layout === "gone") {
+    return { type: "text", text: "    " };
+  }
+  return { type: "text", text: "aaaa", wheel: "a", hover: layout === "swapped" ? "i" : "h" };
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      {
+        type: "row",
+        children: [
+          first(),
+          { type: "text", text: "bbbb", wheel: "b", hover: "h", click: "b" },
+          { type: "text", text: "cccc", wheel: "a", hover: "i" },
+        ],
+      },
+      ...seen.slice(-7).map((text): Node => ({ type: "text", text })),
+    ],
+  }),
+  key: (key: Key) => {
+    seen.push(`key:${key.key}`);
+    if (key.key === "g") {
+      layout = "gone";
+    }
+    if (key.key === "w") {
+      moves = true;
+    }
+    if (key.key === "s") {
+      void tx.select({ message: "Pick", options: [{ label: "a", value: 1 }] });
+    }
+    if (key.key === "x") {
+      throw new Error("failed");
+    }
+  },
+  event: (happened: NodeEvent) => {
+    const rows = happened.type === "wheel" ? ` ${happened.rows}` : "";
+    seen.push(`${happened.type}:${happened.id}${rows}`);
+    if (happened.type === "wheel" && moves) {
+      layout = "swapped";
+    }
+  },
+  paste: (text: string) => {
+    seen.push(`paste:${text}`);
+  },
+});
+"#;
+
+enum Queued {
+    Wheel(u16, f64),
+    Move(u16),
+    Click(u16),
+    Key(&'static str),
+    Paste(&'static str),
+}
+
+fn pressing(name: &str) -> Input {
+    Input::Press(press(name, Some(name), Modifiers::default()).expect("a key the table knows"))
+}
+
+impl Driven {
+    fn turned(&mut self, column: u16, rows: f64) -> Option<Aim> {
+        self.pointer
+            .wheel(Some(spot(column, 0)), Some(self.session.frame()), rows)
+    }
+
+    fn wheeled(&mut self, column: u16, rows: f64) {
+        let aim = self.turned(column, rows);
+        self.send(aim);
+    }
+
+    fn aimed(&mut self, queued: &Queued) -> Option<Input> {
+        match queued {
+            Queued::Wheel(column, rows) => self.turned(*column, *rows).map(Input::Pointer),
+            Queued::Move(column) => self
+                .pointer
+                .moved(Some(spot(*column, 0)))
+                .map(Input::Pointer),
+            Queued::Click(column) => {
+                let at = primary(Some(spot(*column, 0)), 1);
+                self.pointer.pressed(at);
+                clicking(self.pointer.released(Some(self.session.frame()), at)).map(Input::Pointer)
+            }
+            Queued::Key(name) => Some(pressing(name)),
+            Queued::Paste(text) => Some(Input::Press(Press::Paste((*text).to_owned()))),
+        }
+    }
+
+    fn heard(&self) -> Vec<String> {
+        self.session.frame().text()[1..]
+            .iter()
+            .map(|line| line.trim_end().to_owned())
+            .filter(|line| !line.is_empty())
+            .collect()
+    }
+}
+
+fn heard_behind(key: &str, waiting: &[Queued]) -> Vec<String> {
+    let mut driven = Driven::new(WHEELED);
+    driven.moved(Some(spot(1, 0)));
+    assert_eq!(driven.heard(), ["enter:h"]);
+    let now = driven.pacer.input(pressing(key));
+    assert!(now.is_some());
+    for queued in waiting {
+        let input = driven.aimed(queued).expect("an input to queue");
+        assert_eq!(driven.pacer.input(input), None);
+    }
+    driven.run(now);
+    assert_eq!(driven.pacer.input(pressing("z")), Some(pressing("z")));
+    let heard = driven.heard();
+    heard.into_iter().skip(1).collect()
+}
+
+fn wheeling(pointer: &mut Pointer, shown: &Frame, at: Spot, rows: f64) -> Option<(String, i32)> {
+    let aim = pointer.wheel(Some(at), Some(shown), rows);
+    match sent(pointer, shown, aim)? {
+        Message::Pointer(None, Pointed::Wheel { id, rows }) => Some((id, rows)),
+        other => panic!("a wheel sends a wheel, not {other:?}"),
+    }
+}
+
+fn rows(id: &str, rows: i32) -> (String, i32) {
+    (id.to_owned(), rows)
+}
+
+fn two_lists() -> Frame {
+    frame(
+        &json!({ "type": "col", "children": [
+            { "type": "text", "text": "list", "wheel": "list" },
+            { "type": "text", "text": "more", "wheel": "list" },
+            { "type": "text", "text": "side", "wheel": "side" },
+            { "type": "text", "text": "none" },
+        ] }),
+        SIZE,
+    )
+}
+
+#[test]
+fn the_topmost_wheel_region_is_found_through_nodes_above_it_that_set_no_wheel() {
+    let shown = frame(
+        &json!({
+            "type": "col",
+            "children": [
+                { "type": "col", "wheel": "outer", "height": 2, "children": [
+                    { "type": "row", "click": "row", "hover": "row", "children": [
+                        { "type": "text", "text": "abc", "wheel": "inner" },
+                    ] },
+                ] },
+                { "type": "text", "text": "gone", "wheel": "gone", "height": 0 },
+                { "type": "layer", "height": 1, "children": [
+                    { "type": "text", "text": "under", "wheel": "under" },
+                    { "type": "text", "text": "ov", "wheel": "over" },
+                    { "type": "text", "text": "tops", "click": "top", "hover": "top" },
+                ] },
+                { "type": "row", "height": 3, "children": [
+                    { "type": "col", "width": 4, "height": 3, "wheel": "cut", "children": [] },
+                ] },
+            ],
+        }),
+        Size {
+            columns: 10,
+            rows: 5,
+        },
+    );
+    let wheels: Vec<(&str, String)> = shown
+        .wheels()
+        .iter()
+        .map(|region| (region.id.as_str(), region.area.to_string()))
+        .collect();
+    assert_eq!(
+        wheels,
+        [
+            ("outer", String::from("0,0 10x2")),
+            ("inner", String::from("0,0 3x1")),
+            ("under", String::from("0,2 5x1")),
+            ("over", String::from("0,2 2x1")),
+            ("cut", String::from("0,3 4x2")),
+        ]
+    );
+    let topmost = |at: Spot| shown.wheel(at).map(|region| region.id.as_str());
+    assert_eq!(topmost(spot(1, 0)), Some("inner"));
+    assert_eq!(topmost(spot(5, 0)), Some("outer"));
+    assert_eq!(topmost(spot(1, 2)), Some("over"));
+    assert_eq!(topmost(spot(3, 2)), Some("under"));
+    assert_eq!(topmost(spot(7, 2)), None);
+    assert_eq!(topmost(spot(3, 4)), Some("cut"));
+    let mut pointer = Pointer::default();
+    assert_eq!(
+        wheeling(&mut pointer, &shown, spot(5, 0), 2.0),
+        Some(rows("outer", 2))
+    );
+    assert_eq!(
+        wheeling(&mut pointer, &shown, spot(3, 2), -1.0),
+        Some(rows("under", -1))
+    );
+    assert_eq!(wheeling(&mut pointer, &shown, spot(7, 2), 1.0), None);
+}
+
+#[test]
+fn parts_of_a_row_add_up_and_what_is_left_over_is_kept() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    let mut turn = |row, rows| wheeling(&mut pointer, &shown, spot(1, row), rows);
+    assert_eq!(turn(0, 0.25), None);
+    assert_eq!(turn(0, 0.5), None);
+    assert_eq!(turn(1, 0.25), Some(rows("list", 1)));
+    assert_eq!(turn(1, 2.75), Some(rows("list", 2)));
+    assert_eq!(turn(1, 0.25), Some(rows("list", 1)));
+    assert_eq!(turn(0, -0.5), None);
+    assert_eq!(turn(0, -1.75), Some(rows("list", -2)));
+    assert_eq!(turn(0, -0.75), Some(rows("list", -1)));
+}
+
+#[test]
+fn what_is_left_over_is_dropped_by_another_region_none_or_the_other_direction() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    let mut turn = |row, rows| wheeling(&mut pointer, &shown, spot(1, row), rows);
+    for (row, between) in [(2, 0.25), (3, 0.25), (0, -0.25)] {
+        assert_eq!(turn(0, 0.75), None);
+        assert_eq!(turn(row, between), None);
+        assert_eq!(turn(0, 0.5), None);
+        assert_eq!(turn(0, 0.5), Some(rows("list", 1)));
+    }
+    assert_eq!(turn(0, 0.75), None);
+    assert_eq!(turn(0, -1.0), Some(rows("list", -1)));
+    assert_eq!(turn(0, 0.75), None);
+    assert_eq!(pointer.wheel(None, Some(&shown), 1.0), None);
+    assert_eq!(wheeling(&mut pointer, &shown, spot(1, 0), 0.25), None);
+    assert_eq!(pointer.wheel(Some(spot(1, 0)), None, 1.0), None);
+    assert_eq!(wheeling(&mut pointer, &shown, spot(1, 0), 0.75), None);
+}
+
+#[test]
+fn what_is_left_over_is_dropped_by_a_hold_and_by_another_screen() {
+    let shown = two_lists();
+    let at = Some(spot(1, 0));
+    let mut pointer = Pointer::default();
+    assert_eq!(pointer.wheel(at, Some(&shown), 0.75), None);
+    assert_eq!(pointer.receive(held(true)), None);
+    assert_eq!(pointer.wheel(at, Some(&shown), 5.0), None);
+    assert_eq!(pointer.receive(held(false)), None);
+    assert_eq!(pointer.wheel(at, Some(&shown), 0.5), None);
+    let elsewhere = Reach {
+        screen: Market::new(SCREEN).open().screen(),
+        ..Reach::default()
+    };
+    assert_eq!(pointer.receive(elsewhere), None);
+    assert_eq!(pointer.wheel(at, Some(&shown), 0.5), None);
+    assert_eq!(pointer.receive(elsewhere), None);
+    assert_eq!(
+        pointer.wheel(at, Some(&shown), 0.5),
+        Some(Aim::Wheel {
+            screen: elsewhere.screen,
+            at: spot(1, 0),
+            id: String::from("list"),
+            rows: 1,
+        })
+    );
+}
+
+#[test]
+fn a_wheel_that_turns_nothing_changes_nothing_and_a_huge_one_stops_at_the_largest_count() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    let mut turn = |row, rows| wheeling(&mut pointer, &shown, spot(1, row), rows);
+    assert_eq!(turn(0, 0.5), None);
+    for nothing in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(turn(2, nothing), None);
+        assert_eq!(turn(0, nothing), None);
+    }
+    assert_eq!(turn(0, 0.5), Some(rows("list", 1)));
+    assert_eq!(turn(0, f64::MAX), Some(rows("list", i32::MAX)));
+    assert_eq!(turn(0, -3.0e9), Some(rows("list", -i32::MAX)));
+    assert_eq!(turn(0, -1.0), Some(rows("list", -1)));
+}
+
+#[test]
+fn a_wheel_is_dropped_when_its_region_is_gone_or_another_as_it_is_delivered() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    let aim = pointer
+        .wheel(Some(spot(1, 0)), Some(&shown), 1.0)
+        .map(Input::Pointer)
+        .expect("a whole row");
+    let other = |wheel: &str| {
+        frame(
+            &json!({ "type": "text", "text": "list", "wheel": wheel }),
+            SIZE,
+        )
+    };
+    assert_eq!(pointer.resolve(None, aim.clone()), None);
+    assert_eq!(pointer.resolve(Some(&other("side")), aim.clone()), None);
+    let empty = frame(&json!({ "type": "text", "text": "list" }), SIZE);
+    assert_eq!(pointer.resolve(Some(&empty), aim.clone()), None);
+    assert_eq!(pointer.receive(held(true)), None);
+    assert_eq!(pointer.resolve(Some(&shown), aim.clone()), None);
+    assert_eq!(pointer.receive(held(false)), None);
+    let delivered = message(Pointed::Wheel {
+        id: String::from("list"),
+        rows: 1,
+    });
+    assert_eq!(pointer.resolve(Some(&other("list")), aim), Some(delivered));
+}
+
+#[test]
+fn the_wheel_reaches_the_screen_in_rows_and_never_while_pointer_events_are_held() {
+    let mut driven = Driven::new(WHEELED);
+    driven.wheeled(1, 3.0);
+    driven.wheeled(5, -2.0);
+    assert_eq!(driven.heard(), ["wheel:a 3", "wheel:b -2"]);
+    driven.key("s");
+    assert!(driven.session.holds_pointer());
+    let screen = driven.session.screen();
+    let wheel = Pointed::Wheel {
+        id: String::from("a"),
+        rows: 1,
+    };
+    assert_eq!(driven.turned(1, 4.0), None);
+    assert_eq!(block_on(driven.session.point(screen, &wheel)), WITHHELD);
+    driven.key("escape");
+    assert_eq!(driven.heard(), ["wheel:a 3", "wheel:b -2", "key:s"]);
+    driven.wheeled(1, 1.0);
+    assert_eq!(
+        driven.heard(),
+        ["wheel:a 3", "wheel:b -2", "key:s", "wheel:a 1"]
+    );
+    block_on(driven.session.shown(false));
+    assert_eq!(driven.sync(DELIVERED), None);
+    assert_eq!(driven.turned(1, 4.0), None);
+    assert_eq!(block_on(driven.session.point(screen, &wheel)), WITHHELD);
+    block_on(driven.session.shown(true));
+    assert_eq!(driven.sync(DELIVERED), None);
+    assert_eq!(driven.heard().len(), 4);
+    driven.key("x");
+    assert!(driven.session.failure().is_some());
+    assert_eq!(driven.turned(1, 4.0), None);
+    assert_eq!(block_on(driven.session.point(screen, &wheel)), WITHHELD);
+}
+
+#[test]
+fn the_approval_screen_holds_the_wheel() {
+    let market = Market::new(WHEELED);
+    let approval = Approval {
+        name: String::from("pointed"),
+        marketplace: String::from("market"),
+        text: vec![String::from("Marketplace market declares the clipboard.")],
+        request: serde_json::Value::Null,
+    };
+    let mut sessions = market.sessions(First::Approval(approval));
+    let wheel = Pointed::Wheel {
+        id: String::from("a"),
+        rows: 2,
+    };
+    assert_eq!(block_on(sessions.point(None, &wheel)), WITHHELD);
+    let yes = press("y", Some("y"), Modifiers::default()).expect("a key the table knows");
+    block_on(sessions.press(&yes));
+    let screen = sessions.screen();
+    assert_eq!(sessions.frame().text()[1].trim_end(), "");
+    assert_eq!(block_on(sessions.point(screen, &wheel)), DELIVERED);
+    assert_eq!(sessions.frame().text()[1].trim_end(), "wheel:a 2");
+}
+
+#[test]
+fn wheels_waiting_for_one_region_are_delivered_as_one_with_their_rows_added() {
+    use Queued::{Move, Wheel};
+    for (waiting, delivered) in [
+        (
+            vec![Wheel(1, 1.0), Wheel(2, 2.0), Wheel(9, 1.0)],
+            "wheel:a 4",
+        ),
+        (vec![Wheel(1, 3.0), Wheel(1, -1.0)], "wheel:a 2"),
+        (vec![Wheel(1, 1.0e300), Wheel(1, 1.0)], "wheel:a 2147483647"),
+        (vec![Wheel(1, 1.0), Move(5), Wheel(1, 1.0)], "wheel:a 2"),
+    ] {
+        assert_eq!(heard_behind("k", &waiting), ["key:k", delivered]);
+    }
+}
+
+#[test]
+fn waiting_wheels_that_cancel_out_deliver_nothing_and_let_the_next_input_through() {
+    use Queued::{Key, Wheel};
+    assert_eq!(
+        heard_behind("k", &[Wheel(1, 2.0), Wheel(1, -2.0)]),
+        ["key:k"]
+    );
+    assert_eq!(
+        heard_behind("k", &[Wheel(1, 2.0), Wheel(1, -2.0), Key("j")]),
+        ["key:k", "key:j"]
+    );
+}
+
+#[test]
+fn waiting_wheels_never_pass_a_key_a_click_a_paste_another_region_or_a_change_of_hover() {
+    use Queued::{Click, Key, Move, Paste, Wheel};
+    for (between, delivered) in [
+        (Key("j"), vec!["key:j"]),
+        (Click(5), vec!["click:b"]),
+        (Paste("p"), vec!["paste:p"]),
+        (Wheel(5, 1.0), vec!["wheel:b 1"]),
+        (Move(9), vec!["leave:h", "enter:i"]),
+    ] {
+        let mut wanted = vec!["key:k", "wheel:a 1"];
+        wanted.extend(delivered);
+        wanted.push("wheel:a 1");
+        assert_eq!(
+            heard_behind("k", &[Wheel(1, 1.0), between, Wheel(1, 1.0)]),
+            wanted
+        );
+    }
+}
+
+#[test]
+fn a_waiting_wheel_whose_region_has_gone_is_dropped_and_joins_no_other() {
+    use Queued::Wheel;
+    assert_eq!(
+        heard_behind("g", &[Wheel(1, 1.0), Wheel(1, 1.0)]),
+        ["key:g"]
+    );
+    assert_eq!(
+        heard_behind("g", &[Wheel(9, 1.0), Wheel(1, 4.0), Wheel(9, 1.0)]),
+        ["key:g", "wheel:a 1", "wheel:a 1"]
+    );
+}
+
+#[test]
+fn a_movement_the_wheel_passed_still_enters_the_region_the_wheel_brought_under_it() {
+    use Queued::{Move, Wheel};
+    assert_eq!(
+        heard_behind("w", &[Wheel(1, 1.0), Move(2), Wheel(2, 1.0)]),
+        ["key:w", "wheel:a 2", "leave:h", "enter:i"]
+    );
+}
+
+#[test]
+fn a_reload_drops_the_wheels_waiting_before_it() {
+    use Queued::{Key, Wheel};
+    assert_eq!(
+        heard_behind("k", &[Wheel(1, 1.0), Key("f8"), Key("j"), Key("l")]),
+        ["key:l"]
+    );
+}
+
+#[test]
+fn a_wheel_joins_only_wheels_of_its_own_screen_and_passes_a_movement_of_another() {
+    let shown = two_lists();
+    let (first, second) = (Market::new(SCREEN).open(), Market::new(SCREEN).open());
+    let mut pointer = Pointer::default();
+    let reach = Reach {
+        screen: second.screen(),
+        ..Reach::default()
+    };
+    assert_eq!(pointer.receive(reach), None);
+    let wheel = |session: &Session<Desktop>| {
+        Input::Pointer(Aim::Wheel {
+            screen: session.screen(),
+            at: spot(1, 0),
+            id: String::from("list"),
+            rows: 1,
+        })
+    };
+    let moved = Input::Pointer(Aim::Hover {
+        screen: first.screen(),
+        at: Some(spot(1, 0)),
+    });
+    let mut pacer = Pacer::default();
+    let now = pacer.input(wheel(&second));
+    for waiting in [moved, wheel(&second), wheel(&first), wheel(&second)] {
+        assert_eq!(pacer.input(waiting), None);
+    }
+    let delivered = |rows| {
+        Some(Message::Pointer(
+            second.screen(),
+            Pointed::Wheel {
+                id: String::from("list"),
+                rows,
+            },
+        ))
+    };
+    assert_eq!(
+        pointer.dispatch(Some(&shown), &mut pacer, now),
+        delivered(2)
+    );
+    let next = pacer.presented();
+    assert_eq!(
+        pointer.dispatch(Some(&shown), &mut pacer, next),
+        delivered(1)
+    );
+    assert_eq!(pacer.presented(), None);
+}
+
+#[test]
+fn the_wheel_is_delivered_during_a_drag_and_leaves_the_selection_as_it_was() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    pointer.pressed(primary(Some(spot(0, 0)), 1));
+    pointer.moved(Some(spot(2, 0)));
+    let selection = pointer.selection();
+    assert!(selection.is_some());
+    assert_eq!(
+        wheeling(&mut pointer, &shown, spot(2, 0), 1.0),
+        Some(rows("list", 1))
+    );
+    assert_eq!(pointer.selection(), selection);
+    assert_eq!(
+        pointer.released(Some(&shown), primary(Some(spot(2, 0)), 1)),
+        Some(Released::Copy(String::from("lis")))
+    );
+    assert_eq!(
+        wheeling(&mut pointer, &shown, spot(1, 1), 1.0),
+        Some(rows("list", 1))
+    );
+    assert_eq!(pointer.selection(), selection);
+}

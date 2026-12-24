@@ -3107,6 +3107,9 @@ fn stepped(isolate: &mut impl Dialogs, steps: &[Step]) -> Vec<Seen> {
                 if *kind == "click" {
                     event["count"] = json!(1);
                 }
+                if *kind == "wheel" {
+                    event["rows"] = json!(1);
+                }
                 Seen::Replied(isolate.call(Offer::Screen, "event", &[event]))
             }
             Step::Paste(text) => {
@@ -3461,7 +3464,7 @@ fn ungestured(label: &str) -> Value {
 
 #[test]
 fn a_pointer_event_is_no_gesture_on_the_web_or_the_desktop_and_a_node_s_submission_is() {
-    let kinds = ["submit", "cancel", "click", "enter", "leave"];
+    let kinds = ["submit", "cancel", "click", "enter", "leave", "wheel"];
     let mut steps = vec![Step::Show(true)];
     for kind in kinds {
         steps.extend([Step::Event(kind), Step::View]);
@@ -5033,7 +5036,7 @@ fn browse_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
     for key in ["t", "r", "x"] {
         steps.extend([Step::Key(key), Step::View]);
     }
-    for kind in ["submit", "cancel", "click", "enter", "leave"] {
+    for kind in ["submit", "cancel", "click", "enter", "leave", "wheel"] {
         steps.extend([Step::Event(kind), Step::View]);
     }
     steps.extend([Step::Paste("ab"), Step::View]);
@@ -5084,7 +5087,7 @@ fn an_address_opens_once_for_each_key_on_the_web_as_on_the_desktop() {
         shown_after(&on_the_web, 6),
         "typed: TypeError: tx.browse expects a string"
     );
-    for (index, kind) in ["submit", "cancel", "click", "enter", "leave"]
+    for (index, kind) in ["submit", "cancel", "click", "enter", "leave", "wheel"]
         .into_iter()
         .enumerate()
     {
@@ -5095,9 +5098,9 @@ fn an_address_opens_once_for_each_key_on_the_web_as_on_the_desktop() {
             assert_eq!(shown, format!("{kind}: {NO_KEY}"), "{kind}");
         }
     }
-    assert_eq!(shown_after(&on_the_web, 18), format!("paste ab: {NO_KEY}"));
+    assert_eq!(shown_after(&on_the_web, 20), format!("paste ab: {NO_KEY}"));
     assert_eq!(
-        on_the_web[20],
+        on_the_web[22],
         Seen::Asked(Ok(vec![HostRequest {
             id: 1,
             member: String::from("answer"),

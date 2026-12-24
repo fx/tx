@@ -390,6 +390,10 @@ impl<E: Engine> Session<E> {
                     Delivery::Delivered,
                 )
             }
+            Pointed::Wheel { id, rows } => (
+                json!({ "id": id, "type": "wheel", "rows": rows }),
+                Delivery::Delivered,
+            ),
             Pointed::Hover(region) if running.hovered == *region => return Delivery::Delivered,
             Pointed::Hover(region) => match (running.hovered.take(), region) {
                 (Some(left), next) => (

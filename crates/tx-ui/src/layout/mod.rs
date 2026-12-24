@@ -271,6 +271,10 @@ pub struct Region {
     pub area: Rect,
 }
 
+fn topmost(regions: &[Region], spot: Spot) -> Option<&Region> {
+    regions.iter().rev().find(|region| region.area.holds(spot))
+}
+
 fn listed(rects: &[Rect]) -> String {
     rects
         .iter()
@@ -289,6 +293,7 @@ pub struct Frame {
     edges: Vec<Edge>,
     targets: Vec<Target>,
     regions: Vec<Region>,
+    wheels: Vec<Region>,
     focus: Option<String>,
 }
 
@@ -397,6 +402,11 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn wheels(&self) -> &[Region] {
+        &self.wheels
+    }
+
+    #[must_use]
     pub fn focus(&self) -> Option<&str> {
         self.focus.as_deref()
     }
@@ -411,10 +421,12 @@ impl Frame {
 
     #[must_use]
     pub fn region(&self, spot: Spot) -> Option<&Region> {
-        self.regions
-            .iter()
-            .rev()
-            .find(|region| region.area.holds(spot))
+        topmost(&self.regions, spot)
+    }
+
+    #[must_use]
+    pub fn wheel(&self, spot: Spot) -> Option<&Region> {
+        topmost(&self.wheels, spot)
     }
 
     #[must_use]

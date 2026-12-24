@@ -25,6 +25,7 @@ interface Style {
   outline?: boolean | Color;
   click?: string;
   hover?: string;
+  wheel?: string;
   href?: string;
   focus?: boolean;
 }
@@ -196,7 +197,8 @@ type NodeEvent =
   | { readonly id: string; readonly type: "cancel" }
   | { readonly id: string; readonly type: "click"; readonly count: number }
   | { readonly id: string; readonly type: "enter" }
-  | { readonly id: string; readonly type: "leave" };
+  | { readonly id: string; readonly type: "leave" }
+  | { readonly id: string; readonly type: "wheel"; readonly rows: number };
 
 interface Screen {
   view: (size: Size) => Node;

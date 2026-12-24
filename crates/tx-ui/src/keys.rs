@@ -163,7 +163,25 @@ pub struct Pacer {
     pending: VecDeque<Input>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Waits {
+    Absorbed,
+    Queued,
+    Next,
+}
+
 impl Pacer {
+    pub(crate) fn absorb(&mut self, mut judged: impl FnMut(&Input) -> Waits) {
+        let mut at = 0;
+        while let Some(input) = self.pending.get(at) {
+            match judged(input) {
+                Waits::Absorbed => drop(self.pending.remove(at)),
+                Waits::Queued => at += 1,
+                Waits::Next => return,
+            }
+        }
+    }
+
     pub fn input(&mut self, input: Input) -> Option<Input> {
         if input == Input::Press(Press::Reserved(Reserved::Reload)) {
             self.pending.clear();
