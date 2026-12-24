@@ -157,7 +157,7 @@ fn taken(count: usize) -> Vec<Seen> {
 }
 
 #[test]
-fn forty_queued_wake_ups_and_a_key_give_two_updates() {
+fn forty_queued_wake_ups_and_a_key_give_one_update() {
     let mut batch = wakes(40);
     batch.push(message(key("a")));
     let trace = served(vec![batch]);
@@ -166,7 +166,6 @@ fn forty_queued_wake_ups_and_a_key_give_two_updates() {
         taken(39),
         vec![
             Seen::Take(message(key("a"))),
-            shown("|40|1", false),
             shown("a|40|2", true),
             Seen::Wait(Waited::Closed),
         ],
@@ -189,12 +188,10 @@ fn a_wake_up_after_a_key_is_not_combined_with_one_before_it() {
             shown("|40|1", false),
             Seen::Wait(message(Message::Wake)),
             Seen::Take(message(key("a"))),
-            shown("|40|1", false),
             shown("a|40|2", true),
             Seen::Wait(message(Message::Wake)),
             Seen::Take(message(Message::Wake)),
             Seen::Take(Waited::Timeout),
-            shown("a|40|2", false),
             Seen::Wait(Waited::Closed),
         ]
     );
@@ -226,7 +223,6 @@ fn input_marks_and_pictures_behind_a_run_keep_their_order() {
             Seen::Take(message(Message::Wake)),
             Seen::Take(message(Message::Wake)),
             Seen::Take(typed),
-            shown("|40|1", false),
             shown("a|40|2", true),
             Seen::Wait(pasted),
             shown("ap|40|3", true),
@@ -254,7 +250,6 @@ fn a_closed_inbox_behind_a_run_ends_the_loop() {
             Seen::Take(message(Message::Wake)),
             Seen::Take(message(Message::Wake)),
             Seen::Take(Waited::Closed),
-            shown("|40|1", false),
         ]
     );
 }

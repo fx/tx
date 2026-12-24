@@ -52,7 +52,7 @@ The walk that copies what `view` returned also notes whether everything it visit
 
 On that answer the session keeps the description it holds, so nothing is validated and the interactive nodes keep their state. It keeps the frame as well when the frame could not come out differently: the description holds no interactive node and no spinner, no dialog is open or has closed since the frame was laid out, and neither the space, the shape of a cell nor the size of a picture has changed since it was laid out. Otherwise the kept description is laid out again, which is still cheaper than reading it.
 
-The loop that asks for a description after a result compares the frame with the one it sent last. If it is the same and nothing else is waiting to be handed over, such as an address to open, text to copy or a mark that paces a stream, it sends nothing, so nothing is drawn. Every other update is sent as before, and an input is always answered.
+The loop that asks for a description after a result compares the frame with the one it sent last. If it is the same and nothing else is waiting to be handed over, such as an address to open, text to copy or a mark that paces a stream, it sends nothing, so nothing is drawn. A wake-up that brings nothing, or a wait that ends before anything is due, sends nothing either. Every other update is sent as before, and an input is always answered.
 
 This is one pull request. The rule lives in code that every target shares, and each target only passes one more answer on from its isolate.
 

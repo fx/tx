@@ -366,7 +366,6 @@ fn a_quit_behind_a_run_of_wake_ups_is_handled_in_its_place() {
         [
             (String::from(" 1"), false, false),
             (String::from("a 2"), true, false),
-            (String::from("a 2"), false, false),
             (String::from("ab 3"), true, false),
             (String::from("ab 3"), false, true),
         ]

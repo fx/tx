@@ -60,6 +60,7 @@ enum Step {
     Say(Message),
     Do(Act),
     Idle,
+    Pass(Duration),
     Close,
 }
 
@@ -326,6 +327,10 @@ impl Script {
                 Waited::Message(Message::Drawn(0))
             }
             Step::Idle => Waited::Timeout,
+            Step::Pass(passed) => {
+                self.0.borrow_mut().now += passed;
+                Waited::Timeout
+            }
             Step::Close => Waited::Closed,
         })
     }
@@ -515,6 +520,48 @@ fn results_that_leave_the_description_unchanged_send_no_update_and_input_is_answ
             "send first 3a",
         ]
     );
+}
+
+#[test]
+fn a_wait_that_ends_before_a_sleep_is_due_sends_nothing_and_the_sleep_is_delivered_when_it_is() {
+    let script = || {
+        vec![
+            act(|world| world.nap = Some(world.now + milliseconds(5))),
+            Step::Pass(milliseconds(4)),
+            act(|world| world.log.push(String::from("early"))),
+            Step::Pass(milliseconds(1)),
+        ]
+    };
+    assert_eq!(
+        kept(world(), script()),
+        ["early", "deliver 1", "first view"]
+    );
+    assert_eq!(
+        logged(world(), script()),
+        ["early", "deliver 1", "first view", "send first 1"]
+    );
+}
+
+#[test]
+fn a_wake_up_that_brings_nothing_sends_nothing_and_one_that_brings_text_to_copy_is_sent() {
+    let wake = || Step::Say(Message::Wake);
+    for viewed in [Viewed::Unchanged, Viewed::Afresh] {
+        let served = served(world(), |_| {
+            vec![
+                act(move |world| world.viewed = viewed),
+                wake(),
+                Step::Idle,
+                act(|world| {
+                    world.log.push(String::from("nothing"));
+                    let copied = Effect::Clipboard(String::from("copied"));
+                    world.effects.push(copied);
+                }),
+                wake(),
+            ]
+        });
+        assert_eq!(served.log, ["nothing", "send first 0"]);
+        assert_eq!(served.updates[1].clipboard.as_deref(), Some("copied"));
+    }
 }
 
 #[test]
@@ -1272,7 +1319,6 @@ fn a_result_of_a_hidden_plugin_asks_for_no_description() {
         [
             "send tx: no plugin claims the home screen, answered",
             "deliver 1",
-            "send tx: no plugin claims the home screen",
             "send tx: no plugin claims the home screen",
         ]
     );

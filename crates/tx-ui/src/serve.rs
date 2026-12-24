@@ -298,7 +298,10 @@ pub async fn serve<E: Engine + Clone>(
             return;
         }
         progress.answered = waited.input();
-        progress.changed |= !matches!(waited, Waited::Message(Message::Drawn(_)));
+        progress.changed |= !matches!(
+            waited,
+            Waited::Message(Message::Drawn(_) | Message::Wake) | Waited::Timeout
+        );
         match waited {
             Waited::Message(Message::Press(press)) => sessions.press(&press).await,
             Waited::Message(Message::Pointer(screen, pointed)) => {
@@ -310,6 +313,7 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Wake) => {
                 inbox.combine();
                 sessions.wake().await;
+                progress.changed |= !progress.shown(&sessions);
             }
             Waited::Message(Message::Drawn(mark)) => {
                 progress.changed |= sessions.drawn(mark).await;

@@ -1641,7 +1641,6 @@ fn the_loop_approves_through_the_directory_wakes_and_hands_on_each_clipboard_wri
             (String::from("copier"), None),
             (String::from("copier"), copied),
             (String::from("copier"), None),
-            (String::from("copier"), None),
         ]
     );
 }
