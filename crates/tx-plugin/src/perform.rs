@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     task::{Poll, Waker},
@@ -31,14 +31,14 @@ use serde_json::{Value, json};
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
     MALFORMED, MARKETPLACES, OUTPUT_BOUND, Outcome, PluginInfo, SpawnRequest, UNKNOWN, is_redirect,
-    joined, listing, optional, origin, overheld, text, too_large, unowned, unprovided,
+    joined, listing, optional, origin, text, too_large, unowned, unprovided,
 };
 use crate::{
     Listener,
     audio::{Output, Playing},
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
-    flow::{Arrival, Arrivals, Flow, ended, opened},
+    flow::{Arrival, Arrivals, Flow, Tapped, ended, opened},
     served::{Dialect, MODULE_STACK, module},
     sleep::{Clock, Sleeps},
     sound::AudioRequest,
@@ -316,6 +316,13 @@ struct Cut {
 pub(crate) struct Tap {
     cut: Mutex<Cut>,
     held: AtomicU64,
+    failed: AtomicBool,
+}
+
+impl Tapped for Arc<Tap> {
+    fn failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst)
+    }
 }
 
 impl Tap {
@@ -329,11 +336,13 @@ impl Tap {
         cut.waker.take().into_iter().for_each(Waker::wake);
     }
 
-    fn arrived(&self, bytes: usize) -> u64 {
+    fn fail(&self) {
+        self.failed.store(true, Ordering::SeqCst);
+    }
+
+    fn arrived(&self, bytes: usize) {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        self.held
-            .fetch_add(bytes, Ordering::SeqCst)
-            .saturating_add(bytes)
+        self.held.fetch_add(bytes, Ordering::SeqCst);
     }
 
     fn taken(&self, bytes: u64) {
@@ -341,6 +350,18 @@ impl Tap {
             .update(Ordering::SeqCst, Ordering::SeqCst, |held| {
                 held.saturating_sub(bytes)
             });
+        self.cut().waker.take().into_iter().for_each(Waker::wake);
+    }
+
+    async fn below(&self, bound: u64) -> Option<()> {
+        self.until(poll_fn(|_| {
+            if self.held.load(Ordering::SeqCst) < bound {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }))
+        .await
     }
 
     async fn until<F: Future>(&self, future: F) -> Option<F::Output> {
@@ -423,7 +444,9 @@ impl Stream<'_> {
         self.part(Flow::Opened, Ok(opened(status, fields(response.headers()))));
         let unread = format!("tx.fetch failed: the response to {first} could not be read");
         let mut splitter = Splitter::default();
-        while let Some(read) = self.tap.until(response.chunk()).await {
+        while self.tap.below(HELD_BOUND).await.is_some()
+            && let Some(read) = self.tap.until(response.chunk()).await
+        {
             let Some(bytes) = reason(read, &unread).map_err(broken)? else {
                 if let Some(piece) = splitter.finish() {
                     self.part(Flow::Part, Ok(piece.delivery()));
@@ -431,10 +454,7 @@ impl Stream<'_> {
                 self.part(Flow::Ended, Ok(ended()));
                 return Ok(());
             };
-            if self.tap.arrived(bytes.len()) > HELD_BOUND {
-                self.part(Flow::Ended, Err(overheld(&first)));
-                return Ok(());
-            }
+            self.tap.arrived(bytes.len());
             for piece in splitter.push(&bytes) {
                 self.part(Flow::Part, Ok(piece.delivery()));
             }
@@ -453,6 +473,7 @@ impl Stream<'_> {
 
     fn streamed(&self, request: FetchRequest) {
         if let Err((flow, message)) = self.run(request) {
+            self.tap.fail();
             self.part(flow, Err(message));
         }
     }
@@ -1089,11 +1110,13 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use std::{
+        pin::pin,
         sync::{
             Arc, Mutex,
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc,
         },
+        task::{self, Poll, Wake, Waker},
         thread,
         time::Duration,
     };
@@ -1101,7 +1124,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Clocked, Host, Library, MarketplaceFile, Ticket, Updating, desktop_origin, reason,
+        Clocked, Host, Library, MarketplaceFile, Tap, Ticket, Updating, desktop_origin, reason,
     };
     use crate::{
         Identity, Stopping,
@@ -1651,6 +1674,43 @@ mod tests {
         assert_eq!(reason(failed, "cannot"), Err("cannot: gone".to_owned()));
         let kept: Result<(), &str> = Ok(());
         assert_eq!(reason(kept, "cannot"), Ok(()));
+    }
+
+    #[derive(Default)]
+    struct Woken(AtomicU64);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_wait_below_a_bound_is_woken_by_each_take_and_ended_by_the_cut() {
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(Arc::clone(&woken));
+        let mut context = task::Context::from_waker(&waker);
+        let tap = Tap::default();
+        tap.arrived(9);
+        assert_eq!(
+            pin!(tap.below(10)).poll(&mut context),
+            Poll::Ready(Some(()))
+        );
+        tap.arrived(6);
+        let mut waiting = pin!(tap.below(10));
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
+        tap.taken(5);
+        assert_eq!(woken.0.load(Ordering::SeqCst), 1);
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
+        tap.taken(1);
+        assert_eq!(woken.0.load(Ordering::SeqCst), 2);
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Ready(Some(())));
+        tap.arrived(1);
+        let mut waiting = pin!(tap.below(10));
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
+        tap.cancel();
+        assert_eq!(woken.0.load(Ordering::SeqCst), 3);
+        assert_eq!(waiting.as_mut().poll(&mut context), Poll::Ready(None));
     }
 
     fn once(id: u32) -> Arrival {

@@ -27,10 +27,9 @@ use crate::{
     capability::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
         MARKETPLACES, Origins, PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
-        overheld,
     },
     chunk::{HELD_BOUND, Splitter},
-    flow::{Arrival, Arrivals, Flow, ended, opened},
+    flow::{Arrival, Arrivals, Flow, Tapped, ended, opened},
     output::{Output, Respond},
     sleep::{Clock, Sleeps},
     stop::{Stop, stopped},
@@ -164,6 +163,12 @@ fn in_transit(url: &str, reason: &str) -> String {
     format!("tx.fetch failed: the request to {url} failed: {reason}")
 }
 
+fn overheld(url: &str) -> String {
+    format!(
+        "tx.fetch failed: the stream from {url} held more than {HELD_BOUND} bytes the plugin had not taken"
+    )
+}
+
 fn web_origin(url: &str) -> Option<String> {
     let parsed = Url::new(url).ok()?;
     if !parsed.username().is_empty() || !parsed.password().is_empty() {
@@ -260,6 +265,13 @@ async fn fetched(request: FetchRequest, bound: u64) -> Result<Delivery, String> 
 struct Tap {
     controller: AbortController,
     held: Cell<u64>,
+    failed: Cell<bool>,
+}
+
+impl Tapped for Rc<Tap> {
+    fn failed(&self) -> bool {
+        self.failed.get()
+    }
 }
 
 impl Tap {
@@ -341,6 +353,7 @@ impl Stream {
         };
         let reader: ReadableStreamDefaultReader = body.get_reader().unchecked_into();
         if let Err(message) = self.read(&reader, &request.url).await {
+            self.tap.failed.set(true);
             self.part(Flow::Ended, Err(message));
         }
     }
@@ -743,6 +756,7 @@ impl Page {
         let tap = Rc::new(Tap {
             controller,
             held: Cell::new(0),
+            failed: Cell::new(false),
         });
         self.arrivals.borrow_mut().open(asked.id, Rc::clone(&tap));
         let stream = Stream {

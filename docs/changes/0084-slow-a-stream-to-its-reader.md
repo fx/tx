@@ -59,7 +59,7 @@ On the desktop, once the host reads nothing, the operating system's buffers fill
 
 ## Tasks
 
-- [ ] Desktop: pause and resume reading in the engine, remove the failure and its message, tests against a local server; the row in the manual's bounds and its account of streamed responses
+- [x] Desktop: pause and resume reading in the engine, remove the failure and its message, tests against a local server; the row in the manual's bounds and its account of streamed responses
 - [ ] Web: the same in the page's reader, with worker and browser tests. Until this lands the web keeps failing past the bound, and the manual says so
 
 ## References

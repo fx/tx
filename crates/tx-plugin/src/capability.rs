@@ -1,8 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::{
-    ADDRESS_BOUND, Offer, Plugin, address, chunk::HELD_BOUND, stop::refused_while_stopping,
-};
+use crate::{ADDRESS_BOUND, Offer, Plugin, address, stop::refused_while_stopping};
 
 pub const CLIPBOARD_BOUND: usize = 1024 * 1024;
 pub const RESPONSE_BOUND: u64 = 4 * 1024 * 1024;
@@ -580,13 +578,6 @@ impl Fetched {
 #[must_use]
 pub fn too_large(url: &str, bound: u64) -> String {
     format!("tx.fetch failed: the response to {url} is larger than {bound} bytes")
-}
-
-#[must_use]
-pub fn overheld(url: &str) -> String {
-    format!(
-        "tx.fetch failed: the stream from {url} held more than {HELD_BOUND} bytes the plugin had not taken"
-    )
 }
 
 #[must_use]
