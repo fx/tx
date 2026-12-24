@@ -2,6 +2,7 @@ use std::{
     cell::Cell,
     env, fs,
     os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
     process::{Command, Stdio},
     rc::Rc,
     thread,
@@ -522,6 +523,17 @@ fn until(mut reached: impl FnMut() -> bool) {
     }
 }
 
+fn feed(pipe: &Path, mut runs: impl FnMut() -> bool) {
+    let pipe = pipe.to_owned();
+    let writing = thread::spawn(move || fs::write(pipe, PIPED));
+    until(|| {
+        assert!(writing.is_finished() || runs(), "it ended before it read");
+        writing.is_finished()
+    });
+    let written = writing.join().expect("no panic");
+    written.expect("the file is written");
+}
+
 #[test]
 fn a_move_outlives_the_process_that_began_it() {
     if env::var_os("TX_TEST_UPDATES").is_some() {
@@ -545,8 +557,8 @@ fn a_move_outlives_the_process_that_began_it() {
     let pipe = sandbox.path("pipe");
     let made = Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("mkfifo runs").success());
-    let reading = format!("cat {}", pipe.display());
-    sandbox.git(&checkout, &["config", "filter.wait.smudge", &reading]);
+    let reading = r#"cat "$TX_TEST_PIPE""#;
+    sandbox.git(&checkout, &["config", "filter.wait.smudge", reading]);
     fs::write(
         checkout.join(".git/info/attributes"),
         format!("{entry} filter=wait\n"),
@@ -557,18 +569,23 @@ fn a_move_outlives_the_process_that_began_it() {
         .env_clear()
         .envs(sandbox.environment().iter())
         .env("TX_TEST_UPDATES", "1")
+        .env("TX_TEST_PIPE", &pipe)
         .current_dir(sandbox.path("work"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .expect("another process");
-    fs::write(&pipe, PIPED).expect("the file is brought");
-    until(|| !held(&sandbox).is_empty() && checkout.join(".git/index.lock").exists());
+    let mut runs = || updating.try_wait().expect("its state").is_none();
+    feed(&pipe, &mut runs);
+    until(|| {
+        assert!(runs(), "it ended before the move");
+        !held(&sandbox).is_empty() && checkout.join(".git/index.lock").exists()
+    });
     updating.kill().expect("it ends");
     updating.wait().expect("it has ended");
     assert_eq!(answer(one(&sandbox, "tools")), Err(BUSY.to_owned()));
     assert_eq!(sandbox.head("tools"), first);
-    fs::write(&pipe, PIPED).expect("the move goes on");
+    feed(&pipe, || true);
     until(|| sandbox.head("tools") == next);
     assert_eq!(
         fs::read_to_string(checkout.join(entry)).expect("the entry"),

@@ -424,6 +424,28 @@ fn a_removal_is_turned_away_before_it_changes_anything() {
 }
 
 #[test]
+fn a_checkout_that_cannot_be_looked_into_is_not_removed() {
+    let sandbox = Sandbox::new();
+    checkout(&sandbox);
+    stored(&sandbox, "tools", "settings", "1");
+    let approvals = sandbox.write("data/tx/approvals/tools.json", "{}");
+    let path = sandbox.store().path("tools");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("sealed");
+    let outcome = sandbox.run(&["remove", "tools"]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("open");
+    assert_eq!(fs::read_to_string(&approvals).expect("approvals"), "{}");
+    assert_eq!(kept(&sandbox, "tools", "settings"), Some(String::from("1")));
+    assert!(path.join(MANIFEST).is_file());
+    assert_eq!(
+        (outcome.code, outcome.err.as_str()),
+        (
+            1,
+            "tx: marketplace tools was not removed: its .git directory cannot be locked: Permission denied (os error 13)\n"
+        )
+    );
+}
+
+#[test]
 fn marketplaces_that_cannot_be_read_are_not_removed() {
     let sandbox = Sandbox::new();
     let path = sandbox.write("data/tx/marketplaces", "");

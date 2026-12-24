@@ -1,14 +1,14 @@
 use std::{
     fmt,
     fs::{self, File, Metadata, TryLockError},
-    io,
+    io::{self, ErrorKind},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use rustix::fs::{Mode, OFlags};
 
-use crate::{checkout::is_repository, store::Kind};
+use crate::store::Kind;
 
 #[derive(Debug)]
 pub enum Refused {
@@ -94,10 +94,16 @@ impl Entry {
 
     pub fn secure(&self) -> Result<Option<Claim>, Refused> {
         let mut secured = None;
-        if self.kind == Kind::Checkout && is_repository(&self.path) {
-            let claim = Claim::of(&self.path)?;
-            claim.take()?;
-            secured = Some(claim);
+        if self.kind == Kind::Checkout {
+            match Claim::of(&self.path) {
+                Ok(claim) => {
+                    claim.take()?;
+                    secured = Some(claim);
+                }
+                Err(Refused::Lock(TryLockError::Error(error)))
+                    if error.kind() == ErrorKind::NotFound => {}
+                Err(refused) => return Err(refused),
+            }
         }
         if identity(self.opened.metadata()) == identity(fs::symlink_metadata(&self.path)) {
             Ok(secured)
