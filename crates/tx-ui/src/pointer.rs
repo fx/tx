@@ -5,6 +5,8 @@ use crate::{
     Selection, Shape, Size, Spot, Target, destinations, keys::Waits, layout::whole,
 };
 
+const ROUNDING: f64 = 1e-6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Screen(u64);
 
@@ -150,6 +152,15 @@ fn turned(frame: Option<&Frame>, at: Option<Spot>) -> Option<&str> {
         .map(|region| region.id.as_str())
 }
 
+fn settled(rows: f64) -> f64 {
+    let nearest = rows.round();
+    if (rows - nearest).abs() < ROUNDING {
+        nearest
+    } else {
+        rows
+    }
+}
+
 fn signed(rows: f64) -> i64 {
     let count = i64::from(whole(rows.abs()));
     if rows < 0.0 { -count } else { count }
@@ -235,7 +246,7 @@ impl Pointer {
         let leftover = before
             .filter(|before| before.id == id && before.leftover * delta_rows >= 0.0)
             .map_or(0.0, |before| before.leftover);
-        let total = leftover + delta_rows;
+        let total = settled(leftover + delta_rows);
         self.turning = Some(Turning {
             id: id.to_owned(),
             leftover: total.fract(),

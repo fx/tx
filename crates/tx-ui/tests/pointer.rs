@@ -1468,6 +1468,21 @@ fn parts_of_a_row_add_up_and_what_is_left_over_is_kept() {
 }
 
 #[test]
+fn tenths_of_a_row_make_exactly_one_row_in_ten_reports_and_leave_nothing_over() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    let mut turn = |rows| wheeling(&mut pointer, &shown, spot(1, 0), rows);
+    for (tenth, row) in [(0.1, 1), (-0.1, -1)] {
+        for _ in 0..2 {
+            for _ in 0..9 {
+                assert_eq!(turn(tenth), None);
+            }
+            assert_eq!(turn(tenth), Some(rows("list", row)));
+        }
+    }
+}
+
+#[test]
 fn what_is_left_over_is_dropped_by_another_region_none_or_the_other_direction() {
     let shown = two_lists();
     let mut pointer = Pointer::default();
