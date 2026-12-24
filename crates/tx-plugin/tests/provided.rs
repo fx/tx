@@ -36,6 +36,7 @@ tx.provide({
   count: () => { counted += 1; return counted; },
   installed: async () => (await tx.marketplaces.list()).map((marketplace) => marketplace.name),
   stocked: async () => Array.from(await tx.marketplaces.read({ marketplace: "tools", path: "a.bin" })),
+  compiled: () => tx.marketplaces.module({ marketplace: "tools", path: "a.js" }),
 });
 tx.mount({ view: () => ({ type: "text", text: String(counted) }), key: () => { counted += 1; } });
 "#;
@@ -175,8 +176,11 @@ impl Library for Stock {
         Ok(json!([{ "name": "tools" }]))
     }
 
-    fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
-        Ok(vec![0, 255])
+    fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        match file.path.as_str() {
+            "a.js" => Ok(b"import \"b\";".to_vec()),
+            _ => Ok(vec![0, 255]),
+        }
     }
 }
 
@@ -272,7 +276,15 @@ fn one_plugin_uses_another_loaded_on_the_first_call_and_receives_a_copy() {
 
 #[test]
 fn a_provider_reads_marketplaces_with_its_own_approval() {
-    for (asked, expected) in [("installed", "[\"tools\"]"), ("stocked", "[0,255]")] {
+    let compiled = json!({
+        "code": "import \"b\";",
+        "imports": [{ "specifier": "b", "dynamic": false, "line": 1, "column": 8 }],
+    });
+    for (asked, expected) in [
+        ("installed", json!(["tools"])),
+        ("stocked", json!([0, 255])),
+        ("compiled", compiled),
+    ] {
         let fixture = fixture();
         let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
         press(&mut caller, asked, &json!([]));
@@ -280,7 +292,8 @@ fn a_provider_reads_marketplaces_with_its_own_approval() {
             fixture.woken.recv().expect("the answer arrives");
             block_on(caller.resume()).expect("the provider continues");
         }
-        assert_eq!(shown(&mut caller), expected);
+        let answer: Value = serde_json::from_str(&shown(&mut caller)).expect("JSON");
+        assert_eq!(answer, expected);
     }
 }
 

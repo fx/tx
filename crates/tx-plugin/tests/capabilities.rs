@@ -6,6 +6,7 @@ use std::{
     rc::Rc,
     sync::{Arc, mpsc},
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -37,6 +38,7 @@ const probes: Record<string, (input: any) => Promise<unknown>> = {
   stdin: (input) => tx.exec({ program: "printf", stdin: input }),
   spawn: (input) => tx.spawn(input),
   marketplace: (input) => tx.marketplaces.read(input),
+  module: (input) => tx.marketplaces.module(input),
 };
 const deeply = (value: unknown): boolean => typeof value !== "object" || value === null || (Object.isFrozen(value) && Object.values(value).every(deeply));
 const hostile = (): Promise<unknown> => {
@@ -102,6 +104,7 @@ const act = (order: any): Promise<unknown> => {
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
   if (order.installed) return tx.marketplaces.list().then((installed) => ({ installed, frozen: deeply(installed) }));
   if (order.file !== undefined) return tx.marketplaces.read(order.file).then((bytes) => ({ bytes: Array.from(bytes), array: Object.getPrototypeOf(bytes) === Uint8Array.prototype }));
+  if (order.module !== undefined) return tx.marketplaces.module(order.module).then((compiled) => ({ compiled, frozen: deeply(compiled) }));
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -168,6 +171,8 @@ fn listing() -> Vec<PluginInfo> {
     ]
 }
 
+const SHOWN: &str = "import type { Kind } from \"./kind.ts\";\nimport { part } from \"./part.ts\";\nexport const shown: Kind = part;\n";
+
 struct Stock;
 
 impl Library for Stock {
@@ -180,7 +185,13 @@ impl Library for Stock {
 
     fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
         match file.path.as_str() {
-            "absent" => Err(format!("{file:?}")),
+            "absent" | "absent.ts" => Err(format!("{file:?}")),
+            "shown.ts" => Ok(SHOWN.into()),
+            "broken.ts" => Ok(b"const one = 1;\nconst = 2;\n".to_vec()),
+            "slow.ts" => {
+                thread::sleep(Limits::default().time + Duration::from_millis(200));
+                Ok(SHOWN.into())
+            }
             _ => Ok(vec![0, 255, 10]),
         }
     }
@@ -421,6 +432,8 @@ fn a_capability_that_is_not_granted_is_refused_by_name() {
     for order in [
         json!({ "installed": true }),
         json!({ "file": { "marketplace": "tools", "path": "a.ts" } }),
+        json!({ "module": { "marketplace": "tools", "path": "a.ts" } }),
+        json!({ "module": { "marketplace": "tools", "path": "a.css" } }),
     ] {
         assert_eq!(rig.act(&order), refused("marketplaces"));
         let printed = rig.command(&order);
@@ -671,6 +684,56 @@ fn installed_marketplaces_are_listed_and_read_by_a_screen_and_a_command() {
             "tx.marketplaces is refused: this target does not provide the marketplaces capability"
         )
     );
+}
+
+#[test]
+fn a_module_is_compiled_for_a_screen_and_a_command_outside_the_time_bound() {
+    let mut rig = Rig::started(
+        Grant {
+            marketplaces: true,
+            ..Grant::default()
+        },
+        |engine| engine.reading(Arc::new(Stock)),
+    );
+    let order = |path: &str| json!({ "module": { "marketplace": "tools", "path": path } });
+    let compiled = json!({ "ok": { "compiled": {
+        "code": "import { part } from \"./part.ts\";\nexport const shown = part;\n",
+        "imports": [{ "specifier": "./part.ts", "dynamic": false, "line": 2, "column": 22 }]
+    }, "frozen": true } });
+    for path in ["shown.ts", "slow.ts"] {
+        assert_eq!(rig.act(&order(path)), compiled);
+    }
+    let broken = rig.act(&order("broken.ts"));
+    let problem = &broken["ok"]["compiled"];
+    assert!(problem["problem"].is_string(), "{broken}");
+    assert_eq!(
+        [&problem["file"], &problem["line"], &problem["column"]],
+        [&json!("broken.ts"), &json!(2), &json!(7)]
+    );
+    assert_eq!(broken["ok"]["frozen"], true);
+    assert_eq!(
+        rig.act(&order("absent.ts")),
+        error(
+            "tx.marketplaces.module failed: MarketplaceFile { marketplace: \"tools\", path: \"absent.ts\", commit: None }"
+        )
+    );
+    for path in ["shown.css", "shown.jsx", "shown", "/secret/shown.cts"] {
+        assert_eq!(
+            rig.act(&order(path)),
+            error("tx.marketplaces.module takes a .ts, .mts, .tsx, .js or .mjs file")
+        );
+    }
+    assert_eq!(
+        rig.act(&json!({ "module": { "marketplace": "tools" } })),
+        type_error("tx.marketplaces.module expects file.path to be a string")
+    );
+    for path in ["shown.ts", "slow.ts"] {
+        let printed = rig.command(&order(path));
+        assert_eq!(
+            serde_json::from_str::<Value>(&printed[0]).expect("JSON"),
+            compiled
+        );
+    }
 }
 
 #[test]
@@ -1404,7 +1467,7 @@ fn loaded(grant: Grant, source: &str) -> Result<DesktopIsolate, tx_plugin::Failu
     Desktop::new(
         "3.0.0-test",
         Limits {
-            time: std::time::Duration::from_millis(200),
+            time: Duration::from_millis(200),
             ..Limits::default()
         },
     )
@@ -1498,6 +1561,7 @@ fn every_failure_rejected() -> Value {
         "spawn getter",
         "spawn trap",
         "marketplace trap",
+        "module trap",
     ];
     let mut outcomes = serde_json::Map::new();
     for probe in [
@@ -1514,6 +1578,7 @@ fn every_failure_rejected() -> Value {
         "stdin",
         "spawn",
         "marketplace",
+        "module",
     ] {
         for input in ["getter", "trap", "revoked", "number"] {
             let name = format!("{probe} {input}");

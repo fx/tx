@@ -23,6 +23,8 @@ mod perform;
 #[cfg(not(target_family = "wasm"))]
 mod picture;
 mod router;
+#[cfg(not(target_family = "wasm"))]
+mod served;
 mod sleep;
 mod sound;
 #[cfg(not(target_family = "wasm"))]
@@ -66,6 +68,8 @@ pub use perform::{Clocked, Library, Listing, MarketplaceFile, Notify, Shelved, S
 pub use picture::{Pictures, Transfer};
 pub use router::{CALL_BOUND, Handle, Routed, Signal};
 pub use serde_json::Value;
+#[cfg(not(target_family = "wasm"))]
+pub use served::{Dialect, MODULE_STACK, ModuleImport, ModuleProblem, Served, module};
 pub use sleep::{Clock, SHORTEST_SLEEP};
 pub use sound::{
     AUDIO_BOUND, AudioRequest, CHANNELS, Decoded, Decoder, Format, Layout, RATES, Sample,

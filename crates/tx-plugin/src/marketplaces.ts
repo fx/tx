@@ -4,8 +4,9 @@ interface Library {
   readonly api: {
     readonly list: () => Promise<readonly InstalledMarketplace[]>;
     readonly read: (file: MarketplaceFile) => Promise<Uint8Array>;
+    readonly module: (file: MarketplaceFile) => Promise<BrowserModule | ModuleProblem>;
   };
-  readonly listed: (json: string) => unknown;
+  readonly told: (json: string) => unknown;
 }
 
 const intrinsic = Object.freeze({
@@ -67,8 +68,10 @@ const library = (asking: Asking): Library =>
         >,
       read: (file: MarketplaceFile): Promise<Uint8Array> =>
         guarded(() => reading(asking, "read", file)) as Promise<Uint8Array>,
+      module: (file: MarketplaceFile): Promise<BrowserModule | ModuleProblem> =>
+        guarded(() => reading(asking, "module", file)) as Promise<BrowserModule | ModuleProblem>,
     }),
-    listed: (json: string): unknown => frozen(intrinsic.parse(json)),
+    told: (json: string): unknown => frozen(intrinsic.parse(json)),
   });
 
 export type { Library };

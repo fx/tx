@@ -39,12 +39,15 @@ use crate::{
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
+    served::{Dialect, MODULE_STACK, module},
     sleep::{Clock, Sleeps},
     sound::AudioRequest,
     spawn::Running,
     stop::{Stop, refused_while_stopping},
     storage::{Shelf, stored},
 };
+
+const EXTENSIONS: &str = "tx.marketplaces.module takes a .ts, .mts, .tsx, .js or .mjs file";
 
 pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub type Clocked = Arc<dyn Clock + Send + Sync>;
@@ -74,6 +77,14 @@ impl MarketplaceFile {
             commit: optional(&value, "commit")?,
         })
     }
+}
+
+fn compiled(library: &dyn Library, file: &MarketplaceFile, dialect: Dialect) -> Outcome {
+    let bytes = reason(library.read(file), "tx.marketplaces.module failed")?;
+    Ok(Delivery::value(match module(&file.path, &bytes, dialect) {
+        Ok(served) => served.to_value(),
+        Err(problem) => problem.to_value(),
+    }))
 }
 
 pub(crate) fn reason<T, E: fmt::Display>(result: Result<T, E>, context: &str) -> Result<T, String> {
@@ -934,6 +945,9 @@ impl Host {
             });
             return Ok(());
         }
+        if kind == "marketplaces.module" {
+            return self.module(id, library, MarketplaceFile::parse(json)?);
+        }
         if kind != "marketplaces.read" {
             return Err(UNKNOWN.to_owned());
         }
@@ -945,6 +959,23 @@ impl Host {
                 bytes: Some(bytes),
             })
         });
+        Ok(())
+    }
+
+    fn module(&self, id: u32, library: Stocked, file: MarketplaceFile) -> Result<(), String> {
+        let dialect = Dialect::of(&file.path).ok_or(EXTENSIONS)?;
+        let post = self.post.clone();
+        let compiling = thread::Builder::new()
+            .stack_size(MODULE_STACK)
+            .spawn(move || {
+                post.post(Arrival::new(
+                    id,
+                    Flow::Once,
+                    compiled(&*library, &file, dialect),
+                ));
+            });
+        reason(compiling, "tx.marketplaces.module failed")?;
+        self.expect();
         Ok(())
     }
 
@@ -1140,12 +1171,17 @@ mod tests {
             ("marketplaces.read", "{", MALFORMED),
             ("marketplaces.read", "{}", MALFORMED),
             ("marketplaces.read", "{\"marketplace\": \"a\"}", MALFORMED),
+            ("marketplaces.module", "{}", MALFORMED),
         ] {
             assert_eq!(host.request(1, kind, json, None).as_deref(), Some(refusal));
         }
         assert!(!host.outstanding());
-        let file = "{\"marketplace\": \"a\", \"path\": \"b\"}";
-        for (kind, json) in [("marketplaces.list", "null"), ("marketplaces.read", file)] {
+        let file = "{\"marketplace\": \"a\", \"path\": \"b.ts\"}";
+        for (kind, json) in [
+            ("marketplaces.list", "null"),
+            ("marketplaces.read", file),
+            ("marketplaces.module", file),
+        ] {
             assert_eq!(host.request(1, kind, json, None), None);
             assert!(
                 host.wait()

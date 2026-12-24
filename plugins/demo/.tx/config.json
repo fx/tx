@@ -41,7 +41,7 @@
     {
       "name": "installed",
       "entry": "installed.ts",
-      "description": "Lists the installed marketplaces, their commits and what is withheld",
+      "description": "Lists the installed marketplaces, their commits and what is withheld, and shows the browser modules they declare as JavaScript",
       "capabilities": { "marketplaces": true }
     },
     {

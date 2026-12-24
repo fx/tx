@@ -764,9 +764,9 @@ type MarketplaceUpdate = {
 
 **Modules**
 
-- `module` MUST accept `.ts` and `.mts`, whose types it removes as [Plugin Model](#plugin-model) requires for a plugin; `.tsx`, whose JSX it also compiles to the automatic runtime, importing from `react/jsx-runtime`, or from `<source>/jsx-runtime` when the file names a source with `@jsxImportSource`; and `.js` and `.mjs`, whose code it MUST return unchanged. Any other extension MUST be refused.
+- `module` MUST accept `.ts` and `.mts`, whose types it removes as [Plugin Model](#plugin-model) requires for a plugin; `.tsx`, whose JSX it also compiles to the automatic runtime, importing from `react/jsx-runtime`, or from `<source>/jsx-runtime` when the file names a source with `@jsxImportSource`, and, for a `key` written after spread attributes, `createElement` from `react` or that source itself; no comment in the file selects another runtime; and `.js` and `.mjs`, whose code it MUST return unchanged. Any other extension MUST be refused.
 - `imports` MUST have one element for each import left in the returned code, a specifier imported twice listed twice: static imports, re-exports, and each `import()` of a string or of a template without substitutions. Any other `import()` MUST be left out, since what it loads is known only when it runs. Those the source contains come first, in the order they stand in it, and those compiling JSX added come last. The host MUST NOT resolve or rewrite a specifier; a relative one is relative to the `path` that was asked for, links followed or not. An import only of types is gone from the list and the code.
-- Source MUST be UTF-8. Source that is not, or that does not parse, MUST resolve with a `ModuleProblem`, not reject: with no position for the first, and with the position where the parser has one for the second.
+- Source MUST be UTF-8. Source that is not, or that does not parse, MUST resolve with a `ModuleProblem`, not reject: with no position for the first, and with the position where the parser has one for the second. So MUST source that nests brackets deeper than the host can take. A byte order mark at the start of a file counts in no position.
 - The work MUST NOT count against the plugin's bound on one synchronous run.
 - An `entry` MUST NOT be a `.tsx` file.
 
