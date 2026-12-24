@@ -14,7 +14,8 @@ use tempfile::TempDir;
 use tx_plugin::{
     AUDIO_BOUND, CLIPBOARD_BOUND, Desktop, DesktopIsolate, Effect, Ending, Grant, HOPS, Invocation,
     Isolate, Library, Limits, MarketplaceFile, OUTPUT_BOUND, Offer, Origins, Plugin, PluginInfo,
-    RESPONSE_BOUND, Reply, Streams, Terminal, block_on, browsed_again, unopenable,
+    RESPONSE_BOUND, Reply, Streams, Terminal, Ticket, Updating, block_on, browsed_again,
+    unopenable,
 };
 
 const SCREEN: &str = r#"
@@ -104,6 +105,7 @@ const act = (order: any): Promise<unknown> => {
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) && Object.isFrozen(listed[0]) }));
   if (order.installed) return tx.marketplaces.list().then((installed) => ({ installed, frozen: deeply(installed) }));
   if (order.file !== undefined) return tx.marketplaces.read(order.file).then((bytes) => ({ bytes: Array.from(bytes), array: Object.getPrototypeOf(bytes) === Uint8Array.prototype }));
+  if (order.update !== undefined) return tx.marketplaces.update(order.update).then((updated) => ({ updated, frozen: deeply(updated) }));
   if (order.module !== undefined) return tx.marketplaces.module(order.module).then((compiled) => ({ compiled, frozen: deeply(compiled) }));
   if (order.after) return tx.fetch(order.after).then(() => act(order.next));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
@@ -195,6 +197,14 @@ impl Library for Stock {
             _ => Ok(vec![0, 255, 10]),
         }
     }
+
+    fn update(&self, marketplace: &str, ticket: Arc<Ticket>, done: Updating) {
+        done(if marketplace == "tools" {
+            Ok(json!({ "commit": "c", "moved": ticket.begin(), "detail": "pinned" }))
+        } else {
+            Err(String::from("no marketplace of that name is installed"))
+        });
+    }
 }
 
 struct Nothing;
@@ -207,6 +217,8 @@ impl Library for Nothing {
     fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
+
+    fn update(&self, _: &str, _: Arc<Ticket>, _: Updating) {}
 }
 
 impl Rig {
@@ -434,6 +446,7 @@ fn a_capability_that_is_not_granted_is_refused_by_name() {
         json!({ "file": { "marketplace": "tools", "path": "a.ts" } }),
         json!({ "module": { "marketplace": "tools", "path": "a.ts" } }),
         json!({ "module": { "marketplace": "tools", "path": "a.css" } }),
+        json!({ "update": "tools" }),
     ] {
         assert_eq!(rig.act(&order), refused("marketplaces"));
         let printed = rig.command(&order);
@@ -683,6 +696,36 @@ fn installed_marketplaces_are_listed_and_read_by_a_screen_and_a_command() {
         error(
             "tx.marketplaces is refused: this target does not provide the marketplaces capability"
         )
+    );
+}
+
+#[test]
+fn a_marketplace_is_updated_for_a_screen_and_a_command() {
+    let mut rig = Rig::started(
+        Grant {
+            marketplaces: true,
+            ..Grant::default()
+        },
+        |engine| engine.reading(Arc::new(Stock)),
+    );
+    let updated = json!({ "ok": {
+        "updated": { "commit": "c", "moved": true, "detail": "pinned" },
+        "frozen": true
+    } });
+    let order = json!({ "update": "tools" });
+    assert_eq!(rig.act(&order), updated);
+    let printed = rig.command(&order);
+    assert_eq!(
+        serde_json::from_str::<Value>(&printed[0]).expect("JSON"),
+        updated
+    );
+    assert_eq!(
+        rig.act(&json!({ "update": "other" })),
+        error("tx.marketplaces.update failed: no marketplace of that name is installed")
+    );
+    assert_eq!(
+        rig.act(&json!({ "update": 1 })),
+        type_error("tx.marketplaces.update expects a marketplace name")
     );
 }
 

@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use tx_plugin::{
     Cause, Desktop, DesktopIsolate, Ending, Engine, Failure, Grant, Handle, Identity, Invocation,
     Isolate, Library, Limits, MarketplaceFile, Offer, Plugin, PluginInfo, Reply, Routed,
-    Settlement, Signal, Streams, block_on,
+    Settlement, Signal, Streams, Ticket, Updating, block_on,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -181,6 +181,10 @@ impl Library for Stock {
             "a.js" => Ok(b"import \"b\";".to_vec()),
             _ => Ok(vec![0, 255]),
         }
+    }
+
+    fn update(&self, marketplace: &str, _: Arc<Ticket>, done: Updating) {
+        done(Ok(json!({ "commit": marketplace, "moved": false })));
     }
 }
 

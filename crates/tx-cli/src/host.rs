@@ -1,4 +1,11 @@
-use std::{cell::RefCell, future, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    future,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, OnceLock, mpsc},
+    thread,
+};
 
 use tx_market::{
     git::{Environment, SystemGit},
@@ -8,8 +15,9 @@ use tx_market::{
 use tx_plugin::{
     Admit, Clocked, Desktop, DesktopIsolate, Engine, Failure, Library, Limits, Listener, Listing,
     MarketplaceFile, Notify, Plugin, Routed, Shelf, Shelved, Shelving, Signal, Sizes, Stocked,
-    Stopping, Value,
+    Stopping, Ticket, Updating, Value,
 };
+use tx_update::{Named, Told, Updated, update_one};
 
 pub struct Storage(Result<Store, String>);
 
@@ -65,14 +73,59 @@ impl Shelf for Storage {
     }
 }
 
-pub struct Installed(pub Environment);
+struct Job {
+    named: Named,
+    ticket: Arc<Ticket>,
+    done: Updating,
+}
+
+pub struct Installed {
+    environment: Environment,
+    jobs: OnceLock<mpsc::Sender<Job>>,
+}
+
+fn told(updated: Result<Updated, Told>) -> Result<Value, String> {
+    let updated = updated.map_err(|told| told.plugin)?;
+    let mut members = vec![
+        ("commit", Value::from(updated.commit)),
+        ("moved", updated.moved_to.is_some().into()),
+    ];
+    members.extend(updated.detail.map(|told| ("detail", told.plugin.into())));
+    Ok(members.into_iter().collect())
+}
+
+fn work(environment: &Environment, jobs: &mpsc::Receiver<Job>) {
+    for job in jobs {
+        if !job.ticket.abandoned() {
+            let begin = || job.ticket.begin();
+            let updated = update_one(&SystemGit, environment, crate::VERSION, job.named, &begin);
+            (job.done)(told(updated));
+        }
+    }
+}
 
 impl Installed {
+    pub fn new(environment: Environment) -> Self {
+        Self {
+            environment,
+            jobs: OnceLock::new(),
+        }
+    }
+
+    fn jobs(&self) -> &mpsc::Sender<Job> {
+        self.jobs.get_or_init(|| {
+            let (sender, receiver) = mpsc::channel();
+            let environment = self.environment.clone();
+            thread::spawn(move || work(&environment, &receiver));
+            sender
+        })
+    }
+
     fn library(&self) -> Result<library::Library<'_>, String> {
         Ok(library::Library {
-            store: Store::locate(&self.0)?,
+            store: Store::locate(&self.environment)?,
             git: &SystemGit,
-            environment: &self.0,
+            environment: &self.environment,
             running: crate::VERSION,
         })
     }
@@ -86,6 +139,17 @@ impl Library for Installed {
     fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
         self.library()?
             .read(&file.marketplace, &file.path, file.commit.as_deref())
+    }
+
+    fn update(&self, marketplace: &str, ticket: Arc<Ticket>, done: Updating) {
+        match Named::find(&self.environment, marketplace) {
+            Err(told) => done(Err(told.plugin)),
+            Ok(named) => drop(self.jobs().send(Job {
+                named,
+                ticket,
+                done,
+            })),
+        }
     }
 }
 
@@ -153,12 +217,189 @@ impl Engine for Host {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        process::Command,
+        sync::{Arc, mpsc},
+    };
 
+    use serde_json::json;
+    use tempfile::TempDir;
     use tx_market::git::Environment;
-    use tx_plugin::{Admit, Shelf, block_on};
+    use tx_plugin::{Admit, Library, Shelf, Ticket, Value, block_on};
+    use tx_update::Named;
 
-    use super::Storage;
+    use super::{Installed, Job, Storage, work};
+
+    struct Shop {
+        root: TempDir,
+        environment: Environment,
+    }
+
+    impl Shop {
+        fn new() -> Self {
+            let root = tempfile::tempdir().expect("a directory");
+            let environment = [
+                ("PATH", env::var_os("PATH").unwrap_or_default()),
+                ("XDG_DATA_HOME", root.path().into()),
+                ("GIT_CONFIG_NOSYSTEM", "1".into()),
+                ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
+                ("GIT_AUTHOR_NAME", "tx test".into()),
+                ("GIT_AUTHOR_EMAIL", "tx-test@example.invalid".into()),
+                ("GIT_COMMITTER_NAME", "tx test".into()),
+                ("GIT_COMMITTER_EMAIL", "tx-test@example.invalid".into()),
+            ]
+            .into_iter()
+            .collect();
+            let shop = Self { root, environment };
+            let author = shop.author();
+            fs::create_dir_all(author.join(".tx")).expect("a directory");
+            fs::create_dir_all(shop.root.path().join("tx/marketplaces")).expect("a directory");
+            fs::write(
+                author.join(".tx/config.json"),
+                r#"{"plugins": [{"name": "notes", "entry": "n.ts"}]}"#,
+            )
+            .expect("a manifest");
+            shop.git(&author, &["init", "--quiet", "--initial-branch=main"]);
+            shop.commit("first");
+            let [from, to] = [author, shop.installed()].map(|path| path.display().to_string());
+            shop.git(shop.root.path(), &["clone", "--quiet", &from, &to]);
+            shop
+        }
+
+        fn author(&self) -> PathBuf {
+            self.root.path().join("author")
+        }
+
+        fn installed(&self) -> PathBuf {
+            self.root.path().join("tx/marketplaces/tools")
+        }
+
+        fn git(&self, directory: &Path, arguments: &[&str]) -> String {
+            let output = Command::new("git")
+                .args(arguments)
+                .current_dir(directory)
+                .env_clear()
+                .envs(self.environment.iter())
+                .output()
+                .expect("git runs");
+            assert!(output.status.success(), "{arguments:?}: {output:?}");
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        }
+
+        fn commit(&self, text: &str) -> String {
+            let author = self.author();
+            fs::write(author.join("n.ts"), text).expect("an entry");
+            self.git(&author, &["add", "--all"]);
+            self.git(&author, &["commit", "--quiet", "-m", text]);
+            self.git(&author, &["rev-parse", "HEAD"])
+        }
+
+        fn run(&self, jobs: Vec<Job>) {
+            let (sender, receiver) = mpsc::channel();
+            for job in jobs {
+                sender.send(job).expect("the queue");
+            }
+            drop(sender);
+            work(&self.environment, &receiver);
+        }
+    }
+
+    fn job(
+        shop: &Shop,
+        done: impl FnOnce(Result<Value, String>) + Send + 'static,
+    ) -> (Arc<Ticket>, Job) {
+        let ticket = Arc::new(Ticket::default());
+        let job = Job {
+            named: Named::find(&shop.environment, "tools").expect("installed"),
+            ticket: Arc::clone(&ticket),
+            done: Box::new(done),
+        };
+        (ticket, job)
+    }
+
+    #[test]
+    fn updates_run_in_the_order_asked_each_from_what_the_last_one_left() {
+        let shop = Arc::new(Shop::new());
+        let second = shop.commit("second");
+        let (answers, answered) = mpsc::channel();
+        let (other, first) = (Arc::clone(&shop), answers.clone());
+        let (_, one) = job(&shop, move |updated| {
+            other.commit("third");
+            first.send(updated).expect("the test");
+        });
+        let (abandoned, two) = job(&shop, |_| panic!("an abandoned update is not run"));
+        abandoned.abandon();
+        let (_, three) = job(&shop, move |updated| {
+            answers.send(updated).expect("the test");
+        });
+        shop.run(vec![one, two, three]);
+        let third = shop.git(&shop.author(), &["rev-parse", "HEAD"]);
+        let answers: Vec<_> = answered.iter().collect();
+        assert_eq!(
+            answers,
+            [&second, &third].map(|commit| Ok(json!({ "commit": commit, "moved": true })))
+        );
+        let left = shop.git(
+            &shop.installed(),
+            &["for-each-ref", "--format=%(objectname)", "refs/tx/held/"],
+        );
+        assert!(left.contains(&second), "{left}");
+    }
+
+    #[test]
+    fn a_waiting_update_is_refused_when_its_marketplace_was_replaced() {
+        for again in [false, true] {
+            let shop = Arc::new(Shop::new());
+            let other = Arc::clone(&shop);
+            let (_, one) = job(&shop, move |_| {
+                fs::remove_dir_all(other.installed()).expect("removed");
+                if again {
+                    let [from, to] =
+                        [other.author(), other.installed()].map(|path| path.display().to_string());
+                    other.git(other.root.path(), &["clone", "--quiet", &from, &to]);
+                    other.commit("later");
+                }
+            });
+            let (answers, answered) = mpsc::channel();
+            let (_, two) = job(&shop, move |updated| {
+                answers.send(updated).expect("the test");
+            });
+            shop.run(vec![one, two]);
+            assert_eq!(
+                answered.recv().expect("an answer"),
+                Err(String::from("no marketplace of that name is installed"))
+            );
+            if again {
+                let later = shop.git(&shop.author(), &["rev-parse", "HEAD"]);
+                let refs = shop.git(&shop.installed(), &["for-each-ref"]);
+                assert!(!refs.contains(&later), "{refs}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_update_asked_for_is_queued_or_refused_at_once() {
+        let shop = Shop::new();
+        shop.git(&shop.installed(), &["config", "tx.pin", "main"]);
+        let next = shop.commit("second");
+        let installed = Installed::new(shop.environment.clone());
+        let asked = |name: &str| {
+            let (answers, answered) = mpsc::channel();
+            let done = move |updated| answers.send(updated).expect("the test");
+            installed.update(name, Arc::default(), Box::new(done));
+            answered.recv().expect("an answer")
+        };
+        assert_eq!(
+            asked("tools"),
+            Ok(json!({ "commit": next, "moved": true, "detail": "pinned" }))
+        );
+        assert_eq!(
+            asked("gone"),
+            Err(String::from("no marketplace of that name is installed"))
+        );
+    }
 
     fn refused() -> Admit {
         Box::new(|_| Err(String::from("refused")))

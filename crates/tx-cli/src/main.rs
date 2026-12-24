@@ -202,7 +202,7 @@ fn start(
     let listed = environment.clone();
     let directory = Catalogued(environment.clone());
     let shelf = Arc::new(Storage::locate(environment));
-    let library = Arc::new(Installed(environment.clone()));
+    let library = Arc::new(Installed::new(environment.clone()));
     let stopped = Arc::clone(&stopping);
     let driven = matches!(front, Front::Driven(_));
     let spawned = thread::Builder::new()

@@ -59,7 +59,7 @@
 | 0086 | [Let a Plugin Declare a Browser Module](changes/0086-let-a-plugin-declare-a-browser-module.md) | [Plugin System](specs/plugin-system/) | complete | 0051, 0052, 0060 |
 | 0087 | [Read Installed Marketplaces](changes/0087-read-installed-marketplaces.md) | [Plugin System](specs/plugin-system/) | complete | 0058, 0086 |
 | 0088 | [Carry Arguments in a Web Address](changes/0088-carry-arguments-in-a-web-address.md) | [Architecture](specs/architecture/) | complete | 0050 |
-| 0089 | [Update a Marketplace From a Plugin](changes/0089-update-a-marketplace-from-a-plugin.md) | [Updates](specs/updates/) | draft | 0087 |
+| 0089 | [Update a Marketplace From a Plugin](changes/0089-update-a-marketplace-from-a-plugin.md) | [Updates](specs/updates/) | complete | 0087 |
 | 0090 | [Compress Answers](changes/0090-compress-answers.md) | [Plugin System](specs/plugin-system/) | draft | 0085 |
 | 0091 | [Deliver Waiting Results Before Asking Again](changes/0091-deliver-waiting-results-before-asking-again.md) | [UI](specs/ui/) | complete | 0065, 0075 |
 

@@ -738,7 +738,7 @@ changes:
     path: changes/0089-update-a-marketplace-from-a-plugin.md
     description: Let a plugin approved for the marketplaces capability have one cloned marketplace updated by the rules of tx update, apply one update of a marketplace at a time across processes, and keep updates to the marketplace's own repository
     spec: updates
-    status: draft
+    status: complete
     depends_on: ["0087"]
   - id: "0090"
     name: compress-answers

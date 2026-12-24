@@ -5,7 +5,9 @@ interface Library {
     readonly list: () => Promise<readonly InstalledMarketplace[]>;
     readonly read: (file: MarketplaceFile) => Promise<Uint8Array>;
     readonly module: (file: MarketplaceFile) => Promise<BrowserModule | ModuleProblem>;
+    readonly update: (marketplace: string) => Promise<MarketplaceUpdate>;
   };
+  readonly tells: (kind: string) => boolean;
   readonly told: (json: string) => unknown;
 }
 
@@ -59,6 +61,13 @@ const reading = (asking: Asking, member: string, file: unknown): Promise<unknown
   return asking(`marketplaces.${member}`, intrinsic.stringify({ marketplace, path, commit }));
 };
 
+const updating = (asking: Asking, marketplace: unknown): Promise<unknown> => {
+  if (typeof marketplace !== "string") {
+    return invalid("tx.marketplaces.update expects a marketplace name");
+  }
+  return asking("marketplaces.update", intrinsic.stringify(marketplace));
+};
+
 const library = (asking: Asking): Library =>
   intrinsic.freeze({
     api: intrinsic.freeze({
@@ -70,7 +79,13 @@ const library = (asking: Asking): Library =>
         guarded(() => reading(asking, "read", file)) as Promise<Uint8Array>,
       module: (file: MarketplaceFile): Promise<BrowserModule | ModuleProblem> =>
         guarded(() => reading(asking, "module", file)) as Promise<BrowserModule | ModuleProblem>,
+      update: (marketplace: string): Promise<MarketplaceUpdate> =>
+        guarded(() => updating(asking, marketplace)) as Promise<MarketplaceUpdate>,
     }),
+    tells: (kind: string): boolean =>
+      kind === "marketplaces.list" ||
+      kind === "marketplaces.module" ||
+      kind === "marketplaces.update",
     told: (json: string): unknown => frozen(intrinsic.parse(json)),
   });
 

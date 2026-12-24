@@ -5,7 +5,7 @@
 Add `tx.marketplaces.update`: a plugin approved for `marketplaces` has one cloned marketplace updated by the rules of `tx update`. At most one update of a marketplace is applied at a time, whichever process asked. Implements [Plugin System: Reading Marketplaces](../specs/plugin-system/index.md#reading-marketplaces) and [Updates: Marketplace Updates](../specs/updates/index.md#marketplace-updates).
 
 **Spec:** [Updates](../specs/updates/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0087
 
 ## Motivation
@@ -65,7 +65,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [x] Command line: one update of a marketplace at a time, no submodules, a move that outlives `tx`, and a removal that makes sure of the lock before it changes anything; the manual's account of them
-- [ ] Desktop: `tx.marketplaces.update` with its declaration, type fixtures and refusal on the web; the demonstration plugin; the manual's account of it beside `tx update`
+- [x] Desktop: `tx.marketplaces.update` with its declaration, type fixtures and refusal on the web; the demonstration plugin; the manual's account of it beside `tx update`
 
 ## References
 
