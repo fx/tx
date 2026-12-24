@@ -1916,6 +1916,36 @@ fn a_wheel_joins_only_wheels_of_its_own_screen_and_passes_a_movement_of_another(
 }
 
 #[test]
+fn movements_between_waiting_wheels_keep_their_order_ahead_of_the_next_key() {
+    let shown = two_lists();
+    let mut pointer = Pointer::default();
+    let first = pointer.moved(Some(spot(3, 0)));
+    assert!(sent(&mut pointer, &shown, first).is_some());
+    let mut pacer = Pacer::default();
+    let turned = pointer.wheel(Some(spot(0, 0)), Some(&shown), 1.0);
+    let now = pacer.input(Input::Pointer(turned.expect("a wheel over the list")));
+    let mut kept = Vec::new();
+    for column in 0..3 {
+        let at = Some(spot(column, 0));
+        let moved = Input::Pointer(pointer.moved(at).expect("a movement into another cell"));
+        let turned = pointer.wheel(at, Some(&shown), 1.0);
+        assert_eq!(pacer.input(moved.clone()), None);
+        let wheel = Input::Pointer(turned.expect("a wheel over the list"));
+        assert_eq!(pacer.input(wheel), None);
+        kept.push(moved);
+    }
+    assert_eq!(pacer.input(pressing("j")), None);
+    kept.push(pressing("j"));
+    let id = String::from("list");
+    assert_eq!(
+        pointer.dispatch(Some(&shown), &mut pacer, now),
+        Some(Message::Pointer(None, Pointed::Wheel { id, rows: 4 }))
+    );
+    let left: Vec<Input> = std::iter::from_fn(|| pacer.presented()).collect();
+    assert_eq!(left, kept);
+}
+
+#[test]
 fn the_wheel_is_delivered_during_a_drag_and_leaves_the_selection_as_it_was() {
     let shown = two_lists();
     let mut pointer = Pointer::default();

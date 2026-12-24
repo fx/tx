@@ -172,13 +172,19 @@ pub(crate) enum Waits {
 
 impl Pacer {
     pub(crate) fn absorb(&mut self, mut judged: impl FnMut(&Input) -> Waits) {
-        let mut at = 0;
-        while let Some(input) = self.pending.get(at) {
-            match judged(input) {
-                Waits::Absorbed => drop(self.pending.remove(at)),
-                Waits::Queued => at += 1,
-                Waits::Next => return,
+        let mut kept = Vec::new();
+        while let Some(input) = self.pending.pop_front() {
+            match judged(&input) {
+                Waits::Absorbed => {}
+                Waits::Queued => kept.push(input),
+                Waits::Next => {
+                    self.pending.push_front(input);
+                    break;
+                }
             }
+        }
+        for input in kept.into_iter().rev() {
+            self.pending.push_front(input);
         }
     }
 
