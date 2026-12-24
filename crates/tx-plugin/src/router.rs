@@ -1262,15 +1262,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_stop_finishes_only_once_the_storage_work_is_done() {
-        let writing = Rc::new(Cell::new(true));
+    fn stopping() -> (Arc<Stopping>, Arc<std::sync::Mutex<Vec<String>>>) {
         let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
         let heard = Arc::clone(&lines);
         let stopping = Arc::new(Stopping::new(
             Arc::new(Still),
             Box::new(move |line: &str| heard.lock().expect("lines").push(line.to_owned())),
         ));
+        (stopping, lines)
+    }
+
+    #[test]
+    fn a_stop_finishes_only_once_the_storage_work_is_done() {
+        let writing = Rc::new(Cell::new(true));
+        let (stopping, lines) = stopping();
         let routed = Routed::new(Writing(Rc::clone(&writing))).halting(Arc::clone(&stopping));
         let _a = block_on(routed.start(&plugin("a", "a.ts", &[]))).expect("a starts");
         stopping.quit(None);
@@ -1557,6 +1562,22 @@ mod tests {
             running.standing(),
             Err(Failure::new(Cause::Exception, "absent"))
         );
+    }
+
+    #[test]
+    fn a_reload_is_refused_while_a_stop_is_asked_for() {
+        let (stopping, _) = stopping();
+        let routed = Routed::new(Fake).halting(Arc::clone(&stopping));
+        let running = block_on(routed.start(&plugin("z", "z.ts", &[]))).expect("z starts");
+        stopping.quit(None);
+        assert_eq!(
+            block_on(routed.reload(&plugin("z", "z.ts", &[])))
+                .err()
+                .map(|failure| failure.cause),
+            Some(Cause::Stopped)
+        );
+        assert_eq!(running.standing(), Ok(()));
+        assert_eq!(block_on(routed.halt(None)), Halted::Quit);
     }
 
     #[test]
