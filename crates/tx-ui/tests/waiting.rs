@@ -61,6 +61,7 @@ enum Step {
     Do(Act),
     Idle,
     Pass(Duration),
+    Drawn,
     Close,
 }
 
@@ -330,6 +331,10 @@ impl Script {
             Step::Pass(passed) => {
                 self.0.borrow_mut().now += passed;
                 Waited::Timeout
+            }
+            Step::Drawn => {
+                let paced = self.0.borrow().updates.last().and_then(|last| last.paced);
+                Waited::Message(Message::Drawn(paced.expect("a paced update")))
             }
             Step::Close => Waited::Closed,
         })
@@ -715,6 +720,37 @@ fn an_unchanged_description_still_paces_a_stream() {
     assert_eq!(
         kept(streaming, vec![Step::Result]),
         ["deliver 1", "first view", "send first 0, paced"]
+    );
+}
+
+#[test]
+fn a_result_that_waited_for_a_paced_frame_and_changes_nothing_sends_no_update() {
+    let mut streaming = world();
+    streaming.chunks = true;
+    let waiting = act(|world| {
+        world.chunks = false;
+        world.ready = 1;
+    });
+    assert_eq!(
+        kept(
+            streaming,
+            vec![Step::Result, Step::Idle, Step::Idle, waiting, Step::Drawn]
+        ),
+        [
+            "deliver 1",
+            "first view",
+            "send first 0, paced",
+            "deliver 1",
+            "first view",
+        ]
+    );
+}
+
+#[test]
+fn an_update_already_due_is_sent_after_an_unchanged_description() {
+    assert_eq!(
+        kept(world(), vec![cell(), Step::Result, cell()]),
+        ["send first 0", "deliver 1", "first view", "send first 0"]
     );
 }
 

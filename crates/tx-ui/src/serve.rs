@@ -180,6 +180,10 @@ impl Progress {
         self.framed == Some(sessions.framed()) && !sessions.carries()
     }
 
+    fn differs<E: Engine + Clone>(&self, sessions: &Sessions<E>) -> bool {
+        !sessions.outdated() && !self.shown(sessions)
+    }
+
     fn send<E: Engine + Clone>(
         &mut self,
         sessions: &mut Sessions<E>,
@@ -253,13 +257,13 @@ async fn next<E: Engine + Clone>(
         if !woke && sessions.woken() && !sessions.late() {
             woke = true;
             sessions.wake().await;
-            progress.changed |= !progress.shown(sessions);
+            progress.changed |= progress.differs(sessions);
             continue;
         }
         if sessions.outdated() {
             if !inbox.postpones(sessions) {
                 sessions.describe().await;
-                progress.changed = !progress.shown(sessions);
+                progress.changed |= !progress.shown(sessions);
                 continue;
             }
         } else {
@@ -313,10 +317,10 @@ pub async fn serve<E: Engine + Clone>(
             Waited::Message(Message::Wake) => {
                 inbox.combine();
                 sessions.wake().await;
-                progress.changed |= !progress.shown(&sessions);
+                progress.changed |= progress.differs(&sessions);
             }
             Waited::Message(Message::Drawn(mark)) => {
-                progress.changed |= sessions.drawn(mark).await;
+                progress.changed |= sessions.drawn(mark).await && progress.differs(&sessions);
             }
             Waited::Message(Message::Stopping(_)) | Waited::Timeout => {}
             Waited::Closed => return,
