@@ -327,6 +327,30 @@ fn a_staged_rename_is_told_as_the_two_paths_it_touches() {
 }
 
 #[test]
+fn a_move_whose_hook_fails_afterwards_is_done() {
+    let sandbox = Sandbox::new();
+    installed(&sandbox);
+    let next = change(&sandbox, "export const a = 1;");
+    let path = env::var_os("PATH").expect("a path");
+    let program = env::split_paths(&path)
+        .map(|directory| directory.join("false"))
+        .find(|program| program.is_file())
+        .expect("the program");
+    let checkout = sandbox.checkout("tools");
+    let hooks = checkout.join(".git/hooks");
+    fs::create_dir_all(&hooks).expect("a directory");
+    symlink(program, hooks.join("post-checkout")).expect("a hook");
+    let updated = one(&sandbox, "tools").expect("an answer");
+    assert_eq!(updated.commit, next);
+    assert!(updated.moved_to.is_some());
+    assert_eq!(sandbox.head("tools"), next);
+    assert_eq!(
+        fs::read_to_string(checkout.join(ENTRY)).expect("the entry"),
+        "export const a = 1;"
+    );
+}
+
+#[test]
 fn an_update_is_turned_away_while_another_runs() {
     let sandbox = Sandbox::new();
     let server = server();

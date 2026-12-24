@@ -572,7 +572,11 @@ impl Marketplace<'_> {
             return Err(ended());
         }
         checkout.hold(&head)?;
-        checkout.carry_to(&target, claim.lock())?;
+        if let Err(message) = checkout.carry_to(&target, claim.lock())
+            && checkout.head().as_ref() != Ok(&target)
+        {
+            return Err(message.into());
+        }
         Ok(Updated {
             commit: target,
             moved_to: Some(label.terminal),
