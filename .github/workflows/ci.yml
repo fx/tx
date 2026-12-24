@@ -59,11 +59,6 @@ jobs:
       - name: Install the Linux system packages
         if: steps.scope.outputs.documentation_only != 'true'
         run: ./script/linux
-      # mise installs `npm:` tools with npm, which not every runner ships.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: steps.scope.outputs.documentation_only != 'true'
-        with:
-          node-version: 22
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         if: steps.scope.outputs.documentation_only != 'true'
         with:
@@ -71,7 +66,7 @@ jobs:
           install: true
           cache: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        if: steps.scope.outputs.documentation_only != 'true'
+        if: steps.scope.outputs.documentation_only != 'true' && runner.environment == 'github-hosted'
       - name: Install the headless browser and its system libraries
         if: steps.scope.outputs.documentation_only != 'true'
         env:
