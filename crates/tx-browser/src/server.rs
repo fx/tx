@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -51,6 +51,11 @@ pub const SILENT: &str = "/tools/tx/capability/silent";
 pub const FLOOD: &str = "/tools/tx/capability/endless";
 pub const DEMO: &str = "/tools/tx/capability/demo";
 pub const BURST: &str = "/tools/tx/capability/burst";
+pub const WHOLE: &str = "/tools/tx/capability/whole";
+pub const WHOLE_SIZE: usize = 64 * 1024 * 1024;
+pub const DROPPED: &str = "/tools/tx/capability/dropped";
+pub const TORN: &str = "/tools/tx/capability/torn";
+pub const TEAR: &str = "/tools/tx/capability/tear";
 pub const RELEASE: &str = "/tools/tx/capability/release";
 pub const PIECES: [&[u8]; 4] = [b"caf\xc3", b"\xa9 one ", b"two ", b"three"];
 const CHUNK: usize = 64 * 1024;
@@ -220,6 +225,52 @@ fn silent(stream: &mut TcpStream, streams: &Streams) {
     record(streams, SILENT, |silent| silent.ended = true);
 }
 
+fn placed(index: usize) -> Vec<u8> {
+    let first = index * CHUNK / 4;
+    (first..first + CHUNK / 4)
+        .flat_map(|word| {
+            [0, 6, 12, 18].map(|shift| b'0' + u8::try_from(word >> shift & 63).unwrap_or_default())
+        })
+        .collect()
+}
+
+fn poured(stream: &mut TcpStream, streams: &Streams, path: &str, size: usize) -> bool {
+    if stream.write_all(STREAMED.as_bytes()).is_err() {
+        return false;
+    }
+    for index in 0..size / CHUNK {
+        if stream.write_all(&framed(&placed(index))).is_err() {
+            return false;
+        }
+        record(streams, path, |poured| poured.sent += CHUNK as u64);
+    }
+    true
+}
+
+fn whole(stream: &mut TcpStream, streams: &Streams) {
+    if poured(stream, streams, WHOLE, WHOLE_SIZE) && stream.write_all(b"0\r\n\r\n").is_ok() {
+        record(streams, WHOLE, |whole| whole.ended = true);
+    }
+}
+
+fn dropped(stream: &mut TcpStream, streams: &Streams) {
+    let held = usize::try_from(tx_plugin::HELD_BOUND).unwrap_or(usize::MAX);
+    if poured(stream, streams, DROPPED, held) && waited(streams, DROPPED, 0) {
+        drop(stream.shutdown(Shutdown::Both));
+        record(streams, DROPPED, |dropped| dropped.ended = true);
+    }
+}
+
+fn torn(stream: &mut TcpStream, streams: &Streams) {
+    if stream.write_all(STREAMED.as_bytes()).is_ok()
+        && waited(streams, TORN, 0)
+        && stream.write_all(&framed(b"overtaken")).is_ok()
+        && waited(streams, TORN, 1)
+    {
+        drop(stream.shutdown(Shutdown::Both));
+    }
+}
+
 fn burst(stream: &mut TcpStream, streams: &Streams) {
     let first = stream.write_all(STREAMED.as_bytes()).is_ok()
         && stream.write_all(&framed(b"first ")).is_ok();
@@ -305,6 +356,13 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
         SILENT => return silent(&mut stream, streams),
         DEMO => return demonstrated(&mut stream, streams),
         LARGE | LARGER => return large(&mut stream, &path),
+        WHOLE => return whole(&mut stream, streams),
+        DROPPED => return dropped(&mut stream, streams),
+        TORN => return torn(&mut stream, streams),
+        TEAR => {
+            record(streams, TORN, |torn| torn.released += 1);
+            return respond(&mut stream, "200 OK", "text/plain", b"torn", "");
+        }
         BURST => return burst(&mut stream, streams),
         RELEASE => {
             record(streams, BURST, |burst| burst.released += 1);
