@@ -1,4 +1,11 @@
-const PARAMETER: &str = "plugin";
+const PLUGIN: &str = "plugin";
+const ARGUMENT: &str = "arg";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Requested {
+    pub name: String,
+    pub args: Vec<String>,
+}
 
 fn hexadecimal(digit: u8) -> Option<u8> {
     char::from(digit)
@@ -34,13 +41,16 @@ fn decoded(text: &str) -> String {
 }
 
 #[must_use]
-pub fn requested(query: &str) -> Option<String> {
-    query
-        .strip_prefix('?')
-        .unwrap_or(query)
-        .split('&')
-        .find_map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (decoded(key) == PARAMETER).then(|| decoded(value))
-        })
+pub fn requested(query: &str) -> Option<Requested> {
+    let mut name = None;
+    let mut args = Vec::new();
+    for pair in query.strip_prefix('?').unwrap_or(query).split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match decoded(key).as_str() {
+            PLUGIN => name = name.or_else(|| Some(decoded(value))),
+            ARGUMENT => args.push(decoded(value)),
+            _ => {}
+        }
+    }
+    name.map(|name| Requested { name, args })
 }

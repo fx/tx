@@ -39,7 +39,7 @@ pub struct Context<'a> {
 
 pub type Scenario = fn(&mut Context<'_>) -> Result<Vec<String>, String>;
 
-pub const SCENARIOS: [(&str, Scenario); 44] = [
+pub const SCENARIOS: [(&str, Scenario); 45] = [
     ("home screen", home),
     (
         "the home screen claim opens first and keeps its state",
@@ -100,6 +100,10 @@ pub const SCENARIOS: [(&str, Scenario); 44] = [
         pasted,
     ),
     ("each reserved key reaches the application", reserved),
+    (
+        "an address gives its arguments to the plugin it names once the plugin is approved, F8 on the request and on the plugin keeps them, and they stand in for no key press",
+        argued,
+    ),
     ("F8 reloads the edited plugin", reload),
     ("failure screens", failures),
     (
@@ -1732,6 +1736,39 @@ fn reload(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     deployment.rewrite(fixtures::RELOAD, &fixtures::reload(1))?;
     page.close()?;
     Ok(Vec::new())
+}
+
+fn argued(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    context.deployment.argue()?;
+    context.deployment.offer(&[fixtures::ARGUED])?;
+    let notes = opened_with_arguments(context);
+    context.deployment.offer(&[])?;
+    notes
+}
+
+fn opened_with_arguments(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    let mut page = open(context, "?plugin=argued&arg=open&arg=a%20b&arg=", HEIGHT)?;
+    let asked = "argued needs your approval";
+    page.shows(asked)?;
+    page.click()?;
+    page.key(&function(8).down)?;
+    page.shows(asked)?;
+    page.key(&letter("y").down)?;
+    let given = r#"["open","a b",""]"#;
+    let opened = |page: &mut Page<'_>| {
+        page.shows("argued opens 1 keys 0")?;
+        page.shows(given)?;
+        page.shows("clipboard needs a key, browse needs a key")
+    };
+    opened(&mut page)?;
+    page.key(&letter("a").down)?;
+    page.shows("argued opens 1 keys 1")?;
+    page.key(&function(8).down)?;
+    opened(&mut page)?;
+    page.close()?;
+    Ok(vec![format!(
+        "open was called once with {given} after the approval, and once after F8"
+    )])
 }
 
 fn failures(context: &mut Context<'_>) -> Result<Vec<String>, String> {

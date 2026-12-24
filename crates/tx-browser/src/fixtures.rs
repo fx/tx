@@ -36,6 +36,7 @@ pub const RESPONDING: &str = "responding";
 pub const PICTURES: &str = "pictures";
 pub const STOPS: &str = "stops";
 pub const AUDIBLE: &str = "audible";
+pub const ARGUED: &str = "argued";
 const DEMO_SOURCE: &str = "http://127.0.0.1:7357/";
 const DEMO_MODULES: [&str; 12] = [
     "index.ts",
@@ -1257,6 +1258,39 @@ const ASTRAY: &str = "tx.mount({\n  view: () => ({ type: \"col\", children: [{ t
 
 const COUNTER: &str = "let presses = 0;\ntx.mount({\n  view: () => ({ type: \"text\", text: `counter ${presses}` }),\n  key: () => {\n    presses += 1;\n  },\n});\n";
 
+const ARGUED_PLUGIN: &str = r#"let opens = 0;
+let keys = 0;
+let given = "nothing";
+let asked = "";
+const attempt = (what: string, ask: () => void): string => {
+  try {
+    ask();
+    return `${what} allowed`;
+  } catch (error) {
+    return String(error).includes("answers a key the user pressed") ? `${what} needs a key` : String(error);
+  }
+};
+tx.mount({
+  view: () => ({
+    type: "col",
+    children: [
+      { type: "text", text: `argued opens ${opens} keys ${keys}` },
+      { type: "text", text: given },
+      { type: "text", text: asked },
+    ],
+  }),
+  key: () => {
+    keys += 1;
+  },
+  open: (args: readonly string[]) => {
+    opens += 1;
+    given = JSON.stringify(args);
+    const written = attempt("clipboard", () => tx.clipboard.write("from an address"));
+    asked = `${written}, ${attempt("browse", () => tx.browse("https://example.com/"))}`;
+  },
+});
+"#;
+
 const ANCIENT: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"ancient loaded\" }) });\n";
 
 const ARRIVED: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"elsewhere\" }) });\n";
@@ -1555,6 +1589,18 @@ impl Deployment {
             .replace("ECHO", crate::server::ECHO)
             .replace("BOUNCE", crate::server::BOUNCE);
         write(&granted.join("index.ts"), plugin.as_bytes())
+    }
+
+    pub fn argue(&self) -> Result<(), String> {
+        let argued = self.marketplace(ARGUED);
+        let manifest = json!({ "plugins": [
+            { "name": "argued", "entry": "index.ts", "capabilities": { "browse": true, "clipboard": true } },
+        ] });
+        write(
+            &argued.join(".tx/config.json"),
+            manifest.to_string().as_bytes(),
+        )?;
+        write(&argued.join("index.ts"), ARGUED_PLUGIN.as_bytes())
     }
 
     pub fn audible(&self) -> Result<(), String> {
