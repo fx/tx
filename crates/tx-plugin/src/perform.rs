@@ -1528,23 +1528,28 @@ mod tests {
         let post = host.post.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
+        let (signal, reached) = mpsc::channel();
         let sender = std::thread::spawn(move || {
             let mut id = 4;
-            while !stopping.load(Ordering::SeqCst) {
+            loop {
                 post.post(once(id));
+                if id == 1000 {
+                    signal.send(()).expect("the test listens");
+                }
+                if stopping.load(Ordering::SeqCst) {
+                    return id;
+                }
                 id += 1;
             }
-            id - 1
         });
-        while host.post.sent.load(Ordering::SeqCst) < 1000 {
-            std::thread::yield_now();
-        }
+        reached.recv().expect("the sender has sent 1000");
         host.gather();
         let gathered: Vec<u32> = std::iter::from_fn(|| host.gathered())
             .map(|completion| completion.id)
             .collect();
         stop.store(true, Ordering::SeqCst);
-        let last = sender.join().expect("the sender stops");
+        let last = sender.join().expect("the sender stops") + 1;
+        host.post.post(once(last));
         assert!(gathered.len() >= 1000, "{}", gathered.len());
         assert!(
             gathered
