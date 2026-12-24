@@ -8,7 +8,7 @@ use std::{
 use crate::{
     git::{self, Environment, Git},
     manifest::{MANIFEST, Manifest, ManifestError},
-    objects::{Lookup, look_up},
+    objects::{Lookup, Tree},
 };
 
 pub const PIN: &str = "tx.pin";
@@ -33,7 +33,7 @@ pub struct Resolved {
 pub struct Checkout<'a> {
     git: &'a dyn Git,
     path: &'a Path,
-    environment: &'a Environment,
+    environment: Environment,
     remote: Environment,
 }
 
@@ -52,14 +52,13 @@ fn is_hex(text: &str) -> bool {
 }
 
 fn contents(found: Result<Lookup, String>, field: &str) -> Result<Vec<u8>, ManifestError> {
-    let problem = match found {
-        Ok(Lookup::File(bytes)) => return Ok(bytes),
-        Ok(Lookup::Absent) => "does not resolve to a file".to_owned(),
-        Ok(Lookup::Outside) => "resolves outside the marketplace".to_owned(),
-        Ok(Lookup::Other) => "is not a regular file".to_owned(),
-        Err(message) => format!("cannot be read: {message}"),
-    };
-    Err(ManifestError::Path(format!("{field}: {problem}")))
+    found
+        .map_err(|cause| ManifestError::Unread {
+            problem: format!("{field}: cannot be read"),
+            cause,
+        })?
+        .contents()
+        .map_err(|problem| ManifestError::Path(format!("{field}: {problem}")))
 }
 
 #[must_use]
@@ -69,13 +68,41 @@ pub fn is_repository(path: &Path) -> bool {
 
 impl<'a> Checkout<'a> {
     #[must_use]
-    pub fn new(git: &'a dyn Git, path: &'a Path, environment: &'a Environment) -> Self {
+    pub fn new(git: &'a dyn Git, path: &'a Path, environment: &Environment) -> Self {
         Self {
             git,
             path,
-            environment,
+            environment: environment.clone(),
             remote: git::remote_environment(git, path, environment),
         }
+    }
+
+    #[must_use]
+    pub fn offline(git: &'a dyn Git, path: &'a Path, environment: &Environment) -> Self {
+        let environment = environment
+            .clone()
+            .with("GIT_DIR", path.join(".git"))
+            .with("GIT_ALLOW_PROTOCOL", "")
+            .with("GIT_NO_LAZY_FETCH", "1");
+        Self {
+            git,
+            path,
+            remote: environment.clone(),
+            environment,
+        }
+    }
+
+    fn tree<'b>(&'b self, commit: &'b str, environment: &'b Environment) -> Tree<'b> {
+        Tree {
+            git: self.git,
+            directory: self.path,
+            environment,
+            commit,
+        }
+    }
+
+    pub(crate) fn read(&self, commit: &str, path: &str) -> Result<Lookup, String> {
+        self.tree(commit, &self.environment).look_up_within(path)
     }
 
     #[must_use]
@@ -84,7 +111,12 @@ impl<'a> Checkout<'a> {
     }
 
     fn local(&self, arguments: &[&str]) -> Result<String, String> {
-        git::run(self.git, self.path, &git::args(arguments), self.environment)
+        git::run(
+            self.git,
+            self.path,
+            &git::args(arguments),
+            &self.environment,
+        )
     }
 
     fn network(&self, arguments: &[&OsStr]) -> Result<String, String> {
@@ -201,7 +233,7 @@ impl<'a> Checkout<'a> {
     }
 
     fn look_up(&self, commit: &str, path: &str) -> Result<Lookup, String> {
-        look_up(self.git, self.path, &self.remote, commit, path)
+        self.tree(commit, &self.remote).look_up(path)
     }
 
     pub(crate) fn check_file(
@@ -234,17 +266,30 @@ impl<'a> Checkout<'a> {
         self.local(&["update-ref", &name, commit]).map(drop)
     }
 
-    pub fn expire(&self) -> Result<(), String> {
+    fn held(&self) -> Result<Vec<(u64, String)>, String> {
         let held = self.local(&["for-each-ref", "--format=%(refname)", HELD])?;
+        Ok(held
+            .lines()
+            .filter_map(|name| {
+                let (time, commit) = name.strip_prefix(HELD)?.split_once('-')?;
+                Some((time.parse().ok()?, commit.to_owned()))
+            })
+            .collect())
+    }
+
+    #[must_use]
+    pub fn keeps(&self, commit: &str) -> bool {
+        self.held()
+            .is_ok_and(|held| held.iter().any(|(_, held)| held == commit))
+    }
+
+    pub fn expire(&self) -> Result<(), String> {
         let now = now();
         let mut outcome = Ok(());
-        for name in held.lines() {
-            let time = name
-                .strip_prefix(HELD)
-                .and_then(|name| name.split_once('-'))
-                .and_then(|(time, _)| time.parse::<u64>().ok());
-            if time.is_some_and(|time| now.saturating_sub(time) >= KEPT) {
-                outcome = outcome.and(self.local(&["update-ref", "-d", name]).map(drop));
+        for (time, commit) in self.held()? {
+            if now.saturating_sub(time) >= KEPT {
+                let name = format!("{HELD}{time}-{commit}");
+                outcome = outcome.and(self.local(&["update-ref", "-d", &name]).map(drop));
             }
         }
         outcome

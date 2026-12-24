@@ -1,9 +1,14 @@
 use std::{cell::RefCell, future, path::PathBuf, rc::Rc, sync::Arc};
 
-use tx_market::{git::Environment, storage, store::Store};
+use tx_market::{
+    git::{Environment, SystemGit},
+    library, storage,
+    store::Store,
+};
 use tx_plugin::{
-    Admit, Clocked, Desktop, DesktopIsolate, Engine, Failure, Limits, Listener, Listing, Notify,
-    Plugin, Routed, Shelf, Shelved, Shelving, Signal, Sizes, Stopping,
+    Admit, Clocked, Desktop, DesktopIsolate, Engine, Failure, Library, Limits, Listener, Listing,
+    MarketplaceFile, Notify, Plugin, Routed, Shelf, Shelved, Shelving, Signal, Sizes, Stocked,
+    Stopping, Value,
 };
 
 pub struct Storage(Result<Store, String>);
@@ -60,6 +65,30 @@ impl Shelf for Storage {
     }
 }
 
+pub struct Installed(pub Environment);
+
+impl Installed {
+    fn library(&self) -> Result<library::Library<'_>, String> {
+        Ok(library::Library {
+            store: Store::locate(&self.0)?,
+            git: &SystemGit,
+            environment: &self.0,
+            running: crate::VERSION,
+        })
+    }
+}
+
+impl Library for Installed {
+    fn list(&self) -> Result<Value, String> {
+        self.library()?.list()
+    }
+
+    fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        self.library()?
+            .read(&file.marketplace, &file.path, file.commit.as_deref())
+    }
+}
+
 pub type Routing = Routed<Host>;
 
 pub struct Wiring {
@@ -67,6 +96,7 @@ pub struct Wiring {
     pub waker: Notify,
     pub listing: Listing,
     pub shelf: Shelved,
+    pub library: Stocked,
     pub stopping: Arc<Stopping>,
     pub clock: Clocked,
 }
@@ -85,6 +115,7 @@ pub fn routed(wiring: Wiring) -> Routing {
     let desktop = Desktop::new(crate::VERSION, Limits::default())
         .serving(Some(notify), wiring.listing)
         .storing(wiring.shelf)
+        .reading(wiring.library)
         .timing(wiring.clock)
         .stopping(Arc::clone(&wiring.stopping));
     let host = Host {

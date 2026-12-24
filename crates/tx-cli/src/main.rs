@@ -32,7 +32,7 @@ use tx_ui::{First, Home, Launch, Opening, Start, Steady};
 use crate::{
     directory::{Catalogued, admission, catalog, plugins, withheld},
     headless::Outcome,
-    host::{Storage, Wiring},
+    host::{Installed, Storage, Wiring},
     usage::{Listed, usage},
 };
 
@@ -202,6 +202,7 @@ fn start(
     let listed = environment.clone();
     let directory = Catalogued(environment.clone());
     let shelf = Arc::new(Storage::locate(environment));
+    let library = Arc::new(Installed(environment.clone()));
     let stopped = Arc::clone(&stopping);
     let driven = matches!(front, Front::Driven(_));
     let spawned = thread::Builder::new()
@@ -213,6 +214,7 @@ fn start(
                 waker,
                 listing: Arc::new(move || plugins(&listed)),
                 shelf,
+                library,
                 stopping: Arc::clone(&stopped),
                 clock,
             });

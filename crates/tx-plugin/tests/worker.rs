@@ -2205,6 +2205,8 @@ const act = (order: any): Promise<unknown> => {
     const listing = order.listed === true ? tx.storage.list() : tx.storage.list(order.listed);
     return listing.then((keys) => ({ keys, frozen: Object.isFrozen(keys) }));
   }
+  if (order.installed) return tx.marketplaces.list();
+  if (order.file) return tx.marketplaces.read(order.file);
   if (order.list) return tx.plugins.list().then((listed) => ({ listed, frozen: Object.isFrozen(listed) }));
   if (order.clip !== undefined) return new Promise((resolve) => { tx.clipboard.write(order.clip); resolve("written"); });
   if (order.open !== undefined) return new Promise((resolve) => { tx.plugins.open(order.open); resolve("opened"); });
@@ -2836,6 +2838,42 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
             { "name": "clock", "marketplace": "tools", "entry": false }
         ], "frozen": true } })
     );
+}
+
+#[test]
+fn on_the_web_marketplaces_are_refused_although_approved() {
+    let granted = Grant {
+        marketplaces: true,
+        ..Grant::default()
+    };
+    let gate = Gate::new(granted.clone(), Target::Web);
+    let mut page = asking(granted);
+    let file = json!({ "marketplace": "tools", "path": "a.ts", "commit": "c" });
+    for (order, kind, json) in [
+        (
+            json!({ "installed": true }),
+            "marketplaces.list",
+            json!(null),
+        ),
+        (json!({ "file": file }), "marketplaces.read", file.clone()),
+    ] {
+        assert_eq!(page.order(&order), Reply::Waiting);
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.kind, kind);
+        assert_eq!(
+            serde_json::from_str::<Value>(&asked.json).expect("JSON"),
+            json
+        );
+        page.complete(Completion {
+            id: asked.id,
+            outcome: Err(gate.marketplaces().expect_err("the web refuses")),
+        })
+        .expect("the refusal is settled");
+        assert_eq!(
+            page.shown(),
+            json!({ "error": "tx.marketplaces is refused: this target does not provide the marketplaces capability, because a deployment has no installed marketplaces to read or update" })
+        );
+    }
 }
 
 #[test]

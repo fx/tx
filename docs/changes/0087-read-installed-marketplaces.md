@@ -75,11 +75,13 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - Keeping an update from fetching or moving submodules: its fetch and its checkout follow the user's own `submodule.recurse` setting, as before.
 - Applying Git attributes that change a file's contents when it is checked out, such as `working-tree-encoding` or a filter, when a target is validated: it is judged by its contents as committed.
 - Following a link whose target is not valid UTF-8, or accepting a path that is not.
+- Widening or completing a reduced checkout when the remote no longer has the contents of the commit it holds, because its history was rewritten and pruned: the update fails before anything moves, and removing the marketplace and adding it again brings it back.
 
 ## Tasks
 
 - [x] Desktop: validating an update's target before its checkout moves, and keeping and expiring earlier commits; the manual's account of updates
-- [ ] Desktop: `marketplaces` in the manifest, approval and the grant; `list`, `read` and `module`; the refusal on the web with its test; their declarations and type fixtures; the demonstration plugin; the manual's capability, bounds and data directory sections
+- [x] Desktop: `marketplaces` in the manifest, approval and the grant; `list` and `read`; the refusal on the web with its test; their declarations and type fixtures; a demonstration plugin that lists what is installed; the manual's capability, bounds and data directory sections
+- [ ] Desktop: `module`, its declarations and type fixtures; the demonstration plugin showing a module's code and imports; its part of the manual
 
 ## References
 

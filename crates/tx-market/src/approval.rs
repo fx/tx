@@ -114,6 +114,7 @@ pub fn canonical(declared: &Capabilities) -> Capabilities {
         exec: sorted(declared.exec.iter().cloned()),
         audio: declared.audio,
         plugins: declared.plugins,
+        marketplaces: declared.marketplaces,
         memory: declared.memory,
         response: declared.response,
     }
@@ -136,6 +137,7 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
             .collect(),
         audio: declared.audio && !approved.audio,
         plugins: declared.plugins && !approved.plugins,
+        marketplaces: declared.marketplaces && !approved.marketplaces,
         memory: bound_beyond(declared.memory, approved.memory, MEMORY_DEFAULT),
         response: bound_beyond(declared.response, approved.response, RESPONSE_DEFAULT),
     }
@@ -161,6 +163,7 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
         exec,
         audio: one.audio || other.audio,
         plugins: one.plugins || other.plugins,
+        marketplaces: one.marketplaces || other.marketplaces,
         memory: one.memory.max(other.memory),
         response: one.response.max(other.response),
     })
@@ -183,6 +186,7 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
             .collect(),
         audio: declared.audio && approved.audio,
         plugins: declared.plugins && approved.plugins,
+        marketplaces: declared.marketplaces && approved.marketplaces,
         memory: bound_within(declared.memory, approved.memory, MEMORY_DEFAULT),
         response: bound_within(declared.response, approved.response, RESPONSE_DEFAULT),
     }
@@ -217,6 +221,7 @@ fn shape(capabilities: &Capabilities) -> Value {
     flag("storage", capabilities.storage);
     flag("audio", capabilities.audio);
     flag("plugins", capabilities.plugins);
+    flag("marketplaces", capabilities.marketplaces);
     for (name, origins) in [
         ("fetch", &capabilities.fetch),
         ("images", &capabilities.images),
@@ -516,6 +521,12 @@ fn capability_lines(
         lines.push(format!(
             "{indent}plugins: see which plugins are installed and open any of them; a plugin it opens acts with its own approved access{}",
             marker(new, |new| new.plugins)
+        ));
+    }
+    if declared.marketplaces {
+        lines.push(format!(
+            "{indent}marketplaces: read every file of your installed marketplaces, private ones and local directories included, and update them from their remotes{}",
+            marker(new, |new| new.marketplaces)
         ));
     }
     if let Some(memory) = declared.memory.filter(|memory| *memory > MEMORY_DEFAULT) {

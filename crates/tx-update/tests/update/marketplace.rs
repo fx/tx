@@ -2,10 +2,18 @@ use std::{
     cell::{Cell, RefCell},
     fs,
     os::unix::fs::symlink,
+    path::Path,
     rc::Rc,
 };
 
-use tx_market::{launch::Offering, manifest::Manifest, provided::Graph, store::Store};
+use tx_market::{
+    git::{Environment, SystemGit},
+    launch::Offering,
+    library::Library,
+    manifest::Manifest,
+    provided::Graph,
+    store::Store,
+};
 
 use crate::support::{Failing, MANIFEST, RUNNING, Sandbox, Server, Setup, notes};
 
@@ -333,6 +341,13 @@ fn a_target_whose_manifest_cannot_be_read_fails() {
         ),
         "{outcome:?}"
     );
+    link(&sandbox, "../moved.json", MANIFEST);
+    sandbox.commit("tools", &[("moved.json", &notes(""))]);
+    let linked = unread.update(&sandbox, &server);
+    assert!(
+        linked.err.ends_with("cannot be read: broken\n"),
+        "{linked:?}"
+    );
     fs::remove_file(sandbox.author("tools").join(MANIFEST)).expect("removed");
     sandbox.commit("tools", &[]);
     let absent = sandbox.update(&server, &["tools"]);
@@ -546,6 +561,81 @@ fn an_untracked_file_in_a_directory_new_to_the_target_is_kept() {
     );
     assert_eq!(fs::read_to_string(&mine).expect("the file"), "mine");
     assert_eq!(sandbox.head("tools"), head);
+}
+
+fn library<'a>(data: &Path, environment: &'a Environment) -> Library<'a> {
+    Library {
+        store: Store::new(data.to_path_buf()),
+        git: &SystemGit,
+        environment,
+        running: RUNNING,
+    }
+}
+
+#[test]
+fn a_reader_is_told_of_the_commit_installed_while_an_update_runs_and_keeps_it_after() {
+    let entry = "plugins/notes/index.ts";
+    let old = notes(r#""title": "Old", "#);
+    for valid in [false, true] {
+        let sandbox = retrieved(false, &borrowed(&files(&old)));
+        let server = server();
+        let first = sandbox.head("tools");
+        let changed = notes(if valid { r#""title": "Tools", "# } else { "{" });
+        let next = sandbox.commit("tools", &[(MANIFEST, &changed), (entry, "changed")]);
+        let (data, environment) = (sandbox.path("data/tx"), sandbox.environment());
+        let listed = {
+            let (data, environment) = (data.clone(), environment.clone());
+            move || {
+                let listed = library(&data, &environment).list().expect("a list");
+                let text = |value: &str| (value != "null").then(|| value.to_owned());
+                (
+                    text(&listed[0]["commit"].to_string()),
+                    text(&listed[0]["manifest"]["title"].to_string()),
+                )
+            }
+        };
+        let read =
+            move |commit: Option<&str>| library(&data, &environment).read("tools", entry, commit);
+        let reader = Rc::new((listed, read));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let (asked, saw) = (Rc::clone(&reader), Rc::clone(&seen));
+        let watched = watched(move |arguments| {
+            if matches!(arguments[0].as_str(), "cat-file" | "read-tree" | "checkout") {
+                saw.borrow_mut().push((asked.0(), asked.1(None)));
+            }
+            None
+        });
+        assert_eq!(watched.update(&sandbox, &server).code, u8::from(!valid));
+        assert!(!seen.borrow().is_empty());
+        let quoted = |text: &str| Some(format!("{text:?}"));
+        let old = Ok(b"export {};".to_vec());
+        let before = ((quoted(&first), quoted("Old")), old.clone());
+        assert!(seen.borrow().iter().all(|seen| *seen == before));
+        let after = if valid {
+            let changed = Ok(b"changed".to_vec());
+            ((quoted(&next), quoted("Tools")), changed)
+        } else {
+            before
+        };
+        assert_eq!((reader.0(), reader.1(None)), after);
+        assert_eq!(reader.1(Some(&first)), old);
+        if valid {
+            let checkout = sandbox.checkout("tools");
+            let git = |arguments: &[&str]| sandbox.git(&checkout, arguments);
+            let held = git(&["for-each-ref", "--format=%(refname)", "refs/tx/held/"]);
+            git(&["update-ref", &format!("refs/tx/held/1-{first}"), &first]);
+            git(&["update-ref", "-d", &held]);
+            assert_eq!(reader.1(Some(&first)), old);
+            fs::write(checkout.join("plugins/notes/index.ts"), "edited").expect("an edit");
+            git(&["replace", &first, &next]);
+            assert_eq!(reader.1(Some(&first)), old);
+            assert_eq!(sandbox.update(&server, &["tools"]).code, 0);
+            let refused = format!(
+                "commit {first} of marketplace tools was not installed or is no longer kept"
+            );
+            assert_eq!(reader.1(Some(&first)), Err(refused));
+        }
+    }
 }
 
 #[test]

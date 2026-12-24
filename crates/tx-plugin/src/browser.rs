@@ -25,8 +25,9 @@ use crate::{
     address::{PICTURE_BOUND, Received, requested},
     bounded,
     capability::{
-        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, Origins,
-        PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin, overheld,
+        Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
+        MARKETPLACES, Origins, PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
+        overheld,
     },
     chunk::{HELD_BOUND, Splitter},
     flow::{Arrival, Arrivals, Flow, ended, opened},
@@ -866,6 +867,13 @@ impl Page {
             "spawn" => {
                 let outcome = SpawnRequest::parse(&asked.json)
                     .and_then(|request| self.gate.spawn(&request.program))
+                    .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
+            kind if kind.starts_with(MARKETPLACES) => {
+                let outcome = self
+                    .gate
+                    .marketplaces()
                     .map(|()| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }

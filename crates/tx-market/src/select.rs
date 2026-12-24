@@ -59,7 +59,9 @@ fn usable(checkout: &Checkout<'_>, release: &Release, running: &str) -> Result<(
     let manifest = checkout.manifest_at(&release.commit).map_err(|error| {
         let problem = match error {
             ManifestError::Content(_) => "is invalid",
-            ManifestError::Missing | ManifestError::Path(_) => "cannot be read",
+            ManifestError::Missing | ManifestError::Path(_) | ManifestError::Unread { .. } => {
+                "cannot be read"
+            }
         };
         format!("{claim}, but the manifest of its commit {problem}: {error}")
     })?;

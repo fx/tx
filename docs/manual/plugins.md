@@ -621,6 +621,7 @@ These are the current limits; they may be tuned.
 | Keys one plugin stores | 10,000 |
 | Everything one plugin stores | 64 MiB, its keys and its values as stored |
 | One image file | 8 MiB |
+| One file read from a marketplace | 8 MiB |
 | One remote image | An address of 2,048 characters, and 8 MiB received |
 | Remote images kept for one plugin | 64 MiB received, pictures that requests still in flight received in full included |
 | Remote image requests in flight for one plugin | 6, the rest waiting, each until its picture is decoded |
@@ -730,6 +731,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
     "exec": ["git", "kubectl"],
     "audio": true,
     "plugins": true,
+    "marketplaces": true,
     "memory": 256,
     "response": 16
   }
@@ -746,6 +748,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `exec` | non-empty array of program names | `tx.exec(request)` and `tx.spawn(request)` for those programs |
 | `audio` | `true` | `tx.audio.play(request)` |
 | `plugins` | `true` | `tx.plugins.list()` and `tx.plugins.open(name)` |
+| `marketplaces` | `true` | `tx.marketplaces.list()` and `tx.marketplaces.read(file)`, for every installed marketplace |
 | `memory` | a whole number of MiB from 1 to 1,024 | Its own [memory bound](#memory-and-response-bounds) in place of 64 MiB |
 | `response` | a whole number of MiB from 1 to 256, at most a quarter of its memory | Its own [bound on one `fetch` response](#memory-and-response-bounds) in place of 4 MiB |
 
@@ -1139,13 +1142,43 @@ tx.command(async (): Promise<number> => {
 
 `tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, `description` when it has one, and `entry`, which is `false` for a plugin with only a [browser module](#browser-modules) — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
 
+### The marketplaces capability
+
+`tx.marketplaces.list()` resolves with every installed marketplace in name order, a refused or broken one included:
+
+| Member | What it is |
+|---|---|
+| `name` | The marketplace's name |
+| `live` | `true` for a local directory, `false` for a clone |
+| `commit` | The full hash of the commit installed; absent for a live one |
+| `manifest` | Its `.tx/config.json` as parsed, with members `tx` does not define; absent when it cannot be read. For a clone it is the one committed |
+| `withheld` | The names of its plugins that would not run now, for want of approval or because something they use cannot run. A plugin hidden by another of the same name is not listed |
+| `problem` | Why it is refused or broken, when it is |
+
+`tx.marketplaces.read({ marketplace, path, commit })` resolves with one file as a `Uint8Array`:
+
+```ts
+const [first] = await tx.marketplaces.list();
+if (first !== undefined) {
+  const file = { marketplace: first.name, path: "docs/guide.md" };
+  const bytes = await tx.marketplaces.read(file);
+}
+```
+
+- `path` is relative to the marketplace's root: parts joined by `/`, none of them empty, `.` or `..`, the first not `.git`, with no NUL and no line break. Links are followed as long as they lead to a file inside the marketplace and outside its `.git`.
+- A clone is read as committed, never from its working tree, so one commit and path always give the same bytes. Leave `commit` out for the commit installed, or give the full lower-case hash of one that is [still kept](#the-data-directory): a page or a view that began before an update can go on reading the commit it began with. Any other commit is refused, even one the clone happens to hold.
+- A live marketplace is read as it is at that moment, and a `commit` given for one is refused.
+- Nothing is ever fetched. A file that a [reduced retrieval](#sources) left out is refused with an error naming `tx marketplace add --full`.
+
+An error or a `problem` never tells where a marketplace came from, what Git printed, or an absolute path. The approval covers every installed marketplace, private ones included, and names updating them too, which `tx.marketplaces` does not offer yet. `plugins/demo/installed.ts` lists what is installed.
+
 ### The home screen
 
 `tx` has no home screen of its own. A plugin claims it with `"home": true` and an `entry`; the first claim wins, taking marketplaces in name order and plugins in manifest order, and `tx marketplace list` says which plugin has it. The plugin with the home screen is an ordinary plugin: approved, withheld and isolated like any other, and when it is withheld or failing the home screen shows that rather than falling through to the next claim. With no claim, `tx` opens on a notice saying so and how to open a plugin by name. `tx` with no arguments opens the home screen, and F9 returns to it.
 
 ### Desktop and web
 
-The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.audio` plays only once the page has been clicked or a key pressed on it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
+The API is the same object on both. On the web, `exec` is refused, `tx.spawn` with it, `tx.marketplaces` is refused because a deployment has no installed marketplaces to read, `tx.audio` plays only once the page has been clicked or a key pressed on it, commands and `tx.grid.print` do not exist, `fetch` follows no redirect and is subject to cross-origin rules, memory is not bounded, F10 does nothing, a browser may take Ctrl+Shift+C before `tx` sees it, a paste comes from the browser's paste event rather than a read of the clipboard, and `TX_IGNORE_COMPATIBILITY` has no effect. Stored values live in the browser's IndexedDB and approvals in its local storage, apart for each deployment. A key the browser does not count as a user activation, such as Escape, opens no address with `tx.browse`. Everything else, the clipboard included, behaves as on the desktop.
 
 ## Theming
 
@@ -1485,7 +1518,7 @@ The web target runs the same plugins in a browser that provides WebGPU or WebGL 
 
 The page opens the plugin named in its `plugin` query parameter, `index.html?plugin=demo`, as the web form of `tx demo`, and the home screen without one. An address gives the plugin arguments in `arg` parameters, one for each, in order: `index.html?plugin=notes&arg=open&arg=42` is the web form of `tx notes open 42`, and `open` receives `open` and `42`. Percent-encode what an address cannot hold as it stands, a space as `%20` or `+`. A plugin that needs approval asks for it first and then opens with the arguments, and a reload with F8 keeps them. They approve nothing and count as no key press, so `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` are refused in `open`. Whoever wrote the link chose its arguments, so show what they name rather than act on them: open the note, but ask before deleting it. A name that no exported plugin owns is reported as unknown.
 
-The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn` and `tx.grid.print` are refused, `tx.audio` plays only once the page has been clicked or a key pressed on it, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
+The browser validates each offered marketplace as the desktop does, its `tx` range included (with no override). Approval is asked in the page, and approvals are kept in the browser's local storage and stored values in its IndexedDB, per browser and per deployment, where a deployment is the origin and path the page is served from; they are never sent anywhere. A deployment that stops offering a marketplace leaves its plugins' values in the browser, and they are read again if it offers that marketplace again. A browser shares storage among all pages of an origin, so serve nothing else you do not trust from it. On the web there are no commands, `tx.exec`, `tx.spawn`, `tx.marketplaces` and `tx.grid.print` are refused, `tx.audio` plays only once the page has been clicked or a key pressed on it, `fetch` follows no redirect and is subject to the browser's cross-origin rules, memory is not bounded, and F10 does nothing.
 
 ## The demonstration marketplace
 
@@ -1497,7 +1530,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, and `launcher` declares `plugins`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `installed` lists the installed marketplaces, their commits and what is withheld, and `r` lists them again; `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Develop a plugin
 

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     Cause, Desktop, DesktopIsolate, Ending, Engine, Failure, Grant, Handle, Identity, Invocation,
-    Isolate, Limits, Offer, Plugin, PluginInfo, Reply, Routed, Settlement, Signal, Streams,
-    block_on,
+    Isolate, Library, Limits, MarketplaceFile, Offer, Plugin, PluginInfo, Reply, Routed,
+    Settlement, Signal, Streams, block_on,
 };
 
 const VERSION: &str = "3.0.0-test";
@@ -34,6 +34,8 @@ tx.provide({
   hang: pending,
   listed: async () => (await tx.plugins.list()).map((plugin) => plugin.name),
   count: () => { counted += 1; return counted; },
+  installed: async () => (await tx.marketplaces.list()).map((marketplace) => marketplace.name),
+  stocked: async () => Array.from(await tx.marketplaces.read({ marketplace: "tools", path: "a.bin" })),
 });
 tx.mount({ view: () => ({ type: "text", text: String(counted) }), key: () => { counted += 1; } });
 "#;
@@ -137,6 +139,7 @@ impl Market {
             provides: true,
             grant: Grant {
                 plugins: true,
+                marketplaces: true,
                 ..Grant::default()
             },
             ..self.plugin("tools", "provider", "provider.ts")
@@ -165,6 +168,18 @@ fn listing() -> Vec<PluginInfo> {
         .collect()
 }
 
+struct Stock;
+
+impl Library for Stock {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!([{ "name": "tools" }]))
+    }
+
+    fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
+        Ok(vec![0, 255])
+    }
+}
+
 struct Fixture {
     market: Market,
     engine: Counted,
@@ -185,7 +200,7 @@ fn fixture_with(provider: &str, limits: Limits, signal: Option<Arc<Signal>>) -> 
         })),
         Arc::new(listing),
     );
-    let engine = Counted::new(desktop);
+    let engine = Counted::new(desktop.reading(Arc::new(Stock)));
     let wakes = Rc::new(Cell::new(0));
     let counted = Rc::clone(&wakes);
     let routed =
@@ -253,6 +268,20 @@ fn one_plugin_uses_another_loaded_on_the_first_call_and_receives_a_copy() {
     assert_eq!(asked(&mut caller, "symbol", &json!([])), "\"undefined\"");
     assert_eq!(fixture.engine.started(), ["caller", "provider"]);
     assert_eq!(caller.effects(), []);
+}
+
+#[test]
+fn a_provider_reads_marketplaces_with_its_own_approval() {
+    for (asked, expected) in [("installed", "[\"tools\"]"), ("stocked", "[0,255]")] {
+        let fixture = fixture();
+        let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
+        press(&mut caller, asked, &json!([]));
+        while shown(&mut caller) == "none" {
+            fixture.woken.recv().expect("the answer arrives");
+            block_on(caller.resume()).expect("the provider continues");
+        }
+        assert_eq!(shown(&mut caller), expected);
+    }
 }
 
 #[test]

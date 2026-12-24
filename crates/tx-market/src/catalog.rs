@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub const UNKNOWN_SOURCE: &str = "<unknown source>";
+const UNRECOGNISED: &str = "it is neither a checkout nor a reference to a directory";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -31,6 +32,8 @@ pub struct Marketplace {
     pub source: Option<String>,
     pub cloned: bool,
     pub state: State,
+    pub told: Option<String>,
+    pub reachable: bool,
 }
 
 impl Marketplace {
@@ -99,22 +102,32 @@ fn checkout_source(git: &dyn Git, path: &Path, environment: &Environment) -> Opt
     .map(|url| credential_free(url.trim()))
 }
 
-fn reference_problem(target: &Path) -> Option<String> {
-    match fs::metadata(target) {
-        Ok(metadata) if metadata.is_dir() => None,
-        Ok(_) => Some(format!(
-            "the referenced path {} is no longer a directory",
-            target.display()
-        )),
-        Err(error) if error.kind() == ErrorKind::NotFound => Some(format!(
-            "the referenced directory {} no longer exists",
-            target.display()
-        )),
-        Err(error) => Some(format!(
-            "the referenced directory {} cannot be inspected: {error}",
-            target.display()
-        )),
-    }
+struct Problem {
+    problem: String,
+    told: String,
+}
+
+fn reference_problem(target: &Path) -> Option<Problem> {
+    let shown = target.display();
+    let (problem, told) = match fs::metadata(target) {
+        Ok(metadata) if metadata.is_dir() => return None,
+        Ok(_) => (
+            format!("the referenced path {shown} is no longer a directory"),
+            "the path it refers to is no longer a directory",
+        ),
+        Err(error) if error.kind() == ErrorKind::NotFound => (
+            format!("the referenced directory {shown} no longer exists"),
+            "the directory it refers to no longer exists",
+        ),
+        Err(error) => (
+            format!("the referenced directory {shown} cannot be inspected: {error}"),
+            "the directory it refers to cannot be inspected",
+        ),
+    };
+    Some(Problem {
+        problem,
+        told: told.to_owned(),
+    })
 }
 
 fn marketplace(
@@ -134,14 +147,24 @@ fn marketplace(
         ),
         Kind::Unrecognised => (
             None,
-            Some("it is neither a checkout nor a reference to a directory".to_owned()),
+            Some(Problem {
+                problem: UNRECOGNISED.to_owned(),
+                told: UNRECOGNISED.to_owned(),
+            }),
         ),
     };
     let cloned = installed.kind == Kind::Checkout;
-    let state = match problem {
-        Some(problem) => State::Broken(problem),
-        None => match Manifest::load(&installed.path) {
-            Ok(manifest) => State::Ready {
+    let reachable = problem.is_none();
+    let loaded = match problem {
+        Some(problem) => Err(problem),
+        None => Manifest::load(&installed.path).map_err(|error| Problem {
+            problem: error.to_string(),
+            told: error.told(),
+        }),
+    };
+    let (state, told) = match loaded {
+        Ok(manifest) => (
+            State::Ready {
                 compatibility: compatibility::check(
                     &installed.name,
                     &manifest,
@@ -151,8 +174,9 @@ fn marketplace(
                 ),
                 manifest: Box::new(manifest),
             },
-            Err(error) => State::Broken(error.to_string()),
-        },
+            None,
+        ),
+        Err(Problem { problem, told }) => (State::Broken(problem), Some(told)),
     };
     Marketplace {
         name: installed.name,
@@ -160,6 +184,8 @@ fn marketplace(
         source,
         cloned,
         state,
+        told,
+        reachable,
     }
 }
 
@@ -214,6 +240,13 @@ impl Catalog {
     pub fn owner(&self, plugin: &str) -> Option<(&Marketplace, &Plugin)> {
         let found = launch::owner(&self.offerings(), plugin)?;
         Some((self.marketplaces.get(found.marketplace)?, found.plugin))
+    }
+
+    #[must_use]
+    pub fn hidden(&self, marketplace: &Marketplace, plugin: &str) -> Option<&str> {
+        marketplace.owning_manifest()?;
+        let (owner, _) = self.owner(plugin)?;
+        (owner.name != marketplace.name).then_some(owner.name.as_str())
     }
 
     #[must_use]

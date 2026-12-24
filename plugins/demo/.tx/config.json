@@ -39,6 +39,12 @@
       "capabilities": { "fetch": true }
     },
     {
+      "name": "installed",
+      "entry": "installed.ts",
+      "description": "Lists the installed marketplaces, their commits and what is withheld",
+      "capabilities": { "marketplaces": true }
+    },
+    {
       "name": "clock",
       "web": "clock.ts",
       "description": "Writes the time into a web page that loads it; tx itself has nothing of it to run"

@@ -1,5 +1,6 @@
 import type { Sounds } from "./audio.ts";
 import type { Fetching } from "./fetch.ts";
+import type { Library } from "./marketplaces.ts";
 import type { Programs } from "./programs.ts";
 
 interface Answer {
@@ -21,6 +22,7 @@ interface Link {
   readonly pending: Map<number, Pending>;
   readonly fetching: Fetching;
   readonly programs: Programs;
+  readonly library: Library;
   readonly sounds: Sounds;
   next: number;
 }
@@ -163,6 +165,7 @@ const capabilities = (link: Link) => ({
       tell(link, "open", name);
     },
   }),
+  marketplaces: link.library.api,
 });
 
 const frozenEach = (values: unknown): unknown => {
@@ -185,6 +188,12 @@ const delivered = (link: Link, answer: Answer, kind: string): unknown => {
     return link.sounds.played(answer.id);
   }
   const { json, bytes } = answer;
+  if (kind === "marketplaces.read") {
+    return bytes;
+  }
+  if (kind === "marketplaces.list") {
+    return link.library.listed(json);
+  }
   const value: unknown = intrinsic.parse(json);
   if (kind === "stream") {
     return link.fetching.opened(answer.id, value as object);
@@ -244,11 +253,14 @@ export type Fetcher = (asking: Asking, notify: Telling, genuine: Genuine) => Fet
 
 export type Programmer = (asking: Asking, notify: Telling, genuine: Genuine) => Programs;
 
+export type Librarian = (asking: Asking) => Library;
+
 export type Sounder = (asking: Asking, notify: Telling, genuine: Genuine) => Sounds;
 
 export interface Makers {
   readonly fetching: Fetcher;
   readonly programs: Programmer;
+  readonly library: Librarian;
   readonly sounds: Sounder;
 }
 
@@ -263,6 +275,7 @@ export const connect = (request: Ask, copier: Copier, makers: Makers): Connectio
     pending: new Map(),
     fetching: makers.fetching(asking, telling, genuine),
     programs: makers.programs(asking, telling, genuine),
+    library: makers.library(asking),
     sounds: makers.sounds(asking, telling, genuine),
     next: 0,
   };

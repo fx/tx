@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
-    OUTPUT_BOUND, Outcome, PluginInfo, SpawnRequest, UNKNOWN, is_redirect, joined, listing, origin,
-    overheld, too_large, unowned,
+    MALFORMED, MARKETPLACES, OUTPUT_BOUND, Outcome, PluginInfo, SpawnRequest, UNKNOWN, is_redirect,
+    joined, listing, optional, origin, overheld, text, too_large, unowned, unprovided,
 };
 use crate::{
     Listener,
@@ -50,6 +50,31 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 pub type Clocked = Arc<dyn Clock + Send + Sync>;
 pub type Listing = Arc<dyn Fn() -> Vec<PluginInfo> + Send + Sync>;
 pub type Shelved = Arc<dyn Shelf + Send + Sync>;
+pub type Stocked = Arc<dyn Library + Send + Sync>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarketplaceFile {
+    pub marketplace: String,
+    pub path: String,
+    pub commit: Option<String>,
+}
+
+pub trait Library {
+    fn list(&self) -> Result<Value, String>;
+
+    fn read(&self, file: &MarketplaceFile) -> Result<Vec<u8>, String>;
+}
+
+impl MarketplaceFile {
+    fn parse(json: &str) -> Result<Self, String> {
+        let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
+        Ok(Self {
+            marketplace: text(&value, "marketplace").ok_or(MALFORMED)?,
+            path: text(&value, "path").ok_or(MALFORMED)?,
+            commit: optional(&value, "commit")?,
+        })
+    }
+}
 
 pub(crate) fn reason<T, E: fmt::Display>(result: Result<T, E>, context: &str) -> Result<T, String> {
     match result {
@@ -550,6 +575,7 @@ pub(crate) struct Host {
     effects: RefCell<Vec<Effect>>,
     listing: Listing,
     shelf: Option<Shelved>,
+    library: Option<Stocked>,
     client: OnceCell<Result<Client, String>>,
     sleeps: RefCell<Sleeps>,
     running: RefCell<Running>,
@@ -605,6 +631,7 @@ impl Host {
             effects: RefCell::default(),
             listing,
             shelf,
+            library: None,
             client: OnceCell::new(),
             sleeps: RefCell::default(),
             running: RefCell::default(),
@@ -613,6 +640,11 @@ impl Host {
             stop,
             _poke: poke,
         }
+    }
+
+    pub(crate) fn reading(mut self, library: Option<Stocked>) -> Self {
+        self.library = library;
+        self
     }
 
     fn ending(&self) -> bool {
@@ -831,6 +863,7 @@ impl Host {
                 json,
             ))
             .map(|delivery| self.complete(id, move || Ok(delivery))),
+            kind if kind.starts_with(MARKETPLACES) => self.marketplaces(id, kind, json),
             "sleep" => self.sleeps.borrow_mut().sleep(id, json, self.clock.now()),
             "opening" if context.stopping => Err(refused_while_stopping("invocation.open")),
             "opening" => Ok(()),
@@ -889,6 +922,32 @@ impl Host {
         Ok(())
     }
 
+    fn marketplaces(&self, id: u32, kind: &str, json: &str) -> Result<(), String> {
+        self.gate.marketplaces()?;
+        let library = self
+            .library
+            .clone()
+            .ok_or_else(|| unprovided("marketplaces", ""))?;
+        if kind == "marketplaces.list" {
+            self.complete(id, move || {
+                reason(library.list(), "tx.marketplaces.list failed").map(Delivery::value)
+            });
+            return Ok(());
+        }
+        if kind != "marketplaces.read" {
+            return Err(UNKNOWN.to_owned());
+        }
+        let file = MarketplaceFile::parse(json)?;
+        self.complete(id, move || {
+            let bytes = reason(library.read(&file), "tx.marketplaces.read failed")?;
+            Ok(Delivery {
+                value: Value::Null,
+                bytes: Some(bytes),
+            })
+        });
+        Ok(())
+    }
+
     fn spawn(&self, id: u32, json: &str) -> Result<(), String> {
         let request = SpawnRequest::parse(json)?;
         self.gate.spawn(&request.program)?;
@@ -943,15 +1002,15 @@ mod tests {
         time::Duration,
     };
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{Clocked, Host, desktop_origin, reason};
+    use super::{Clocked, Host, Library, MarketplaceFile, desktop_origin, reason};
     use crate::{
         Identity, Stopping,
         audio::{Closer, Lost, Opened, Output, Speaker},
         capability::{
-            Context, Delivery, Effect, Gate, Grant, Origins, Outcome, PluginInfo, Target, UNKNOWN,
-            unprovided,
+            Context, Delivery, Effect, Gate, Grant, MALFORMED, Origins, Outcome, PluginInfo,
+            Target, UNKNOWN, unprovided,
         },
         flow::{Arrival, Flow},
         sleep::Clock,
@@ -1053,6 +1112,46 @@ mod tests {
 
     fn host(grant: Grant) -> Host {
         timed(grant, still())
+    }
+
+    #[test]
+    fn a_request_about_marketplaces_that_the_host_does_not_know_is_refused() {
+        struct Empty;
+        impl Library for Empty {
+            fn list(&self) -> Result<Value, String> {
+                Ok(Value::Null)
+            }
+
+            fn read(&self, _: &MarketplaceFile) -> Result<Vec<u8>, String> {
+                Ok(Vec::new())
+            }
+        }
+        let granted = Grant {
+            marketplaces: true,
+            ..Grant::default()
+        };
+        assert_eq!(
+            host(granted.clone()).request(1, "marketplaces.list", "null", None),
+            Some(unprovided("marketplaces", ""))
+        );
+        let host = host(granted).reading(Some(Arc::new(Empty)));
+        for (kind, json, refusal) in [
+            ("marketplaces.nosuch", "null", UNKNOWN),
+            ("marketplaces.read", "{", MALFORMED),
+            ("marketplaces.read", "{}", MALFORMED),
+            ("marketplaces.read", "{\"marketplace\": \"a\"}", MALFORMED),
+        ] {
+            assert_eq!(host.request(1, kind, json, None).as_deref(), Some(refusal));
+        }
+        assert!(!host.outstanding());
+        let file = "{\"marketplace\": \"a\", \"path\": \"b\"}";
+        for (kind, json) in [("marketplaces.list", "null"), ("marketplaces.read", file)] {
+            assert_eq!(host.request(1, kind, json, None), None);
+            assert!(
+                host.wait()
+                    .is_some_and(|completion| completion.outcome.is_ok())
+            );
+        }
     }
 
     #[test]
@@ -1433,23 +1532,28 @@ mod tests {
         let post = host.post.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
+        let (signal, reached) = mpsc::channel();
         let sender = std::thread::spawn(move || {
             let mut id = 4;
-            while !stopping.load(Ordering::SeqCst) {
+            loop {
                 post.post(once(id));
+                if id == 1000 {
+                    signal.send(()).expect("the test listens");
+                }
+                if stopping.load(Ordering::SeqCst) {
+                    return id;
+                }
                 id += 1;
             }
-            id - 1
         });
-        while host.post.sent.load(Ordering::SeqCst) < 1000 {
-            std::thread::yield_now();
-        }
+        reached.recv().expect("the sender has sent 1000");
         host.gather();
         let gathered: Vec<u32> = std::iter::from_fn(|| host.gathered())
             .map(|completion| completion.id)
             .collect();
         stop.store(true, Ordering::SeqCst);
-        let last = sender.join().expect("the sender stops");
+        let last = sender.join().expect("the sender stops") + 1;
+        host.post.post(once(last));
         assert!(gathered.len() >= 1000, "{}", gathered.len());
         assert!(
             gathered
