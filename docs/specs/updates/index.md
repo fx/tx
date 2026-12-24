@@ -101,7 +101,7 @@ Every installed marketplace is one update item. [Plugin System: Marketplace Mana
 - A marketplace whose checkout did not move MUST NOT be revalidated. Applying nothing MUST cost nothing.
 - Each marketplace MUST be applied independently. A marketplace that is blocked or fails MUST NOT prevent another from updating.
 - Marketplaces MUST be gathered and applied in the marketplace name order [Plugin System: Plugin Names](../plugin-system/index.md#plugin-names) defines.
-- An update whose target manifest declares, for a plugin, a capability, origin, program, or provider beyond what the user approved MUST still be applied. Updating MUST NOT approve anything and MUST NOT ask for approval. The marketplace's item MUST report, as detail, each plugin that is withheld as a result, and that `tx marketplace approve <name>` approves it. That report is not a failure: the update was applied, and the exit code is unchanged by it. When a declaration exceeds what was approved, and what being withheld means, are owned by [Plugin System: Approval](../plugin-system/index.md#approval) and, for a provider, [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities).
+- An update whose target manifest declares, for a plugin, anything beyond what the user approved MUST still be applied. Updating MUST NOT approve anything and MUST NOT ask for approval. The marketplace's item MUST report, as detail, each plugin that is withheld as a result, and that `tx marketplace approve <name>` approves it. That report is not a failure: the update was applied, and the exit code is unchanged by it. When a declaration exceeds what was approved, and what being withheld means, are owned by [Plugin System: Approval](../plugin-system/index.md#approval) and, for a provider, [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities).
 - `tx update --dry-run` MUST report the same plugins and the same remedy for the target it would move to, so a user learns that an update widens a plugin's access before taking it.
 
 #### Scenario: A marketplace moves forward
@@ -406,6 +406,7 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 - [Plugin System](../plugin-system/)
 - [Config](../config/)
 - [Change 0058: Add Updates](../../changes/0058-add-updates.md)
+- [Change 0085: Let Plugins Accept HTTP Requests](../../changes/0085-let-plugins-accept-http-requests.md)
 - [Git fast-forward merges](https://git-scm.com/docs/git-merge#_fast_forward_merge)
 - [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 
@@ -415,3 +416,4 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 |------|--------|----------|
 | 2026-12-12 | Initial spec for `tx` 3 | [0058-add-updates](../../changes/0058-add-updates.md) |
 | 2026-12-13 | A directory named like a versioned source requires `--name`; release retrieval is HTTPS-only and the token never follows a redirect | [0058-add-updates](../../changes/0058-add-updates.md) |
+| 2026-12-24 | The report of plugins an update withholds covers everything approval does, addresses a plugin listens on included | [0085-let-plugins-accept-http-requests](../../changes/0085-let-plugins-accept-http-requests.md) |
