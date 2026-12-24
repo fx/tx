@@ -252,8 +252,8 @@ async fn next<E: Engine + Clone>(
         }
         if !woke && sessions.woken() && !sessions.late() {
             woke = true;
-            progress.changed = true;
             sessions.wake().await;
+            progress.changed |= !progress.shown(sessions);
             continue;
         }
         if sessions.outdated() {

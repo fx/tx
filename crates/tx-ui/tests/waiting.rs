@@ -1323,3 +1323,55 @@ fn a_result_of_a_hidden_plugin_asks_for_no_description() {
         ]
     );
 }
+
+fn slept_while_hidden(prepare: impl FnOnce(&mut World) + 'static) -> World {
+    let mut opening = world();
+    opening.wanting = Wanting::Plugin;
+    let mut slept = served(opening, |_| {
+        vec![
+            Step::Result,
+            Step::Idle,
+            act(|world| {
+                world.nap = Some(world.now + milliseconds(5));
+                prepare(world);
+            }),
+            Step::Pass(milliseconds(5)),
+            Step::Pass(milliseconds(5)),
+        ]
+    });
+    let later = slept.log.split_off(3);
+    assert_eq!(slept.log, ["deliver 1", "second view", "send second 1"]);
+    slept.log = later;
+    slept
+}
+
+#[test]
+fn a_hidden_plugin_s_sleep_that_ends_sends_nothing_even_when_the_plugin_fails() {
+    let polling = slept_while_hidden(|world| world.again = Some(milliseconds(5)));
+    assert_eq!(polling.log, ["deliver 1", "deliver 1"]);
+    assert_eq!(polling.updates.len(), 2);
+
+    let failing = slept_while_hidden(|world| world.trouble = Trouble::Resume);
+    assert_eq!(failing.log, Vec::<String>::new());
+    assert_eq!(failing.updates.len(), 2);
+}
+
+#[test]
+fn what_waits_to_be_handed_over_when_a_hidden_plugin_s_sleep_ends_is_sent() {
+    let copying = slept_while_hidden(|world| {
+        world
+            .effects
+            .push(Effect::Clipboard(String::from("copied")));
+    });
+    assert_eq!(copying.log, ["deliver 1", "send second 1"]);
+    assert_eq!(copying.updates[2].clipboard.as_deref(), Some("copied"));
+
+    let address = "https://example.com/";
+    let browsing =
+        slept_while_hidden(move |world| world.effects.push(Effect::Browse(address.to_owned())));
+    assert_eq!(browsing.log, ["deliver 1", "send second 1"]);
+    assert_eq!(browsing.updates[2].open, [address]);
+
+    let opening = slept_while_hidden(|world| world.effects.push(Effect::Open(String::from(FIRST))));
+    assert_eq!(opening.log, ["deliver 1", "first view", "send first 2"]);
+}
