@@ -1,0 +1,13 @@
+id: project-inherited-json
+valid:
+  - |
+    const json = intrinsic.stringify(intrinsic.orphan([id, more], null));
+  - |
+    const json = intrinsic.stringify(intrinsic.orphan({ op, key }, null));
+  - |
+    const json = intrinsic.stringify(id);
+invalid:
+  - |
+    const json = intrinsic.stringify([id, more]);
+  - |
+    const json = intrinsic.stringify({ op, key });

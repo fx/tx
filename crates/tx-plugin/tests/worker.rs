@@ -2401,6 +2401,7 @@ const act = (order: any): Promise<unknown> => {
     const listing = order.listed === true ? tx.storage.list() : tx.storage.list(order.listed);
     return listing.then((keys) => ({ keys, frozen: Object.isFrozen(keys) }));
   }
+  if (order.listen) return tx.listen({ address: order.listen, answer: () => ({}) }).catch((error: Error) => { throw new Error(`${error.name}: ${error.message}`); });
   if (order.installed) return tx.marketplaces.list();
   if (order.file) return tx.marketplaces.read(order.file);
   if (order.module) return tx.marketplaces.module(order.module);
@@ -3036,6 +3037,38 @@ fn on_the_web_exec_is_refused_and_plugins_are_listed_by_the_page() {
             { "name": "clock", "marketplace": "tools", "entry": false }
         ], "frozen": true } })
     );
+}
+
+#[test]
+fn on_the_web_listening_is_refused_although_approved() {
+    let granted = Grant {
+        listen: Origins::Any,
+        ..Grant::default()
+    };
+    let gate = Gate::new(granted.clone(), Target::Web);
+    let mut page = asking(granted);
+    for (address, message) in [
+        (
+            "127.0.0.1:8080",
+            "Error: tx.listen is refused: this target does not provide the listen capability, because a browser cannot accept connections",
+        ),
+        (
+            "localhost:8080",
+            "TypeError: tx.listen expects request.address to be an IP address and a port, such as \"127.0.0.1:8080\"",
+        ),
+    ] {
+        assert_eq!(page.order(&json!({ "listen": address })), Reply::Waiting);
+        let asked = page.asked().remove(0);
+        assert_eq!(asked.kind, "listen");
+        assert_eq!(asked.json, json!(address).to_string());
+        let outcome = gate.listen(&asked.json);
+        page.complete(Completion {
+            id: asked.id,
+            outcome: outcome.map(|_| Delivery::value(Value::Null)),
+        })
+        .expect("the refusal is settled");
+        assert_eq!(page.shown(), json!({ "error": message }));
+    }
 }
 
 #[test]

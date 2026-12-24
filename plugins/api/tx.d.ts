@@ -267,6 +267,31 @@ interface Fetch {
   (request: FetchRequest): Promise<FetchResponse | FetchStream>;
 }
 
+interface ListenRequest {
+  address: string;
+  answer: (request: Incoming) => Answer | Promise<Answer>;
+}
+
+interface Incoming {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterableIterator<FetchChunk>;
+  readonly wait: () => Promise<"sent" | "left">;
+}
+
+interface Answer {
+  status?: number;
+  headers?: Readonly<Record<string, string | readonly string[]>>;
+  body?: string | Uint8Array | AsyncIterable<string | Uint8Array | FetchChunk>;
+}
+
+interface Listener {
+  readonly address: string;
+  readonly close: () => void;
+  readonly wait: () => Promise<void>;
+}
+
 interface ExecRequest {
   program: string;
   args?: readonly string[];
@@ -389,6 +414,7 @@ interface Tx {
   readonly browse: (url: string) => void;
   readonly storage: Storage;
   readonly fetch: Fetch;
+  readonly listen: (request: ListenRequest) => Promise<Listener>;
   readonly exec: (request: ExecRequest) => Promise<ExecResult>;
   readonly spawn: (request: SpawnRequest) => Promise<Spawned>;
   readonly audio: Audio;

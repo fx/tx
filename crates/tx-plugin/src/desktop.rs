@@ -24,10 +24,12 @@ use crate::{
     Settlement, Stopping, Streams, Value,
     audio::{Output, Speakers},
     capability::{Completion, Context as Moment, Effect, Gate, Target},
+    doors::{Doors, Reporter},
     failure::{
         Cause, Failure, Position, RESULT_SHARE, TEXT_LIMIT, TRUNCATED, frames, oversized, overtime,
     },
     marketplace::Marketplace,
+    network::{Network, Reception},
     perform::{Clocked, Host, Listing, Notify, Shelved, Stocked},
     sleep::Clock,
     speaker::System,
@@ -41,7 +43,8 @@ const PRELUDE_NAME: &str = "tx:prelude";
 const PLAIN: &str = include_str!("plain.ts");
 const CAPABILITIES: &str = include_str!("capabilities.ts");
 const CAPABILITIES_NAME: &str = "tx:capabilities";
-const MAKERS: [(&str, &str, &str); 4] = [
+const MAKERS: [(&str, &str, &str); 5] = [
+    ("sending", "tx:sending", include_str!("sending.ts")),
     ("fetching", "tx:fetch", include_str!("fetch.ts")),
     ("programs", "tx:programs", include_str!("programs.ts")),
     (
@@ -50,6 +53,11 @@ const MAKERS: [(&str, &str, &str); 4] = [
         include_str!("marketplaces.ts"),
     ),
     ("sounds", "tx:audio", include_str!("audio.ts")),
+];
+const LISTENING: [(&str, &str, &str); 3] = [
+    ("replying", "tx:reply", include_str!("reply.ts")),
+    ("talking", "tx:talk", include_str!("talk.ts")),
+    ("listening", "tx:listen", include_str!("listen.ts")),
 ];
 const PLAIN_NAME: &str = "tx:plain";
 const REQUESTS: &str = include_str!("requests.ts");
@@ -102,6 +110,8 @@ pub struct Desktop {
     clock: Clocked,
     stopping: Option<Arc<Stopping>>,
     output: Output,
+    network: Arc<Network>,
+    reporter: Reporter,
 }
 
 impl Desktop {
@@ -117,7 +127,22 @@ impl Desktop {
             clock: Arc::new(Started(Instant::now())),
             stopping: None,
             output: Output::new(Arc::new(System)),
+            network: Arc::new(Network::new(Reception::default())),
+            reporter: Arc::new(|line| eprintln!("{line}")),
         }
+    }
+
+    #[must_use]
+    pub fn receiving(self, reception: Reception) -> Self {
+        Self {
+            network: Arc::new(Network::new(reception)),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn reporting(self, reporter: Reporter) -> Self {
+        Self { reporter, ..self }
     }
 
     #[must_use]
@@ -658,6 +683,59 @@ fn requester<'js>(
     )
 }
 
+type Made = (&'static str, &'static str, Stripped);
+
+fn made() -> Result<Vec<Made>, Failure> {
+    MAKERS
+        .into_iter()
+        .chain(LISTENING)
+        .map(|(export, name, source)| {
+            strip(name, source, Language::TypeScript).map(|stripped| (export, name, stripped))
+        })
+        .collect()
+}
+
+fn makers<'js>(
+    ctx: &Ctx<'js>,
+    made: &[Made],
+    natives: &Object<'js>,
+) -> rquickjs::Result<Object<'js>> {
+    let makers = Object::new(ctx.clone())?;
+    for (export, name, stripped) in made {
+        makers.set(*export, exported(ctx, name, &stripped.code, export)?)?;
+    }
+    let mut inner = JsValue::new_undefined(ctx.clone());
+    for (export, _, _) in LISTENING {
+        let maker: Function = makers.get(export)?;
+        inner = maker.call((natives.clone(), inner))?;
+        makers.set(export, inner.clone())?;
+    }
+    Ok(makers)
+}
+
+fn natives<'js>(
+    ctx: &Ctx<'js>,
+    capabilities: &Rc<Host>,
+    sandbox: &Sandbox,
+) -> rquickjs::Result<Object<'js>> {
+    let capabilities = Rc::clone(capabilities);
+    let modules = Rc::clone(&sandbox.modules);
+    let complain = move |ctx: Ctx<'js>, id: u32, reason: JsValue<'js>, slice: Function<'js>| {
+        let thrown = describe(&Persistent::save(&ctx, slice), &reason);
+        let position = thrown
+            .stack
+            .as_deref()
+            .and_then(|stack| modules.borrow().locate(stack));
+        let failure = Failure::new(Cause::Exception, thrown.message);
+        capabilities.complain(id, &failure.at(position));
+    };
+    let natives = Object::new(ctx.clone())?;
+    let measure = |text: String| text.len();
+    natives.set("measure", Function::new(ctx.clone(), measure)?)?;
+    natives.set("complain", Function::new(ctx.clone(), complain)?)?;
+    Ok(natives)
+}
+
 #[derive(Default)]
 struct Input {
     text: Utf8,
@@ -708,6 +786,11 @@ impl Engine for Desktop {
 
 impl Desktop {
     fn host(&self, plugin: &Plugin, stop: Option<Stop>) -> Host {
+        let doors = Doors::new(
+            Arc::clone(&self.network),
+            Arc::clone(&self.reporter),
+            &plugin.identity.plugin,
+        );
         Host::new(
             Gate::of(plugin, Target::Desktop),
             self.notify.clone(),
@@ -715,7 +798,7 @@ impl Desktop {
             self.shelf.clone(),
             Arc::clone(&self.clock),
             stop,
-            self.output.clone(),
+            (self.output.clone(), doors),
         )
         .reading(self.library.clone())
     }
@@ -761,10 +844,7 @@ impl Desktop {
         let plain = strip(PLAIN_NAME, PLAIN, Language::TypeScript)?;
         let requests = strip(REQUESTS_NAME, REQUESTS, Language::TypeScript)?;
         let connector = strip(CAPABILITIES_NAME, CAPABILITIES, Language::TypeScript)?;
-        let mut made = Vec::new();
-        for (export, name, source) in MAKERS {
-            made.push((export, name, strip(name, source, Language::TypeScript)?));
-        }
+        let made = made()?;
         let provided = strip(PROVIDED_NAME, PROVIDED, Language::TypeScript)?;
         let invocation = strip(INVOCATION_NAME, INVOCATION, Language::TypeScript)?;
         let streams: Slot = Rc::default();
@@ -780,10 +860,7 @@ impl Desktop {
                 let ask = exported(&ctx, REQUESTS_NAME, &requests.code, "requests")?;
                 let connect = exported(&ctx, CAPABILITIES_NAME, &connector.code, "connect")?;
                 let request = requester(&ctx, &capabilities, &sandbox.watch)?;
-                let makers = Object::new(ctx.clone())?;
-                for (export, name, stripped) in &made {
-                    makers.set(*export, exported(&ctx, name, &stripped.code, export)?)?;
-                }
+                let makers = makers(&ctx, &made, &natives(&ctx, &capabilities, &sandbox)?)?;
                 let connection: Object = connect.call((request, plain.stored, makers))?;
                 let hooks = Object::new(ctx.clone())?;
                 hooks.set("viewed", plain.viewed)?;
@@ -1031,10 +1108,9 @@ impl DesktopIsolate {
         if let Some(failure) = &self.failed {
             return Err(failure.clone());
         }
-        let mut resumed = false;
+        self.capabilities.moved();
         self.capabilities.gather();
         while let Some(completion) = self.capabilities.gathered() {
-            resumed = true;
             if let Err(failure) = self.complete(completion) {
                 self.fail(&failure);
                 return Err(failure);
@@ -1051,7 +1127,7 @@ impl DesktopIsolate {
                 }
             }
         }
-        Ok(resumed)
+        Ok(self.capabilities.moved())
     }
 
     fn judged(&self, result: &Persistent<JsValue<'static>>) -> Result<bool, Failure> {
@@ -1147,6 +1223,14 @@ impl DesktopIsolate {
         completion.map_or(Ok(false), |completion| {
             self.complete(completion).map(|()| true)
         })
+    }
+
+    pub(crate) fn outstanding(&self) -> bool {
+        self.capabilities.outstanding()
+    }
+
+    pub(crate) fn serving(&self) -> bool {
+        self.capabilities.serving()
     }
 
     fn blocking(&self) -> Option<Completion> {

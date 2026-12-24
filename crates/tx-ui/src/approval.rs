@@ -79,6 +79,7 @@ pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Gr
             .storage
             .then(|| format!("{marketplace}/{plugin}")),
         fetch: granted(&capabilities.fetch),
+        listen: granted(&capabilities.listen),
         images: granted(&capabilities.images),
         exec: capabilities.exec.clone(),
         audio: capabilities.audio,

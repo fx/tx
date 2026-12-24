@@ -21,6 +21,7 @@ const intrinsic = Object.freeze({
   freeze: Object.freeze,
   isArray: Array.isArray,
   stringify: JSON.stringify,
+  orphan: Object.setPrototypeOf,
   promise: Promise,
   error: Error,
   typeError: TypeError,
@@ -77,12 +78,19 @@ const running = (wire: Wire, request: unknown): Promise<unknown> => {
     return invalid("tx.exec expects request.attach to be a boolean");
   }
   if (wire.genuine(stdin)) {
-    return wire.asking("exec", intrinsic.stringify({ program, args, cwd, attach }), stdin);
+    return wire.asking(
+      "exec",
+      intrinsic.stringify(intrinsic.orphan({ program, args, cwd, attach }, null)),
+      stdin,
+    );
   }
   if (!optionalText(stdin)) {
     return invalid("tx.exec expects request.stdin to be a string or a Uint8Array");
   }
-  return wire.asking("exec", intrinsic.stringify({ program, args, cwd, stdin, attach }));
+  return wire.asking(
+    "exec",
+    intrinsic.stringify(intrinsic.orphan({ program, args, cwd, stdin, attach }, null)),
+  );
 };
 
 const spawning = (wire: Wire, request: unknown): Promise<unknown> => {
@@ -107,17 +115,17 @@ const spawning = (wire: Wire, request: unknown): Promise<unknown> => {
   if (intrinsic.read(request, "attach") !== undefined) {
     return invalid("tx.spawn takes no request.attach: a spawned program is never attached");
   }
-  return wire.asking("spawn", intrinsic.stringify({ program, args, cwd }));
+  return wire.asking("spawn", intrinsic.stringify(intrinsic.orphan({ program, args, cwd }, null)));
 };
 
 const writing = (wire: Wire, process: number, data: unknown): Promise<unknown> => {
   if (wire.genuine(data)) {
-    return wire.asking("write", intrinsic.stringify({ process }), data);
+    return wire.asking("write", intrinsic.stringify(intrinsic.orphan({ process }, null)), data);
   }
   if (typeof data !== "string") {
     return invalid("tx.spawn expects write to be given a string or a Uint8Array");
   }
-  return wire.asking("write", intrinsic.stringify({ process, text: data }));
+  return wire.asking("write", intrinsic.stringify(intrinsic.orphan({ process, text: data }, null)));
 };
 
 const spawned = (wire: Wire, process: number, quoted: string): Spawned => {

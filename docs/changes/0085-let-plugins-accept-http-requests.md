@@ -5,7 +5,7 @@
 Add `tx.listen`: a plugin approved for the new `listen` capability accepts HTTP requests on an address it declared and answers each one with a function, reading and writing bodies as streams. The host owns the protocol and the bounds. Implements [Plugin System: Accepting Requests](../specs/plugin-system/index.md#accepting-requests).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0053, 0074, 0084
 
 ## Motivation
@@ -65,14 +65,11 @@ The runtime half lives beside `fetch` in `tx-plugin`. It keeps the plugin's `ans
 
 ## Tasks
 
-- [ ] Desktop: `listen` in the manifest, approval and the grant; `tx.listen` with streamed bodies both ways, a leaving client, failures, bounds and every end of a listener; the web's share, which is small: validating the declaration, its approval text and the refusal, with their tests; the declarations and type fixtures; the demonstration plugin; the manual's capability, bounds, commands and stopping sections
+- [x] Desktop: `listen` in the manifest, approval and the grant; `tx.listen` with streamed bodies both ways, a leaving client, failures, bounds and every end of a listener; the web's share, which is small: validating the declaration, its approval text and the refusal, with their tests; the declarations and type fixtures; the demonstration plugin; the manual's capability, bounds, commands and stopping sections
 
 ## Open Questions
 
-Details this change does not settle. Each is decided in the implementing pull request, with its test, and written into the spec before the declaration lands there:
-
-- What a header value that is not valid UTF-8 becomes on arrival, following what `tx.fetch` does.
-- Which headers an answer to `HEAD` leaves out because only the body would tell them.
+None.
 
 ## References
 

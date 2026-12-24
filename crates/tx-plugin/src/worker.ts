@@ -43,7 +43,7 @@ const asker =
       state.browsed = true;
     }
     if (refused === undefined && !used && kind !== "opening") {
-      channel.request(intrinsic.stringify([id, kind, json]), bytes);
+      channel.request(intrinsic.stringify(intrinsic.orphan([id, kind, json], null)), bytes);
     }
     return refused;
   };

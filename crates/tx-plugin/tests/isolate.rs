@@ -1428,7 +1428,7 @@ fn a_result_is_measured_inside_the_engine_before_it_is_copied() {
     .start_with("index.ts", limits)
     .expect("the plugin starts");
     let failure = isolate
-        .call(Offer::Command, "", &[json!({"size": 500})])
+        .call(Offer::Command, "", &[json!({"size": 300})])
         .expect_err("the result is too large");
     assert_eq!(failure.cause, Cause::Exception);
     assert_eq!(

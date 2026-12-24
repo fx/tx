@@ -227,7 +227,7 @@ The order of `plugins` is the order plugins are listed in. A manifest that break
 
 - an element carrying a `package` member, with a diagnostic stating that the plugin targets an earlier major version of `tx` (`tx` 3 installs no dependencies and runs no install scripts);
 - a capability `tx` does not know, so that a plugin written for a later `tx` never runs with less than it declared;
-- a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, an `images` that is neither `true` nor a non-empty array of `https` origins with nothing after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
+- a `fetch` that is neither `true` nor a non-empty array of origins, a `fetch` origin with anything after the host and port, a `listen` that is neither `true` nor a non-empty array of IP addresses each with a port from 1 to 65535, an `images` that is neither `true` nor a non-empty array of `https` origins with nothing after the host and port, an `exec` program name containing a path separator, a flag capability other than `true`;
 - a `memory` that is not a whole number of MiB from 1 to 1,024, a `response` that is not a whole number of MiB from 1 to 256, and a `response` above a quarter of the plugin's memory, as in `plugins[0].capabilities.memory: must be a whole number of MiB from 1 to 1024`;
 - a member of `provides` other than `version`, an empty `uses`, and a plugin that uses itself;
 - an element with neither `entry` nor `web`, a member of `web` `tx` does not know, and an empty `styles`.
@@ -595,6 +595,8 @@ interface Invocation {
 
 A command runs until the value it returned settles. A whole number from 0 to 255 is the exit status, and returning nothing is status 0. Any other value, an uncaught exception, or a rejection is written to standard error and exits `1`. The time bound applies to each synchronous run, not to the command's life, so a command may wait on input, a capability or another plugin for as long as it needs.
 
+A command that [accepts requests](#listen) awaits its listener's `wait()`, because an open listener alone does not keep a command running. While the command awaits anything besides `read`, a listener's `wait()` included, `read` may not resolve before something else does, so read standard input before you listen.
+
 A command that needs the user hands over to its screen: `invocation.open(args)` ends the command and opens the application on the plugin's screen, whose `open` receives `args`. Calling it when the plugin offers no screen is a failure. A command never draws in the terminal any other way, and the members that show something — `tx.select`, `tx.input`, `tx.grid.select`, `tx.plugins.open` — and `tx.clipboard.write` and `tx.browse` are refused in it. Commands do not exist on the web.
 
 ```ts
@@ -681,6 +683,13 @@ These are the current limits; they may be tuned.
 | One `fetch` response | 4 MiB unless the plugin [declares its own](#memory-and-response-bounds), from 1 to 256 MiB and at most a quarter of its memory |
 | One chunk of a streamed response | 64 KiB |
 | Bytes of a streamed response the plugin has not taken | 4 MiB, at which reading pauses until the plugin takes some |
+| Listeners of one plugin, open or opening | 16 |
+| Connections to every listener of one running `tx` together | 256, further ones waiting for a place |
+| Head of one request to a listener | 64 KiB and 4,096 header lines, and 10 seconds from its first byte to arrive whole |
+| An idle connection to a listener, until the first byte of a head | 60 seconds |
+| Bytes of one request's body the plugin has not taken | 256 KiB, the client waiting past it |
+| Headers of one answer | 64 KiB, names and values together, and 4,096 header lines |
+| Bytes of one answer taken from the plugin and not yet sent | 256 KiB, the plugin waiting past it |
 | Output collected from one program | 1 MiB each for standard output and standard error, for `exec` and `spawn` alike |
 | Writes to a running program not yet fully written to its standard input | 4 MiB, each write counting as at least one byte and counting whole until it completes |
 | Writes to one playback queued and not yet played | 32 MiB, each write counting as at least one byte and counting whole until it has played |
@@ -689,7 +698,7 @@ These are the current limits; they may be tuned.
 | The shortest sleep | 16 milliseconds |
 | A whole [stop](#stopping), from the moment it is asked for | 2 seconds |
 
-A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid description — replaces that plugin's screen with a diagnostic showing the plugin's name, the message, and the file and position when known, and how to reload (F8) or go home (F9). A headless command writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Other plugins and `tx` itself are unaffected, and F8 starts the plugin afresh. A diagnostic never shows host paths outside the plugin's marketplace or environment values.
+A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid description — replaces that plugin's screen with a diagnostic showing the plugin's name, the message, and the file and position when known, and how to reload (F8) or go home (F9). A headless command writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Other plugins and `tx` itself are unaffected, and F8 starts the plugin afresh. An answer to an HTTP request that fails is not a plugin failure: only [that request](#listen) fails. A diagnostic never shows host paths outside the plugin's marketplace or environment values.
 
 ### Stopping
 
@@ -727,7 +736,7 @@ F9, opening another plugin and a command handing over to its screen leave the pl
 - **One bound for the whole stop.** The stop ends when every handler has returned and its promise has settled, or 2 seconds after the stop was asked for, whichever comes first; the bound is not per plugin. It counts from the moment you pressed the key, closed the window or sent the signal, so a run still going then counts against it. A handler not yet reached when it passes is never called, and a run of a plugin the stop ends that is still going then is stopped. Save first, before any long synchronous work. Pressing F10 or F8 again, closing the window again, or a second signal ends the stop at once.
 - **Storage work is finished.** Every `tx.storage` write and removal that reached `tx` before the stop ended is processed, in order, before `tx` exits or starts the reloaded plugin afresh, whatever becomes of the run that asked for it. It is processed as at any other time: a write that is accepted replaces its value whole, and one that is refused or fails rejects and changes nothing. A write already being performed is never cut short.
 - **No provider is started.** Until the stop has finished — ended, and its storage work done — a call from any plugin to a provider that is not running rejects with `tx.use is refused: tx is stopping, so the provider <name> is not started`, and the first call after it starts the provider. A provider that is running is called as usual.
-- **Some members are refused.** `tx.select`, `tx.input`, `tx.grid.select` and a command's `open` reject with `<member> is refused: tx is stopping the plugin`, because nothing is shown and the process is ending; `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` are refused from the moment the stop is asked for, even in a run answering a key pressed before it. No key, pointer event or paste is delivered during a stop, and a plugin being stopped is asked for no description, so the last frame stays on screen. A plugin a reload leaves running is not being stopped and keeps every member.
+- **Some members are refused.** `tx.select`, `tx.input`, `tx.grid.select` and a command's `open` reject with `<member> is refused: tx is stopping the plugin`, because nothing is shown and the process is ending; `tx.clipboard.write`, `tx.browse` and `tx.plugins.open` are refused from the moment the stop is asked for, even in a run answering a key pressed before it. No key, pointer event or paste is delivered during a stop, and a plugin being stopped is asked for no description, so the last frame stays on screen. `tx.listen` rejects too, a listener accepts no request from that moment, and requests in progress go on being answered until the stop ends. A plugin a reload leaves running is not being stopped and keeps every member.
 - **Failures are lines, not diagnostics.** A handler that throws or rejects, or any other run of the plugin that fails during the stop, ends that plugin as usual, but shows no diagnostic and does not change the exit status. The desktop writes one line to standard error, and the web one to the browser's console: `tx: <plugin> failed while stopping: <message>`, `tx: <plugin> did not finish stopping` for a handler still pending when the stop ended, or `tx: <plugin> was stopped before it was notified` for one the stop never reached. A plugin a reload leaves running fails as at any other time.
 
 At the end of a command the command's own exit status stands whatever the handlers do; a command stopped by SIGINT exits `130`, and by SIGTERM `143` ([Exit codes](#exit-codes)).
@@ -776,6 +785,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
     "browse": true,
     "storage": true,
     "fetch": ["https://api.example.com", "http://localhost:8080"],
+    "listen": ["127.0.0.1:8080"],
     "images": ["https://img.example.com"],
     "exec": ["git", "kubectl"],
     "audio": true,
@@ -793,6 +803,7 @@ A plugin can compute and describe a screen with nothing approved. Everything els
 | `browse` | `true` | `tx.browse(url)` |
 | `storage` | `true` | `tx.storage` |
 | `fetch` | non-empty array of `http` or `https` origins, or `true` | `tx.fetch(request)` to those origins, or to any `http` or `https` origin |
+| `listen` | non-empty array of IP addresses with a port, or `true` | [`tx.listen(request)`](#listen) on those addresses, or on any |
 | `images` | non-empty array of `https` origins, or `true` | [Remote images](#remote-images) from those origins, or from any `https` origin |
 | `exec` | non-empty array of program names | `tx.exec(request)` and `tx.spawn(request)` for those programs |
 | `audio` | `true` | `tx.audio.play(request)` |
@@ -848,12 +859,12 @@ A failure names the bound in force, as in `the plugin exceeded the memory bound 
 
 A plugin that declares a capability or a `uses` does not run until you approve it; a [bound](#memory-and-response-bounds) at or below its default needs no approval. Approval is always your explicit act:
 
-- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch` or `images` declared as `true` the statement of what it can then reach, each [bound raised above its default](#memory-and-response-bounds), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. For a plugin that also declares a [browser module](#browser-modules) it adds that modules sharing a page are not kept apart; that line is information, not something you approve. It then asks `Approve? [y/N]`.
+- **When you add a marketplace on a terminal**, `tx` shows every plugin that declares something, each capability — `browse`, for instance, as `browse: open web addresses in your browser and mail addresses in your mail client while you press a key in it` — every origin and program (with the reminder that a program runs with your permissions and environment), or for `fetch`, `listen` or `images` declared as `true` the statement of what it can then reach, each [bound raised above its default](#memory-and-response-bounds), and for each plugin it uses, that plugin's marketplace and everything it can reach in turn. For a plugin that also declares a [browser module](#browser-modules) it adds that modules sharing a page are not kept apart; that line is information, not something you approve. It then asks `Approve? [y/N]`.
 - **Off a terminal**, `add` and `install` ask nothing and approve only with `--approve`. Without it the marketplace is still installed, its plugins are withheld, and the output names `tx marketplace approve <name>`.
 - **`tx marketplace approve <name>`** shows what the marketplace declares beyond what you approved and asks again; off a terminal it needs `--approve`.
 - **In the application**, opening a withheld plugin shows the same request; press `y` to approve, or F9 to go home without approving. This works on the web too.
 
-What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin for `fetch` or `images`, `true` in place of an origin list, another program, a new capability, a bound raised beyond what you approved, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
+What you approve is exactly what was shown, recorded per marketplace and plugin. When the manifest later declares more for a plugin — another origin for `fetch` or `images`, another address for `listen`, `true` in place of a list, another program, a new capability, a bound raised beyond what you approved, a new `uses` — that plugin is withheld until you approve the addition, whether the change came from `tx update` or from editing a local source; declaring less needs nothing. When the plugin a name refers to comes from a different marketplace than the one you approved, or a provider you approved can now reach more, the plugins using it are withheld too, and the request for the provider lists them. A `uses` whose provider is missing, outside the accepted range, withheld itself or part of a cycle is shown as unsatisfied and cannot be approved until it can be shown. Updating never approves anything. There is no way to withdraw an approval short of removing the marketplace, which deletes its records.
 
 A withheld plugin stays listed and says how to approve it wherever it is asked for: `tx <plugin>` exits `1` naming `tx marketplace approve`, and the application shows the approval request.
 
@@ -1044,6 +1055,41 @@ const ask = async (question: string): Promise<void> => {
 - While the screen is shown, chunks are paced by drawing: chunks that arrive before the description that followed the previous delivery has been drawn are held and delivered together, followed by one description, so a fast stream asks for at most one description per frame. Holding starts with the description that shows a chunk; until `tx` asks for it, more chunks already waiting may be delivered too. Other results waiting beside them share that description, as [Screens](#screens) describes.
 - An open stream is closed when its plugin fails, is reloaded or exits, and, on the desktop, when the command it was opened in ends.
 - A `FetchStream` is not plain data, so a provider cannot return one or pass one on; [provided capabilities](#provided-capabilities) stay calls and their results.
+
+### listen
+
+A plugin approved for `listen` accepts HTTP requests: a webhook receiver, a preview of a file being edited, a small API over its own data. Name an address and give a function; what it returns, or resolves with, is the answer:
+
+```ts
+tx.command(async (invocation) => {
+  const listener = await tx.listen({
+    address: "127.0.0.1:8080",
+    answer: async (request) => {
+      if (request.method !== "POST") {
+        return { status: 405, headers: { allow: "POST" } };
+      }
+      let text = "";
+      for await (const chunk of request.body) {
+        text += chunk.text;
+      }
+      return { headers: { "content-type": "text/plain" }, body: `${text.length} characters` };
+    },
+  });
+  invocation.out(`listening on ${listener.address}\n`);
+  await listener.wait();
+});
+```
+
+- **Addresses.** An address is an IP address and a port, such as `127.0.0.1:8080` or `[::1]:8080`, never a host name, and covers only itself: `0.0.0.0:8080` does not cover `127.0.0.1:8080`, and an IPv6 address accepts IPv6 connections only. Declare the addresses you know. `true` allows any, and only then may a call ask for port 0, a free port the system picks and `listener.address` tells.
+- **Who can reach it.** A listener has no sign-in, no TLS and no limit on how often it is asked. Every program on the machine reaches a loopback address, and so does every web page open in a browser on it, so check the `host` and `origin` headers before acting on a request. Approval says beside each address whether only this machine or any machine that can reach it gets in.
+- **The request.** `method` and `url`, its path and query, are exactly as sent; `headers` go by lower-case name, a repeated one joined with `, `, or with `; ` for `cookie`. `body` gives chunks as a [streamed response](#streamed-responses) does, and a client that sends faster than you read waits. You may leave a body unread. `answer` is called as soon as the headers are in, so a body cut short fails the loop reading it.
+- **The answer.** Every member may be left out: `status` is then 200, `headers` none and `body` empty. A header given as an array is sent once for each value, which several cookies need. `tx` frames the body itself and ignores `connection`, `content-length`, `keep-alive`, `te`, `trailer`, `transfer-encoding` and `upgrade`; it adds no content type.
+- **Streaming.** Give `body` an async iterable of strings, `Uint8Array`s or chunks, such as an async generator or the `body` of a `FetchStream`. The headers go out at once, each chunk as soon as you give it, and the next is asked for once the client has room. Do not change an array before the next chunk is asked for, or before `request.wait()` settles: `tx` reads it where it is.
+- **A client that leaves.** `request.wait()` resolves with `"sent"` once the whole answer is handed to the system, or with `"left"` when the connection ends first. The body's iterator is then returned, which closes a `FetchStream`. A generator waiting at an `await` notices only once it continues, so race a long wait against `request.wait()`.
+- **Failures.** An answer that throws, rejects or is not one `tx` can send becomes status 500 with an empty body, or a closed connection once the headers are out. The reason goes to standard error only, as `tx: <plugin> could not answer a <method> request: <message>`, and other requests go on. Headers over their bound fail only that answer; exceeding the bound on time or memory still fails the plugin and ends its listeners.
+- **The end.** `close()` accepts nothing more and lets requests in progress finish, and `wait()` then resolves. A listener also ends when its plugin fails, is reloaded or exits, and when the command that opened it ends. On the web `tx.listen` is refused.
+
+The demonstration marketplace's `serve` plugin serves a small page and a streamed answer.
 
 ### Pictures from the network
 
@@ -1608,7 +1654,7 @@ tx demo
 tx launcher
 ```
 
-`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `installed` lists the installed marketplaces, their commits and what is withheld, Up and Down choose one and `u` updates it, `r` lists them again, and `m` shows the browser modules they declare one after another, with their imports and their JavaScript; `idle` polls with `tx.sleep` twenty times a second behind a screen of 640 cells and returns the same frozen description until you press a key, and `k` switches it to building a new one each time, so that you can [compare the two](#measure-it); `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
+`demo` draws text, rows, columns, boxes, images sized by one axis, by the other and by neither beside one whose file is missing, dialogs and grids, answers the pointer and the wheel, opens links by click and by Enter, shows what you paste beside an input that takes a paste first, runs a timer with `tx.sleep` that Space starts and stops, writes, reads, lists and removes stored values, streams a response that `s` starts and `c` closes, and plays a short tone that `p` starts on its sound screen, or shows why it could not (Tab moves between its screens, F2 moves focus off the paste screen's input, and Up and Down scroll a paste longer than the screen), and `tx demo print fleet` prints a grid; `launcher` claims the home screen, so `tx` alone opens it; `words` and `wordcount` show one plugin using another; the storage screen's `n` adds a word to a draft it saves only when `tx` stops it and shows restored on its next start, and `words` keeps what you typed in `wordcount` and counts its own stops, so F8 on `wordcount` shows both notified; `request` declares `fetch` as `true`, requests any address you type or paste and press Enter on, and shows its status or why it was refused; `tx serve` serves a small page and an answer streamed second by second on `http://127.0.0.1:7358`; `installed` lists the installed marketplaces, their commits and what is withheld, Up and Down choose one and `u` updates it, `r` lists them again, and `m` shows the browser modules they declare one after another, with their imports and their JavaScript; `idle` polls with `tx.sleep` twenty times a second behind a screen of 640 cells and returns the same frozen description until you press a key, and `k` switches it to building a new one each time, so that you can [compare the two](#measure-it); `clock` declares only a [browser module](#browser-modules), so `tx clock` says it has nothing to run. `demo` declares `storage`, `fetch` to `http://127.0.0.1:7357` and `audio`, `words` declares `storage`, `request` declares `fetch` as `true`, `serve` declares `listen` for `127.0.0.1:7358`, `launcher` declares `plugins`, and `installed` declares `marketplaces`, so approve them when asked. The demo's stream screen streams text from that address, closes it with `c` even while it waits, and shows the request failing when nothing listens there: `mise run demo:stream` serves the source alone for the desktop, and `mise run demo:web` serves it beside the bundle, or says so and serves the bundle without it when the port is taken. On the web, export it into a bundle as [above](#web-deployments) and open `?plugin=demo`. The [README](../../README.md) has the commands for running it from a checkout.
 
 ## Develop a plugin
 

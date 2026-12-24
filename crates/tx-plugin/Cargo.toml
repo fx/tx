@@ -14,10 +14,11 @@ tx-json = { path = "../tx-json" }
 url = "=2.5.9"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
 libc = { version = "=0.2.191", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "rustls"] }
 rodio = { version = "=0.23.0", default-features = false, features = ["playback"] }
-rustix = { version = "=1.1.6", default-features = false, features = ["process", "std"] }
+rustix = { version = "=1.1.6", default-features = false, features = ["net", "process", "std"] }
 rquickjs = { version = "=0.15.0", features = ["loader"] }
 tokio = { version = "=1.54.2", default-features = false, features = ["net", "rt", "sync", "time"] }
 

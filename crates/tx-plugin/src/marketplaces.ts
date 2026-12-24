@@ -17,6 +17,7 @@ const intrinsic = Object.freeze({
   keys: Object.keys,
   parse: JSON.parse,
   stringify: JSON.stringify,
+  orphan: Object.setPrototypeOf,
   promise: Promise,
   typeError: TypeError,
 });
@@ -58,7 +59,10 @@ const reading = (asking: Asking, member: string, file: unknown): Promise<unknown
   if (commit !== undefined && typeof commit !== "string") {
     return invalid(`${expects} file.commit to be a string`);
   }
-  return asking(`marketplaces.${member}`, intrinsic.stringify({ marketplace, path, commit }));
+  return asking(
+    `marketplaces.${member}`,
+    intrinsic.stringify(intrinsic.orphan({ marketplace, path, commit }, null)),
+  );
 };
 
 const updating = (asking: Asking, marketplace: unknown): Promise<unknown> => {

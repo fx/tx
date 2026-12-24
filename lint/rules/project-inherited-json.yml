@@ -1,0 +1,18 @@
+id: project-inherited-json
+language: TypeScript
+severity: error
+message: What the plugin host serializes takes nothing from a prototype a plugin can change. Give the literal to `intrinsic.orphan(…, null)` first, or an inherited `toJSON` replaces it.
+files:
+  - crates/tx-plugin/src/**/*.ts
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        regex: ^intrinsic\.stringify$
+    - has:
+        field: arguments
+        has:
+          any:
+            - kind: array
+            - kind: object

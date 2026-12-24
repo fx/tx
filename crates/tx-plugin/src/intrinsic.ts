@@ -30,6 +30,7 @@ export const intrinsic = Object.freeze({
   string: String,
   hasOwn: Object.hasOwn,
   create: Object.create,
+  orphan: Object.setPrototypeOf,
   freeze: Object.freeze,
   objectPrototype: Object.prototype,
   error: Error,
