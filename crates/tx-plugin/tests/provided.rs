@@ -272,10 +272,9 @@ fn one_plugin_uses_another_loaded_on_the_first_call_and_receives_a_copy() {
 
 #[test]
 fn a_provider_reads_marketplaces_with_its_own_approval() {
-    let fixture = fixture();
-    let caller = fixture.market.caller("tools", "caller");
     for (asked, expected) in [("installed", "[\"tools\"]"), ("stocked", "[0,255]")] {
-        let mut caller = start(&fixture.routed, &caller);
+        let fixture = fixture();
+        let mut caller = start(&fixture.routed, &fixture.market.caller("tools", "caller"));
         press(&mut caller, asked, &json!([]));
         while shown(&mut caller) == "none" {
             fixture.woken.recv().expect("the answer arrives");
