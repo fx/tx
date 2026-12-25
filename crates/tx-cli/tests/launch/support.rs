@@ -196,6 +196,10 @@ pub fn demo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/demo")
 }
 
+pub fn standard() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 impl Sandbox {
     pub fn runtime(&self) -> PathBuf {
         let runtime = self.path("runtime");
@@ -209,10 +213,20 @@ impl Sandbox {
         assert_eq!(ran.code, Some(0), "{ran:?}");
     }
 
-    pub fn with_demo(&self) {
-        let path = demo().display().to_string();
-        let ran = self.run(&["marketplace", "add", "--approve", &path]);
+    fn added(&self, marketplace: &Path, options: &[&str]) {
+        let path = marketplace.display().to_string();
+        let mut adding = vec!["marketplace", "add", "--approve", path.as_str()];
+        adding.extend_from_slice(options);
+        let ran = self.run(&adding);
         assert_eq!(ran.code, Some(0), "{ran:?}");
+    }
+
+    pub fn with_demo(&self) {
+        self.added(&demo(), &[]);
+    }
+
+    pub fn with_standard(&self) {
+        self.added(&standard(), &["--name", "standard"]);
     }
 
     pub fn serve(self, args: &[&str]) -> Served {

@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "tx": "^3.4.0",
+  "plugins": [
+    {
+      "name": "launcher",
+      "entry": "plugins/launcher/index.ts",
+      "description": "Lists the other installed plugins and opens the one you choose",
+      "home": true,
+      "capabilities": { "plugins": true }
+    }
+  ]
+}
