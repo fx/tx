@@ -47,9 +47,11 @@ None of these opens a window or needs a display, and none of them runs plugin co
 tx marketplace add fx/tx
 ```
 
-It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command, as `web` does, is listed too, and opens as a diagnostic saying so.
+It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command, as `web` and `notes` do, is listed too, and opens as a diagnostic saying so.
 
 It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages. The launcher has a face too: open the address `tx web` prints, and it lists your other plugins that have a face. Type to narrow, move with Up and Down, and press Enter or click to open one.
+
+The third plugin, `notes`, is an example for authors: `tx notes serve` keeps a list of notes while it runs, and its face shows the list and adds to it. [A complete example](#a-complete-example) walks through it.
 
 `tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. A new installation needs `tx` 3.5.0 or later. `tx` 3.4 keeps the version it has, with the launcher alone: `tx update` then reports that `tx` does not know a capability, and updates `tx` itself. Run it once more to update the marketplace.
 
@@ -59,6 +61,8 @@ An update that widens what a plugin declares withholds that plugin until you app
 tx update
 tx marketplace approve tx
 ```
+
+An update can also bring a new plugin, as one does with `notes`. A new plugin is withheld until you approve it, and the others go on. It can also take a name from a plugin of yours: when two marketplaces offer a plugin of the same name, the one whose marketplace name sorts first has it. If you have a plugin called `notes` in a marketplace whose name sorts after `tx`, `tx notes` and `/notes` no longer reach it. Rename yours, or install its marketplace under a name that sorts first.
 
 ### Sources
 
@@ -1135,7 +1139,7 @@ tx.command(async (invocation) => {
 - **Failures.** An answer that throws, rejects or is not one `tx` can send becomes status 500 with an empty body, or a closed connection once the headers are out. The reason goes to standard error only, as `tx: <plugin> could not answer a <method> request: <message>`, and other requests go on. Headers over their bound fail only that answer; exceeding the bound on time or memory still fails the plugin and ends its listeners.
 - **The end.** `close()` accepts nothing more and lets requests in progress finish, and `wait()` then resolves. A listener also ends when its plugin fails, is reloaded or exits, and when the command that opened it ends. On the web `tx.listen` is refused.
 
-The demonstration marketplace's `serve` plugin serves a small page and a streamed answer.
+The demonstration marketplace's `serve` plugin serves a small page and a streamed answer. The plugin `notes` of the standard marketplace checks who asks and tells its readers of changes; [A complete example](#a-complete-example) explains it.
 
 ### Pictures from the network
 
@@ -2012,6 +2016,169 @@ export default Board;
 ```
 
 The page has one React and one copy of each module, so hooks and context work across plugins. The style sheets of `widgets` apply before those of `board`. Both plugins' code runs in one page and shares everything in it.
+
+### A complete example
+
+The plugin `notes` of the [standard marketplace](#the-standard-marketplace) is a small service with a face: a list, a form and a value that changes elsewhere. Start its server and `tx web`, each in a terminal of its own:
+
+```sh
+tx notes serve
+```
+
+```sh
+tx web
+```
+
+Open <http://127.0.0.1:7350/notes> in two windows and add a note in one. The other shows it at once. Stop `tx notes serve`, and the face says what to run. The notes are kept only while the server runs.
+
+The plugin has three parts: the server `plugins/notes/index.ts`, its entry in `.tx/config.json`, and the face `plugins/notes/web/face.tsx` with its style sheet. The excerpts below are from these files.
+
+**The server** is an ordinary [command](#commands) that calls [`tx.listen`](#listen):
+
+```ts
+tx.command(async ({ args, out, err }) => {
+  if (args.length !== 1 || args[0] !== "serve") {
+    err("usage: tx notes serve\n");
+    return MISUSED;
+  }
+  const listener = await tx.listen({ address: ADDRESS, answer });
+  out(`keeping notes on ${listener.address}; run tx web and open /notes; stop with Ctrl-C\n`);
+  await listener.wait();
+  return 0;
+});
+```
+
+Each request passes these checks before anything else happens:
+
+```ts
+const answer = (request: Incoming): Answer | Promise<Answer> => {
+  const { host, origin } = request.headers;
+  if (host !== ADDRESS) {
+    return said(STATUS.misdirected, `This server answers only to ${ADDRESS}.`);
+  }
+  if (origin !== undefined) {
+    return said(STATUS.refused, "A web page may not ask this server.");
+  }
+  const route = ROUTES.get(request.url);
+  if (route === undefined) {
+    return said(STATUS.missing, "Nothing is at this address.");
+  }
+  if (request.method !== route.method) {
+    return said(STATUS.method, `This address takes only ${route.method}.`, { allow: route.method });
+  }
+  return route.answer(request);
+};
+```
+
+Every web page open in a browser on this machine can send requests to `127.0.0.1`, so the server has to tell its own face from a stranger's page. The checks do that together:
+
+- `Host` must be the server's own address. A page of another site can point a name of its own at `127.0.0.1`, but its requests then carry that name.
+- `Origin` must be missing. A browser adds it to every `POST` a page sends, and `tx web` does not add it to the requests it sends on for a face.
+- A browser sends a plain `GET` for another site's page with no `Origin`. So a `GET` never changes anything here, and a note is added only by a `POST`.
+
+These checks stop web pages. They do not stop other programs on the machine, which can send what they like.
+
+`GET /changes` answers with a stream that says when to look again, not what changed:
+
+```ts
+const changes = (request: Incoming): Answer => {
+  let change = Promise.withResolvers<void>();
+  let left = false;
+  const tell = (): void => change.resolve();
+  watchers.add(tell);
+  request.wait().then(() => {
+    left = true;
+    watchers.delete(tell);
+    tell();
+  });
+  const next = async (): Promise<IteratorResult<string, undefined>> => {
+    await change.promise;
+    change = Promise.withResolvers();
+    if (left) {
+      return { done: true, value: undefined };
+    }
+    return { done: false, value: "changed\n" };
+  };
+  return {
+    headers: { "content-type": "text/plain" },
+    body: { [Symbol.asyncIterator]: () => ({ next }) },
+  };
+};
+```
+
+The watcher is added before the function returns, so no note added after the face has its answer is missed. An async generator would add it too late, because its body runs only when the first chunk is asked for. A slow reader costs nothing: many changes while it is busy become one item. `request.wait()` ends the stream as soon as the reader has gone.
+
+**The manifest** declares the one address the server listens on and the one origin the face asks:
+
+```json
+{
+  "name": "notes",
+  "entry": "plugins/notes/index.ts",
+  "web": { "module": "plugins/notes/web/face.tsx", "styles": ["plugins/notes/web/face.css"] },
+  "description": "Keeps notes while its server runs",
+  "capabilities": { "listen": ["127.0.0.1:7359"], "fetch": ["http://127.0.0.1:7359"] }
+}
+```
+
+**The face** asks the server with `tx.fetch`:
+
+```tsx
+const ask = async (request: FetchRequest): Promise<string> => {
+  const { status, text } = await tx.fetch({ ...request, stream: false }).catch((error: unknown) => {
+    throw new Error(`${STOPPED} (${reason(error)})`, { cause: error });
+  });
+  if (status !== OK) {
+    throw new Error(`The server answered with status ${status}: ${text}`);
+  }
+  return text;
+};
+```
+
+The request goes [through `tx web`](#requests-and-stored-values), which sends it from the machine it runs on. So `127.0.0.1` is that machine, and the face works in a browser on any other machine that reaches `tx web`. `tx notes serve` has to run beside `tx web`. When the request fails, nothing answered, and the message says what to do. An answer with another status than 200 is an error too, and its text says why.
+
+The list is a value that [changes elsewhere](#values-that-change-elsewhere):
+
+```tsx
+const { value, error, reload } = useLive<readonly Note[]>(
+  {
+    load,
+    watch: async () => {
+      try {
+        return await watch();
+      } catch (failure) {
+        reload();
+        throw failure;
+      }
+    },
+  },
+  [],
+);
+```
+
+`load` asks for the whole list. `watch` opens the stream, and `useLive` calls `load` for each item that arrives and once when the stream opens. When the server stops, the stream ends and `useLive` tries to open it again after a while. That fails, and `reload` then runs `load`, which fails as well, so `error` tells the user. When the server is back, the stream opens, `load` succeeds and the message goes. The button "Try again" calls `reload` for a user who does not want to wait.
+
+The form keeps what was typed until the note is added:
+
+```tsx
+const submitted = async (event: SubmitEvent): Promise<void> => {
+  event.preventDefault();
+  if (sending) {
+    return;
+  }
+  setSending(true);
+  setProblem("");
+  try {
+    await ask({ url: `${SERVER}/add`, method: "POST", body: text });
+    setText("");
+    added();
+  } catch (error) {
+    setProblem(reason(error));
+  }
+  setSending(false);
+};
+```
+
+It is emptied only after a success, and pressing Enter twice does not send the note twice. Messages are in an element with `role="alert"`, so a screen reader reads them out.
 
 ### Type-check a face
 
