@@ -1,0 +1,184 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    path::{Path, PathBuf},
+    process::ChildStdout,
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::support::{PATIENCE, Running, Sandbox, git, standard};
+
+pub const CLOSED: &str = "default-src 'none'; frame-ancestors 'none'";
+const WEB: &str = r#"{"name": "web", "entry": "./plugins/web/index.ts", "capabilities": {"listen": true, "marketplaces": true, "memory": 256}}"#;
+
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    fn read(stream: &mut TcpStream) -> Self {
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).expect("a whole reply");
+        let end = bytes
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("the end of the head");
+        let head = String::from_utf8(bytes[..end].to_vec()).expect("a head of text");
+        let mut lines = head.split("\r\n");
+        let status = lines
+            .next()
+            .and_then(|line| line.split(' ').nth(1))
+            .and_then(|status| status.parse().ok())
+            .expect("a status");
+        let headers = lines
+            .map(|line| line.split_once(": ").expect("a header"))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        Self {
+            status,
+            headers,
+            body: bytes[end + 4..].to_vec(),
+        }
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(found, _)| found == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8(self.body.clone()).expect("a body of text")
+    }
+}
+
+pub struct Web {
+    pub sandbox: Sandbox,
+    pub address: String,
+    child: Running,
+    printed: BufReader<ChildStdout>,
+}
+
+impl Web {
+    pub fn start(sandbox: Sandbox, options: &[&str]) -> Self {
+        let mut args = vec!["web"];
+        args.extend_from_slice(options);
+        let mut child = sandbox.spawn(&args);
+        let mut printed = BufReader::new(child.stdout.take().expect("the output"));
+        let child = Running(Some(child));
+        let mut line = String::new();
+        printed.read_line(&mut line).expect("a line");
+        let address = line
+            .strip_prefix("open http://")
+            .and_then(|rest| rest.strip_suffix("/ in a browser; stop with Ctrl-C\n"))
+            .unwrap_or_else(|| panic!("no address in {line:?}"))
+            .to_owned();
+        Self {
+            sandbox,
+            address,
+            child,
+            printed,
+        }
+    }
+
+    pub fn local(sandbox: Sandbox) -> Self {
+        Self::start(sandbox, &["--listen", "127.0.0.1:0"])
+    }
+
+    pub fn raw(&self, head: &str) -> Reply {
+        let mut stream = TcpStream::connect(&self.address).expect("the server accepts");
+        stream.set_read_timeout(Some(PATIENCE)).expect("a bound");
+        stream
+            .write_all(format!("{head}\r\nConnection: close\r\n\r\n").as_bytes())
+            .expect("the request is sent");
+        let reply = Reply::read(&mut stream);
+        for (name, value) in [
+            ("cross-origin-resource-policy", "same-origin"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+        ] {
+            assert_eq!(reply.header(name), Some(value), "{head}: {reply:?}");
+        }
+        let shared = |(name, _): &(String, String)| name.starts_with("access-control-");
+        assert!(!reply.headers.iter().any(shared), "{head}: {reply:?}");
+        reply
+    }
+
+    pub fn page(&self, target: &str) -> Reply {
+        self.raw(&format!("GET {target} HTTP/1.1\r\nHost: {}", self.address))
+    }
+
+    pub fn get(&self, target: &str) -> Reply {
+        let reply = self.page(target);
+        let policy = reply.header("content-security-policy");
+        assert_eq!(policy, Some(CLOSED), "{target}: {reply:?}");
+        reply
+    }
+
+    pub fn until(&self, target: &str, wanted: impl Fn(&Reply) -> bool) -> Reply {
+        let started = Instant::now();
+        loop {
+            let reply = self.page(target);
+            if wanted(&reply) {
+                return reply;
+            }
+            assert!(started.elapsed() < PATIENCE, "{target}: {reply:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn stopped(mut self) -> String {
+        let mut child = self.child.0.take().expect("the server runs");
+        child.kill().expect("the server is stopped");
+        let mut rest = String::new();
+        self.printed.read_to_string(&mut rest).expect("the rest");
+        assert_eq!(rest, "");
+        let output = child.wait_with_output().expect("the server ends");
+        String::from_utf8(output.stderr).expect("errors of text")
+    }
+}
+
+fn copied(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a directory");
+    for entry in fs::read_dir(from).expect("the plugin's files") {
+        let entry = entry.expect("an entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("a type").is_dir() {
+            copied(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).expect("a copy");
+        }
+    }
+}
+
+pub fn committed(root: &Path) -> String {
+    git(root, &["init", "--quiet", "--initial-branch=main"]);
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "-m", "change"]);
+    git(root, &["rev-parse", "HEAD"])
+}
+
+pub fn vendored() -> PathBuf {
+    standard().join("plugins/web")
+}
+
+impl Sandbox {
+    pub fn cloned(&self, name: &str, plugins: &str, files: &[(&str, &str)]) -> String {
+        committed(&self.marketplace(name, plugins, files))
+    }
+
+    pub fn with_web() -> (Self, String) {
+        let sandbox = Self::new();
+        let root = sandbox.marketplace("standard", WEB, &[]);
+        copied(&vendored(), &root.join("plugins/web"));
+        let commit = committed(&root);
+        sandbox.approved("standard");
+        (sandbox, commit)
+    }
+}
