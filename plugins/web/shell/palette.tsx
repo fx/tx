@@ -163,6 +163,9 @@ const Palette = ({ close }: { readonly close: () => void }): ReactNode => {
 };
 
 let current: HTMLDialogElement | undefined;
+let held: string | undefined;
+
+const modal = (): boolean => current?.matches(":modal") === true;
 
 const asks = ({ key, altKey, ctrlKey, metaKey, shiftKey }: KeyboardEvent): boolean =>
   KEY.test(key) && ctrlKey !== metaKey && !altKey && !shiftKey;
@@ -171,6 +174,23 @@ const kept = (event: KeyboardEvent): void => {
   event.stopPropagation();
   if (asks(event)) {
     event.preventDefault();
+  }
+};
+
+const withheld = (event: KeyboardEvent): void => {
+  const { type, code, repeat } = event;
+  const open = modal();
+  const down = type === "keydown";
+  if (open && down) {
+    held = code;
+  } else if (code === held) {
+    if (!open && (repeat || !down)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    if (!repeat) {
+      held = undefined;
+    }
   }
 };
 
@@ -208,7 +228,7 @@ const show = (): void => {
 const look = (event: KeyboardEvent): void => {
   if (!event.defaultPrevented && asks(event)) {
     event.preventDefault();
-    if (current?.matches(":modal") !== true) {
+    if (!modal()) {
       show();
     }
   }
@@ -223,4 +243,6 @@ export const listen = (): void => {
     },
     { capture: true },
   );
+  addEventListener("keydown", withheld, { capture: true });
+  addEventListener("keyup", withheld, { capture: true });
 };

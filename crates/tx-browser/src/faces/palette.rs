@@ -49,6 +49,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         sealed,
     ),
     (
+        "the key that closes the palette is kept from the face until it is released or pressed anew",
+        released,
+    ),
+    (
         "a command that the face replaces or withdraws as the focus comes back is run as it then is, or not at all",
         replaced,
     ),
@@ -135,6 +139,21 @@ impl Face<'_> {
         self.key(name, modifiers)?;
         self.is(OPEN, &json!(0))
             .map_err(|error| format!("{name} with {modifiers}: {error}"))
+    }
+
+    fn stroke(&mut self, kind: &str, name: &str, code: &str, again: bool) -> Result<(), String> {
+        let (text, number) = match name {
+            "Enter" if kind == "keyDown" => ("\r", 13),
+            "Enter" => ("", 13),
+            "Escape" => ("", 27),
+            _ => ("", 16),
+        };
+        let event = json!({
+            "type": kind, "key": name, "code": code, "text": text, "autoRepeat": again, "windowsVirtualKeyCode": number,
+        });
+        self.browser
+            .call(Some(&self.session), "Input.dispatchKeyEvent", &event)
+            .map(drop)
     }
 
     fn dismisses(&mut self) -> Result<(), String> {
@@ -406,6 +425,48 @@ fn sealed(context: &mut Context<'_>) -> Result<(), String> {
     face.evaluate("heard.length = 0")?;
     face.key("x", 0)?;
     face.is("heard.length", &json!(6))?;
+    face.quiet()
+}
+
+fn released(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = bench(context)?;
+    face.evaluate("globalThis.heard = []; for (const target of [document, globalThis]) { for (const capture of [false, true]) { for (const kind of [\"keydown\", \"keypress\", \"keyup\"]) { target.addEventListener(kind, ({ type, code }) => heard.push(`${type} ${code}`), { capture }); } } }")?;
+    face.evaluate("globalThis.clicks = 0; const button = document.createElement(\"button\"); button.addEventListener(\"click\", () => { clicks += 1; }); document.body.append(button); button.focus()")?;
+    let told = "[clicks, ...new Set(heard)]";
+    for (name, code) in [
+        ("Enter", "Enter"),
+        ("Enter", "NumpadEnter"),
+        ("Escape", "Escape"),
+    ] {
+        let clicks = u32::from(name == "Enter");
+        let [down, up] = ["keydown", "keyup"].map(|kind| format!("{kind} {code}"));
+        for lost in [false, true] {
+            face.summons()?;
+            face.types("tested")?;
+            face.stroke("keyDown", name, code, false)?;
+            face.becomes(OPEN, &json!(0))?;
+            face.evaluate("clicks = 0; heard.length = 0")?;
+            face.stroke("keyDown", name, code, true)?;
+            face.stroke("keyDown", name, code, true)?;
+            face.is(told, &json!([0]))?;
+            face.stroke("keyDown", "Shift", "ShiftLeft", false)?;
+            face.stroke("keyUp", "Shift", "ShiftLeft", false)?;
+            face.is(told, &json!([0, "keydown ShiftLeft", "keyup ShiftLeft"]))?;
+            face.evaluate("heard.length = 0")?;
+            if !lost {
+                face.stroke("keyUp", name, code, false)?;
+                face.is(told, &json!([0]))?;
+            }
+            face.stroke("keyDown", name, code, false)?;
+            face.stroke("keyUp", name, code, false)?;
+            face.is("clicks", &json!(clicks))?;
+            face.is(&format!("[\"{down}\", \"{up}\"].map((wanted) => heard.filter((one) => one === wanted).length)"), &json!([4, 4]))?;
+        }
+    }
+    face.summons()?;
+    face.stroke("keyDown", "Escape", "Escape", false)?;
+    face.becomes(OPEN, &json!(0))?;
+    face.summons()?;
     face.quiet()
 }
 
