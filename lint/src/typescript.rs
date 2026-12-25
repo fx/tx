@@ -199,6 +199,28 @@ fn rejected_code(name: &str) -> Option<&str> {
     well_formed.then_some(code)
 }
 
+fn settings(path: &Path) -> Result<Map<String, Value>, Failure> {
+    Ok(parse_to_serde_value(
+        &fs::read_to_string(path)?,
+        &ParseOptions::default(),
+    )?)
+}
+
+fn inherited_files(project: &Path) -> Result<Vec<PathBuf>, Failure> {
+    let base = settings(project)?
+        .get("extends")
+        .and_then(Value::as_str)
+        .map_or_default(|base| project.with_file_name(base));
+    let files = settings(&base)?;
+    let files = files.get("files").and_then(Value::as_array);
+    Ok(files
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|file| base.with_file_name(file).canonicalize())
+        .collect::<Result<_, _>>()?)
+}
+
 fn check_rejected(root: &Path, project: &Path, fixture: &str) -> Result<Option<String>, Failure> {
     let name = Path::new(fixture)
         .file_name()
@@ -211,9 +233,12 @@ fn check_rejected(root: &Path, project: &Path, fixture: &str) -> Result<Option<S
     };
     let directory = tempfile::tempdir()?;
     let configuration = directory.path().join(PROJECT);
+    let project = root.join(project).canonicalize()?;
+    let mut files = inherited_files(&project)?;
+    files.push(root.join(fixture).canonicalize()?);
     let settings = serde_json::json!({
-        "extends": root.join(project).canonicalize()?,
-        "files": [root.join(fixture).canonicalize()?],
+        "extends": project,
+        "files": files,
     });
     fs::write(&configuration, settings.to_string())?;
     let output = compile(root, &configuration, &[])?;
@@ -247,10 +272,7 @@ pub fn types(root: &Path) -> Result<Vec<String>, Failure> {
     for project in &projects {
         let path = Path::new(project);
         let directory = path.parent().unwrap_or(Path::new(""));
-        let settings: Map<String, Value> = parse_to_serde_value(
-            &fs::read_to_string(root.join(path))?,
-            &ParseOptions::default(),
-        )?;
+        let settings = settings(&root.join(path))?;
         if !inherits_base(&settings, directory) {
             findings.push(format!(
                 "{project}: a TypeScript project extends {} as `{}`, or {} beside it, and sets nothing but include and, with the first, files",

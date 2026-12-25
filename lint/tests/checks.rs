@@ -781,6 +781,20 @@ fn a_project_may_extend_the_base_for_pages_and_no_other_uses_the_browser() {
 }
 
 #[test]
+fn a_rejected_type_fixture_of_a_project_for_pages_keeps_its_declarations() {
+    let repository = with_pages(PAGES)
+        .write(
+            "plugins/web/types/react.d.ts",
+            "declare module \"react\" {\n  export type ReactNode = string;\n}\n",
+        )
+        .write(
+            "api/rejected/TS2322-number-as-node.ts",
+            "import type { ReactNode } from \"react\";\n\nexport const node: ReactNode = 1;\n",
+        );
+    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
+}
+
+#[test]
 fn a_project_for_pages_sets_nothing_but_include() {
     let files = "\"files\": [\"index.ts\", \"tx.d.ts\"]";
     let plain = format!("{{\"extends\": \"../lint/tsconfig.json\", {files}}}");
