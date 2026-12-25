@@ -260,7 +260,7 @@ export function useLive<T>(
 
 ### The Palette
 
-- Ctrl+K, or ⌘K, MUST open a dialog in every page, unless the face has prevented that key press. It lists the plugins with a served face and the commands the open face offers; typing narrows both, and Enter opens the plugin or runs the command. Escape closes it.
+- Ctrl+K, or ⌘K, MUST open a dialog in the page of every served face, unless the face has prevented that key press. It lists the plugins with a served face and the commands the open face offers; typing narrows both, and Enter opens the plugin or runs the command. Escape closes it.
 - `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted.
 
 ```ts
@@ -315,7 +315,7 @@ Modules in one page share everything, as [Plugin System: Constraints](../plugin-
 
 Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox: true`, therefore withholds its page and its `tx:` name, not its files.
 
-There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. They can also send requests to every origin a served face may reach, with the stored credentials; where one declares `true`, that is any address the server's machine can reach. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front.
+There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. They can also send requests to every origin a served face may reach, with the stored credentials; where one declares `true`, that is any address the server's machine can reach. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front, and let nothing but the proxy reach the server, or the sign-in can be passed by.
 
 ## Constraints
 

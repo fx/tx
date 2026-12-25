@@ -2,7 +2,7 @@
 
 ## Summary
 
-Give the launcher a face and every page a palette, so users find what is installed; and give authors a complete example, the declarations to check a face against, and a manual that covers running the server for others. Implements [Web Faces: The Launcher](../specs/web-faces/index.md#the-launcher), [The Palette](../specs/web-faces/index.md#the-palette), [Declarations for Authors](../specs/web-faces/index.md#declarations-for-authors) and [The Example](../specs/web-faces/index.md#the-example).
+Give the launcher a face and the page of every face a palette, so users find what is installed; and give authors a complete example, the declarations to check a face against, and a manual that covers running the server for others. Implements [Web Faces: The Launcher](../specs/web-faces/index.md#the-launcher), [The Palette](../specs/web-faces/index.md#the-palette), [Declarations for Authors](../specs/web-faces/index.md#declarations-for-authors) and [The Example](../specs/web-faces/index.md#the-example).
 
 **Spec:** [Web Faces](../specs/web-faces/)
 **Status:** draft
@@ -24,7 +24,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - The launcher's face: which plugins it lists and in what order, narrowing, opening, nothing to list, and a plugin installed while it is open. That `/` leads to it.
 - The palette: opened by each key and not when the face prevented it; plugins and commands narrowed together; a command run, and gone with its component; focus back where it was once closed.
 - `notes`: the face with its server running, stopped and started again, and two pages of which one adds a note; a page of another origin that writes to its server directly, and a request with another `Host`, each refused, and a `GET` to every address, which adds nothing.
-- `tx web types` MUST be tested by type-checking the face of `notes` in a directory that has only that file and a `tsconfig.json`, and with a plugin's declarations mapped to `tx:<plugin>`; and each error.
+- `tx web types` MUST be tested by type-checking the face of `notes` in a directory that has only the face, the printed declarations and a `tsconfig.json`; in a case of its own, by checking a face that imports `tx:<plugin>`, mapped to that plugin's declarations; and with each error.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
 - A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
@@ -67,7 +67,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - [ ] Finding, one pull request: `usePlugins`, `useCommands` and the palette with their declarations; the launcher's face; page tests; the manual's account of both
 - [ ] Example, one pull request: `plugins/notes` with its tests, entered in the root manifest; the manual's walk through it
-- [ ] Authors, one pull request: `tx web types` with its tests; the manual on type-checking a face and sharing code with a screen; the manual's section on running `tx web` for others — one process with its own data directory, marketplaces added and approved there, `--listen` and `--host`, a proxy with TLS and a sign-in that passes on `Host` and lets `/-/hook/` through, credentials, and the hook — and a reading of the whole chapter
+- [ ] Authors, one pull request: `tx web types` with its tests; the manual on type-checking a face and sharing code with a screen; the manual's section on running `tx web` for others — one process with its own data directory, marketplaces added and approved there, `--listen` and `--host`, a proxy with TLS and a sign-in that passes on `Host` and lets `/-/hook/` through, `tx web` reachable by that proxy only, on loopback or a network nothing else is on, credentials, and the hook — and a reading of the whole chapter
 
 ## References
 
