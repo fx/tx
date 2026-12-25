@@ -163,7 +163,7 @@ const Palette = ({ close }: { readonly close: () => void }): ReactNode => {
 };
 
 let current: HTMLDialogElement | undefined;
-let held: string | undefined;
+const held = new Set<string>();
 
 const modal = (): boolean => current?.matches(":modal") === true;
 
@@ -182,14 +182,14 @@ const withheld = (event: KeyboardEvent): void => {
   const open = modal();
   const down = type === "keydown";
   if (open && down) {
-    held = code;
-  } else if (code === held) {
+    held.add(code);
+  } else if (held.has(code)) {
     if (!open && (repeat || !down)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
     if (!repeat) {
-      held = undefined;
+      held.delete(code);
     }
   }
 };

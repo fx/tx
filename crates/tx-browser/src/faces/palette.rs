@@ -49,7 +49,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         sealed,
     ),
     (
-        "the key that closes the palette is kept from the face until it is released or pressed anew",
+        "each key that closes the palette is kept from the face until it is released or pressed anew",
         released,
     ),
     (
@@ -467,6 +467,13 @@ fn released(context: &mut Context<'_>) -> Result<(), String> {
     face.stroke("keyDown", "Escape", "Escape", false)?;
     face.becomes(OPEN, &json!(0))?;
     face.summons()?;
+    face.types("tested")?;
+    face.stroke("keyDown", "Enter", "Enter", false)?;
+    face.becomes(OPEN, &json!(0))?;
+    face.evaluate("clicks = 0; heard.length = 0")?;
+    face.stroke("keyUp", "Escape", "Escape", false)?;
+    face.stroke("keyUp", "Enter", "Enter", false)?;
+    face.is(told, &json!([0]))?;
     face.quiet()
 }
 
