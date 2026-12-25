@@ -76,7 +76,7 @@ fn the_repository_s_web_server_picks_its_address_reads_marketplaces_and_declares
 }
 
 #[test]
-fn a_tx_from_before_web_is_still_offered_the_launcher() {
+fn the_repository_s_versions_name_the_last_commit_for_the_range_before_web() {
     let manifest = standard();
     assert!(unsatisfied(&manifest, "3.4.0").is_some());
     assert_eq!(unsatisfied(&manifest, "3.5.0"), None);
@@ -96,7 +96,7 @@ fn a_tx_from_before_web_is_still_offered_the_launcher() {
         offered,
         [(
             String::from("1.0.0"),
-            "1d4bdb7caefa6d2904442b2fdd211a50c2dabc8c"
+            "5b05baa5bc511760984d5e9f32ecf2c1767e565a"
         )]
     );
 }
