@@ -21,7 +21,7 @@ Give the launcher a face and the page of every face a palette, so users find wha
 This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests, the server's and the page's as [0097](./0097-serve-web-faces.md) runs them. Coverage does not count TypeScript, so this list names what MUST be tested.
-- The launcher's face: which plugins it lists and in what order, narrowing, opening, nothing to list, and a plugin installed while it is open. That `/` leads to it.
+- The launcher's face: which plugins it lists and in what order, narrowing, opening, nothing to list, and a plugin installed while it is open. That `/` leads to it. An update that brings a launcher whose face imports a name the running `tx:web` lacks, without a restart.
 - The palette: opened by each key and not when the face prevented it; plugins and commands narrowed together; a command run, and gone with its component; focus back where it was once closed.
 - `notes`: the face with its server running, stopped and started again, and two pages of which one adds a note; a page of another origin that writes to its server directly, and a request with another `Host`, each refused, and a `GET` to every address, which adds nothing.
 - `tx web types` MUST be tested by type-checking the face of `notes` in a directory that has only the face, the printed declarations and a `tsconfig.json`; in a case of its own, by checking a face that imports `tx:<plugin>`, mapped to that plugin's declarations; and with each error.
@@ -45,6 +45,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 **Palette.** It is part of the shell, in a `<dialog>`, which gives it focus and Escape. The shell looks at the key press after the face has had it. The plugins come from the catalog of [0099](./0099-keep-open-pages-current.md), and so does `usePlugins`.
 
+**A server that is behind.** A running server keeps the `tx:web` it started with, and the launcher's face can be newer. `/-/check/` therefore also tells whether the commit of `web` installed is still the one the server started from.
+
 **Declarations.** The output is `plugins/web/types/face.d.ts` and `react.d.ts`, one after the other. An author keeps it as a file of the project, and maps `tx:<plugin>` to the output of `tx web types <plugin>` with `paths` in `tsconfig.json`. The manual tells the author of a provider to keep the `types` file free of relative imports.
 
 **Example.** The server has an address to list notes, one to add a note with a `POST`, and a stream that says something changed. The face reaches them through the relay, so it works from another machine's browser too. It is written with plain elements and a style sheet of its own that uses the `--tx-` colours.
@@ -54,6 +56,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **A palette, not a bar.** A face has [the whole page](../specs/web-faces/index.md#the-page), and a key takes none of it.
 - **Printed, not published as a package.** What is printed always fits the `web` that is installed, and needs no package manager.
 - **The launcher's face lists faces only.** A plugin with only a screen cannot be opened in a browser.
+- **Say to restart, not load the new shell.** Rejected: loading a new shell into a running server, since its pages must fit the server that answers them.
 - **An example with a server of its own.** One that needed a public service would fail with it, and could not be tested offline.
 
 ### Non-Goals
@@ -65,7 +68,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Finding, one pull request: `usePlugins`, `useCommands` and the palette with their declarations; the launcher's face; page tests; the manual's account of both
+- [ ] Finding, one pull request: `usePlugins`, `useCommands` and the palette with their declarations; the launcher's face; the notice that `tx web` has to be started again; page tests; the manual's account of both
 - [ ] Example, one pull request: `plugins/notes` with its tests, entered in the root manifest; the manual's walk through it
 - [ ] Authors, one pull request: `tx web types` with its tests; the manual on type-checking a face and sharing code with a screen; the manual's section on running `tx web` for others — one process with its own data directory, marketplaces added and approved there, `--listen` and `--host`, a proxy with TLS and a sign-in that passes on `Host` and lets `/-/hook/` through, `tx web` reachable by that proxy only, on loopback or a network nothing else is on, credentials, and the hook — and a reading of the whole chapter
 

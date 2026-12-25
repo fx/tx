@@ -38,7 +38,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - The plugin `launcher` MUST claim the home screen and declare `plugins` and no other capability.
 - It MUST list every plugin `tx.plugins.list` reports with an `entry`, in the order given, with its description. Typing MUST narrow the list to the plugins whose name or description contains what was typed, and Enter MUST open the chosen one.
 - It MUST say so when there is nothing to list and when nothing matches.
-- It MUST also have [a face](#the-page), which does the same for the plugins that have a served face, itself left out. As it claims the home screen, it is where `/` leads when no earlier claim has a face.
+- It MUST also have [a face](#the-page), which does the same for the plugins that have a served face, itself left out. Whether `/` leads to it is decided under [Addresses](#addresses).
 
 ### React
 
@@ -187,6 +187,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 - A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
 - When rendering throws, the page MUST show the message and the components it came through.
 - When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing.
+- When a page fails and the `web` installed is no longer the one that is running, the page MUST also say that `web` was updated and that `tx web` has to be started again.
 
 ### Requests to Other Origins
 
