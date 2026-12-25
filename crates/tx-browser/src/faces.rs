@@ -1,6 +1,7 @@
 mod current;
 mod fixtures;
 mod globals;
+mod live;
 mod origin;
 mod problems;
 mod requests;
@@ -104,6 +105,7 @@ impl Web {
                 "asking",
                 requests::write_asking(written, [&open, &guarded])?,
             ),
+            ("living", live::write_living(written, &open)?),
         ] {
             added(executable, written, &marketplace, name)?;
         }
@@ -301,6 +303,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         globals::SCENARIOS,
         problems::SCENARIOS,
         current::SCENARIOS,
+        live::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,
         size::SCENARIOS,

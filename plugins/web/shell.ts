@@ -13,6 +13,7 @@ const MODULES = [
   "indexed.ts",
   "life.ts",
   "links.ts",
+  "live.ts",
   "main.tsx",
   "notice.tsx",
   "origin.ts",

@@ -76,4 +76,20 @@ declare module "tx:web" {
   export function pages(
     routes: Readonly<Record<string, ComponentType<Routed>>>,
   ): ComponentType<{ readonly args: Args }>;
+
+  export interface Watched {
+    readonly body: AsyncIterable<unknown>;
+    readonly close: () => void;
+  }
+
+  export interface Live<T> {
+    readonly value: T | undefined;
+    readonly error: unknown;
+    readonly reload: () => void;
+  }
+
+  export function useLive<T>(
+    source: { readonly load: () => Promise<T>; readonly watch?: () => Promise<Watched> },
+    deps: readonly unknown[],
+  ): Live<T>;
 }
