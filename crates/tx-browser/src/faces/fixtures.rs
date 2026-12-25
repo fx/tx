@@ -91,6 +91,7 @@ export default ({ args }: { args: readonly string[] }) => (
     <p onClick={(event) => event.stopPropagation()}><a id="stopped" href={href(["stopped"])}>stopped</a></p>
     <a id="assigned" href="/links/x" onClick={(event) => { location.assign("/links/x"); event.preventDefault(); }}>assigned</a>
     <a id="pushed" href="/links/x" onClick={(event) => { history.pushState(null, "", "/links/x"); event.preventDefault(); }}>pushed</a>
+    <svg><a id="drawn" href="/links/x"><text>drawn</text></a></svg>
     <form action="/links/x"><button id="sent">sent</button></form>
     <a id="kept" href="/links/x" onClick={(event) => event.preventDefault()}>kept</a>
     <button id="button">button</button>

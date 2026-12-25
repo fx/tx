@@ -232,6 +232,8 @@ fn followed(context: &mut Context<'_>) -> Result<(), String> {
 
 const CLICKED: &str = "({ id, ...options }) => { const before = intercepted; const stop = (event) => { if (intercepted === before) { event.preventDefault(); } }; navigation.addEventListener(\"navigate\", stop); const link = (globalThis.shadow ?? document).querySelector(id); link.dispatchEvent(new MouseEvent(\"click\", { bubbles: true, cancelable: true, composed: true, ...options })); navigation.removeEventListener(\"navigate\", stop); return [intercepted - before, location.pathname + location.search + location.hash]; }";
 
+const CLOSED: &str = "{ const host = document.createElement(\"div\"); const shadow = host.attachShadow({ mode: \"closed\" }); shadow.innerHTML = \"<a href=/links/x>x</a>\"; document.body.append(host); shadow.querySelector(\"a\").click(); }";
+
 fn taken(context: &mut Context<'_>) -> Result<(), String> {
     let click = |options: &Value| format!("({CLICKED})({options})");
     let start = "/links/start?s";
@@ -289,6 +291,12 @@ fn taken(context: &mut Context<'_>) -> Result<(), String> {
         &json!([0, "/%6cinks/x?q=1"]),
     )?;
     face.is(
+        &click(&json!({ "id": "#emptied" })),
+        &json!([1, "/%6cinks/x"]),
+    )?;
+    face.is("location.href.endsWith(\"/%6cinks/x?\")", &json!(true))?;
+    face.is("stayed", &json!(true))?;
+    face.is(
         "(() => { const before = intercepted; document.querySelector(\"#pushed\").click(); return [intercepted - before, location.pathname]; })()",
         &json!([0, "/links/x"]),
     )?;
@@ -301,14 +309,20 @@ fn taken(context: &mut Context<'_>) -> Result<(), String> {
     )?;
     face.is("stayed", &json!(true))?;
     face.close()?;
-    for id in ["sent", "assigned"] {
+    for (id, click) in [
+        ("sent", "document.querySelector(\"#sent\").click()"),
+        ("assigned", "document.querySelector(\"#assigned\").click()"),
+        (
+            "drawn",
+            "document.querySelector(\"#drawn\").dispatchEvent(new MouseEvent(\"click\", { bubbles: true, cancelable: true, composed: true }))",
+        ),
+        ("closed", CLOSED),
+    ] {
         let mut face = context.open(start)?;
         face.until("document.querySelector(\"#at\")?.innerText", |at| {
             at == "start"
         })?;
-        face.evaluate(&format!(
-            "globalThis.stayed = true; document.querySelector(\"#{id}\").click()"
-        ))?;
+        face.evaluate(&format!("globalThis.stayed = true; {click}"))?;
         face.until("document.querySelector(\"#at\")?.innerText", |at| at == "x")?;
         face.is("typeof stayed", &json!("undefined"))
             .map_err(|error| format!("{id}: {error}"))?;
