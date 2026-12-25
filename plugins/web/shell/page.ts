@@ -7,7 +7,8 @@ interface Page {
   readonly version: string;
   readonly capabilities: readonly string[];
   readonly styles: readonly string[];
-  readonly shown: readonly Pick<Entry, "name" | "face">[];
+  readonly shown: readonly string[];
+  readonly catalog: readonly Entry[];
 }
 
 const element = (selector: string): Element => {

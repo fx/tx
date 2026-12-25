@@ -30,4 +30,4 @@ const catalog = (installed: Installed): readonly Entry[] =>
     };
   });
 
-export { address, catalog, served };
+export { address, catalog };

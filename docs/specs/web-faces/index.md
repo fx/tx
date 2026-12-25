@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. Nothing else described here is implemented yet: [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the palette, `usePlugins` and `useCommands`. Its launcher's face, its example `notes` and `tx web types` are not implemented yet.
 
 ## Background
 
@@ -241,7 +241,7 @@ export function useLive<T>(
 This is for the page of a face, once its shell runs. The list of faces, and a page that says why a face is not served, are plain documents, current when loaded.
 
 - A shown page MUST learn of a change in what is installed without asking again. `tx.plugins.list` in a face answers from the same knowledge.
-- A hidden page MUST hold no connection for this once it knows what is installed, and MUST learn what is installed now when it is shown again.
+- A page MUST know what is installed from the moment it is loaded, without asking. A hidden page MUST hold no connection for this, one opened hidden included, and MUST learn what is installed now when it is shown.
 - When the module or a style sheet of the open face or of a provider in its page has moved to another commit, or the face or such a provider is no longer served, the page MUST show a notice with a button that loads it again. It MUST NOT load itself again, since the user may be typing.
 
 #### Scenario: An update while a page is open
@@ -267,8 +267,10 @@ This is for the page of a face, once its shell runs. The list of faces, and a pa
 
 ### The Palette
 
-- Ctrl+K, or ⌘K, MUST open a dialog in the page of every served face, unless the face has prevented that key press. It lists the plugins with a served face and the commands the open face offers; typing narrows both, and Enter opens the plugin or runs the command. Escape closes it.
-- `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted.
+- Ctrl+K, or ⌘K, MUST open a dialog in the page of every served face, one that failed or offers modules only included, unless the face has prevented that key press or stopped it on its way to the window. With Alt or Shift the key is the face's.
+- It MUST list the commands the open face offers and then the plugins with a served face, in the order of `tx.plugins.list` and with their descriptions, whatever the open plugin declares. Typing MUST narrow both by name and description, as [Dialogs: Filtering](../dialogs/index.md#filtering) states for cells. It MUST say so when nothing matches.
+- Enter, or a click, MUST close it and then open the plugin or run the command. Escape MUST close it. Either way the focus and the selection MUST first be again what they were. While it is open, key presses in it MUST NOT reach the face's own listeners, except those the face has set for the capture phase.
+- `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted, and the `run` of its last render is the one called. `usePlugins` MUST have the whole list on the first render, MUST return the same frozen array until something in it changes, and MUST refuse while rendering, with the error of `tx.plugins.list`, when the face's plugin does not declare `plugins`.
 
 ```ts
 type Plugin = PluginInfo & { readonly face: boolean };
@@ -328,7 +330,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 
 - The standard marketplace is not a catalog. It lists no other marketplace and recommends none, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 - A page offers one version of React, and one of `tx:web`: those the running `web` carries.
-- Browsers open at most six connections to one plain-HTTP server, over all tabs. A shown page holds one, and one more for each `watch`, which a page hidden while it opens keeps until it has opened, so a few windows side by side can leave none for anything else. A proxy that offers HTTP/2 lifts this.
+- Browsers open at most six connections to one plain-HTTP server, over all tabs. A shown page holds one, a hidden one none, and each `watch` one more, which a page hidden while it opens keeps until it has opened, so a few windows side by side can leave none for anything else. A proxy that offers HTTP/2 lifts this.
 - A change to a live marketplace's files is not announced, since their addresses stay the same.
 - The relay offers no cookies, no WebSockets and no streamed request bodies.
 - The server speaks plain HTTP. TLS and signing in belong to a proxy.

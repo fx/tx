@@ -1,7 +1,7 @@
 import { located } from "./address.ts";
-import { known } from "./events.ts";
 import { fetching } from "./fetch.ts";
 import { page } from "./page.ts";
+import { plugins } from "./plugins.ts";
 import { demand, refused } from "./refusal.ts";
 import { storage } from "./storage.ts";
 import { navigate } from "./web.tsx";
@@ -65,16 +65,8 @@ const write = (text: string): void => {
 
 const list = async (): Promise<readonly PluginInfo[]> => {
   demand("plugins");
-  const catalog = await known();
-  return Object.freeze(
-    catalog.map(({ name, marketplace, description, entry }) =>
-      Object.freeze({
-        name,
-        marketplace,
-        ...(description !== undefined && { description }),
-        entry,
-      }),
-    ),
+  return await Promise.resolve(
+    Object.freeze(plugins().map(({ face: _, ...plugin }) => Object.freeze(plugin))),
   );
 };
 

@@ -2,12 +2,13 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { Boundary } from "./boundary.tsx";
 import { Check } from "./check.tsx";
-import { attend } from "./events.ts";
+import { attend, subscribe } from "./events.ts";
 import { said } from "./failure.ts";
 import { end, renew } from "./life.ts";
 import { follow } from "./links.ts";
 import { Notice } from "./notice.tsx";
 import { element, page } from "./page.ts";
+import { listen } from "./palette.tsx";
 import { provide } from "./tx.ts";
 import { compare } from "./update.ts";
 
@@ -46,7 +47,9 @@ const mount = (module: Module): void => {
 };
 
 provide();
-attend(compare);
+subscribe(compare);
+attend();
+listen();
 
 try {
   const sheets = page.styles.map(sheet);

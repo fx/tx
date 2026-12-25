@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::{
     support::{Sandbox, plugin},
     web::{IMPORT_MAP, Web, vendored},
+    web_events::Events,
 };
 
 const PAGE: &str = "<script type=\"application/json\" id=\"tx-page\">";
@@ -74,20 +75,8 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
                 offered("widgets.css"),
                 format!("/-/m/tools/{tools}/notes.css"),
             ],
-            "shown": [
-                { "name": "base", "face": {
-                    "module": offered(module),
-                    "styles": [offered("shared.css"), offered("base%09%0A%0D %231.css")],
-                } },
-                { "name": "widgets", "face": {
-                    "module": offered("widgets.ts"),
-                    "styles": [offered("widgets.css")],
-                } },
-                { "name": "notes", "face": {
-                    "module": format!("/-/m/tools/{tools}/notes.ts"),
-                    "styles": [format!("/-/m/tools/{tools}/notes.css")],
-                } },
-            ],
+            "shown": ["base", "widgets", "notes"],
+            "catalog": Events::open(&web).catalog(),
         })
     );
     let policy = reply
@@ -111,6 +100,41 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
         let status = if path.contains("%2F") { 404 } else { 200 };
         assert_eq!(web.get(&path).status, status, "{path}");
     }
+}
+
+#[test]
+fn the_page_holds_what_is_installed_and_no_description_ends_its_data() {
+    let (sandbox, _) = Sandbox::with_web();
+    let commit = sandbox.cloned(
+        "tools",
+        r#"{"name": "notes", "web": {"module": "notes.ts", "styles": ["notes.css"]}, "description": "Keeps </script><script>caf\u00e9"},
+           {"name": "clock", "entry": "notes.ts", "home": true}"#,
+        &[("notes.ts", ""), ("notes.css", "")],
+    );
+    let web = Web::local(sandbox);
+    let reply = web.page("/notes");
+    assert_eq!(reply.text().matches("</script>").count(), 3, "{reply:?}");
+    let page: Value = serde_json::from_str(&reply.script(PAGE)).expect("JSON");
+    let own = |entry: &&Value| entry["marketplace"] == "tools";
+    let catalog = page["catalog"].as_array().expect("a catalog");
+    assert_eq!(
+        json!(catalog.iter().filter(own).collect::<Vec<_>>()),
+        json!([
+            {
+                "name": "notes",
+                "marketplace": "tools",
+                "description": "Keeps </script><script>caf\u{e9}",
+                "entry": false,
+                "home": false,
+                "face": {
+                    "module": format!("/-/m/tools/{commit}/notes.ts"),
+                    "styles": [format!("/-/m/tools/{commit}/notes.css")],
+                },
+            },
+            { "name": "clock", "marketplace": "tools", "entry": true, "home": true },
+        ])
+    );
+    assert_eq!(page["catalog"], Events::open(&web).catalog());
 }
 
 const ADDRESSES: &str = "import { address, addressed } from \"./path.ts\";\n\ntx.command(({ args: [path = \"\", ...args], out }) => {\n  if (args.length > 0) {\n    out(address(args, path));\n  } else {\n    out(JSON.stringify(addressed(path)));\n  }\n});\n";

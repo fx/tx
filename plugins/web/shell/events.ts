@@ -1,24 +1,27 @@
+import { page } from "./page.ts";
 import { retrying } from "./retry.ts";
 import { shown, watching } from "./shown.ts";
 import type { Entry } from "./wire.ts";
 
 type Catalog = readonly Entry[];
 
-const first = Promise.withResolvers<Catalog>();
-let latest: Catalog | undefined;
+const subscribers = new Set<() => void>();
+let latest: Catalog = page.catalog;
 let source: EventSource | undefined;
 
-const known = async (): Promise<Catalog> => latest ?? (await first.promise);
+const known = (): Catalog => latest;
 
-const attend = (told: (catalog: Catalog) => void): void => {
+const subscribe = (told: () => void): (() => void) => {
+  subscribers.add(told);
+  return () => {
+    subscribers.delete(told);
+  };
+};
+
+const attend = (): void => {
   const close = (): void => {
     source?.close();
     retry.stopped();
-  };
-  const rest = (): void => {
-    if (!shown() && latest !== undefined) {
-      close();
-    }
   };
   const open = (): void => {
     close();
@@ -26,9 +29,9 @@ const attend = (told: (catalog: Catalog) => void): void => {
     source.addEventListener("open", retry.opened);
     source.addEventListener("message", ({ data }: MessageEvent<string>) => {
       latest = JSON.parse(data) as Catalog;
-      first.resolve(latest);
-      told(latest);
-      rest();
+      for (const told of subscribers) {
+        told();
+      }
     });
     source.addEventListener("error", () => {
       source?.close();
@@ -36,14 +39,15 @@ const attend = (told: (catalog: Catalog) => void): void => {
     });
   };
   const retry = retrying(open);
-  watching(() => {
+  const look = (): void => {
     if (shown()) {
       open();
     } else {
-      rest();
+      close();
     }
-  });
-  open();
+  };
+  watching(look);
+  look();
 };
 
-export { attend, known };
+export { attend, known, subscribe };
