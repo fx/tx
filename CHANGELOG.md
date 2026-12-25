@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.6.0](https://github.com/fx/tx/compare/v3.5.0...v3.6.0) (2026-12-25)
+
+
+### Features
+
+* **plugins:** give a served face its page, links and tx:web ([#216](https://github.com/fx/tx/issues/216)) ([00a99a1](https://github.com/fx/tx/commit/00a99a1b26c8bab0919c39810fe765c1c0124ea8))
+* **plugins:** make the repository a marketplace with a launcher ([#208](https://github.com/fx/tx/issues/208)) ([744b3ff](https://github.com/fx/tx/commit/744b3ffc49964acacbe8b8ac1a5dfcd2109f2328))
+* **plugins:** offer tx web in the standard marketplace ([#219](https://github.com/fx/tx/issues/219)) ([9f75a92](https://github.com/fx/tx/commit/9f75a928da606e3ef60360a4a69e4d510090a8c0))
+* **plugins:** say why a web face cannot be loaded ([#217](https://github.com/fx/tx/issues/217)) ([73b1a67](https://github.com/fx/tx/commit/73b1a67549dca10f45777b334c26f3671285200a))
+* **plugins:** serve plugins' faces and files with tx web ([#213](https://github.com/fx/tx/issues/213)) ([1d4bdb7](https://github.com/fx/tx/commit/1d4bdb7caefa6d2904442b2fdd211a50c2dabc8c))
+
+
+### Bug Fixes
+
+* **drive:** send a command's reply before tx exits ([#214](https://github.com/fx/tx/issues/214)) ([8bf4f3d](https://github.com/fx/tx/commit/8bf4f3d3f205d1f8b0afecdc1151797b04b3b131))
+* **plugins:** give a listener "/" for a whole URL without a path ([#215](https://github.com/fx/tx/issues/215)) ([be64b6d](https://github.com/fx/tx/commit/be64b6dca6a896612cb8194f7f1e3328e0cf99ad))
+* **ui:** act at once on what a plugin asks as a select submits ([#218](https://github.com/fx/tx/issues/218)) ([5b05baa](https://github.com/fx/tx/commit/5b05baa5bc511760984d5e9f32ecf2c1767e565a))
+* **updates:** select past a tip that declares unknown capabilities ([#220](https://github.com/fx/tx/issues/220)) ([d322d0f](https://github.com/fx/tx/commit/d322d0fd2897521568ea8b40746f21639dd86f3c))
+
 ## [3.5.0](https://github.com/fx/tx/compare/v3.4.0...v3.5.0) (2026-12-25)
 
 
