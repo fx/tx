@@ -15,7 +15,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         undeclared,
     ),
     (
-        "tx refuses by name what a browser does not provide, tx.use, and the fetch and storage a face or its provider declares",
+        "tx refuses by name what a browser does not provide and tx.use",
         unprovided,
     ),
     (
@@ -79,7 +79,7 @@ export const refused = async () => {
     Object.entries(value).flatMap(([name, member]) =>
       typeof member === "object" ? each(member, `${path}${name}.`)
         : typeof member === "function" ? [[`${path}${name}`, () => member({})] as const] : []);
-  const offered = /^(browse|clipboard|plugins|sleep|use)/;
+  const offered = /^(browse|clipboard|fetch|plugins|sleep|storage|use)/;
   const calls = each(tx, "").filter(([name]) => !offered.test(name));
   return Object.fromEntries(await Promise.all(calls.map(async ([name, call]) => [name, await outcome(call)])));
 };
@@ -116,8 +116,6 @@ pub fn write_granted(root: &Path) -> Result<PathBuf, String> {
         { "name": "bare", "web": "bare.ts", "entry": "command.ts", "uses": { "lender": "^1.0.0" } },
         { "name": "lender", "web": "members.ts", "provides": provides, "capabilities": { "browse": true } },
         { "name": "granted", "web": "granted.tsx", "capabilities": all },
-        { "name": "borrower", "web": "granted.tsx", "uses": { "origins": "^1.0.0" } },
-        { "name": "origins", "web": "members.ts", "provides": provides, "capabilities": { "fetch": ["https://example.com"], "storage": true } },
     ] });
     for (name, text) in [
         (".tx/config.json", declared.to_string().as_str()),
@@ -173,35 +171,14 @@ fn unprovided(context: &mut Context<'_>) -> Result<(), String> {
     ] {
         wanted[member] = absent("rejected", member);
     }
-    for (address, storing) in [
-        ("/granted", "tx web does not provide it yet"),
-        (
-            "/borrower",
-            "the plugin has not declared the storage capability, or it was not approved",
-        ),
-    ] {
-        wanted["fetch"] =
-            json!("rejected Error: tx.fetch is refused: tx web does not provide it yet");
-        for member in ["read", "write", "remove", "list"] {
-            let refused = if address == "/granted" {
-                format!("storage.{member}")
-            } else {
-                String::from("storage")
-            };
-            wanted[format!("storage.{member}")] = json!(format!(
-                "rejected Error: tx.{refused} is refused: {storing}"
-            ));
-        }
-        let mut face = context.open(address)?;
-        face.shows("[]")?;
-        face.is("refused()", &wanted)?;
-        face.refused(
-            "tx.use(\"widgets\")",
-            "tx.use is refused: a face imports tx:widgets instead",
-        )?;
-        face.quiet()?;
-    }
-    Ok(())
+    let mut face = context.open("/granted")?;
+    face.shows("[]")?;
+    face.is("refused()", &wanted)?;
+    face.refused(
+        "tx.use(\"widgets\")",
+        "tx.use is refused: a face imports tx:widgets instead",
+    )?;
+    face.quiet()
 }
 
 fn judged(context: &mut Context<'_>) -> Result<(), String> {

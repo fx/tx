@@ -1,10 +1,10 @@
 import { plain, reason, STATUS } from "./answers.ts";
 import { type Credential, credential } from "./credentials.ts";
 import { type Installed, member, state } from "./installed.ts";
-import { canonical, declared, isOrigin, located } from "./origin.ts";
-import { LONGEST, REQUEST, RESPONSE, written } from "./shell/wire.ts";
+import { canonical, declared, located } from "./origin.ts";
+import { isOrigin } from "./shell/origin.ts";
+import { LARGEST, LONGEST, REQUEST, RESPONSE, written } from "./shell/wire.ts";
 
-const LARGEST = 8_388_608;
 const TOGETHER = 67_108_864;
 const DROPPED = new Set(["authorization", "cookie", "proxy-authorization"]);
 const UNDECLARED = "the plugin has not declared the fetch capability, or it was not approved";

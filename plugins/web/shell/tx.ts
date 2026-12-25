@@ -1,26 +1,17 @@
+import { located } from "./address.ts";
+import { fetching } from "./fetch.ts";
 import { page } from "./page.ts";
+import { demand, refused } from "./refusal.ts";
+import { storage } from "./storage.ts";
 import { navigate } from "./web.tsx";
 
 const SCHEMES = ["http:", "https:", "mailto:"];
-const FORBIDDEN_HOST = /[%<>^|]/u;
 const LONGEST_ADDRESS = 2048;
 const SHORTEST_SLEEP = 16;
 const LONGEST_TIMER = 2_147_483_647;
 
-const refused = (member: string, reason: string): Error =>
-  new Error(`tx.${member} is refused: ${reason}`);
-
-const demand = (capability: string): void => {
-  if (!page.capabilities.includes(capability)) {
-    throw refused(
-      capability,
-      `the plugin has not declared the ${capability} capability, or it was not approved`,
-    );
-  }
-};
-
-const unopenable = (address: URL | null): string | undefined => {
-  if (address === null || FORBIDDEN_HOST.test(address.hostname)) {
+const unopenable = (address: URL | undefined): string | undefined => {
+  if (address === undefined) {
     return "it is not an address";
   }
   if (!SCHEMES.includes(address.protocol)) {
@@ -40,7 +31,7 @@ const browse = (url: string): void => {
     throw new TypeError("tx.browse expects a string");
   }
   demand("browse");
-  const address = URL.parse(url);
+  const address = located(url);
   const reason = unopenable(address);
   if (reason !== undefined) {
     throw refused("browse", `the address cannot be opened because ${reason}`);
@@ -116,12 +107,6 @@ const throws = (member: string) => (): never => {
 
 const rejects = (member: string) => (): Promise<never> => Promise.reject(unprovided(member));
 
-const later = (member: string, capability: string) => (): Promise<never> =>
-  new Promise((_, reject) => {
-    demand(capability);
-    reject(refused(member, "tx web does not provide it yet"));
-  });
-
 const use = (provider: string): never => {
   throw refused("use", `a face imports tx:${provider} instead`);
 };
@@ -138,13 +123,8 @@ const api: Tx & Readonly<Record<string, unknown>> = {
   grid: Object.freeze({ print: throws("grid.print"), select: rejects("grid.select") }),
   clipboard: Object.freeze({ write }),
   browse,
-  storage: Object.freeze({
-    read: later("storage.read", "storage"),
-    write: later("storage.write", "storage"),
-    remove: later("storage.remove", "storage"),
-    list: later("storage.list", "storage"),
-  }),
-  fetch: later("fetch", "fetch"),
+  storage,
+  fetch: fetching,
   listen: rejects("listen"),
   exec: rejects("exec"),
   spawn: rejects("spawn"),

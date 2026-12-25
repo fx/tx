@@ -3,17 +3,26 @@ import { CSS, kept, place, SCRIPT } from "./files.ts";
 import { file, type Installed, revision } from "./installed.ts";
 
 const MODULES = [
+  "address.ts",
   "boundary.tsx",
   "check.tsx",
+  "chunks.ts",
   "failure.ts",
+  "fetch.ts",
   "links.ts",
   "main.tsx",
   "notice.tsx",
+  "origin.ts",
   "page.ts",
   "path.ts",
+  "plain.ts",
+  "refusal.ts",
   "routes.ts",
+  "storage.ts",
+  "stream.ts",
   "tx.ts",
   "web.tsx",
+  "wire.ts",
 ];
 
 interface Vendored {

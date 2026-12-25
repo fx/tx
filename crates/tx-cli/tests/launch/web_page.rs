@@ -62,6 +62,7 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
     assert_eq!(
         serde_json::from_str::<Value>(&page).expect("JSON"),
         json!({
+            "marketplace": "tools",
             "plugin": "notes",
             "module": format!("/-/m/tools/{tools}/notes.ts"),
             "version": env!("CARGO_PKG_VERSION"),

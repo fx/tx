@@ -137,9 +137,16 @@ struct Written<'a> {
 
 impl Written<'_> {
     fn note(&mut self, path: &str, signatures: &[TSSignature<'_>]) {
-        for signature in signatures {
-            let TSSignature::TSPropertySignature(property) = signature else {
-                continue;
+        for (index, signature) in signatures.iter().enumerate() {
+            let property = match signature {
+                TSSignature::TSPropertySignature(property) => property,
+                TSSignature::TSCallSignatureDeclaration(call) => {
+                    let written = call.span().source_text(self.source);
+                    self.members
+                        .insert(format!("{path}({index})"), written.to_owned());
+                    continue;
+                }
+                _ => continue,
             };
             let name = property.key.static_name().expect("a named member");
             let path = format!("{path}.{}", name.display());
@@ -163,6 +170,14 @@ impl Written<'_> {
     }
 }
 
+const SHARED: [&str; 5] = [
+    "FetchChunk",
+    "FetchRequest",
+    "FetchResponse",
+    "FetchStream",
+    "PluginInfo",
+];
+
 fn written(file: &str) -> BTreeMap<String, String> {
     let source = fs::read_to_string(api().join(file)).expect("the declarations are read");
     let allocator = Allocator::default();
@@ -173,7 +188,7 @@ fn written(file: &str) -> BTreeMap<String, String> {
         interfaces: interfaces(&parsed.program),
         members: BTreeMap::new(),
     };
-    for name in ["Tx", "PluginInfo"] {
+    for name in SHARED.into_iter().chain(["Tx"]) {
         let interface = written.interfaces[name];
         written.note(name, &interface.body.body);
     }
@@ -240,21 +255,31 @@ fn declarations_and_host_agree() {
 fn a_face_is_given_the_members_it_shares_with_a_plugin_under_the_same_declarations() {
     let shared = written("../web/types/face.d.ts");
     let mut whole = written("tx.d.ts");
-    whole.retain(|path, _| path.starts_with("PluginInfo.") || shared.contains_key(path));
+    whole.retain(|path, _| {
+        let interface = path.split('.').next().unwrap_or_default();
+        SHARED.contains(&interface) || path.starts_with("Tx.fetch") || shared.contains_key(path)
+    });
     assert_eq!(shared, whole);
-    let names: Vec<&str> = shared.keys().map(String::as_str).collect();
+    let names: Vec<&str> = shared
+        .keys()
+        .map(String::as_str)
+        .filter(|name| name.starts_with("Tx."))
+        .collect();
     assert_eq!(
         names,
         [
-            "PluginInfo.description",
-            "PluginInfo.entry",
-            "PluginInfo.marketplace",
-            "PluginInfo.name",
             "Tx.browse",
             "Tx.clipboard.write",
+            "Tx.fetch(0)",
+            "Tx.fetch(1)",
+            "Tx.fetch(2)",
             "Tx.plugins.list",
             "Tx.plugins.open",
             "Tx.sleep",
+            "Tx.storage.list",
+            "Tx.storage.read",
+            "Tx.storage.remove",
+            "Tx.storage.write",
             "Tx.version",
         ]
     );

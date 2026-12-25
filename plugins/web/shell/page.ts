@@ -1,4 +1,5 @@
 interface Page {
+  readonly marketplace: string;
   readonly plugin: string;
   readonly module: string;
   readonly version: string;

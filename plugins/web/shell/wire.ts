@@ -1,6 +1,7 @@
 const REQUEST = "tx-request";
 const RESPONSE = "tx-response";
 const LONGEST = 32_768;
+const LARGEST = 8_388_608;
 const BEYOND = /[\u007f-\u{10ffff}]/gu;
 const HEX = 16;
 const DIGITS = 4;
@@ -13,4 +14,4 @@ const escaped = (character: string): string =>
 
 const written = (value: unknown): string => JSON.stringify(value).replace(BEYOND, escaped);
 
-export { escaped, LONGEST, REQUEST, RESPONSE, written };
+export { escaped, LARGEST, LONGEST, REQUEST, RESPONSE, written };
