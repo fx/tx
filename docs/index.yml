@@ -761,3 +761,10 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0091"]
+  - id: "0094"
+    name: narrow-a-request-to-given-origins
+    path: changes/0094-narrow-a-request-to-given-origins.md
+    description: Let a fetch request give the origins it may reach, out of those the plugin is approved for, and hold its URL and every redirect followed to them
+    spec: plugin-system
+    status: draft
+    depends_on: ["0065", "0073"]
