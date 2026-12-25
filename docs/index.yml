@@ -821,3 +821,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0095", "0096", "0098", "0099"]
+  - id: "0101"
+    name: select-past-unknown-capabilities
+    path: changes/0101-select-past-unknown-capabilities.md
+    description: Read the range and release history of a marketplace's newest manifest before the rest of it, so a tx outside that range gets the commit named for it whatever else the manifest declares
+    spec: updates
+    status: complete
+    depends_on: ["0058"]
