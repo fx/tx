@@ -34,6 +34,10 @@ specs:
     path: specs/updates/
     description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited.
     status: active
+  - name: web-faces
+    path: specs/web-faces/
+    description: The standard marketplace this repository publishes, with its launcher and the versions of tx it supports.
+    status: active
 
 changes:
   - id: "0001"
@@ -768,3 +772,10 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0065", "0073"]
+  - id: "0095"
+    name: ship-a-standard-marketplace
+    path: changes/0095-ship-a-standard-marketplace.md
+    description: Make this repository a marketplace that tx marketplace add fx/tx installs, with a launcher, and name the command where nothing claims the home screen
+    spec: web-faces
+    status: draft
+    depends_on: ["0052", "0086"]
