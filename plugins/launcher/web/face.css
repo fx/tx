@@ -36,8 +36,6 @@ body {
 
 .launcher-list {
   margin: 1rem 0;
-  padding: 0;
-  list-style: none;
 }
 
 .launcher-link {
@@ -52,7 +50,7 @@ body {
   text-decoration: underline;
 }
 
-.launcher-link[aria-current="true"] {
+.launcher-link[aria-selected="true"] {
   background: var(--tx-foreground);
   color: var(--tx-background);
 }

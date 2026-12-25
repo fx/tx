@@ -10,7 +10,7 @@ use crate::fixtures::write;
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
-        "the launcher's face lists the plugins with a served face in order, itself left out, narrows them by name and description, and opens one by key and by click",
+        "the launcher's face lists the plugins with a served face in order, itself left out, narrows them by name and description, tells a screen reader the active one, and opens one by key and by click",
         listed,
     ),
     (
@@ -20,7 +20,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
 ];
 
 const ROWS: &str = "[...document.querySelectorAll(\".launcher-link\")].map((link) => [link.getAttribute(\"href\"), ...[...link.children].map(({ innerText }) => innerText)])";
-const ACTIVE: &str = "[...document.querySelectorAll(\".launcher-link[aria-current=true]\")].map((link) => link.getAttribute(\"href\"))";
+const ACTIVE: &str = "((named) => [...document.querySelectorAll(\".launcher-link[aria-selected=true]\")].map((row) => row === named && row.getAttribute(\"href\")))(document.getElementById(document.querySelector(\"[role=combobox]\")?.getAttribute(\"aria-activedescendant\")))";
 const FACE: &str = "export default () => \"opened\";\n";
 
 pub fn bare(root: &Path) -> PathBuf {
@@ -111,7 +111,9 @@ fn listed(context: &mut Context<'_>) -> Result<(), String> {
         face.key("ArrowDown", 0)?;
         face.is(ACTIVE, &json!([active]))?;
     }
+    face.chosen(&["plain"])?;
     face.types("APPLE")?;
+    face.chosen(&["apple Peels fruit"])?;
     face.is(ROWS, &json!([apple, orchard]))?;
     face.is(ACTIVE, &json!(["/apple"]))?;
     face.evaluate("document.execCommand(\"insertText\", false, \"\u{85}\")")?;
@@ -123,6 +125,7 @@ fn listed(context: &mut Context<'_>) -> Result<(), String> {
         "document.querySelector(\"[role=status]\").innerText",
         &json!("no match"),
     )?;
+    face.chosen(&[])?;
     face.key("Enter", 0)?;
     face.is("location.pathname", &json!("/launcher"))?;
     face.quiet()?;

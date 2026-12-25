@@ -3,6 +3,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -54,13 +55,18 @@ const useActive = (plugins: readonly Plugin[]): Active => {
   };
 };
 
+const identified = (list: string, { name }: Plugin): string => `${list}-${name}`;
+
 const Link = ({
-  plugin: { name, description },
+  list,
+  plugin,
   active,
 }: {
+  readonly list: string;
   readonly plugin: Plugin;
   readonly active: boolean;
 }): ReactNode => {
+  const { name, description } = plugin;
   const link = useRef<HTMLAnchorElement>(null);
   useLayoutEffect(() => {
     if (active) {
@@ -68,16 +74,22 @@ const Link = ({
     }
   }, [active]);
   return (
-    <li>
-      <a className="launcher-link" href={href([], name)} aria-current={active} ref={link}>
-        <span>{name}</span>
-        <span className="launcher-description">{description}</span>
-      </a>
-    </li>
+    <a
+      className="launcher-link"
+      role="option"
+      id={identified(list, plugin)}
+      href={href([], name)}
+      aria-selected={active}
+      ref={link}
+    >
+      <span>{name}</span>
+      <span className="launcher-description">{description}</span>
+    </a>
   );
 };
 
 const List = ({ plugins }: { readonly plugins: readonly Plugin[] }): ReactNode => {
+  const list = useId();
   const [text, setText] = useState("");
   const shown = narrowed(plugins, text);
   const { active, first, move } = useActive(shown);
@@ -101,6 +113,11 @@ const List = ({ plugins }: { readonly plugins: readonly Plugin[] }): ReactNode =
     <>
       <input
         className="launcher-filter"
+        role="combobox"
+        aria-expanded={active !== undefined}
+        aria-controls={list}
+        aria-autocomplete="list"
+        aria-activedescendant={active && identified(list, active)}
         aria-label={LABEL}
         placeholder={LABEL}
         autoComplete="off"
@@ -110,11 +127,11 @@ const List = ({ plugins }: { readonly plugins: readonly Plugin[] }): ReactNode =
         onChange={typed}
         onKeyDown={pressed}
       />
-      <ul className="launcher-list">
+      <div className="launcher-list" role="listbox" id={list} aria-label={TITLE}>
         {shown.map((plugin) => (
-          <Link key={plugin.name} plugin={plugin} active={plugin === active} />
+          <Link key={plugin.name} list={list} plugin={plugin} active={plugin === active} />
         ))}
-      </ul>
+      </div>
       {active === undefined && <p role="status">{NONE}</p>}
     </>
   );
