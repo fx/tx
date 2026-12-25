@@ -26,7 +26,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         told,
     ),
     (
-        "the form of notes keeps its text when a note is not added, sends it once and is empty afterwards",
+        "the form of notes keeps its text when a note is refused or no answer comes, saying which, sends it once and is empty afterwards",
         kept,
     ),
     (
@@ -40,14 +40,14 @@ const ANOTHER_LOOPBACK_NETWORK: u8 = 0x80;
 const LIST: &str =
     "[...document.querySelectorAll(\".notes li\")].map(({ innerText }) => innerText)";
 const EMPTY: &str = "document.querySelector(\".notes\")?.innerText.includes(\"No notes yet.\")";
-const ALERT: &str = "document.querySelector(\".notes > [role=alert]\")?.innerText ?? null";
-const REFUSAL: &str = "document.querySelector(\".notes form [role=alert]\")?.innerText ?? null";
+const ALERT: &str = "document.querySelectorAll(\".notes > [role=alert]\")[1]?.innerText ?? null";
+const REFUSAL: &str = "document.querySelectorAll(\".notes > [role=alert]\")[0]?.innerText ?? null";
 const FIELD: &str = "document.querySelector(\".notes input\").value";
 const FOCUS: &str = "document.querySelector(\".notes input\").focus()";
-const COMMAND: &str = "Run tx notes serve on the machine that runs tx web.";
+const COMMAND: &str = "Run tx notes serve on the machine that runs tx web";
 const NEXT: &str = "advance(waits()[0])";
 const COUNTED: &str = "{ const send = fetch; globalThis.followed = 0; globalThis.asking = 0; globalThis.fetch = async (address, options) => { const watching = options?.headers?.[\"tx-request\"]?.includes(\"/changes\"); asking += 1; const answer = await send(address, options); if (!watching) { await answer.clone().arrayBuffer(); } else if (answer.ok) { followed += 1; } asking -= 1; return answer; }; }";
-const HELD: &str = "{ const send = fetch; const { promise, resolve } = Promise.withResolvers(); globalThis.sent = 0; globalThis.release = resolve; globalThis.fetch = async (address, options) => { if (options?.headers?.[\"tx-request\"]?.includes(\"/add\")) { sent += 1; await promise; } return send(address, options); }; }";
+const HELD: &str = "{ const send = fetch; const { promise, resolve } = Promise.withResolvers(); globalThis.sent = 0; globalThis.release = resolve; globalThis.fetch = async (address, options) => { const adding = options?.headers?.[\"tx-request\"]?.includes(\"/add\"); if (adding) { sent += 1; await promise; } const answer = await send(address, options); if (adding && globalThis.lost) { throw new TypeError(\"lost\"); } return answer; }; }";
 
 fn address() -> String {
     let [_, high, middle, low] = process::id().to_be_bytes();
@@ -161,21 +161,21 @@ fn stopped(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = context.on(&session);
     face.press(".notes > button")?;
     face.becomes(EMPTY, &json!(true))?;
-    face.holds(ALERT, &Value::Null)?;
+    face.holds(ALERT, &json!(""))?;
     face.note("milk")?;
     face.becomes(LIST, &json!(["milk"]))?;
     face.evaluate(NEXT)?;
     face.becomes(IDLE, &json!([1, 0, 0]))?;
     drop(server);
     face.becomes(IDLE, &json!([1, 0, 1]))?;
-    face.holds(ALERT, &Value::Null)?;
+    face.holds(ALERT, &json!(""))?;
     face.evaluate(NEXT)?;
     face.names_the_command(ALERT)?;
     face.becomes(IDLE, &json!([1, 0, 1]))?;
     let _server = Server::start(context)?;
     let mut face = context.on(&session);
     face.evaluate(NEXT)?;
-    face.becomes(ALERT, &Value::Null)?;
+    face.becomes(ALERT, &json!(""))?;
     face.becomes(EMPTY, &json!(true))?;
     face.becomes(IDLE, &json!([2, 0, 0]))?;
     face.unlogged()
@@ -204,19 +204,24 @@ fn kept(context: &mut Context<'_>) -> Result<(), String> {
     face.names_the_command(ALERT)?;
     face.note("milk")?;
     face.names_the_command(REFUSAL)?;
+    face.holds(
+        &format!("({REFUSAL}).includes(\"was not added\")"),
+        &json!(false),
+    )?;
     face.holds(FIELD, &json!("milk"))?;
     let _server = Server::start(context)?;
     let mut face = context.on(&session);
     face.key("Enter", 0)?;
     face.becomes(LIST, &json!(["milk"]))?;
     face.becomes(FIELD, &json!(""))?;
-    face.holds(REFUSAL, &Value::Null)?;
+    face.holds(REFUSAL, &json!(""))?;
     face.evaluate(FOCUS)?;
     face.evaluate("document.execCommand(\"insertText\", false, \"a\".repeat(4097))")?;
     face.key("Enter", 0)?;
     face.until(REFUSAL, |said| {
-        said.as_str()
-            .is_some_and(|said| said.contains("at most 4096 bytes"))
+        said.as_str().is_some_and(|said| {
+            said == "The note was not added. A note is at most 4096 bytes long."
+        })
     })?;
     face.holds(&format!("{FIELD}.length"), &json!(4097))?;
     face.holds(LIST, &json!(["milk"]))?;
@@ -231,6 +236,16 @@ fn kept(context: &mut Context<'_>) -> Result<(), String> {
     face.evaluate("release()")?;
     face.becomes(LIST, &json!(["milk", "tea"]))?;
     face.becomes(FIELD, &json!(""))?;
+    face.evaluate("globalThis.lost = true")?;
+    face.note("jam")?;
+    face.until(REFUSAL, |said| {
+        said.as_str().is_some_and(|said| {
+            said.starts_with("No answer came.")
+                && said.ends_with("Look whether the note is in the list before you add it again.")
+        })
+    })?;
+    face.holds(FIELD, &json!("jam"))?;
+    face.becomes(LIST, &json!(["milk", "tea", "jam"]))?;
     face.quiet()
 }
 

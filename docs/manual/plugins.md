@@ -2019,7 +2019,14 @@ The page has one React and one copy of each module, so hooks and context work ac
 
 ### A complete example
 
-The plugin `notes` of the [standard marketplace](#the-standard-marketplace) is a small service with a face: a list, a form and a value that changes elsewhere. Start its server and `tx web`, each in a terminal of its own:
+The plugin `notes` of the [standard marketplace](#the-standard-marketplace) is a small service with a face: a list, a form and a value that changes elsewhere. If you added the marketplace before it had `notes`, get and approve it first:
+
+```sh
+tx update
+tx marketplace approve tx
+```
+
+Start its server and `tx web`, each in a terminal of its own:
 
 ```sh
 tx notes serve
@@ -2123,18 +2130,13 @@ The watcher is added before the function returns, so no note added after the fac
 **The face** asks the server with `tx.fetch`:
 
 ```tsx
-const ask = async (request: FetchRequest): Promise<string> => {
-  const { status, text } = await tx.fetch({ ...request, stream: false }).catch((error: unknown) => {
-    throw new Error(`${STOPPED} (${reason(error)})`, { cause: error });
+const ask = (request: FetchRequest): Promise<FetchResponse> =>
+  tx.fetch({ ...request, stream: false }).catch((error: unknown) => {
+    throw new Error(`${SILENT} (${reason(error)})`, { cause: error });
   });
-  if (status !== OK) {
-    throw new Error(`The server answered with status ${status}: ${text}`);
-  }
-  return text;
-};
 ```
 
-The request goes [through `tx web`](#requests-and-stored-values), which sends it from the machine it runs on. So `127.0.0.1` is that machine, and the face works in a browser on any other machine that reaches `tx web`. `tx notes serve` has to run beside `tx web`. When the request fails, nothing answered, and the message says what to do. An answer with another status than 200 is an error too, and its text says why.
+The request goes [through `tx web`](#requests-and-stored-values), which sends it from the machine it runs on. So `127.0.0.1` is that machine, and the face works in a browser on any other machine that reaches `tx web`. `tx notes serve` has to run beside `tx web`. A request that fails brings no answer. Often the server is not running, so the message says how to start it, and gives the reason for any other case. An answer with another status than 200 is an error too, and its text says why.
 
 The list is a value that [changes elsewhere](#values-that-change-elsewhere):
 
@@ -2157,7 +2159,7 @@ const { value, error, reload } = useLive<readonly Note[]>(
 
 `load` asks for the whole list. `watch` opens the stream, and `useLive` calls `load` for each item that arrives and once when the stream opens. When the server stops, the stream ends and `useLive` tries to open it again after a while. That fails, and `reload` then runs `load`, which fails as well, so `error` tells the user. When the server is back, the stream opens, `load` succeeds and the message goes. The button "Try again" calls `reload` for a user who does not want to wait.
 
-The form keeps what was typed until the note is added:
+The form keeps what was typed until the server has said that the note is added:
 
 ```tsx
 const submitted = async (event: SubmitEvent): Promise<void> => {
@@ -2168,17 +2170,23 @@ const submitted = async (event: SubmitEvent): Promise<void> => {
   setSending(true);
   setProblem("");
   try {
-    await ask({ url: `${SERVER}/add`, method: "POST", body: text });
-    setText("");
-    added();
+    const answer = await ask({ url: `${SERVER}/add`, method: "POST", body: text });
+    if (answer.status === OK) {
+      setText("");
+    } else {
+      setProblem(`${REFUSED} ${answer.text}`);
+    }
   } catch (error) {
-    setProblem(reason(error));
+    setProblem(`${reason(error)} ${LOOK}`);
   }
   setSending(false);
+  reload();
 };
 ```
 
-It is emptied only after a success, and pressing Enter twice does not send the note twice. Messages are in an element with `role="alert"`, so a screen reader reads them out.
+- Only an answer can say that a note was not added. When none came, the server may have added the note before the connection broke. So the message asks the user to look at the list, which `reload` brings up to date if it can.
+- Pressing Enter twice does not send the note twice.
+- Messages are in elements with `role="alert"`, so a screen reader reads them out. The elements are always on the page and only their text changes, since some screen readers miss an alert that appears with its text already in it.
 
 ### Type-check a face
 
