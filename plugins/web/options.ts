@@ -1,7 +1,10 @@
 const ADDRESS = "127.0.0.1:7350";
 const NAME = /^\w[\w-]*(?:\.\w[\w-]*)*$/u;
 
-const USAGE = "usage: tx web [--listen <ip:port>] [--host <name>]...";
+const USAGE = `usage: tx web [--listen <ip:port>] [--host <name>]...
+       tx web credential set <origin> [--header <name>]
+       tx web credential list
+       tx web credential remove <origin>`;
 
 interface Options {
   readonly address: string;

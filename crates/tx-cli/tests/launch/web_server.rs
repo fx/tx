@@ -16,7 +16,7 @@ fn with_notes() -> Sandbox {
 #[test]
 fn the_command_reports_what_it_cannot_use() {
     let (sandbox, _) = Sandbox::with_web();
-    let usage = "usage: tx web [--listen <ip:port>] [--host <name>]...\n";
+    let usage = "usage: tx web [--listen <ip:port>] [--host <name>]...\n       tx web credential set <origin> [--header <name>]\n       tx web credential list\n       tx web credential remove <origin>\n";
     for (args, said) in [
         (&["--bogus"][..], "unknown argument --bogus\n"),
         (&["notes"], "unknown argument notes\n"),

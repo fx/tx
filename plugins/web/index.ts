@@ -1,12 +1,14 @@
 import { read } from "./address.ts";
 import { json, plain, reason, STATUS, sealed } from "./answers.ts";
 import { check } from "./check.ts";
+import { planned } from "./credentials.ts";
 import { faces as list, refusal } from "./documents.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
 import { directory, faces, type Installed, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
 import { face } from "./page.ts";
+import { relay } from "./relay.ts";
 import { shell } from "./shell.ts";
 
 const MALFORMED = 2;
@@ -30,12 +32,24 @@ const page = (installed: Installed, plugin: string, at: string): Answer => {
   return refusal(found.status, plugin, found.lines);
 };
 
+const methods = (kind: string): string => {
+  if (kind === "fetch") {
+    return "POST";
+  }
+  return "GET, HEAD";
+};
+
 const answered = async (
-  url: string,
+  request: Incoming,
   files: Files,
   installed: () => Promise<Installed>,
 ): Promise<Answer> => {
-  const address = read(url);
+  const address = read(request.url);
+  const allow = methods(address.kind);
+  if (!allow.split(", ").includes(request.method)) {
+    const said = allow.replace(",", " and");
+    return plain(STATUS.method, `this address answers only ${said}`, { allow });
+  }
   switch (address.kind) {
     case "start":
       return start(await installed());
@@ -50,6 +64,8 @@ const answered = async (
       const [now, { at, updated }] = await Promise.all([installed(), files]);
       return check(now, address.plugin, at, updated(now));
     }
+    case "fetch":
+      return relay(request, address.plugin, await installed());
     case "plugins":
       return json(STATUS.served, directory(await installed()));
     case "shell":
@@ -61,51 +77,63 @@ const answered = async (
   }
 };
 
-const refused = (
-  { headers: { host }, method }: Incoming,
-  hosts: readonly string[],
-): Answer | undefined => {
+const refused = ({ headers: { host } }: Incoming, hosts: readonly string[]): Answer | undefined => {
   if (!admitted(host, hosts)) {
     return plain(
       STATUS.misdirected,
       "tx web does not answer to this host name; start it with --host <name> to allow one",
     );
   }
-  if (method !== "GET" && method !== "HEAD") {
-    return plain(STATUS.method, "only GET and HEAD are answered", { allow: "GET, HEAD" });
-  }
   return undefined;
 };
 
-tx.command(async (invocation) => {
+const misused = ({ err }: Invocation, problem: string): number => {
+  err(`tx web: ${problem}\n${USAGE}\n`);
+  return MALFORMED;
+};
+
+const serve = async (invocation: Invocation): Promise<number> => {
   const options = parsed(invocation.args);
   if ("problem" in options) {
-    invocation.err(`tx web: ${options.problem}\n${USAGE}\n`);
-    return MALFORMED;
+    return misused(invocation, options.problem);
   }
+  const installed = listing();
+  const files = installed()
+    .then(shell)
+    .catch((error: unknown) => {
+      throw new Error(`the files of web cannot be read: ${reason(error)}`, { cause: error });
+    });
+  files.catch(() => undefined);
+  const answer = async (request: Incoming): Promise<Answer> => {
+    try {
+      return sealed(refused(request, options.hosts) ?? (await answered(request, files, installed)));
+    } catch (error) {
+      invocation.err(`tx web: ${reason(error)}\n`);
+      return sealed(plain(STATUS.failed, "tx web failed to answer; its error output says why"));
+    }
+  };
+  const listener = await tx.listen({ address: options.address, answer });
+  await files;
+  invocation.out(`open http://${listener.address}/ in a browser; stop with Ctrl-C\n`);
+  await listener.wait();
+  return 0;
+};
+
+const keep = (invocation: Invocation, args: readonly string[]): number | Promise<number> => {
+  const plan = planned(args);
+  if ("problem" in plan) {
+    return misused(invocation, plan.problem);
+  }
+  return plan(invocation);
+};
+
+tx.command(async (invocation) => {
+  const [first, ...rest] = invocation.args;
   try {
-    const installed = listing();
-    const files = installed()
-      .then(shell)
-      .catch((error: unknown) => {
-        throw new Error(`the files of web cannot be read: ${reason(error)}`, { cause: error });
-      });
-    files.catch(() => undefined);
-    const answer = async (request: Incoming): Promise<Answer> => {
-      try {
-        return sealed(
-          refused(request, options.hosts) ?? (await answered(request.url, files, installed)),
-        );
-      } catch (error) {
-        invocation.err(`tx web: ${reason(error)}\n`);
-        return sealed(plain(STATUS.failed, "tx web failed to answer; its error output says why"));
-      }
-    };
-    const listener = await tx.listen({ address: options.address, answer });
-    await files;
-    invocation.out(`open http://${listener.address}/ in a browser; stop with Ctrl-C\n`);
-    await listener.wait();
-    return 0;
+    if (first === "credential") {
+      return await keep(invocation, rest);
+    }
+    return await serve(invocation);
   } catch (error) {
     invocation.err(`tx web: ${reason(error)}\n`);
     if (error instanceof TypeError) {

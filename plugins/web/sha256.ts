@@ -117,3 +117,6 @@ export const base64 = (bytes: Uint8Array): string => {
   const missing = (TRIPLE - (bytes.length % TRIPLE)) % TRIPLE;
   return sextets.join("").slice(0, sextets.length - missing) + "=".repeat(missing);
 };
+
+export const hexadecimal = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(HEX).padStart(2, "0")).join("");

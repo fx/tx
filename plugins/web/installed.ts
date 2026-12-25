@@ -20,6 +20,7 @@ interface Plugin {
   readonly uses: readonly string[];
   readonly images: readonly string[];
   readonly capabilities: readonly string[];
+  readonly fetch: true | readonly string[];
 }
 
 interface Installed {
@@ -73,6 +74,9 @@ const origins = (images: unknown): readonly string[] => {
   return listed(images).map(text);
 };
 
+const reached = (fetch: unknown): true | readonly string[] =>
+  fetch === true || listed(fetch).map(text);
+
 const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
   listed(member(marketplace.manifest, "plugins"))
     .map((plugin): Plugin => {
@@ -90,6 +94,7 @@ const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
         uses: Object.keys(member(plugin, "uses") ?? {}),
         images: origins(member(capabilities, "images")),
         capabilities: Object.keys(capabilities),
+        fetch: reached(member(capabilities, "fetch")),
       };
     })
     .filter(({ name }) => NAME.test(name));
@@ -217,4 +222,4 @@ const serves = (installed: Installed, marketplace: string, at: string): boolean 
   );
 
 export type { Installed, Plugin };
-export { directory, faces, file, LIVE, listing, revision, serves, state };
+export { directory, faces, file, LIVE, listing, member, revision, serves, state };

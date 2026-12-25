@@ -42,7 +42,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 **On the wire.** The shell sends every request as `POST /-/fetch/<plugin>`. The header `tx-request` holds `{url, method, headers, origins}` as JSON with every character outside ASCII escaped, and the body is the request's. When the origin answered, the relay answers with status 200, the origin's status and headers, `set-cookie` left out, in `tx-response` in the same form, and its body as it arrives, as `application/octet-stream`. Each of the two headers is at most 32 KiB: the shell rejects a longer request, the relay refuses one with 431 before it parses it, and it answers 502 for an origin's headers that would pass it. Without `tx-response` the answer is the relay's own refusal, with the reason as text, so the two are never confused.
 
-**Reach.** The relay computes the origins from the current listing and passes them as the `origins` of [0094](./0094-narrow-a-request-to-given-origins.md), so the host checks the address and every redirect. When the face gave `origins` too, it passes those in both. When one of the plugins declares `true`, it passes the face's list alone, or none.
+**Reach.** The relay computes the origins from the current listing and passes them as the `origins` of [0094](./0094-narrow-a-request-to-given-origins.md), so the host checks the address and every redirect. When the face gave `origins` too, it passes those in both. When one of the plugins declares `true`, it passes the face's list alone, or none. Origins compare as they do in the host: a declared one as it is written, apart from case, a default port and the form of an IPv6 address, and one the face gave or an address as a URL parser reads it. An address whose origin the relay cannot read is refused with 400, since a credential for it would be missed: the page sends it as a browser writes it.
 
 **Credentials.** Each is one value in the storage of `web`, `{origin, header, value}`, read for each request. Its key is `credential/` and the SHA-256 of the origin in hexadecimal, the origin written in the one form the host compares: lower case, no default port and an IPv6 address in its shortest form. It is a digest since a key has at most 80 bytes; with a key for each, two commands at once lose nothing. The host drops `authorization`, `cookie` and `proxy-authorization` when a redirect changes origin. For a credential in any other header the relay passes that one origin as `origins`, if the list it would pass otherwise allows it, so such a redirect fails.
 
@@ -68,7 +68,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 A `tx` release that has 0094 MUST exist first. The pull request that adds the relay raises the marketplace's range to it, raises its `version` and adds to `versions`, as [Web Faces: The Standard Marketplace](../specs/web-faces/index.md#the-standard-marketplace) requires.
 
-- [ ] Relay, one pull request: `/-/fetch/`, the reach, `tx web credential`, the two capabilities, the range; server tests; the manual's account of credentials and of who can use them
+- [x] Relay, one pull request: `/-/fetch/`, the reach, `tx web credential`, the two capabilities, the range; server tests; the manual's account of credentials and of who can use them
 - [ ] Faces, one pull request: `tx.fetch` and `tx.storage` in the page with their declarations; page tests; the manual's account of both
 
 ## References

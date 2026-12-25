@@ -57,7 +57,7 @@ fn the_repository_s_launcher_claims_the_home_screen_and_declares_plugins_alone()
 }
 
 #[test]
-fn the_repository_s_web_server_picks_its_address_reads_marketplaces_and_declares_nothing_else() {
+fn the_repository_s_web_server_declares_what_serving_and_relaying_need_and_nothing_else() {
     let web = standard()
         .plugins
         .into_iter()
@@ -68,6 +68,8 @@ fn the_repository_s_web_server_picks_its_address_reads_marketplaces_and_declares
         Capabilities {
             listen: Origins::Any,
             marketplaces: true,
+            fetch: Origins::Any,
+            storage: true,
             memory: Some(256),
             ..Capabilities::default()
         }
@@ -76,27 +78,38 @@ fn the_repository_s_web_server_picks_its_address_reads_marketplaces_and_declares
 }
 
 #[test]
-fn the_repository_s_versions_name_the_last_commit_for_the_range_before_web() {
+fn the_repository_s_versions_name_the_last_commits_before_web_and_before_its_relay() {
     let manifest = standard();
     assert!(unsatisfied(&manifest, "3.4.0").is_some());
     assert_eq!(unsatisfied(&manifest, "3.5.0"), None);
     let offered: Vec<_> = manifest
         .versions
         .iter()
-        .filter(|release| {
+        .map(|release| {
             let earlier = Manifest {
                 tx: Some(release.tx.clone()),
                 ..manifest.clone()
             };
-            unsatisfied(&earlier, "3.4.0").is_none()
+            (
+                release.version.to_string(),
+                release.commit.as_str(),
+                unsatisfied(&earlier, "3.4.0").is_none(),
+            )
         })
-        .map(|release| (release.version.to_string(), release.commit.as_str()))
         .collect();
     assert_eq!(
         offered,
-        [(
-            String::from("1.0.0"),
-            "5b05baa5bc511760984d5e9f32ecf2c1767e565a"
-        )]
+        [
+            (
+                String::from("1.1.0"),
+                "bd4a829159f75fe6844d1606786a6e782070651c",
+                false
+            ),
+            (
+                String::from("1.0.0"),
+                "5b05baa5bc511760984d5e9f32ecf2c1767e565a",
+                true
+            )
+        ]
     );
 }

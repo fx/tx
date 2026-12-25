@@ -5,10 +5,13 @@ const STATUS = {
   withheld: 403,
   missing: 404,
   method: 405,
+  large: 413,
   misdirected: 421,
   unparsable: 422,
+  lengthy: 431,
   failed: 500,
   apart: 501,
+  unreached: 502,
   broken: 503,
 } as const;
 
@@ -16,7 +19,7 @@ const CLOSED = "default-src 'none'; frame-ancestors 'none'";
 
 const TEXT = "text/plain; charset=utf-8";
 
-const LARGEST = 32_768;
+const LARGEST = 49_152;
 
 const HEADERS = {
   "cross-origin-resource-policy": "same-origin",

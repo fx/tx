@@ -24,7 +24,7 @@ tx-update = { path = "../tx-update" }
 
 [dev-dependencies]
 base64 = "=0.23.1"
-rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process", "pty", "termios"] }
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "net", "process", "pty", "termios"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
 tempfile = "=3.27.0"
