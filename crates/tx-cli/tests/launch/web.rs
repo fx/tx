@@ -4,6 +4,7 @@ use std::{
     net::TcpStream,
     path::{Path, PathBuf},
     process::ChildStdout,
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -176,6 +177,23 @@ impl Web {
             assert!(started.elapsed() < PATIENCE, "{target}: {reply:?}");
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    pub fn complaint(&mut self) -> String {
+        let child = self.child.0.as_mut().expect("the server runs");
+        let mut errors = child.stderr.take().expect("the errors");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut line = Vec::new();
+            let mut byte = [0];
+            while line.last() != Some(&b'\n') && errors.read_exact(&mut byte).is_ok() {
+                line.extend(byte);
+            }
+            drop(sender.send((line, errors)));
+        });
+        let (line, errors) = receiver.recv_timeout(PATIENCE).expect("a line of errors");
+        child.stderr = Some(errors);
+        String::from_utf8(line).expect("errors of text")
     }
 
     pub fn stopped(mut self) -> String {

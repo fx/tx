@@ -28,23 +28,21 @@ export const events = async (
     waiting.resolve();
   };
   const look = async (): Promise<void> => {
-    try {
-      const now = event(await installed.next());
-      failing = false;
-      if (now !== sent) {
-        due.delete(sent);
-        sent = now;
-        give(now);
-      }
-    } catch (error) {
+    const [now] = await Promise.allSettled([installed.next().then(event)]);
+    if (left) {
+      return;
+    }
+    if (now.status === "rejected") {
       if (!failing) {
-        failing = true;
-        err(`tx web: ${reason(error)}\n`);
+        err(`tx web: ${reason(now.reason)}\n`);
       }
+    } else if (now.value !== sent) {
+      due.delete(sent);
+      sent = now.value;
+      give(sent);
     }
-    if (!left) {
-      look();
-    }
+    failing = now.status === "rejected";
+    look();
   };
   const quiet = async (): Promise<void> => {
     await tx.sleep(QUIET);

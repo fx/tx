@@ -203,7 +203,7 @@ fn a_quiet_stream_gets_comments_and_a_change_gets_the_whole_catalog_again() {
 }
 
 #[test]
-fn a_listing_that_fails_keeps_the_stream_and_is_told_once() {
+fn a_listing_that_fails_is_told_and_keeps_the_stream() {
     let (sandbox, _) = Sandbox::with_web();
     sandbox.cloned("tools", r#"{"name": "notes", "web": "face.ts"}"#, FACE);
     let installed = sandbox.data().join("tx/marketplaces");
@@ -212,19 +212,18 @@ fn a_listing_that_fails_keeps_the_stream_and_is_told_once() {
     symlink(&kept, &installed).expect("a link in their place");
     symlink(&kept, &linked).expect("another");
     fs::write(&blocked, "").expect("a file");
-    let web = Web::local(sandbox);
+    let mut web = Web::local(sandbox);
     let mut events = Events::open(&web);
     let before = faced(&events.catalog(), "notes");
     fs::rename(&blocked, &installed).expect("the marketplaces cannot be read");
-    assert_eq!(events.next(), COMMENT);
+    let said = web.complaint();
+    assert!(said.starts_with("tx web: tx.marketplaces.list"), "{said}");
     let commit = edited(&kept.join("tools"));
     fs::rename(&linked, &installed).expect("the marketplaces are back");
     let after = faced(&events.catalog(), "notes");
     assert_ne!(after, before);
     assert_eq!(after["module"], format!("/-/m/tools/{commit}/face.ts"));
-    let said = web.stopped();
-    assert!(said.starts_with("tx web: tx.marketplaces.list"), "{said}");
-    assert_eq!(said.lines().count(), 1, "{said}");
+    assert_eq!(web.stopped(), "");
 }
 
 const CLOCK: &str = r"
@@ -312,12 +311,16 @@ tx.command(async ({ out }) => {
 });
 "#;
 
-const CLIENTS: &str = r#"import { advance, lists, settled } from "./clock.js";
+const DRIVE: &str = r#"import { advance, lists, settled } from "./clock.js";
 import { events } from "./events.ts";
 import { listing } from "./installed.ts";
 const installed = listing();
 const said = [];
 const told = (what, { got }) => said.push(`${what}: ${got.join(" ")}`);
+const fail = async (index) => {
+  lists[index].reject(new Error(`lost ${index + 1}`));
+  await settled();
+};
 const answer = async (index) => {
   const manifest = { plugins: [{ name: "notes", description: `v${index + 1}` }] };
   lists[index].resolve([{ name: "tools", commit: "", live: false, withheld: [], manifest }]);
@@ -341,6 +344,9 @@ const client = async (err) => {
   await settled();
   return { got, leave: async () => { resolve("left"); await settled(); } };
 };
+"#;
+
+const CLIENTS: &str = r#"
 tx.command(async ({ out, err }) => {
   const [leaving, staying] = [await client(err), await client(err)];
   await answer(0);
@@ -368,6 +374,32 @@ tx.command(async ({ out, err }) => {
   await answer(4);
   await advance(40_000);
   told("staying", staying);
+  said.push(`listings ${lists.length}`);
+  out(said.join("\n"));
+});
+"#;
+
+const FAILURES: &str = r#"
+tx.command(async ({ out }) => {
+  const only = await client((text) => said.push(text.trim()));
+  await answer(0);
+  await advance(2000);
+  await fail(1);
+  await advance(2000);
+  await fail(2);
+  told("failing twice", only);
+  await advance(2000);
+  await answer(3);
+  told("back", only);
+  await advance(2000);
+  await fail(4);
+  await advance(2000);
+  await answer(5);
+  await advance(2000);
+  await only.leave();
+  await fail(6);
+  await advance(2000);
+  told("left", only);
   said.push(`listings ${lists.length}`);
   out(said.join("\n"));
 });
@@ -420,7 +452,7 @@ fn listings_begin_2_seconds_apart_and_never_beside_one_that_runs() {
 #[test]
 fn a_stuck_listing_delays_no_comment_or_end_and_no_stream_goes_back() {
     assert_eq!(
-        simulated(CLIENTS),
+        simulated(&format!("{DRIVE}{CLIENTS}")),
         [
             "before 20 s: v1",
             "after 20 s: v1 : open",
@@ -431,6 +463,21 @@ fn a_stuck_listing_delays_no_comment_or_end_and_no_stream_goes_back() {
             "late: v3 v4",
             "staying: v1 : open : open v2 v4 end",
             "listings 5",
+        ]
+    );
+}
+
+#[test]
+fn listings_that_fail_are_told_once_until_one_succeeds_and_never_for_a_client_that_left() {
+    assert_eq!(
+        simulated(&format!("{DRIVE}{FAILURES}")),
+        [
+            "tx web: lost 2",
+            "failing twice: v1",
+            "back: v1 v4",
+            "tx web: lost 5",
+            "left: v1 v4 v6 end",
+            "listings 7",
         ]
     );
 }
