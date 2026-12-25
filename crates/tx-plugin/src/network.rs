@@ -583,11 +583,11 @@ mod tests {
     };
     use crate::{
         Clock, Identity, Stopping,
-        chunk::CHUNK_BOUND,
+        chunk::{CHUNK_BOUND, HELD_CHUNKS},
         exchange::{Accepted, Form, Opening, Place, Said},
         flow::{Arrival, Flow},
         gzip::{PRESSED_BOUND, noise},
-        perform::{Post, QUEUED_BOUND},
+        perform::Post,
         stop::{Stop, refused_while_stopping},
     };
 
@@ -1022,7 +1022,7 @@ mod tests {
         );
         let chunked = format!(
             "transfer-encoding: chunked\r\n\r\n{}0\r\na: b\r\n\r\n",
-            "1\r\nx\r\n".repeat(QUEUED_BOUND)
+            "1\r\nx\r\n".repeat(HELD_CHUNKS)
         );
         for body in [sized, chunked] {
             let (post, arrivals) = Post::detached();
@@ -1052,17 +1052,17 @@ mod tests {
         porter.reception.held = Reception::default().held;
         run(async {
             let head = "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n";
-            let body = "1\r\nx\r\n".repeat(4 * QUEUED_BOUND);
+            let body = "1\r\nx\r\n".repeat(4 * HELD_CHUNKS);
             let (_client, wire) = wired(format!("{head}{body}")).await;
             let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
             let tap = accepted.tap.as_ref().expect("a body");
             for _ in 0..3 {
-                for _ in 0..QUEUED_BOUND {
+                for _ in 0..HELD_CHUNKS {
                     asked(&arrivals, Flow::Part).await;
                 }
                 settle().await;
                 assert!(arrivals.try_recv().is_err());
-                for _ in 0..QUEUED_BOUND {
+                for _ in 0..HELD_CHUNKS {
                     tap.taken(1);
                 }
             }

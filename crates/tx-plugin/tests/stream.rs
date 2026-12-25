@@ -3,7 +3,7 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     iter,
-    net::{Shutdown, TcpListener, TcpStream},
+    net::{TcpListener, TcpStream},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -17,9 +17,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Engine, Grant, HELD_BOUND, HOPS,
-    Invocation, Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Routed, Streams, Terminal,
-    block_on,
+    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Engine, Grant, HELD_BOUND, HELD_CHUNKS,
+    HOPS, Invocation, Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Routed, Streams,
+    Terminal, block_on,
 };
 
 const SOURCE: &str = r#"
@@ -80,15 +80,6 @@ const orders: Record<string, (order: any) => unknown> = {
       results.checked = total;
     }
     return total;
-  },
-  take: async (order) => {
-    let total = 0;
-    while (total <= order.take) {
-      const step: any = await current.body.next();
-      if (step.done || !placed(total, step.value.bytes)) throw new Error(`the body differs after ${total} bytes`);
-      total += step.value.bytes.length;
-    }
-    return "taken";
   },
   leave: async () => {
     for await (const _ of current.body) break;
@@ -199,6 +190,12 @@ impl Posts {
         while self.count.load(Ordering::SeqCst) < count {
             self.woken();
         }
+    }
+
+    fn rest_at(&self, count: u64) {
+        self.reach(count);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(self.count.load(Ordering::SeqCst), count);
     }
 }
 
@@ -379,7 +376,6 @@ enum Say {
 enum Heard {
     Request(String),
     Stalled(usize),
-    Hung(usize),
     Poured,
     Closed,
 }
@@ -420,6 +416,16 @@ fn placed(index: usize) -> Vec<u8> {
         .collect()
 }
 
+fn tiny(count: usize) -> (Say, Vec<String>) {
+    let mut body = placed(0);
+    body.truncate(count);
+    let texts = body
+        .iter()
+        .map(|byte| char::from(*byte).to_string())
+        .collect();
+    (Say::Raw(body.chunks(1).flat_map(chunk).collect()), texts)
+}
+
 fn carried(sent: usize) -> usize {
     let empty = chunk(&[]).len() + 4;
     let framed = CHUNK_BOUND + empty;
@@ -430,7 +436,7 @@ fn waiting(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
 }
 
-fn pour(mut stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<Heard>) -> bool {
+fn pour(mut stream: &TcpStream, hear: &mpsc::Sender<Heard>) -> bool {
     stream
         .set_write_timeout(Some(Duration::from_secs(1)))
         .expect("a write timeout");
@@ -448,11 +454,6 @@ fn pour(mut stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<
                 }
                 Err(error) if waiting(&error) => {
                     drop(hear.send(Heard::Stalled(carried(sent))));
-                    if said.try_recv().is_ok() {
-                        drop(stream.shutdown(Shutdown::Write));
-                        drop(hear.send(Heard::Hung(carried(sent))));
-                        return false;
-                    }
                 }
                 Err(_) => return false,
             }
@@ -490,7 +491,7 @@ fn speak(stream: &TcpStream, said: &mpsc::Receiver<Say>, hear: &mpsc::Sender<Hea
                 return;
             }
             Ok(Say::Pour) => {
-                if !pour(stream, said, hear) {
+                if !pour(stream, hear) {
                     while !closed(stream) {}
                     drop(hear.send(Heard::Closed));
                     return;
@@ -564,7 +565,7 @@ impl Source {
             let Heard::Stalled(written) = self.heard() else {
                 panic!("the server is held back");
             };
-            if written == last && u64::try_from(written).expect("a size") >= HELD_BOUND {
+            if written == last && written > 0 {
                 return written;
             }
             last = written;
@@ -802,6 +803,24 @@ fn a_server_faster_than_the_plugin_is_held_back_and_its_whole_body_is_read() {
     assert_eq!(source.settled(), Heard::Poured);
 }
 
+#[test]
+fn a_server_sending_tiny_chunks_is_read_only_while_few_enough_wait_for_the_plugin() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    let (body, texts) = tiny(4 * HELD_CHUNKS);
+    source.say(body);
+    source.say(Say::End);
+    let full = 1 + u64::try_from(HELD_CHUNKS).expect("a count");
+    rig.posts.rest_at(full);
+    for (text, posts) in texts.iter().zip(full + 1..).take(3) {
+        assert_eq!(rig.act(&json!({ "next": true })), piece(text));
+        rig.posts.rest_at(posts);
+    }
+    assert_eq!(rig.act(&json!({ "loop": 0 })), json!({ "ok": texts[3..] }));
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
+}
+
 fn parked() -> (Source, Rig) {
     let source = streaming();
     let mut rig = Rig::new(fetching(&source.origin));
@@ -927,14 +946,20 @@ fn a_failure_found_behind_a_chunk_not_yet_delivered_rejects_the_pending_step() {
 
 #[test]
 fn a_connection_dropped_while_reading_is_paused_discards_what_is_held_once_it_is_found() {
-    let (source, mut rig) = parked();
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    let (body, texts) = tiny(HELD_CHUNKS);
+    source.say(body);
+    let full = 1 + u64::try_from(HELD_CHUNKS).expect("a count");
+    rig.arrived(full);
     source.say(Say::Hang);
-    let Heard::Hung(written) = source.settled() else {
-        panic!("the server hangs up");
-    };
-    let past = written - usize::try_from(HELD_BOUND).expect("a size");
-    assert_eq!(rig.act(&json!({ "take": past })), json!({ "ok": "taken" }));
-    source.closed();
+    assert_eq!(
+        source.heard.recv_timeout(PATIENCE),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    assert_eq!(rig.act(&json!({ "next": true })), piece(&texts[0]));
+    rig.posts.reach(full + 1);
     rig.quiet();
     rig.isolate.resume().expect("the failure is taken");
     let failed = rig.act(&json!({ "next": true }));

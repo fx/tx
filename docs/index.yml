@@ -765,6 +765,13 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0091"]
+  - id: "0093"
+    name: bound-the-chunks-a-stream-holds
+    path: changes/0093-bound-the-chunks-a-stream-holds.md
+    description: Stop reading a streamed response while 256 chunks of it wait for the plugin, as at 4 MiB, so a server sending tiny chunks is slowed too
+    spec: plugin-system
+    status: complete
+    depends_on: ["0084", "0085"]
   - id: "0094"
     name: narrow-a-request-to-given-origins
     path: changes/0094-narrow-a-request-to-given-origins.md

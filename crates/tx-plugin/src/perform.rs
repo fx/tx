@@ -37,7 +37,7 @@ use crate::{
     Failure, Listener,
     audio::{Output, Playing},
     block::block_on,
-    chunk::{HELD_BOUND, Splitter},
+    chunk::{HELD_BOUND, HELD_CHUNKS, Piece, Splitter},
     doors::Doors,
     flow::{Arrival, Arrivals, Flow, Tapped, ended, opened},
     served::{Dialect, MODULE_STACK, module},
@@ -313,8 +313,6 @@ struct Cut {
     waker: Option<Waker>,
 }
 
-pub(crate) const QUEUED_BOUND: usize = 256;
-
 #[derive(Default)]
 pub(crate) struct Tap {
     cut: Mutex<Cut>,
@@ -368,7 +366,7 @@ impl Tap {
     pub(crate) async fn below(&self, bound: u64) -> Option<()> {
         self.until(poll_fn(|_| {
             let queued = self.queued.load(Ordering::SeqCst);
-            if self.held.load(Ordering::SeqCst) < bound && queued < QUEUED_BOUND {
+            if self.held.load(Ordering::SeqCst) < bound && queued < HELD_CHUNKS {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -443,6 +441,11 @@ impl Stream<'_> {
         (self.send)(Arrival::new(self.id, flow, outcome));
     }
 
+    fn piece(&self, piece: Piece) {
+        self.tap.queued();
+        self.part(Flow::Part, Ok(piece.delivery()));
+    }
+
     async fn flow(&self, client: &reqwest::Client, request: FetchRequest) -> Result<(), Sent> {
         let (first, hop) = begin(request).map_err(shut)?;
         let Some(reached) = self
@@ -462,14 +465,14 @@ impl Stream<'_> {
         {
             let Some(bytes) = reason(read, &unread).map_err(broken)? else {
                 if let Some(piece) = splitter.finish() {
-                    self.part(Flow::Part, Ok(piece.delivery()));
+                    self.piece(piece);
                 }
                 self.part(Flow::Ended, Ok(ended()));
                 return Ok(());
             };
             self.tap.arrived(bytes.len());
             for piece in splitter.push(&bytes) {
-                self.part(Flow::Part, Ok(piece.delivery()));
+                self.piece(piece);
             }
         }
         Ok(())

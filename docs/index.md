@@ -64,6 +64,7 @@
 | 0090 | [Compress Answers](changes/0090-compress-answers.md) | [Plugin System](specs/plugin-system/) | complete | 0085 |
 | 0091 | [Deliver Waiting Results Before Asking Again](changes/0091-deliver-waiting-results-before-asking-again.md) | [UI](specs/ui/) | complete | 0065, 0075 |
 | 0092 | [Reuse an Unchanged View](changes/0092-reuse-an-unchanged-view.md) | [UI](specs/ui/) | complete | 0091 |
+| 0093 | [Bound the Chunks a Stream Holds](changes/0093-bound-the-chunks-a-stream-holds.md) | [Plugin System](specs/plugin-system/) | complete | 0084, 0085 |
 | 0094 | [Narrow a Request to Given Origins](changes/0094-narrow-a-request-to-given-origins.md) | [Plugin System](specs/plugin-system/) | draft | 0065, 0073 |
 | 0095 | [Ship a Standard Marketplace](changes/0095-ship-a-standard-marketplace.md) | [Web Faces](specs/web-faces/) | draft | 0052, 0086 |
 | 0096 | [Vendor React](changes/0096-vendor-react.md) | [Web Faces](specs/web-faces/) | draft | 0095 |
