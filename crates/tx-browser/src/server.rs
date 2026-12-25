@@ -237,28 +237,40 @@ fn placed(index: usize) -> Vec<u8> {
         .collect()
 }
 
-fn poured(stream: &mut TcpStream, streams: &Streams, path: &str, size: usize) -> bool {
-    if stream.write_all(STREAMED.as_bytes()).is_err() {
-        return false;
-    }
-    for index in 0..size / CHUNK {
-        if stream.write_all(&framed(&placed(index))).is_err() {
-            return false;
-        }
-        record(streams, path, |poured| poured.sent += CHUNK as u64);
-    }
-    true
-}
-
 fn whole(stream: &mut TcpStream, streams: &Streams) {
-    if poured(stream, streams, WHOLE, WHOLE_SIZE) && stream.write_all(b"0\r\n\r\n").is_ok() {
+    if stream.write_all(STREAMED.as_bytes()).is_err() {
+        return;
+    }
+    for index in 0..WHOLE_SIZE / CHUNK {
+        if stream.write_all(&framed(&placed(index))).is_err() {
+            return;
+        }
+        record(streams, WHOLE, |whole| whole.sent += CHUNK as u64);
+    }
+    if stream.write_all(b"0\r\n\r\n").is_ok() {
         record(streams, WHOLE, |whole| whole.ended = true);
     }
 }
 
+fn dripped(stream: &mut TcpStream, streams: &Streams, path: &str, count: usize) -> bool {
+    drop(stream.set_nodelay(true));
+    if stream.write_all(STREAMED.as_bytes()).is_err() {
+        return false;
+    }
+    let body = placed(0);
+    let mut bytes = body.chunks(1).take(count).enumerate();
+    bytes.all(|(index, byte)| {
+        let asked = index == 0 || waited(streams, NUDGE, index - 1);
+        let written = asked && stream.write_all(&framed(byte)).is_ok();
+        if written {
+            record(streams, path, |dripped| dripped.sent += 1);
+        }
+        written
+    })
+}
+
 fn dropped(stream: &mut TcpStream, streams: &Streams) {
-    let held = usize::try_from(tx_plugin::HELD_BOUND).unwrap_or(usize::MAX);
-    if poured(stream, streams, DROPPED, held) && waited(streams, DROPPED, 0) {
+    if dripped(stream, streams, DROPPED, tx_plugin::HELD_CHUNKS) && waited(streams, DROPPED, 0) {
         drop(stream.shutdown(Shutdown::Both));
         record(streams, DROPPED, |dropped| dropped.ended = true);
     }
@@ -275,21 +287,7 @@ fn torn(stream: &mut TcpStream, streams: &Streams) {
 }
 
 fn tiny(stream: &mut TcpStream, streams: &Streams) {
-    drop(stream.set_nodelay(true));
-    if stream.write_all(STREAMED.as_bytes()).is_err() {
-        return;
-    }
-    let body = placed(0);
-    let mut bytes = body.chunks(1).take(TINY_SIZE).enumerate();
-    let written = bytes.all(|(index, byte)| {
-        let asked = index == 0 || waited(streams, TINY, index - 1);
-        let written = asked && stream.write_all(&framed(byte)).is_ok();
-        if written {
-            record(streams, TINY, |tiny| tiny.sent += 1);
-        }
-        written
-    });
-    if written && stream.write_all(b"0\r\n\r\n").is_ok() {
+    if dripped(stream, streams, TINY, TINY_SIZE) && stream.write_all(b"0\r\n\r\n").is_ok() {
         record(streams, TINY, |tiny| tiny.ended = true);
     }
 }
@@ -389,7 +387,7 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
         TORN => return torn(&mut stream, streams),
         TEAR => return release(&mut stream, streams, TORN),
         TINY => return tiny(&mut stream, streams),
-        NUDGE => return release(&mut stream, streams, TINY),
+        NUDGE => return release(&mut stream, streams, NUDGE),
         BURST => return burst(&mut stream, streams),
         RELEASE => return release(&mut stream, streams, BURST),
         _ => {}

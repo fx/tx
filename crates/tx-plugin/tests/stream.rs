@@ -954,6 +954,10 @@ fn a_connection_dropped_while_reading_is_paused_discards_what_is_held_once_it_is
     let full = 1 + u64::try_from(HELD_CHUNKS).expect("a count");
     rig.arrived(full);
     source.say(Say::Hang);
+    assert_eq!(
+        source.heard.recv_timeout(PATIENCE),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
     assert_eq!(rig.act(&json!({ "next": true })), piece(&texts[0]));
     rig.posts.reach(full + 1);
     rig.quiet();

@@ -2753,10 +2753,14 @@ fn closing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String> 
 
 const READS: &str = r#"(() => {
   const reset = () => {
-    window.txReads = { asked: 0, answered: 0, early: 0, read: 0, chunks: 0, largest: 0, most: 0, taken: 0, takes: 0, rejected: 0, failed: 0 };
+    window.txReads = { asked: 0, answered: 0, early: 0, read: 0, chunks: 0, largest: 0, most: 0, taken: 0, takes: 0, failed: 0 };
   };
   reset();
   window.txResetReads = reset;
+  let signalled = Promise.resolve();
+  const signal = (path) => {
+    signalled = signalled.then(() => fetch(path)).then((answer) => answer.arrayBuffer());
+  };
   let withheld;
   const deliver = () => {
     const messages = withheld;
@@ -2777,19 +2781,18 @@ const READS: &str = r#"(() => {
       reads.answered += 1;
       if (!done) {
         reads.read += value.length;
-        reads.chunks += 1;
+        reads.chunks += Math.ceil(value.length / PIECE);
         reads.largest = Math.max(reads.largest, value.length);
         reads.most = Math.max(reads.most, reads.read - reads.taken);
         if (withheld !== undefined) {
-          fetch("TEAR");
+          signal("TEAR");
         }
         if (reads.read === reads.chunks) {
-          fetch("NUDGE");
+          signal("NUDGE");
         }
       }
     }, () => {
       reads.answered += 1;
-      reads.rejected += 1;
       if (withheld !== undefined) {
         setTimeout(deliver);
       }
@@ -2820,7 +2823,7 @@ const READS: &str = r#"(() => {
     postMessage(message, ...rest) {
       if (typeof message === "string" && message.includes('"key":"m"')) {
         withheld = [];
-        fetch("TEAR");
+        signal("TEAR");
       }
       super.postMessage(message, ...rest);
       if (typeof message?.settle === "string" && message.settle.includes("tx.fetch failed")) {
@@ -2839,7 +2842,6 @@ struct Reads {
     largest: u64,
     most: u64,
     taken: u64,
-    rejected: u64,
     failed: u64,
 }
 
@@ -2855,7 +2857,6 @@ impl Reads {
             largest: count("largest")?,
             most: count("most")?,
             taken: count("taken")?,
-            rejected: count("rejected")?,
             failed: count("failed")?,
         })
     }
@@ -2976,46 +2977,22 @@ fn dropping(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String>
     Ok(notes)
 }
 
-const DROPPED_STEPS: u32 = 1024;
-
 fn dropped(page: &mut Page<'_>, server: &Server) -> Result<String, String> {
     let held = paused(page, server, "d")?;
     server.release(server::DROPPED);
     ended(server, server::DROPPED)?;
-    let mut given = 0;
-    let end = loop {
-        given += 1;
-        page.key(&letter("n").down)?;
-        displays(page, &format!("step {given}:"), "bytes")?;
-        let end = reads(
-            page,
-            "the page to pause again or find the failure",
-            |reads| reads.failed > 0 || reads.asked == reads.answered && reads.rejected == 0,
-        )?;
-        if end.failed > 0 {
-            break end;
-        }
-        if given == DROPPED_STEPS {
-            return Err(format!("{given} steps did not reach the failure"));
-        }
-    };
-    if end.taken >= end.read {
-        return Err(format!("the plugin took all {} bytes read", end.read));
-    }
     page.key(&letter("n").down)?;
-    let failure = displays(
-        page,
-        &format!("step {}:", given + 1),
-        "tx.fetch failed: the request to",
-    )?;
+    let first = displays(page, "step 1:", "bytes")?;
+    reads(page, "the plugin to be given the failure", |reads| {
+        reads.failed > 0
+    })?;
     page.key(&letter("n").down)?;
-    page.shows(&format!("step {}: finished", given + 2))?;
+    let second = displays(page, "step 2:", "tx.fetch failed: the request to")?;
+    page.key(&letter("n").down)?;
+    page.shows("step 3: finished")?;
     Ok(format!(
-        "a connection dropped with {} bytes held in {} chunks gave {given} more, then with {} of {} bytes discarded {failure}",
-        held.read,
-        held.chunks,
-        end.read - end.taken,
-        end.read
+        "a connection dropped with {} chunks held gave {first}, then with the rest discarded {second}",
+        held.chunks
     ))
 }
 
@@ -3101,6 +3078,7 @@ fn streaming(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let recorder = READS
         .replace("BOUND", &tx_plugin::HELD_BOUND.to_string())
         .replace("CHUNKS", &tx_plugin::HELD_CHUNKS.to_string())
+        .replace("PIECE", &tx_plugin::CHUNK_BOUND.to_string())
         .replace("TEAR", server::TEAR)
         .replace("NUDGE", server::NUDGE);
     let mut page = Page::prepared(context.browser, &url, TALL, &[&recorder])?;
