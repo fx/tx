@@ -837,9 +837,24 @@ const PUBLISHED_WITHIN: u128 = 500;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
-const POLLED_FOR: Duration = Duration::from_secs(2);
-const POLL: Duration = Duration::from_millis(50);
-const LEAST_POLLS: u128 = 5;
+const POLLED_WITHIN: Duration = Duration::from_secs(20);
+const LEAST_POLLS: u64 = 30;
+const COUNTS_POLLS: &str = r#"(() => {
+  window.txPolls = 0;
+  const Original = window.Worker;
+  window.Worker = class extends Original {
+    constructor(url, options) {
+      super(url, options);
+      this.addEventListener("message", ({ data }) => {
+        if (typeof data?.request === "string" && JSON.parse(data.request)[1] === "sleep") {
+          window.txPolls += 1;
+        }
+      });
+    }
+  };
+})();"#;
+const POLLS: &str =
+    "({ polls: window.txPolls, screen: JSON.parse(globalThis.txScreen() ?? \"null\") })";
 
 fn phase(glyph: char) -> Option<u128> {
     TURN.iter()
@@ -1003,7 +1018,7 @@ fn turning(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-fn polled(page: &mut Page<'_>, nth: u32) -> Result<(Screen, u128), String> {
+fn polled(page: &mut Page<'_>, nth: u32) -> Result<(Screen, u64), String> {
     page.key(&letter("a").down)?;
     let answer = format!(" polls before key {nth}");
     let counted = page.until_screen(&format!("the answer to key {nth}"), |screen| {
@@ -1019,6 +1034,44 @@ fn polled(page: &mut Page<'_>, nth: u32) -> Result<(Screen, u128), String> {
         .and_then(|count| count.parse().ok())
         .ok_or_else(|| format!("the page shows no count\n{}", counted.text.join("\n")))?;
     Ok((counted, polls))
+}
+
+fn unmoved(page: &mut Page<'_>) -> Result<u64, String> {
+    let started = Instant::now();
+    let first = page.evaluate(POLLS)?;
+    let number = |value: &Value| {
+        value
+            .as_u64()
+            .ok_or_else(|| format!("the page reports no count of polls or frames: {value}"))
+    };
+    let (counted, drawn) = (number(&first["polls"])?, number(&first["screen"]["drawn"])?);
+    let mut enough = None;
+    loop {
+        let late = started.elapsed() > POLLED_WITHIN;
+        let now = page.evaluate(POLLS)?;
+        let polls = number(&now["polls"])? - counted;
+        if now["screen"] != first["screen"] {
+            return Err(format!(
+                "the page drew {} frames in {polls} polls while view returned the same frozen object",
+                number(&now["screen"]["drawn"])? - drawn
+            ));
+        }
+        if let Some(polls) = enough {
+            return Ok(polls);
+        }
+        if polls >= LEAST_POLLS {
+            settled_count(page)?;
+            enough = Some(polls);
+            continue;
+        }
+        if late {
+            return Err(format!(
+                "the plugin polled too seldom: {polls} times in {} ms, not {LEAST_POLLS}, with no frame drawn",
+                started.elapsed().as_millis()
+            ));
+        }
+        thread::sleep(SAMPLED);
+    }
 }
 
 fn drawn_past(page: &mut Page<'_>, count: u64) -> Result<u64, String> {
@@ -1038,28 +1091,17 @@ fn drawn_past(page: &mut Page<'_>, count: u64) -> Result<u64, String> {
 }
 
 fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
-    let mut page = open(context, "?plugin=idle", HEIGHT)?;
+    let url = context.server.address("?plugin=idle");
+    let mut page = Page::prepared(context.browser, &url, HEIGHT, &[COUNTS_POLLS])?;
     let shown = page.shows("keeping")?;
     page.click()?;
-    let started = Instant::now();
-    let (counted, first) = polled(&mut page, 1)?;
-    let before = settled_count(&mut page)?;
-    thread::sleep(POLLED_FOR);
-    let after = page.drawn()?;
-    if after != before || page.screen()?.as_ref() != Some(&counted) {
-        return Err(format!(
-            "the page drew {} frames in {} ms while view returned the same frozen object",
-            after - before,
-            POLLED_FOR.as_millis()
-        ));
-    }
+    let (_, first) = polled(&mut page, 1)?;
+    settled_count(&mut page)?;
+    let polls = unmoved(&mut page)?;
     let (counted, last) = polled(&mut page, 2)?;
-    let around = started.elapsed().saturating_sub(POLLED_FOR).as_millis() / POLL.as_millis();
-    let polls = last.saturating_sub(first);
-    if polls < around + LEAST_POLLS {
+    if last < first + polls {
         return Err(format!(
-            "of {polls} polls up to {around} fell outside the {} ms in which the page drew nothing",
-            POLLED_FOR.as_millis()
+            "the plugin counted {first} polls before key 1 and {last} before key 2, but the page saw {polls} between them"
         ));
     }
     page.resize(WIDTH / 2, HEIGHT / 2)?;
@@ -1079,9 +1121,8 @@ fn idle(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.close()?;
     Ok(vec![
         format!(
-            "{polls} polls between two keys, at least {} of them in {} ms without a frame",
-            polls - around,
-            POLLED_FOR.as_millis()
+            "{polls} polls between two keys without a frame, of {} the plugin counted",
+            last - first
         ),
         format!(
             "{} frames drawn by polls with a new object each time",
