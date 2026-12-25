@@ -177,11 +177,16 @@ impl Driver {
         }
     }
 
-    fn reloading(&self) -> bool {
-        self.on_screen.as_ref().map_or_else(
+    fn reloading(&mut self) -> bool {
+        let asked = self.on_screen.as_ref().map_or_else(
             || self.stopping.asked(),
             |plugin| self.stopping.reload(plugin) || self.stopping.asked(),
-        )
+        );
+        if asked {
+            self.pacer.clear();
+            self.timings.cleared();
+        }
+        asked
     }
 
     fn press(&mut self, pressed: Press, label: &Rc<str>) {

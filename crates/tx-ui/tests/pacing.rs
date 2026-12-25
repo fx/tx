@@ -529,6 +529,10 @@ fn a_quit_as_a_reloaded_stream_is_first_paced_is_driven_with_its_chunks_released
     }));
     engine.arrive(1);
     assert!(saving.stopping.reload(&launch().plugin));
+    assert_eq!(
+        block_on(sessions.halt()),
+        Halted::Reload(launch().plugin.identity)
+    );
     assert_eq!(block_on(sessions.halt()), Halted::Quit);
     assert_eq!(*saving.saved.borrow(), ["0", "00"]);
     assert_eq!(sessions.paced(), None);

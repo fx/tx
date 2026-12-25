@@ -75,6 +75,18 @@ impl Held<'_> {
         self.kept.back().is_some_and(Waited::input)
     }
 
+    fn withhold(&mut self) -> bool {
+        while self.kept.back() != Some(&Waited::Closed) {
+            match self.inbox.take() {
+                Waited::Timeout => break,
+                waited => self.kept.push_back(waited),
+            }
+        }
+        let queued = self.kept.len();
+        self.kept.retain(|waited| !waited.input());
+        self.kept.len() < queued
+    }
+
     fn look<E: Engine + Clone>(&mut self, sessions: &Sessions<E>) {
         let began = sessions.now();
         while !self.input() && self.kept.back() != Some(&Waited::Closed) && !sessions.passed(began)
@@ -211,6 +223,7 @@ async fn stopped<E: Engine + Clone>(
     progress: &mut Progress,
 ) -> bool {
     loop {
+        progress.answered |= inbox.withhold();
         match sessions.halt().await {
             Halted::Waiting(until) => {
                 let waited = inbox.wait(until).await;
@@ -230,7 +243,9 @@ async fn stopped<E: Engine + Clone>(
             Halted::Reload(_) => {
                 progress.delivery = Delivery::Delivered;
                 progress.changed = true;
-                return true;
+                if !sessions.asked() {
+                    return true;
+                }
             }
         }
     }

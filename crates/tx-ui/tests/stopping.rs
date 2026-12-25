@@ -426,6 +426,151 @@ fn a_reload_notifies_the_plugin_and_starts_it_afresh_once_the_stop_has_finished(
     assert!(!world.stopping.asked());
 }
 
+#[derive(Clone, Default)]
+struct Typed(Arc<Mutex<VecDeque<Waited>>>);
+
+impl Typed {
+    fn push(&self, waited: Waited) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(waited);
+    }
+
+    fn press(&self, name: &str) {
+        self.push(key(name)());
+    }
+
+    fn pop(&self) -> Option<Waited> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+    }
+
+    fn reloads(&self, stopping: &Stopping, plugin: &Plugin) {
+        assert!(stopping.reload(plugin));
+        self.push(Waited::Message(Message::Stopping(Duration::ZERO)));
+    }
+}
+
+impl Inbox for Typed {
+    fn wait(&mut self, _: Option<Duration>) -> Waiting<'_> {
+        Box::pin(future::ready(self.pop().unwrap_or(Waited::Closed)))
+    }
+
+    fn take(&mut self) -> Waited {
+        self.pop().unwrap_or(Waited::Timeout)
+    }
+}
+
+const TYPED: &str = "let draft = \"\";\nvoid tx.storage.write(\"started\", true);\ntx.mount({\n  view: (size: Size) => ({ type: \"text\", text: `${size.columns} ${draft}` }),\n  key: (key: Key) => { draft += key.key; void tx.storage.write(key.key, true); },\n  paste: (text: string) => { draft += text; void tx.storage.write(\"pasted\", text); },\n});\n";
+
+fn reloaded_while_a_key_is_answered(world: &World, closed: bool) -> Vec<Update> {
+    let notes = world.launch("notes", TYPED);
+    let sessions = world.sessions(&notes, &[&notes]);
+    let typed = Typed::default();
+    typed.press("a");
+    let queue = typed.clone();
+    let stopping = Arc::clone(&world.stopping);
+    *world
+        .log
+        .hook
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move |key| {
+        if key == "a" {
+            queue.press("b");
+            queue.push(Waited::Message(Message::Press(Press::Paste(String::from(
+                "text",
+            )))));
+            queue.push(Waited::Message(Message::Resize(RESIZED)));
+            queue.reloads(&stopping, &notes.plugin);
+            if closed {
+                queue.push(Waited::Closed);
+            }
+        }
+    }));
+    let mut updates: Vec<Update> = Vec::new();
+    block_on(serve(
+        sessions,
+        &mut typed.clone(),
+        &mut |update: Update| {
+            let first = update.stop == 1 && updates.iter().all(|update| update.stop == 0);
+            if first {
+                typed.press("c");
+            }
+            updates.push(update);
+            true
+        },
+    ));
+    updates
+}
+
+#[test]
+fn input_waiting_when_a_reload_is_asked_for_never_reaches_the_fresh_plugin_and_a_later_key_does() {
+    let world = world(Limits::default());
+    let updates = reloaded_while_a_key_is_answered(&world, false);
+    assert_eq!(
+        world.order(),
+        [
+            "tools/notes started=true",
+            "tools/notes a=true",
+            "tools/notes started=true",
+            "tools/notes c=true"
+        ]
+    );
+    let after = updates.iter().find(|update| update.stop == 1);
+    assert!(after.is_some_and(|update| update.answered));
+    assert_eq!(updates.last().map(text), Some(String::from("60 c")));
+    assert!(updates.iter().all(|update| !update.quit));
+}
+
+#[test]
+fn a_window_that_closes_behind_a_reload_ends_the_loop_once_the_reload_is_done() {
+    let world = world(Limits::default());
+    let updates = reloaded_while_a_key_is_answered(&world, true);
+    assert_eq!(
+        world.order(),
+        [
+            "tools/notes started=true",
+            "tools/notes a=true",
+            "tools/notes started=true"
+        ]
+    );
+    assert!(updates.last().is_some_and(|update| update.stop == 1));
+    assert!(updates.iter().all(|update| !update.quit));
+}
+
+#[test]
+fn a_key_typed_before_a_second_reload_never_reaches_the_fresh_plugin() {
+    let world = world(Limits::default());
+    let notes = world.launch("notes", TYPED);
+    let sessions = world.sessions(&notes, &[&notes]);
+    let typed = Typed::default();
+    typed.reloads(&world.stopping, &notes.plugin);
+    let queue = typed.clone();
+    let stopping = Arc::clone(&world.stopping);
+    world.opening.replace(Some(Box::new(move || {
+        queue.press("b");
+        queue.reloads(&stopping, &notes.plugin);
+    })));
+    let mut updates = Vec::new();
+    block_on(serve(
+        sessions,
+        &mut typed.clone(),
+        &mut |update: Update| {
+            updates.push((text(&update), update.stop, update.answered));
+            true
+        },
+    ));
+    assert_eq!(
+        world.order(),
+        ["tools/notes started=true", "tools/notes started=true"]
+    );
+    assert_eq!(updates.first(), Some(&(String::from("40"), 2, true)));
+    assert!(!world.stopping.asked());
+}
+
 #[test]
 fn a_reload_of_a_plugin_whose_view_is_kept_sends_one_update_made_after_the_stop() {
     let world = world(Limits::default());

@@ -192,22 +192,17 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     pub async fn halt(&mut self) -> Halted {
-        loop {
-            for session in &mut self.opened {
-                session.halted();
-            }
-            let about = self
-                .current()
-                .map(|session| session.launch().plugin.identity.clone());
-            let halted = self.engine.halt(about).await;
-            if !matches!(halted, Halted::Reload(_)) {
-                return halted;
-            }
-            self.reload().await;
-            if !self.asked() {
-                return halted;
-            }
+        for session in &mut self.opened {
+            session.halted();
         }
+        let about = self
+            .current()
+            .map(|session| session.launch().plugin.identity.clone());
+        let halted = self.engine.halt(about).await;
+        if matches!(halted, Halted::Reload(_)) {
+            self.reload().await;
+        }
+        halted
     }
 
     pub fn resized(&mut self, size: Size) {
