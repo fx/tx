@@ -16,6 +16,10 @@ interface Turn<T> {
   readonly start: (changed: () => void) => () => void;
 }
 
+interface Attempt {
+  watched?: Watched;
+}
+
 interface Following {
   readonly open: () => void;
   readonly close: () => void;
@@ -30,37 +34,47 @@ const drop = (watched: Watched | undefined): void => {
 };
 
 const following = (watch: () => Promise<Watched>, ask: () => void): Following => {
-  let attempt = {};
-  let current: Watched | undefined;
+  let current: Attempt | undefined;
   const close = (): void => {
-    attempt = {};
-    retry.stopped();
-    drop(current);
+    const watched = current?.watched;
     current = undefined;
+    retry.stopped();
+    drop(watched);
   };
-  const follow = async (own: object): Promise<void> => {
+  const follow = async (own: Attempt): Promise<void> => {
     const watched = await watch();
-    if (attempt !== own) {
+    if (current !== own) {
       drop(watched);
       return;
     }
-    current = watched;
+    own.watched = watched;
     retry.opened();
-    ask();
-    for await (const _ of watched.body) {
-      if (attempt !== own) {
-        return;
+    const asked = (): boolean => {
+      if (current === own) {
+        ask();
       }
-      ask();
+      return current === own;
+    };
+    if (asked()) {
+      for await (const _ of watched.body) {
+        if (!asked()) {
+          return;
+        }
+      }
     }
   };
   const open = (): void => {
-    close();
-    const own = attempt;
+    if (current !== undefined) {
+      return;
+    }
+    retry.stopped();
+    const own: Attempt = {};
+    current = own;
     const over = (): void => {
-      if (attempt === own) {
-        close();
+      if (current === own) {
+        current = undefined;
         retry.failed();
+        drop(own.watched);
       }
     };
     follow(own).then(over, over);
@@ -113,17 +127,17 @@ export const living = <T>(source: Source<T>): Turn<T> => {
     const follower = watch && following(() => watch.call(source), ask);
     const look = (): void => {
       if (shown()) {
-        ask();
         follower?.open();
+        ask();
       } else {
         follower?.close();
       }
     };
     const unwatch = watching(look);
-    ask();
     if (shown()) {
       follower?.open();
     }
+    ask();
     return () => {
       [started, again] = [false, false];
       unwatch();

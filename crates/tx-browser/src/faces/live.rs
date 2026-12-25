@@ -64,6 +64,14 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         suspended,
     ),
     (
+        "useLive leaves no watch open when a load removes its component as the page is shown again",
+        removed,
+    ),
+    (
+        "useLive tries no watch again when closing it removes its component",
+        ended,
+    ),
+    (
         "useLive closes the connection of a silent tx.fetch stream",
         silent,
     ),
@@ -79,6 +87,7 @@ const loads: (PromiseWithResolvers<unknown> & { id: string })[] = [];
 const watches: ReturnType<typeof stub>[] = [];
 const renders: unknown[][] = [];
 let thrown = "";
+let act = () => {};
 const throwing = () => {
   if (thrown !== "") {
     throw new Error(thrown);
@@ -86,6 +95,7 @@ const throwing = () => {
 };
 const loading = (id: string) => () => {
   loads.push({ id, ...Promise.withResolvers() });
+  act();
   throwing();
   return loads.at(-1)?.promise;
 };
@@ -97,7 +107,7 @@ const stub = (id: string) => {
     made.item = () => controller.enqueue(0);
     made.crash = (error) => controller.error(error);
   } });
-  made.open = () => resolve({ body, close: () => { made.closed += 1; } });
+  made.open = () => resolve({ body, close: () => { made.closed += 1; act(); } });
   return made;
 };
 const watching = (id: string) => () => {
@@ -152,6 +162,7 @@ Object.assign(globalThis, {
   watch: (index = -1) => watches.at(index),
   begun: () => begun.promise,
   renders,
+  acting: (next: () => void) => { act = next; },
   throwing: (message: string) => { thrown = message; },
   report: async () => {
     await settled();
@@ -475,6 +486,28 @@ fn suspended(context: &mut Context<'_>) -> Result<(), String> {
     face.step("load().resolve(4)", ["4 -", "aaaa", "a0"])?;
     face.step(HIDE, ["waiting", "aaaa", "a0"])?;
     face.step(SHOW, ["4 -", "aaaa", "a0"])?;
+    face.quiet()
+}
+
+fn removed(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = open(context)?;
+    face.step("conceal(true)", ["2 -", "aa", "a1"])?;
+    face.step(
+        "acting(() => set({ mounted: false })); conceal(false)",
+        ["none", "aaa", "a1 a0"],
+    )?;
+    face.step("watch().open()", ["none", "aaa", "a1 a1"])?;
+    face.waits(&[])?;
+    face.quiet()
+}
+
+fn ended(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = open(context)?;
+    face.step(
+        "acting(() => set({ mounted: false })); watch().end()",
+        ["none", "aa", "a1"],
+    )?;
+    face.waits(&[])?;
     face.quiet()
 }
 
