@@ -807,3 +807,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0097", "0098"]
+  - id: "0100"
+    name: find-and-write-faces
+    path: changes/0100-find-and-write-faces.md
+    description: Give the launcher a web face and every page a palette with commands from the open face, and give authors a complete example, printed type declarations and a manual section on running the server for others
+    spec: web-faces
+    status: draft
+    depends_on: ["0095", "0096", "0098", "0099"]

@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, and [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current.
+**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
 
 ## Background
 
@@ -38,6 +38,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - The plugin `launcher` MUST claim the home screen and declare `plugins` and no other capability.
 - It MUST list every plugin `tx.plugins.list` reports with an `entry`, in the order given, with its description. Typing MUST narrow the list to the plugins whose name or description contains what was typed, and Enter MUST open the chosen one.
 - It MUST say so when there is nothing to list and when nothing matches.
+- It MUST also have [a face](#the-page), which does the same for the plugins that have a served face, itself left out. As it claims the home screen, it is where `/` leads when no earlier claim has a face.
 
 ### React
 
@@ -257,6 +258,31 @@ export function useLive<T>(
 | 409 | The marketplace is a live one, which has nothing to update |
 | 502 | The host's reason why the update was blocked or failed |
 
+### The Palette
+
+- Ctrl+K, or ⌘K, MUST open a dialog in every page, unless the face has prevented that key press. It lists the plugins with a served face and the commands the open face offers; typing narrows both, and Enter opens the plugin or runs the command. Escape closes it.
+- `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted.
+
+```ts
+type Plugin = PluginInfo & { readonly face: boolean };
+type Command = { readonly name: string; readonly run: () => void };
+
+/** What tx.plugins.list gives, with whether a face is served, and kept current. */
+export function usePlugins(): readonly Plugin[];
+export function useCommands(commands: readonly Command[]): void;
+```
+
+### Declarations for Authors
+
+- `tx web types` MUST print, as one file of TypeScript declarations, the global `tx` of a face, `tx:web`, and [React](#react). With the DOM library and JSX set to `react-jsx`, a face that imports nothing else MUST type-check with that file alone.
+- `tx web types <plugin>` MUST print the file the plugin's `types` names, unchanged. Such a file SHOULD stand alone, importing only names [a page offers](#the-page), because a relative import does not resolve where the output is saved. A plugin that is not installed or names none MUST be reported on standard error with status 1.
+
+### The Example
+
+- The plugin `notes` MUST be a complete small example: `tx notes serve` offers a list of notes on `127.0.0.1:7359`, kept while it runs, and a face shows them, adds one, and shows at once what another page added. It uses nothing but this API and React, and needs no network.
+- `tx notes serve` MUST refuse a request whose `Host` is not its own address, and one with an `Origin` header, which the relay does not send. A note is added by a `POST` and a `GET` changes nothing, since a browser sends a plain `GET` for another site's page with no `Origin`. No web page can therefore write to it directly.
+- When nothing answers at that address, the face MUST say to run `tx notes serve`.
+
 ## Design
 
 ### Why the Range Names Released Versions
@@ -318,6 +344,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [Change 0098: Relay Requests of Web Faces](../../changes/0098-relay-requests-of-web-faces.md)
 - [Change 0099: Keep Open Pages Current](../../changes/0099-keep-open-pages-current.md)
+- [Change 0100: Find and Write Faces](../../changes/0100-find-and-write-faces.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -329,3 +356,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-25 | The server, its addresses, the page, the face contract with `tx:web` and the global `tx`, and trust | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
 | 2026-12-25 | `tx.fetch` in a face goes through the server, held to the declared origins, with credentials the server keeps; `tx.storage` in a face keeps values in the browser | [0098-relay-requests-of-web-faces](../../changes/0098-relay-requests-of-web-faces.md) |
 | 2026-12-25 | A shown page learns what is installed and offers to load again after an update; `useLive`; a push can update a marketplace | [0099-keep-open-pages-current](../../changes/0099-keep-open-pages-current.md) |
+| 2026-12-25 | The launcher's face, a palette with commands from the open face, declarations for authors, and the example `notes` | [0100-find-and-write-faces](../../changes/0100-find-and-write-faces.md) |
