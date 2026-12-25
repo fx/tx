@@ -134,6 +134,9 @@ fn listed(context: &mut Context<'_>) -> Result<(), String> {
     face.evaluate(
         "document.activeElement.dispatchEvent(new KeyboardEvent(\"keydown\", { key: \"Enter\", isComposing: true, bubbles: true }))",
     )?;
+    face.evaluate(
+        "document.activeElement.dispatchEvent(new KeyboardEvent(\"keydown\", { key: \"Enter\", repeat: true, bubbles: true }))",
+    )?;
     face.is(ACTIVE, &json!(["/orchard"]))?;
     face.key("Enter", 0)?;
     face.until("document.title", |title| title == "orchard")?;

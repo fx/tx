@@ -93,7 +93,7 @@ const List = ({ plugins }: { readonly plugins: readonly Plugin[] }): ReactNode =
     if (step !== undefined) {
       event.preventDefault();
       move(step);
-    } else if (event.key === "Enter" && active !== undefined) {
+    } else if (event.key === "Enter" && !event.repeat && active !== undefined) {
       navigate([], { plugin: active.name });
     }
   };
