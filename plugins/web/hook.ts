@@ -8,6 +8,7 @@ const SIGNATURE = "x-hub-signature-256";
 const SIGNED = /^sha256=[\da-f]{64}$/u;
 const LARGEST = 1_048_576;
 const TOGETHER = 16_777_216;
+const OVERHEAD = 1024;
 const PIECE = 4096;
 
 const setting: Action = async (invocation) => {
@@ -91,7 +92,7 @@ const measured = async (
     if (mac !== undefined && !over) {
       await hashed(mac, bytes, before);
     }
-    waiting -= bytes.length;
+    waiting -= bytes.length + OVERHEAD;
   };
   try {
     for await (const { bytes } of body) {
@@ -100,7 +101,7 @@ const measured = async (
       if (size > LARGEST) {
         return size;
       }
-      waiting += bytes.length;
+      waiting += bytes.length + OVERHEAD;
       hashing = hashing.then(() => hash(bytes, before));
       if (waiting > TOGETHER) {
         await hashing;

@@ -402,24 +402,34 @@ fn a_body_cut_short_updates_nothing() {
     assert_eq!(web.stopped(), "");
 }
 
-const BODIES: &str = "import { hook } from \"./hook.ts\";\n\nconst LARGEST = 1_048_576;\nconst WHOLE = { bytes: new Uint8Array(LARGEST), text: \"\" };\nconst BYTE = { bytes: new Uint8Array(1), text: \"\" };\nconst signature = `sha256=${\"0\".repeat(64)}`;\nconst signed = { \"x-hub-signature-256\": signature };\nconst bearer = { authorization: \"Bearer 0123456789abcdef\" };\n\ntx.command(async ({ out }) => {\n  const said: string[] = [];\n  const ask = (headers: Record<string, string>, body: AsyncIterable<unknown>) =>\n    hook({ headers, body } as Incoming, \"gone\", (text) => said.push(text));\n  const show = ({ status, body }: Answer) => out(`${status} ${body}`);\n  const failing = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n    throw new Error(\"cut short\");\n  };\n  const over = async function* () {\n    yield* [WHOLE, BYTE];\n  };\n  let taken = 0;\n  const counted = async function* () {\n    taken += 1;\n    yield BYTE;\n  };\n\n  await tx.storage.write(\"hook/secret\", \"short\");\n  show(await ask({ ...signed, \"content-length\": `${LARGEST + 1}` }, counted()));\n  out(`${taken} ${said.length}\\n`);\n  await tx.storage.write(\"hook/secret\", \"0123456789abcdef\");\n\n  const bodies = Array.from({ length: 16 }, (_, index) => (index % 2 ? over() : failing(WHOLE)));\n  const answers = await Promise.all(bodies.map((body) => ask(signed, body)));\n  out(`${answers.map(({ status }) => status).join(\" \")}\\n`);\n  let next = (_: string): void => undefined;\n  const eager = new Promise<string>((resolve) => {\n    next = resolve;\n  });\n  const later = async function* () {\n    yield { bytes: new Uint8Array(8192), text: \"\" };\n    next(\"at once\");\n  };\n  const last = ask(signed, later());\n  out(`${await Promise.race([eager, tx.sleep(0).then(() => \"after a wait\")])}\\n`);\n  show(await last);\n  show(await ask(bearer, failing()));\n  show(await ask(bearer, failing(BYTE)));\n});\n";
+const BODIES: &str = "import { hook } from \"./hook.ts\";\nimport { seen } from \"./sha256.ts\";\n\nconst LARGEST = 1_048_576;\nconst chunk = (size: number) => ({ bytes: new Uint8Array(size), text: \"\" });\nconst [WHOLE, PART, BYTE] = [chunk(LARGEST), chunk(8192), chunk(1)];\nconst signed = { \"x-hub-signature-256\": `sha256=${\"0\".repeat(64)}` };\nconst bearer = { authorization: \"Bearer 0123456789abcdef\" };\n\ntx.command(async ({ out }) => {\n  const said: string[] = [];\n  const ask = (headers: Record<string, string>, body: AsyncIterable<unknown>) =>\n    hook({ headers, body } as Incoming, \"gone\", (text) => said.push(text));\n  const show = ({ status, body }: Answer) => out(`${status} ${body}`);\n  const giving = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n  };\n  const failing = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n    throw new Error(\"cut short\");\n  };\n  let taken = 0;\n  const counted = async function* (chunks: number) {\n    for (let left = chunks; left > 0; left -= 1) {\n      taken += 1;\n      yield BYTE;\n    }\n  };\n\n  await tx.storage.write(\"hook/secret\", \"short\");\n  show(await ask({ ...signed, \"content-length\": `${LARGEST + 1}` }, counted(1)));\n  out(`${taken} ${said.length}\\n`);\n  await tx.storage.write(\"hook/secret\", \"0123456789abcdef\");\n  show(await ask(bearer, failing()));\n  show(await ask(bearer, failing(BYTE)));\n\n  for (const rest of [failing(PART, PART), giving(PART, PART, WHOLE)]) {\n    seen.bytes = 0;\n    const begun = new Promise<void>((resolve) => {\n      seen.begun = resolve;\n    });\n    const body = async function* () {\n      yield PART;\n      await begun;\n      yield* rest;\n    };\n    const { status } = await ask(signed, body());\n    out(`${status} ${seen.bytes}\\n`);\n  }\n\n  const refused = Array.from({ length: 14 }, (_, index) =>\n    ask(signed, index % 2 ? giving(WHOLE, BYTE) : failing(WHOLE)),\n  );\n  out(`${(await Promise.all(refused)).map(({ status }) => status).join(\" \")}\\n`);\n  const paused = tx.sleep(0).then(() => taken);\n  const others = Array.from({ length: 15 }, () => ask({}, giving(WHOLE)));\n  const body = async function* () {\n    yield PART;\n    yield* counted(1200);\n  };\n  const last = ask(signed, body());\n  out(`${await paused}\\n`);\n  await Promise.all(others);\n  show(await last);\n  out(`${taken}\\n`);\n});\n";
+
+const COUNTING: &str = "import { hmac as real } from \"./real.ts\";\n\nexport * from \"./real.ts\";\nexport const seen = { bytes: 0, begun: () => {} };\nexport const hmac = (key: Uint8Array) => {\n  const { add, end } = real(key);\n  const counted = (bytes: Uint8Array) => {\n    seen.bytes += bytes.length;\n    seen.begun();\n    add(bytes);\n  };\n  return { add: counted, end };\n};\n";
 
 #[test]
-fn a_body_that_fails_or_is_too_large_is_answered_and_no_longer_hashed() {
+fn a_refused_body_is_no_longer_hashed_and_one_in_tiny_chunks_waits_for_the_hashing() {
     let sandbox = Sandbox::new();
     let manifest = r#"{"name": "bodies", "entry": "web/bodies.ts", "capabilities": {"storage": true, "marketplaces": true}}"#;
     let root = sandbox.marketplace("tools", manifest, &[("web/bodies.ts", BODIES)]);
-    copied(&vendored(), &root.join("web"));
+    let web = root.join("web");
+    copied(&vendored(), &web);
+    fs::rename(web.join("sha256.ts"), web.join("real.ts")).expect("the hashing has another name");
+    fs::write(web.join("sha256.ts"), COUNTING).expect("one that counts");
     sandbox.approved("tools");
     let ran = sandbox.run(&["bodies"]);
-    let large = "413 the body of a request is at most 1048576 bytes";
-    let cut = "400 the body of the request did not arrive whole";
-    let answers = ["400 413"; 8].join(" ");
-    assert_eq!(
-        ran.out,
-        format!("{large}\n0 0\n{answers}\nat once\n403 {UNPROVEN}{cut}\n{cut}\n"),
-        "{ran:?}"
-    );
+    let expected = [
+        "413 the body of a request is at most 1048576 bytes",
+        "0 0",
+        "400 the body of the request did not arrive whole",
+        "400 the body of the request did not arrive whole",
+        "400 8192",
+        "413 8192",
+        &["400 413"; 7].join(" "),
+        "1000",
+        "403 the request does not prove that it knows the secret",
+        "1200",
+    ];
+    assert_eq!(ran.out.lines().collect::<Vec<_>>(), expected, "{ran:?}");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
 }
 
