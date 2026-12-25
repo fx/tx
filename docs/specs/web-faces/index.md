@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, and [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage.
+**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, and [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current.
 
 ## Background
 
@@ -82,7 +82,8 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 | `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
 | `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
 | `POST /-/fetch/<plugin>` | A face's [request to another origin](#requests-to-other-origins) |
-| `/-/plugins` | What `tx.plugins.list` gives [a face](#the-global-tx-in-a-face) |
+| `/-/events` | A stream that tells [a shown page](#keeping-a-page-current) what is installed |
+| `POST /-/hook/<marketplace>` | [An update](#updating-on-a-push) of that marketplace |
 
 - Each part of the path after the plugin's name is one argument, percent-decoded, in order, empty ones included, except that one `/` at the end MUST be dropped: `/notes` and `/notes/` give none, and `/notes//` gives one empty argument. In `/notes/tag/a%2Fb/` they are `tag` and `a/b`. A part that does not decode to text MUST be answered with status 400.
 - `.` and `..` cannot be arguments, because browsers remove them from an address.
@@ -210,6 +211,52 @@ A page may connect only to its own server. The server sends a face's requests on
 - **WHEN** the face calls `tx.fetch` for an address there, and then for one on `https://other.example.com`
 - **THEN** the first request arrives with the credential, which is nowhere in the page, and the second is refused with nothing sent
 
+### Showing What Changes Elsewhere
+
+- `tx:web` MUST offer the hook `useLive`:
+
+```ts
+/** What tx.fetch with stream: true resolves with is one. */
+type Watched = { readonly body: AsyncIterable<unknown>; close(): void };
+type Live<T> = { readonly value: T | undefined; readonly error: unknown; readonly reload: () => void };
+
+export function useLive<T>(
+  source: { load: () => Promise<T>; watch?: () => Promise<Watched> },
+  deps: readonly unknown[],
+): Live<T>;
+```
+
+- `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
+- `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
+- When `watch` is given, then whenever the component is mounted and the page is shown, one MUST be open, opening or waiting to be tried again for the current `deps`, so it is called again when the page is shown again or `deps` change; otherwise there MUST be none. One that is no longer wanted MUST be closed at once, or as soon as it has opened. When a wanted one ends or fails, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
+
+### Keeping a Page Current
+
+- A shown page MUST learn of a change in what is installed without asking again. `tx.plugins.list` in a face answers from the same knowledge.
+- A hidden page MUST hold no connection for this once it knows what is installed, and MUST learn what is installed now when it is shown again.
+- When the module or a style sheet of the open face or of a provider in its page has moved to another commit, or the face or such a provider is no longer served, the page MUST show a notice with a button that loads it again. It MUST NOT load itself again, since the user may be typing.
+
+#### Scenario: An update while a page is open
+
+- **GIVEN** an open face with a half-filled form
+- **WHEN** its marketplace is updated on the server
+- **THEN** the page shows the notice, and the form is as it was until the user presses the button
+
+### Updating on a Push
+
+- `POST /-/hook/<marketplace>` MUST update that marketplace as [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) defines `update`, so it approves nothing. The body's content MUST NOT decide anything.
+- `tx web hook set` MUST store the secret it reads from standard input, without a line break at its end, in the storage of `web`. A secret that is not 16 to 256 characters, all printable ASCII and none a space, MUST be refused. `tx web hook remove` MUST remove it. There is one, so a proof counts for every marketplace, and a change counts for the next request.
+- A request MUST prove that it knows the secret, with `authorization: Bearer <secret>`, or with `x-hub-signature-256`, the HMAC-SHA256 of the body as [GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) sends it. For a body within the bound, without proof or with no secret set, the answer MUST be status 403, whether or not the marketplace exists, and nothing is done. The comparison MUST take as long whatever the first difference is.
+- A body over 1 MiB MUST be answered with status 413 before any proof is looked at.
+- After the proof, the answer MUST come once the update has ended, and an update MUST go on when the client stops waiting:
+
+| Status | Answer |
+|---|---|
+| 200 | `{"commit", "moved", "detail"}` as JSON, as `update` resolved |
+| 404 | No marketplace of that name is installed |
+| 409 | The marketplace is a live one, which has nothing to update |
+| 502 | The host's reason why the update was blocked or failed |
+
 ## Design
 
 ### Why the Range Names Released Versions
@@ -232,6 +279,10 @@ The [web target](../architecture/index.md#web-target) carries arguments in `arg`
 
 A web page may send requests to any address, a loopback one included, but the browser keeps the answers from it unless the server allows it, which this one never does. That protection goes by name, so a page on a name its author makes resolve to this machine would count as the server's own. The browser still sends that name in `Host`, so checking it closes that way in.
 
+### Why a Hidden Page Holds No Connection
+
+A browser counts its six connections to a plain-HTTP server over all its tabs. In a prototype with two streams in each page, the fourth tab showed nothing. With hidden pages holding none, ten tabs loaded in Chromium and held one stream among them. Firefox was tried with the hidden state simulated. A script shared by all tabs would hold one stream too, but it is a second program to serve and to keep fitting the pages that are open.
+
 ### Trust
 
 Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage, and any of them can ask the relay in any plugin's name. The plugin named says what a request may reach, not who really asks. The checks of declared capabilities help an author notice a missing declaration; they are not a wall. Installing a plugin with a face, which asks for no approval when `web` is all it declares, is therefore trusting it with everything any served face can reach, with the stored credentials.
@@ -244,7 +295,8 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 
 - The standard marketplace is not a catalog. It lists no other marketplace and recommends none, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 - A page offers one version of React, and one of `tx:web`: those the running `web` carries.
-- Nothing tells an open page that its plugin was updated.
+- Browsers open at most six connections to one plain-HTTP server, over all tabs. A shown page holds one, and one more for each `watch`, which a page hidden while it opens keeps until it has opened, so a few windows side by side can leave none for anything else. A proxy that offers HTTP/2 lifts this.
+- A change to a live marketplace's files is not announced, since their addresses stay the same.
 - The relay offers no cookies, no WebSockets and no streamed request bodies.
 - The server speaks plain HTTP. TLS and signing in belong to a proxy.
 
@@ -265,6 +317,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0096: Vendor React](../../changes/0096-vendor-react.md)
 - [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [Change 0098: Relay Requests of Web Faces](../../changes/0098-relay-requests-of-web-faces.md)
+- [Change 0099: Keep Open Pages Current](../../changes/0099-keep-open-pages-current.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -275,3 +328,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-25 | The marketplace carries React as ES modules, its type declarations in a generated file, and a record of both | [0096-vendor-react](../../changes/0096-vendor-react.md) |
 | 2026-12-25 | The server, its addresses, the page, the face contract with `tx:web` and the global `tx`, and trust | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
 | 2026-12-25 | `tx.fetch` in a face goes through the server, held to the declared origins, with credentials the server keeps; `tx.storage` in a face keeps values in the browser | [0098-relay-requests-of-web-faces](../../changes/0098-relay-requests-of-web-faces.md) |
+| 2026-12-25 | A shown page learns what is installed and offers to load again after an update; `useLive`; a push can update a marketplace | [0099-keep-open-pages-current](../../changes/0099-keep-open-pages-current.md) |
