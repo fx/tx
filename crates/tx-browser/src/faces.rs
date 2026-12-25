@@ -1,0 +1,189 @@
+mod fixtures;
+mod scenarios;
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::{
+    browser::{Browser, Graphics, HEIGHT},
+    each,
+};
+use scenarios::SCENARIOS;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+const STEP: Duration = Duration::from_millis(25);
+
+struct Web {
+    address: String,
+    child: Child,
+    _root: TempDir,
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}
+
+fn command(executable: &Path, root: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .current_dir(root)
+        .env("HOME", root.join("home"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .stdin(Stdio::null());
+    command
+}
+
+fn added(executable: &Path, root: &Path, marketplace: &Path) -> Result<(), String> {
+    let output = command(executable, root)
+        .args(["marketplace", "add", "--approve"])
+        .arg(marketplace)
+        .output()
+        .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} was not added: {}",
+        marketplace.display(),
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+impl Web {
+    fn start(executable: &Path, repository: &Path) -> Result<Self, String> {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        for marketplace in fixtures::write_all(root.path(), repository)? {
+            added(executable, root.path(), &marketplace)?;
+        }
+        let mut child = command(executable, root.path())
+            .args(["web", "--listen", "127.0.0.1:0"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
+        let output = child.stdout.take();
+        let mut web = Self {
+            address: String::new(),
+            child,
+            _root: root,
+        };
+        let mut line = String::new();
+        if let Some(output) = output {
+            BufReader::new(output)
+                .read_line(&mut line)
+                .map_err(|error| error.to_string())?;
+        }
+        web.address = line
+            .strip_prefix("open ")
+            .and_then(|rest| rest.split_once("/ in a browser"))
+            .map(|(address, _)| address.to_owned())
+            .ok_or_else(|| format!("tx web printed no address: {line:?}"))?;
+        Ok(web)
+    }
+}
+
+pub struct Context<'a> {
+    browser: &'a mut Browser,
+    web: &'a Web,
+}
+
+impl Context<'_> {
+    fn open(&mut self, address: &str) -> Result<Face<'_>, String> {
+        let address = format!("{}{address}", self.web.address);
+        let session = self
+            .browser
+            .open(&address, HEIGHT, &[fixtures::VIOLATIONS])?;
+        Ok(Face {
+            browser: self.browser,
+            session,
+        })
+    }
+}
+
+struct Face<'a> {
+    browser: &'a mut Browser,
+    session: String,
+}
+
+impl Face<'_> {
+    fn evaluate(&mut self, expression: &str) -> Result<Value, String> {
+        self.browser.evaluate(&self.session, expression)
+    }
+
+    fn until(&mut self, expression: &str, done: impl Fn(&Value) -> bool) -> Result<Value, String> {
+        let started = Instant::now();
+        loop {
+            let value = self.evaluate(expression)?;
+            if done(&value) {
+                return Ok(value);
+            }
+            if started.elapsed() > PATIENCE {
+                return Err(format!(
+                    "{expression} stays {value}\n--- console ---\n{}",
+                    self.browser.messages(&self.session).join("\n")
+                ));
+            }
+            thread::sleep(STEP);
+        }
+    }
+
+    fn shows(&mut self, text: &str) -> Result<(), String> {
+        self.until(fixtures::SHOWN, |shown| shown == text)
+            .map(drop)
+            .map_err(|error| format!("the page does not show {text:?}: {error}"))
+    }
+
+    fn is(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
+        let value = self.evaluate(expression)?;
+        if value == *wanted {
+            return Ok(());
+        }
+        Err(format!("{expression} is {value}, not {wanted}"))
+    }
+
+    fn refused(&mut self, expression: &str, said: &str) -> Result<(), String> {
+        match self.evaluate(expression) {
+            Err(error) if error.contains(said) => Ok(()),
+            other => Err(format!("{expression} gave {other:?}, not {said:?}")),
+        }
+    }
+
+    fn close(self) -> Result<(), String> {
+        self.browser.close(&self.session)
+    }
+
+    fn quiet(self) -> Result<(), String> {
+        let messages = self.browser.messages(&self.session);
+        if messages.is_empty() {
+            return self.close();
+        }
+        Err(format!("the page reported\n{}", messages.join("\n")))
+    }
+}
+
+pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usize, String> {
+    let executable: PathBuf = fs::canonicalize(executable).map_err(|error| {
+        format!(
+            "no tx executable at {}: {error}; run `mise run check:faces`",
+            executable.display()
+        )
+    })?;
+    let web = Web::start(&executable, repository)?;
+    each(
+        Graphics::WebGl2,
+        SCENARIOS,
+        || Browser::launch(browser, Graphics::WebGl2, ""),
+        |browser, scenario| scenario(&mut Context { browser, web: &web }).map(|()| Vec::new()),
+    )
+}

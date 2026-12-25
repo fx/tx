@@ -1,0 +1,186 @@
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use serde_json::json;
+
+use crate::fixtures::write;
+
+pub const VIOLATIONS: &str = "globalThis.violations = []; addEventListener(\"securitypolicyviolation\", ({ effectiveDirective, blockedURI }) => { violations.push(`${effectiveDirective} ${blockedURI}`); });";
+pub const SHOWN: &str = "document.querySelector(\"#tx-root\")?.innerText ?? null";
+pub const AWKWARD: &str = "base/[id] a+b,'(c)^|~;=@$&!%41#?\u{e9}\u{1f600}.ts";
+const AWKWARD_SPECIFIER: &str = "../base/[id] a+b,'(c)^|~;=@$&!%2541%23%3F\u{e9}\u{1f600}.ts";
+
+const BASE: &str = r#"import * as React from "react";
+export const react = React;
+export const made = {};
+"#;
+
+const WIDGETS: &str = r#"import { made, react } from "tx:base";
+import * as React from "react";
+export const agreed: boolean = react === React;
+export const base = made;
+export const Counter = ({ label }: { label: string }) => {
+  const [count, setCount] = React.useState(0);
+  return <button className="probe" onClick={() => setCount(count + 1)}>{label} {count}</button>;
+};
+"#;
+
+const NOTES: &str = r#"import { agreed, base, Counter } from "tx:widgets";
+import * as offered from "tx:base";
+import * as near from "SPECIFIER";
+Object.assign(globalThis, { seen: { agreed, same: near === offered && near.made === base } });
+export default () => {
+  const probe = getComputedStyle(document.documentElement).getPropertyValue("--probe");
+  return <><Counter label="count" /><i>{probe}</i></>;
+};
+"#;
+
+const MIRROR: &str = r#"import { memo } from "react";
+import { href, navigate, pages } from "tx:web";
+Object.assign(globalThis, { href, navigate, pages });
+export default memo(({ args }: { args: readonly string[] }) => (
+  <output>{JSON.stringify(args)}{location.search}</output>
+));
+"#;
+
+const ROUTED: &str = r#"import { type ComponentType } from "react";
+import { href, navigate, pages } from "tx:web";
+type Params = Readonly<Record<string, string>>;
+Object.assign(globalThis, { navigate, pages });
+const page = (name: string): ComponentType<{ args: readonly string[]; params: Params }> =>
+  ({ args, params }) => <>{name} {JSON.stringify(params)} {args.length}</>;
+const List = () => (
+  <div style={{ height: 5000, paddingTop: 2000 }}>
+    <a id="new" href={href(["new"])}>list</a>
+  </div>
+);
+export default pages({
+  ":id": page("item"),
+  "": List,
+  ":id/edit": page("edit"),
+  "tag/:name": page("tag"),
+  ":a/:b": page("two"),
+  "new": page("create"),
+  "tag/": page("untagged"),
+  "tall/:row": () => <div style={{ height: 5000 }}>tall</div>,
+});
+"#;
+
+const LINKS: &str = r##"import { href } from "tx:web";
+export default ({ args }: { args: readonly string[] }) => (
+  <>
+    <p id="at">{args.join()}</p>
+    <a id="path" href={href(["a b"])}><b>path</b></a>
+    <a id="encoded" href="/%6cinks/x">encoded</a>
+    <a id="query" href="?q=1">query</a>
+    <a id="hash" href="#at">hash</a>
+    <a id="other" href="/mirror">other</a>
+    <a id="longer" href="/linkster">longer</a>
+    <a id="server" href="/-/shell">server</a>
+    <a id="malformed" href="/links/%zz">malformed</a>
+    <a id="origin" href="http://localhost:1/links/x">origin</a>
+    <a id="mail" href="mailto:a@example.com">mail</a>
+    <a id="target" href="/links/x" target="_self">target</a>
+    <a id="download" href="/links/x" download="x">download</a>
+    <a id="none">none</a>
+    <a id="kept" href="/links/x" onClick={(event) => event.preventDefault()}>kept</a>
+    <button id="button">button</button>
+  </>
+);
+"##;
+
+const BROKEN: &str = r#"const Inner = ({ why }: { why: string }) => {
+  throw new Error(why);
+};
+const Outer = () => <section><Inner why="no <b>luck</b>" /></section>;
+export default ({ args: [first] }: { args: readonly string[] }) =>
+  first === "fine" ? <a id="bad" href="/broken/bad">fine</a> : <Outer />;
+"#;
+
+const MOUNTED: &str = r#"export default () => {
+  Object.assign(globalThis, { mounted: true });
+  return "mounted";
+};
+"#;
+
+fn copied(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copied(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String> {
+    let [standard, tools] = ["standard", "tools"].map(|name| root.join(name));
+    copied(
+        &repository.join("plugins/web"),
+        &standard.join("plugins/web"),
+    )
+    .map_err(|error| format!("cannot copy the plugin web: {error}"))?;
+    let web = json!({ "plugins": [{
+        "name": "web",
+        "entry": "./plugins/web/index.ts",
+        "capabilities": { "listen": true, "marketplaces": true, "memory": 256 },
+    }] });
+    write(
+        &standard.join(".tx/config.json"),
+        web.to_string().as_bytes(),
+    )?;
+    let provides = json!({ "version": "1.0.0" });
+    let declared = json!({ "plugins": [
+        { "name": "base", "web": { "module": AWKWARD, "styles": ["shared.css", "base/base.css"] }, "provides": provides },
+        { "name": "widgets", "web": { "module": "widgets.tsx", "styles": ["widgets.css"] }, "provides": provides, "uses": { "base": "^1.0.0" } },
+        { "name": "notes", "web": { "module": "notes/face.tsx", "styles": ["./notes/../notes/notes.css", "shared.css"] }, "uses": { "widgets": "^1.0.0" } },
+        { "name": "mirror", "web": "mirror.tsx" },
+        { "name": "routed", "web": "routed.tsx" },
+        { "name": "links", "web": "links.tsx" },
+        { "name": "broken", "web": "broken.tsx" },
+        { "name": "unstyled", "web": { "module": "mounted.tsx", "styles": ["sheet.txt"] } },
+        { "name": "unoffered", "web": "unoffered.ts" },
+        { "name": "incomplete", "web": "incomplete.ts" },
+    ] });
+    let notes = NOTES.replace("SPECIFIER", AWKWARD_SPECIFIER);
+    for (name, text) in [
+        (".tx/config.json", declared.to_string().as_str()),
+        (AWKWARD, BASE),
+        ("shared.css", ".probe { order: 1; }"),
+        ("base/base.css", ".probe { order: 2; flex-grow: 2; }"),
+        ("widgets.tsx", WIDGETS),
+        (
+            "widgets.css",
+            ".probe { order: 3; flex-grow: 3; flex-shrink: 3; }",
+        ),
+        ("notes/face.tsx", &notes),
+        (
+            "notes/notes.css",
+            ":root { --probe: loaded; } .probe { order: 4; flex-shrink: 4; }",
+        ),
+        ("mirror.tsx", MIRROR),
+        ("routed.tsx", ROUTED),
+        ("links.tsx", LINKS),
+        ("broken.tsx", BROKEN),
+        ("mounted.tsx", MOUNTED),
+        ("sheet.txt", ""),
+        (
+            "unoffered.ts",
+            "import \"tx:widgets\";\nexport default 1;\n",
+        ),
+        (
+            "incomplete.ts",
+            "import \"./gone.ts\";\nexport default 1;\n",
+        ),
+        ("picture.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+    ] {
+        write(&tools.join(name), text.as_bytes())?;
+    }
+    Ok([standard, tools])
+}

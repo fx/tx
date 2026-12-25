@@ -95,7 +95,7 @@ Every tool is pinned in `mise.toml`. On Linux, run `./script/linux` first to ins
 mise run check
 ```
 
-It checks formatting, Clippy, the TypeScript and CSS linters, the Bash formatter and linter (shfmt and ShellCheck), plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, the vendored React files against their record, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, npm's for React included, and the web bundle and React in headless Chromium under WebGPU and WebGL 2 with the bundle's size held to `web/size.json`. Read [AGENTS.md](AGENTS.md) before contributing.
+It checks formatting, Clippy, the TypeScript and CSS linters, the Bash formatter and linter (shfmt and ShellCheck), plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, the vendored React files against their record, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, npm's for React included, and the web bundle and React in headless Chromium under WebGPU and WebGL 2 with the bundle's size held to `web/size.json`, and `tx web` with its pages in the same browser. Read [AGENTS.md](AGENTS.md) before contributing.
 
 The repository:
 

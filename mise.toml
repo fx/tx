@@ -29,6 +29,7 @@ depends = [
   "check:test",
   "check:dependencies",
   "check:web",
+  "check:faces",
 ]
 
 [tasks."check:format"]
@@ -88,7 +89,7 @@ run = "cargo run --quiet --locked --package tx-bundle -- vendor check plugins/we
 description = "Run every test and hold line and function coverage at 100%"
 # Coverage exclusions, each with its reason:
 #   crates/tx-render: the renderer and shell need a window and a GPU; their tests run but are not counted.
-#   crates/tx-browser: the harness drives a real browser; check:web runs it against the built bundle.
+#   crates/tx-browser: the harness drives a real browser; check:web runs it against the built bundle and check:faces against tx web.
 #   crates/tx-plugin/src/speaker.rs: opening the system's audio output needs a sound card, and CI has none.
 env = { TX_COVERAGE_EXCLUDED = "/crates/(tx-render|tx-browser)/|/crates/tx-plugin/src/speaker\\.rs$" }
 run = "cargo llvm-cov --workspace --locked --show-missing-lines --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
@@ -105,7 +106,7 @@ description = "Download the npm packages plugins/web/react/vendor.json names, ch
 run = "cargo run --quiet --locked --package tx-bundle -- vendor write plugins/web https://registry.npmjs.org"
 
 [tasks."web:browser"]
-description = "Install the headless Chromium that check:web drives into target/browsers"
+description = "Install the headless Chromium that check:web and check:faces drive into target/browsers"
 run = [
   "cargo run --quiet --locked --package tx-browser -- prune",
   "browsers install chrome-headless-shell@152.0.7977.64 --path target/browsers",
@@ -126,6 +127,14 @@ depends = ["web:build", "web:browser"]
 run = [
   "cargo run --quiet --locked --package tx-browser -- target/web/bundle",
   "cargo run --quiet --locked --package tx-bundle -- size target/web/bundle web/size.json",
+]
+
+[tasks."check:faces"]
+description = "Run tx web on a marketplace of its own and its pages of plugins' faces in headless Chromium"
+depends = ["web:browser"]
+run = [
+  "cargo build --locked --package tx-cli",
+  "cargo run --quiet --locked --package tx-browser -- faces target/debug/tx",
 ]
 
 [tasks."release:desktop"]

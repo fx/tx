@@ -1453,7 +1453,7 @@ pub struct Deployment {
     demo: PathBuf,
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().unwrap_or(Path::new(""));
     fs::create_dir_all(parent)
         .and_then(|()| fs::write(path, bytes))
