@@ -1,11 +1,12 @@
 import { read } from "./address.ts";
-import { json, plain, reason, STATUS, sealed } from "./answers.ts";
+import { plain, reason, STATUS, sealed } from "./answers.ts";
 import { check } from "./check.ts";
 import { planned } from "./credentials.ts";
 import { faces as list, refusal } from "./documents.ts";
+import { events } from "./events.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
-import { directory, faces, type Installed, listing, serves, state } from "./installed.ts";
+import { faces, type Installed, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
 import { face } from "./page.ts";
 import { relay } from "./relay.ts";
@@ -27,7 +28,7 @@ const start = (installed: Installed): Answer => {
 const page = (installed: Installed, plugin: string, at: string): Answer => {
   const found = state(installed, plugin);
   if (found.status === STATUS.served) {
-    return face(found.face, found.used, at);
+    return face(installed, found.face, found.used, at);
   }
   return refusal(found.status, plugin, found.lines);
 };
@@ -43,6 +44,7 @@ const answered = async (
   request: Incoming,
   files: Files,
   installed: () => Promise<Installed>,
+  err: Invocation["err"],
 ): Promise<Answer> => {
   const address = read(request.url);
   const allow = methods(address.kind);
@@ -66,8 +68,8 @@ const answered = async (
     }
     case "fetch":
       return relay(request, address.plugin, await installed());
-    case "plugins":
-      return json(STATUS.served, directory(await installed()));
+    case "events":
+      return events(request, installed, err);
     case "shell":
       return (await files).answer(address.revision, address.path);
     case "malformed":
@@ -106,7 +108,10 @@ const serve = async (invocation: Invocation): Promise<number> => {
   files.catch(() => undefined);
   const answer = async (request: Incoming): Promise<Answer> => {
     try {
-      return sealed(refused(request, options.hosts) ?? (await answered(request, files, installed)));
+      return sealed(
+        refused(request, options.hosts) ??
+          (await answered(request, files, installed, invocation.err)),
+      );
     } catch (error) {
       invocation.err(`tx web: ${reason(error)}\n`);
       return sealed(plain(STATUS.failed, "tx web failed to answer; its error output says why"));

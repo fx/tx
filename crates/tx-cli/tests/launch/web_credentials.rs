@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::{
     support::{Ran, Sandbox, finished},
     web::Web,
+    web_events::Events,
     web_origin::{Deaf, Origin, refusal, replied},
 };
 
@@ -306,10 +307,11 @@ fn no_output_or_answer_has_a_value() {
     ] {
         said.push(format!("{:?}", web.posted(plugin, &request, b"")));
     }
-    for target in ["/", "/-/check/notes", "/-/plugins"] {
+    for target in ["/", "/-/check/notes"] {
         said.push(format!("{:?}", web.get(target)));
     }
     said.push(format!("{:?}", web.page("/notes")));
+    said.push(Events::open(&web).catalog().to_string());
     assert_eq!(origin.one().header("authorization"), [SECRET]);
     for broken in [
         "s3cret".to_owned(),

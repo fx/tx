@@ -202,14 +202,6 @@ const state = (installed: Installed, name: string): State => {
 const sound = (installed: Installed): readonly Plugin[] =>
   [...installed.plugins.values()].filter(({ marketplace }) => marketplace.problem === undefined);
 
-const directory = (installed: Installed): readonly PluginInfo[] =>
-  sound(installed).map(({ name, marketplace, description, entry }) => ({
-    name,
-    marketplace: marketplace.name,
-    ...(description !== undefined && { description }),
-    entry: entry !== "",
-  }));
-
 const faces = (installed: Installed): readonly Plugin[] =>
   sound(installed).filter(({ module }) => module !== "");
 
@@ -222,4 +214,4 @@ const serves = (installed: Installed, marketplace: string, at: string): boolean 
   );
 
 export type { Installed, Plugin };
-export { directory, faces, file, LIVE, listing, member, revision, serves, state };
+export { faces, file, LIVE, listing, member, revision, serves, sound, state };

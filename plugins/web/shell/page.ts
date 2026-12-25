@@ -1,3 +1,5 @@
+import type { Entry } from "./wire.ts";
+
 interface Page {
   readonly marketplace: string;
   readonly plugin: string;
@@ -5,6 +7,7 @@ interface Page {
   readonly version: string;
   readonly capabilities: readonly string[];
   readonly styles: readonly string[];
+  readonly shown: readonly Pick<Entry, "name" | "face">[];
 }
 
 const element = (selector: string): Element => {

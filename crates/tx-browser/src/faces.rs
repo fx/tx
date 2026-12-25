@@ -1,3 +1,4 @@
+mod current;
 mod fixtures;
 mod globals;
 mod origin;
@@ -8,6 +9,7 @@ mod size;
 mod storage;
 
 use std::{
+    cell::RefCell,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -32,7 +34,7 @@ const NAMED: &str = "faces.example.com";
 
 struct Web {
     address: String,
-    child: Child,
+    child: RefCell<Child>,
     open: Origin,
     guarded: Origin,
     root: TempDir,
@@ -40,8 +42,7 @@ struct Web {
 
 impl Drop for Web {
     fn drop(&mut self) {
-        drop(self.child.kill());
-        drop(self.child.wait());
+        self.stop();
     }
 }
 
@@ -71,6 +72,24 @@ fn added(executable: &Path, root: &Path, marketplace: &Path, name: &str) -> Resu
     ))
 }
 
+fn served(executable: &Path, root: &Path, listen: &str) -> Result<(Child, String), String> {
+    let mut child = command(executable, root)
+        .args(["web", "--listen", listen, "--host", NAMED])
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
+    let mut line = String::new();
+    if let Some(output) = child.stdout.take() {
+        BufReader::new(output)
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?;
+    }
+    line.strip_prefix("open ")
+        .and_then(|rest| rest.split_once("/ in a browser"))
+        .map(|(address, _)| (child, address.to_owned()))
+        .ok_or_else(|| format!("tx web printed no address: {line:?}"))
+}
+
 impl Web {
     fn start(executable: &Path, repository: &Path) -> Result<Self, String> {
         let root = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -88,31 +107,31 @@ impl Web {
         ] {
             added(executable, written, &marketplace, name)?;
         }
-        let mut child = command(executable, root.path())
-            .args(["web", "--listen", "127.0.0.1:0", "--host", NAMED])
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
-        let output = child.stdout.take();
-        let mut web = Self {
-            address: String::new(),
-            child,
+        current::write_cloned(executable, written)?;
+        let (child, address) = served(executable, written, "127.0.0.1:0")?;
+        Ok(Self {
+            address,
+            child: RefCell::new(child),
             open,
             guarded,
             root,
-        };
-        let mut line = String::new();
-        if let Some(output) = output {
-            BufReader::new(output)
-                .read_line(&mut line)
-                .map_err(|error| error.to_string())?;
-        }
-        web.address = line
-            .strip_prefix("open ")
-            .and_then(|rest| rest.split_once("/ in a browser"))
-            .map(|(address, _)| address.to_owned())
-            .ok_or_else(|| format!("tx web printed no address: {line:?}"))?;
-        Ok(web)
+        })
+    }
+
+    fn stop(&self) {
+        let mut child = self.child.borrow_mut();
+        drop(child.kill());
+        drop(child.wait());
+    }
+
+    fn listen(&self) -> &str {
+        self.address.trim_start_matches("http://")
+    }
+
+    fn restart(&self, executable: &Path) -> Result<(), String> {
+        let (child, _) = served(executable, self.root.path(), self.listen())?;
+        *self.child.borrow_mut() = child;
+        Ok(())
     }
 
     fn credential(&self, executable: &Path, args: &[&str], given: &str) -> Result<(), String> {
@@ -188,6 +207,20 @@ impl Face<'_> {
         }
     }
 
+    fn becomes(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
+        self.until(expression, |value| value == wanted)
+            .map(drop)
+            .map_err(|error| format!("{wanted} never came: {error}"))
+    }
+
+    fn holds(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
+        let value = self.evaluate(expression)?;
+        if value == *wanted {
+            return Ok(());
+        }
+        Err(format!("{expression} is {value}, not {wanted}"))
+    }
+
     fn shows(&mut self, text: &str) -> Result<(), String> {
         self.until(fixtures::SHOWN, |shown| shown == text)
             .map(drop)
@@ -199,11 +232,7 @@ impl Face<'_> {
             "Promise.race([{expression}, new Promise((_, reject) => {{ setTimeout(reject, {}, \"no answer in time\"); }})])",
             PATIENCE.as_millis()
         );
-        let value = self.evaluate(&bounded)?;
-        if value == *wanted {
-            return Ok(());
-        }
-        Err(format!("{expression} is {value}, not {wanted}"))
+        self.holds(&bounded, wanted)
     }
 
     fn refused(&mut self, expression: &str, said: &str) -> Result<(), String> {
@@ -271,6 +300,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         SCENARIOS,
         globals::SCENARIOS,
         problems::SCENARIOS,
+        current::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,
         size::SCENARIOS,
@@ -287,6 +317,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
                 browser,
                 web: &web,
             })
+            .and_then(|()| browser.clear())
             .map(|()| Vec::new())
         },
     )

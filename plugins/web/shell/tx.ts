@@ -1,4 +1,5 @@
 import { located } from "./address.ts";
+import { known } from "./events.ts";
 import { fetching } from "./fetch.ts";
 import { page } from "./page.ts";
 import { demand, refused } from "./refusal.ts";
@@ -64,12 +65,17 @@ const write = (text: string): void => {
 
 const list = async (): Promise<readonly PluginInfo[]> => {
   demand("plugins");
-  const answer = await fetch("/-/plugins");
-  if (!answer.ok) {
-    throw new Error(`tx.plugins.list failed: tx web answered with status ${answer.status}`);
-  }
-  const plugins = (await answer.json()) as readonly PluginInfo[];
-  return Object.freeze(plugins.map((plugin) => Object.freeze(plugin)));
+  const catalog = await known();
+  return Object.freeze(
+    catalog.map(({ name, marketplace, description, entry }) =>
+      Object.freeze({
+        name,
+        marketplace,
+        ...(description !== undefined && { description }),
+        entry,
+      }),
+    ),
+  );
 };
 
 const show = (name: string): void => {

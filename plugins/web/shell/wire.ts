@@ -1,3 +1,13 @@
+interface Face {
+  readonly module: string;
+  readonly styles: readonly string[];
+}
+
+interface Entry extends PluginInfo {
+  readonly home: boolean;
+  readonly face?: Face;
+}
+
 const REQUEST = "tx-request";
 const RESPONSE = "tx-response";
 const LONGEST = 32_768;
@@ -14,4 +24,5 @@ const escaped = (character: string): string =>
 
 const written = (value: unknown): string => JSON.stringify(value).replace(BEYOND, escaped);
 
+export type { Entry, Face };
 export { escaped, LARGEST, LONGEST, REQUEST, RESPONSE, written };
