@@ -107,7 +107,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 | No plugin of that name, or one with no `web` | 404 | The name |
 | Its marketplace has a `problem` | 503 | The host's reason |
 | The plugin is `withheld` | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
-| It, or a provider it uses directly or in turn, declares `sandbox` | 501 | The plugin that asks to be kept apart |
+| It, or a provider it uses directly or in turn, declares `sandbox: true` | 501 | The plugin that asks to be kept apart |
 | Otherwise | 200 | The face is served |
 
 - `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT serve such a plugin's face, nor offer it as a provider.
@@ -115,7 +115,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 ### The Page
 
 - Each plugin's face MUST have a document of its own, never stored, with the plugin's name as its title. Opening another plugin loads another document; moving inside a plugin does not.
-- An import map MUST offer `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client` and `tx:web`, and `tx:<plugin>` for every plugin with a face that this one uses, directly or in turn. No other bare name is offered. `tx:<plugin>` and a relative import of the same file MUST be the same module.
+- An import map MUST offer `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client` and `tx:web`, and `tx:<plugin>` for every plugin with a face that this one uses, directly or in turn. No other bare name is offered. `tx:web` is always the shell's module: the plugin that owns the name `web` is the one serving the page, and it has no face, so no provider can be meant. `tx:<plugin>` and a relative import of the same file MUST be the same module.
 - A module SHOULD import only the providers its own plugin's `uses` names. A provider's module may be only a library.
 - Style sheets MUST apply in this order: the shell's, those of the providers, each once and a provider's before those of the plugins that use it, and the face's own. The face MUST NOT be mounted before all have loaded, and one that cannot be loaded is [a problem](#when-a-face-fails).
 - The face MUST be given an empty root and the whole page. The shell MUST add no bar, reset or layout, and MUST style only its own elements, by classes that begin with `tx-`.
@@ -209,7 +209,7 @@ A web page may send requests to any address, a loopback one included, but the br
 
 Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage. The check of declared capabilities in a page helps an author notice a missing declaration; it is not a wall, and approving a plugin with a face is trusting it with what every face can reach.
 
-Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox`, therefore withholds its page and its `tx:` name, not its files.
+Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox: true`, therefore withholds its page and its `tx:` name, not its files.
 
 There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front.
 
@@ -223,7 +223,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 ## Open Questions
 
 - How should a face say which version of React or `tx:web` it needs, so that it is refused with a reason rather than failing?
-- How should a module that asks for `sandbox` be served?
+- How should a module that declares `sandbox: true` be served?
 
 ## References
 

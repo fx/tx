@@ -22,7 +22,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 
 - New observable behavior MUST have automated tests: the server's with a child process and an HTTP client, as `crates/tx-cli/tests/launch/serving.rs` does, and the page's in headless Chromium through `tx-browser` against a running `tx web`, in a task `check:faces` beside `check:web`. Coverage does not count TypeScript, so this list names what MUST be tested.
 - The server: each option and its errors; `Host` as each allowed form, with and without a port, and refused; other methods; the headers of every kind of answer; arguments that are empty, encoded, malformed and followed by `/`; the start face with one claim, two and none.
-- Files: each kind, compiled and not; an extension and a dotted path refused; a marketplace with no served face; an earlier commit; a live file edited between two requests; a file that is missing and one that does not parse. Each state of a face, and a change of approval honoured without a restart.
+- Files: each kind, compiled and not; an extension and a dotted path refused; a marketplace with no served face; an earlier commit; a live file edited between two requests; a file that is missing and one that does not parse. Each state of a face, `sandbox: false` changing nothing, and a change of approval honoured without a restart.
 - The page: providers used in turn, with one React; the order of style sheets and one that is missing; the content policy refusing an inline script and another origin; the colours compared with `Theme::DEFAULT`.
 - Faces: `href` and the server's decoding as inverses, for empty, reserved and non-ASCII text; `pages` with each precedence, a conflict, a name used twice and no match; a default export that is a memoized component, and none; links the shell takes and each kind it leaves; back and forward; each member of `tx` granted, undeclared and not provided; each problem `/-/check/` finds, shown with the browser's own message, and a render that throws.
 - SHA-256 MUST be tested against published vectors.
@@ -58,7 +58,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Faces are React components.** Rejected: a function given an element, which any framework could fill. A face could then not share context, or even one React, with a provider's components.
 - **`pages` and plain links, not a router library.** Arguments are already a list, so matching them takes a few lines, and a component library's own link works because it renders an `<a>`.
 - **Inline styles are allowed.** Many component libraries insert style elements, and whoever can insert one in this page can already run script in it.
-- **A face that asks for `sandbox` is refused.** A page shared with other plugins' modules is the one thing its author asked not to have.
+- **A face that declares `sandbox: true` is refused.** A page shared with other plugins' modules is the one thing its author asked not to have.
 - **The files of `web` are fixed when it starts.** Its pages then always fit the server that answers them, however many updates follow.
 
 ### Non-Goals
