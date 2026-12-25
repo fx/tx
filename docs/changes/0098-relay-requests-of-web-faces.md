@@ -22,7 +22,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 
 - New observable behavior MUST have automated tests, the server's and the page's as [0097](./0097-serve-web-faces.md) runs them, with a local HTTP server as the origin. Coverage does not count TypeScript, so this list names what MUST be tested.
 - The relay: an origin of the plugin, of a provider used in turn, of neither, and `true`; a redirect inside and outside that reach; a request without the relay's header, and a preflight; a face that stops being served while its page is open; an origin that answers with an error, cannot be reached, or goes silent while the page closes; a body at and over the bound.
-- Credentials: set, replaced, listed and removed while the server runs; one a face's own header would override; one in `authorization` and one in another header, each across a redirect to another origin; that no value is in any output or answer of `web`; malformed input.
+- Credentials: set, replaced, listed and removed while the server runs; one a face's own header would override; one in `authorization` and one in another header, each across a redirect to another origin; that no value is in any output or answer of `web`; an origin's `set-cookie`, once and repeated, missing from the answer; malformed input.
 - `tx.fetch` in a page: streamed and not, text and bytes, non-ASCII header values, a refusal, and `close()`. `tx.storage` in a page: each function, each kind of value refused, and two plugins with one key.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -40,7 +40,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-**On the wire.** The shell sends every request as `POST /-/fetch/<plugin>`. The header `tx-request` holds `{url, method, headers}` as JSON with every character outside ASCII escaped, and the body is the request's. When the origin answered, the relay answers with status 200, the origin's status and headers in `tx-response` in the same form, and its body as it arrives, as `application/octet-stream`. Without `tx-response` the answer is the relay's own refusal, with the reason as text, so the two are never confused.
+**On the wire.** The shell sends every request as `POST /-/fetch/<plugin>`. The header `tx-request` holds `{url, method, headers}` as JSON with every character outside ASCII escaped, and the body is the request's. When the origin answered, the relay answers with status 200, the origin's status and headers, `set-cookie` left out, in `tx-response` in the same form, and its body as it arrives, as `application/octet-stream`. Without `tx-response` the answer is the relay's own refusal, with the reason as text, so the two are never confused.
 
 **Reach.** The relay computes the origins from the current listing and passes them as the `origins` of [0094](./0094-narrow-a-request-to-given-origins.md), so the host checks the address and every redirect. When one of the plugins declares `true` it passes none.
 
@@ -53,6 +53,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **A header no other site can send.** A page elsewhere can make a browser post to this server, but not with a header of its own unless the server allows it, and it allows none. Checking `Origin` as well would refuse nothing more, and would fail behind a proxy that changes `Host`.
 - **Any origin for `web`, narrowed for each request.** Rejected: a list in the manifest of `web`, which cannot know what else is installed.
 - **Credentials belong to the server.** Whoever runs it stores a token once, and it stays out of every browser and every face's code. Rejected: one for each plugin, since [any face can ask in any plugin's name](../specs/web-faces/index.md#trust).
+- **`set-cookie` is left out.** An origin may answer a request that carries a credential with a session cookie, which would do in its place, and the face could read it from the headers.
 - **Read from standard input.** An argument would be left in the shell's history and shown in the list of processes.
 - **Storage in the browser.** Rejected: the plugin's storage on the server. `tx.storage` reaches only the values of the plugin that calls it, and everyone who opens the page would share one set.
 

@@ -203,7 +203,7 @@ A page may connect only to its own server. The server sends a face's requests on
 - `tx web credential set <origin> [--header <name>]` MUST store the value it reads from standard input, without a line break at its end, as the credential of that origin, in place of an earlier one. The header is `authorization` unless one is named, so the value is then all of it, such as `Bearer <token>`. `tx web credential list` MUST print each origin and its header and never a value, and `tx web credential remove <origin>` MUST remove one.
 - The relay MUST add the credential to every request for its origin, in place of a header of that name from the face. A change MUST count for the next request, with no restart.
 - A credential MUST NOT reach another origin by a redirect: the redirect is followed without it, or not at all.
-- `web` MUST NOT put a credential in any answer or output of its own. An origin that repeats what it was sent still shows it to the face.
+- `web` MUST NOT put a credential in any answer or output of its own. The relay MUST leave `set-cookie` out of what it passes back, since a cookie given for a credential can be one itself. An origin that repeats what it was sent in any other way still shows it to the face.
 - Credentials are values in the plugin storage of `web`, [unencrypted](../config/index.md#plugin-storage).
 
 #### Scenario: A token the browser never has
