@@ -1689,7 +1689,7 @@ tx web
 - `/` leads to the first plugin with a face that declares `home`. With none, it lists the faces.
 - `/notes` is the face of the plugin `notes`, and `/notes/tag/red` the same face with the arguments `tag` and `red`.
 - An approval, a removal or an update counts within 2 seconds, with no restart. Only a new version of `web` itself needs `tx web` to be started again.
-- An open page goes on with the version it was loaded with. After an update of its plugin, or of a plugin whose face it uses, it shows a notice with a button that loads it again, and so it does when one of them is no longer served. It never loads itself again, so nothing you typed is lost. A hidden page shows the notice when you come back to it. Edits in a local directory are not announced.
+- The open page of a face goes on with the version it was loaded with. After an update of its plugin, or of a plugin whose face it uses, it shows a notice with a button that loads it again, and so it does when one of them is no longer served. It never loads itself again, so nothing you typed is lost. A hidden page shows the notice when you come back to it. Edits in a local directory are not announced.
 - A plugin that is withheld, refused or asks for `sandbox` has a page that says so instead of its face.
 
 ### Write a face

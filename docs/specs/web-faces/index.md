@@ -238,6 +238,8 @@ export function useLive<T>(
 
 ### Keeping a Page Current
 
+This is for the page of a face, once its shell runs. The list of faces, and a page that says why a face is not served, are plain documents, current when loaded.
+
 - A shown page MUST learn of a change in what is installed without asking again. `tx.plugins.list` in a face answers from the same knowledge.
 - A hidden page MUST hold no connection for this once it knows what is installed, and MUST learn what is installed now when it is shown again.
 - When the module or a style sheet of the open face or of a provider in its page has moved to another commit, or the face or such a provider is no longer served, the page MUST show a notice with a button that loads it again. It MUST NOT load itself again, since the user may be typing.
