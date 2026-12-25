@@ -6725,7 +6725,9 @@ dependencies = [
 name = "tx-update"
 version = "3.6.0"
 dependencies = [
+ "async-signal",
  "reqwest",
+ "rustix",
  "serde_json",
  "sha2",
  "tempfile",
