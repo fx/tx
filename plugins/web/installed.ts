@@ -28,6 +28,11 @@ interface Installed {
   readonly unread: readonly InstalledMarketplace[];
 }
 
+interface Listing {
+  readonly latest: () => Promise<Installed>;
+  readonly next: () => Promise<Installed>;
+}
+
 type State =
   | { readonly status: 200; readonly face: Plugin; readonly used: readonly Plugin[] }
   | { readonly status: 403 | 404 | 500 | 501 | 503; readonly lines: readonly string[] };
@@ -112,22 +117,33 @@ const read = async (): Promise<Installed> => {
   return { plugins, unread: broken.filter(({ manifest }) => manifest === undefined) };
 };
 
-const listing = (): (() => Promise<Installed>) => {
-  let latest: Promise<Installed> | undefined;
-  return () => {
-    if (latest !== undefined) {
-      return latest;
-    }
+const listing = (): Listing => {
+  let cached: Promise<Installed> | undefined;
+  let coming: Promise<Installed> | undefined;
+  const take = (): Promise<Installed> => {
     const asked = read();
     const expire = (): void => {
-      if (latest === asked) {
-        latest = undefined;
+      if (cached === asked) {
+        cached = undefined;
       }
     };
-    latest = asked;
+    cached = asked;
     asked.catch(expire);
     tx.sleep(FRESH).then(expire, expire);
     return asked;
+  };
+  const turn = async (): Promise<Installed> => {
+    await tx.sleep(FRESH).finally(() => {
+      coming = undefined;
+    });
+    return take();
+  };
+  return {
+    latest: () => cached ?? take(),
+    next: () => {
+      coming ??= turn();
+      return coming;
+    },
   };
 };
 
@@ -213,5 +229,5 @@ const serves = (installed: Installed, marketplace: string, at: string): boolean 
       state(installed, plugin.name).status === STATUS.served,
   );
 
-export type { Installed, Plugin };
+export type { Installed, Listing, Plugin };
 export { faces, file, LIVE, listing, member, revision, serves, sound, state };

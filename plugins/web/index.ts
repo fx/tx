@@ -6,7 +6,7 @@ import { faces as list, refusal } from "./documents.ts";
 import { events } from "./events.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
-import { faces, type Installed, listing, serves, state } from "./installed.ts";
+import { faces, type Installed, type Listing, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
 import { face } from "./page.ts";
 import { relay } from "./relay.ts";
@@ -43,7 +43,7 @@ const methods = (kind: string): string => {
 const answered = async (
   request: Incoming,
   files: Files,
-  installed: () => Promise<Installed>,
+  installed: Listing,
   err: Invocation["err"],
 ): Promise<Answer> => {
   const address = read(request.url);
@@ -54,20 +54,20 @@ const answered = async (
   }
   switch (address.kind) {
     case "start":
-      return start(await installed());
+      return start(await installed.latest());
     case "face":
-      return page(await installed(), address.plugin, (await files).at);
+      return page(await installed.latest(), address.plugin, (await files).at);
     case "file":
-      if (serves(await installed(), address.marketplace, address.revision)) {
+      if (serves(await installed.latest(), address.marketplace, address.revision)) {
         return served(address.marketplace, address.revision, address.path);
       }
       return plain(STATUS.missing, "no marketplace with a served face is at this address");
     case "check": {
-      const [now, { at, updated }] = await Promise.all([installed(), files]);
+      const [now, { at, updated }] = await Promise.all([installed.latest(), files]);
       return check(now, address.plugin, at, updated(now));
     }
     case "fetch":
-      return relay(request, address.plugin, await installed());
+      return relay(request, address.plugin, await installed.latest());
     case "events":
       return events(request, installed, err);
     case "shell":
@@ -100,7 +100,8 @@ const serve = async (invocation: Invocation): Promise<number> => {
     return misused(invocation, options.problem);
   }
   const installed = listing();
-  const files = installed()
+  const files = installed
+    .latest()
     .then(shell)
     .catch((error: unknown) => {
       throw new Error(`the files of web cannot be read: ${reason(error)}`, { cause: error });

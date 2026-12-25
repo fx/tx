@@ -1,6 +1,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Read},
+    iter,
     net::TcpStream,
     os::unix::fs::symlink,
     path::Path,
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     support::{Sandbox, git},
-    web::{CLOSED, Web},
+    web::{CLOSED, Web, vendored},
 };
 
 const COMMENT: &str = ": open\n\n";
@@ -62,7 +63,9 @@ impl Events {
     }
 
     pub fn catalog(&mut self) -> Value {
-        let event = self.next();
+        let event = iter::repeat_with(|| self.next())
+            .find(|event| event != COMMENT)
+            .expect("an event");
         let data = event.strip_prefix("data: ").expect("data");
         serde_json::from_str(data).expect("JSON")
     }
@@ -215,4 +218,25 @@ fn a_listing_that_fails_keeps_the_stream_and_is_told_once() {
     let said = web.stopped();
     assert!(said.starts_with("tx web: tx.marketplaces.list"), "{said}");
     assert_eq!(said.lines().count(), 1, "{said}");
+}
+
+const LISTER: &str = "import { listing } from \"./installed.ts\";\n\ntx.command(async ({ out }) => {\n  const { latest, next } = listing();\n  const before = await latest();\n  const [one, other] = [next(), next()];\n  const after = await one;\n  out(JSON.stringify([one === other, after === before, next() === one]));\n});\n";
+
+#[test]
+fn streams_share_the_next_listing_which_is_taken_anew() {
+    let sandbox = Sandbox::new();
+    let own = |name: &str| fs::read_to_string(vendored().join(name)).expect("the source");
+    sandbox.marketplace(
+        "tools",
+        r#"{"name": "turns", "entry": "said.ts", "capabilities": {"marketplaces": true}}"#,
+        &[
+            ("said.ts", LISTER),
+            ("installed.ts", &own("installed.ts")),
+            ("answers.ts", &own("answers.ts")),
+            ("policy.ts", &own("policy.ts")),
+        ],
+    );
+    sandbox.approved("tools");
+    let ran = sandbox.run(&["turns"]);
+    assert_eq!(ran.out, "[true,false,false]", "{ran:?}");
 }
