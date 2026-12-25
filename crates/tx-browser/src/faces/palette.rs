@@ -49,6 +49,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         sealed,
     ),
     (
+        "a command that the face replaces or withdraws as the focus comes back is run as it then is, or not at all",
+        replaced,
+    ),
+    (
         "usePlugins gives a frozen list from the first render, the same until what is installed changes",
         kept,
     ),
@@ -65,6 +69,7 @@ const UNMATCHED: &str = "document.querySelector(\".tx-unmatched\")?.innerText ??
 const HERE: &str = "((at) => [at.id, at.selectionStart, at.selectionEnd])(document.activeElement)";
 
 const BENCH: &str = r#"import { useState } from "react";
+import { flushSync } from "react-dom";
 import { useCommands } from "tx:web";
 const ran: unknown[] = [];
 const note = (what: string) => { ran.push([what, document.activeElement?.id]); };
@@ -75,7 +80,7 @@ const Extra = () => {
 export default () => {
   const [count, setCount] = useState(0);
   const [extra, setExtra] = useState(true);
-  Object.assign(globalThis, { ran, setCount, setExtra });
+  Object.assign(globalThis, { flushSync, ran, setCount, setExtra });
   useCommands([
     { name: "Count", run: () => note(`count ${count}`) },
     { name: "Tested command", run: () => note("tested") },
@@ -401,6 +406,22 @@ fn sealed(context: &mut Context<'_>) -> Result<(), String> {
     face.evaluate("heard.length = 0")?;
     face.key("x", 0)?;
     face.is("heard.length", &json!(6))?;
+    face.quiet()
+}
+
+fn replaced(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = bench(context)?;
+    for (command, change, ran) in [
+        ("count", "setCount(7)", json!(["count 7"])),
+        ("extra", "setExtra(false)", json!([])),
+    ] {
+        face.summons()?;
+        face.types(command)?;
+        face.evaluate(&format!("ran.length = 0; document.querySelector(\"#field\").addEventListener(\"focus\", () => flushSync(() => {change}), {{ once: true }})"))?;
+        face.key("Enter", 0)?;
+        face.is("ran.map(([what]) => what)", &ran)?;
+        face.becomes(OPEN, &json!(0))?;
+    }
     face.quiet()
 }
 

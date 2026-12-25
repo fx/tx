@@ -269,7 +269,7 @@ This is for the page of a face, once its shell runs. The list of faces, and a pa
 
 - Ctrl+K, or ⌘K, MUST open a dialog in the page of every served face, one that failed or offers modules only included, unless the face has prevented that key press or stopped it on its way to the window. With Alt or Shift the key is the face's.
 - It MUST list the commands the open face offers and then the plugins with a served face, in the order of `tx.plugins.list` and with their descriptions, whatever the open plugin declares. Typing MUST narrow both by name and description, as [Dialogs: Filtering](../dialogs/index.md#filtering) states for cells. It MUST say so when nothing matches.
-- Enter, or a click, MUST close it and then open the plugin or run the command. Escape MUST close it. Either way the focus and the selection MUST first be again what they were. While it is open, key presses in it MUST NOT reach the face's own listeners, except those the face has set for the capture phase.
+- Enter, or a click, MUST close it and then open the plugin or run the command, if it is still offered. Escape MUST close it. Either way the focus and the selection MUST first be again what they were. While it is open, key presses in it MUST NOT reach the face's own listeners, except those the face has set for the capture phase.
 - `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted, and the `run` of its last render is the one called. `usePlugins` MUST have the whole list on the first render, MUST return the same frozen array until something in it changes, and MUST refuse while rendering, with the error of `tx.plugins.list`, when the face's plugin does not declare `plugins`.
 
 ```ts

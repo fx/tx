@@ -103,16 +103,20 @@ const faces = (installed: readonly Plugin[]): readonly Row[] =>
       run: () => navigate([], { plugin: plugin.name }),
     }));
 
+const listed = (): readonly Row[] => [...latest(), ...faces(plugins())];
+
 const Palette = ({ close }: { readonly close: () => void }): ReactNode => {
-  const offered = useSyncExternalStore(attending, latest);
-  const installed = useSyncExternalStore(subscribe, plugins);
+  useSyncExternalStore(attending, latest);
+  useSyncExternalStore(subscribe, plugins);
   const [text, setText] = useState("");
-  const rows = narrowed([...offered, ...faces(installed)], text);
+  const rows = narrowed(listed(), text);
   const { active, first, move } = useActive(rows);
   const choose = (row: Row | undefined): void => {
     if (row !== undefined) {
       close();
-      row.run();
+      listed()
+        .find(({ key }) => key === row.key)
+        ?.run();
     }
   };
   const typed = ({ target }: ChangeEvent<HTMLInputElement>): void => {
