@@ -1,3 +1,5 @@
+import { indexed } from "./indexed.ts";
+
 const REMOVED = /^\.{1,2}$/u;
 
 interface Addressed {
@@ -29,8 +31,9 @@ const address = (args: readonly string[], plugin: string): string => {
   if (plugin === "") {
     throw new TypeError("an address needs the name of a plugin");
   }
-  const path = `/${[plugin, ...args].map(part).join("/")}`;
-  if (args.at(-1) === "") {
+  const parted = [part(plugin), ...indexed(args, args.length, (arg) => part(arg as string))];
+  const path = `/${parted.join("/")}`;
+  if (parted.at(-1) === "") {
     return `${path}/`;
   }
   return path;

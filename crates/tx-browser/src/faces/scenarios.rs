@@ -157,6 +157,10 @@ fn addressed(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = context.open("/mirror")?;
     face.shows("[]")?;
     face.is("href([\"x\"], \"routed\")", &json!("/routed/x"))?;
+    face.is(
+        "href(Object.assign([\"a\", \"b\"], { [Symbol.iterator]: () => [][Symbol.iterator]() }))",
+        &json!("/mirror/a/b"),
+    )?;
     for call in ["href", "navigate"] {
         for argument in ["\".\"", "\"..\"", "\"\\ud800\""] {
             face.refused(

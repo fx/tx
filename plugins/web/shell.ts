@@ -9,6 +9,8 @@ const MODULES = [
   "chunks.ts",
   "failure.ts",
   "fetch.ts",
+  "indexed.ts",
+  "life.ts",
   "links.ts",
   "main.tsx",
   "notice.tsx",

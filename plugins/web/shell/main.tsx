@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Boundary } from "./boundary.tsx";
 import { Check } from "./check.tsx";
 import { said } from "./failure.ts";
+import { end, renew } from "./life.ts";
 import { follow } from "./links.ts";
 import { Notice } from "./notice.tsx";
 import { element, page } from "./page.ts";
@@ -33,6 +34,7 @@ const mount = (module: Module): void => {
   }
   const Face = module.default as Required<Module>["default"];
   follow((args) => {
+    renew();
     root.render(
       <Boundary args={args}>
         <Face args={args} />
@@ -48,6 +50,7 @@ try {
   const [module]: [Module, ...unknown[]] = await Promise.all([import(page.module), ...sheets]);
   mount(module);
 } catch (error) {
+  end();
   root.render(
     <Notice text="This page cannot be loaded." detail={said(error)}>
       <Check modules={true} />

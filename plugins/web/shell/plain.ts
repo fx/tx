@@ -1,3 +1,6 @@
+import { indexed } from "./indexed.ts";
+
+const UNLISTED = "is not a plain array";
 const PRIMITIVES = new Map([
   ["function", "is a function"],
   ["symbol", "is a symbol"],
@@ -17,7 +20,7 @@ const construction = (prototype: object): string => {
 
 const isIndex = (name: string, length: number): boolean => {
   const value = Number(name);
-  return String(value) === name && Number.isInteger(value) && value >= 0 && value < length;
+  return String(value) === name && Number.isInteger(value) && value >= 0 && !(value >= length);
 };
 
 const refusal = (value: object, holding: ReadonlySet<object>): string | undefined => {
@@ -26,11 +29,8 @@ const refusal = (value: object, holding: ReadonlySet<object>): string | undefine
   }
   const prototype = Object.getPrototypeOf(value) as object | null;
   if (Array.isArray(value)) {
-    if (
-      prototype !== Array.prototype ||
-      !Object.keys(value).every((name) => isIndex(name, value.length))
-    ) {
-      return "is not a plain array";
+    if (prototype !== Array.prototype) {
+      return UNLISTED;
     }
   } else if (prototype !== Object.prototype && prototype !== null) {
     return construction(prototype);
@@ -53,7 +53,11 @@ const copied = (value: unknown, path: string, holding: Set<object>): unknown => 
   holding.add(value);
   let copy: object;
   if (Array.isArray(value)) {
-    copy = Array.from(value, (item, index) => copied(item, `${path}[${index}]`, holding));
+    const length: unknown = value.length;
+    if (typeof length !== "number" || !Object.keys(value).every((name) => isIndex(name, length))) {
+      throw unstorable(path, UNLISTED);
+    }
+    copy = indexed(value, length, (item, index) => copied(item, `${path}[${index}]`, holding));
   } else {
     const fields = Object.keys(value).map((name) => [
       name,

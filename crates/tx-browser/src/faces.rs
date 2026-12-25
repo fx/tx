@@ -195,7 +195,11 @@ impl Face<'_> {
     }
 
     fn is(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
-        let value = self.evaluate(expression)?;
+        let bounded = format!(
+            "Promise.race([{expression}, new Promise((_, reject) => {{ setTimeout(reject, {}, \"no answer in time\"); }})])",
+            PATIENCE.as_millis()
+        );
+        let value = self.evaluate(&bounded)?;
         if value == *wanted {
             return Ok(());
         }

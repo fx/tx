@@ -1,9 +1,13 @@
 import { located } from "./address.ts";
+import { indexed } from "./indexed.ts";
+import { living } from "./life.ts";
 import { isOrigin } from "./origin.ts";
 import { page } from "./page.ts";
 import { demand, refused } from "./refusal.ts";
 import { flowing } from "./stream.ts";
 import { LARGEST, LONGEST, REQUEST, RESPONSE, written } from "./wire.ts";
+
+const TYPED = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
 
 type Texts = Readonly<Record<string, string>>;
 type Body = Uint8Array<ArrayBuffer>;
@@ -28,43 +32,50 @@ const texts = (value: unknown): Texts | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined;
   }
-  const fields = Object.entries(value);
-  if (fields.every((field): field is [string, string] => typeof field[1] === "string")) {
-    return Object.fromEntries(fields);
+  const fields: [string, string][] = [];
+  for (const name of Object.keys(value)) {
+    const field: unknown = Reflect.get(value, name);
+    if (typeof field !== "string") {
+      return undefined;
+    }
+    fields.push([name, field]);
   }
-  return undefined;
+  return Object.fromEntries(fields);
 };
 
 const narrowed = (given: unknown): readonly string[] | undefined => {
   if (given === undefined) {
     return undefined;
   }
+  const unlisted = expected("request.origins to be an array of origins");
   if (!Array.isArray(given)) {
-    throw expected("request.origins to be an array of origins");
+    throw unlisted;
   }
-  return Array.from(given, (origin: unknown, index) => {
-    if (!(typeof origin === "string" && isOrigin(origin))) {
-      throw expected(
-        `request.origins[${index}] to be an http or https origin with nothing after the host and port`,
-      );
+  const { length } = given;
+  if (!Number.isInteger(length) || length < 0) {
+    throw unlisted;
+  }
+  return indexed<unknown, string>(given, length, (origin, index) => {
+    if (typeof origin === "string" && isOrigin(origin)) {
+      return origin;
     }
-    return origin;
+    throw expected(
+      `request.origins[${index}] to be an http or https origin with nothing after the host and port`,
+    );
   });
 };
+
+const isBytes = (value: unknown): value is Uint8Array =>
+  Reflect.getOwnPropertyDescriptor(TYPED, Symbol.toStringTag)?.get?.call(value) === "Uint8Array";
 
 const checked = (request: unknown): Asked => {
   if (typeof request !== "object" || request === null) {
     throw expected("a request object");
   }
-  const {
-    url,
-    method,
-    headers: given = {},
-    body,
-    stream,
-    origins,
-  } = request as Readonly<Record<string, unknown>>;
+  const read = (name: string): unknown => Reflect.get(request, name);
+  const [url, method, given = {}] = [read("url"), read("method"), read("headers")];
   const headers = texts(given);
+  const [body, stream, origins] = [read("body"), read("stream"), read("origins")];
   if (typeof url !== "string") {
     throw expected("request.url to be a string");
   }
@@ -78,10 +89,17 @@ const checked = (request: unknown): Asked => {
     throw expected("request.stream to be a boolean");
   }
   const within = narrowed(origins);
-  if (body !== undefined && typeof body !== "string" && !(body instanceof Uint8Array)) {
+  if (body !== undefined && typeof body !== "string" && !isBytes(body)) {
     throw expected("request.body to be a string or a Uint8Array");
   }
   return { url, method, headers, body, stream, origins: within };
+};
+
+const formed = ({ url, method = "", headers, body }: Asked): void => {
+  const sent = [url, method, body, ...Object.entries(headers).flat()];
+  if (!sent.every((text) => typeof text !== "string" || text.isWellFormed())) {
+    throw new Error("the plugin's request is malformed");
+  }
 };
 
 const addressed = (text: string): string => {
@@ -107,19 +125,30 @@ const described = ({ url, method, headers, origins }: Asked): string => {
   return text;
 };
 
-const carried = (body: Asked["body"] = ""): Body => {
-  let bytes = body;
-  if (typeof bytes === "string") {
-    bytes = new TextEncoder().encode(bytes);
+const encoded = (body: Asked["body"] = ""): Body => {
+  if (typeof body === "string") {
+    return new TextEncoder().encode(body);
   }
+  return new Uint8Array(body);
+};
+
+const carried = (body: Asked["body"]): Body => {
+  const bytes = encoded(body);
   if (bytes.length > LARGEST) {
     throw refused("fetch", `the body of a request is at most ${LARGEST} bytes`);
   }
-  return new Uint8Array(bytes);
+  return bytes;
 };
 
 const failed = (what: string, cause: unknown): Error =>
   new Error(`tx.fetch failed: ${what}: ${cause}`, { cause });
+
+const lost = (signal: AbortSignal, what: string, cause: unknown): Error => {
+  if (signal.aborted) {
+    return failed("the request was closed", signal.reason);
+  }
+  return failed(what, cause);
+};
 
 const posted = async (asked: string, body: Body, signal: AbortSignal): Promise<Response> => {
   try {
@@ -130,7 +159,7 @@ const posted = async (asked: string, body: Body, signal: AbortSignal): Promise<R
       signal,
     });
   } catch (error) {
-    throw failed("tx web did not answer", error);
+    throw lost(signal, "tx web did not answer", error);
   }
 };
 
@@ -153,13 +182,15 @@ const whole = async (answer: Response, unread: (cause: unknown) => Error): Promi
 
 const sent = async (request: unknown): Promise<FetchResponse | FetchStream> => {
   const asked = checked(request);
+  formed(asked);
   demand("fetch");
   const [description, body, connection] = [
     described(asked),
     carried(asked.body),
     new AbortController(),
   ];
-  const answer = await posted(description, body, connection.signal);
+  const signal = AbortSignal.any([connection.signal, living()]);
+  const answer = await posted(description, body, signal);
   const told = answer.headers.get(RESPONSE);
   if (told === null) {
     throw await unsent(answer);
@@ -167,7 +198,7 @@ const sent = async (request: unknown): Promise<FetchResponse | FetchStream> => {
   const { status, headers } = JSON.parse(told) as Told;
   Object.freeze(headers);
   const unread = (cause: unknown): Error =>
-    failed(`the response to ${asked.url} could not be read`, cause);
+    lost(signal, `the response to ${asked.url} could not be read`, cause);
   if (asked.stream === true) {
     const bytes = answer.body ?? new Blob().stream();
     const flow = flowing({ bytes, drop: () => connection.abort(), unread });

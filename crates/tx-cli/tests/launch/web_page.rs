@@ -149,11 +149,16 @@ const ADDRESSES: &str = "import { address, addressed } from \"./path.ts\";\n\ntx
 #[test]
 fn an_address_and_its_arguments_are_inverses() {
     let sandbox = Sandbox::new();
-    let source = fs::read_to_string(vendored().join("shell/path.ts")).expect("the source");
+    let [path, indexed] = ["path.ts", "indexed.ts"]
+        .map(|name| fs::read_to_string(vendored().join("shell").join(name)).expect("the source"));
     sandbox.marketplace(
         "tools",
         &plugin("address", "said.ts"),
-        &[("said.ts", ADDRESSES), ("path.ts", &source)],
+        &[
+            ("said.ts", ADDRESSES),
+            ("path.ts", &path),
+            ("indexed.ts", &indexed),
+        ],
     );
     let run = |args: &[&str]| {
         let ran = sandbox.run(&[&["address"], args].concat());

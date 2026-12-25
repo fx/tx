@@ -66,6 +66,7 @@ export const report = async () => ({
     () => tx.plugins.open("mirror"),
     () => tx.plugins.open(wrong),
     () => tx.fetch({ url: "https://example.com/" }),
+    () => tx.fetch({ url: "https://example.com/\ud800" }),
     () => tx.storage.read("key"),
     () => tx.storage.write("key", 1),
     () => tx.storage.remove("key"),
