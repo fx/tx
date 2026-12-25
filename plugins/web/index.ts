@@ -12,6 +12,7 @@ import { parsed, USAGE } from "./options.ts";
 import { face } from "./page.ts";
 import { relay } from "./relay.ts";
 import { shell } from "./shell.ts";
+import { planned as types } from "./types.ts";
 
 const MALFORMED = 2;
 
@@ -143,6 +144,9 @@ tx.command(async (invocation) => {
     }
     if (first === "hook") {
       return await keep(invocation, hooks(rest));
+    }
+    if (first === "types") {
+      return await keep(invocation, types(rest));
     }
     return await serve(invocation);
   } catch (error) {

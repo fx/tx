@@ -5,7 +5,7 @@
 Give the launcher a face and the page of every face a palette, so users find what is installed; and give authors a complete example, the declarations to check a face against, and a manual that covers running the server for others. Implements [Web Faces: The Launcher](../specs/web-faces/index.md#the-launcher), [The Palette](../specs/web-faces/index.md#the-palette), [Declarations for Authors](../specs/web-faces/index.md#declarations-for-authors) and [The Example](../specs/web-faces/index.md#the-example).
 
 **Spec:** [Web Faces](../specs/web-faces/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0095, 0096, 0098, 0099
 
 ## Motivation
@@ -70,7 +70,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - [x] Finding, one pull request: `usePlugins`, `useCommands` and the palette with their declarations; the launcher's face; the notice that `tx web` has to be started again; page tests; the manual's account of both
 - [x] Example, one pull request: `plugins/notes` with its tests, entered in the root manifest; the manual's walk through it
-- [ ] Authors, one pull request: `tx web types` with its tests; the manual on type-checking a face and sharing code with a screen; the manual's section on running `tx web` for others — one process with its own data directory, marketplaces added and approved there, `--listen` and `--host`, a proxy with TLS and a sign-in that passes on `Host` and lets `/-/hook/` through, `tx web` reachable by that proxy only, on loopback or a network nothing else is on, credentials, and the hook — and a reading of the whole chapter
+- [x] Authors, one pull request: `tx web types` with its tests; the manual on type-checking a face and sharing code with a screen; the manual's section on running `tx web` for others — one process with its own data directory, marketplaces added and approved there, `--listen` and `--host`, a proxy with TLS and a sign-in that passes on `Host` and lets `/-/hook/` through, `tx web` reachable by that proxy only, on loopback or a network nothing else is on, credentials, and the hook — and a reading of the whole chapter
 
 ## References
 
