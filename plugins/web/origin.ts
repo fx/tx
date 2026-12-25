@@ -1,5 +1,5 @@
-const ORIGIN =
-  /^https?:\/\/(?<host>[A-Za-z\d](?:[A-Za-z\d.-]*[A-Za-z\d])?|\[[\dA-Fa-f:.]+\])(?::(?<port>\d{1,5}))?$/u;
+import { HIGHEST_PORT, isOrigin, ORIGIN } from "./shell/origin.ts";
+
 const ADDRESS =
   /^(?<scheme>[Hh][Tt][Tt][Pp][Ss]?):\/\/(?<host>[!"$&-.\d;=A-Z_`a-z{}~]+|\[[\dA-Fa-f:.]+\])(?::(?<port>\d*))?(?<rest>(?:[/?#\\].*)?)$/su;
 const MAPPED = /^\[::ffff:[\da-f]+:[\da-f]+\]$/u;
@@ -17,7 +17,6 @@ const PORTS = new Map([
   ["http", HTTP],
   ["https", HTTPS],
 ]);
-const HIGHEST_PORT = 65_535;
 const HEX = 16;
 const OCTAL_BASE = 8;
 const GROUPS = 8;
@@ -139,11 +138,6 @@ const located = (address: string): Address | undefined => {
   return { origin, url: `${origin}${rest}`, rest };
 };
 
-const isOrigin = (text: string): boolean => {
-  const { port = "1" } = ORIGIN.exec(text)?.groups ?? { port: "0" };
-  return Number(port) > 0 && Number(port) <= HIGHEST_PORT;
-};
-
 const canonical = (text: string): string | undefined => {
   const { origin = "", rest } = located(text) ?? {};
   if (rest === "" && isOrigin(origin)) {
@@ -162,4 +156,4 @@ const declared = (text: string): string | undefined => {
   return undefined;
 };
 
-export { canonical, declared, isOrigin, located };
+export { canonical, declared, located };

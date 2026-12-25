@@ -5,6 +5,40 @@ interface PluginInfo {
   readonly entry: boolean;
 }
 
+interface FetchRequest {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+  stream?: boolean;
+  origins?: readonly string[];
+}
+
+interface FetchResponse {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly bytes: Uint8Array;
+  readonly text: string;
+}
+
+interface FetchChunk {
+  readonly bytes: Uint8Array;
+  readonly text: string;
+}
+
+interface FetchStream {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: AsyncIterableIterator<FetchChunk>;
+  readonly close: () => void;
+}
+
+interface Fetch {
+  (request: FetchRequest & { stream: true }): Promise<FetchStream>;
+  (request: FetchRequest & { stream?: false }): Promise<FetchResponse>;
+  (request: FetchRequest): Promise<FetchResponse | FetchStream>;
+}
+
 interface Tx {
   readonly version: string;
   readonly clipboard: { readonly write: (text: string) => void };
@@ -15,6 +49,7 @@ interface Tx {
     readonly remove: (key: string) => Promise<void>;
     readonly list: (prefix?: string) => Promise<readonly string[]>;
   };
+  readonly fetch: Fetch;
   readonly plugins: {
     readonly list: () => Promise<readonly PluginInfo[]>;
     readonly open: (name: string) => void;

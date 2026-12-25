@@ -1,26 +1,29 @@
 mod fixtures;
 mod globals;
+mod origin;
 mod problems;
+mod requests;
 mod scenarios;
 mod size;
 mod storage;
 
 use std::{
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::{
     browser::{Browser, Graphics, HEIGHT},
     each,
 };
+use origin::Origin;
 use scenarios::SCENARIOS;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -30,6 +33,8 @@ const NAMED: &str = "faces.example.com";
 struct Web {
     address: String,
     child: Child,
+    open: Origin,
+    guarded: Origin,
     root: TempDir,
 }
 
@@ -70,12 +75,16 @@ impl Web {
     fn start(executable: &Path, repository: &Path) -> Result<Self, String> {
         let root = tempfile::tempdir().map_err(|error| error.to_string())?;
         let written = root.path();
+        let (open, guarded) = (Origin::start()?, Origin::start()?);
         for (name, marketplace) in [
             ("standard", repository.to_owned()),
             ("tools", fixtures::write_all(written)?),
             ("faulty", problems::write_faulty(written)?),
             ("granted", globals::write_granted(written)?),
-            ("asking", storage::write_asking(written)?),
+            (
+                "asking",
+                requests::write_asking(written, [&open, &guarded])?,
+            ),
         ] {
             added(executable, written, &marketplace, name)?;
         }
@@ -88,6 +97,8 @@ impl Web {
         let mut web = Self {
             address: String::new(),
             child,
+            open,
+            guarded,
             root,
         };
         let mut line = String::new();
@@ -102,6 +113,26 @@ impl Web {
             .map(|(address, _)| address.to_owned())
             .ok_or_else(|| format!("tx web printed no address: {line:?}"))?;
         Ok(web)
+    }
+
+    fn credential(&self, executable: &Path, args: &[&str], given: &str) -> Result<(), String> {
+        let mut child = command(executable, self.root.path())
+            .args(["web", "credential"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
+        if let Some(mut input) = child.stdin.take() {
+            input
+                .write_all(given.as_bytes())
+                .map_err(|error| error.to_string())?;
+        }
+        let status = child.wait().map_err(|error| error.to_string())?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(format!("tx web credential {args:?} ended with {status}"))
     }
 }
 
@@ -198,6 +229,27 @@ impl Face<'_> {
         self.browser.close(&self.session)
     }
 
+    fn collect(&mut self) -> Result<(), String> {
+        self.browser
+            .call(
+                Some(&self.session),
+                "HeapProfiler.collectGarbage",
+                &json!({}),
+            )
+            .map(drop)
+    }
+
+    fn unlogged(self) -> Result<(), String> {
+        let messages = self.browser.messages(&self.session);
+        if messages
+            .iter()
+            .all(|message| message.starts_with("Failed to load resource: "))
+        {
+            return self.close();
+        }
+        Err(format!("the page reported\n{}", messages.join("\n")))
+    }
+
     fn quiet(self) -> Result<(), String> {
         let messages = self.browser.messages(&self.session);
         if messages.is_empty() {
@@ -219,6 +271,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         SCENARIOS,
         globals::SCENARIOS,
         problems::SCENARIOS,
+        requests::SCENARIOS,
         storage::SCENARIOS,
         size::SCENARIOS,
     ]
