@@ -260,12 +260,11 @@ fn dripped(stream: &mut TcpStream, streams: &Streams, path: &str, count: usize) 
     let body = placed(0);
     let mut bytes = body.chunks(1).take(count).enumerate();
     bytes.all(|(index, byte)| {
-        let asked = index == 0 || waited(streams, NUDGE, index - 1);
-        let written = asked && stream.write_all(&framed(byte)).is_ok();
+        let written = stream.write_all(&framed(byte)).is_ok();
         if written {
             record(streams, path, |dripped| dripped.sent += 1);
         }
-        written
+        written && waited(streams, NUDGE, index)
     })
 }
 
