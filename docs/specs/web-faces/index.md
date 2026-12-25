@@ -46,7 +46,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - The marketplace MUST carry React as ES modules a browser loads with no build step: `react`, `react/jsx-runtime`, `react-dom` and `react-dom/client`. They MUST share one instance of React.
 - They MUST be React's production builds. The code inside each MUST be the file npm publishes, byte for byte. What is added around it MUST only turn it into an ES module: imports before it, exports after it.
 - The marketplace MUST record, for each file, the package, its version, the integrity npm states for the package, the digest of the file and the names it exports. The record and the files MUST agree, and validation MUST check that without a network.
-- The marketplace MUST carry the type declarations of the same modules, under the same record and with their licences kept.
+- The marketplace MUST carry the type declarations of the same modules in one file generated from npm's, with their licences kept. Its record MUST hold the integrity npm states for each package and the digest of the generated file, checked in the same way.
 
 ### The Server
 
@@ -80,7 +80,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 | `/-/m/<marketplace>/<commit>/<path>` | A file of a cloned marketplace, as committed |
 | `/-/m/<marketplace>/live/<path>` | A file of a live marketplace, as it is now |
 | `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
-| `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
+| `/-/check/<plugin>` | The modules a face loads and the first problem in them, for [the page to show](#when-a-face-fails) |
 | `/-/plugins` | What `tx.plugins.list` gives [a face](#the-global-tx-in-a-face) |
 
 - Each part of the path after the plugin's name is one argument, percent-decoded, in order, empty ones included, except that one `/` at the end MUST be dropped: `/notes` and `/notes/` give none, and `/notes//` gives one empty argument. In `/notes/tag/a%2Fb/` they are `tag` and `a/b`. A part that does not decode to text MUST be answered with status 400.
@@ -88,7 +88,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 - The server MUST NOT interpret arguments, a query or a fragment. Arguments approve nothing. A face SHOULD show what they name rather than act on it, for the reason [Architecture: Why an Address May Carry Arguments](../architecture/index.md#why-an-address-may-carry-arguments) gives.
 - `/` MUST redirect to the first plugin with a face that declares `home`, in the order [Plugin System: Home Screen](../plugin-system/index.md#home-screen) sets, whether or not it has an `entry`. With none, it MUST answer with a page that lists every face with its description and a link. Neither answer MAY be stored.
 - A `.ts`, `.mts`, `.tsx`, `.js` or `.mjs` file MUST be served as the JavaScript [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) makes of it, its specifiers unchanged. A `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico`, `.woff` or `.woff2` file MUST be served as it is. Any other extension, a path with a part that begins with `.`, and a marketplace none of whose faces is served MUST be answered with status 404.
-- A file at a commit MUST be served as immutable and private to the browser. A live file MUST NOT be stored, so an edit shows when the page is loaded again.
+- A file at a commit, an earlier one included for as long as the host still reads it, MUST be served as immutable and private to the browser. A live file MUST NOT be stored, so an edit shows when the page is loaded again.
 - A file that cannot be read MUST be answered with status 404 and the host's reason, and a module that does not parse with status 422 and its problem. Neither answer MAY be stored.
 - The shell and React MUST be served as they were when the command started. A new version of `web` therefore takes effect when `tx web` is started again; an update of a face needs no restart.
 
@@ -110,7 +110,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 | It, or a provider it uses directly or in turn, declares `sandbox` | 501 | The plugin that asks to be kept apart |
 | Otherwise | 200 | The face is served |
 
-- `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT run such a module at all.
+- `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT serve such a plugin's face, nor offer it as a provider.
 
 ### The Page
 
@@ -136,7 +136,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 
 ### Writing a Face
 
-- A face's module MUST export a React component by default. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no function as its default export, the page MUST say that the plugin offers modules only.
+- A face's module MUST export a React component by default. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no default export, the page MUST say that the plugin offers modules only. Whatever is exported by default is rendered, and when it is no component the page shows React's own error.
 - The module `tx:web` MUST offer:
 
 ```ts
@@ -152,7 +152,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 ```
 
 - `href` MUST give an address that decodes to exactly its arguments, and `href` and `navigate` MUST throw for an argument no address can carry.
-- A pattern of `pages` is parts joined by `/`, each fixed text or `:name`, which stands for exactly one argument and gives it in `params`; `""` matches no arguments. Compared from the left, a fixed part MUST win over a named one, whatever the order they are written in. Two patterns that match the same arguments and differ only in names MUST make `pages` throw, naming both. When none matches, the page MUST say there is no such page.
+- A pattern of `pages` is parts joined by `/`, each fixed text or `:name`, which stands for exactly one argument and gives it in `params`; `""` matches no arguments. Compared from the left, a fixed part MUST win over a named one, whatever the order they are written in. Two patterns that match the same arguments and differ only in names, or one that uses a name twice, MUST make `pages` throw, naming the patterns. When none matches, the page MUST say there is no such page.
 - A plain `<a href>` is a link. The shell MUST handle an unmodified primary click that nothing has prevented, on a link with no `target` or `download`, to another path or query of the same plugin, without loading a page. Every other link is the browser's. A new page MUST start at the top, and going back is left to the browser.
 
 #### Scenario: A fixed part wins
@@ -174,7 +174,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 | `plugins.list` | Lists as on the desktop |
 | `plugins.open` | Goes to that plugin's address with no arguments |
 
-- `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported.
+- `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported. `plugins.open` works at any time, unlike on the desktop: a page can always lead elsewhere by itself, so a check would stop nothing.
 - `tx.use` MUST refuse, saying to import `tx:<plugin>` instead. Every other member MUST refuse, saying that a browser does not provide it. `fetch` and `storage` are among those for now.
 
 ### When a Face Fails
@@ -182,6 +182,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 - A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
 - When rendering throws, the page MUST show the message and the components it came through.
 - When a module cannot be loaded, the page MUST show the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. When none is found, it MUST show the browser's own message.
+- That search reads what is installed now, which may be newer than the page. Its answer MUST name the addresses of the modules it followed for the face and its providers. When those are not the page's own, the page MUST say that the plugin was updated and to load it again, instead of showing a problem.
 
 ## Design
 
@@ -208,6 +209,8 @@ A web page may send requests to any address, a loopback one included, but the br
 ### Trust
 
 Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage. The check of declared capabilities in a page helps an author notice a missing declaration; it is not a wall, and approving a plugin with a face is trusting it with what every face can reach.
+
+Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox`, therefore withholds its page and its `tx:` name, not its files.
 
 There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front.
 
@@ -240,5 +243,5 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | Date | Change | Document |
 |------|--------|----------|
 | 2026-12-25 | Initial spec: the standard marketplace and its launcher | [0095-ship-a-standard-marketplace](../../changes/0095-ship-a-standard-marketplace.md) |
-| 2026-12-25 | The marketplace carries React as ES modules, with their record and declarations | [0096-vendor-react](../../changes/0096-vendor-react.md) |
+| 2026-12-25 | The marketplace carries React as ES modules, its type declarations in a generated file, and a record of both | [0096-vendor-react](../../changes/0096-vendor-react.md) |
 | 2026-12-25 | The server, its addresses, the page, the face contract with `tx:web` and the global `tx`, and trust | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |

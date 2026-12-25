@@ -782,7 +782,7 @@ changes:
   - id: "0096"
     name: vendor-react
     path: changes/0096-vendor-react.md
-    description: Carry React's production builds and their type declarations in the standard marketplace as ES modules, unchanged inside, with a record checked offline
+    description: Carry React's production builds, unchanged inside ES modules, and type declarations generated from npm's in the standard marketplace, with a record checked offline
     spec: web-faces
     status: draft
     depends_on: ["0095"]

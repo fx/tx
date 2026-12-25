@@ -24,7 +24,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - The server: each option and its errors; `Host` as each allowed form, with and without a port, and refused; other methods; the headers of every kind of answer; arguments that are empty, encoded, malformed and followed by `/`; the start face with one claim, two and none.
 - Files: each kind, compiled and not; an extension and a dotted path refused; a marketplace with no served face; an earlier commit; a live file edited between two requests; a file that is missing and one that does not parse. Each state of a face, and a change of approval honoured without a restart.
 - The page: providers used in turn, with one React; the order of style sheets and one that is missing; the content policy refusing an inline script and another origin; the colours compared with `Theme::DEFAULT`.
-- Faces: `href` and the server's decoding as inverses, for empty, reserved and non-ASCII text; `pages` with each precedence, a conflict and no match; links the shell takes and each kind it leaves; back and forward; each member of `tx` granted, undeclared and not provided; each problem `/-/check/` finds, and a render that throws.
+- Faces: `href` and the server's decoding as inverses, for empty, reserved and non-ASCII text; `pages` with each precedence, a conflict, a name used twice and no match; a default export that is a memoized component, one that is no component, and none; links the shell takes and each kind it leaves; back and forward; each member of `tx` granted, undeclared and not provided; each problem `/-/check/` finds, one asked for after an update has moved the marketplace, and a render that throws.
 - SHA-256 MUST be tested against published vectors.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -58,7 +58,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Faces are React components.** Rejected: a function given an element, which any framework could fill. A face could then not share context, or even one React, with a provider's components.
 - **`pages` and plain links, not a router library.** Arguments are already a list, so matching them takes a few lines, and a component library's own link works because it renders an `<a>`.
 - **Inline styles are allowed.** Many component libraries insert style elements, and whoever can insert one in this page can already run script in it.
-- **A face that asks for `sandbox` is refused.** Running it beside others is the one thing its author asked not to have.
+- **A face that asks for `sandbox` is refused.** A page shared with other plugins' modules is the one thing its author asked not to have.
 - **The files of `web` are fixed when it starts.** Its pages then always fit the server that answers them, however many updates follow.
 
 ### Non-Goals
