@@ -32,6 +32,13 @@ pub struct Manifest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    pub version: Option<Version>,
+    pub tx: Option<Requirement>,
+    pub versions: Vec<Release>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
     pub commit: String,
@@ -606,7 +613,7 @@ fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) ->
     })
 }
 
-fn parse_object(object: &Map<String, Value>) -> Check<Manifest> {
+fn declaration(object: &Map<String, Value>) -> Check<Declaration> {
     let version = match object.get("version") {
         Some(value) => Some(version(value, "version")?),
         None => None,
@@ -619,6 +626,19 @@ fn parse_object(object: &Map<String, Value>) -> Check<Manifest> {
         Some(value) => versions(value)?,
         None => Vec::new(),
     };
+    Ok(Declaration {
+        version,
+        tx,
+        versions,
+    })
+}
+
+fn complete(object: &Map<String, Value>) -> Check<Manifest> {
+    let Declaration {
+        version,
+        tx,
+        versions,
+    } = declaration(object)?;
     let elements = object
         .get("plugins")
         .and_then(Value::as_array)
@@ -638,14 +658,27 @@ fn parse_object(object: &Map<String, Value>) -> Check<Manifest> {
     })
 }
 
+fn object(text: &[u8]) -> Check<Map<String, Value>> {
+    match serde_json::from_slice(text) {
+        Ok(Value::Object(object)) => Ok(object),
+        Ok(_) => Err("must be a JSON object".to_owned()),
+        Err(error) => Err(format!("not valid JSON: {error}")),
+    }
+}
+
+impl Declaration {
+    pub fn parse(text: &[u8]) -> Result<Self, ManifestError> {
+        object(text)
+            .and_then(|object| declaration(&object))
+            .map_err(ManifestError::Content)
+    }
+}
+
 impl Manifest {
     pub fn parse(text: &[u8]) -> Result<Self, ManifestError> {
-        let value: Value = serde_json::from_slice(text)
-            .map_err(|error| ManifestError::Content(format!("not valid JSON: {error}")))?;
-        let object = value
-            .as_object()
-            .ok_or_else(|| ManifestError::Content("must be a JSON object".to_owned()))?;
-        parse_object(object).map_err(ManifestError::Content)
+        object(text)
+            .and_then(|object| complete(&object))
+            .map_err(ManifestError::Content)
     }
 
     pub fn read(root: &Path) -> Result<Self, ManifestError> {

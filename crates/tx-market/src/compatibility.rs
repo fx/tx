@@ -1,6 +1,9 @@
 use std::ffi::OsStr;
 
-use crate::{manifest::Manifest, version::Version};
+use crate::{
+    manifest::{Manifest, Requirement},
+    version::Version,
+};
 
 pub const OVERRIDE: &str = "TX_IGNORE_COMPATIBILITY";
 
@@ -13,7 +16,14 @@ pub enum Compatibility {
 
 #[must_use]
 pub fn unsatisfied<'a>(manifest: &'a Manifest, running: &str) -> Option<&'a str> {
-    let requirement = manifest.tx.as_ref()?;
+    excluding(manifest.tx.as_ref(), running)
+}
+
+pub(crate) fn excluding<'a>(
+    requirement: Option<&'a Requirement>,
+    running: &str,
+) -> Option<&'a str> {
+    let requirement = requirement?;
     let satisfied =
         Version::parse(running).is_some_and(|version| requirement.range.matches(&version));
     (!satisfied).then_some(requirement.text.as_str())

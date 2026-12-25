@@ -1,4 +1,4 @@
-use crate::support::{MANIFEST, RUNNING, Sandbox, Server, Setup, notes};
+use crate::support::{MANIFEST, RUNNING, Sandbox, Server, Setup, notes, telepathic};
 
 fn server() -> Server {
     let server = Server::start();
@@ -141,6 +141,115 @@ fn a_refused_installation_moves_back_and_a_newer_tx_returns_to_the_tip() {
     let returned = setup.run(&["tools"]);
     assert_eq!(returned.code, 0, "{returned:?}");
     assert_eq!(sandbox.head("tools"), tip);
+}
+
+const UNKNOWN: &str = "failed validation: invalid manifest .tx/config.json: plugins[0].capabilities.telepathy: is not a capability this tx knows\n";
+
+#[test]
+fn a_tip_outside_its_range_is_judged_on_nothing_else() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let url = initial(&sandbox, &declaring("1.4.0", ">=3.0.0 <4.0.0", &[]));
+    assert_eq!(sandbox.market(&["add", &url]).code, 0);
+    let installed = sandbox.head("tools");
+    let supported = declaring("1.5.0", ">=3.1.0 <4.0.0", &[]);
+    let candidate = sandbox.commit("tools", &[(MANIFEST, &supported)]);
+    let history = [("1.5.0", candidate.as_str(), ">=3.1.0 <4.0.0")];
+    let tip = telepathic(&declaring("2.0.0", "^4.0.0", &history));
+    sandbox.commit("tools", &[(MANIFEST, &tip)]);
+    let detail = "  2.0.0 requires tx ^4.0.0; 1.5.0 is the newest version supporting tx 3.2.0\n";
+    let dry = sandbox.update(&server, &["tools", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{dry:?}");
+    let label = sandbox.label("tools", &candidate);
+    assert!(
+        dry.out.ends_with(&format!("-> {label}\n{detail}")),
+        "{dry:?}"
+    );
+    assert_eq!(sandbox.head("tools"), installed);
+    let outcome = sandbox.update(&server, &["tools"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    assert!(
+        outcome
+            .out
+            .ends_with(&format!("tools: updated to {label}\n{detail}")),
+        "{outcome:?}"
+    );
+    assert_eq!(sandbox.head("tools"), candidate);
+    let held = sandbox.update(&server, &["tools"]);
+    assert_eq!(held.code, 0, "{held:?}");
+    assert!(
+        held.out
+            .ends_with("tools: nothing applied\n  held at 1.5.0: 2.0.0 requires tx ^4.0.0\n"),
+        "{held:?}"
+    );
+    let newer = Server::start();
+    newer.release("v4.0.0", &[]);
+    let mut setup = Setup::new(&sandbox, &newer);
+    setup.build.version = "4.0.0".to_owned();
+    let refused = setup.run(&["tools"]);
+    assert_eq!(refused.code, 1, "{refused:?}");
+    assert!(refused.err.ends_with(UNKNOWN), "{refused:?}");
+    assert_eq!(sandbox.head("tools"), candidate);
+}
+
+#[test]
+fn an_installation_at_a_tip_outside_its_range_moves_back_or_fails_with_the_remedies() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let url = initial(&sandbox, &declaring("1.5.0", ">=3.1.0 <4.0.0", &[]));
+    assert_eq!(sandbox.market(&["add", &url]).code, 0);
+    let candidate = sandbox.head("tools");
+    let history = [("1.5.0", candidate.as_str(), ">=3.1.0 <4.0.0")];
+    let checkout = sandbox.checkout("tools");
+    let install = |manifest: &str| {
+        let tip = sandbox.commit("tools", &[(MANIFEST, &telepathic(manifest))]);
+        sandbox.git(&checkout, &["fetch", "--quiet", "origin"]);
+        sandbox.git(&checkout, &["checkout", "--quiet", "--detach", &tip]);
+        tip
+    };
+    install(&declaring("2.0.0", "^4.0.0", &history));
+    let moved = sandbox.update(&server, &["tools"]);
+    assert_eq!(moved.code, 0, "{moved:?}");
+    assert!(
+        moved.out.ends_with(
+            "  2.0.0 requires tx ^4.0.0; 1.5.0 is the newest version supporting tx 3.2.0\n"
+        ),
+        "{moved:?}"
+    );
+    assert_eq!(sandbox.head("tools"), candidate);
+    let tip = install(&declaring("2.1.0", "^4.0.0", &[]));
+    let failed = sandbox.update(&server, &["tools"]);
+    assert_eq!(
+        (failed.code, failed.err.as_str()),
+        (
+            1,
+            "tx: tools: no version of it supports tx 3.2.0: 2.1.0 requires tx ^4.0.0; install a newer tx, pin a version with `tx marketplace pin tools <ref>`, or set TX_IGNORE_COMPATIBILITY=1 to load it anyway\n"
+        )
+    );
+    assert_eq!(sandbox.head("tools"), tip);
+}
+
+#[test]
+fn a_tip_that_does_not_exclude_this_tx_is_validated_in_full() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let url = initial(&sandbox, &declaring("1.5.0", ">=3.1.0 <4.0.0", &[]));
+    assert_eq!(sandbox.market(&["add", &url]).code, 0);
+    let installed = sandbox.head("tools");
+    let history = [("1.5.0", installed.as_str(), ">=3.1.0 <4.0.0")];
+    for (tip, expected) in [
+        (declaring("2.0.0", ">=3.2.0", &history), UNKNOWN),
+        (
+            notes(r#""version": "2.0.0", "tx": "^4.0.0", "versions": {}, "#),
+            "failed validation: invalid manifest .tx/config.json: versions: must be an array\n",
+        ),
+    ] {
+        sandbox.commit("tools", &[(MANIFEST, &telepathic(&tip))]);
+        let outcome = sandbox.update(&server, &["tools"]);
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert!(outcome.err.ends_with(expected), "{outcome:?}");
+        assert_eq!(sandbox.head("tools"), installed);
+    }
 }
 
 #[test]

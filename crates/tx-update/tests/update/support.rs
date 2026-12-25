@@ -36,6 +36,14 @@ pub fn notes(extra: &str) -> String {
     format!(r#"{{{extra}"plugins": [{{"name": "notes", "entry": "plugins/notes/index.ts"}}]}}"#)
 }
 
+pub fn telepathic(manifest: &str) -> String {
+    let entry = r#""entry": "plugins/notes/index.ts""#;
+    manifest.replace(
+        entry,
+        &format!(r#"{entry}, "capabilities": {{"telepathy": true}}"#),
+    )
+}
+
 pub fn status(code: i32) -> ExitStatus {
     ExitStatus::from_raw(code << 8)
 }

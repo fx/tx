@@ -24,6 +24,14 @@ fn declaring(version: Option<&str>, tx: &str, history: &[(&str, &str, &str)]) ->
     )
 }
 
+fn telepathic(manifest: &str) -> String {
+    let entry = format!(r#""entry": "{ENTRY}""#);
+    manifest.replace(
+        &entry,
+        &format!(r#"{entry}, "capabilities": {{"telepathy": true}}"#),
+    )
+}
+
 fn remote(sandbox: &Sandbox, name: &str, manifest: &str) -> (String, std::path::PathBuf) {
     let bare = sandbox.repository(name, &[(MANIFEST, manifest), (ENTRY, "export {};")]);
     (
@@ -257,6 +265,107 @@ fn nothing_compatible_publishes_nothing() {
         "{outcome:?}"
     );
     assert!(!sandbox.store().contains("tools"));
+}
+
+#[test]
+fn a_tip_outside_its_range_is_judged_on_nothing_else() {
+    let sandbox = Sandbox::new();
+    let supported = declaring(Some("1.5.0"), ">=3.1.0 <4.0.0", &[]);
+    let (url, work) = remote(&sandbox, "tools", &supported);
+    let candidate = head(&sandbox, &work);
+    let history = [("1.5.0", candidate.as_str(), ">=3.1.0 <4.0.0")];
+    let tip = telepathic(&declaring(Some("2.0.0"), "^4.0.0", &history));
+    publish(&sandbox, &work, &tip);
+    for (name, arguments) in [
+        ("reduced", &["add", "--approve"][..]),
+        ("whole", &["add", "--approve", "--full"][..]),
+    ] {
+        let outcome = sandbox.run(&[arguments, &["--name", name, &url]].concat());
+        assert_eq!(outcome.code, 0, "{outcome:?}");
+        assert!(
+            outcome.out.contains(&format!(
+                "Installed version 1.5.0: 2.0.0 requires tx ^4.0.0, which tx {VERSION} does not satisfy.\n"
+            )),
+            "{outcome:?}"
+        );
+        assert_eq!(head(&sandbox, &sandbox.store().path(name)), candidate);
+    }
+    let tip = telepathic(&declaring(Some("2.1.0"), "^4.0.0", &[]));
+    publish(&sandbox, &work, &tip);
+    let outcome = sandbox.run(&["add", "--approve", &url]);
+    assert_eq!(outcome.code, 1, "{outcome:?}");
+    assert!(
+        outcome.err.contains(&format!(
+            "no version of this marketplace supports tx {VERSION}: 2.1.0 requires tx ^4.0.0; add a specific version with <source>@<ref>"
+        )),
+        "{outcome:?}"
+    );
+    assert!(!sandbox.store().contains("tools"));
+}
+
+#[test]
+fn a_tip_that_does_not_exclude_this_tx_is_validated_in_full() {
+    let sandbox = Sandbox::new();
+    let (url, work) = remote(&sandbox, "tools", &compatible());
+    let older = head(&sandbox, &work);
+    let history = format!(r#""versions": [{{"version": "1.0.0", "ref": "{older}", "tx": "*"}}]"#);
+    let unknown = "plugins[0].capabilities.telepathy: is not a capability this tx knows";
+    let cases = [
+        (format!(r#""tx": ">=3.0.0", {history}"#), unknown),
+        (history.clone(), unknown),
+        (
+            format!(r#""tx": "^4.0.0 garbage", {history}"#),
+            "tx: must be a version range",
+        ),
+        (
+            r#""tx": "^4.0.0", "versions": {}"#.to_owned(),
+            "versions: must be an array",
+        ),
+        (
+            format!(r#""version": "v2.0.0", "tx": "^4.0.0", {history}"#),
+            "version: must be a semantic version without a `v` prefix",
+        ),
+    ];
+    for (fields, expected) in cases {
+        let plugins = plugin("notes", ENTRY);
+        let tip = telepathic(&format!(r#"{{{fields}, "plugins": [{plugins}]}}"#));
+        publish(&sandbox, &work, &tip);
+        let outcome = sandbox.run(&["add", "--approve", &url]);
+        assert_eq!(
+            (outcome.code, outcome.err),
+            (1, format!("tx: invalid manifest {MANIFEST}: {expected}\n")),
+            "{fields}"
+        );
+        assert!(!sandbox.store().contains("tools"), "{fields}");
+    }
+}
+
+#[test]
+fn a_candidate_is_validated_in_full_before_it_is_installed() {
+    let sandbox = Sandbox::new();
+    let supported = declaring(Some("1.5.0"), ">=3.1.0 <4.0.0", &[]);
+    let (url, work) = remote(&sandbox, "tools", &telepathic(&supported));
+    let unknown = head(&sandbox, &work);
+    fs::remove_file(work.join(ENTRY)).expect("an entry to remove");
+    let incomplete = publish(&sandbox, &work, &supported);
+    for (candidate, expected) in [
+        (
+            &unknown,
+            "versions names 1.5.0 as supporting tx >=3.1.0 <4.0.0, but the manifest of its commit is invalid: invalid manifest .tx/config.json: plugins[0].capabilities.telepathy: is not a capability this tx knows",
+        ),
+        (
+            &incomplete,
+            "plugins[0].entry \"plugins/notes/index.ts\": does not resolve to a file",
+        ),
+    ] {
+        let history = [("1.5.0", candidate.as_str(), ">=3.1.0 <4.0.0")];
+        let tip = declaring(Some("2.0.0"), "^4.0.0", &history);
+        sandbox.commit(&work, &[(MANIFEST, &telepathic(&tip)), (ENTRY, "")]);
+        let outcome = sandbox.run(&["add", "--approve", &url]);
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert!(outcome.err.contains(expected), "{outcome:?}");
+        assert!(!sandbox.store().contains("tools"));
+    }
 }
 
 #[test]
