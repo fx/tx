@@ -1,3 +1,23 @@
+interface PluginInfo {
+  readonly name: string;
+  readonly marketplace: string;
+  readonly description?: string;
+  readonly entry: boolean;
+}
+
+interface Tx {
+  readonly version: string;
+  readonly clipboard: { readonly write: (text: string) => void };
+  readonly browse: (url: string) => void;
+  readonly plugins: {
+    readonly list: () => Promise<readonly PluginInfo[]>;
+    readonly open: (name: string) => void;
+  };
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+declare const tx: Tx;
+
 declare module "tx:web" {
   import type { ComponentType } from "react";
 

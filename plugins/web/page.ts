@@ -17,6 +17,8 @@ const MODULES = {
   "tx:web": "shell/web.tsx",
 };
 
+const CAPABILITIES = ["browse", "clipboard", "fetch", "plugins", "storage"];
+
 const escaped = (character: string): string =>
   character
     .split("")
@@ -50,6 +52,12 @@ const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer =>
   const page = {
     plugin: plugin.name,
     module: address(plugin, plugin.module),
+    version: tx.version,
+    capabilities: CAPABILITIES.filter(
+      (name) =>
+        plugin.capabilities.includes(name) ||
+        (name === "fetch" && used.some(({ capabilities }) => capabilities.includes(name))),
+    ),
     styles: [...new Set([inside(shell, "shell/shell.css"), ...styles])],
   };
   const hash = base64(digest(Uint8Array.from(imports, (character) => character.charCodeAt(0))));

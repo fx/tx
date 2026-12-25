@@ -1,5 +1,5 @@
 import { read } from "./address.ts";
-import { reason, STATUS } from "./answers.ts";
+import { json, reason, STATUS } from "./answers.ts";
 import { compiles, served } from "./files.ts";
 import { file, type Installed, type Plugin, revision, serves, state } from "./installed.ts";
 import { address, offers } from "./page.ts";
@@ -177,13 +177,6 @@ const search = (
   }));
 };
 
-const told = (status: number, problem: Problem | undefined, updated: boolean): Answer => ({
-  status,
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ problem, updated }),
-  gzip: true,
-});
-
 export const check = async (
   installed: Installed,
   name: string,
@@ -192,7 +185,8 @@ export const check = async (
 ): Promise<Answer> => {
   const found = state(installed, name);
   if (found.status !== STATUS.served) {
-    return told(found.status, { problem: found.lines.join(" ") }, updated);
+    return json(found.status, { problem: { problem: found.lines.join(" ") }, updated });
   }
-  return told(STATUS.served, await search(installed, found.face, found.used, shell), updated);
+  const problem = await search(installed, found.face, found.used, shell);
+  return json(STATUS.served, { problem, updated });
 };

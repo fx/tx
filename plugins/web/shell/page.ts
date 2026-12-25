@@ -1,6 +1,8 @@
 interface Page {
   readonly plugin: string;
   readonly module: string;
+  readonly version: string;
+  readonly capabilities: readonly string[];
   readonly styles: readonly string[];
 }
 

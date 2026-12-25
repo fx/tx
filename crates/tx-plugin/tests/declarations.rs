@@ -1,12 +1,17 @@
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::PathBuf,
+};
 
 use oxc::{
     allocator::Allocator,
     ast::ast::{
-        Statement, TSInterfaceDeclaration, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
+        Program, Statement, TSInterfaceDeclaration, TSSignature, TSType, TSTypeName,
+        TSTypeOperatorOperator,
     },
     parser::Parser,
-    span::SourceType,
+    span::{GetSpan, SourceType},
 };
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -111,13 +116,8 @@ fn members(
     Value::Object(members)
 }
 
-fn declared() -> Value {
-    let source = fs::read_to_string(api().join("tx.d.ts")).expect("the declarations are read");
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, &source, SourceType::d_ts()).parse();
-    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let interfaces: Interfaces<'_> = parsed
-        .program
+fn interfaces<'a>(program: &'a Program<'a>) -> Interfaces<'a> {
+    program
         .body
         .iter()
         .filter_map(|statement| match statement {
@@ -126,7 +126,66 @@ fn declared() -> Value {
             }
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+struct Written<'a> {
+    source: &'a str,
+    interfaces: Interfaces<'a>,
+    members: BTreeMap<String, String>,
+}
+
+impl Written<'_> {
+    fn note(&mut self, path: &str, signatures: &[TSSignature<'_>]) {
+        for signature in signatures {
+            let TSSignature::TSPropertySignature(property) = signature else {
+                continue;
+            };
+            let name = property.key.static_name().expect("a named member");
+            let path = format!("{path}.{}", name.display());
+            let annotation = property.type_annotation.as_ref().expect("a typed member");
+            let interfaces = &self.interfaces;
+            let nested = match &annotation.type_annotation {
+                TSType::TSTypeLiteral(literal) => Some(&literal.members),
+                TSType::TSTypeReference(reference) => interfaces
+                    .get(reference.type_name.to_string().as_str())
+                    .map(|interface| &interface.body.body),
+                _ => None,
+            };
+            if let Some(nested) = nested {
+                self.note(&path, nested);
+            } else {
+                let written = property.span().source_text(self.source);
+                self.members
+                    .insert(path, written.trim_end_matches(';').to_owned());
+            }
+        }
+    }
+}
+
+fn written(file: &str) -> BTreeMap<String, String> {
+    let source = fs::read_to_string(api().join(file)).expect("the declarations are read");
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, &source, SourceType::d_ts()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let mut written = Written {
+        source: &source,
+        interfaces: interfaces(&parsed.program),
+        members: BTreeMap::new(),
+    };
+    for name in ["Tx", "PluginInfo"] {
+        let interface = written.interfaces[name];
+        written.note(name, &interface.body.body);
+    }
+    written.members
+}
+
+fn declared() -> Value {
+    let source = fs::read_to_string(api().join("tx.d.ts")).expect("the declarations are read");
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, &source, SourceType::d_ts()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let interfaces = interfaces(&parsed.program);
     let tx = parsed
         .program
         .body
@@ -175,6 +234,30 @@ fn built() -> Value {
 #[test]
 fn declarations_and_host_agree() {
     assert_eq!(declared(), built());
+}
+
+#[test]
+fn a_face_is_given_the_members_it_shares_with_a_plugin_under_the_same_declarations() {
+    let shared = written("../web/types/face.d.ts");
+    let mut whole = written("tx.d.ts");
+    whole.retain(|path, _| path.starts_with("PluginInfo.") || shared.contains_key(path));
+    assert_eq!(shared, whole);
+    let names: Vec<&str> = shared.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "PluginInfo.description",
+            "PluginInfo.entry",
+            "PluginInfo.marketplace",
+            "PluginInfo.name",
+            "Tx.browse",
+            "Tx.clipboard.write",
+            "Tx.plugins.list",
+            "Tx.plugins.open",
+            "Tx.sleep",
+            "Tx.version",
+        ]
+    );
 }
 
 #[test]

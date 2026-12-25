@@ -45,6 +45,13 @@ const plain = (
   gzip: true,
 });
 
+const json = (status: number, value: unknown): Answer => ({
+  status,
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(value),
+  gzip: true,
+});
+
 const reason = (error: unknown): string => {
   if (error instanceof Error) {
     return error.message;
@@ -52,4 +59,4 @@ const reason = (error: unknown): string => {
   return String(error);
 };
 
-export { CLOSED, plain, reason, STATUS, sealed, TEXT };
+export { CLOSED, json, plain, reason, STATUS, sealed, TEXT };
