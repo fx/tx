@@ -4,7 +4,7 @@ This guide is for people who install plugins into `tx` 3 and for people who writ
 
 A plugin is TypeScript that `tx` loads, strips of its types, and runs in an isolate of its own. It describes a screen as plain data, offers a headless command, provides functions for other plugins, or any mix of the three, all through one global object, `tx`. The code `tx` runs starts with no access to anything outside itself: no files, no network, no processes, no environment. It has no timer globals; it waits with [`tx.sleep`](#waiting). It reaches the clipboard, your browser, stored values, an HTTP origin, a local program, the list of installed plugins, or another plugin only when its marketplace's manifest declares that and you have approved it.
 
-Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser. A plugin may also, or only, carry a [browser module](#browser-modules) for web pages, which `tx` never runs.
+Plugins come in marketplaces: Git repositories or local directories that carry a `.tx/config.json` manifest. The same plugin runs in the desktop window, as a command in your shell, and in a browser. A plugin may also, or only, carry a [browser module](#browser-modules) for web pages, which `tx` never runs and [`tx web`](#web-faces) serves.
 
 The specs are normative where this guide is not precise enough: [Plugin System](../specs/plugin-system/), [UI](../specs/ui/), [Dialogs](../specs/dialogs/), [Grid](../specs/grid/), [Theming](../specs/theming/), [Config](../specs/config/), [Updates](../specs/updates/) and [Architecture](../specs/architecture/).
 
@@ -47,9 +47,11 @@ None of these opens a window or needs a display, and none of them runs plugin co
 tx marketplace add fx/tx
 ```
 
-It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command is listed too, and opens as a diagnostic saying so.
+It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command, as `web` does, is listed too, and opens as a diagnostic saying so.
 
-`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. It needs `tx` 3, from 3.4.0 on.
+It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages.
+
+`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. It needs `tx` 3, from 3.5.0 on; `tx` 3.4 is given an earlier version of it, with the launcher alone.
 
 ### Sources
 
@@ -248,7 +250,7 @@ The order of `plugins` is the order plugins are listed in. A manifest that break
 
 ### Browser modules
 
-A browser module is an ES module your plugin offers to web pages. Whatever serves a page reads it from the marketplace and decides whether to load it and what to give it; `tx` never loads, runs or type-checks it, and neither does the [web target](#web-deployments), which runs a plugin's `entry`. Declare it in `web`, beside `entry` or in place of it, as a path or as an object:
+A browser module is an ES module your plugin offers to web pages. [`tx web`](#web-faces) shows it as a page of its own when it exports a React component by default. Whatever serves a page reads it from the marketplace and decides whether to load it and what to give it; `tx` never loads, runs or type-checks it, and neither does the [web target](#web-deployments), which runs a plugin's `entry`. Declare it in `web`, beside `entry` or in place of it, as a path or as an object:
 
 ```json
 {
@@ -1656,6 +1658,238 @@ The rules of a call:
 - **Satisfied from manifests.** Who provides what is decided from manifests alone, without loading anything. A plugin does not run while something it uses cannot: no installed plugin owns the name, the owner declares no `provides`, its version is outside the range, it is withheld or refused, or the declarations form a cycle. The diagnostic names the plugin needed, the range asked for, what was found and the remedy. `tx` never installs, updates or approves anything to satisfy a `uses`, and `remove` reports the plugins left without their provider.
 
 A provider's `version` is its promise to callers: release a change that breaks them as a new major version. The provider's type declarations are its author's to publish and its users' to copy; `tx` does not check that they match. A provider cannot push to callers: there are only calls and their results. `plugins/demo/words.ts` and `plugins/demo/wordcount.ts` are a working pair.
+
+## Web faces
+
+A *face* is a plugin's [browser module](#browser-modules) shown as a web page. The plugin `web` of the [standard marketplace](#the-standard-marketplace) serves faces, straight from the marketplaces you have installed. There is no build step. [Web Faces](../specs/web-faces/) has every rule.
+
+### Serve faces
+
+```sh
+tx marketplace add fx/tx
+tx web
+```
+
+`tx web` prints the address it serves, `http://127.0.0.1:7350/` unless you give another, and runs until you press Ctrl-C.
+
+| Option | What it does |
+|---|---|
+| `--listen <ip:port>` | Serve on this address. Port 0 picks a free one. |
+| `--host <name>` | Also answer requests for this host name. Give it once for each name. |
+
+- `/` leads to the first plugin with a face that declares `home`. With none, it lists the faces.
+- `/notes` is the face of the plugin `notes`, and `/notes/tag/red` the same face with the arguments `tag` and `red`.
+- An approval, a removal or an update counts within 2 seconds, with no restart. Load an open page again to see it. Only a new version of `web` itself needs `tx web` to be started again.
+- A plugin that is withheld, refused or asks for `sandbox` has a page that says so instead of its face.
+
+### Write a face
+
+A face is a module that exports a React component by default. Start with a directory like this:
+
+```text
+my-faces/
+  .tx/config.json
+  counter/face.tsx
+  counter/face.css
+```
+
+```json
+{
+  "plugins": [
+    {
+      "name": "counter",
+      "description": "Counts what you press",
+      "web": { "module": "counter/face.tsx", "styles": ["counter/face.css"] }
+    }
+  ]
+}
+```
+
+```tsx
+import { useState } from "react";
+
+const Counter = ({ args }: { readonly args: readonly string[] }) => {
+  const [count, setCount] = useState(0);
+  const [name = "nothing"] = args;
+  return (
+    <main className="counter">
+      <h1>Counting {name}</h1>
+      <button type="button" onClick={() => setCount(count + 1)}>
+        {count}
+      </button>
+    </main>
+  );
+};
+
+export default Counter;
+```
+
+```css
+.counter {
+  padding: 2rem;
+  color: var(--tx-foreground);
+  background: var(--tx-background);
+}
+```
+
+Add the directory and open <http://127.0.0.1:7350/counter/apples> with `tx web` running:
+
+```sh
+tx marketplace add ./my-faces
+```
+
+A local directory is served as it is on disk: edit a file and load the page again.
+
+- **Arguments.** `args` holds the parts of the address after the plugin's name, decoded. Arguments prove nothing about who opened the page, so show what they name rather than act on it.
+- **Imports.** A face may import `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client`, `tx:web`, the [faces of plugins it uses](#share-components), and files of its own marketplace by relative path with their extension. Any other library has to be a file in your marketplace.
+- **Styles.** The page links the sheets in `styles` before it shows the face. It adds no layout or reset. It sets the colours of the [default theme](#theming) as custom properties: `--tx-background`, `--tx-foreground` and one for each theme variable, such as `--tx-muted`.
+- **Other files.** Pictures, fonts and JSON of your marketplace can be loaded too: `new URL("./logo.svg", import.meta.url).href` is the address of a file beside the module. Pictures from other origins need the [`images`](#pictures-from-the-network) capability. Scripts and requests can go to no other origin.
+- **Exports.** Do not export the name `then`. The page loads the module with a dynamic import, which would take it for a promise.
+
+When a face cannot be loaded or drawn, its page says why, with the file and line where they are known.
+
+### Links and pages
+
+A plain `<a href>` is a link. One to another address of the same plugin changes `args` with no page load, and the browser's back button works. The module `tx:web` helps with addresses:
+
+| Export | What it does |
+|---|---|
+| `href(args, plugin?)` | Gives the address of these arguments, in this plugin or another. |
+| `navigate(args, { plugin, replace }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. |
+| `pages(routes)` | Makes a face of one component for each pattern. |
+
+```tsx
+import { href, navigate, pages } from "tx:web";
+
+const List = () => (
+  <ul>
+    <li>
+      <a href={href(["7"])}>Item 7</a>
+    </li>
+    <li>
+      <a href={href(["new"])}>New item</a>
+    </li>
+  </ul>
+);
+
+const Item = ({ params }: { readonly params: Readonly<Record<string, string>> }) => (
+  <p>
+    This is item {params["id"]}. <a href={href([])}>Back</a>
+  </p>
+);
+
+const Create = () => (
+  <button type="button" onClick={() => navigate(["8"], { replace: true })}>
+    Create item 8
+  </button>
+);
+
+export default pages({ "": List, ":id": Item, "new": Create });
+```
+
+A pattern is parts joined by `/`. A part is fixed text, or `:name` for one argument, which the component gets in `params`. A fixed part wins over a named one, whatever the order you write them in. `""` matches no arguments. When no pattern matches, the page says there is no such page.
+
+`href` gives an address that decodes to exactly its arguments, whatever characters they hold. It throws for `.` and `..`, which browsers remove from an address.
+
+### The global tx in a face
+
+A face has a global `tx` with the members a plugin has, so a module shared with a screen can call it in both. These work in a page:
+
+| Member | In a face |
+|---|---|
+| `tx.version` | The version of the `tx` that serves the page. |
+| `tx.sleep(ms)` | [Waits](#waiting). |
+| `tx.browse(url)` | Opens a new tab, for an address [links](#links) allow. Needs `browse`. |
+| `tx.clipboard.write(text)` | Copies text, over plain HTTP too. Needs `clipboard`. |
+| `tx.plugins.list()` | Lists the installed plugins. Needs `plugins`. |
+| `tx.plugins.open(name)` | Goes to that plugin's face, with no arguments. Needs `plugins`. |
+
+Declare what you call in `capabilities`, as for a screen. A call without the declaration is refused with the same error. `tx.browse` and `tx.clipboard.write` work while the user clicks or presses a key, as the browser judges it, and what the browser itself refuses is not reported.
+
+Every other member is refused with an error that names it. `tx.fetch` and `tx.storage` are refused for now, and `tx.use` says to import the other plugin's face instead.
+
+```tsx
+const Copy = () => (
+  <button type="button" onClick={() => tx.clipboard.write(`made with tx ${tx.version}`)}>
+    Copy
+  </button>
+);
+
+export default Copy;
+```
+
+```json
+{ "name": "copy", "web": "copy.tsx", "capabilities": { "clipboard": true } }
+```
+
+### Share components
+
+A plugin can offer components to the faces of other plugins. It declares a browser module and `provides`, and may have no face of its own:
+
+```json
+{
+  "name": "widgets",
+  "web": { "module": "widgets/widgets.tsx", "styles": ["widgets/widgets.css"] },
+  "provides": { "version": "1.0.0" }
+}
+```
+
+```tsx
+export const Badge = ({ text }: { readonly text: string }) => <b className="badge">{text}</b>;
+```
+
+A plugin that `uses` it imports the module as `tx:widgets`:
+
+```json
+{ "name": "board", "web": "board/face.tsx", "uses": { "widgets": "^1.0.0" } }
+```
+
+```tsx
+import { Badge } from "tx:widgets";
+
+const Board = () => <Badge text="shared" />;
+
+export default Board;
+```
+
+The page has one React and one copy of each module, so hooks and context work across plugins. The style sheets of `widgets` apply before those of `board`. Both plugins' code runs in one page and shares everything in it.
+
+### Type-check a face
+
+Copy `plugins/web/types/face.d.ts` and `plugins/web/types/react.d.ts` of this repository into a directory `types` of your marketplace. They declare `tx:web`, a face's global `tx`, and React. A face needs the DOM library and a screen must not have it, so give faces a `tsconfig.json` of their own:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2025",
+    "lib": ["ES2025", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": [],
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "moduleDetection": "force",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "paths": { "tx:widgets": ["./widgets/widgets.tsx"] }
+  },
+  "include": ["**/*.tsx", "types/*.d.ts"]
+}
+```
+
+`paths` tells the compiler where a provider of your own marketplace is. Leave it out if you use none.
+
+### Who can reach the server
+
+`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. All faces share one origin, so each can do in the browser what any other can. Install a plugin with a face only if you trust it with that.
+
+The default address, `127.0.0.1`, lets in only this machine. A request must also name an IP address, `localhost` or a name you gave with `--host`, or it is answered with status 421. This keeps a web page on another site from reading your faces under a name of its own.
+
+To let others in, put a proxy with a sign-in and TLS in front of `tx web`, and let nothing but the proxy reach it. When the proxy passes on its public name, give that name:
+
+```sh
+tx web --host faces.example.com
+```
 
 ## Web deployments
 
