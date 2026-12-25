@@ -275,6 +275,7 @@ fn taken(context: &mut Context<'_>) -> Result<(), String> {
     for (id, address, at) in [
         ("#path b", "/links/a%20b", "a b"),
         ("#stopped", "/links/stopped", "stopped"),
+        ("#emptied", "/links/stopped", "stopped"),
         ("#encoded", "/%6cinks/x", "x"),
         ("#query", "/%6cinks/x?q=1", "x"),
     ] {

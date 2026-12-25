@@ -2,7 +2,9 @@ import { flushSync } from "react-dom";
 import { page } from "./page.ts";
 import { addressed } from "./path.ts";
 
-type Place = Pick<Location, "origin" | "pathname" | "search" | "hash">;
+const FRAGMENT = /#.*$/su;
+
+type Place = Pick<Location, "origin" | "pathname" | "href">;
 type Show = (args: readonly string[]) => void;
 
 interface Current {
@@ -14,7 +16,7 @@ interface Current {
 
 const place: Current = { shown: "", show: () => undefined };
 
-const located = ({ pathname, search }: Place): string => `${pathname}${search}`;
+const located = ({ href }: Place): string => href.replace(FRAGMENT, "");
 
 const inside = (to: Place): boolean => {
   if (to.origin !== location.origin || located(to) === located(location)) {
@@ -40,11 +42,10 @@ const arrive = (): void => {
 };
 
 const go = (to: Place, replace: boolean): void => {
-  const address = `${located(to)}${to.hash}`;
   if (replace) {
-    history.replaceState(null, "", address);
+    history.replaceState(null, "", to.href);
   } else {
-    history.pushState(null, "", address);
+    history.pushState(null, "", to.href);
   }
   arrive();
 };

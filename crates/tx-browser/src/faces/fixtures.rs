@@ -77,6 +77,7 @@ export default ({ args }: { args: readonly string[] }) => (
     <a id="path" href={href(["a b"])}><b>path</b></a>
     <a id="encoded" href="/%6cinks/x">encoded</a>
     <a id="query" href="?q=1">query</a>
+    <a id="emptied" href="?">emptied</a>
     <a id="hash" href="#at">hash</a>
     <a id="other" href="/mirror">other</a>
     <a id="longer" href="/linkster">longer</a>
