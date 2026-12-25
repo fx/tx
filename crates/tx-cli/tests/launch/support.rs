@@ -155,7 +155,7 @@ pub struct Served {
     child: Running,
 }
 
-struct Running(Option<Child>);
+pub struct Running(pub Option<Child>);
 
 impl Drop for Running {
     fn drop(&mut self) {

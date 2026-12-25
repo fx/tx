@@ -1,0 +1,10 @@
+{
+  // The base of the projects whose files run in a browser page: lint/tsconfig.json with the browser's
+  // declarations and React's. A project sets `include`, never `files`, which would drop React's.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2025", "ESNext.Disposable", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx"
+  },
+  "files": ["../plugins/web/types/react.d.ts"]
+}

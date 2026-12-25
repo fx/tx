@@ -74,7 +74,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 `web` enters the root manifest with the last pull request, whose `tx` range starts at a release that has 0085 and 0090. Until then the tests install it from a manifest of their own.
 
-- [ ] Server, one pull request: the second TypeScript base; the command, its options and the check of `Host`; addresses, files, the states of a face, the start face and the list of faces; SHA-256; server tests
+- [x] Server, one pull request: the second TypeScript base; the command, its options and the check of `Host`; addresses, files, the states of a face, the start face and the list of faces; SHA-256; server tests
 - [ ] Page, one pull request: the page with its import map, style sheets and colours; the shell; `tx:web` with its declarations; problems and `/-/check/`; `check:faces` and `size.json`
 - [ ] Faces, one pull request: the global `tx`, `/-/plugins` and the declarations; `web` in the root manifest; the manual's chapter on web faces, with the command, writing a face, and who can reach it
 

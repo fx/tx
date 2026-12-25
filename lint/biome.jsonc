@@ -44,6 +44,11 @@
           "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 450 } } }
         }
       }
+    },
+    // SHA-256 is defined by exclusive or, rotations and shifts of 32-bit words, and a plugin has no cryptography to call instead.
+    {
+      "includes": ["plugins/web/sha256.ts"],
+      "linter": { "rules": { "suspicious": { "noBitwiseOperators": "off" } } }
     }
   ]
 }

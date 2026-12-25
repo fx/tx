@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries, which nothing serves yet. Nothing else described here is implemented yet: [Change 0097](../../changes/0097-serve-web-faces.md) plans the server and faces, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) is under way. The server answers its addresses for faces, files and React, and decides which faces are served; the page of a served face is still empty, with no import map and no shell, and `web` is not in the manifest yet. Nothing else described here is implemented yet: the rest of Change 0097 adds the page, `/-/check/` and what a face can use, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
 
 ## Background
 
@@ -64,6 +64,7 @@ font-src 'self' data:; media-src 'self' blob:; connect-src 'self';
 form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
 
+- An `images` origin that is an IPv6 address is left out, because a content policy has no form for one.
 - What is installed MAY be up to 2 seconds old: an approval, a removal or an update made elsewhere MUST be honoured within that time, with no restart.
 
 #### Scenario: A name that was not given is refused
@@ -111,6 +112,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 | Its marketplace has a `problem` | 503 | The host's reason |
 | The plugin is `withheld` | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
 | It, or a provider it uses directly or in turn, declares `sandbox: true` | 501 | The plugin that asks to be kept apart |
+| Its content policy, with the `images` origins it and those providers declare, would be over 16 KiB | 500 | The plugin, and that too many image origins are declared |
 | Otherwise | 200 | The face is served |
 
 - `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT serve such a plugin's face, nor offer it as a provider.
