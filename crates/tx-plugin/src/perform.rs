@@ -1584,12 +1584,10 @@ mod tests {
     }
 
     fn answered(host: &Host, id: u32) -> Outcome {
-        loop {
-            let completion = host.wait().expect("a completion arrives");
-            if completion.id == id {
-                return completion.outcome;
-            }
-        }
+        std::iter::from_fn(|| host.wait())
+            .find(|completion| completion.id == id)
+            .expect("a completion arrives")
+            .outcome
     }
 
     #[test]
