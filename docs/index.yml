@@ -800,3 +800,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0094", "0097"]
+  - id: "0099"
+    name: keep-open-pages-current
+    path: changes/0099-keep-open-pages-current.md
+    description: Tell a shown web face what is installed so it can offer to load again after an update, give faces a hook for values that change elsewhere, and let a push update a marketplace
+    spec: web-faces
+    status: draft
+    depends_on: ["0097", "0098"]
