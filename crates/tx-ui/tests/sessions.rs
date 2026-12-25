@@ -1,9 +1,15 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     fs, future,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -13,8 +19,9 @@ use tx_plugin::{
     Limits, Offer, Offered, Plugin, PluginInfo, Reply, Settlement, block_on,
 };
 use tx_ui::{
-    Approval, Arrival, Directory, Fingerprint, First, Home, KEYS, Launch, Modifier, Modifiers,
-    Opening, Press, Reserved, Sessions, Size, Source, Start, Steady, press,
+    Approval, Arrival, Clock, Directory, Fingerprint, First, Home, Inbox, KEYS, Launch, Message,
+    Modifier, Modifiers, Opening, Press, Reserved, Sessions, Size, Source, Start, Steady, Update,
+    Waited, Waiting, press, serve,
 };
 
 const SIZE: Size = Size {
@@ -1016,4 +1023,119 @@ fn reloading_a_request_approved_meanwhile_shows_a_plugin_still_running_as_it_was
     assert_eq!(shown(&sessions), left);
     block_on(sessions.press(&key("f8")));
     assert_eq!(shown(&sessions), "opens 1 [\"open\"] keys 0");
+}
+
+#[derive(Clone, Default)]
+struct Manual(Arc<AtomicU64>);
+
+impl Clock for Manual {
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct Scripted {
+    waited: VecDeque<Waited>,
+    clock: Manual,
+}
+
+impl Inbox for Scripted {
+    fn wait(&mut self, _: Option<Duration>) -> Waiting<'_> {
+        let next = self.waited.pop_front().unwrap_or(Waited::Closed);
+        if next == Waited::Timeout {
+            self.clock.0.fetch_add(1000, Ordering::SeqCst);
+        }
+        Box::pin(future::ready(next))
+    }
+}
+
+const SUBMITTING: &str = r#"tx.mount({
+  view: () => (NODE),
+  event: (event: NodeEvent) => {
+    if (event.type === "submit") {
+      tx.clipboard.write("copied");
+      tx.browse("https://example.com/");
+      tx.plugins.open("board");
+    }
+  },
+});
+"#;
+
+fn submitted(node: &str, waited: Vec<Waited>) -> Vec<Update> {
+    let market = Market::new();
+    market.write("submitting", &SUBMITTING.replace("NODE", node));
+    let directory = Listed::of(&market);
+    directory.grants.borrow_mut().push((
+        String::from("submitting"),
+        Grant {
+            clipboard: true,
+            browse: true,
+            plugins: true,
+            ..Grant::default()
+        },
+    ));
+    let clock = Manual::default();
+    let sessions = block_on(Sessions::start(
+        engine()
+            .serving(None, Arc::new(names))
+            .timing(Arc::new(clock.clone())),
+        windowed(First::Plugin(directory.launch("submitting"))),
+        Rc::new(clock.clone()),
+        Box::new(directory),
+        SIZE,
+    ));
+    let mut inbox = Scripted {
+        waited: VecDeque::from(waited),
+        clock,
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    updates
+}
+
+fn taken(updates: &[Update]) -> (String, Vec<String>, Vec<String>) {
+    let last = updates.last().expect("an update");
+    (
+        last.frame.text().join("\n").trim_end().to_owned(),
+        updates
+            .iter()
+            .filter_map(|update| update.clipboard.clone())
+            .collect(),
+        updates
+            .iter()
+            .flat_map(|update| update.open.clone())
+            .collect(),
+    )
+}
+
+fn everything_asked() -> (String, Vec<String>, Vec<String>) {
+    (
+        String::from("board 0  60x6"),
+        vec![String::from("copied")],
+        vec![String::from("https://example.com/")],
+    )
+}
+
+#[test]
+fn what_a_plugin_asks_for_as_its_select_submits_happens_without_another_key() {
+    let updates = submitted(
+        r#"{ type: "select", id: "pick", focus: true, request: { message: "Pick", options: [{ label: "a", value: 1 }] } }"#,
+        vec![
+            Waited::Message(Message::Press(key("enter"))),
+            Waited::Timeout,
+        ],
+    );
+    assert_eq!(taken(&updates), everything_asked());
+}
+
+#[test]
+fn what_a_plugin_asks_for_as_its_input_submits_happens_without_another_key() {
+    let updates = submitted(
+        r#"{ type: "input", id: "name", focus: true, request: { message: "Name", initialValue: "a" } }"#,
+        vec![Waited::Message(Message::Press(key("enter")))],
+    );
+    assert_eq!(taken(&updates), everything_asked());
 }

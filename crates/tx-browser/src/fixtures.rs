@@ -1427,12 +1427,25 @@ tx.mount({
 "#;
 
 const OPENER: &str = r#"const names: Record<string, string> = { o: "argued", u: "unargued" };
+let selecting = false;
 tx.mount({
-  view: () => ({ type: "text", text: "opener ready" }),
+  view: () =>
+    selecting
+      ? { type: "select", id: "pick", focus: true, request: { message: "Open from a select", options: [{ label: "unargued", value: "unargued" }] } }
+      : { type: "text", text: "opener ready" },
   key: (key: Key) => {
+    if (key.key === "s") {
+      selecting = true;
+    }
     const name = names[key.key];
     if (name !== undefined) {
       tx.plugins.open(name);
+    }
+  },
+  event: (event: NodeEvent) => {
+    if (event.type === "submit") {
+      selecting = false;
+      tx.plugins.open("unargued");
     }
   },
 });
