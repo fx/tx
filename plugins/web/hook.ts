@@ -81,36 +81,37 @@ const signing = async (
 let waiting = 0;
 
 const measured = async (
-  { headers, body }: Incoming,
+  body: Incoming["body"],
   signed: Promise<Hasher | undefined>,
 ): Promise<number> => {
-  const declared = Number(headers["content-length"]);
-  if (declared > LARGEST) {
-    return declared;
-  }
-  let size = 0;
+  let [size, over] = [0, false];
   let hashing = Promise.resolve();
   const hash = async (bytes: Uint8Array, before: number): Promise<void> => {
     const mac = await signed;
-    if (mac !== undefined) {
+    if (mac !== undefined && !over) {
       await hashed(mac, bytes, before);
     }
     waiting -= bytes.length;
   };
-  for await (const { bytes } of body) {
-    const before = size;
-    size += bytes.length;
-    if (size > LARGEST) {
-      return size;
+  try {
+    for await (const { bytes } of body) {
+      const before = size;
+      size += bytes.length;
+      if (size > LARGEST) {
+        return size;
+      }
+      waiting += bytes.length;
+      hashing = hashing.then(() => hash(bytes, before));
+      if (waiting > TOGETHER) {
+        await hashing;
+      }
     }
-    waiting += bytes.length;
-    hashing = hashing.then(() => hash(bytes, before));
-    if (waiting > TOGETHER) {
-      await hashing;
-    }
+    await hashing;
+    return size;
+  } finally {
+    over = true;
+    await hashing;
   }
-  await hashing;
-  return size;
 };
 
 const updated = async (marketplace: string): Promise<Answer> => {
@@ -128,22 +129,28 @@ const updated = async (marketplace: string): Promise<Answer> => {
   }
 };
 
+const lengthy = (): Answer =>
+  plain(STATUS.large, `the body of a request is at most ${LARGEST} bytes`);
+
 const hook = async (
-  request: Incoming,
+  { headers, body }: Incoming,
   marketplace: string,
   err: Invocation["err"],
 ): Promise<Answer> => {
-  const { authorization = "", [SIGNATURE]: signature = "" } = request.headers;
+  const { authorization = "", [SIGNATURE]: signature = "" } = headers;
+  if (Number(headers["content-length"]) > LARGEST) {
+    return lengthy();
+  }
   const kept = stored(err);
   const signed = signing(kept, signature);
   let size: number;
   try {
-    size = await measured(request, signed);
+    size = await measured(body, signed);
   } catch {
     return plain(STATUS.malformed, "the body of the request did not arrive whole");
   }
   if (size > LARGEST) {
-    return plain(STATUS.large, `the body of a request is at most ${LARGEST} bytes`);
+    return lengthy();
   }
   const [secret, mac] = await Promise.all([kept, signed]);
   const proven =

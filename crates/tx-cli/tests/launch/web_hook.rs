@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     support::{Ran, Sandbox, fetching, finished, git, until},
-    web::{Reply, Web, committed},
+    web::{Reply, Web, committed, copied, vendored},
     web_credentials::{given, quiet},
     web_events::Events,
     web_files::hexadecimal,
@@ -378,7 +378,14 @@ fn a_body_cut_short_updates_nothing() {
     let [tools] = &shop[..] else { unreachable!() };
     set(&web.sandbox, SECRET);
     let first = tools.at();
-    tools.pushes();
+    let installed = || {
+        (
+            tools.at(),
+            fs::read(tools.clone.join("face.ts")).expect("a file"),
+        )
+    };
+    let before = installed();
+    assert_ne!(tools.pushes(), first);
     for proof in [bearer(SECRET), signed(SECRET, b"short")] {
         let head = to(&web, "tools", &format!("{proof}\r\nContent-Length: 10"));
         let mut client = web.opened(&head, b"short");
@@ -387,9 +394,33 @@ fn a_body_cut_short_updates_nothing() {
         drop(client.read_to_end(&mut rest));
         assert!(!String::from_utf8_lossy(&rest).contains(" 200 "));
         assert_eq!(pushed(&web, "gone", &bearer(SECRET), b"").status, 404);
+        assert_eq!(installed(), before);
     }
-    assert_eq!(tools.at(), first);
+    let after = pushed(&web, "tools", &bearer(SECRET), b"");
+    assert_eq!(answer(&after)["moved"], true);
+    assert_ne!(installed(), before);
     assert_eq!(web.stopped(), "");
+}
+
+const BODIES: &str = "import { hook } from \"./hook.ts\";\n\nconst LARGEST = 1_048_576;\nconst WHOLE = { bytes: new Uint8Array(LARGEST), text: \"\" };\nconst BYTE = { bytes: new Uint8Array(1), text: \"\" };\nconst signature = `sha256=${\"0\".repeat(64)}`;\nconst signed = { \"x-hub-signature-256\": signature };\nconst bearer = { authorization: \"Bearer 0123456789abcdef\" };\n\ntx.command(async ({ out }) => {\n  const said: string[] = [];\n  const ask = (headers: Record<string, string>, body: AsyncIterable<unknown>) =>\n    hook({ headers, body } as Incoming, \"gone\", (text) => said.push(text));\n  const show = ({ status, body }: Answer) => out(`${status} ${body}`);\n  const failing = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n    throw new Error(\"cut short\");\n  };\n  const over = async function* () {\n    yield* [WHOLE, BYTE];\n  };\n  let taken = 0;\n  const counted = async function* () {\n    taken += 1;\n    yield BYTE;\n  };\n\n  await tx.storage.write(\"hook/secret\", \"short\");\n  show(await ask({ ...signed, \"content-length\": `${LARGEST + 1}` }, counted()));\n  out(`${taken} ${said.length}\\n`);\n  await tx.storage.write(\"hook/secret\", \"0123456789abcdef\");\n\n  const bodies = Array.from({ length: 16 }, (_, index) => (index % 2 ? over() : failing(WHOLE)));\n  const answers = await Promise.all(bodies.map((body) => ask(signed, body)));\n  out(`${answers.map(({ status }) => status).join(\" \")}\\n`);\n  let next = (_: string): void => undefined;\n  const eager = new Promise<string>((resolve) => {\n    next = resolve;\n  });\n  const later = async function* () {\n    yield { bytes: new Uint8Array(8192), text: \"\" };\n    next(\"at once\");\n  };\n  const last = ask(signed, later());\n  out(`${await Promise.race([eager, tx.sleep(0).then(() => \"after a wait\")])}\\n`);\n  show(await last);\n  show(await ask(bearer, failing()));\n  show(await ask(bearer, failing(BYTE)));\n});\n";
+
+#[test]
+fn a_body_that_fails_or_is_too_large_is_answered_and_no_longer_hashed() {
+    let sandbox = Sandbox::new();
+    let manifest = r#"{"name": "bodies", "entry": "web/bodies.ts", "capabilities": {"storage": true, "marketplaces": true}}"#;
+    let root = sandbox.marketplace("tools", manifest, &[("web/bodies.ts", BODIES)]);
+    copied(&vendored(), &root.join("web"));
+    sandbox.approved("tools");
+    let ran = sandbox.run(&["bodies"]);
+    let large = "413 the body of a request is at most 1048576 bytes";
+    let cut = "400 the body of the request did not arrive whole";
+    let answers = ["400 413"; 8].join(" ");
+    assert_eq!(
+        ran.out,
+        format!("{large}\n0 0\n{answers}\nat once\n403 {UNPROVEN}{cut}\n{cut}\n"),
+        "{ran:?}"
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
 }
 
 #[test]
