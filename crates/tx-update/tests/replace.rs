@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 
+use async_signal::{Signal, Signals};
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tx_market::git::{Environment, SystemGit};
@@ -277,18 +279,23 @@ fn a_download_that_cannot_be_written_replaces_nothing() {
         let body = vec![b'x'; 64 * 1024];
         rig.serve("/download/tx-linux-x64", &body);
         rig.sums(&format!("{}  tx-linux-x64\n", hex(&body)));
+        let _signals = Signals::new([Signal::Xfsz]).expect("a signal handler");
+        let limit = getrlimit(Resource::Fsize);
+        let lowered = Rlimit {
+            current: Some(4096),
+            maximum: limit.maximum,
+        };
+        setrlimit(Resource::Fsize, lowered).expect("a lower limit");
         rig.failure("cannot write the new executable: File too large");
+        setrlimit(Resource::Fsize, limit).expect("the old limit");
         return;
     }
-    let limited = Command::new("env")
-        .args(["--ignore-signal=XFSZ", "prlimit", "--fsize=4096"])
-        .arg(env::current_exe().expect("this program"))
+    let limited = Command::new(env::current_exe().expect("this program"))
         .args([
             "--exact",
             "a_download_that_cannot_be_written_replaces_nothing",
         ])
         .env("TX_TEST_FILE_LIMIT", "1")
-        .env("LLVM_PROFILE_FILE", "/dev/null")
         .output()
         .expect("another process");
     let out = String::from_utf8_lossy(&limited.stdout);
