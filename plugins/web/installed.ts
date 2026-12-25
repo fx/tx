@@ -1,6 +1,8 @@
 import { STATUS } from "./answers.ts";
+import { allowing } from "./policy.ts";
 
 const FRESH = 2000;
+const LONGEST = 16_384;
 const LIVE = "live";
 const NAME = /^[a-z\d][\w.-]*$/iu;
 
@@ -22,8 +24,8 @@ interface Installed {
 }
 
 type State =
-  | { readonly status: 200; readonly chain: readonly Plugin[] }
-  | { readonly status: 403 | 404 | 501 | 503; readonly lines: readonly string[] };
+  | { readonly status: 200; readonly policy: string }
+  | { readonly status: 403 | 404 | 500 | 501 | 503; readonly lines: readonly string[] };
 
 const member = (value: unknown, name: string): unknown => {
   if (typeof value === "object" && value !== null && Object.hasOwn(value, name)) {
@@ -163,7 +165,12 @@ const state = (installed: Installed, name: string): State => {
     const line = `${apart.name} asks to be kept apart from other plugins, which this server cannot do.`;
     return { status: STATUS.apart, lines: [line] };
   }
-  return { status: STATUS.served, chain: used };
+  const policy = allowing(used.flatMap(({ images }) => images));
+  if (policy.length > LONGEST) {
+    const line = `${name} and the plugins it uses declare too many image origins for one page.`;
+    return { status: STATUS.failed, lines: [line] };
+  }
+  return { status: STATUS.served, policy };
 };
 
 const faces = ({ plugins }: Installed): readonly Plugin[] =>

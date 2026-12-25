@@ -290,7 +290,16 @@ fn headers_a_manifest_makes_too_long_are_not_sent() {
     );
     sandbox.cloned("tools", &plugins, &[("face.ts", "")]);
     sandbox.approved("tools");
+    let sole = format!(
+        r#"{{"name": "sole", "web": "face.ts", "capabilities": {{"images": [{}]}}}}"#,
+        origins.join(", ")
+    );
+    let commit = sandbox.cloned("pictures", &sole, &[("face.ts", "")]);
+    sandbox.approved("pictures");
     let web = Web::local(sandbox);
+    assert_eq!(web.get("/sole").status, 500);
+    let file = format!("/-/m/pictures/{commit}/face.ts");
+    assert_eq!(web.get(&file).status, 404);
     let reply = web.get("/album");
     assert_eq!(reply.status, 500);
     let said = "album and the plugins it uses declare too many image origins";

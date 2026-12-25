@@ -23,7 +23,7 @@ const start = (installed: Installed): Answer => {
 const page = (installed: Installed, plugin: string): Answer => {
   const found = state(installed, plugin);
   if (found.status === STATUS.served) {
-    return face(plugin, found.chain);
+    return face(plugin, found.policy);
   }
   return refusal(found.status, plugin, found.lines);
 };

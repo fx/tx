@@ -64,7 +64,7 @@ font-src 'self' data:; media-src 'self' blob:; connect-src 'self';
 form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
 
-- An `images` origin that is an IPv6 address is left out, because a content policy has no form for one. A face whose policy would be over 16 KiB MUST be answered with status 500 and a page that says it and the plugins it uses declare too many image origins.
+- An `images` origin that is an IPv6 address is left out, because a content policy has no form for one.
 - What is installed MAY be up to 2 seconds old: an approval, a removal or an update made elsewhere MUST be honoured within that time, with no restart.
 
 #### Scenario: A name that was not given is refused
@@ -112,6 +112,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 | Its marketplace has a `problem` | 503 | The host's reason |
 | The plugin is `withheld` | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
 | It, or a provider it uses directly or in turn, declares `sandbox: true` | 501 | The plugin that asks to be kept apart |
+| Its content policy, with the `images` origins it and those providers declare, would be over 16 KiB | 500 | The plugin, and that too many image origins are declared |
 | Otherwise | 200 | The face is served |
 
 - `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT serve such a plugin's face, nor offer it as a provider.

@@ -1,9 +1,7 @@
 import { CLOSED, STATUS } from "./answers.ts";
 import type { Plugin } from "./installed.ts";
 
-const LONGEST = 16_384;
 const SPECIAL = /[&<>"']/gu;
-const ORIGIN = /^https:\/\/[a-z\d.-]+(?::\d{1,5})?$/iu;
 
 const escaped = (text: string): string =>
   text.replace(SPECIAL, (character) => `&#${character.charCodeAt(0)};`);
@@ -39,30 +37,6 @@ const faces = (plugins: readonly Plugin[]): Answer => {
   return html(STATUS.served, "Faces", `<h1>Faces</h1><ul>${items.join("")}</ul>`);
 };
 
-const allowing = (images: readonly string[]): string => {
-  const origins = images.filter((image) => image === "https:" || ORIGIN.test(image));
-  return [
-    "default-src 'none'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    ["img-src 'self' data: blob:", ...new Set(origins)].join(" "),
-    "font-src 'self' data:",
-    "media-src 'self' blob:",
-    "connect-src 'self'",
-    "form-action 'self'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-  ].join("; ");
-};
-
-const face = (plugin: string, chain: readonly Plugin[]): Answer => {
-  const policy = allowing(chain.flatMap(({ images }) => images));
-  if (policy.length > LONGEST) {
-    return refusal(STATUS.failed, plugin, [
-      `${plugin} and the plugins it uses declare too many image origins for one page.`,
-    ]);
-  }
-  return html(STATUS.served, plugin, "", policy);
-};
+const face = (plugin: string, policy: string): Answer => html(STATUS.served, plugin, "", policy);
 
 export { face, faces, refusal };
