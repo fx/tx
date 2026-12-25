@@ -15,7 +15,7 @@ use crate::support::{PATIENCE, Running, Sandbox, git, standard};
 
 pub const CLOSED: &str = "default-src 'none'; frame-ancestors 'none'";
 pub const IMPORT_MAP: &str = "<script type=\"importmap\">";
-const WEB: &str = r#"{"name": "web", "entry": "./plugins/web/index.ts", "capabilities": {"listen": true, "marketplaces": true, "memory": 256}}"#;
+const WEB: &str = r#"{"name": "web", "entry": "./plugins/web/index.ts", "capabilities": {"listen": true, "marketplaces": true, "fetch": true, "storage": true, "memory": 256}}"#;
 
 #[derive(Debug)]
 pub struct Reply {
@@ -25,7 +25,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    fn read(stream: &mut TcpStream) -> Self {
+    pub fn read(stream: &mut TcpStream) -> Self {
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).expect("a whole reply");
         let end = bytes
@@ -107,13 +107,22 @@ impl Web {
         Self::start(sandbox, &["--listen", "127.0.0.1:0"])
     }
 
-    fn sent(&self, head: &str) -> Reply {
+    pub fn opened(&self, head: &str, body: &[u8]) -> TcpStream {
         let mut stream = TcpStream::connect(&self.address).expect("the server accepts");
         stream.set_read_timeout(Some(PATIENCE)).expect("a bound");
         stream
             .write_all(format!("{head}\r\nConnection: close\r\n\r\n").as_bytes())
             .expect("the request is sent");
-        let reply = Reply::read(&mut stream);
+        stream.write_all(body).expect("the body is sent");
+        stream
+    }
+
+    fn sent(&self, head: &str) -> Reply {
+        self.answered(head, b"")
+    }
+
+    pub fn answered(&self, head: &str, body: &[u8]) -> Reply {
+        let reply = Reply::read(&mut self.opened(head, body));
         for (name, value) in [
             ("cross-origin-resource-policy", "same-origin"),
             ("x-content-type-options", "nosniff"),

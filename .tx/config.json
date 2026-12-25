@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "tx": "^3.5.0",
   "plugins": [
     {
@@ -13,10 +13,15 @@
       "name": "web",
       "entry": "plugins/web/index.ts",
       "description": "Serves plugins' faces as web pages",
-      "capabilities": { "listen": true, "marketplaces": true, "memory": 256 }
+      "capabilities": { "listen": true, "marketplaces": true, "fetch": true, "storage": true, "memory": 256 }
     }
   ],
   "versions": [
+    {
+      "version": "1.1.0",
+      "ref": "bd4a829159f75fe6844d1606786a6e782070651c",
+      "tx": "^3.5.0"
+    },
     {
       "version": "1.0.0",
       "ref": "5b05baa5bc511760984d5e9f32ecf2c1767e565a",

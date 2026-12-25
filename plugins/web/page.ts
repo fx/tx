@@ -3,11 +3,10 @@ import { html } from "./documents.ts";
 import { type Plugin, revision } from "./installed.ts";
 import { allowing } from "./policy.ts";
 import { base64, digest } from "./sha256.ts";
+import { escaped } from "./shell/wire.ts";
 
 const RESERVED = /[%?#\\\t\n\r]/gu;
 const UNSAFE = /[<\u0080-\u{10ffff}]/gu;
-const HEX = 16;
-const DIGITS = 4;
 
 const MODULES = {
   react: "react/react.js",
@@ -18,12 +17,6 @@ const MODULES = {
 };
 
 const CAPABILITIES = ["browse", "clipboard", "fetch", "plugins", "storage"];
-
-const escaped = (character: string): string =>
-  character
-    .split("")
-    .map((unit) => `\\u${unit.charCodeAt(0).toString(HEX).padStart(DIGITS, "0")}`)
-    .join("");
 
 const inert = (value: unknown): string => JSON.stringify(value).replace(UNSAFE, escaped);
 

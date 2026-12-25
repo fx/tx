@@ -1,0 +1,16 @@
+const REQUEST = "tx-request";
+const RESPONSE = "tx-response";
+const LONGEST = 32_768;
+const BEYOND = /[\u007f-\u{10ffff}]/gu;
+const HEX = 16;
+const DIGITS = 4;
+
+const escaped = (character: string): string =>
+  character
+    .split("")
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(HEX).padStart(DIGITS, "0")}`)
+    .join("");
+
+const written = (value: unknown): string => JSON.stringify(value).replace(BEYOND, escaped);
+
+export { escaped, LONGEST, REQUEST, RESPONSE, written };
