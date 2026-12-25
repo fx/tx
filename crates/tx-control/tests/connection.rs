@@ -15,7 +15,8 @@ use std::{
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tempfile::TempDir;
 use tx_control::{
-    Bound, Bounds, Command, Driver, Event, LINE_BOUND, accept, drive, forward, run, send, user,
+    Bound, Bounds, Command, Driver, Event, LINE_BOUND, Replies, accept, drive, forward, run, send,
+    user,
 };
 use tx_plugin::Stopping;
 use tx_ui::{Message, Node, Press, Reach, Recorded, Size, Steady, Theme, Update, layout};
@@ -53,6 +54,7 @@ struct Served {
     stopping: Arc<Stopping>,
     events: mpsc::Sender<Event>,
     relayed: Arc<Relayed>,
+    replies: Replies,
     _bound: Bound,
 }
 
@@ -161,7 +163,7 @@ fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
     let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
     let (events, received) = mpsc::channel();
     let (accepting, accepted) = mpsc::channel();
-    let _replies = accept(listener, admitting, bounds, accepting);
+    let replies = accept(listener, admitting, bounds, accepting);
     let relayed = Arc::new(Relayed::default());
     let relaying = Arc::clone(&relayed);
     let driving = events.clone();
@@ -189,6 +191,7 @@ fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
         stopping,
         events,
         relayed,
+        replies,
         _bound: bound,
     }
 }
@@ -570,6 +573,11 @@ fn a_wait_left_pending_when_the_driver_ends_is_closed_without_a_reply() {
         ..before
     });
     served.events.send(Event::Closed).expect("the driver runs");
+    let ((), held) = timed(|| served.replies.finish(AMPLE));
+    assert!(
+        held < PATIENCE,
+        "the pending wait held the exit for {held:?}"
+    );
     closed_without_reply(waiting);
 }
 
@@ -832,12 +840,15 @@ impl Application {
         stream
     }
 
-    fn unread_reply(&self) -> UnixStream {
+    fn copies(&self) {
         self.update(|update| Update {
             recorded: vec![Recorded::Clipboard("x".repeat(COPIED))],
             ..update
         });
         assert_eq!(whole(self.sent("wait 0 60000")), "ok\na\n");
+    }
+
+    fn unread_reply(&self) -> UnixStream {
         let unread = self.sent("effects");
         polled(&unread, PollFlags::IN);
         unread
@@ -878,6 +889,7 @@ fn whole(mut stream: UnixStream) -> String {
 #[test]
 fn a_command_that_took_effect_gets_its_whole_reply_though_the_application_quits() {
     let application = Application::driven(bounds(64));
+    application.copies();
     let unread = application.unread_reply();
     application.quits();
     assert_eq!(
@@ -900,6 +912,7 @@ fn a_client_that_never_reads_holds_the_exit_no_longer_than_the_reply_bound() {
         reply: BOUND,
         ..bounds(64)
     });
+    application.copies();
     let asking = Instant::now();
     let _unread = application.unread_reply();
     application.quits();
@@ -912,18 +925,16 @@ fn a_client_that_never_reads_holds_the_exit_no_longer_than_the_reply_bound() {
 }
 
 #[test]
-fn an_unfinished_line_and_a_pending_wait_do_not_hold_the_exit() {
+fn an_unfinished_line_does_not_hold_the_exit() {
     let application = Application::driven(bounds(64));
     let mut unfinished = bounded(&application.path);
     unfinished.write_all(b"key a").expect("part of a line");
-    let waiting = application.sent("wait 60000 60000");
     assert_eq!(whole(application.sent("effects")), "ok\n");
     application.quits();
     application
         .returned
         .recv_timeout(PATIENCE)
         .expect("drive returns while a line is unfinished");
-    closed_without_reply(waiting);
     assert!(
         !seen(&unfinished, PollFlags::HUP, Duration::ZERO),
         "the unfinished line was closed before drive returned"
@@ -933,6 +944,7 @@ fn an_unfinished_line_and_a_pending_wait_do_not_hold_the_exit() {
 #[test]
 fn a_command_sent_while_the_exit_is_held_is_closed_without_a_reply() {
     let application = Application::driven(bounds(64));
+    application.copies();
     let unread = application.unread_reply();
     application.quits();
     closed_without_reply(application.sent("screen"));
