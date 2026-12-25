@@ -54,6 +54,11 @@
     {
       "includes": ["plugins/launcher/web/face.tsx"],
       "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
+    },
+    // The example face for authors exports its component by default too, since that is what they have to write.
+    {
+      "includes": ["plugins/notes/web/face.tsx"],
+      "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
     }
   ]
 }

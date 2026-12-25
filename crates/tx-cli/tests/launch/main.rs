@@ -3,6 +3,7 @@ mod grid;
 mod headless;
 mod launcher;
 mod marketplaces;
+mod notes;
 mod offline;
 mod release;
 mod resolution;

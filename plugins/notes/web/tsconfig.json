@@ -1,0 +1,4 @@
+{
+  "extends": "../../../lint/tsconfig.faces.json",
+  "include": ["*.tsx", "../../web/types/face.d.ts"]
+}

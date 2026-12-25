@@ -1,0 +1,45 @@
+body {
+  margin: 0;
+  background: var(--tx-background);
+}
+
+.notes {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+  color: var(--tx-foreground);
+  font: 1rem monospace;
+}
+
+.notes form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.notes form p {
+  flex-basis: 100%;
+}
+
+.notes input {
+  flex: 1;
+}
+
+.notes input,
+.notes button {
+  padding: 0.5rem;
+  border: 1px solid var(--tx-chrome);
+  background: var(--tx-background);
+  color: var(--tx-foreground);
+  font: inherit;
+}
+
+.notes [role="alert"] {
+  color: var(--tx-danger);
+}
+
+.notes li {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

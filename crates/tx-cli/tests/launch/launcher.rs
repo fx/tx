@@ -12,12 +12,13 @@ const ORCHARD: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"the orc
 
 const HINTS: &str = " ↑↓ move · Enter select · type to filter · Esc cancel";
 
-const EVERY: [&str; 8] = [
+const EVERY: [&str; 9] = [
     "╔═ Plugins ═══════════════════════════════════╗",
     "║ zebra    Counts the stripes                 ║",
     "║ apple    Peels fruit                        ║",
     "║ plain                                       ║",
     "║ web      Serves plugins' faces as web pages ║",
+    "║ notes    Keeps notes while its server runs  ║",
     "║ orchard  Grows apples and counters          ║",
     "╚═ ›   ═══════════════════════════════════════╝",
     HINTS,
