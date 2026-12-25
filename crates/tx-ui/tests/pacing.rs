@@ -4,8 +4,8 @@ use std::{
 
 use serde_json::{Value, json};
 use tx_plugin::{
-    Cause, Clock, Effect, Engine, Failure, Halted, HostRequest, Isolate, Offer, Offered, Plugin,
-    Reply, Settlement, Stopping, block_on,
+    Cause, Clock, Effect, Engine, Failure, Halted, HostRequest, Identity, Isolate, Offer, Offered,
+    Plugin, Reply, Settlement, Stopping, block_on,
 };
 use tx_ui::{
     Approval, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening, Session,
@@ -26,6 +26,7 @@ struct Stream {
     views: usize,
     keys: Vec<String>,
     trouble: Trouble,
+    holds: Option<Box<dyn FnOnce()>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -123,6 +124,10 @@ impl Isolate for Streamed {
 
     fn hold(&mut self, held: bool) {
         self.0.borrow_mut().holding = held;
+        let asking = self.0.borrow_mut().holds.take_if(|_| held);
+        if let Some(ask) = asking {
+            ask();
+        }
     }
 
     fn chunked(&mut self) -> bool {
@@ -297,6 +302,10 @@ impl Clock for Zero {
     }
 }
 
+fn stopping() -> Arc<Stopping> {
+    Arc::new(Stopping::new(Arc::new(Zero), Box::new(|_| {})))
+}
+
 #[derive(Clone)]
 struct Stopped {
     inner: Streaming,
@@ -318,7 +327,7 @@ impl Engine for Stopped {
 #[test]
 fn a_plugin_being_stopped_takes_its_chunks_as_they_arrive_and_is_asked_for_no_description() {
     let engine = Streaming::default();
-    let stopping = Arc::new(Stopping::new(Arc::new(Zero), Box::new(|_| {})));
+    let stopping = stopping();
     let stopped = Stopped {
         inner: engine.clone(),
         stopping: Arc::clone(&stopping),
@@ -462,4 +471,65 @@ fn a_frame_drawn_while_no_plugin_is_shown_delivers_nothing_and_asks_for_no_descr
     block_on(sessions.describe());
     assert!(!sessions.outdated());
     assert_eq!(sessions.frame(), &before);
+}
+
+#[derive(Clone)]
+struct Saving {
+    inner: Streaming,
+    stopping: Arc<Stopping>,
+    saved: Rc<RefCell<Vec<String>>>,
+}
+
+impl Engine for Saving {
+    type Isolate = Streamed;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        Some(Arc::clone(&self.stopping))
+    }
+
+    async fn halt(&self, _: Option<Identity>) -> Halted {
+        let mut isolate = self.inner.start(&Plugin::default()).await.expect("started");
+        isolate.resume().await.expect("the chunks are read");
+        let read = self.inner.0.borrow().text.clone();
+        self.saved.borrow_mut().push(read);
+        let request = self.stopping.current().expect("a stop");
+        self.stopping.finish(request.serial);
+        request.about.map_or(Halted::Quit, Halted::Reload)
+    }
+
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Streamed, Failure>> {
+        self.inner.start(plugin)
+    }
+}
+
+#[test]
+fn a_quit_as_a_reloaded_stream_is_first_paced_is_driven_with_its_chunks_released() {
+    let engine = Streaming::default();
+    let saving = Saving {
+        inner: engine.clone(),
+        stopping: stopping(),
+        saved: Rc::default(),
+    };
+    let mut sessions = block_on(Sessions::start(
+        saving.clone(),
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(launch()),
+        },
+        Rc::new(Steady::started()),
+        Box::new(Only),
+        SIZE,
+    ));
+    let arriving = engine.clone();
+    let quitting = Arc::clone(&saving.stopping);
+    engine.0.borrow_mut().holds = Some(Box::new(move || {
+        arriving.arrive(1);
+        quitting.quit(None);
+    }));
+    engine.arrive(1);
+    assert!(saving.stopping.reload(&launch().plugin));
+    assert_eq!(block_on(sessions.halt()), Halted::Quit);
+    assert_eq!(*saving.saved.borrow(), ["0", "00"]);
+    assert_eq!(sessions.paced(), None);
 }

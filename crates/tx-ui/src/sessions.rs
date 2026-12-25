@@ -192,10 +192,10 @@ impl<E: Engine + Clone> Sessions<E> {
     }
 
     pub async fn halt(&mut self) -> Halted {
-        for session in &mut self.opened {
-            session.halted();
-        }
         loop {
+            for session in &mut self.opened {
+                session.halted();
+            }
             let about = self
                 .current()
                 .map(|session| session.launch().plugin.identity.clone());
