@@ -784,11 +784,26 @@ fn arguments_of(arguments: &Value) -> Vec<Value> {
     arguments.as_array().cloned().unwrap_or_default()
 }
 
+fn ample() -> Limits {
+    Limits {
+        time: Duration::from_secs(60),
+        ..Limits::default()
+    }
+}
+
 fn parity(
     files: &[(&str, &str)],
     calls: &[Call<'_>],
 ) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
-    let (started, replies) = on_desktop(files, "index.ts", Limits::default(), calls);
+    parity_within(files, ample(), calls)
+}
+
+fn parity_within(
+    files: &[(&str, &str)],
+    limits: Limits,
+    calls: &[Call<'_>],
+) -> (Result<Offered, Failure>, Vec<Result<Reply, Failure>>) {
+    let (started, replies) = on_desktop(files, "index.ts", limits, calls);
     let desktop = (
         started.map_err(unpositioned_in_time),
         replies
@@ -796,7 +811,7 @@ fn parity(
             .map(|reply| reply.map_err(unpositioned_in_time))
             .collect::<Vec<_>>(),
     );
-    let web = on_the_web(files, "index.ts", Limits::default(), calls);
+    let web = on_the_web(files, "index.ts", limits, calls);
     assert_eq!(
         web, desktop,
         "the web and the desktop disagree on {files:?}"
@@ -820,7 +835,7 @@ fn start_failure(files: &[(&str, &str)]) -> Failure {
 }
 
 fn web_failure(files: &[(&str, &str)]) -> Failure {
-    on_the_web(files, "index.ts", Limits::default(), &[])
+    on_the_web(files, "index.ts", ample(), &[])
         .0
         .expect_err("the plugin fails to start on the web")
 }
@@ -1192,7 +1207,7 @@ fn a_missing_file_is_named_with_the_reason_the_deployment_gave() {
             ),
         ],
         "index.ts",
-        Limits::default(),
+        ample(),
         &[(Offer::Command, "", json!([]))],
     );
     let refused = format!("cannot load the import \"./gone.ts\": {MISSING}");
@@ -1278,7 +1293,7 @@ fn web_command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
     let (offered, mut replies) = on_the_web(
         files,
         "index.ts",
-        Limits::default(),
+        ample(),
         &[(Offer::Command, "", json!([]))],
     );
     assert!(offered.expect("the plugin starts on the web").command);
@@ -1289,7 +1304,7 @@ fn desktop_command(files: &[(&str, &str)]) -> Result<Reply, Failure> {
     let (offered, mut replies) = on_desktop(
         files,
         "index.ts",
-        Limits::default(),
+        ample(),
         &[(Offer::Command, "", json!([]))],
     );
     assert!(offered.expect("the plugin starts on the desktop").command);
@@ -1620,15 +1635,16 @@ fn results_cross_as_plain_data_as_on_the_desktop() {
 
 #[test]
 fn a_run_past_the_time_bound_is_stopped_as_on_the_desktop() {
-    let (_, replies) = parity(
+    let (_, replies) = parity_within(
         &[("index.ts", "tx.command(() => { for (;;) {} });\n")],
+        Limits::default(),
         &[(Offer::Command, "", json!([]))],
     );
     assert_eq!(
         replies[0].as_ref().map_err(|failure| failure.cause),
         Err(Cause::Time)
     );
-    let start = parity(&[("index.ts", "for (;;) {}\n")], &[]).0;
+    let start = parity_within(&[("index.ts", "for (;;) {}\n")], Limits::default(), &[]).0;
     assert_eq!(start.map_err(|failure| failure.cause), Err(Cause::Time));
 }
 
@@ -1690,7 +1706,7 @@ fn a_second_beginning_is_ignored() {
             "let runs = 0;\nruns += 1;\ntx.command(() => runs);\n",
         )],
         "index.ts",
-        Limits::default(),
+        ample(),
     )
     .expect("the plugin starts");
     assert_eq!(page.unanswered(&Script::beginning()), Vec::<Posted>::new());
@@ -1796,7 +1812,7 @@ fn a_constant_the_browser_will_not_let_go_is_left_in_place() {
         "tx.command(() => [typeof TEMPORARY, Object.getOwnPropertyNames(globalThis).includes(\"PERSISTENT\")]);\n",
     )]);
     let setup = "for (const [name, value] of [[\"TEMPORARY\", 0], [\"PERSISTENT\", 1]]) { Object.defineProperty(globalThis, name, { value, enumerable: true }); }";
-    let mut page = Page::boot(script, Limits::default(), setup).expect("the plugin starts");
+    let mut page = Page::boot(script, ample(), setup).expect("the plugin starts");
     assert_eq!(
         page.call(Offer::Command, "", &[]),
         Ok(Reply::Value(json!(["number", true])))
@@ -1958,7 +1974,7 @@ fn a_plugin_s_own_memory_bound_sets_its_module_and_result_bounds_on_the_web() {
 fn the_module_budget_applies_on_the_web() {
     let limits = Limits {
         memory: 16 * 1024,
-        ..Limits::default()
+        ..ample()
     };
     let large = format!("export const padding = \"{}\";\n", "p".repeat(2_000));
     let failure = on_the_web(&[("index.ts", &large)], "index.ts", limits, &[]).0;
@@ -2439,7 +2455,7 @@ fn asking(grant: Grant) -> Page {
     Page::granted(
         &[("index.ts", ASKING)],
         "index.ts",
-        Limits::default(),
+        ample(),
         Gate::new(grant, Target::Web),
     )
     .expect("the plugin starts")
@@ -3241,10 +3257,14 @@ tx.mount({ view: () => ({ type: "text", text: shown }) });
 "#;
 
 fn awaiting(source: &str, grant: Grant) -> Result<Page, Failure> {
+    awaiting_within(source, ample(), grant)
+}
+
+fn awaiting_within(source: &str, limits: Limits, grant: Grant) -> Result<Page, Failure> {
     Page::granted(
         &[("index.ts", source)],
         "index.ts",
-        Limits::default(),
+        limits,
         Gate::new(grant, Target::Web),
     )
 }
@@ -3284,8 +3304,9 @@ fn on_the_web_an_entry_module_may_await_each_capability_before_it_offers_a_scree
 #[test]
 fn on_the_web_an_entry_module_that_runs_past_the_time_bound_after_an_awaited_capability_is_stopped()
 {
-    let failure = awaiting(
+    let failure = awaiting_within(
         "await tx.plugins.list();\nfor (;;) {}\n",
+        Limits::default(),
         Grant {
             plugins: true,
             ..Grant::default()
@@ -3425,11 +3446,10 @@ fn stepped(isolate: &mut impl Dialogs, steps: &[Step]) -> Vec<Seen> {
 fn dialogs(source: &str, steps: &[Step]) -> Vec<Seen> {
     let files = [("index.ts", source)];
     let marketplace = Marketplace::new(&files);
-    let mut desktop = Desktop::new(VERSION, Limits::default())
+    let mut desktop = Desktop::new(VERSION, ample())
         .start(&marketplace.plugin("index.ts"))
         .expect("the plugin starts on the desktop");
-    let mut page =
-        Page::start(&files, "index.ts", Limits::default()).expect("the plugin starts on the web");
+    let mut page = Page::start(&files, "index.ts", ample()).expect("the plugin starts on the web");
     let on_desktop = stepped(&mut desktop, steps);
     let on_the_web = stepped(&mut page, steps);
     assert_eq!(
@@ -3736,17 +3756,12 @@ fn gestured(steps: &[Step]) -> Vec<Seen> {
             entry: true,
         }]
     };
-    let mut desktop = Desktop::new(VERSION, Limits::default())
+    let mut desktop = Desktop::new(VERSION, ample())
         .serving(None, Arc::new(listing))
         .start(&plugin)
         .expect("the plugin starts on the desktop");
-    let mut page = Page::granted(
-        &files,
-        "index.ts",
-        Limits::default(),
-        Gate::new(grant, Target::Web),
-    )
-    .expect("the plugin starts on the web");
+    let mut page = Page::granted(&files, "index.ts", ample(), Gate::new(grant, Target::Web))
+        .expect("the plugin starts on the web");
     let on_desktop = stepped(&mut desktop, steps);
     let on_the_web = stepped(&mut page, steps);
     assert_eq!(on_the_web, on_desktop, "the web and the desktop disagree");
@@ -4178,7 +4193,7 @@ fn provider_steps(isolate: &mut impl Dialogs) -> Vec<Seen> {
 fn providers(source: &str) -> (DesktopIsolate, Page) {
     providers_granted(
         source,
-        &Desktop::new(VERSION, Limits::default()),
+        &Desktop::new(VERSION, ample()),
         &Grant {
             uses: vec![String::from("words")],
             ..Grant::default()
@@ -4199,7 +4214,7 @@ fn providers_granted(source: &str, engine: &Desktop, grant: &Grant) -> (DesktopI
     let page = Page::declared(
         &files,
         "index.ts",
-        Limits::default(),
+        ample(),
         Gate::new(grant.clone(), Target::Web),
         true,
     )
@@ -4829,7 +4844,7 @@ fn walker_isolates(engine: &Desktop) -> (DesktopIsolate, Page) {
 fn plain_walkers() -> (Walker<DesktopIsolate>, Walker<Page>) {
     let ledger = Arc::new(Ledger::default());
     let shelf = Arc::clone(&ledger);
-    let (desktop, page) = walker_isolates(&Desktop::new(VERSION, Limits::default()).storing(shelf));
+    let (desktop, page) = walker_isolates(&Desktop::new(VERSION, ample()).storing(shelf));
     (
         Walker::new(desktop, move |_| {
             std::mem::take(&mut *ledger.0.lock().expect("the ledger"))
@@ -5107,7 +5122,7 @@ fn an_array_is_copied_up_to_the_length_it_reports_and_a_key_keeps_its_name() {
 
 #[test]
 fn storage_a_target_does_not_provide_is_reported_only_for_a_value_it_could_keep() {
-    let (desktop, page) = walker_isolates(&Desktop::new(VERSION, Limits::default()));
+    let (desktop, page) = walker_isolates(&Desktop::new(VERSION, ample()));
     let mut desktop = Walker::new(desktop, |_| Vec::new());
     *page.kept.absent.borrow_mut() = Some(String::from("no database"));
     let mut page = Walker::new(page, page_writes);
@@ -5312,7 +5327,7 @@ tx.mount({ view: () => ({ type: "text", text: value }) });
 "#;
 
 fn users(source: &str) -> (Result<DesktopIsolate, Failure>, Result<Page, Failure>) {
-    users_within(source, Limits::default())
+    users_within(source, ample())
 }
 
 fn users_within(
@@ -5576,7 +5591,7 @@ fn on_the_web_a_provider_that_awaits_a_capability_while_it_answers_asks_the_page
     let mut page = Page::declared(
         &files,
         "index.ts",
-        Limits::default(),
+        ample(),
         Gate::new(grant, Target::Web),
         true,
     )
@@ -5624,8 +5639,7 @@ const SLEEPER: &str = "let shown = \"awake\";\ntx.mount({\n  view: () => ({ type
 
 #[test]
 fn on_the_web_a_sleep_is_asked_of_the_page_and_settled_as_any_result() {
-    let mut page =
-        Page::start(&[("index.ts", SLEEPER)], "index.ts", Limits::default()).expect("it starts");
+    let mut page = Page::start(&[("index.ts", SLEEPER)], "index.ts", ample()).expect("it starts");
     assert_eq!(
         page.call(Offer::Screen, "key", &[json!({ "key": "s" })]),
         Ok(Reply::Waiting)
@@ -5694,7 +5708,7 @@ fn streaming() -> Page {
     Page::granted(
         &[("index.ts", STREAMING)],
         "index.ts",
-        Limits::default(),
+        ample(),
         Gate::new(
             Grant {
                 fetch: Origins::Listed(vec![String::from("https://api.example.com")]),
@@ -5919,7 +5933,7 @@ fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_fi
         &verdicts,
     ))
     .expect("the script is prepared");
-    let mut page = Page::spawned(script, Limits::default(), "", gate).expect("the worker is ready");
+    let mut page = Page::spawned(script, ample(), "", gate).expect("the worker is ready");
     assert_eq!(page.delivered(&Script::beginning()), Answer::Loading);
     let id = page.asked()[0].id;
     let headers = Completion {
@@ -5944,7 +5958,7 @@ fn on_the_web_an_entry_module_takes_the_chunks_held_when_its_stream_ended_and_fi
         },
     ]
     .map(Script::settlement);
-    let messages = page.run(Some(Limits::default().time), |ctx, _, harness| {
+    let messages = page.run(Some(ample().time), |ctx, _, harness| {
         let deliver: Function = harness.get("deliver").expect("a deliver function");
         for (settle, bytes) in burst {
             let message = Object::new(ctx.clone()).expect("a message");
@@ -6027,7 +6041,7 @@ fn browsing(grant: &Grant, clock: &Still) -> (DesktopIsolate, Page) {
     let source = BROWSING.replace("TABLE", &table());
     let files = [("index.ts", source.as_str())];
     let marketplace = Marketplace::new(&files);
-    let desktop = Desktop::new(VERSION, Limits::default())
+    let desktop = Desktop::new(VERSION, ample())
         .timing(Arc::new(clock.clone()))
         .start(&Plugin {
             provides: true,
@@ -6038,7 +6052,7 @@ fn browsing(grant: &Grant, clock: &Still) -> (DesktopIsolate, Page) {
     let page = Page::declared(
         &files,
         "index.ts",
-        Limits::default(),
+        ample(),
         Gate::new(grant.clone(), Target::Web),
         true,
     )
@@ -6301,16 +6315,11 @@ fn a_provider_without_an_entry_refuses_first_while_its_user_evaluates_and_leaves
         ]),
         ..marketplace.plugin("index.ts")
     };
-    let mut desktop = Desktop::new(VERSION, Limits::default())
+    let mut desktop = Desktop::new(VERSION, ample())
         .start(&plugin)
         .expect("the plugin runs on past the refusals on the desktop");
-    let mut page = Page::granted(
-        &files,
-        "index.ts",
-        Limits::default(),
-        Gate::of(&plugin, Target::Web),
-    )
-    .expect("the plugin runs on past the refusals on the web");
+    let mut page = Page::granted(&files, "index.ts", ample(), Gate::of(&plugin, Target::Web))
+        .expect("the plugin runs on past the refusals on the web");
     let refused = || Settlement::Reject(unentered("words"));
     let steps = [
         Step::View,
