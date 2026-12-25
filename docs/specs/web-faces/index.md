@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. Nothing else described here is implemented yet: [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) has so far implemented what keeps an open page current and `useLive`; its last part, updating on a push, is still to come. Nothing else described here is implemented yet: [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
 
 ## Background
 
@@ -84,7 +84,6 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 | `/-/m/<marketplace>/live/<path>` | A file of a live marketplace, as it is now |
 | `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
 | `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
-| `/-/plugins` | What `tx.plugins.list` resolves with, as JSON, for [a face](#the-global-tx-in-a-face) |
 | `POST /-/fetch/<plugin>` | A face's [request to another origin](#requests-to-other-origins) |
 | `/-/events` | A stream that tells [a shown page](#keeping-a-page-current) what is installed |
 | `POST /-/hook/<marketplace>` | [An update](#updating-on-a-push) of that marketplace |
@@ -233,7 +232,7 @@ export function useLive<T>(
 ): Live<T>;
 ```
 
-- `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
+- `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time for the current `deps`, and one more after it when anything asked meanwhile.
 - `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
 - When `watch` is given, then whenever the component is mounted and the page is shown, one MUST be open, opening or waiting to be tried again for the current `deps`, so it is called again when the page is shown again or `deps` change; otherwise there MUST be none. One that is no longer wanted MUST be closed at once, or as soon as it has opened. When a wanted one ends or fails, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 
