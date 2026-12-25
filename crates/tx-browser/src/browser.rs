@@ -129,6 +129,7 @@ impl Browser {
                 "--no-default-browser-check",
                 "--disable-background-networking",
                 "--disable-component-update",
+                "--disable-dev-shm-usage",
                 "--hide-scrollbars",
                 "--mute-audio",
             ])
