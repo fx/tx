@@ -1,6 +1,6 @@
 {
   "name": "@fx/tx",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "Extensible toolbox drawn as a grid of monospace cells, extended by TypeScript plugins. Linux x64 executable and the plugin API declarations; the executable links libxcb, libxkbcommon, libxkbcommon-x11 and libasound dynamically.",
   "license": "MIT",
   "repository": {
