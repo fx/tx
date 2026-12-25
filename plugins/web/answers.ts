@@ -16,6 +16,8 @@ const CLOSED = "default-src 'none'; frame-ancestors 'none'";
 
 const TEXT = "text/plain; charset=utf-8";
 
+const LARGEST = 32_768;
+
 const HEADERS = {
   "cross-origin-resource-policy": "same-origin",
   "x-content-type-options": "nosniff",
@@ -24,10 +26,13 @@ const HEADERS = {
   "cache-control": "no-store",
 };
 
-const sealed = (answer: Answer): Answer => ({
-  ...answer,
-  headers: { ...HEADERS, ...answer.headers },
-});
+const sealed = (answer: Answer): Answer => {
+  const headers = { ...HEADERS, ...answer.headers };
+  if (Object.values(headers).join("").length > LARGEST) {
+    throw new Error("the headers of an answer are too long to send");
+  }
+  return { ...answer, headers };
+};
 
 const plain = (
   status: number,

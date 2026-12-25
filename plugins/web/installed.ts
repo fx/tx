@@ -85,21 +85,20 @@ const read = async (): Promise<Installed> => {
 };
 
 const listing = (): (() => Promise<Installed>) => {
-  let started = 0;
   let latest: Promise<Installed> | undefined;
   return () => {
-    const age = Date.now() - started;
-    if (latest !== undefined && age >= 0 && age < FRESH) {
+    if (latest !== undefined) {
       return latest;
     }
-    started = Date.now();
     const asked = read();
-    latest = asked;
-    asked.catch(() => {
+    const expire = (): void => {
       if (latest === asked) {
         latest = undefined;
       }
-    });
+    };
+    latest = asked;
+    asked.catch(expire);
+    tx.sleep(FRESH).then(expire, expire);
     return asked;
   };
 };

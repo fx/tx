@@ -9,7 +9,7 @@ import { shell } from "./shell.ts";
 
 const MALFORMED = 2;
 
-type Files = Awaited<ReturnType<typeof shell>>;
+type Files = ReturnType<typeof shell>;
 
 const start = (installed: Installed): Answer => {
   const plugins = faces(installed);
@@ -45,7 +45,7 @@ const answered = async (
       }
       return plain(STATUS.missing, "no marketplace with a served face is at this address");
     case "shell":
-      return files(address.revision, address.path);
+      return (await files)(address.revision, address.path);
     case "malformed":
       return plain(STATUS.malformed, "the address does not decode to text");
     default:
@@ -77,7 +77,12 @@ tx.command(async (invocation) => {
   }
   try {
     const installed = listing();
-    const files = await shell(await installed());
+    const files = installed()
+      .then(shell)
+      .catch((error: unknown) => {
+        throw new Error(`the files of web cannot be read: ${reason(error)}`, { cause: error });
+      });
+    files.catch(() => undefined);
     const answer = async (request: Incoming): Promise<Answer> => {
       try {
         return sealed(
@@ -89,6 +94,7 @@ tx.command(async (invocation) => {
       }
     };
     const listener = await tx.listen({ address: options.address, answer });
+    await files;
     invocation.out(`open http://${listener.address}/ in a browser; stop with Ctrl-C\n`);
     await listener.wait();
     return 0;

@@ -1,6 +1,7 @@
 import { plain, reason, STATUS } from "./answers.ts";
 import { file, LIVE } from "./installed.ts";
 
+const EXTENSION = /\.[^./]+$/u;
 const MODULES = new Set(["ts", "mts", "tsx", "js", "mjs"]);
 const SCRIPT = "text/javascript; charset=utf-8";
 
@@ -47,7 +48,7 @@ const compiled = async (asked: MarketplaceFile, at: string): Promise<Answer> => 
 };
 
 const served = async (marketplace: string, at: string, path: string): Promise<Answer> => {
-  const extension = path.slice(path.lastIndexOf(".") + 1);
+  const extension = EXTENSION.exec(path)?.[0].slice(1) ?? "";
   const words = TEXTS.get(extension);
   const type = words ?? BINARIES.get(extension);
   const asked = file(marketplace, path, at);

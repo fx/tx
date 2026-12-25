@@ -91,7 +91,7 @@ impl Web {
         Self::start(sandbox, &["--listen", "127.0.0.1:0"])
     }
 
-    pub fn raw(&self, head: &str) -> Reply {
+    fn sent(&self, head: &str) -> Reply {
         let mut stream = TcpStream::connect(&self.address).expect("the server accepts");
         stream.set_read_timeout(Some(PATIENCE)).expect("a bound");
         stream
@@ -110,21 +110,41 @@ impl Web {
         reply
     }
 
+    pub fn raw(&self, head: &str) -> Reply {
+        let reply = self.sent(head);
+        let policy = reply.header("content-security-policy");
+        assert_eq!(policy, Some(CLOSED), "{head}: {reply:?}");
+        reply
+    }
+
+    pub fn face(&self, head: &str) -> Reply {
+        let reply = self.sent(head);
+        let policy = reply.header("content-security-policy");
+        assert!(policy.is_some(), "{head}: {reply:?}");
+        assert_eq!(
+            policy == Some(CLOSED),
+            reply.status != 200,
+            "{head}: {reply:?}"
+        );
+        reply
+    }
+
+    fn asking(&self, target: &str) -> String {
+        format!("GET {target} HTTP/1.1\r\nHost: {}", self.address)
+    }
+
     pub fn page(&self, target: &str) -> Reply {
-        self.raw(&format!("GET {target} HTTP/1.1\r\nHost: {}", self.address))
+        self.face(&self.asking(target))
     }
 
     pub fn get(&self, target: &str) -> Reply {
-        let reply = self.page(target);
-        let policy = reply.header("content-security-policy");
-        assert_eq!(policy, Some(CLOSED), "{target}: {reply:?}");
-        reply
+        self.raw(&self.asking(target))
     }
 
     pub fn until(&self, target: &str, wanted: impl Fn(&Reply) -> bool) -> Reply {
         let started = Instant::now();
         loop {
-            let reply = self.page(target);
+            let reply = self.sent(&self.asking(target));
             if wanted(&reply) {
                 return reply;
             }

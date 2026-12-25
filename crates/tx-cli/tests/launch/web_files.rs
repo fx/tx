@@ -11,6 +11,20 @@ const FACE: &str = r#"{"name": "notes", "web": "notes/face.tsx"}"#;
 const IMMUTABLE: Option<&str> = Some("private, max-age=31536000, immutable");
 const STORED: Option<&str> = Some("no-store");
 const SCRIPT: &str = "text/javascript; charset=utf-8";
+const KINDS: [(&str, &str); 12] = [
+    ("css", "text/css; charset=utf-8"),
+    ("json", "application/json"),
+    ("svg", "image/svg+xml"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("ico", "image/x-icon"),
+    ("woff", "font/woff"),
+    ("woff2", "font/woff2"),
+];
 
 #[test]
 fn a_committed_file_is_served_as_its_kind_and_no_other_is() {
@@ -30,32 +44,21 @@ fn a_committed_file_is_served_as_its_kind_and_no_other_is() {
             ("notes/bad.ts", "const fine = 1;\nconst = 2;\n"),
             ("notes/read.md", "text"),
             ("notes/none", "text"),
+            ("notes/png", "text"),
+            ("notes/v1.ts/json", "text"),
+            ("css", "text"),
             ("notes/.hidden/x.ts", ""),
             ("notes/[id] a+b.ts", "export {};\n"),
         ],
     );
-    let kinds = [
-        ("css", "text/css; charset=utf-8"),
-        ("json", "application/json"),
-        ("svg", "image/svg+xml"),
-        ("png", "image/png"),
-        ("jpg", "image/jpeg"),
-        ("jpeg", "image/jpeg"),
-        ("gif", "image/gif"),
-        ("webp", "image/webp"),
-        ("avif", "image/avif"),
-        ("ico", "image/x-icon"),
-        ("woff", "font/woff"),
-        ("woff2", "font/woff2"),
-    ];
     let bytes: Vec<u8> = (0..=255).collect();
-    for (extension, _) in kinds {
+    for (extension, _) in KINDS {
         fs::write(root.join(format!("notes/x.{extension}")), &bytes).expect("a file");
     }
     let commit = committed(&root);
     let web = Web::local(sandbox);
     let get = |path: &str| web.get(&format!("/-/m/tools/{commit}/{path}"));
-    for (extension, kind) in kinds {
+    for (extension, kind) in KINDS {
         let reply = get(&format!("notes/x.{extension}"));
         assert_eq!((reply.status, &reply.body), (200, &bytes), "{extension}");
         assert_eq!(reply.header("content-type"), Some(kind));
@@ -87,6 +90,9 @@ fn a_committed_file_is_served_as_its_kind_and_no_other_is() {
     for path in [
         "notes/read.md",
         "notes/none",
+        "notes/png",
+        "notes/v1.ts/json",
+        "css",
         ".tx/config.json",
         "notes/.hidden/x.ts",
         "notes/../notes/a.ts",
@@ -208,9 +214,14 @@ fn a_web_whose_files_cannot_be_read_does_not_start() {
     let ran = sandbox.run(&["web", "--listen", "127.0.0.1:0"]);
     assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{ran:?}");
     assert!(
-        ran.err.contains("plugins/web/react/scheduler.js"),
+        ran.err
+            .starts_with("tx web: the files of web cannot be read: ")
+            && ran.err.contains("plugins/web/react/scheduler.js"),
         "{ran:?}"
     );
+    let ran = sandbox.run(&["web", "--listen", "localhost:80"]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(2), ""), "{ran:?}");
+    assert!(ran.err.contains("an IP address and a port"), "{ran:?}");
 }
 
 const HASHING: &str = "import { base64, digest } from \"./sha256.ts\";\n\ntx.command(({ args, out }) => {\n  for (const text of args) {\n    const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));\n    const hex = Array.from(digest(bytes), (byte) => byte.toString(16).padStart(2, \"0\"));\n    out(`${hex.join(\"\")} ${base64(bytes)}\\n`);\n  }\n});\n";

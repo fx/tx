@@ -1,6 +1,7 @@
 import { CLOSED, STATUS } from "./answers.ts";
 import type { Plugin } from "./installed.ts";
 
+const LONGEST = 16_384;
 const SPECIAL = /[&<>"']/gu;
 const ORIGIN = /^https:\/\/[a-z\d.-]+(?::\d{1,5})?$/iu;
 
@@ -54,7 +55,14 @@ const allowing = (images: readonly string[]): string => {
   ].join("; ");
 };
 
-const face = (plugin: string, chain: readonly Plugin[]): Answer =>
-  html(STATUS.served, plugin, "", allowing(chain.flatMap(({ images }) => images)));
+const face = (plugin: string, chain: readonly Plugin[]): Answer => {
+  const policy = allowing(chain.flatMap(({ images }) => images));
+  if (policy.length > LONGEST) {
+    return refusal(STATUS.failed, plugin, [
+      `${plugin} and the plugins it uses declare too many image origins for one page.`,
+    ]);
+  }
+  return html(STATUS.served, plugin, "", policy);
+};
 
 export { face, faces, refusal };

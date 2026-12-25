@@ -64,6 +64,7 @@ font-src 'self' data:; media-src 'self' blob:; connect-src 'self';
 form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
 
+- An `images` origin that is an IPv6 address is left out, because a content policy has no form for one. A face whose policy would be over 16 KiB MUST be answered with status 500 and a page that says it and the plugins it uses declare too many image origins.
 - What is installed MAY be up to 2 seconds old: an approval, a removal or an update made elsewhere MUST be honoured within that time, with no restart.
 
 #### Scenario: A name that was not given is refused

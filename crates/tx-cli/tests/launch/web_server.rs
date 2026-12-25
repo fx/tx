@@ -2,7 +2,7 @@ use std::{fs, net::TcpListener};
 
 use crate::{
     support::{Sandbox, plugin},
-    web::{Reply, Web, vendored},
+    web::{CLOSED, Reply, Web, vendored},
 };
 
 const NOTES: &str = r#"{"name": "notes", "description": "Notes & <lists>", "web": "face.ts"}"#;
@@ -83,7 +83,7 @@ fn only_an_address_localhost_and_the_given_names_are_answered() {
         ],
     );
     assert!(web.address.starts_with("[::1]:"), "{}", web.address);
-    let asked = |host: &str| web.raw(&format!("GET /notes HTTP/1.1\r\nHost: {host}"));
+    let asked = |host: &str| web.face(&format!("GET /notes HTTP/1.1\r\nHost: {host}"));
     for name in [
         "127.0.0.1",
         "203.0.113.255",
@@ -138,7 +138,8 @@ fn only_get_and_head_are_answered() {
     for encoding in ["identity", "gzip"] {
         for target in ["/notes", "/", "/gone"] {
             let [got, headed] = ["GET", "HEAD"].map(|method| {
-                web.raw(&format!(
+                let asked = if target == "/notes" { Web::face } else { Web::raw };
+                asked(&web, &format!(
                     "{method} {target} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: {encoding}"
                 ))
             });
@@ -167,7 +168,7 @@ fn only_get_and_head_are_answered() {
 #[test]
 fn a_face_has_a_document_whatever_its_arguments() {
     let (sandbox, _) = Sandbox::with_web();
-    let images = r#"{"name": "charts", "web": "face.ts", "uses": {"tiles": "^1.0.0"}, "capabilities": {"images": ["https://a.example", "https://b.example:8443"]}},
+    let images = r#"{"name": "charts", "web": "face.ts", "uses": {"tiles": "^1.0.0"}, "capabilities": {"images": ["https://a.example", "https://[2001:db8::1]:8443", "https://b.example:8443"]}},
         {"name": "tiles", "entry": "face.ts", "provides": {"version": "1.0.0"}, "uses": {"any": "^1.0.0"}, "capabilities": {"images": ["https://c.example", "https://a.example"]}},
         {"name": "any", "web": "face.ts", "provides": {"version": "1.0.0"}, "capabilities": {"images": true}}"#;
     sandbox.cloned("tools", &format!("{NOTES}, {images}"), &[("face.ts", "")]);
@@ -230,15 +231,14 @@ fn the_start_leads_to_the_first_face_that_claims_it_or_lists_the_faces() {
         claim("second"),
         claim("third")
     );
-    web.sandbox.cloned("some", &claims, &[("face.ts", "")]);
-    web.sandbox
-        .cloned("later", &claim("fourth"), &[("face.ts", "")]);
-    for (removed, to) in [(None, "/fourth"), (Some("later"), "/second")] {
-        if let Some(name) = removed {
-            let root = web.sandbox.data().join("tx/marketplaces").join(name);
-            fs::remove_dir_all(root).expect("it is removed");
-        }
+    for (marketplace, claims, to) in [
+        ("later", claim("only"), "/only"),
+        ("earlier", claims, "/second"),
+    ] {
+        web.sandbox.cloned(marketplace, &claims, &[("face.ts", "")]);
         let reply = web.until("/", |reply| reply.header("location") == Some(to));
+        let policy = reply.header("content-security-policy");
+        assert_eq!(policy, Some(CLOSED));
         assert_eq!(reply.status, 302);
         assert_eq!(reply.header("cache-control"), Some("no-store"));
     }
@@ -267,9 +267,38 @@ fn a_failure_to_answer_is_told_apart_and_does_not_last() {
     fs::write(&installed, "").expect("a file in their place");
     let reply = web.until("/notes", |reply| reply.status == 500);
     assert!(reply.text().contains("its error output"), "{reply:?}");
+    assert_eq!(web.get("/notes").status, 500);
     fs::remove_file(&installed).expect("the file is removed");
     fs::rename(&aside, &installed).expect("the marketplaces are back");
     assert_eq!(web.page("/notes").status, 200);
     let said = web.stopped();
     assert!(said.starts_with("tx web: tx.marketplaces.list"), "{said}");
+}
+
+#[test]
+fn headers_a_manifest_makes_too_long_are_not_sent() {
+    let (sandbox, _) = Sandbox::with_web();
+    let origins: Vec<_> = (0..4000)
+        .map(|index| format!(r#""https://pictures-{index}.example""#))
+        .collect();
+    let plugins = format!(
+        r#"{{"name": "album", "web": "face.ts", "uses": {{"tiles": "^1.0.0"}}}},
+           {{"name": "tiles", "web": "face.ts", "provides": {{"version": "1.0.0"}}, "capabilities": {{"images": [{}]}}}},
+           {{"name": "{}", "web": "face.ts", "home": true}}"#,
+        origins.join(", "),
+        "n".repeat(70_000)
+    );
+    sandbox.cloned("tools", &plugins, &[("face.ts", "")]);
+    sandbox.approved("tools");
+    let web = Web::local(sandbox);
+    let reply = web.get("/album");
+    assert_eq!(reply.status, 500);
+    let said = "album and the plugins it uses declare too many image origins";
+    assert!(reply.text().contains(said), "{reply:?}");
+    assert_eq!(web.get("/").status, 500);
+    let said = web.stopped();
+    assert_eq!(
+        said,
+        "tx web: the headers of an answer are too long to send\n"
+    );
 }
