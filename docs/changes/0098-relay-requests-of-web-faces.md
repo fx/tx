@@ -66,7 +66,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-A `tx` release that has 0094 MUST exist first. The pull request that adds the relay raises the marketplace's range to it and adds to `versions`, as [Web Faces: The Standard Marketplace](../specs/web-faces/index.md#the-standard-marketplace) requires.
+A `tx` release that has 0094 MUST exist first. The pull request that adds the relay raises the marketplace's range to it, raises its `version` and adds to `versions`, as [Web Faces: The Standard Marketplace](../specs/web-faces/index.md#the-standard-marketplace) requires.
 
 - [ ] Relay, one pull request: `/-/fetch/`, the reach, `tx web credential`, the two capabilities, the range; server tests; the manual's account of credentials and of who can use them
 - [ ] Faces, one pull request: `tx.fetch` and `tx.storage` in the page with their declarations; page tests; the manual's account of both
