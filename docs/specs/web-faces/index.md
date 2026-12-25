@@ -164,25 +164,6 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 - **WHEN** the user follows `<a href={href(["new"])}>`
 - **THEN** `Create` is shown without a page load, and the browser's back button returns to what was shown
 
-### Showing What Changes Elsewhere
-
-- `tx:web` MUST offer the hook `useLive`:
-
-```ts
-/** What tx.fetch with stream: true resolves with is one. */
-type Watched = { readonly body: AsyncIterable<unknown>; close(): void };
-type Live<T> = { readonly value: T | undefined; readonly error: unknown; readonly reload: () => void };
-
-export function useLive<T>(
-  source: { load: () => Promise<T>; watch?: () => Promise<Watched> },
-  deps: readonly unknown[],
-): Live<T>;
-```
-
-- `load` MUST be called when the component mounts, when `reload` is called, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
-- `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
-- While the page is hidden or once the component is gone, what `watch` opened MUST be closed. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
-
 ### The Global `tx` in a Face
 
 - A face MUST have a global `tx` with the members of the [plugin API](../plugin-system/index.md#plugin-api), so code shared with a screen runs in both. Each member below MUST have the signature it has there and MUST refuse with the same error when the face's own plugin does not declare its capability.
@@ -200,6 +181,12 @@ export function useLive<T>(
 
 - `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported. `plugins.open` works at any time, unlike on the desktop: a page can always lead elsewhere by itself, so a check would stop nothing.
 - `tx.use` MUST refuse, saying to import `tx:<plugin>` instead. Every other member MUST refuse, saying that a browser does not provide it.
+
+### When a Face Fails
+
+- A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
+- When rendering throws, the page MUST show the message and the components it came through.
+- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing.
 
 ### Requests to Other Origins
 
@@ -225,29 +212,24 @@ A page may connect only to its own server. The server sends a face's requests on
 - **WHEN** the face calls `tx.fetch` for an address there, and then for one on `https://other.example.com`
 - **THEN** the first request arrives with the credential, which is nowhere in the page, and the second is refused with nothing sent
 
-### The Palette
+### Showing What Changes Elsewhere
 
-- Ctrl+K, or ⌘K, MUST open a dialog in every page, unless the face has prevented that key press. It lists the plugins with a served face and the commands the open face offers; typing narrows both, and Enter opens the plugin or runs the command. Escape closes it.
-- `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted.
+- `tx:web` MUST offer the hook `useLive`:
 
 ```ts
-type Plugin = PluginInfo & { readonly face: boolean };
-type Command = { readonly name: string; readonly run: () => void };
+/** What tx.fetch with stream: true resolves with is one. */
+type Watched = { readonly body: AsyncIterable<unknown>; close(): void };
+type Live<T> = { readonly value: T | undefined; readonly error: unknown; readonly reload: () => void };
 
-/** What tx.plugins.list gives, with whether a face is served, and kept current. */
-export function usePlugins(): readonly Plugin[];
-export function useCommands(commands: readonly Command[]): void;
+export function useLive<T>(
+  source: { load: () => Promise<T>; watch?: () => Promise<Watched> },
+  deps: readonly unknown[],
+): Live<T>;
 ```
 
-### Declarations for Authors
-
-- `tx web types` MUST print, as one file of TypeScript declarations, the global `tx` of a face, `tx:web`, and [React](#react). With the DOM library and JSX set to `react-jsx`, a face that imports nothing else MUST type-check with that file alone.
-- `tx web types <plugin>` MUST print the file the plugin's `types` names. A plugin that is not installed or names none MUST be reported on standard error with status 1.
-
-### The Example
-
-- The plugin `notes` MUST be a complete small example: `tx notes serve` offers a list of notes on `127.0.0.1:7359`, kept while it runs, and a face shows them, adds one, and shows at once what another page added. It uses nothing but this API and React, and needs no network.
-- When nothing answers at that address, the face MUST say to run `tx notes serve`.
+- `load` MUST be called when the component mounts, when `reload` is called, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
+- `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
+- While the page is hidden or once the component is gone, what `watch` opened MUST be closed. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 
 ### Keeping a Page Current
 
@@ -276,11 +258,29 @@ export function useCommands(commands: readonly Command[]): void;
 | 409 | The marketplace is a live one, which has nothing to update |
 | 502 | The host's reason why the update was blocked or failed |
 
-### When a Face Fails
+### The Palette
 
-- A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
-- When rendering throws, the page MUST show the message and the components it came through.
-- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing.
+- Ctrl+K, or ⌘K, MUST open a dialog in every page, unless the face has prevented that key press. It lists the plugins with a served face and the commands the open face offers; typing narrows both, and Enter opens the plugin or runs the command. Escape closes it.
+- `tx:web` MUST offer the hooks behind it. The commands of a component are offered while it is mounted.
+
+```ts
+type Plugin = PluginInfo & { readonly face: boolean };
+type Command = { readonly name: string; readonly run: () => void };
+
+/** What tx.plugins.list gives, with whether a face is served, and kept current. */
+export function usePlugins(): readonly Plugin[];
+export function useCommands(commands: readonly Command[]): void;
+```
+
+### Declarations for Authors
+
+- `tx web types` MUST print, as one file of TypeScript declarations, the global `tx` of a face, `tx:web`, and [React](#react). With the DOM library and JSX set to `react-jsx`, a face that imports nothing else MUST type-check with that file alone.
+- `tx web types <plugin>` MUST print the file the plugin's `types` names. A plugin that is not installed or names none MUST be reported on standard error with status 1.
+
+### The Example
+
+- The plugin `notes` MUST be a complete small example: `tx notes serve` offers a list of notes on `127.0.0.1:7359`, kept while it runs, and a face shows them, adds one, and shows at once what another page added. It uses nothing but this API and React, and needs no network.
+- When nothing answers at that address, the face MUST say to run `tx notes serve`.
 
 ## Design
 
