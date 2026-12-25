@@ -1812,11 +1812,12 @@ A face has a global `tx` with the members a plugin has, so a module shared with 
 | `tx.clipboard.write(text)` | Copies text, over plain HTTP too. Needs `clipboard`. |
 | `tx.plugins.list()` | Lists the installed plugins. Needs `plugins`. |
 | `tx.plugins.open(name)` | Goes to that plugin's face, with no arguments. Needs `plugins`. |
-| `tx.storage` | Keeps values [in this browser](#stored-values). Needs `storage`. |
+| `tx.fetch(request)` | Sends an HTTP request [through the server](#requests-and-stored-values). Needs `fetch`, declared by the plugin or by a provider it uses. |
+| `tx.storage` | Keeps values [in this browser](#requests-and-stored-values). Needs `storage`. |
 
 Declare what you call in `capabilities`, as for a screen. A call without the declaration is refused with the same error. `tx.browse` and `tx.clipboard.write` work while the user clicks or presses a key, as the browser judges it, and what the browser itself refuses is not reported.
 
-Every other member is refused with an error that names it. `tx.fetch` is refused for now, and `tx.use` says to import the other plugin's face instead.
+Every other member is refused with an error that names it. `tx.use` says to import the other plugin's face instead.
 
 ```tsx
 const Copy = () => (
@@ -1832,37 +1833,48 @@ export default Copy;
 { "name": "copy", "web": "copy.tsx", "capabilities": { "clipboard": true } }
 ```
 
-### Stored values
+### Requests and stored values
 
-`tx.storage` is called as [in a screen](#storage), and it refuses the same keys and values in the same words.
+`tx.fetch` and `tx.storage` are called as [in a screen](#fetch), and they refuse the same things in the same words.
 
 ```tsx
 import { useEffect, useState } from "react";
 
-const Note = () => {
-  const [text, setText] = useState<string>();
+const Titles = () => {
+  const [titles, setTitles] = useState<readonly string[]>([]);
   const [problem, setProblem] = useState("");
-  const failed = (error: unknown) => setProblem(String(error));
   useEffect(() => {
-    tx.storage.read("note").then((kept) => setText(String(kept ?? "")), failed);
+    const load = async () => {
+      setTitles(((await tx.storage.read("titles")) ?? []) as readonly string[]);
+      const { status, text } = await tx.fetch({ url: "https://api.example.com/titles" });
+      if (status === 200) {
+        const latest = JSON.parse(text) as readonly string[];
+        setTitles(latest);
+        await tx.storage.write("titles", latest);
+      }
+    };
+    load().catch((error: unknown) => setProblem(String(error)));
   }, []);
-  const change = (next: string) => {
-    setText(next);
-    tx.storage.write("note", next).catch(failed);
-  };
-  if (text === undefined) {
-    return problem;
-  }
-  return <>{problem}<textarea value={text} onChange={(event) => change(event.target.value)} /></>;
+  return <>{problem}<ul>{titles.map((title) => <li key={title}>{title}</li>)}</ul></>;
 };
 
-export default Note;
+export default Titles;
 ```
 
 ```json
-{ "name": "note", "web": "note.tsx", "capabilities": { "storage": true } }
+{
+  "name": "titles",
+  "web": "titles.tsx",
+  "capabilities": { "fetch": ["https://api.example.com"], "storage": true }
+}
 ```
 
+- A request goes through `tx web`, so the service need not allow the page, and the server can add a [credential](#credentials). It leaves out a `host` header.
+- A request is rejected when its body is over 8 MiB, or its address and headers, or the headers of the response, are over 32 KiB. A response read whole has no bound: read a long one with `stream: true`. A response never has `set-cookie`.
+- All uploads the server has in progress may be 64 MiB together. One that would pass that is rejected, and you can try it again.
+- Redirects are followed as on the desktop, not refused as in the web target: up to ten, each only to an origin the face may reach, and to one in `origins` if you give it. A stored credential never goes to another origin, and one in a header other than `authorization`, `cookie` or `proxy-authorization` makes a redirect to another origin [fail](#credentials).
+- Close a [streamed response](#streamed-responses) you no longer need, for example in the clean-up of `useEffect`. The connection to the service closes too, also when the page goes away or the face fails.
+- Chunks of a stream reach a face as they arrive: drawing does not hold them back.
 - Stored values are in this browser's IndexedDB for the server's origin. Each browser has its own, no other plugin's `tx.storage` reads them, and they are not the values the plugin keeps where the server runs. How much fits, and how long it is kept, is up to the browser: clearing the site's data removes it. They are kept by the names of the marketplace and the plugin: removing the marketplace does not remove them, and one added later under the same name finds them.
 - They are not encrypted, and the code of every face of this server can read them. So keep no secret there. A token belongs in a [credential](#credentials).
 
@@ -1931,7 +1943,7 @@ Copy `plugins/web/types/face.d.ts` and `plugins/web/types/react.d.ts` of this re
 
 ### Credentials
 
-A page may connect only to its own server, so `tx web` sends the requests of faces on for them. It reaches only the origins that the face's plugin and the providers it uses declare for `fetch`. The server answers such requests already, for each plugin whose face it serves. `tx.fetch`, with which a face makes them, is still [refused](#the-global-tx-in-a-face) and comes with a later version of `web`.
+A page may connect only to its own server, so `tx web` sends the requests of faces on for them. It reaches only the origins that the face's plugin and the providers it uses declare for `fetch`.
 
 A service often wants a token. Give it to the server once, and the server adds it to every request it sends on to that origin:
 
@@ -1955,7 +1967,7 @@ A credential can be used, for anything the token allows and without seeing it, b
 
 ### Who can reach the server
 
-`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can, reading [stored values](#stored-values) included. Install a plugin with a face only if you trust it with that.
+`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can, reading [stored values](#requests-and-stored-values) included. Install a plugin with a face only if you trust it with that.
 
 The default address, `127.0.0.1`, lets in only this machine. A request must also name an IP address, `localhost` or a name you gave with `--host`, or it is answered with status 421. This keeps a web page on another site from reading your faces under a name of its own.
 

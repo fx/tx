@@ -1,16 +1,17 @@
+import { located } from "./address.ts";
+import { fetching } from "./fetch.ts";
 import { page } from "./page.ts";
 import { demand, refused } from "./refusal.ts";
 import { storage } from "./storage.ts";
 import { navigate } from "./web.tsx";
 
 const SCHEMES = ["http:", "https:", "mailto:"];
-const FORBIDDEN_HOST = /[%<>^|]/u;
 const LONGEST_ADDRESS = 2048;
 const SHORTEST_SLEEP = 16;
 const LONGEST_TIMER = 2_147_483_647;
 
-const unopenable = (address: URL | null): string | undefined => {
-  if (address === null || FORBIDDEN_HOST.test(address.hostname)) {
+const unopenable = (address: URL | undefined): string | undefined => {
+  if (address === undefined) {
     return "it is not an address";
   }
   if (!SCHEMES.includes(address.protocol)) {
@@ -30,7 +31,7 @@ const browse = (url: string): void => {
     throw new TypeError("tx.browse expects a string");
   }
   demand("browse");
-  const address = URL.parse(url);
+  const address = located(url);
   const reason = unopenable(address);
   if (reason !== undefined) {
     throw refused("browse", `the address cannot be opened because ${reason}`);
@@ -106,12 +107,6 @@ const throws = (member: string) => (): never => {
 
 const rejects = (member: string) => (): Promise<never> => Promise.reject(unprovided(member));
 
-const unserved = (): Promise<never> =>
-  new Promise((_, reject) => {
-    demand("fetch");
-    reject(refused("fetch", "tx web does not provide it yet"));
-  });
-
 const use = (provider: string): never => {
   throw refused("use", `a face imports tx:${provider} instead`);
 };
@@ -129,7 +124,7 @@ const api: Tx & Readonly<Record<string, unknown>> = {
   clipboard: Object.freeze({ write }),
   browse,
   storage,
-  fetch: unserved,
+  fetch: fetching,
   listen: rejects("listen"),
   exec: rejects("exec"),
   spawn: rejects("spawn"),

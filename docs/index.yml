@@ -805,7 +805,7 @@ changes:
     path: changes/0098-relay-requests-of-web-faces.md
     description: Let a web face send requests through tx web, held to the origins its plugin and providers declare and carrying credentials only the server has, and keep values in the browser
     spec: web-faces
-    status: draft
+    status: complete
     depends_on: ["0094", "0097"]
   - id: "0099"
     name: keep-open-pages-current
