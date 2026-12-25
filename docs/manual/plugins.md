@@ -798,6 +798,8 @@ Add the package's types to your project:
 }
 ```
 
+This is for screens, commands and providers; a web face has [declarations of its own](#type-check-a-face).
+
 Leave `DOM` out of `lib`, and add no Node or Bun types: a plugin has no timer globals (it waits with `tx.sleep`), no `console` and no browser or runtime APIs, and with those libraries in place the compiler would accept calls that fail when the plugin runs. `moduleDetection: "force"` treats each of your files as the module `tx` runs it as, and `allowImportingTsExtensions` accepts the `./file.ts` imports `tx` requires.
 
 The package is published to GitHub Packages for Linux x64 only (its `os` and `cpu` fields say so) and needs an authenticated registry, as the [installation guide](../../README.md#github-packages) describes. On any other platform, or without that setup, copy `plugins/api/tx.d.ts` from the release tag of the `tx` you target into your marketplace, and list it in `include` instead of `types`. Either way, the declarations are all you need: `tx` itself does not check types.
@@ -1692,8 +1694,10 @@ tx web
 | `--listen <ip:port>` | Serve on this address. Port 0 picks a free one. |
 | `--host <name>` | Also answer requests for this host name. Give it once for each name. |
 
+`tx web` has more commands: [`credential`](#credentials) and [`hook`](#update-on-a-push) set up a server, and [`types`](#type-check-a-face) prints declarations to check a face against.
+
 - `/` leads to the first plugin with a face that declares `home`: the launcher of the standard marketplace, unless a plugin of a marketplace whose name sorts before it claims `home` too. With none, it lists the faces.
-- `/notes` is the face of the plugin `notes`, and `/notes/tag/red` the same face with the arguments `tag` and `red`.
+- `/photos` is the face of a plugin `photos`, and `/photos/album/2026` the same face with the arguments `album` and `2026`.
 - Ctrl+K, or ⌘K on a Mac, opens a palette in every face. It lists the [commands](#plugins-and-commands) of the open face, and then all plugins with a face. Type to narrow both, move with Up and Down, press Enter or click to choose, and Escape to close it. It works in a face that failed too. A face that uses the key itself keeps it.
 - An approval, a removal or an update counts within 2 seconds, with no restart. Only a new version of `web` itself needs `tx web` to be started again.
 - The open page of a face goes on with the version it was loaded with. After an update of its plugin, or of a plugin whose face it uses, it shows a notice with a button that loads it again, and so it does when one of them is no longer served. It never loads itself again, so nothing you typed is lost. A hidden page shows the notice when you come back to it. Edits in a local directory are not announced.
@@ -1883,7 +1887,7 @@ export default Titles;
 - A request goes through `tx web`, so the service need not allow the page, and the server can add a [credential](#credentials). It leaves out a `host` header.
 - A request is rejected when its body is over 8 MiB, or its address and headers, or the headers of the response, are over 32 KiB. A response read whole has no bound: read a long one with `stream: true`. A response never has `set-cookie`.
 - All uploads the server has in progress may be 64 MiB together. One that would pass that is rejected, and you can try it again.
-- Redirects are followed as on the desktop, not refused as in the web target: up to ten, each only to an origin the face may reach, and to one in `origins` if you give it. A stored credential never goes to another origin, and one in a header other than `authorization`, `cookie` or `proxy-authorization` makes a redirect to another origin [fail](#credentials).
+- Redirects are followed as on the desktop, not refused as in the web target: up to ten, each only to an origin the face may reach, and to one in `origins` if you give it. A stored [credential](#credentials) never goes along to another origin.
 - Close a [streamed response](#streamed-responses) you no longer need, for example in the clean-up of `useEffect`. The connection to the service closes too, also when the page goes away or the face fails.
 - Chunks of a stream reach a face as they arrive: drawing does not hold them back.
 - Stored values are in this browser's IndexedDB for the server's origin. Each browser has its own, no other plugin's `tx.storage` reads them, and they are not the values the plugin keeps where the server runs. How much fits, and how long it is kept, is up to the browser: clearing the site's data removes it. They are kept by the names of the marketplace and the plugin: removing the marketplace does not remove them, and one added later under the same name finds them.
@@ -1986,7 +1990,11 @@ A plugin can offer components to the faces of other plugins. It declares a brows
 ```json
 {
   "name": "widgets",
-  "web": { "module": "widgets/widgets.tsx", "styles": ["widgets/widgets.css"] },
+  "web": {
+    "module": "widgets/widgets.tsx",
+    "styles": ["widgets/widgets.css"],
+    "types": "widgets/widgets.d.ts"
+  },
   "provides": { "version": "1.0.0" }
 }
 ```
@@ -2016,6 +2024,45 @@ export default Board;
 ```
 
 The page has one React and one copy of each module, so hooks and context work across plugins. The style sheets of `widgets` apply before those of `board`. Both plugins' code runs in one page and shares everything in it.
+
+The file `types` names is for authors of other marketplaces, who [check their faces](#type-check-a-face) against a copy of it:
+
+```ts
+import type { ReactNode } from "react";
+
+export declare const Badge: (props: { readonly text: string }) => ReactNode;
+```
+
+It has to stand alone. Import only names a page offers, such as `react` and `tx:web`: a relative import leads nowhere where the copy is saved.
+
+### Share code with a screen
+
+A plugin with a screen and a face can keep what both need in one file, and import it from both by relative path:
+
+```text
+todo/
+  tsconfig.json
+  index.ts
+  tasks.ts
+  web/tsconfig.json
+  web/face.tsx
+```
+
+```ts
+export const tasks = async (): Promise<readonly string[]> => {
+  const { status, text } = await tx.fetch({ url: "https://api.example.com/tasks" });
+  if (status !== 200) {
+    throw new Error(`the service answered with status ${status}`);
+  }
+  return JSON.parse(text) as readonly string[];
+};
+```
+
+`index.ts` imports it from `"./tasks.ts"`, and `web/face.tsx` from `"../tasks.ts"`. The launcher of the standard marketplace shares `plugins/launcher/list.ts` this way.
+
+- Shared code may use the language itself and the members of `tx` that [work in a face](#the-global-tx-in-a-face). They have the same signatures in both and refuse an undeclared capability with the same error. It can use neither the page nor React.
+- `tx.storage` keeps the values of the screen and those of the face apart, so do not use it to pass something from one to the other.
+- The screen and the face need a `tsconfig.json` each. Both sets of declarations declare the global `tx`, so one project cannot hold both, and only the face may have the DOM library. In the screen's project, `include` names the screen's files and the [plugin API](#type-check-a-plugin). In the face's, it names the face's files and the [declarations for faces](#type-check-a-face). Each checks the shared file too, because its files import it.
 
 ### A complete example
 
@@ -2234,9 +2281,7 @@ When the marketplace has screens too, name only the files of faces and `types` i
 
 ### Credentials
 
-A page may connect only to its own server, so `tx web` sends the requests of faces on for them. It reaches only the origins that the face's plugin and the providers it uses declare for `fetch`.
-
-A service often wants a token. Give it to the server once, and the server adds it to every request it sends on to that origin:
+A service often wants a token. Give it to the server once, and `tx web` adds it to every request it [sends on](#requests-and-stored-values) to that origin:
 
 ```sh
 echo "Bearer $TOKEN" | tx web credential set https://api.example.com
@@ -2254,7 +2299,7 @@ echo "Bearer $TOKEN" | tx web credential set https://api.example.com
 - `tx web` never sends a value to a page, and leaves `set-cookie` out of what it passes back. An origin that repeats what it was sent still shows it to the face.
 - The values stay on the server, in the [storage](#storage) of `web`. They are not encrypted: any program that runs as you can read them. `tx marketplace remove tx` removes them too.
 
-A credential can be used, for anything the token allows and without seeing it, by every face the server serves and by whoever can [reach the server](#who-can-reach-the-server), as long as some served face may reach its origin: its plugin, or a provider it uses, declares that origin or `true` for `fetch`. It does not matter which plugin the token was meant for. Give a token no more rights than your faces need.
+A credential can be used, for anything the token allows and without seeing it, by every face the server serves and by whoever can [reach the server](#run-tx-web-for-others), as long as some served face may reach its origin: its plugin, or a provider it uses, declares that origin or `true` for `fetch`. It does not matter which plugin the token was meant for. Give a token no more rights than your faces need.
 
 ### Update on a push
 
@@ -2302,21 +2347,42 @@ The answer comes once the update has ended:
 - It approves nothing. A plugin that now declares more is withheld until you run `tx marketplace approve` on the server.
 - A sender may give up waiting before the update has ended. GitHub does so after 10 seconds. The update goes on.
 - Open pages show their notice within a few seconds after the update.
-- The sender has to reach the server. The next section says how to let it in.
+- The sender has to reach the server. [Run tx web for others](#run-tx-web-for-others) says how to let it in.
 
-### Who can reach the server
+### Run tx web for others
 
 `tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can, reading [stored values](#requests-and-stored-values) included. Install a plugin with a face only if you trust it with that.
 
 The default address, `127.0.0.1`, lets in only this machine. A request must also name an IP address, `localhost` or a name you gave with `--host`, or it is answered with status 421. This keeps a web page on another site from reading your faces under a name of its own.
 
-To let others in, put a proxy with a sign-in and TLS in front of `tx web`, and let nothing but the proxy reach it. When the proxy passes on its public name, give that name:
+To let others in, run one `tx web` with a data directory of its own, and put a proxy with TLS and a sign-in in front of it. For a proxy on the same machine that serves `https://faces.example.com`:
 
 ```sh
-tx web --host faces.example.com
+export XDG_DATA_HOME=/srv/faces
+tx marketplace add fx/tx
+tx marketplace add https://git.example.com/team/my-plugins.git
+echo "Bearer $TOKEN" | tx web credential set https://api.example.com
+tx web hook set < hook-secret
+tx web --listen 127.0.0.1:7350 --host faces.example.com
 ```
 
-A sender of [pushes](#update-on-a-push) cannot sign in. Let the proxy pass requests for addresses that begin with `/-/hook/` without a sign-in, and nothing else. They need the secret instead.
+- **Data directory.** `XDG_DATA_HOME` is an absolute path. It keeps the server's marketplaces, approvals, credentials and secret apart from [your own](#the-data-directory). Every `tx` command for this server needs it, `tx update` and `tx marketplace approve` included.
+- **Marketplaces.** Only what you add and approve there is served. On a terminal `add` asks for your [approval](#approval); in a script, give `--approve`.
+- **Address.** Let nothing but the proxy reach `tx web`, or the sign-in can be passed by. Listen on a loopback address, which every program on the machine can reach too, or on a network that nothing else is on.
+- **Credentials and the secret.** Everyone who may sign in can use the [credentials](#credentials). The secret is only for [updates on a push](#update-on-a-push). Leave out what you do not need.
+- **Other servers.** A server that a face asks, as `notes` asks `tx notes serve`, runs beside `tx web`, with the same `XDG_DATA_HOME`.
+
+The proxy has to do this:
+
+- Give `tx web` a host name of its own, and pass that name on in `Host`. Pass the path on unchanged too: `a%2Fb` in it is one argument.
+- Ask for a sign-in at every address except those that begin with `/-/hook/`. A sender of pushes cannot sign in, and proves that it knows the secret instead.
+- Pass each piece of an answer on as it arrives, without buffering. `/-/events` stays open as long as a page is shown and is silent for up to 20 seconds at a time. Answers to the requests of a face can be streams as well.
+- Allow request bodies of 8 MiB, and headers of a little over 32 KiB in requests and in answers.
+- Offer HTTP/2 to browsers, if it can. It lifts their limit of six connections.
+
+Ctrl-C or SIGTERM stops `tx web`. Everything it keeps is in the data directory, and open pages connect again once it runs again.
+
+Update with `tx update`, or on a push. New versions of faces need no restart. A new version of `web`, or of `tx` itself, counts once you start `tx web` again. An update that declares more waits for `tx marketplace approve`, and while `web` itself waits, `tx web` does not start.
 
 ## Web deployments
 
