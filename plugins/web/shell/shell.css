@@ -77,12 +77,6 @@
   margin: 0;
   padding: 0;
   overflow-y: auto;
-  list-style: none;
-}
-
-.tx-row {
-  margin: 0;
-  padding: 0;
 }
 
 .tx-choice {
@@ -103,7 +97,7 @@
   text-decoration: underline;
 }
 
-.tx-choice[aria-current="true"] {
+.tx-choice[aria-selected="true"] {
   background: var(--tx-foreground);
   color: var(--tx-background);
 }

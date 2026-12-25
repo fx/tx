@@ -307,6 +307,35 @@ impl Face<'_> {
         )
     }
 
+    fn chosen(&mut self, wanted: &[&str]) -> Result<(), String> {
+        let tree = self.browser.call(
+            Some(&self.session),
+            "Accessibility.getFullAXTree",
+            &json!({}),
+        )?;
+        let nodes = tree["nodes"].as_array().ok_or("no accessibility tree")?;
+        let named = |id: &Value| {
+            nodes
+                .iter()
+                .find(|node| node["backendDOMNodeId"] == *id && node["role"]["value"] == "option")
+                .map(|node| node["name"]["value"].clone())
+        };
+        let chosen: Vec<_> = nodes
+            .iter()
+            .filter(|node| node["role"]["value"] == "combobox")
+            .filter_map(|node| node["properties"].as_array())
+            .flatten()
+            .filter(|property| property["name"] == "activedescendant")
+            .map(|property| named(&property["value"]["relatedNodes"][0]["backendDOMNodeId"]))
+            .collect();
+        if json!(chosen) == json!(wanted) {
+            return Ok(());
+        }
+        Err(format!(
+            "the row a screen reader is told of is {chosen:?}, not {wanted:?}"
+        ))
+    }
+
     fn types(&mut self, text: &str) -> Result<(), String> {
         text.chars()
             .try_for_each(|character| self.key(&character.to_string(), 0))

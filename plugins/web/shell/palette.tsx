@@ -3,6 +3,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent as Pressed,
   type ReactNode,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -18,8 +19,10 @@ import { navigate } from "./web.tsx";
 
 const KEY = /^k$/iu;
 const SPACE = /\p{White_Space}+/u;
+const OTHER = /\W/gu;
 const KINDS = ["keydown", "keypress", "keyup"] as const;
 const LABEL = "Find a command or a plugin";
+const LISTED = "Commands and plugins";
 const NONE = "no match";
 const STEPS = new Map([
   ["ArrowDown", 1],
@@ -40,6 +43,7 @@ interface Active {
 }
 
 interface Shown {
+  readonly list: string;
   readonly row: Row;
   readonly active: boolean;
   readonly choose: (row: Row) => void;
@@ -70,7 +74,10 @@ const useActive = (rows: readonly Row[]): Active => {
   };
 };
 
-const Choice = ({ row, active, choose }: Shown): ReactNode => {
+const identified = (list: string, { key }: Row): string =>
+  `${list}${key.replace(OTHER, (other) => `-${other.codePointAt(0)}-`)}`;
+
+const Choice = ({ list, row, active, choose }: Shown): ReactNode => {
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (active) {
@@ -78,19 +85,19 @@ const Choice = ({ row, active, choose }: Shown): ReactNode => {
     }
   }, [active]);
   return (
-    <li className="tx-row">
-      <button
-        type="button"
-        tabIndex={-1}
-        className="tx-choice"
-        aria-current={active}
-        ref={button}
-        onClick={() => choose(row)}
-      >
-        <span className="tx-name">{row.name}</span>
-        <span className="tx-description">{row.description}</span>
-      </button>
-    </li>
+    <button
+      type="button"
+      role="option"
+      id={identified(list, row)}
+      tabIndex={-1}
+      className="tx-choice"
+      aria-selected={active}
+      ref={button}
+      onClick={() => choose(row)}
+    >
+      <span className="tx-name">{row.name}</span>
+      <span className="tx-description">{row.description}</span>
+    </button>
   );
 };
 
@@ -108,6 +115,7 @@ const listed = (): readonly Row[] => [...latest(), ...faces(plugins())];
 const Palette = ({ close }: { readonly close: () => void }): ReactNode => {
   useSyncExternalStore(attending, latest);
   useSyncExternalStore(subscribe, plugins);
+  const list = useId();
   const [text, setText] = useState("");
   const rows = narrowed(listed(), text);
   const { active, first, move } = useActive(rows);
@@ -140,6 +148,11 @@ const Palette = ({ close }: { readonly close: () => void }): ReactNode => {
     <>
       <input
         className="tx-filter"
+        role="combobox"
+        aria-expanded={active !== undefined}
+        aria-controls={list}
+        aria-autocomplete="list"
+        aria-activedescendant={active && identified(list, active)}
         aria-label={LABEL}
         placeholder={LABEL}
         autoComplete="off"
@@ -148,11 +161,11 @@ const Palette = ({ close }: { readonly close: () => void }): ReactNode => {
         onChange={typed}
         onKeyDown={pressed}
       />
-      <ul className="tx-choices">
+      <div className="tx-choices" role="listbox" id={list} aria-label={LISTED}>
         {rows.map((row) => (
-          <Choice key={row.key} row={row} active={row === active} choose={choose} />
+          <Choice key={row.key} list={list} row={row} active={row === active} choose={choose} />
         ))}
-      </ul>
+      </div>
       {active === undefined && (
         <p className="tx-unmatched" role="status">
           {NONE}
@@ -202,7 +215,7 @@ const focused = (event: MouseEvent): void => {
 
 const show = (): void => {
   const dialog = document.createElement("dialog");
-  const root = createRoot(dialog);
+  const root = createRoot(dialog, { identifierPrefix: "tx-palette-" });
   const restore = remembered();
   const close = (): void => {
     dialog.close();

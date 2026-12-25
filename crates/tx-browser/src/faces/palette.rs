@@ -28,7 +28,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         narrowed,
     ),
     (
-        "the arrows move in the palette and stop at its ends, and the row they reached is kept when the list changes",
+        "the arrows move in the palette, stop at its ends and tell a screen reader the active row, and the row they reached is kept when the list changes",
         moved,
     ),
     (
@@ -67,7 +67,7 @@ const CONTROL: u32 = 2;
 const COMMAND: u32 = 4;
 const OPEN: &str = "document.querySelectorAll(\".tx-palette\").length";
 const ROWS: &str = "[...document.querySelectorAll(\".tx-palette .tx-choice\")].map((row) => [...row.children].map(({ innerText }) => innerText))";
-const ACTIVE: &str = "[...document.querySelectorAll(\".tx-palette .tx-choice[aria-current=true] .tx-name\")].map(({ innerText }) => innerText)";
+const ACTIVE: &str = "((named) => [...document.querySelectorAll(\".tx-palette .tx-choice[aria-selected=true]\")].map((row) => row === named && row.querySelector(\".tx-name\").innerText))(document.getElementById(document.querySelector(\"[role=combobox]\")?.getAttribute(\"aria-activedescendant\")))";
 const COUNT: &str = "document.querySelector(\"#count\")?.innerText ?? null";
 const UNMATCHED: &str = "document.querySelector(\".tx-unmatched\")?.innerText ?? null";
 const HERE: &str = "((at) => [at.id, at.selectionStart, at.selectionEnd])(document.activeElement)";
@@ -272,6 +272,7 @@ fn narrowed(context: &mut Context<'_>) -> Result<(), String> {
     face.summons()?;
     face.types("benchtested")?;
     face.is(ROWS, &json!([]))?;
+    face.chosen(&[])?;
     face.is(UNMATCHED, &json!("no match"))?;
     for name in ["ArrowDown", "ArrowUp", "Enter"] {
         face.key(name, 0)?;
@@ -310,6 +311,7 @@ fn moved(context: &mut Context<'_>) -> Result<(), String> {
     }
     face.key("ArrowUp", 0)?;
     face.is(ACTIVE, &json!(["anvil"]))?;
+    face.chosen(&["anvil Tested second"])?;
     face.types(" la")?;
     face.is(ACTIVE, &json!(["reader"]))?;
     face.quiet()
