@@ -53,7 +53,7 @@ It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) 
 
 `tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. A new installation needs `tx` 3.5.0 or later. `tx` 3.4 keeps the version it has, with the launcher alone: `tx update` then reports that `tx` does not know a capability, and updates `tx` itself. Run it once more to update the marketplace.
 
-If you added the marketplace before it had `web`, `tx update` brings `web`, withheld until you approve it:
+An update that widens what a plugin declares withholds that plugin until you approve it again. One such update adds [requests and credentials](#credentials) to `web`: after it, `tx web` does not start, and so serves no pages, until you approve. One already running goes on as the earlier version until you stop it. The same goes for a marketplace added before it had `web` at all:
 
 ```sh
 tx update
@@ -1894,9 +1894,33 @@ Copy `plugins/web/types/face.d.ts` and `plugins/web/types/react.d.ts` of this re
 
 `paths` tells the compiler where a provider of your own marketplace is. Leave it out if you use none. When the marketplace has screens too, name only the directories of faces, and `types`, in `include`.
 
+### Credentials
+
+A page may connect only to its own server, so `tx web` sends the requests of faces on for them. It reaches only the origins that the face's plugin and the providers it uses declare for `fetch`. The server answers such requests already, for each plugin whose face it serves. `tx.fetch`, with which a face makes them, is still [refused](#the-global-tx-in-a-face) and comes with a later version of `web`.
+
+A service often wants a token. Give it to the server once, and the server adds it to every request it sends on to that origin:
+
+```sh
+echo "Bearer $TOKEN" | tx web credential set https://api.example.com
+```
+
+| Command | What it does |
+|---|---|
+| `tx web credential set <origin> [--header <name>]` | Store what standard input holds as the credential of this origin, in place of an earlier one. |
+| `tx web credential list` | Print each origin and its header, never a value. |
+| `tx web credential remove <origin>` | Remove the credential of this origin. |
+
+- The value is the whole header, such as `Bearer <token>`: one line of printable ASCII. The header is `authorization` unless `--header` names another. `host`, `content-length` and `transfer-encoding` are refused.
+- It takes the place of a header of that name from the face. A change counts for the next request, with no restart.
+- A credential never follows a redirect to another origin. One in `authorization`, `cookie` or `proxy-authorization` is dropped, and the redirect is followed without it. One in any other header makes such a redirect fail.
+- `tx web` never sends a value to a page, and leaves `set-cookie` out of what it passes back. An origin that repeats what it was sent still shows it to the face.
+- The values stay on the server, in the [storage](#storage) of `web`. They are not encrypted: any program that runs as you can read them. `tx marketplace remove tx` removes them too.
+
+A credential can be used, for anything the token allows and without seeing it, by every face the server serves and by whoever can [reach the server](#who-can-reach-the-server), as long as some served face may reach its origin: its plugin, or a provider it uses, declares that origin or `true` for `fetch`. It does not matter which plugin the token was meant for. Give a token no more rights than your faces need.
+
 ### Who can reach the server
 
-`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. All faces share one origin, so each can do in the browser what any other can. Install a plugin with a face only if you trust it with that.
+`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can. Install a plugin with a face only if you trust it with that.
 
 The default address, `127.0.0.1`, lets in only this machine. A request must also name an IP address, `localhost` or a name you gave with `--host`, or it is answered with status 421. This keeps a web page on another site from reading your faces under a name of its own.
 
