@@ -84,8 +84,12 @@ fn run() -> Result<usize, String> {
     let stranger = Loopback::start().map_err(|error| error.to_string())?;
     let mut failed = 0;
     for graphics in [Graphics::WebGpu, Graphics::WebGl2] {
-        let mut browser = Browser::launch(&executable, graphics, pictures.fingerprint())?;
+        let mut ready = None;
         for (name, scenario) in SCENARIOS {
+            let mut browser = match ready.take() {
+                Some(browser) => browser,
+                None => Browser::launch(&executable, graphics, pictures.fingerprint())?,
+            };
             let mut context = Context {
                 browser: &mut browser,
                 server: &server,
@@ -99,6 +103,7 @@ fn run() -> Result<usize, String> {
                     for note in notes {
                         println!("        {note}");
                     }
+                    ready = Some(browser);
                 }
                 Err(error) => {
                     failed += 1;

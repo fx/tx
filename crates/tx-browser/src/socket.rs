@@ -1,5 +1,5 @@
 use std::{
-    io::{self, Read, Write},
+    io::{self, ErrorKind, Read, Write},
     net::TcpStream,
     time::Duration,
 };
@@ -26,6 +26,16 @@ fn broken(reason: &str) -> io::Error {
     io::Error::other(reason.to_owned())
 }
 
+fn unanswered(error: io::Error) -> io::Error {
+    match error.kind() {
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => broken(&format!(
+            "the browser did not answer within {} s",
+            TIMEOUT.as_secs()
+        )),
+        _ => error,
+    }
+}
+
 impl Socket {
     pub fn connect(port: u16, path: &str) -> io::Result<Self> {
         let mut stream = TcpStream::connect(("127.0.0.1", port))?;
@@ -37,7 +47,7 @@ impl Socket {
         let mut head = Vec::new();
         let mut byte = [0];
         while !head.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte)?;
+            stream.read_exact(&mut byte).map_err(unanswered)?;
             head.push(byte[0]);
         }
         if !head.starts_with(b"HTTP/1.1 101") {
@@ -76,7 +86,7 @@ impl Socket {
 
     fn exact(&mut self, count: usize) -> io::Result<Vec<u8>> {
         let mut bytes = vec![0; count];
-        self.stream.read_exact(&mut bytes)?;
+        self.stream.read_exact(&mut bytes).map_err(unanswered)?;
         Ok(bytes)
     }
 
@@ -120,5 +130,30 @@ impl Socket {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use super::unanswered;
+
+    #[test]
+    fn a_read_that_times_out_says_the_browser_did_not_answer() {
+        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            assert_eq!(
+                unanswered(kind.into()).to_string(),
+                "the browser did not answer within 120 s"
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_that_fails_otherwise_keeps_its_error() {
+        assert_eq!(
+            unanswered(ErrorKind::ConnectionReset.into()).kind(),
+            ErrorKind::ConnectionReset
+        );
     }
 }

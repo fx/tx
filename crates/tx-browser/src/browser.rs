@@ -17,6 +17,7 @@ const STDERR: &str = "browser-stderr.log";
 const STDERR_LINES: usize = 20;
 const STARTUP: Duration = Duration::from_secs(30);
 const STEP: Duration = Duration::from_millis(50);
+const CRASHED: &str = "Inspector.targetCrashed";
 const WITHOUT_WEBGPU: &str = "delete Navigator.prototype.gpu;";
 const UNRESOLVED: &str = "--host-resolver-rules=MAP pictures.example.com ~NOTFOUND";
 pub const WIDTH: u32 = 800;
@@ -50,6 +51,7 @@ pub struct Browser {
     socket: Socket,
     next: u64,
     pub events: Vec<Value>,
+    crashed: Vec<String>,
     _profile: TempDir,
 }
 
@@ -92,6 +94,14 @@ fn active_port(profile: &Path, child: &mut Child) -> Result<(u16, String), Strin
             ));
         }
         thread::sleep(STEP);
+    }
+}
+
+fn crashed(event: &Value) -> Option<&str> {
+    if event["method"].as_str() == Some(CRASHED) {
+        event["sessionId"].as_str()
+    } else {
+        None
     }
 }
 
@@ -156,6 +166,7 @@ impl Browser {
                 socket,
                 next: 0,
                 events: Vec::new(),
+                crashed: Vec::new(),
                 _profile: profile,
             }),
             Err(error) => {
@@ -182,6 +193,10 @@ impl Browser {
             .send(&message.to_string())
             .map_err(|error| format!("{method}: {error}"))?;
         loop {
+            if session.is_some_and(|session| self.crashed.iter().any(|crashed| crashed == session))
+            {
+                return Err(format!("{method}: the page crashed"));
+            }
             let text = self
                 .socket
                 .receive()
@@ -193,6 +208,9 @@ impl Browser {
                     return Err(format!("{method}: {error}"));
                 }
                 return Ok(answer.get("result").cloned().unwrap_or(Value::Null));
+            }
+            if let Some(session) = crashed(&answer) {
+                self.crashed.push(session.to_owned());
             }
             self.events.push(answer);
         }
@@ -489,7 +507,9 @@ pub fn executable(root: &Path) -> Result<PathBuf, String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Browser, Graphics};
+    use serde_json::json;
+
+    use super::{Browser, Graphics, crashed};
 
     fn refusal(executable: &str) -> String {
         match Browser::launch(Path::new(executable), Graphics::WebGl2, "") {
@@ -515,6 +535,18 @@ mod tests {
         assert_eq!(
             refusal("false"),
             "the browser did not open its debugging port: it exited with exit status: 1; it wrote nothing to standard error"
+        );
+    }
+
+    #[test]
+    fn a_crash_names_the_session_of_the_page_that_crashed() {
+        assert_eq!(
+            crashed(&json!({ "method": "Inspector.targetCrashed", "sessionId": "page" })),
+            Some("page")
+        );
+        assert_eq!(
+            crashed(&json!({ "method": "Page.loadEventFired", "sessionId": "page" })),
+            None
         );
     }
 }
