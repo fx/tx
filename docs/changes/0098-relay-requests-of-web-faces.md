@@ -5,7 +5,7 @@
 Give `fetch` and `storage` to web faces. A face's request goes through `tx web`, which holds it to the origins the plugin and its providers declare and can add a credential the browser never sees. Values a face stores stay in the browser. Implements [Web Faces: Requests to Other Origins](../specs/web-faces/index.md#requests-to-other-origins) and [Web Faces: Credentials](../specs/web-faces/index.md#credentials).
 
 **Spec:** [Web Faces](../specs/web-faces/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0094, 0097
 
 ## Motivation
@@ -69,7 +69,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 A `tx` release that has 0094 MUST exist first. The pull request that adds the relay raises the marketplace's range to it, raises its `version` and adds to `versions`, as [Web Faces: The Standard Marketplace](../specs/web-faces/index.md#the-standard-marketplace) requires.
 
 - [x] Relay, one pull request: `/-/fetch/`, the reach, `tx web credential`, the two capabilities, the range; server tests; the manual's account of credentials and of who can use them
-- [ ] Faces, one pull request: `tx.fetch` and `tx.storage` in the page with their declarations; page tests; the manual's account of both
+- [x] Faces, one pull request: `tx.fetch` and `tx.storage` in the page with their declarations; page tests; the manual's account of both
 
 ## References
 
