@@ -1,4 +1,5 @@
 mod fixtures;
+mod globals;
 mod problems;
 mod scenarios;
 mod size;
@@ -23,6 +24,7 @@ use scenarios::SCENARIOS;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(25);
+const NAMED: &str = "faces.example.com";
 
 struct Web {
     address: String,
@@ -47,9 +49,9 @@ fn command(executable: &Path, root: &Path) -> Command {
     command
 }
 
-fn added(executable: &Path, root: &Path, marketplace: &Path) -> Result<(), String> {
+fn added(executable: &Path, root: &Path, marketplace: &Path, name: &str) -> Result<(), String> {
     let output = command(executable, root)
-        .args(["marketplace", "add", "--approve"])
+        .args(["marketplace", "add", "--approve", "--name", name])
         .arg(marketplace)
         .output()
         .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
@@ -66,15 +68,17 @@ fn added(executable: &Path, root: &Path, marketplace: &Path) -> Result<(), Strin
 impl Web {
     fn start(executable: &Path, repository: &Path) -> Result<Self, String> {
         let root = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let faulty = problems::write_faulty(root.path())?;
-        for marketplace in fixtures::write_all(root.path(), repository)?
-            .into_iter()
-            .chain([faulty])
-        {
-            added(executable, root.path(), &marketplace)?;
+        let written = root.path();
+        for (name, marketplace) in [
+            ("standard", repository.to_owned()),
+            ("tools", fixtures::write_all(written)?),
+            ("faulty", problems::write_faulty(written)?),
+            ("granted", globals::write_granted(written)?),
+        ] {
+            added(executable, written, &marketplace, name)?;
         }
         let mut child = command(executable, root.path())
-            .args(["web", "--listen", "127.0.0.1:0"])
+            .args(["web", "--listen", "127.0.0.1:0", "--host", NAMED])
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
@@ -112,8 +116,11 @@ impl Context<'_> {
     }
 
     fn prepared(&mut self, address: &str, scripts: &[&str]) -> Result<Face<'_>, String> {
-        let address = format!("{}{address}", self.web.address);
-        let session = self.browser.open(&address, HEIGHT, scripts)?;
+        self.at(&format!("{}{address}", self.web.address), scripts)
+    }
+
+    fn at(&mut self, address: &str, scripts: &[&str]) -> Result<Face<'_>, String> {
+        let session = self.browser.open(address, HEIGHT, scripts)?;
         Ok(Face {
             browser: self.browser,
             session,
@@ -169,6 +176,18 @@ impl Face<'_> {
         }
     }
 
+    fn press(&mut self, selector: &str) -> Result<(), String> {
+        let at = self.evaluate(&format!(
+            "(({{ x, y, width, height }}) => [x + width / 2, y + height / 2])(document.querySelector(\"{selector}\").getBoundingClientRect())"
+        ))?;
+        let coordinate = |index: usize| at[index].as_f64().ok_or("the element has no place");
+        let at = (coordinate(0)?, coordinate(1)?);
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.browser.mouse(&self.session, kind, at, 1)?;
+        }
+        Ok(())
+    }
+
     fn close(self) -> Result<(), String> {
         self.browser.close(&self.session)
     }
@@ -190,7 +209,13 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         )
     })?;
     let web = Web::start(&executable, repository)?;
-    let scenarios = [SCENARIOS, problems::SCENARIOS, size::SCENARIOS].concat();
+    let scenarios = [
+        SCENARIOS,
+        globals::SCENARIOS,
+        problems::SCENARIOS,
+        size::SCENARIOS,
+    ]
+    .concat();
     each(
         Graphics::WebGl2,
         &scenarios,

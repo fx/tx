@@ -7,6 +7,10 @@ pub type Scenario = fn(&mut Context<'_>) -> Result<(), String>;
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
+        "tx web runs from the repository's own manifest and lists the faces, itself and the launcher left out",
+        listed,
+    ),
+    (
         "a face uses providers' modules in turn, with one React and one module for each file however it is reached, under style sheets that all apply before it, a provider's first and each once",
         provided,
     ),
@@ -48,6 +52,18 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         unloaded,
     ),
 ];
+
+fn listed(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = context.open("/")?;
+    face.until("document.title", |title| title == "Faces")?;
+    face.is(
+        "[\"/mirror\", \"/web\", \"/launcher\"].map((address) => document.querySelector(`a[href=\"${address}\"]`) !== null)",
+        &json!([true, false, false]),
+    )?;
+    face.evaluate("document.querySelector(\"a[href='/mirror']\").click()")?;
+    face.shows("[]")?;
+    face.quiet()
+}
 
 fn provided(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = context.open("/notes")?;
@@ -205,14 +221,7 @@ fn followed(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = context.open("/routed")?;
     face.shows("list")?;
     face.evaluate("globalThis.kept = true; scrollTo(0, 1900)")?;
-    let at = face.evaluate(
-        "(({ x, y, width, height }) => [x + width / 2, y + height / 2])(document.querySelector(\"#new\").getBoundingClientRect())",
-    )?;
-    let coordinate = |index: usize| at[index].as_f64().ok_or("the link has no place");
-    let at = (coordinate(0)?, coordinate(1)?);
-    for kind in ["mousePressed", "mouseReleased"] {
-        face.browser.mouse(&face.session, kind, at, 1)?;
-    }
+    face.press("#new")?;
     face.shows("create {} 1")?;
     face.is("[scrollY, location.pathname]", &json!([0, "/routed/new"]))?;
     face.evaluate("navigate([\"tall\", \"1\"]); scrollTo(0, 700); navigate([\"tall\", \"2\"])")?;
