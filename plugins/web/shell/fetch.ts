@@ -1,6 +1,6 @@
 import { located } from "./address.ts";
 import { indexed } from "./indexed.ts";
-import { living } from "./life.ts";
+import { free, hold } from "./life.ts";
 import { isOrigin } from "./origin.ts";
 import { page } from "./page.ts";
 import { demand, refused } from "./refusal.ts";
@@ -8,6 +8,7 @@ import { flowing } from "./stream.ts";
 import { LARGEST, LONGEST, REQUEST, RESPONSE, written } from "./wire.ts";
 
 const TYPED = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
+const FAILED = "the face failed";
 
 type Texts = Readonly<Record<string, string>>;
 type Body = Uint8Array<ArrayBuffer>;
@@ -65,8 +66,11 @@ const narrowed = (given: unknown): readonly string[] | undefined => {
   });
 };
 
+const own = (value: unknown, name: PropertyKey): unknown =>
+  Reflect.getOwnPropertyDescriptor(TYPED, name)?.get?.call(value);
+
 const isBytes = (value: unknown): value is Uint8Array =>
-  Reflect.getOwnPropertyDescriptor(TYPED, Symbol.toStringTag)?.get?.call(value) === "Uint8Array";
+  own(value, Symbol.toStringTag) === "Uint8Array";
 
 const checked = (request: unknown): Asked => {
   if (typeof request !== "object" || request === null) {
@@ -129,6 +133,9 @@ const encoded = (body: Asked["body"] = ""): Body => {
   if (typeof body === "string") {
     return new TextEncoder().encode(body);
   }
+  if (own(body, "length") === 0) {
+    return new Uint8Array(0);
+  }
   return new Uint8Array(body);
 };
 
@@ -180,16 +187,13 @@ const whole = async (answer: Response, unread: (cause: unknown) => Error): Promi
   }
 };
 
-const sent = async (request: unknown): Promise<FetchResponse | FetchStream> => {
-  const asked = checked(request);
-  formed(asked);
-  demand("fetch");
-  const [description, body, connection] = [
-    described(asked),
-    carried(asked.body),
-    new AbortController(),
-  ];
-  const signal = AbortSignal.any([connection.signal, living()]);
+const answered = async (
+  asked: Asked,
+  description: string,
+  body: Body,
+  connection: AbortController,
+): Promise<FetchResponse | FetchStream> => {
+  const { signal } = connection;
   const answer = await posted(description, body, signal);
   const told = answer.headers.get(RESPONSE);
   if (told === null) {
@@ -206,6 +210,22 @@ const sent = async (request: unknown): Promise<FetchResponse | FetchStream> => {
   }
   const bytes = await whole(answer, unread);
   return Object.freeze({ status, headers, bytes, text: new TextDecoder().decode(bytes) });
+};
+
+const sent = async (request: unknown): Promise<FetchResponse | FetchStream> => {
+  const asked = checked(request);
+  formed(asked);
+  demand("fetch");
+  const connection = new AbortController();
+  const stop = (): void => connection.abort(FAILED);
+  const description = described(asked);
+  const body = carried(asked.body);
+  hold(stop);
+  try {
+    return await answered(asked, description, body, connection);
+  } finally {
+    free(stop);
+  }
 };
 
 export const fetching = sent as Fetch;

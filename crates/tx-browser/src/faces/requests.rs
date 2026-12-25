@@ -89,6 +89,25 @@ const none = () => [][Symbol.iterator]();
 const throwing = () => { throw new RangeError("iterated"); };
 const long = (length: unknown) => new Proxy([at], { get: (target, name) => name === "length" ? length : Reflect.get(target, name) });
 const bytes = () => Uint8Array.of(1, 2, 3);
+const detached = () => {
+  const view = bytes();
+  view.buffer.transfer();
+  return view;
+};
+const resizable = () => new ArrayBuffer(4, { maxByteLength: 8 });
+const shrunk = (length: number) => {
+  const buffer = resizable();
+  const view = new Uint8Array(buffer, length, 3);
+  buffer.resize(length);
+  return view;
+};
+const tracking = () => {
+  const buffer = resizable();
+  const view = new Uint8Array(buffer, 1);
+  buffer.resize(6);
+  return view;
+};
+const transferred = () => new Uint8Array(bytes().buffer.transferToFixedLength(2));
 const unlike = (value: object, prototype: object | null) => Object.setPrototypeOf(value, prototype) as unknown;
 const traced = (throws: string, headers: object = {}) => async () => {
   const seen: string[] = [];
@@ -116,7 +135,7 @@ const fetches: Case[] = [
   traced("body", { a: 1, b: "2" }),
   ...[lying([at], none), lying([at], throwing), lying([other], none), [at, , at], Object.assign([at], { length: 2 }), long(0), long(1), long(2), long(-1), long(0.5), long("1"), long(Number.NaN)].map((origins) => () => whole({ url, origins: origins as string[] })),
   ...[Object.create(Uint8Array.prototype), unlike({ length: 3 }, Uint8Array.prototype), { [Symbol.toStringTag]: "Uint8Array", length: 1 }, unlike(Int8Array.of(1), Uint8Array.prototype), new Uint8ClampedArray(1),
-    unlike(bytes(), null), unlike(bytes(), Array.prototype), new (class Own extends Uint8Array {})(2), bytes().subarray(1),
+    detached(), shrunk(1), shrunk(0), tracking(), transferred(), unlike(bytes(), null), unlike(bytes(), Array.prototype), new (class Own extends Uint8Array {})(2), bytes().subarray(1),
     ...[1, 9_000_000, "x"].map((length) => Object.defineProperty(bytes(), "length", { value: length })), lying(bytes() as never, none),
   ].map((body) => () => whole({ url, method: "POST", body: body as Uint8Array })),
   ...["\ud800", "a\udc00b"].flatMap((half) => [{ url, method: "POST", body: half }, { url: `${url}?${half}` }, { url: half }, { url, method: half }, { url, headers: { "x-sent": half } }, { url, headers: { [half]: "a" } }, { url, origins: [half] }, { url, body: half, stream: 1 }]).map((given) => () => request(given)),
@@ -213,7 +232,11 @@ import { navigate } from "tx:web";
 import { at } from "./at.ts";
 const whole = tx.fetch({ url: `${at}/silent/whole/PLACE` }).catch(String);
 const stream = await tx.fetch({ url: `${at}/silent/stream/PLACE`, stream: true });
-Object.assign(globalThis, { at, whole, stream, navigate });
+const part = (await stream.body.next()).value?.text;
+const pending = stream.body.next();
+const queued = await tx.fetch({ url: `${at}/large`, stream: true });
+await queued.body.next();
+Object.assign(globalThis, { at, whole, part, pending, stream, queued, navigate });
 MODULE
 export default ({ args }: { args: readonly string[] }) => {
   const [broken, setBroken] = useState(false);
@@ -309,6 +332,10 @@ fn shared(context: &mut Context<'_>) -> Result<(), String> {
         )
     })?;
     let mut face = asker(context)?;
+    face.is(
+        "(() => { const { buffer } = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }); const body = new Uint8Array(buffer, 0, 3); body.set([97, 98, 99]); return tx.fetch({ url: `${at}/echo`, method: \"POST\", body }).then(({ text }) => [buffer instanceof ArrayBuffer, text.split(\"\\n\").at(-1)]); })()",
+        &json!([false, "abc"]),
+    )?;
     let found = face.evaluate("report()")?;
     let found = found.as_array().ok_or("the face reported nothing")?;
     let apart: Vec<String> = wanted
@@ -426,6 +453,7 @@ fn cut(context: &mut Context<'_>) -> Result<(), String> {
 fn failed(context: &mut Context<'_>) -> Result<(), String> {
     let origin = context.web.open.clone();
     let late = "tx.fetch({ url: `${at}/late`, stream: true }).catch(String)";
+    let done = json!({ "done": true });
     let refused = json!("Error: tx.fetch failed: the request was closed: the face failed");
     for (name, shown) in [
         ("loading", "This page cannot be loaded.\n"),
@@ -439,6 +467,7 @@ fn failed(context: &mut Context<'_>) -> Result<(), String> {
                 .all(|target| !origin.asked(target).is_empty())
         })?;
         face.until("typeof fail", |kind| kind == "function")?;
+        face.evaluate(&format!("{FLOWING} globalThis.outcome = (promise) => promise.then((value) => value, String); flow((controller, read) => read === 1 ? controller.enqueue(new Uint8Array(200000)) : controller.close()).then(async (made) => {{ globalThis.tail = made; await tx.sleep(50); return made.seen.read; }})"))?;
         face.evaluate("fail(); 0")?;
         for target in &targets {
             origin.closed(target)?;
@@ -450,6 +479,10 @@ fn failed(context: &mut Context<'_>) -> Result<(), String> {
         };
         face.until(super::fixtures::SHOWN, failure)?;
         face.is(late, &refused)?;
+        face.is(
+            "(async () => [part, await pending, await stream.body.next(), await queued.body.next(), await outcome(tail.body.next())])()",
+            &json!(["part", done, done, done, done]),
+        )?;
         face.is("whole", &refused)?;
         face.until(super::fixtures::SHOWN, failure)?;
         if !origin.asked("/late").is_empty() {

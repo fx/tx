@@ -1,4 +1,5 @@
 import { splitter } from "./chunks.ts";
+import { free, hold } from "./life.ts";
 
 type Step = IteratorResult<FetchChunk, undefined>;
 
@@ -14,6 +15,7 @@ interface Flow {
   readonly split: ReturnType<typeof splitter>;
   readonly chunks: FetchChunk[];
   readonly waiters: PromiseWithResolvers<Step>[];
+  readonly stop: () => void;
   held: number;
   reading: boolean;
   over: boolean;
@@ -27,6 +29,7 @@ const FINISHED: Step = Object.freeze({ done: true, value: undefined });
 
 const settle = (flow: Flow): void => {
   flow.settled = true;
+  free(flow.stop);
   flow.chunks.length = 0;
   for (const waiter of flow.waiters.splice(0)) {
     waiter.resolve(FINISHED);
@@ -90,7 +93,7 @@ const next = (flow: Flow): Promise<Step> => {
     return Promise.resolve(FINISHED);
   }
   if (flow.over) {
-    flow.settled = true;
+    settle(flow);
     if (flow.failure !== undefined) {
       return Promise.reject(flow.failure);
     }
@@ -109,12 +112,14 @@ const close = (flow: Flow): void => {
 };
 
 export const flowing = (source: Source): Pick<FetchStream, "body" | "close"> => {
+  const stop = (): void => close(flow);
   const flow: Flow = {
     source,
     reader: source.bytes.getReader(),
     split: splitter(),
     chunks: [],
     waiters: [],
+    stop,
     held: 0,
     reading: false,
     over: false,
@@ -129,6 +134,7 @@ export const flowing = (source: Source): Pick<FetchStream, "body" | "close"> => 
     },
     [Symbol.asyncIterator]: () => body,
   });
+  hold(stop);
   pump(flow);
-  return { body, close: () => close(flow) };
+  return { body, close: stop };
 };

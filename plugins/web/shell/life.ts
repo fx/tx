@@ -1,15 +1,30 @@
-const REASON = "the face failed";
+type Stop = () => void;
 
-let life = new AbortController();
+const stops = new Set<Stop>();
+let failed = false;
 
-const end = (): void => life.abort(REASON);
+const free = (stop: Stop): void => {
+  stops.delete(stop);
+};
 
-const renew = (): void => {
-  if (life.signal.aborted) {
-    life = new AbortController();
+const hold = (stop: Stop): void => {
+  if (failed) {
+    stop();
+  } else {
+    stops.add(stop);
   }
 };
 
-const living = (): AbortSignal => life.signal;
+const end = (): void => {
+  failed = true;
+  for (const stop of stops) {
+    stop();
+  }
+  stops.clear();
+};
 
-export { end, living, renew };
+const renew = (): void => {
+  failed = false;
+};
+
+export { end, free, hold, renew };
