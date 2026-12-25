@@ -21,7 +21,7 @@ Carry React in the standard marketplace as ES modules a browser loads directly, 
 This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests. A browser test through `tx-browser` MUST import the four modules, compare the names each exports with the record, and render a component that uses a hook.
-- The offline check MUST be tested with a changed byte inside a file, a changed import or export around it, a missing file, a file the record does not name, and a changed declaration, each failing with the file's name.
+- The offline check MUST be tested with a changed byte inside a file, a changed prelude or epilogue, a missing file, a file the record does not name, and a changed declaration, each failing with the file's name.
 - The declarations MUST pass the TypeScript compiler with `skipLibCheck` off.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.

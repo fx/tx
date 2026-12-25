@@ -44,7 +44,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 [Browser modules](../plugin-system/index.md#browser-modules) written in JSX import `react/jsx-runtime`, which a browser cannot find by itself. The marketplace carries React so that a page can offer it.
 
 - The marketplace MUST carry React as ES modules a browser loads with no build step: `react`, `react/jsx-runtime`, `react-dom` and `react-dom/client`. They MUST share one instance of React.
-- They MUST be React's production builds. The code inside each MUST be the file npm publishes, byte for byte. What is added around it MUST only turn it into an ES module: imports before it, exports after it.
+- They MUST be React's production builds. The code inside each MUST be the file npm publishes, byte for byte. What is added around it MUST only turn it into an ES module: before it, imports and the names CommonJS code expects; after it, exports.
 - The marketplace MUST record, for each file, the package, its version, the integrity npm states for the package, the digest of the file and the names it exports. The record and the files MUST agree, and validation MUST check that without a network.
 - The marketplace MUST carry the type declarations of the same modules in one file generated from npm's, with their licences kept. Its record MUST hold the integrity npm states for each package and the digest of the generated file, checked in the same way.
 
