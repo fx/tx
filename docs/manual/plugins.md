@@ -2372,7 +2372,7 @@ tx web --listen 127.0.0.1:7350 --host faces.example.com
 - **Marketplaces.** Only what you add and approve there is served. On a terminal `add` asks for your [approval](#approval); in a script, give `--approve`.
 - **Address.** Let nothing but the proxy reach `tx web`, or the sign-in can be passed by. Listen on a loopback address, which every program on the machine can reach too, or on a network that nothing else is on.
 - **Credentials and the secret.** Everyone who may sign in can use the [credentials](#credentials). The secret is only for [updates on a push](#update-on-a-push). Leave out what you do not need.
-- **Other servers.** A server that a face asks, as `notes` asks `tx notes serve`, runs beside `tx web`, with the same `XDG_DATA_HOME`.
+- **Servers of plugins.** Some plugins come with a server that their face asks at `127.0.0.1`, as `notes` does with `tx notes serve`. Run it on the machine of `tx web`, with the same `XDG_DATA_HOME`.
 
 The proxy has to do this:
 
