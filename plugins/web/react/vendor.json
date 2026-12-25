@@ -1,0 +1,192 @@
+{
+  "packages": [
+    {
+      "name": "react",
+      "version": "19.3.1",
+      "integrity": "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw=="
+    },
+    {
+      "name": "react-dom",
+      "version": "19.3.1",
+      "integrity": "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ=="
+    },
+    {
+      "name": "scheduler",
+      "version": "0.28.0",
+      "integrity": "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="
+    },
+    {
+      "name": "@types/react",
+      "version": "19.3.4",
+      "integrity": "sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA=="
+    },
+    {
+      "name": "@types/react-dom",
+      "version": "19.3.0",
+      "integrity": "sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q=="
+    },
+    {
+      "name": "csstype",
+      "version": "3.2.4",
+      "integrity": "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="
+    }
+  ],
+  "modules": [
+    {
+      "file": "react/react.js",
+      "name": "react",
+      "package": "react",
+      "source": "cjs/react.production.js",
+      "needs": [],
+      "sha256": "0b5529981841afa1b58c76ba85c29bb681ff5f07cd8cde6a10b967d3915b8e1c",
+      "exports": [
+        "Activity",
+        "Children",
+        "Component",
+        "Fragment",
+        "Profiler",
+        "PureComponent",
+        "StrictMode",
+        "Suspense",
+        "ViewTransition",
+        "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE",
+        "__COMPILER_RUNTIME",
+        "addTransitionType",
+        "cache",
+        "cacheSignal",
+        "cloneElement",
+        "createContext",
+        "createElement",
+        "createRef",
+        "forwardRef",
+        "isValidElement",
+        "lazy",
+        "memo",
+        "startTransition",
+        "unstable_useCacheRefresh",
+        "use",
+        "useActionState",
+        "useCallback",
+        "useContext",
+        "useDebugValue",
+        "useDeferredValue",
+        "useEffect",
+        "useEffectEvent",
+        "useId",
+        "useImperativeHandle",
+        "useInsertionEffect",
+        "useLayoutEffect",
+        "useMemo",
+        "useOptimistic",
+        "useReducer",
+        "useRef",
+        "useState",
+        "useSyncExternalStore",
+        "useTransition",
+        "version"
+      ]
+    },
+    {
+      "file": "react/jsx-runtime.js",
+      "name": "react/jsx-runtime",
+      "package": "react",
+      "source": "cjs/react-jsx-runtime.production.js",
+      "needs": [],
+      "sha256": "1e46f15002696985e80c61d47aaa30dabb03c954270a690f5f7dfbbacfa9002b",
+      "exports": [
+        "Fragment",
+        "jsx",
+        "jsxs"
+      ]
+    },
+    {
+      "file": "react/react-dom.js",
+      "name": "react-dom",
+      "package": "react-dom",
+      "source": "cjs/react-dom.production.js",
+      "needs": [
+        "react"
+      ],
+      "sha256": "7a05d7f7bb2b02aae84018a88d4815a2181eef48d2cb8172d403eaa2b131eefd",
+      "exports": [
+        "__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE",
+        "browser",
+        "createPortal",
+        "flushSync",
+        "preconnect",
+        "prefetchDNS",
+        "preinit",
+        "preinitModule",
+        "preload",
+        "preloadModule",
+        "requestFormReset",
+        "unstable_batchedUpdates",
+        "useFormState",
+        "useFormStatus",
+        "version"
+      ]
+    },
+    {
+      "file": "react/react-dom-client.js",
+      "name": "react-dom/client",
+      "package": "react-dom",
+      "source": "cjs/react-dom-client.production.js",
+      "needs": [
+        "scheduler",
+        "react",
+        "react-dom"
+      ],
+      "sha256": "a319b413b7a19ee34422d9a12a8e7afd003c07846716d278ba1a0898e8cb6251",
+      "exports": [
+        "createRoot",
+        "hydrateRoot",
+        "version"
+      ]
+    },
+    {
+      "file": "react/scheduler.js",
+      "name": "scheduler",
+      "package": "scheduler",
+      "source": "cjs/scheduler.production.js",
+      "needs": [],
+      "sha256": "679adff761d31e9426604f80c0e99be44a3e6f4c6834b0218ecf0312a67c171f",
+      "exports": [
+        "unstable_IdlePriority",
+        "unstable_ImmediatePriority",
+        "unstable_LowPriority",
+        "unstable_NormalPriority",
+        "unstable_Profiling",
+        "unstable_UserBlockingPriority",
+        "unstable_cancelCallback",
+        "unstable_forceFrameRate",
+        "unstable_getCurrentPriorityLevel",
+        "unstable_next",
+        "unstable_now",
+        "unstable_requestPaint",
+        "unstable_runWithPriority",
+        "unstable_scheduleCallback",
+        "unstable_shouldYield",
+        "unstable_wrapCallback"
+      ]
+    }
+  ],
+  "licence": {
+    "file": "react/LICENSE",
+    "packages": [
+      "react",
+      "react-dom",
+      "scheduler"
+    ],
+    "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+  },
+  "declarations": {
+    "file": "types/react.d.ts",
+    "packages": [
+      "@types/react",
+      "@types/react-dom",
+      "csstype"
+    ],
+    "sha256": "e7e8b6fe9397f2ed370c58cf4b474caf10a95de2e0f2b994b6bd7aba7c0915c4"
+  },
+  "accepted": []
+}
