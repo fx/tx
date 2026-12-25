@@ -1,9 +1,9 @@
 use std::{
-    thread,
+    fs, thread,
     time::{Duration, Instant},
 };
 
-use crate::support::{PATIENCE, Sandbox, Served};
+use crate::support::{PATIENCE, Sandbox, Served, standard};
 
 const NAMED: &str =
     "tx.mount({ view: () => ({ type: \"text\", text: \"the chosen plugin\" }) });\n";
@@ -12,19 +12,37 @@ const ORCHARD: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"the orc
 
 const HINTS: &str = " ↑↓ move · Enter select · type to filter · Esc cancel";
 
-const EVERY: [&str; 7] = [
-    "╔═ Plugins ══════════════════════════╗",
-    "║ zebra    Counts the stripes        ║",
-    "║ apple    Peels fruit               ║",
-    "║ plain                              ║",
-    "║ orchard  Grows apples and counters ║",
-    "╚═ ›   ══════════════════════════════╝",
+const EVERY: [&str; 8] = [
+    "╔═ Plugins ═══════════════════════════════════╗",
+    "║ zebra    Counts the stripes                 ║",
+    "║ apple    Peels fruit                        ║",
+    "║ plain                                       ║",
+    "║ web      Serves plugins' faces as web pages ║",
+    "║ orchard  Grows apples and counters          ║",
+    "╚═ ›   ═══════════════════════════════════════╝",
     HINTS,
 ];
+
+fn alone() -> Sandbox {
+    let sandbox = Sandbox::new();
+    let launcher = standard().join("plugins/launcher/index.ts");
+    let launcher = fs::read_to_string(launcher).expect("the launcher");
+    sandbox.marketplace(
+        "only",
+        r#"{"name": "launcher", "entry": "index.ts", "home": true, "capabilities": {"plugins": true}}"#,
+        &[("index.ts", &launcher)],
+    );
+    sandbox.approved("only");
+    sandbox
+}
 
 fn installed() -> Sandbox {
     let sandbox = Sandbox::new();
     sandbox.with_standard();
+    furnished(sandbox)
+}
+
+fn furnished(sandbox: Sandbox) -> Sandbox {
     sandbox.marketplace(
         "alpha",
         r#"{"name": "zebra", "entry": "named.ts", "description": "Counts the stripes"},
@@ -172,9 +190,7 @@ fn enter_opens_the_chosen_plugin_and_f9_returns_to_the_whole_list() {
 
 #[test]
 fn with_no_other_plugin_the_launcher_says_so_and_how_to_add_one_and_f8_lists_it() {
-    let sandbox = Sandbox::new();
-    sandbox.with_standard();
-    let served = sandbox.serve(&[]);
+    let served = alone().serve(&[]);
     shows(
         &served,
         &[
@@ -196,8 +212,19 @@ fn with_no_other_plugin_the_launcher_says_so_and_how_to_add_one_and_f8_lists_it(
 
 #[test]
 fn choosing_a_plugin_that_has_gone_says_so_and_lists_what_is_left() {
-    let served = installed().serve(&[]);
-    shows(&served, &EVERY);
+    let served = furnished(alone()).serve(&[]);
+    shows(
+        &served,
+        &[
+            "╔═ Plugins ══════════════════════════╗",
+            "║ zebra    Counts the stripes        ║",
+            "║ apple    Peels fruit               ║",
+            "║ plain                              ║",
+            "║ orchard  Grows apples and counters ║",
+            "╚═ ›   ══════════════════════════════╝",
+            HINTS,
+        ],
+    );
     removed(&served, "alpha");
     served.ok(&["key", "enter"]);
     shows(

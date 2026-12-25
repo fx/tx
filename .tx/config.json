@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "tx": "^3.4.0",
+  "version": "1.1.0",
+  "tx": "^3.5.0",
   "plugins": [
     {
       "name": "launcher",
@@ -8,6 +8,19 @@
       "description": "Lists the other installed plugins and opens the one you choose",
       "home": true,
       "capabilities": { "plugins": true }
+    },
+    {
+      "name": "web",
+      "entry": "plugins/web/index.ts",
+      "description": "Serves plugins' faces as web pages",
+      "capabilities": { "listen": true, "marketplaces": true, "memory": 256 }
+    }
+  ],
+  "versions": [
+    {
+      "version": "1.0.0",
+      "ref": "1d4bdb7caefa6d2904442b2fdd211a50c2dabc8c",
+      "tx": "^3.4.0"
     }
   ]
 }
