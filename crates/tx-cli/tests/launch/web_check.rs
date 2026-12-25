@@ -55,7 +55,7 @@ const PROBLEMS: &[Case] = &[
         MODULE,
         3,
         8,
-        "notes/bad.json is not valid JSON: ",
+        "notes/bad.json is not valid JSON",
     ),
     (
         "import logo from \"./logo.svg\";\nexport default logo;\n",

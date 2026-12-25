@@ -91,8 +91,8 @@ const unimportable = async ({ marketplace, at, path }: Module, tell: Tell): Foun
     try {
       JSON.parse(characters(body));
       return undefined;
-    } catch (error) {
-      return tell(`${path} is not valid JSON: ${reason(error)}`);
+    } catch {
+      return tell(`${path} is not valid JSON`);
     }
   }
   return tell(`a browser cannot import ${path} as a module; use its address instead`);

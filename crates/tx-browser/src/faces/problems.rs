@@ -122,7 +122,7 @@ fn found(context: &mut Context<'_>) -> Result<(), String> {
         (
             "/listed",
             "SyntaxError: ",
-            "listed.ts:1:18 in faulty: list.json is not valid JSON: ",
+            "listed.ts:1:18 in faulty: list.json is not valid JSON",
         ),
     ] {
         shows(context, address, &[UNLOADED, message, problem])?;
