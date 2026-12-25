@@ -35,7 +35,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         ended,
     ),
     (
-        "a stream the face lets go of is collected once its body ended, failed or waits to be read, and its connection is closed",
+        "a stream the face lets go of is collected once its body ended, failed or waits to be read, and its connection is closed; none keeps what was sent",
         forgotten,
     ),
     (
@@ -529,7 +529,7 @@ fn ended(context: &mut Context<'_>) -> Result<(), String> {
 fn forgotten(context: &mut Context<'_>) -> Result<(), String> {
     let origin = context.web.open.clone();
     let mut face = asker(context)?;
-    face.evaluate("globalThis.left = {}; globalThis.leave = async (name, path) => { const answer = await tx.fetch({ url: `${at}/${path}`, stream: true }); left[name] = new WeakRef(answer.body); return answer; }; 0")?;
+    face.evaluate("globalThis.left = {}; globalThis.leave = async (name, path) => { const body = new Uint8Array(1000); left[`${name} upload`] = new WeakRef(body); const answer = await tx.fetch({ url: `${at}/${path}`, method: \"POST\", body, stream: true }); left[name] = new WeakRef(answer.body); return answer; }; 0")?;
     for (name, path) in [
         ("ended", "large"),
         ("failed", "cut"),

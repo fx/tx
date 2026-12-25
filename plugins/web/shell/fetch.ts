@@ -187,6 +187,14 @@ const whole = async (answer: Response, unread: (cause: unknown) => Error): Promi
   }
 };
 
+const unreadable =
+  (signal: AbortSignal, url: string) =>
+  (cause: unknown): Error =>
+    lost(signal, `the response to ${url} could not be read`, cause);
+
+const closing = (connection: AbortController, reason?: string) => (): void =>
+  connection.abort(reason);
+
 const answered = async (
   asked: Asked,
   description: string,
@@ -201,11 +209,10 @@ const answered = async (
   }
   const { status, headers } = JSON.parse(told) as Told;
   Object.freeze(headers);
-  const unread = (cause: unknown): Error =>
-    lost(signal, `the response to ${asked.url} could not be read`, cause);
+  const unread = unreadable(signal, asked.url);
   if (asked.stream === true) {
     const bytes = answer.body ?? new Blob().stream();
-    const flow = flowing({ bytes, drop: () => connection.abort(), unread });
+    const flow = flowing({ bytes, drop: closing(connection), unread });
     return Object.freeze({ status, headers, ...flow });
   }
   const bytes = await whole(answer, unread);
@@ -217,7 +224,7 @@ const sent = async (request: unknown): Promise<FetchResponse | FetchStream> => {
   formed(asked);
   demand("fetch");
   const connection = new AbortController();
-  const stop = (): void => connection.abort(FAILED);
+  const stop = closing(connection, FAILED);
   const description = described(asked);
   const body = carried(asked.body);
   hold(stop);
