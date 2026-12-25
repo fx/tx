@@ -173,7 +173,7 @@ fn a_live_file_is_served_as_it_is_now() {
 }
 
 #[test]
-fn react_is_served_as_it_was_when_the_command_started() {
+fn react_and_the_shell_are_served_as_they_were_when_the_command_started() {
     let (sandbox, commit) = Sandbox::with_web();
     let web = Web::local(sandbox);
     let record = fs::read(vendored().join("react/vendor.json")).expect("the record");
@@ -185,6 +185,7 @@ fn react_is_served_as_it_was_when_the_command_started() {
     files.push(("react/LICENSE", "text/plain; charset=utf-8"));
     let root = web.sandbox.data().join("tx/marketplaces/standard");
     fs::write(root.join("plugins/web/react/react.js"), "changed").expect("a new React");
+    fs::write(root.join("plugins/web/shell/path.ts"), "changed").expect("a new shell");
     let next = committed(&root);
     for (file, kind) in files {
         let reply = web.get(&format!("/-/shell/{commit}/{file}"));
@@ -193,7 +194,26 @@ fn react_is_served_as_it_was_when_the_command_started() {
         assert_eq!(reply.header("content-type"), Some(kind), "{file}");
         assert_eq!(reply.header("cache-control"), IMMUTABLE, "{file}");
     }
+    for (file, kind, said) in [
+        (
+            "shell/path.ts",
+            SCRIPT,
+            "export { address, addressed, parts };",
+        ),
+        ("shell/main.tsx", SCRIPT, "from \"react/jsx-runtime\""),
+        (
+            "shell/shell.css",
+            "text/css; charset=utf-8",
+            "color-scheme: dark;",
+        ),
+    ] {
+        let reply = web.get(&format!("/-/shell/{commit}/{file}"));
+        assert!(reply.text().contains(said), "{file}: {reply:?}");
+        assert_eq!(reply.header("content-type"), Some(kind), "{file}");
+        assert_eq!(reply.header("cache-control"), IMMUTABLE, "{file}");
+    }
     for target in [
+        format!("/-/shell/{commit}/shell/tsconfig.json"),
         format!("/-/shell/{next}/react/react.js"),
         "/-/shell/live/react/react.js".to_owned(),
         format!("/-/shell/{commit}/react/vendor.json"),
@@ -209,16 +229,24 @@ fn react_is_served_as_it_was_when_the_command_started() {
 fn a_web_whose_files_cannot_be_read_does_not_start() {
     let (sandbox, _) = Sandbox::with_web();
     let root = sandbox.data().join("tx/marketplaces/standard");
+    let refused = |file: &str| {
+        committed(&root);
+        let ran = sandbox.run(&["web", "--listen", "127.0.0.1:0"]);
+        assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{ran:?}");
+        assert!(
+            ran.err
+                .starts_with("tx web: the files of web cannot be read: ")
+                && ran.err.contains(file),
+            "{ran:?}"
+        );
+    };
+    let kept = root.join("plugins/web/shell/routes.ts");
+    let source = fs::read(&kept).expect("a file of the shell");
+    fs::write(&kept, "const = 1;\n").expect("a file that does not parse");
+    refused("plugins/web/shell/routes.ts:1:");
+    fs::write(&kept, source).expect("the file is back");
     fs::remove_file(root.join("plugins/web/react/scheduler.js")).expect("a file is removed");
-    committed(&root);
-    let ran = sandbox.run(&["web", "--listen", "127.0.0.1:0"]);
-    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{ran:?}");
-    assert!(
-        ran.err
-            .starts_with("tx web: the files of web cannot be read: ")
-            && ran.err.contains("plugins/web/react/scheduler.js"),
-        "{ran:?}"
-    );
+    refused("plugins/web/react/scheduler.js");
     let ran = sandbox.run(&["web", "--listen", "localhost:80"]);
     assert_eq!((ran.code, ran.out.as_str()), (Some(2), ""), "{ran:?}");
     assert!(ran.err.contains("an IP address and a port"), "{ran:?}");

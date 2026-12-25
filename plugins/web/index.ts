@@ -1,10 +1,11 @@
 import { read } from "./address.ts";
 import { plain, reason, STATUS, sealed } from "./answers.ts";
-import { face, faces as list, refusal } from "./documents.ts";
+import { faces as list, refusal } from "./documents.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
 import { faces, type Installed, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
+import { face } from "./page.ts";
 import { shell } from "./shell.ts";
 
 const MALFORMED = 2;
@@ -20,10 +21,10 @@ const start = (installed: Installed): Answer => {
   return plain(STATUS.elsewhere, `see /${home.name}`, { location: `/${home.name}` });
 };
 
-const page = (installed: Installed, plugin: string): Answer => {
+const page = (installed: Installed, plugin: string, at: string): Answer => {
   const found = state(installed, plugin);
   if (found.status === STATUS.served) {
-    return face(plugin, found.policy);
+    return face(found.face, found.used, at);
   }
   return refusal(found.status, plugin, found.lines);
 };
@@ -38,14 +39,14 @@ const answered = async (
     case "start":
       return start(await installed());
     case "face":
-      return page(await installed(), address.plugin);
+      return page(await installed(), address.plugin, (await files).at);
     case "file":
       if (serves(await installed(), address.marketplace, address.revision)) {
         return served(address.marketplace, address.revision, address.path);
       }
       return plain(STATUS.missing, "no marketplace with a served face is at this address");
     case "shell":
-      return (await files)(address.revision, address.path);
+      return (await files).answer(address.revision, address.path);
     case "malformed":
       return plain(STATUS.malformed, "the address does not decode to text");
     default:

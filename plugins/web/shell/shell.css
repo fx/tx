@@ -1,0 +1,26 @@
+:root {
+  color-scheme: dark;
+  --tx-background: rgb(18 18 18);
+  --tx-foreground: rgb(212 212 212);
+  --tx-chrome: rgb(138 138 138);
+  --tx-content: rgb(212 212 212);
+  --tx-cursor: rgb(212 212 212);
+  --tx-marker: rgb(138 138 138);
+  --tx-muted: rgb(138 138 138);
+  --tx-strong: rgb(212 212 212);
+  --tx-positive: rgb(212 212 212);
+  --tx-caution: rgb(212 212 212);
+  --tx-danger: rgb(212 212 212);
+}
+
+.tx-notice {
+  padding: 1rem;
+  background: var(--tx-background);
+  color: var(--tx-foreground);
+  font-family: monospace;
+}
+
+.tx-detail {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

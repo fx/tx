@@ -1,3 +1,5 @@
+import { parts } from "./shell/path.ts";
+
 type Address =
   | { readonly kind: "start" }
   | { readonly kind: "face"; readonly plugin: string }
@@ -13,20 +15,20 @@ type Address =
 
 const HIDDEN = /^\.|^$|[/\\\0]/u;
 
-const decoded = (parts: readonly string[]): readonly string[] | undefined => {
+const decoded = (path: string): readonly string[] | undefined => {
   try {
-    return parts.map(decodeURIComponent);
+    return parts(path);
   } catch {
     return undefined;
   }
 };
 
-const own = ([kind, ...parts]: readonly string[]): Address => {
+const own = ([kind, ...rest]: readonly string[]): Address => {
   if (kind === "shell") {
-    const [revision = "", ...path] = parts;
+    const [revision = "", ...path] = rest;
     return { kind, revision, path: path.join("/") };
   }
-  const [marketplace = "", revision = "", ...path] = parts;
+  const [marketplace = "", revision = "", ...path] = rest;
   if (kind !== "m" || path.length === 0 || path.some((part) => HIDDEN.test(part))) {
     return { kind: "unknown" };
   }
@@ -38,11 +40,11 @@ export const read = (url: string): Address => {
   if (path === "" || path === "/") {
     return { kind: "start" };
   }
-  const parts = decoded(path.split("/").slice(1));
-  if (parts === undefined) {
+  const found = decoded(path);
+  if (found === undefined) {
     return { kind: "malformed" };
   }
-  const [plugin = "", ...rest] = parts;
+  const [plugin = "", ...rest] = found;
   if (plugin === "-") {
     return own(rest);
   }

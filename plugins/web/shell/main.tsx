@@ -1,0 +1,47 @@
+import type { ComponentType } from "react";
+import { createRoot } from "react-dom/client";
+import { Boundary } from "./boundary.tsx";
+import { follow } from "./links.ts";
+import { Notice } from "./notice.tsx";
+import { element, page } from "./page.ts";
+
+interface Module {
+  readonly default?: ComponentType<{ readonly args: readonly string[] }>;
+}
+
+const sheet = (address: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = address;
+    link.addEventListener("load", () => resolve());
+    link.addEventListener("error", () => {
+      reject(new Error(`The style sheet ${link.href} cannot be loaded.`));
+    });
+    document.head.append(link);
+  });
+
+const root = createRoot(element("#tx-root"));
+
+const mount = (module: Module): void => {
+  if (!("default" in module)) {
+    root.render(<Notice text={`${page.plugin} offers modules only, so it has no page to show.`} />);
+    return;
+  }
+  const Face = module.default as Required<Module>["default"];
+  follow((args) => {
+    root.render(
+      <Boundary args={args}>
+        <Face args={args} />
+      </Boundary>,
+    );
+  });
+};
+
+try {
+  const sheets = page.styles.map(sheet);
+  const [module]: [Module, ...unknown[]] = await Promise.all([import(page.module), ...sheets]);
+  mount(module);
+} catch (error) {
+  root.render(<Notice text="This page cannot be loaded." detail={String(error)} />);
+}

@@ -1,0 +1,57 @@
+import { STATUS } from "./answers.ts";
+import { html } from "./documents.ts";
+import { type Plugin, revision } from "./installed.ts";
+import { allowing } from "./policy.ts";
+import { base64, digest } from "./sha256.ts";
+
+const RESERVED = /[%?#\\]/gu;
+const UNSAFE = /[<\u0080-\u{10ffff}]/gu;
+const HEX = 16;
+const DIGITS = 4;
+
+const MODULES = {
+  react: "react/react.js",
+  "react/jsx-runtime": "react/jsx-runtime.js",
+  "react-dom": "react/react-dom.js",
+  "react-dom/client": "react/react-dom-client.js",
+  "tx:web": "shell/web.tsx",
+};
+
+const escaped = (character: string): string =>
+  character
+    .split("")
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(HEX).padStart(DIGITS, "0")}`)
+    .join("");
+
+const inert = (value: unknown): string => JSON.stringify(value).replace(UNSAFE, escaped);
+
+const address = ({ marketplace }: Plugin, path: string): string =>
+  `/-/m/${marketplace.name}/${revision(marketplace)}/${path.replace(RESERVED, encodeURIComponent)}`;
+
+export const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer => {
+  const own = (path: string): string => `/-/shell/${shell}/${path}`;
+  const offered = used
+    .filter(({ name, module }) => name !== plugin.name && module !== "")
+    .map((provider) => [`tx:${provider.name}`, address(provider, provider.module)] as const);
+  const modules = Object.entries(MODULES).map(([name, path]) => [name, own(path)] as const);
+  const imports = inert({ imports: Object.fromEntries([...offered, ...modules]) });
+  const styles = used.flatMap((user) => user.styles.map((path) => address(user, path)));
+  const page = {
+    plugin: plugin.name,
+    module: address(plugin, plugin.module),
+    styles: [...new Set([own("shell/shell.css"), ...styles])],
+  };
+  const hash = base64(digest(Uint8Array.from(imports, (character) => character.charCodeAt(0))));
+  return html({
+    status: STATUS.served,
+    title: plugin.name,
+    policy: allowing(
+      used.flatMap(({ images }) => images),
+      hash,
+    ),
+    head: `<script type="importmap">${imports}</script>
+<script type="application/json" id="tx-page">${inert(page)}</script>
+<script type="module" src="${own("shell/main.tsx")}"></script>`,
+    body: '<div id="tx-root"></div>',
+  });
+};

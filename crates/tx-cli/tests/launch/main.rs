@@ -13,6 +13,7 @@ mod support;
 mod upgrade;
 mod web;
 mod web_files;
+mod web_page;
 mod web_server;
 mod web_states;
 mod window;
