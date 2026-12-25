@@ -824,7 +824,7 @@ changes:
   - id: "0101"
     name: select-past-unknown-capabilities
     path: changes/0101-select-past-unknown-capabilities.md
-    description: Read the range and release history of a marketplace's newest manifest before the rest of it, so a tx outside that range gets the commit named for it whatever else the manifest declares
+    description: Read the range and release history of a marketplace's newest manifest before the rest of it, so a tx outside that range gets the commit named for it instead of failing on a capability it does not know
     spec: updates
     status: complete
     depends_on: ["0058"]
