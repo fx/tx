@@ -2020,10 +2020,10 @@ A credential can be used, for anything the token allows and without seeing it, b
 
 ### Update on a push
 
-A server that others use can take an update as soon as it is pushed, with nobody running `tx update` on its machine. The sender of the push has to know a secret. Make one, keep it to give to the sender, and store it on the server:
+A server that others use can take an update as soon as it is pushed, with nobody running `tx update` on its machine. The sender of the push has to know a secret. Make one in a file only you can read, keep it to give to the sender, and store it on the server:
 
 ```sh
-openssl rand -hex 32 > hook-secret
+(umask 077 && openssl rand -hex 32 > hook-secret)
 tx web hook set < hook-secret
 ```
 
@@ -2041,10 +2041,11 @@ A `POST` to `/-/hook/<marketplace>` then updates that marketplace, under the nam
 - **Secret:** the content of `hook-secret`
 - **Events:** just the push event
 
-GitHub signs each request with the secret. Any other sender can send the secret itself:
+GitHub signs each request with the secret. Any other sender can send the secret itself. Give it to `curl` on standard input, since other users of the machine can see the arguments of a program:
 
 ```sh
-curl --request POST --header "Authorization: Bearer $(cat hook-secret)" https://faces.example.com/-/hook/my-plugins
+printf 'Authorization: Bearer %s\n' "$(cat hook-secret)" |
+  curl --request POST --header @- https://faces.example.com/-/hook/my-plugins
 ```
 
 The answer comes once the update has ended:
