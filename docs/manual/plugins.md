@@ -1927,7 +1927,7 @@ export default Room;
 - `watch` is optional. It gives a stream, such as a [streamed response](#streamed-responses), and each piece that arrives means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. A stream that ends or fails is opened again after 1 second, then 2, up to 30.
 - `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success. Both start again as `undefined` when `deps` change.
 - List in `deps` every value `load` and `watch` use, as for `useEffect`. An array or object made anew in each render is a change every time, so list strings and numbers.
-- The stream is closed when the page is hidden, the component goes or `deps` change, and opened again when it is wanted. If you open streams yourself, close them yourself: one you drop without `close()` while its origin is silent stays open until the origin sends something, the page goes away or the face fails.
+- The stream is closed when the page is hidden, the component goes or `deps` change, and opened again when it is wanted. If you open streams yourself, call `close()` on each one you no longer read.
 - A browser opens only six connections to a plain-HTTP server, over all its tabs. Each `watch` of a shown page holds one. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
 
 ### Share components
