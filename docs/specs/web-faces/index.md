@@ -1,0 +1,246 @@
+# Web Faces
+
+## Overview
+
+A *face* is a plugin's [browser module](../plugin-system/index.md#browser-modules) shown as a web page. The plugin `web` serves faces: `tx web` starts the *server*, and the *shell* is the code around a face in its page. The server is not the [web target](../architecture/index.md#web-target), which runs `tx` itself in a browser.
+
+`web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
+
+**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, and [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces.
+
+## Background
+
+The host has no screens beyond approval and diagnostics, so a fresh installation opens on a notice that nothing claims the home screen.
+
+A manifest can name a browser module, and a plugin can read installed marketplaces and accept requests, but nothing yet serves such a module, and its author cannot know what a page would give it. The browser behaviour this design relies on was tried in Chromium 161 and Firefox 162. Safari was not tried.
+
+Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilities and approval. [Updates](../updates/) owns which commit of a marketplace is installed. [Theming](../theming/) owns the theme whose colours a page is given.
+
+## Requirements
+
+### The Standard Marketplace
+
+- The repository `fx/tx` MUST be a marketplace: its manifest is `.tx/config.json` at the repository's root, and each plugin's files are under `plugins/<name>/`. `tx marketplace add fx/tx` installs it.
+- Its plugins MUST be ordinary ones. They are installed, approved, withheld and removed like any other, use only the published plugin API, and get nothing from the host that another marketplace's plugin could not declare. `tx` MUST NOT install the marketplace by itself.
+- The manifest MUST declare a `version` and a `tx` range. The lowest version the range admits MUST be a released one, and every plugin MUST work on it. The range MUST admit the version the repository's own build reports.
+- A host change a plugin needs MUST therefore be released before the plugin uses it. The pull request that begins to use it MUST raise the range and the `version`, and MUST add to `versions` the last commit of the default branch that supports the earlier range, so an earlier `tx` is still offered that commit under [Updates: Compatible Marketplace Versions](../updates/index.md#compatible-marketplace-versions).
+- An unpinned installation follows the default branch, so every merge publishes. A plugin MUST enter the manifest only once it is usable, and every later merge MUST leave it so.
+- The demonstration marketplace, `plugins/demo`, is a marketplace of its own and MUST NOT be listed in this manifest.
+
+#### Scenario: An earlier tx stays served
+
+- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does
+- **WHEN** the user adds the marketplace
+- **THEN** the commit that entry names is installed, and its plugins run
+
+### The Launcher
+
+- The plugin `launcher` MUST claim the home screen and declare `plugins` and no other capability.
+- It MUST list every plugin `tx.plugins.list` reports with an `entry`, in the order given, with its description. Typing MUST narrow the list to the plugins whose name or description contains what was typed, and Enter MUST open the chosen one.
+- It MUST say so when there is nothing to list and when nothing matches.
+
+### React
+
+[Browser modules](../plugin-system/index.md#browser-modules) written in JSX import `react/jsx-runtime`, which a browser cannot find by itself. The marketplace carries React so that a page can offer it.
+
+- The marketplace MUST carry React as ES modules a browser loads with no build step: `react`, `react/jsx-runtime`, `react-dom` and `react-dom/client`. They MUST share one instance of React.
+- They MUST be React's production builds. The code inside each MUST be the file npm publishes, byte for byte. What is added around it MUST only turn it into an ES module: before it, imports and the names CommonJS code expects; after it, exports.
+- The marketplace MUST record, for each file, the package, its version, the integrity npm states for the package, the digest of the file and the names it exports. The record and the files MUST agree, and validation MUST check that without a network.
+- The marketplace MUST carry the type declarations of the same modules in one file generated from npm's, with their licences kept. Its record MUST hold the integrity npm states for each package and the digest of the generated file, checked in the same way.
+
+### The Server
+
+- The plugin `web` MUST offer the command `tx web [--listen <ip:port>] [--host <name>]...`, which serves faces over HTTP until it is stopped. It MUST listen on `127.0.0.1:7350` unless told otherwise, and MUST print the address it serves once it accepts connections.
+- `--listen` takes an address as [Plugin System: Accepting Requests](../plugin-system/index.md#accepting-requests) defines one. An unknown option and a malformed value MUST be reported on standard error with status 2, and an address that cannot be used with status 1.
+- A request whose `Host` is not an IP address, `localhost`, or a name given with `--host` MUST be answered with status 421 and a text naming `--host`. Ports are not compared. Behind a proxy that passes on the public name, that name is the one to give.
+- Only `GET` and `HEAD` are answered; any other method MUST be answered with status 405.
+- Every answer `web` gives MUST carry `cross-origin-resource-policy: same-origin`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer` and a content policy, and none MAY carry a CORS header. The policy of a face's page is the one below, and that of every other answer `default-src 'none'; frame-ancestors 'none'`.
+
+```text
+default-src 'none'; script-src 'self' 'sha256-<import map>'; style-src 'self' 'unsafe-inline';
+img-src 'self' data: blob: <the images origins the face and its providers declare>;
+font-src 'self' data:; media-src 'self' blob:; connect-src 'self';
+form-action 'self'; base-uri 'none'; frame-ancestors 'none'
+```
+
+- What is installed MAY be up to 2 seconds old: an approval, a removal or an update made elsewhere MUST be honoured within that time, with no restart.
+
+#### Scenario: A name that was not given is refused
+
+- **GIVEN** `tx web` running with no options, and a page on `attacker.example.com`, a name made to resolve to `127.0.0.1`
+- **WHEN** that page requests `http://attacker.example.com:7350/notes`
+- **THEN** the answer is status 421, and nothing about any plugin is in it
+
+### Addresses
+
+| Address | What it answers |
+|---|---|
+| `/` | A redirect to the start face, or a page listing the faces |
+| `/<plugin>[/<argument>...]` | The page of that plugin's face |
+| `/-/m/<marketplace>/<commit>/<path>` | A file of a cloned marketplace, as committed |
+| `/-/m/<marketplace>/live/<path>` | A file of a live marketplace, as it is now |
+| `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
+| `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
+| `/-/plugins` | What `tx.plugins.list` gives [a face](#the-global-tx-in-a-face) |
+
+- Each part of the path after the plugin's name is one argument, percent-decoded, in order, empty ones included, except that one `/` at the end MUST be dropped: `/notes` and `/notes/` give none, and `/notes//` gives one empty argument. In `/notes/tag/a%2Fb/` they are `tag` and `a/b`. A part that does not decode to text MUST be answered with status 400.
+- `.` and `..` cannot be arguments, because browsers remove them from an address.
+- The server MUST NOT interpret arguments, a query or a fragment. Arguments approve nothing. A face SHOULD show what they name rather than act on it, for the reason [Architecture: Why an Address May Carry Arguments](../architecture/index.md#why-an-address-may-carry-arguments) gives.
+- `/` MUST redirect to the first plugin with a face that declares `home`, in the order [Plugin System: Home Screen](../plugin-system/index.md#home-screen) sets, whether or not it has an `entry`. With none, it MUST answer with a page that lists every face with its description and a link. Neither answer MAY be stored.
+- A `.ts`, `.mts`, `.tsx`, `.js` or `.mjs` file MUST be served as the JavaScript [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) makes of it, its specifiers unchanged. A `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico`, `.woff` or `.woff2` file MUST be served as it is. Any other extension, a path with a part that begins with `.`, and a marketplace none of whose faces is served MUST be answered with status 404.
+- A file at a commit MUST be served as immutable and private to the browser. One of an earlier commit is served for as long as the host still reads it and the marketplace has a face that is served; after that, an open page that asks for one has to be loaded again. A live file MUST NOT be stored, so an edit shows when the page is loaded again.
+- A file that cannot be read MUST be answered with status 404 and the host's reason, and a module that does not parse with status 422 and its problem. Neither answer MAY be stored.
+- The shell and React MUST be served as they were when the command started. A new version of `web` therefore takes effect when `tx web` is started again; an update of a face needs no restart.
+
+#### Scenario: A page outlives an update
+
+- **GIVEN** an open face that imports a module only when a button is pressed, and an update that has moved its marketplace since, a face of which is still served
+- **WHEN** the button is pressed
+- **THEN** the module comes from the commit the page was loaded at
+
+### Which Faces Are Served
+
+A plugin has a face when it owns its name and declares `web`. The first row that applies decides what its address answers. Every page but a served one MUST mount nothing and say why.
+
+| State | Status | The page names |
+|---|---|---|
+| No plugin of that name, or one with no `web` | 404 | The name |
+| Its marketplace has a `problem` | 503 | The host's reason |
+| The plugin is `withheld` | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
+| It, or a provider it uses directly or in turn, declares `sandbox: true` | 501 | The plugin that asks to be kept apart |
+| Otherwise | 200 | The face is served |
+
+- `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT serve such a plugin's face, nor offer it as a provider.
+
+### The Page
+
+- Each plugin's face MUST have a document of its own, never stored, with the plugin's name as its title. Opening another plugin loads another document; moving inside a plugin does not.
+- An import map MUST offer `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client` and `tx:web`, and `tx:<plugin>` for every plugin with a face that this one uses, directly or in turn. No other bare name is offered. `tx:web` is always the shell's module: the plugin that owns the name `web` is the one serving the page, and it has no face, so no provider can be meant. `tx:<plugin>` and a relative import of the same file MUST be the same module.
+- A module SHOULD import only the providers its own plugin's `uses` names. A provider's module may be only a library.
+- Style sheets MUST apply in this order: the shell's, those of the providers, each once and a provider's before those of the plugins that use it, and the face's own. The face MUST NOT be mounted before all have loaded, and one that cannot be loaded is [a problem](#when-a-face-fails).
+- The face MUST be given an empty root and the whole page. The shell MUST add no bar, reset or layout, and MUST style only its own elements, by classes that begin with `tx-`.
+- The shell MUST set `color-scheme: dark` and these custom properties on the root element, with the values of the [default theme](../theming/index.md#default-theme-colours):
+
+| Property | Value |
+|---|---|
+| `--tx-background`, `--tx-foreground` | The canvas |
+| `--tx-<variable>`, for each of the [theme variables](../theming/index.md#theme-variables) | The colour text of that variable is drawn in, `strong` without its weight; for `cursor`, the colour of the bar |
+
+- A provider's style sheet SHOULD NOT set these on the root element.
+
+#### Scenario: A face uses a provider's component
+
+- **GIVEN** a face `notes` whose plugin uses `widgets`, a plugin with only a browser module and a style sheet
+- **WHEN** `notes` imports a component from `tx:widgets` that calls a React hook
+- **THEN** it renders, with one React in the page, and a rule in the style sheet of `notes` wins over an equal one of `widgets`
+
+### Writing a Face
+
+- A face's module MUST export a React component by default. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no default export, the page MUST say that the plugin offers modules only. Anything else is given to React as the component, and an error it throws is shown [like any other](#when-a-face-fails).
+- The module `tx:web` MUST offer:
+
+```ts
+type Args = readonly string[];
+type Routed = { readonly args: Args; readonly params: Readonly<Record<string, string>> };
+
+/** The address of these arguments, in this plugin or another. */
+export function href(args: Args, plugin?: string): string;
+/** Go there, as following a link would. */
+export function navigate(args: Args, options?: { plugin?: string; replace?: boolean }): void;
+/** A face made of one component for each pattern. */
+export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): ComponentType<{ readonly args: Args }>;
+```
+
+- `href` MUST give an address that decodes to exactly its arguments, and `href` and `navigate` MUST throw for an argument no address can carry.
+- A pattern of `pages` is parts joined by `/`, each fixed text or `:name`, which stands for exactly one argument and gives it in `params`; `""` matches no arguments. Compared from the left, a fixed part MUST win over a named one, whatever the order they are written in. Two patterns that match the same arguments and differ only in names, or one that uses a name twice, MUST make `pages` throw, naming the patterns. When none matches, the page MUST say there is no such page.
+- A plain `<a href>` is a link. The shell MUST handle an unmodified primary click that nothing has prevented, on a link with no `target` or `download`, to another path or query of the same plugin, without loading a page. Every other link is the browser's. A new page MUST start at the top, and going back is left to the browser.
+
+#### Scenario: A fixed part wins
+
+- **GIVEN** a face made with `pages({ ":id": Item, "new": Create })`
+- **WHEN** the user follows `<a href={href(["new"])}>`
+- **THEN** `Create` is shown without a page load, and the browser's back button returns to what was shown
+
+### The Global `tx` in a Face
+
+- A face MUST have a global `tx` with the members of the [plugin API](../plugin-system/index.md#plugin-api), so code shared with a screen runs in both. Each member below MUST have the signature it has there and MUST refuse with the same error when the face's own plugin does not declare its capability.
+
+| Member | In a face |
+|---|---|
+| `version` | The version of the `tx` that serves the page |
+| `sleep` | Waits |
+| `browse` | Opens a new tab that cannot reach this page, for an address [UI: Links](../ui/index.md#links) allows |
+| `clipboard.write` | Writes to the browser's clipboard, over plain HTTP too |
+| `plugins.list` | Lists as on the desktop |
+| `plugins.open` | Goes to that plugin's address with no arguments |
+
+- `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported. `plugins.open` works at any time, unlike on the desktop: a page can always lead elsewhere by itself, so a check would stop nothing.
+- `tx.use` MUST refuse, saying to import `tx:<plugin>` instead. Every other member MUST refuse, saying that a browser does not provide it. `fetch` and `storage` are among those for now.
+
+### When a Face Fails
+
+- A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
+- When rendering throws, the page MUST show the message and the components it came through.
+- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing.
+
+## Design
+
+### Why the Range Names Released Versions
+
+A build made between two releases reports the version released last, so a range cannot tell it from that release. If the default branch used something not yet released, its range would either admit a `tx` that lacks it or admit no `tx` at all. Stamping the range when a release is made does not help: until then the default branch would promise what no release has.
+
+### Why React Is Vendored
+
+A marketplace has no package manager and no build step, under [Plugin System: Why There Are No Package Dependencies](../plugin-system/index.md#why-there-are-no-package-dependencies). A content delivery network would need the internet for a page served on the same machine, and would put a third party in it. A bundler would put a build between the source and what runs, and its output could not be compared with what npm publishes.
+
+### Why One Document for Each Plugin
+
+The global `tx`, the import map, the style sheets and the content policy of a page are then exactly one plugin's, for as long as the document lives. A new version is taken when the page is opened, and nothing ever has to be unloaded. The cost is a page load between plugins, measured in a prototype at about 50 ms with the files cached, and 140 ms over a connection with 40 ms of latency.
+
+### Why Arguments Are the Path
+
+The [web target](../architecture/index.md#web-target) carries arguments in `arg` parameters because its page is one static file. Here a server answers every path, so an address can read as `/notes/42`, and the query is left to the face.
+
+### Why the Host Name Is Checked
+
+A web page may send requests to any address, a loopback one included, but the browser keeps the answers from it unless the server allows it, which this one never does. That protection goes by name, so a page on a name its author makes resolve to this machine would count as the server's own. The browser still sends that name in `Host`, so checking it closes that way in.
+
+### Trust
+
+Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage. The check of declared capabilities in a page helps an author notice a missing declaration; it is not a wall, and approving a plugin with a face is trusting it with what every face can reach.
+
+Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox: true`, therefore withholds its page and its `tx:` name, not its files.
+
+There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front.
+
+## Constraints
+
+- The standard marketplace is not a catalog. It lists no other marketplace and recommends none, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
+- A page offers one version of React, and one of `tx:web`: those the running `web` carries.
+- A face reaches no other origin than the server's yet, except for pictures from the `images` origins declared, and nothing tells an open page that its plugin was updated.
+- The server speaks plain HTTP. TLS and signing in belong to a proxy.
+
+## Open Questions
+
+- How should a face say which version of React or `tx:web` it needs, so that it is refused with a reason rather than failing?
+- How should a module that declares `sandbox: true` be served?
+
+## References
+
+- [Architecture](../architecture/)
+- [Plugin System](../plugin-system/)
+- [Updates](../updates/)
+- [Theming](../theming/)
+- [UI](../ui/)
+- [Change 0095: Ship a Standard Marketplace](../../changes/0095-ship-a-standard-marketplace.md)
+- [Change 0096: Vendor React](../../changes/0096-vendor-react.md)
+- [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
+- [React](https://react.dev/)
+
+## Changelog
+
+| Date | Change | Document |
+|------|--------|----------|
+| 2026-12-25 | Initial spec: the standard marketplace and its launcher | [0095-ship-a-standard-marketplace](../../changes/0095-ship-a-standard-marketplace.md) |
+| 2026-12-25 | The marketplace carries React as ES modules, its type declarations in a generated file, and a record of both | [0096-vendor-react](../../changes/0096-vendor-react.md) |
+| 2026-12-25 | The server, its addresses, the page, the face contract with `tx:web` and the global `tx`, and trust | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |

@@ -34,6 +34,10 @@ specs:
     path: specs/updates/
     description: User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited.
     status: active
+  - name: web-faces
+    path: specs/web-faces/
+    description: The standard marketplace this repository publishes, its launcher, and its server that shows plugins' browser modules as web pages, with addresses, the page, the modules and the global tx a face is given, and trust.
+    status: active
 
 changes:
   - id: "0001"
@@ -768,3 +772,24 @@ changes:
     spec: plugin-system
     status: draft
     depends_on: ["0065", "0073"]
+  - id: "0095"
+    name: ship-a-standard-marketplace
+    path: changes/0095-ship-a-standard-marketplace.md
+    description: Make this repository a marketplace that tx marketplace add fx/tx installs, with a launcher, and name the command where nothing claims the home screen
+    spec: web-faces
+    status: draft
+    depends_on: ["0052", "0086"]
+  - id: "0096"
+    name: vendor-react
+    path: changes/0096-vendor-react.md
+    description: Carry React's production builds, unchanged inside ES modules, and type declarations generated from npm's in the standard marketplace, with a record checked offline
+    spec: web-faces
+    status: draft
+    depends_on: ["0095"]
+  - id: "0097"
+    name: serve-web-faces
+    path: changes/0097-serve-web-faces.md
+    description: Add the web plugin, whose command serves each plugin's browser module as a page of its own, with React, the tx:web module, a global tx, the theme's colours, and the place of a mistake shown
+    spec: web-faces
+    status: draft
+    depends_on: ["0085", "0086", "0087", "0090", "0095", "0096"]

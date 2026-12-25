@@ -19,7 +19,7 @@ The design rests on four decisions, each exercised by a prototype built outside 
 
 The prototype was run on Linux (Wayland) and in Chromium with WebGPU. It rendered the same plugin on both, delivered keys, reloaded an edited plugin without restarting, showed a plugin's exception without taking the host down, stopped a plugin that never returned, copied text to the clipboard, and drew vector and raster images. It did not cover touch input, any browser other than Chromium, Android, iOS, macOS or Windows.
 
-Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and capabilities. [UI](../ui/) owns the screen description and input. [Dialogs](../dialogs/), [Grid](../grid/) and [Theming](../theming/) own the interactive and tabular nodes and their appearance. [Config](../config/) owns persisted values. [Updates](../updates/) owns `tx update`.
+Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and capabilities. [UI](../ui/) owns the screen description and input. [Dialogs](../dialogs/), [Grid](../grid/) and [Theming](../theming/) own the interactive and tabular nodes and their appearance. [Config](../config/) owns persisted values. [Updates](../updates/) owns `tx update`. [Web Faces](../web-faces/) owns the standard marketplace this repository publishes, and the serving of plugins' browser modules as pages.
 
 ## Requirements
 
@@ -99,7 +99,7 @@ This section applies to the desktop executable. The web target has no command li
 ### Application Shell
 
 - The host MUST NOT have a home screen of its own. The home screen MUST be the screen of the plugin that claims it under [Plugin System: Home Screen](../plugin-system/index.md#home-screen), and the application MUST open on it whenever it is started without naming a plugin.
-- When no installed plugin claims the home screen, also when the only ones that declare `home` have no `entry`, the application MUST show, wherever the home screen would be shown, a diagnostic that says so and says how to open a plugin by name.
+- When no installed plugin claims the home screen, also when the only ones that declare `home` have no `entry`, the application MUST show, wherever the home screen would be shown, a diagnostic that says so and says how to open a plugin by name. On the desktop it MUST also name `tx marketplace add fx/tx`, the command that installs a launcher from the [standard marketplace](../web-faces/index.md#the-standard-marketplace).
 - Opening a plugin MUST replace what is shown with that plugin's screen. Exactly one plugin's screen is shown at a time.
 - The host MUST reserve a small, fixed, documented set of keys for itself — quitting, returning to the home screen, reloading the plugin on screen, and copying the selection — and MUST NOT deliver a reserved key to a plugin. Every other key MUST be delivered as [UI: Keys](../ui/index.md#keys) defines.
 - The reserved keys MUST be the same on every target: F9 returns to the home screen, F8 reloads the plugin on screen, and F10 quits, each pressed with no modifier; and Ctrl+Shift+C copies the selection wherever the host receives it, as [UI: Selection and Copying](../ui/index.md#selection-and-copying) defines, including on the web, where a browser may take the key for itself before the page receives it. F10 MUST do nothing on the web, where closing the page belongs to the browser.
@@ -126,7 +126,7 @@ This section applies to the desktop executable. The web target has no command li
 
 - **GIVEN** installed marketplaces none of whose plugins claims the home screen
 - **WHEN** the user runs `tx` with no arguments
-- **THEN** the application opens on a diagnostic that says no plugin claims the home screen, names the reserved keys, and says how to open a plugin by name
+- **THEN** the application opens on a diagnostic that says no plugin claims the home screen, names the reserved keys, and says how to open a plugin by name and how to add the standard marketplace
 
 #### Scenario: Keys wait while plugins stop
 
@@ -358,7 +358,7 @@ Linting:
 - Every source file MUST be formatted by its language's formatter and MUST pass its language's linter. A language MUST NOT be used for source until the validation task formats it, lints it and checks it for comments.
 - Each language's lint configuration MUST start from the strictest rule set its linter publishes for general use, and the TypeScript compiler MUST run with its strictness options on, not only strict mode. A rule or option left out MUST be listed in configuration with its reason. A rule that demands a comment MUST be left out.
 - Every diagnostic a compiler, formatter or linter reports for source MUST fail validation. There is no warning level.
-- Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it.
+- Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it. TypeScript that runs in a web page, under [Web Faces](../web-faces/), MAY have a second compiler configuration, which extends the first and adds only the browser's declarations, JSX and the declarations of the modules a page offers.
 - Unsafe Rust MUST be reported as a diagnostic like any other.
 - A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item that contains no other item, where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. Validation MUST fail on an exception that covers more. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
 - A pull request that removes a rule, lowers its level or adds an exception MUST say so in its description, with the reason. Weakening the configuration to land a change is a defect in the change.
@@ -465,7 +465,8 @@ The host finds a plugin, and everything it uses, from manifests alone. It theref
 
 ```text
 crates/         Rust host: runtime, capabilities, marketplaces, command line, renderer, shell
-plugins/        TypeScript: plugin API declarations, shipped plugins, the demonstration plugin
+.tx/            Manifest of the standard marketplace
+plugins/        TypeScript: plugin API declarations, the standard marketplace's plugins, the demonstration marketplace
 web/            Page shell and worker bootstrap for the web target
 assets/         Bundled font and its licence
 lint/           Project lint rules and their fixtures
@@ -530,7 +531,6 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 
 - What are the startup and input-latency budgets, and are they enforced in CI?
 - Which platform comes after Linux and the web: Android (unofficial backend), or macOS and Windows (official backends, untested here)?
-- Should `tx` ship or recommend a launcher plugin, so that a new installation does not open on the notice that nothing claims the home screen?
 - When several plugins claim the home screen, the first wins. Should the user be able to choose?
 - Should a plugin left for the home screen keep running indefinitely, or be suspended after some time or under memory pressure?
 - Should the plugin API declarations be allowed documentation comments, so that an editor shows a plugin author a description of each member? For now they are banned like every other comment; see [Linting and Comments](#linting-and-comments).
@@ -545,6 +545,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Theming](../theming/)
 - [Config](../config/)
 - [Updates](../updates/)
+- [Web Faces](../web-faces/)
 - [Change 0047: Bootstrap the v3 Host](../../changes/0047-bootstrap-the-v3-host.md)
 - [Change 0050: Add the Web Target](../../changes/0050-add-the-web-target.md)
 - [Change 0052: Add the Launch Surface](../../changes/0052-add-the-launch-surface.md)
@@ -562,6 +563,8 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0087: Read Installed Marketplaces](../../changes/0087-read-installed-marketplaces.md)
 - [Change 0088: Carry Arguments in a Web Address](../../changes/0088-carry-arguments-in-a-web-address.md)
 - [Change 0089: Update a Marketplace From a Plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md)
+- [Change 0095: Ship a Standard Marketplace](../../changes/0095-ship-a-standard-marketplace.md)
+- [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [The /llms.txt file](https://llmstxt.org/)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
@@ -588,3 +591,5 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-24 | A plugin approved for `marketplaces` may read the installed marketplaces | [0087-read-installed-marketplaces](../../changes/0087-read-installed-marketplaces.md) |
 | 2026-12-24 | A web address may carry arguments for the plugin it names, in repeated `arg` parameters, reversing the earlier rule against it; they approve nothing and stand in for no key press | [0088-carry-arguments-in-a-web-address](../../changes/0088-carry-arguments-in-a-web-address.md) |
 | 2026-12-24 | The host may also contact a marketplace's remote to update it for a plugin approved for `marketplaces` | [0089-update-a-marketplace-from-a-plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md) |
+| 2026-12-25 | The project ships a launcher in a standard marketplace the user adds, which answers the open question, and the desktop's notice that nothing claims the home screen names the command | [0095-ship-a-standard-marketplace](../../changes/0095-ship-a-standard-marketplace.md) |
+| 2026-12-25 | TypeScript that runs in a web page may have a second compiler configuration, which extends the first | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
