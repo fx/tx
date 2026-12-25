@@ -17,7 +17,7 @@ use crate::support::Sandbox;
 const VAULT: &str = "tx.provide({ keep: async (_call: Call, value: string) => { await tx.storage.write(\"kept\", value); return value; } });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
 
 fn installed(tool: &str) -> Sandbox {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::in_memory();
     sandbox.marketplace(
         "tools",
         r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true, "exec": ["cat"]}, "uses": {"vault": "^1.0.0"}}, {"name": "vault", "entry": "vault.ts", "provides": {"version": "1.0.0"}, "capabilities": {"storage": true}}"#,
@@ -92,7 +92,7 @@ fn a_signal_during_a_command_notifies_it_and_the_provider_it_called_and_sets_the
 
 #[test]
 fn a_second_signal_ends_the_wait_once_the_write_taken_up_has_landed() {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::in_memory();
     let fifo = sandbox.path("signal.fifo");
     let made = Command::new("mkfifo")
         .arg(&fifo)
@@ -244,7 +244,7 @@ fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
 const UNTIL_STOPPING: &str = "const stopping = (): boolean => {\n  try {\n    tx.clipboard.write(\"\");\n    return false;\n  } catch (error) {\n    return String(error).includes(\"tx is stopping the plugin\");\n  }\n};\nawait tx.exec({ program: \"cat\", args: [FIFO] });\nfor (let left = 1000; !stopping(); left -= 1) {\n  if (left === 0) {\n    throw new Error(\"the stop did not begin\");\n  }\n  await tx.sleep(10);\n}\n";
 
 fn evaluating(tool: &str) -> (Sandbox, std::path::PathBuf) {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::in_memory();
     let fifo = sandbox.path("evaluating.fifo");
     let made = Command::new("mkfifo")
         .arg(&fifo)

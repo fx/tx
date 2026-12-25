@@ -34,7 +34,7 @@ fn counted() -> Sandbox {
 }
 
 fn stopper() -> Sandbox {
-    let sandbox = Sandbox::new();
+    let sandbox = Sandbox::in_memory();
     sandbox.marketplace(
         "tools",
         r#"{"name": "keeper", "entry": "keeper.ts", "capabilities": {"storage": true}}"#,
