@@ -94,7 +94,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 
 #### Scenario: A page outlives an update
 
-- **GIVEN** an open face that imports a module only when a button is pressed, and an update that has moved its marketplace since
+- **GIVEN** an open face that imports a module only when a button is pressed, and an update that has moved its marketplace since, a face of which is still served
 - **WHEN** the button is pressed
 - **THEN** the module comes from the commit the page was loaded at
 
