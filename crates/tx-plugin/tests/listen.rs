@@ -363,11 +363,11 @@ fn a_request_reaches_the_plugin_as_it_was_sent() {
     );
     assert_eq!(whole["url"], json!("/a?b"));
     assert_eq!(whole["headers"], json!({ "host": "example.org:8080" }));
-    let bare = echoed(
-        &mut client,
-        "GET http://example.org HTTP/1.1\r\nhost: example.org\r\n\r\n",
-    );
-    assert_eq!(bare["url"], json!("/"));
+    for (target, url) in [("", "/"), ("?q", "/?q"), ("?", "/?")] {
+        let request =
+            format!("GET http://example.org{target} HTTP/1.1\r\nhost: example.org\r\n\r\n");
+        assert_eq!(echoed(&mut client, request)["url"], json!(url));
+    }
     let star = echoed(
         &mut client,
         "OPTIONS * HTTP/1.1\r\nhost: example.com\r\n\r\n",
