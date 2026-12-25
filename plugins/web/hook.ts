@@ -71,42 +71,77 @@ const lengthy = (): Answer =>
 
 let waiting = 0;
 
-const refusal = async (
-  body: Incoming["body"],
-  signed: Promise<Hasher | undefined>,
-): Promise<Answer | undefined> => {
-  const pieces: Uint8Array[] = [];
-  let piece = new Uint8Array(PIECE);
+const queue = (signed: Promise<Hasher | undefined>) => {
+  let pieces: (Uint8Array | undefined)[] = [];
   let mac: Hasher | undefined;
-  let [size, known, over, ended] = [0, false, false, false];
+  let [next, held] = [0, 0];
+  let [known, ended] = [false, false];
   let finish = (): void => undefined;
   const finished = new Promise<void>((resolve) => {
     finish = resolve;
   });
-  signed.then((hasher) => {
-    mac = hasher;
-    known = true;
-  });
-  const turn = async (): Promise<void> => {
-    await tx.sleep(0);
-    if (!known) {
-      return turn();
-    }
-    const bytes = pieces.shift() ?? new Uint8Array();
-    if (!over) {
-      mac?.add(bytes);
-    }
-    waiting -= bytes.length;
-    if (ended && pieces.length === 0) {
-      finish();
-    }
+  const count = (bytes: number): void => {
+    waiting += bytes;
+    held += bytes;
   };
-  const queue = (bytes: Uint8Array): void => {
+  const drop = (): void => {
+    count(-held);
+    [pieces, next] = [[], 0];
+    finish();
+  };
+  const unsigned = (): boolean => known && mac === undefined;
+  signed.then((hasher) => {
+    [mac, known] = [hasher, true];
+    if (unsigned()) {
+      drop();
+    }
+  });
+  const turn = (): void => {
+    tx.sleep(0).then(() => {
+      if (!known) {
+        turn();
+        return;
+      }
+      const bytes = pieces[next];
+      if (bytes === undefined) {
+        return;
+      }
+      pieces[next] = undefined;
+      next += 1;
+      mac?.add(bytes);
+      count(-bytes.length);
+      if (ended && next === pieces.length) {
+        finish();
+      }
+    });
+  };
+  const add = (bytes: Uint8Array): void => {
     pieces.push(bytes);
     turn();
   };
+  const end = (last: Uint8Array): Promise<void> => {
+    ended = true;
+    if (!unsigned()) {
+      add(last);
+    }
+    return finished;
+  };
+  return { add, count, drop, end, unsigned };
+};
+
+const refusal = async (
+  body: Incoming["body"],
+  signed: Promise<Hasher | undefined>,
+): Promise<Answer | undefined> => {
+  const { add, count, drop, end, unsigned } = queue(signed);
+  let piece = new Uint8Array(PIECE);
+  let size = 0;
   const take = (bytes: Uint8Array): void => {
-    waiting += bytes.length;
+    if (unsigned()) {
+      size += bytes.length;
+      return;
+    }
+    count(bytes.length);
     let at = 0;
     while (at < bytes.length) {
       const held = size % PIECE;
@@ -115,7 +150,7 @@ const refusal = async (
       at += part.length;
       size += part.length;
       if (size % PIECE === 0) {
-        queue(piece);
+        add(piece);
         piece = new Uint8Array(PIECE);
       }
     }
@@ -135,10 +170,12 @@ const refusal = async (
   const refused = await read().catch(() =>
     plain(STATUS.malformed, "the body of the request did not arrive whole"),
   );
-  [over, ended] = [refused !== undefined, true];
-  queue(piece.subarray(0, size % PIECE));
-  await finished;
-  return refused;
+  if (refused !== undefined) {
+    drop();
+    return refused;
+  }
+  await end(piece.subarray(0, size % PIECE));
+  return undefined;
 };
 
 const updated = async (marketplace: string): Promise<Answer> => {
