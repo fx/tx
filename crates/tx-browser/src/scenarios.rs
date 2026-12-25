@@ -885,6 +885,17 @@ fn onward(seen: &[Sight]) -> bool {
     })
 }
 
+fn every_glyph(seen: &[Sight]) -> bool {
+    TURN.iter()
+        .all(|glyph| seen.iter().any(|sight| sight.glyph == *glyph))
+}
+
+fn watched_enough(seen: &[Sight], now: u128) -> bool {
+    let watched = now - seen.first().map_or(0, |first| first.seen);
+    watched >= TURNING_FOR.as_millis()
+        || (watched >= TURNING_AT_LEAST.as_millis() && every_glyph(seen))
+}
+
 fn timeline(seen: &[Sight]) -> String {
     seen.iter()
         .map(|sight| {
@@ -901,12 +912,7 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<Sight>, String> {
     let started = Instant::now();
     let mut seen: Vec<Sight> = Vec::new();
     let mut sampled = None;
-    let shown = |seen: &[Sight]| {
-        TURN.iter()
-            .all(|glyph| seen.iter().any(|sight| sight.glyph == *glyph))
-    };
-    while started.elapsed() < TURNING_AT_LEAST || (started.elapsed() < TURNING_FOR && !shown(&seen))
-    {
+    while !watched_enough(&seen, started.elapsed().as_millis()) {
         let sampling = started.elapsed().as_millis();
         let screen = page
             .screen()?
@@ -935,7 +941,7 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<Sight>, String> {
         sampled = Some(sampling);
         thread::sleep(SAMPLED);
     }
-    if !shown(&seen) {
+    if !every_glyph(&seen) {
         return Err(format!(
             "the spinner showed only {} in {} ms",
             timeline(&seen),
@@ -3299,7 +3305,7 @@ fn paged(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Sight, TURN, TURNED_EVERY, onward};
+    use super::{Sight, TURN, TURNED_EVERY, onward, watched_enough};
 
     const BETWEEN_SAMPLES: u128 = 23;
     const SAMPLES: u128 = 109;
@@ -3398,6 +3404,29 @@ mod tests {
     #[test]
     fn a_spinner_that_turns_backward_at_half_the_pace_is_refused() {
         assert!(!onward(&sampled(BACKWARD, 2 * TURNED_EVERY, steadily())));
+    }
+
+    #[test]
+    fn a_first_probe_that_stalls_takes_nothing_from_the_time_watched() {
+        let stalled = |watched| {
+            steadily()
+                .map(|at| at + 2000)
+                .take_while(move |at| *at < watched)
+        };
+        let backward = |watched| sampled(BACKWARD, TURNED_EVERY, stalled(watched));
+        for now in [2500, 4499] {
+            assert!(!watched_enough(&backward(now), now), "{now}");
+        }
+        assert!(watched_enough(&backward(4500), 4500));
+        assert!(!onward(&backward(4500)));
+    }
+
+    #[test]
+    fn watching_ends_when_a_glyph_never_appears() {
+        for (seen, ends) in [(vec![], 3000), (vec![sight('◐', 2000, None)], 5000)] {
+            assert!(!watched_enough(&seen, ends - 1), "{ends}");
+            assert!(watched_enough(&seen, ends), "{ends}");
+        }
     }
 
     #[test]
