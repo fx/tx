@@ -36,7 +36,7 @@ specs:
     status: active
   - name: web-faces
     path: specs/web-faces/
-    description: The standard marketplace this repository publishes, its launcher, and its server that shows plugins' browser modules as web pages, with addresses, the page, the modules and the global tx a face is given, and trust.
+    description: The standard marketplace this repository publishes, its launcher, and its server that shows plugins' browser modules as web pages, with addresses, the page, the modules and the global tx a face is given, requests with the server's credentials, and trust.
     status: active
 
 changes:
@@ -793,3 +793,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0085", "0086", "0087", "0090", "0095", "0096"]
+  - id: "0098"
+    name: relay-requests-of-web-faces
+    path: changes/0098-relay-requests-of-web-faces.md
+    description: Let a web face send requests through tx web, held to the origins its plugin and providers declare and carrying credentials only the server has, and keep values in the browser
+    spec: web-faces
+    status: draft
+    depends_on: ["0094", "0097"]

@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, and [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces.
+**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, and [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage.
 
 ## Background
 
@@ -14,7 +14,7 @@ The host has no screens beyond approval and diagnostics, so a fresh installation
 
 A manifest can name a browser module, and a plugin can read installed marketplaces and accept requests, but nothing yet serves such a module, and its author cannot know what a page would give it. The browser behaviour this design relies on was tried in Chromium 161 and Firefox 162. Safari was not tried.
 
-Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilities and approval. [Updates](../updates/) owns which commit of a marketplace is installed. [Theming](../theming/) owns the theme whose colours a page is given.
+Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilities and approval. [Updates](../updates/) owns which commit of a marketplace is installed. [Theming](../theming/) owns the theme whose colours a page is given. [Config](../config/) owns `tx.storage`.
 
 ## Requirements
 
@@ -53,7 +53,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - The plugin `web` MUST offer the command `tx web [--listen <ip:port>] [--host <name>]...`, which serves faces over HTTP until it is stopped. It MUST listen on `127.0.0.1:7350` unless told otherwise, and MUST print the address it serves once it accepts connections.
 - `--listen` takes an address as [Plugin System: Accepting Requests](../plugin-system/index.md#accepting-requests) defines one. An unknown option and a malformed value MUST be reported on standard error with status 2, and an address that cannot be used with status 1.
 - A request whose `Host` is not an IP address, `localhost`, or a name given with `--host` MUST be answered with status 421 and a text naming `--host`. Ports are not compared. Behind a proxy that passes on the public name, that name is the one to give.
-- Only `GET` and `HEAD` are answered; any other method MUST be answered with status 405.
+- Only `GET` and `HEAD` are answered, except where an address in the table below says otherwise; any other method MUST be answered with status 405.
 - Every answer `web` gives MUST carry `cross-origin-resource-policy: same-origin`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer` and a content policy, and none MAY carry a CORS header. The policy of a face's page is the one below, and that of every other answer `default-src 'none'; frame-ancestors 'none'`.
 
 ```text
@@ -81,6 +81,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 | `/-/m/<marketplace>/live/<path>` | A file of a live marketplace, as it is now |
 | `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
 | `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
+| `POST /-/fetch/<plugin>` | A face's [request to another origin](#requests-to-other-origins) |
 | `/-/plugins` | What `tx.plugins.list` gives [a face](#the-global-tx-in-a-face) |
 
 - Each part of the path after the plugin's name is one argument, percent-decoded, in order, empty ones included, except that one `/` at the end MUST be dropped: `/notes` and `/notes/` give none, and `/notes//` gives one empty argument. In `/notes/tag/a%2Fb/` they are `tag` and `a/b`. A part that does not decode to text MUST be answered with status 400.
@@ -163,7 +164,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 ### The Global `tx` in a Face
 
-- A face MUST have a global `tx` with the members of the [plugin API](../plugin-system/index.md#plugin-api), so code shared with a screen runs in both. Each member below MUST have the signature it has there and MUST refuse with the same error when the face's own plugin does not declare its capability.
+- A face MUST have a global `tx` with the members of the [plugin API](../plugin-system/index.md#plugin-api), so code shared with a screen runs in both. Each member below MUST have the signature it has there and MUST refuse with the same error when the face's own plugin does not declare its capability, except `fetch`, for which a provider's declaration counts too.
 
 | Member | In a face |
 |---|---|
@@ -173,15 +174,41 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 | `clipboard.write` | Writes to the browser's clipboard, over plain HTTP too |
 | `plugins.list` | Lists as on the desktop |
 | `plugins.open` | Goes to that plugin's address with no arguments |
+| `fetch` | Sends a [request to another origin](#requests-to-other-origins) |
+| `storage` | Keeps the plugin's values in this browser, by the rules of [Config: Reading and Writing](../config/index.md#reading-and-writing), apart from those of any other marketplace or plugin. They are not the values the plugin keeps where the server runs, and the browser sets the bounds |
 
 - `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported. `plugins.open` works at any time, unlike on the desktop: a page can always lead elsewhere by itself, so a check would stop nothing.
-- `tx.use` MUST refuse, saying to import `tx:<plugin>` instead. Every other member MUST refuse, saying that a browser does not provide it. `fetch` and `storage` are among those for now.
+- `tx.use` MUST refuse, saying to import `tx:<plugin>` instead. Every other member MUST refuse, saying that a browser does not provide it.
 
 ### When a Face Fails
 
 - A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
 - When rendering throws, the page MUST show the message and the components it came through.
 - When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing.
+
+### Requests to Other Origins
+
+A page may connect only to its own server. The server sends a face's requests on for it, which makes it a *relay*.
+
+- `tx.fetch` in a face MUST behave as [Plugin System: Capabilities](../plugin-system/index.md#capabilities) and [Streamed Responses](../plugin-system/index.md#streamed-responses) state for the desktop, except that a response read whole has no bound. A request MUST be rejected, saying why, when its body is over 8 MiB or would take the bodies the server holds at once past 64 MiB, and when its address and headers, or the headers of its response, are over 32 KiB.
+- A request MUST reach only the origins that the face's plugin and the providers it uses, directly or in turn, declare for `fetch`, a redirect included. That is what approving the plugin showed. `origins` on the request narrows this further, as it does on the desktop.
+- A request in the name of a plugin whose face is not served MUST be refused, also from a page opened earlier.
+- The relay MUST NOT send on a request that a page of another site could have made, nor a `host` header from the face: the request names the host of the address that was checked.
+- When a face closes a response or its page goes away, the connection to the origin MUST be closed, at the latest when the final response, redirects followed, begins or the request fails by itself.
+
+### Credentials
+
+- `tx web credential set <origin> [--header <name>]` MUST store the value it reads from standard input, without a line break at its end, as the credential of that origin, in place of an earlier one. The header is `authorization` unless one is named, so the value is then all of it, such as `Bearer <token>`; `host`, `content-length` or `transfer-encoding` MUST be refused. `tx web credential list` MUST print each origin and its header and never a value, and `tx web credential remove <origin>` MUST remove one. Origins MUST be compared as those declared for `fetch` are, so `https://API.example.com:443` and `https://api.example.com` are one.
+- The relay MUST add the credential to every request a face makes for an address on its origin, in place of a header of that name from the face. A change MUST count for the next request, with no restart.
+- A credential MUST NOT reach another origin by a redirect: the redirect is followed without it, and without a credential of the origin it leads to, or not at all.
+- `web` MUST NOT put a credential in any answer or output of its own. The relay MUST leave `set-cookie` out of what it passes back, since a cookie given for a credential can be one itself. An origin that repeats what it was sent in any other way still shows it to the face.
+- Credentials are values in the plugin storage of `web`, [unencrypted](../config/index.md#plugin-storage).
+
+#### Scenario: A token the browser never has
+
+- **GIVEN** a face whose plugin declares `https://api.example.com` for `fetch`, and a credential set for that origin
+- **WHEN** the face calls `tx.fetch` for an address there, and then for one on `https://other.example.com`
+- **THEN** the first request arrives with the credential, which is nowhere in the page, and the second is refused with nothing sent
 
 ## Design
 
@@ -207,17 +234,18 @@ A web page may send requests to any address, a loopback one included, but the br
 
 ### Trust
 
-Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage. The check of declared capabilities in a page helps an author notice a missing declaration; it is not a wall, and approving a plugin with a face is trusting it with what every face can reach.
+Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage, and any of them can ask the relay in any plugin's name. The plugin named says what a request may reach, not who really asks. The checks of declared capabilities help an author notice a missing declaration; they are not a wall. Installing a plugin with a face, which asks for no approval when `web` is all it declares, is therefore trusting it with everything any served face can reach, with the stored credentials.
 
 Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox: true`, therefore withholds its page and its `tx:` name, not its files.
 
-There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front.
+There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. They can also send requests to every origin a served face may reach, with the stored credentials; where one declares `true`, that is any address the server's machine can reach. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front.
 
 ## Constraints
 
 - The standard marketplace is not a catalog. It lists no other marketplace and recommends none, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 - A page offers one version of React, and one of `tx:web`: those the running `web` carries.
-- A face reaches no other origin than the server's yet, except for pictures from the `images` origins declared, and nothing tells an open page that its plugin was updated.
+- Nothing tells an open page that its plugin was updated.
+- The relay offers no cookies, no WebSockets and no streamed request bodies.
 - The server speaks plain HTTP. TLS and signing in belong to a proxy.
 
 ## Open Questions
@@ -231,10 +259,12 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Plugin System](../plugin-system/)
 - [Updates](../updates/)
 - [Theming](../theming/)
+- [Config](../config/)
 - [UI](../ui/)
 - [Change 0095: Ship a Standard Marketplace](../../changes/0095-ship-a-standard-marketplace.md)
 - [Change 0096: Vendor React](../../changes/0096-vendor-react.md)
 - [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
+- [Change 0098: Relay Requests of Web Faces](../../changes/0098-relay-requests-of-web-faces.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -244,3 +274,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-25 | Initial spec: the standard marketplace and its launcher | [0095-ship-a-standard-marketplace](../../changes/0095-ship-a-standard-marketplace.md) |
 | 2026-12-25 | The marketplace carries React as ES modules, its type declarations in a generated file, and a record of both | [0096-vendor-react](../../changes/0096-vendor-react.md) |
 | 2026-12-25 | The server, its addresses, the page, the face contract with `tx:web` and the global `tx`, and trust | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
+| 2026-12-25 | `tx.fetch` in a face goes through the server, held to the declared origins, with credentials the server keeps; `tx.storage` in a face keeps values in the browser | [0098-relay-requests-of-web-faces](../../changes/0098-relay-requests-of-web-faces.md) |
