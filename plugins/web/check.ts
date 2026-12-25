@@ -1,8 +1,9 @@
 import { read } from "./address.ts";
 import { json, reason, STATUS } from "./answers.ts";
+import { address } from "./catalog.ts";
 import { compiles, served } from "./files.ts";
 import { file, type Installed, type Plugin, revision, serves, state } from "./installed.ts";
-import { address, offers } from "./page.ts";
+import { offers } from "./page.ts";
 
 const MOST = 1000;
 const OWN = "tx:";

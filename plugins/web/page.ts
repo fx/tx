@@ -1,11 +1,11 @@
 import { STATUS } from "./answers.ts";
+import { address, served } from "./catalog.ts";
 import { html } from "./documents.ts";
-import { type Plugin, revision } from "./installed.ts";
+import type { Installed, Plugin } from "./installed.ts";
 import { allowing } from "./policy.ts";
 import { base64, digest } from "./sha256.ts";
 import { escaped } from "./shell/wire.ts";
 
-const RESERVED = /[%?#\\\t\n\r]/gu;
 const UNSAFE = /[<\u0080-\u{10ffff}]/gu;
 
 const MODULES = {
@@ -19,9 +19,6 @@ const MODULES = {
 const CAPABILITIES = ["browse", "clipboard", "fetch", "plugins", "storage"];
 
 const inert = (value: unknown): string => JSON.stringify(value).replace(UNSAFE, escaped);
-
-const address = ({ marketplace }: Plugin, path: string): string =>
-  `/-/m/${marketplace.name}/${revision(marketplace)}/${path.replace(RESERVED, encodeURIComponent)}`;
 
 const inside = (shell: string, path: string): string => `/-/shell/${shell}/${path}`;
 
@@ -39,7 +36,12 @@ const offers = (
   return new Map([...offered, ...modules]);
 };
 
-const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer => {
+const face = (
+  installed: Installed,
+  plugin: Plugin,
+  used: readonly Plugin[],
+  shell: string,
+): Answer => {
   const imports = inert({ imports: Object.fromEntries(offers(plugin, used, shell)) });
   const styles = used.flatMap((user) => user.styles.map((path) => address(user, path)));
   const page = {
@@ -53,6 +55,9 @@ const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer =>
         (name === "fetch" && used.some(({ capabilities }) => capabilities.includes(name))),
     ),
     styles: [...new Set([inside(shell, "shell/shell.css"), ...styles])],
+    shown: used
+      .filter(({ module }) => module !== "")
+      .map((user) => ({ name: user.name, face: served(installed, user) })),
   };
   const hash = base64(digest(Uint8Array.from(imports, (character) => character.charCodeAt(0))));
   return html({
@@ -69,4 +74,4 @@ const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer =>
   });
 };
 
-export { address, face, offers };
+export { face, offers };

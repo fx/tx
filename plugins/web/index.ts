@@ -1,11 +1,12 @@
 import { read } from "./address.ts";
-import { json, plain, reason, STATUS, sealed } from "./answers.ts";
+import { plain, reason, STATUS, sealed } from "./answers.ts";
 import { check } from "./check.ts";
 import { planned } from "./credentials.ts";
 import { faces as list, refusal } from "./documents.ts";
+import { events } from "./events.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
-import { directory, faces, type Installed, listing, serves, state } from "./installed.ts";
+import { faces, type Installed, type Listing, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
 import { face } from "./page.ts";
 import { relay } from "./relay.ts";
@@ -27,7 +28,7 @@ const start = (installed: Installed): Answer => {
 const page = (installed: Installed, plugin: string, at: string): Answer => {
   const found = state(installed, plugin);
   if (found.status === STATUS.served) {
-    return face(found.face, found.used, at);
+    return face(installed, found.face, found.used, at);
   }
   return refusal(found.status, plugin, found.lines);
 };
@@ -42,7 +43,8 @@ const methods = (kind: string): string => {
 const answered = async (
   request: Incoming,
   files: Files,
-  installed: () => Promise<Installed>,
+  installed: Listing,
+  err: Invocation["err"],
 ): Promise<Answer> => {
   const address = read(request.url);
   const allow = methods(address.kind);
@@ -52,22 +54,22 @@ const answered = async (
   }
   switch (address.kind) {
     case "start":
-      return start(await installed());
+      return start(await installed.latest());
     case "face":
-      return page(await installed(), address.plugin, (await files).at);
+      return page(await installed.latest(), address.plugin, (await files).at);
     case "file":
-      if (serves(await installed(), address.marketplace, address.revision)) {
+      if (serves(await installed.latest(), address.marketplace, address.revision)) {
         return served(address.marketplace, address.revision, address.path);
       }
       return plain(STATUS.missing, "no marketplace with a served face is at this address");
     case "check": {
-      const [now, { at, updated }] = await Promise.all([installed(), files]);
+      const [now, { at, updated }] = await Promise.all([installed.latest(), files]);
       return check(now, address.plugin, at, updated(now));
     }
     case "fetch":
-      return relay(request, address.plugin, await installed());
-    case "plugins":
-      return json(STATUS.served, directory(await installed()));
+      return relay(request, address.plugin, await installed.latest());
+    case "events":
+      return events(request, installed, err);
     case "shell":
       return (await files).answer(address.revision, address.path);
     case "malformed":
@@ -98,7 +100,8 @@ const serve = async (invocation: Invocation): Promise<number> => {
     return misused(invocation, options.problem);
   }
   const installed = listing();
-  const files = installed()
+  const files = installed
+    .latest()
     .then(shell)
     .catch((error: unknown) => {
       throw new Error(`the files of web cannot be read: ${reason(error)}`, { cause: error });
@@ -106,7 +109,10 @@ const serve = async (invocation: Invocation): Promise<number> => {
   files.catch(() => undefined);
   const answer = async (request: Incoming): Promise<Answer> => {
     try {
-      return sealed(refused(request, options.hosts) ?? (await answered(request, files, installed)));
+      return sealed(
+        refused(request, options.hosts) ??
+          (await answered(request, files, installed, invocation.err)),
+      );
     } catch (error) {
       invocation.err(`tx web: ${reason(error)}\n`);
       return sealed(plain(STATUS.failed, "tx web failed to answer; its error output says why"));

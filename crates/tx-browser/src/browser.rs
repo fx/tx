@@ -298,6 +298,30 @@ impl Browser {
             .map(drop)
     }
 
+    pub fn clear(&mut self) -> Result<(), String> {
+        let started = Instant::now();
+        loop {
+            let found = self.call(None, "Target.getTargets", &json!({}))?;
+            let pages: Vec<&Value> = found["targetInfos"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|page| page["type"] == "page" && page["url"] != "about:blank")
+                .collect();
+            if pages.is_empty() {
+                return Ok(());
+            }
+            if started.elapsed() > STARTUP {
+                return Err(format!("the browser did not close {pages:?}"));
+            }
+            for page in pages {
+                let target = json!({ "targetId": page["targetId"] });
+                drop(self.call(None, "Target.closeTarget", &target));
+            }
+            thread::sleep(STEP);
+        }
+    }
+
     pub fn click(&mut self, session: &str) -> Result<(), String> {
         for kind in ["mousePressed", "mouseReleased"] {
             self.call(

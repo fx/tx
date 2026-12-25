@@ -10,6 +10,7 @@ use crate::fixtures::write;
 pub const VIOLATIONS: &str = "globalThis.violations = []; addEventListener(\"securitypolicyviolation\", ({ effectiveDirective, blockedURI }) => { violations.push(`${effectiveDirective} ${blockedURI}`); });";
 pub const INTERCEPTED: &str = "globalThis.intercepted = 0; { const { intercept } = NavigateEvent.prototype; NavigateEvent.prototype.intercept = function (options) { intercepted += 1; intercept.call(this, options); }; }";
 pub const CONCEALABLE: &str = "{ let hidden = false; Object.defineProperties(Document.prototype, { hidden: { get: () => hidden }, visibilityState: { get: () => hidden ? \"hidden\" : \"visible\" } }); globalThis.conceal = (given) => { hidden = given; document.dispatchEvent(new Event(\"visibilitychange\")); }; }";
+pub const STREAMS: &str = "{ const made = []; globalThis.EventSource = class extends EventSource { constructor(address) { super(globalThis.elsewhere ?? address); made.push(this); this.addEventListener(\"message\", ({ data }) => { globalThis.heard = data; }); } }; globalThis.streams = () => made.map(({ readyState }) => readyState); }";
 pub const CLOCK: &str = "{ const [set, clear] = [setTimeout, clearTimeout]; const waiting = new Map(); let [now, next] = [0, -1]; performance.now = () => now; globalThis.setTimeout = (run, ms = 0, ...given) => { if (ms < 1000) { return set(run, ms, ...given); } next -= 1; waiting.set(next, { run: () => run(...given), left: ms }); return next; }; globalThis.clearTimeout = (id) => { waiting.delete(id); clear(id); }; globalThis.waits = () => [...waiting.values()].map(({ left }) => left); globalThis.advance = (ms) => { now += ms; for (const [id, timer] of [...waiting]) { timer.left -= ms; if (timer.left <= 0) { waiting.delete(id); timer.run(); } } }; }";
 pub const SHOWN: &str = "document.querySelector(\"#tx-root\")?.innerText ?? null";
 pub const AWKWARD: &str = "base/[id] a+b,'(c)^|~;=@$&!%41#?\t\u{e9}\u{1f600}.ts";
@@ -118,7 +119,7 @@ const MOUNTED: &str = r#"export default () => {
 };
 "#;
 
-fn git(directory: &Path, arguments: &[&str]) -> Result<(), String> {
+pub fn git(directory: &Path, arguments: &[&str]) -> Result<(), String> {
     let output = Command::new("git")
         .args([
             "-c",
@@ -141,6 +142,12 @@ fn git(directory: &Path, arguments: &[&str]) -> Result<(), String> {
     ))
 }
 
+pub fn committed(root: &Path) -> Result<(), String> {
+    git(root, &["init", "--quiet"])?;
+    git(root, &["add", "--all"])?;
+    git(root, &["commit", "--quiet", "-m", "faces"])
+}
+
 fn uncommitted(root: &Path) -> Result<(), String> {
     let partial = root.join("data/tx/marketplaces/partial");
     let declared = json!({ "plugins": [
@@ -151,9 +158,7 @@ fn uncommitted(root: &Path) -> Result<(), String> {
         declared.to_string().as_bytes(),
     )?;
     write(&partial.join("mounted.tsx"), MOUNTED.as_bytes())?;
-    git(&partial, &["init", "--quiet"])?;
-    git(&partial, &["add", "--all"])?;
-    git(&partial, &["commit", "--quiet", "-m", "faces"])?;
+    committed(&partial)?;
     write(&partial.join("gone.css"), b"")
 }
 
