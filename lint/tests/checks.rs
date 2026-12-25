@@ -339,6 +339,40 @@ fn every_gh_api_command_in_a_workflow_run_is_checked_for_pagination() {
     );
 }
 
+const POLLS: &str = r#"jobs:
+  release:
+    steps:
+      - run: |
+          set -euo pipefail
+          for number in $NUMBERS; do
+            id=$(gh api "/repos/${{ github.repository }}/pulls/${number}" --jq .id)
+            for _ in {1..30}; do
+              sha=$(gh api "/repos/${{ github.repository }}/actions/runs/${id}" --jq .head_sha) || sha=""
+              sleep 10
+            done
+          done
+"#;
+
+#[test]
+fn an_unguarded_gh_read_in_a_polling_loop_of_a_workflow_run_fails_the_project_rules() {
+    let repository = Repository::with_rules()
+        .write("old/legacy.rs", "")
+        .write(".github/workflows/polls.yml", POLLS);
+    assert_eq!(repository.check("rules"), (Verdict::Pass, String::new()));
+    let repository = repository.write(
+        ".github/workflows/polls.yml",
+        &POLLS.replace(" || sha=\"\"", ""),
+    );
+    let (verdict, report) = repository.check("rules");
+    assert_eq!(verdict, Verdict::Fail);
+    assert_eq!(report.lines().count(), 1, "{report}");
+    assert!(
+        report.starts_with(".github/workflows/polls.yml:9:"),
+        "{report}"
+    );
+    assert!(report.contains("error[project-polling-read]"), "{report}");
+}
+
 #[test]
 fn a_workflow_run_folded_or_quoted_fails_the_project_rules() {
     let repository = Repository::with_rules().write("old/legacy.rs", "").write(

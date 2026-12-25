@@ -1,0 +1,130 @@
+id: project-polling-read
+valid:
+  - |
+    for _ in {1..30}; do
+      sha=$(gh api "/repos/${GH_REPO}/actions/runs/${id}" --jq .head_sha) && break
+      sleep 10
+    done
+  - |
+    for _ in {1..30}; do
+      sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha) || sha=""
+      [[ "$sha" == "$expected" ]] && break
+      sleep 10
+    done
+  - |
+    for _ in {1..30}; do
+      [[ -n "$id" ]] && sha=$(gh api "/repos/${GH_REPO}/actions/runs/${id}" --jq .head_sha) || sha=""
+      sleep 10
+    done
+  - |
+    for _ in {1..30}; do
+      sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha || true)
+      sleep 10
+    done
+  - |
+    until state=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .state); do
+      sleep 10
+    done
+  - |
+    while true; do
+      if state=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .state); then
+        break
+      elif state=$(gh pr view 7 --json state --jq .state); then
+        break
+      fi
+      if ! state=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .state); then
+        sleep 10
+      fi
+    done
+  - |
+    for _ in {1..30}; do
+      { sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha); } || sha=""
+      sleep 10
+    done
+  - |
+    for number in $numbers; do
+      id=$(gh api "/repos/${GH_REPO}/pulls/${number}" --jq .id)
+      for _ in {1..30}; do
+        sha=$(gh api "/repos/${GH_REPO}/actions/runs/${id}" --jq .head_sha) && break
+        sleep 10
+      done
+    done
+  - |
+    for ((index = 0; index < count; index++)); do
+      id=$(gh api "/repos/${GH_REPO}/pulls/${index}" --jq .id)
+      while sleep 10; do
+        break
+      done
+    done
+  - |
+    for _ in {1..30}; do
+      for number in $numbers; do
+        sha=$(gh api "/repos/${GH_REPO}/pulls/${number}" --jq .head.sha) || sha=""
+      done
+      sleep 10
+    done
+  - |
+    for number in $numbers; do
+      sha=$(gh api "/repos/${GH_REPO}/pulls/${number}" --jq .head.sha)
+    done
+    sleep 10
+  - |
+    sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha)
+    for _ in {1..30}; do
+      now=$(date +%s)
+      echo "sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha)"
+      sleep 10
+    done
+  - |
+    for number in $numbers; do
+      sha=$(gh api "/repos/${GH_REPO}/pulls/${number}" --jq .head.sha)
+      echo "sleep 10"
+    done
+invalid:
+  - |
+    for _ in {1..30}; do
+      sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha)
+      [[ "$sha" == "$expected" ]] && break
+      sleep 10
+    done
+  - |
+    while true; do
+      sha="$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha)"
+      sleep 10
+    done
+  - |
+    until [[ "$state" == closed ]]; do
+      state=$(gh pr view 7 --json state --jq .state 2>/dev/null)
+      sleep 10
+    done
+  - |
+    while sleep 10; do
+      state=$(gh pr view 7 --json state | jq -r .state)
+    done
+  - |
+    for ((try = 0; try < 30; try++)); do
+      if [[ -z "$sha" ]]; then
+        sha=$(gh api "/repos/${GH_REPO}/pulls/7" --jq .head.sha)
+      else
+        sleep 10
+      fi
+    done
+  - |
+    for _ in {1..30}; do
+      [[ -n "$id" ]] && sha=$(gh api "/repos/${GH_REPO}/actions/runs/${id}" --jq .head_sha)
+      sleep 10
+    done
+  - |
+    for _ in {1..30}; do
+      case "$state" in
+        open) sha=$(gh api "/repos/${GH_REPO}/git/ref/heads/main" --jq .object.sha) ;;
+      esac
+      [[ "$sha" == "$expected" ]] && break || sleep 10
+    done
+  - |
+    for number in $numbers; do
+      for _ in {1..30}; do
+        sha=$(gh api "/repos/${{ github.repository }}/pulls/${number}" --jq .head.sha)
+        sleep 10
+      done
+    done
