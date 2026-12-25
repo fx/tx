@@ -53,7 +53,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         released,
     ),
     (
-        "a command that the face replaces or withdraws as the focus comes back is run as it then is, or not at all",
+        "a command that the face changes as the focus comes back is run as it then is, or not at all, and one is run though the field no longer has a selection",
         replaced,
     ),
     (
@@ -482,6 +482,7 @@ fn replaced(context: &mut Context<'_>) -> Result<(), String> {
     for (command, change, ran) in [
         ("count", "setCount(7)", json!(["count 7"])),
         ("extra", "setExtra(false)", json!([])),
+        ("count", "field.type = \"number\"", json!(["count 7"])),
     ] {
         face.summons()?;
         face.types(command)?;

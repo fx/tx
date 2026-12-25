@@ -7,7 +7,11 @@ const field = (): (() => void) | undefined => {
   if (selectionStart === null) {
     return undefined;
   }
-  return () => at.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
+  return () => {
+    if (at.selectionStart !== null) {
+      at.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
+    }
+  };
 };
 
 export const remembered = (): (() => void) => {
