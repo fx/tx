@@ -16,7 +16,7 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
     let library = sandbox.cloned(
         "library",
         &format!(
-            r#"{{"name": "base", "web": {{"module": "./x/../a+b</script>\u00e9?.ts", "styles": ["shared.css", "base #1.css"]}}, {provides}}},
+            r#"{{"name": "base", "web": {{"module": "./x/../a+b</script>\u00e9?.ts", "styles": ["shared.css", "base\t\n\r #1.css"]}}, {provides}}},
                {{"name": "widgets", "web": {{"module": "widgets.ts", "styles": ["widgets.css"]}}, "uses": {{"base": "^1.0.0", "tool": "^1.0.0"}}, {provides}}},
                {{"name": "tool", "entry": "tool.ts", {provides}}},
                {{"name": "unused", "web": "widgets.ts", {provides}}}"#
@@ -27,7 +27,7 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
             ("tool.ts", ""),
             ("x/tool.ts", ""),
             ("shared.css", ""),
-            ("base #1.css", ""),
+            ("base\t\n\r #1.css", ""),
             ("widgets.css", ""),
         ],
     );
@@ -67,7 +67,7 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
             "styles": [
                 own("shell/shell.css"),
                 offered("shared.css"),
-                offered("base %231.css"),
+                offered("base%09%0A%0D %231.css"),
                 offered("widgets.css"),
                 format!("/-/m/tools/{tools}/notes.css"),
             ],

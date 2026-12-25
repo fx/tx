@@ -4,7 +4,7 @@ import { type Plugin, revision } from "./installed.ts";
 import { allowing } from "./policy.ts";
 import { base64, digest } from "./sha256.ts";
 
-const RESERVED = /[%?#\\]/gu;
+const RESERVED = /[%?#\\\t\n\r]/gu;
 const UNSAFE = /[<\u0080-\u{10ffff}]/gu;
 const HEX = 16;
 const DIGITS = 4;
