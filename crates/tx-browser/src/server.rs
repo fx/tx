@@ -56,6 +56,9 @@ pub const WHOLE_SIZE: usize = 64 * 1024 * 1024;
 pub const DROPPED: &str = "/tools/tx/capability/dropped";
 pub const TORN: &str = "/tools/tx/capability/torn";
 pub const TEAR: &str = "/tools/tx/capability/tear";
+pub const TINY: &str = "/tools/tx/capability/tiny";
+pub const TINY_SIZE: usize = 2 * tx_plugin::HELD_CHUNKS;
+pub const NUDGE: &str = "/tools/tx/capability/nudge";
 pub const RELEASE: &str = "/tools/tx/capability/release";
 pub const PIECES: [&[u8]; 4] = [b"caf\xc3", b"\xa9 one ", b"two ", b"three"];
 const CHUNK: usize = 64 * 1024;
@@ -271,6 +274,26 @@ fn torn(stream: &mut TcpStream, streams: &Streams) {
     }
 }
 
+fn tiny(stream: &mut TcpStream, streams: &Streams) {
+    drop(stream.set_nodelay(true));
+    if stream.write_all(STREAMED.as_bytes()).is_err() {
+        return;
+    }
+    let body = placed(0);
+    let mut bytes = body.chunks(1).take(TINY_SIZE).enumerate();
+    let written = bytes.all(|(index, byte)| {
+        let asked = index == 0 || waited(streams, TINY, index - 1);
+        let written = asked && stream.write_all(&framed(byte)).is_ok();
+        if written {
+            record(streams, TINY, |tiny| tiny.sent += 1);
+        }
+        written
+    });
+    if written && stream.write_all(b"0\r\n\r\n").is_ok() {
+        record(streams, TINY, |tiny| tiny.ended = true);
+    }
+}
+
 fn burst(stream: &mut TcpStream, streams: &Streams) {
     let first = stream.write_all(STREAMED.as_bytes()).is_ok()
         && stream.write_all(&framed(b"first ")).is_ok();
@@ -362,6 +385,11 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
         TEAR => {
             record(streams, TORN, |torn| torn.released += 1);
             return respond(&mut stream, "200 OK", "text/plain", b"torn", "");
+        }
+        TINY => return tiny(&mut stream, streams),
+        NUDGE => {
+            record(streams, TINY, |tiny| tiny.released += 1);
+            return respond(&mut stream, "200 OK", "text/plain", b"nudged", "");
         }
         BURST => return burst(&mut stream, streams),
         RELEASE => {

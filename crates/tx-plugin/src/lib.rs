@@ -67,7 +67,7 @@ pub use capability::{
     SpawnRequest, Target, browsed_again, is_redirect, joined, listing, origin, oversized_clipboard,
     undeclared, unentered, unopenable, unowned, unprovided,
 };
-pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
+pub use chunk::{CHUNK_BOUND, HELD_BOUND, HELD_CHUNKS, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};

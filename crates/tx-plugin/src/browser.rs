@@ -28,7 +28,7 @@ use crate::{
         Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate,
         MARKETPLACES, Origins, PluginInfo, SpawnRequest, Target, UNKNOWN, joined, listing, origin,
     },
-    chunk::{HELD_BOUND, Splitter},
+    chunk::{HELD_BOUND, HELD_CHUNKS, Piece, Splitter},
     flow::{Arrival, Arrivals, Flow, Tapped, ended, opened},
     output::{Output, Respond},
     sleep::{Clock, Sleeps},
@@ -259,6 +259,7 @@ async fn fetched(request: FetchRequest, bound: u64) -> Result<Delivery, String> 
 struct Tap {
     controller: AbortController,
     held: Cell<u64>,
+    queued: Cell<usize>,
     failed: Cell<bool>,
     waker: Cell<Option<Waker>>,
 }
@@ -275,7 +276,12 @@ impl Tap {
         self.waker.take().into_iter().for_each(Waker::wake);
     }
 
+    fn queued(&self) {
+        self.queued.set(self.queued.get().saturating_add(1));
+    }
+
     fn taken(&self, bytes: u64) {
+        self.queued.set(self.queued.get().saturating_sub(1));
         self.held.set(self.held.get().saturating_sub(bytes));
         self.waker.take().into_iter().for_each(Waker::wake);
     }
@@ -290,7 +296,7 @@ impl Tap {
             if self.controller.signal().aborted() {
                 return Poll::Ready(None);
             }
-            if self.held.get() < bound {
+            if self.held.get() < bound && self.queued.get() < HELD_CHUNKS {
                 return Poll::Ready(Some(()));
             }
             self.waker.set(Some(context.waker().clone()));
@@ -316,6 +322,11 @@ impl Stream {
         );
     }
 
+    fn piece(&self, piece: Piece) {
+        self.tap.queued();
+        self.part(Flow::Part, Ok(piece.delivery()));
+    }
+
     async fn opened(&self, request: &FetchRequest) -> Result<Response, String> {
         let init =
             prepared(request).map_err(|error| in_transit(&request.url, &described(&error)))?;
@@ -333,7 +344,7 @@ impl Stream {
                 |name: &str| Reflect::get(&read, &JsValue::from_str(name)).unwrap_or_default();
             if field("done").as_bool().unwrap_or(true) {
                 if let Some(piece) = splitter.finish() {
-                    self.part(Flow::Part, Ok(piece.delivery()));
+                    self.piece(piece);
                 }
                 self.part(Flow::Ended, Ok(ended()));
                 return Ok(());
@@ -341,7 +352,7 @@ impl Stream {
             let chunk = Uint8Array::new(&field("value"));
             self.tap.arrived(chunk.length());
             for piece in splitter.push(&chunk.to_vec()) {
-                self.part(Flow::Part, Ok(piece.delivery()));
+                self.piece(piece);
             }
         }
         Ok(())
@@ -764,6 +775,7 @@ impl Page {
         let tap = Rc::new(Tap {
             controller,
             held: Cell::new(0),
+            queued: Cell::new(0),
             failed: Cell::new(false),
             waker: Cell::default(),
         });

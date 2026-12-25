@@ -510,6 +510,7 @@ tx.mount({
     if (key.key === "w") return follow("waited", "SILENT", 0).catch(failed("waited"));
     if (key.key === "h") return holding("FLOOD");
     if (key.key === "i") return holding("WHOLE");
+    if (key.key === "o") return holding("TINY");
     if (key.key === "d") return holding("DROPPED");
     if (key.key === "e") return holding("TORN");
     if (key.key === "m") return stepped("torn");
@@ -1793,6 +1794,7 @@ impl Deployment {
             .replace("FLOOD", crate::server::FLOOD.trim_start_matches('/'))
             .replace("WHOLE", crate::server::WHOLE.trim_start_matches('/'))
             .replace("TORN", crate::server::TORN.trim_start_matches('/'))
+            .replace("TINY", crate::server::TINY.trim_start_matches('/'))
             .replace("DROPPED", crate::server::DROPPED.trim_start_matches('/'))
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'))

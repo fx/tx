@@ -4,6 +4,7 @@ use crate::capability::Delivery;
 
 pub const CHUNK_BOUND: usize = 64 * 1024;
 pub const HELD_BOUND: u64 = 4 * 1024 * 1024;
+pub const HELD_CHUNKS: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {

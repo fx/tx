@@ -17,9 +17,9 @@ use std::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
-    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Engine, Grant, HELD_BOUND, HOPS,
-    Invocation, Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Routed, Streams, Terminal,
-    block_on,
+    CHUNK_BOUND, Clock, Desktop, DesktopIsolate, Ending, Engine, Grant, HELD_BOUND, HELD_CHUNKS,
+    HOPS, Invocation, Isolate, Limits, Notify, Offer, Origins, Plugin, Reply, Routed, Streams,
+    Terminal, block_on,
 };
 
 const SOURCE: &str = r#"
@@ -199,6 +199,12 @@ impl Posts {
         while self.count.load(Ordering::SeqCst) < count {
             self.woken();
         }
+    }
+
+    fn rest_at(&self, count: u64) {
+        self.reach(count);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(self.count.load(Ordering::SeqCst), count);
     }
 }
 
@@ -800,6 +806,29 @@ fn a_server_faster_than_the_plugin_is_held_back_and_its_whole_body_is_read() {
     }
     assert_eq!(rig.result("check"), json!({ "ok": BODY }));
     assert_eq!(source.settled(), Heard::Poured);
+}
+
+#[test]
+fn a_server_sending_tiny_chunks_is_read_only_while_few_enough_wait_for_the_plugin() {
+    let source = streaming();
+    let mut rig = Rig::new(fetching(&source.origin));
+    opened(&mut rig, &source);
+    let mut body = placed(0);
+    body.truncate(4 * HELD_CHUNKS);
+    let texts: Vec<String> = body
+        .iter()
+        .map(|byte| char::from(*byte).to_string())
+        .collect();
+    source.say(Say::Raw(body.chunks(1).flat_map(chunk).collect()));
+    source.say(Say::End);
+    let full = 1 + u64::try_from(HELD_CHUNKS).expect("a count");
+    rig.posts.rest_at(full);
+    for (text, posts) in texts.iter().zip(full + 1..).take(3) {
+        assert_eq!(rig.act(&json!({ "next": true })), piece(text));
+        rig.posts.rest_at(posts);
+    }
+    assert_eq!(rig.act(&json!({ "loop": 0 })), json!({ "ok": texts[3..] }));
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
 }
 
 fn parked() -> (Source, Rig) {
