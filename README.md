@@ -95,13 +95,13 @@ Every tool is pinned in `mise.toml`. On Linux, run `./script/linux` first to ins
 mise run check
 ```
 
-It checks formatting, Clippy, the TypeScript and CSS linters, the Bash formatter and linter (shfmt and ShellCheck), plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, and the web bundle in headless Chromium under WebGPU and WebGL 2 with its size held to `web/size.json`. Read [AGENTS.md](AGENTS.md) before contributing.
+It checks formatting, Clippy, the TypeScript and CSS linters, the Bash formatter and linter (shfmt and ShellCheck), plugin type checking, file classification, the ban on comments and suppressions, the project lint rules, the vendored React files against their record, every test with 100% line and function coverage outside the renderer and the browser harness, dependency advisories, npm's for React included, and the web bundle and React in headless Chromium under WebGPU and WebGL 2 with the bundle's size held to `web/size.json`. Read [AGENTS.md](AGENTS.md) before contributing.
 
 The repository:
 
 ```text
 crates/     Rust host: runtime, capabilities, marketplaces, command line, renderer, shell, web target, tools
-plugins/    plugin API declarations (plugins/api/tx.d.ts), the launcher (plugins/launcher) and the demonstration marketplace (plugins/demo)
+plugins/    plugin API declarations (plugins/api/tx.d.ts), the launcher (plugins/launcher), the vendored React (plugins/web) and the demonstration marketplace (plugins/demo)
 .tx/        the manifest that makes this repository a marketplace
 web/        page shell and worker bootstrap for the web target
 assets/     the bundled font and its licence

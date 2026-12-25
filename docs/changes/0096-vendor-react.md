@@ -5,7 +5,7 @@
 Carry React in the standard marketplace as ES modules a browser loads directly, each holding npm's file unchanged, and its type declarations in one file generated from npm's, with a record that an offline check compares them to. Implements [Web Faces: React](../specs/web-faces/index.md#react).
 
 **Spec:** [Web Faces](../specs/web-faces/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0095
 
 ## Motivation
@@ -41,9 +41,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 `plugins/web/react/` holds one file each for `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client` and `scheduler`, which the last of them needs. A file begins with a short prelude: `import` lines for the other vendored files it asks for, and the `module`, `exports` and `require` that CommonJS code expects, `require` answering only those names. npm's production file follows, untouched. An epilogue exports its names and a default. `vendor.json` beside them is the record.
 
-`plugins/web/types/react.d.ts` holds `@types/react`, `@types/react-dom` and `csstype`, each inside a `declare module` for the name it is imported by. They cannot be wrapped unchanged. The generator drops `export as namespace`, which an ambient module may not have, `declare` inside the wrapper and reference paths, and a re-export by relative path names the module instead. The record therefore holds the integrity of each package and the digest of the generated file.
+`plugins/web/types/react.d.ts` holds `@types/react`, `@types/react-dom` and `csstype`, each inside a `declare module` for the name it is imported by. They cannot be wrapped unchanged. The generator drops `export as namespace`, which an ambient module may not have, `declare` inside the wrapper and reference paths, whose file it carries at the top level instead, and a re-export by relative path names the module instead. The record therefore holds the integrity of each package and the digest of the generated file.
 
-A `mise` task downloads the packages the record names, checks their integrity and writes the files. The offline check derives prelude and epilogue from the record, compares them, and compares the digest of what lies between; for the declarations it compares the digest of the whole file. That they still follow from npm's is checked by the task, which generates them again and compares. Both are Rust, in one of the existing tool crates. The generated files are listed by name in `lint/files.toml` as excluded, with the reason.
+A `mise` task downloads the packages the record names, checks their integrity and writes the files. To update React, edit the versions and integrities in the record and run `mise run vendor:react`, which fills in the rest and says which files changed. The offline check derives prelude and epilogue from the record, compares them, and compares the digest of what lies between; for the declarations it compares the digest of the whole file. That they still follow from npm's is checked by the task, which generates them again and compares. Both are Rust, in one of the existing tool crates. The advisory lookup is a third command there. Any advisory fails it unless `accepted` in the record names the advisory's address with a reason, and so does a lookup that gets no usable answer, since that is not an answer of none; it says which of the two happened. The generated files are listed by name in `lint/files.toml` as excluded, with the reason.
 
 ### Decisions
 
@@ -61,7 +61,7 @@ A `mise` task downloads the packages the record names, checks their integrity an
 
 ## Tasks
 
-- [ ] React, one pull request: the task that writes the files, the record and the offline check with its tests; the five modules and the declarations; the advisory lookup; the browser test beside `check:web`. The plugin `web` does not enter the manifest yet
+- [x] React, one pull request: the task that writes the files, the record and the offline check with its tests; the five modules and the declarations; the advisory lookup; the browser test beside `check:web`. The plugin `web` does not enter the manifest yet
 
 ## References
 
