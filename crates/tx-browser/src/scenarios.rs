@@ -838,7 +838,10 @@ fn drawn(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 
 const TURN: [char; 4] = ['◐', '◓', '◑', '◒'];
 const TURNING_FOR: Duration = Duration::from_secs(3);
-const UNAMBIGUOUS: u128 = 375;
+const TURNING_AT_LEAST: Duration = Duration::from_millis(2500);
+const GLYPHS: u128 = 4;
+const TURNED_EVERY: u128 = 125;
+const PUBLISHED_WITHIN: u128 = 500;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
@@ -846,35 +849,71 @@ const POLLED_FOR: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(50);
 const LEAST_POLLS: u128 = 5;
 
-fn phase(glyph: char) -> Option<usize> {
-    TURN.iter().position(|turn| *turn == glyph)
+fn phase(glyph: char) -> Option<u128> {
+    TURN.iter()
+        .zip(0..)
+        .find_map(|(turn, at)| (*turn == glyph).then_some(at))
 }
 
-fn forward(from: char, to: char, elapsed: u128) -> bool {
-    match (phase(from), phase(to)) {
-        (Some(from), Some(to)) => {
-            let step = (to + TURN.len() - from) % TURN.len();
-            step == 1 || step == 2 || (step == 3 && elapsed >= UNAMBIGUOUS)
-        }
-        _ => false,
-    }
+struct Sight {
+    glyph: char,
+    seen: u128,
+    drawn_after: Option<u128>,
+    frame: u64,
 }
 
-fn timeline(seen: &[(u128, char, u64)]) -> String {
+fn least_steps(seen: &[Sight]) -> Option<u128> {
+    seen.windows(2)
+        .map(|pair| match pair {
+            [from, to] => Some((phase(to.glyph)? + GLYPHS - phase(from.glyph)?) % GLYPHS),
+            _ => None,
+        })
+        .sum()
+}
+
+fn onward(seen: &[Sight]) -> bool {
+    let timed = seen.get(1..).unwrap_or_default();
+    let Some((after, last)) = timed
+        .first()
+        .and_then(|first| first.drawn_after)
+        .zip(timed.last())
+    else {
+        return true;
+    };
+    least_steps(timed).is_some_and(|steps| {
+        steps.saturating_sub(1) * TURNED_EVERY < last.seen - after + PUBLISHED_WITHIN
+    })
+}
+
+fn every_glyph(seen: &[Sight]) -> bool {
+    TURN.iter()
+        .all(|glyph| seen.iter().any(|sight| sight.glyph == *glyph))
+}
+
+fn watched_enough(seen: &[Sight], now: u128) -> bool {
+    let watched = now - seen.first().map_or(0, |first| first.seen);
+    watched >= TURNING_FOR.as_millis()
+        || (watched >= TURNING_AT_LEAST.as_millis() && every_glyph(seen))
+}
+
+fn timeline(seen: &[Sight]) -> String {
     seen.iter()
-        .map(|(at, glyph, drawn)| format!("{glyph} at {at} ms (frame {drawn})"))
+        .map(|sight| {
+            format!(
+                "{} at {} ms (frame {})",
+                sight.glyph, sight.seen, sight.frame
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, String> {
+fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<Sight>, String> {
     let started = Instant::now();
-    let mut seen: Vec<(u128, char, u64)> = Vec::new();
-    let shown = |seen: &[(u128, char, u64)]| {
-        TURN.iter()
-            .all(|glyph| seen.iter().any(|(_, held, _)| held == glyph))
-    };
-    while started.elapsed() < TURNING_FOR && !shown(&seen) {
+    let mut seen: Vec<Sight> = Vec::new();
+    let mut sampled = None;
+    while !watched_enough(&seen, started.elapsed().as_millis()) {
+        let sampling = started.elapsed().as_millis();
         let screen = page
             .screen()?
             .ok_or("nothing is drawn while the spinner turns")?;
@@ -891,23 +930,25 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, Str
             .and_then(|row| row.chars().next())
             .filter(|glyph| phase(*glyph).is_some())
             .ok_or_else(|| format!("the spinner's cell holds no spinner: {:?}", screen.text))?;
-        if seen.last().map(|(_, held, _)| *held) != Some(glyph) {
-            seen.push((started.elapsed().as_millis(), glyph, drawn));
+        if seen.last().map(|sight| sight.glyph) != Some(glyph) {
+            seen.push(Sight {
+                glyph,
+                seen: started.elapsed().as_millis(),
+                drawn_after: sampled,
+                frame: drawn,
+            });
         }
+        sampled = Some(sampling);
         thread::sleep(SAMPLED);
     }
-    if !shown(&seen) {
+    if !every_glyph(&seen) {
         return Err(format!(
             "the spinner showed only {} in {} ms",
             timeline(&seen),
             TURNING_FOR.as_millis()
         ));
     }
-    let onward = seen.windows(2).all(|pair| match pair {
-        [(before, from, _), (after, to, _)] => forward(*from, *to, after - before),
-        _ => false,
-    });
-    if !onward {
+    if !onward(&seen) {
         return Err(format!("the spinner turned backward: {}", timeline(&seen)));
     }
     Ok(seen)
@@ -3260,4 +3301,155 @@ fn paged(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let outcome = unentered(context);
     context.deployment.offer(&[])?;
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sight, TURN, TURNED_EVERY, onward, watched_enough};
+
+    const BETWEEN_SAMPLES: u128 = 23;
+    const SAMPLES: u128 = 109;
+    const ONWARD: u128 = 1;
+    const BACKWARD: u128 = 3;
+
+    fn sight(glyph: char, seen: u128, drawn_after: Option<u128>) -> Sight {
+        Sight {
+            glyph,
+            seen,
+            drawn_after,
+            frame: 0,
+        }
+    }
+
+    fn sights(timeline: &[(char, u128)]) -> Vec<Sight> {
+        timeline
+            .iter()
+            .enumerate()
+            .map(|(index, (glyph, seen))| {
+                sight(*glyph, *seen, (index > 0).then(|| seen - BETWEEN_SAMPLES))
+            })
+            .collect()
+    }
+
+    fn steadily() -> impl Iterator<Item = u128> {
+        (0..SAMPLES).map(|sample| sample * BETWEEN_SAMPLES)
+    }
+
+    fn sampled(turn: u128, every: u128, samples: impl IntoIterator<Item = u128>) -> Vec<Sight> {
+        let mut seen: Vec<Sight> = Vec::new();
+        let mut before = None;
+        for at in samples {
+            let shown = usize::try_from(at / every * turn % 4).expect("a glyph's place");
+            if seen.last().map(|sight| sight.glyph) != Some(TURN[shown]) {
+                seen.push(sight(TURN[shown], at, before));
+            }
+            before = Some(at);
+        }
+        seen
+    }
+
+    #[test]
+    fn a_first_glyph_drawn_long_before_it_was_seen_turns_onward() {
+        for timeline in [
+            [('◓', 25), ('◐', 48), ('◓', 73), ('◑', 220), ('◒', 321)],
+            [('◒', 3), ('◑', 39), ('◒', 177), ('◐', 278), ('◓', 420)],
+            [('◑', 2), ('◓', 25), ('◑', 96), ('◒', 200), ('◐', 302)],
+            [('◐', 3), ('◒', 40), ('◐', 111), ('◓', 204), ('◑', 332)],
+        ] {
+            assert!(onward(&sights(&timeline)), "{timeline:?}");
+        }
+    }
+
+    #[test]
+    fn a_glyph_chosen_before_the_last_sample_without_it_turns_onward() {
+        assert!(onward(&[
+            sight('◒', 107, None),
+            sight('◐', 136, Some(130)),
+            sight('◒', 378, Some(355)),
+        ]));
+        assert!(onward(&[
+            sight('◒', 107, None),
+            sight('◐', 480, Some(470)),
+            sight('◒', 490, Some(480)),
+        ]));
+    }
+
+    #[test]
+    fn a_spinner_that_turns_onward_passes_however_long_the_stalls() {
+        assert!(onward(&sampled(ONWARD, TURNED_EVERY, steadily())));
+        for stall in [250, 375, 380, 499, 875, 1375] {
+            assert!(
+                onward(&sampled(
+                    ONWARD,
+                    TURNED_EVERY,
+                    (0..12).map(|index| index * stall)
+                )),
+                "{stall}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spinner_that_turns_backward_is_refused() {
+        assert!(!onward(&sampled(BACKWARD, TURNED_EVERY, steadily())));
+    }
+
+    #[test]
+    fn a_spinner_that_turns_backward_is_refused_across_three_stalls() {
+        let stalls = [400..650, 1000..1250, 1600..1850];
+        let samples = steadily().filter(|at| !stalls.iter().any(|stall| stall.contains(at)));
+        assert!(!onward(&sampled(BACKWARD, TURNED_EVERY, samples)));
+    }
+
+    #[test]
+    fn a_spinner_that_turns_backward_at_half_the_pace_is_refused() {
+        assert!(!onward(&sampled(BACKWARD, 2 * TURNED_EVERY, steadily())));
+    }
+
+    #[test]
+    fn a_first_probe_that_stalls_takes_nothing_from_the_time_watched() {
+        let stalled = |watched| {
+            steadily()
+                .map(|at| at + 2000)
+                .take_while(move |at| *at < watched)
+        };
+        let backward = |watched| sampled(BACKWARD, TURNED_EVERY, stalled(watched));
+        for now in [2500, 4499] {
+            assert!(!watched_enough(&backward(now), now), "{now}");
+        }
+        assert!(watched_enough(&backward(4500), 4500));
+        assert!(!onward(&backward(4500)));
+    }
+
+    #[test]
+    fn watching_ends_when_a_glyph_never_appears() {
+        for (seen, ends) in [(vec![], 3000), (vec![sight('◐', 2000, None)], 5000)] {
+            assert!(!watched_enough(&seen, ends - 1), "{ends}");
+            assert!(watched_enough(&seen, ends), "{ends}");
+        }
+    }
+
+    #[test]
+    fn the_steps_seen_need_more_than_the_time_of_all_but_one() {
+        let twelve_steps = |last| {
+            [
+                sight('◐', 0, None),
+                sight('◓', 123, Some(100)),
+                sight('◐', 200, Some(177)),
+                sight('◒', 300, Some(277)),
+                sight('◑', 400, Some(377)),
+                sight('◓', last, Some(last - BETWEEN_SAMPLES)),
+            ]
+        };
+        assert!(onward(&twelve_steps(976)));
+        assert!(!onward(&twelve_steps(975)));
+    }
+
+    #[test]
+    fn too_few_glyphs_to_time_are_not_refused() {
+        let timeline = [('◐', 0), ('◒', 125)];
+        for count in 0..=timeline.len() {
+            assert!(onward(&sights(&timeline[..count])), "{count}");
+        }
+    }
 }
