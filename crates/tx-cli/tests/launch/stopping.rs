@@ -241,7 +241,7 @@ fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
     }
 }
 
-const UNTIL_STOPPING: &str = "const stopping = (): boolean => {\n  try {\n    tx.clipboard.write(\"\");\n    return false;\n  } catch (error) {\n    return String(error).includes(\"tx is stopping the plugin\");\n  }\n};\nawait tx.exec({ program: \"cat\", args: [FIFO] });\nfor (let left = 1000; left > 0 && !stopping(); left -= 1) {\n  await tx.sleep(10);\n}\n";
+const UNTIL_STOPPING: &str = "const stopping = (): boolean => {\n  try {\n    tx.clipboard.write(\"\");\n    return false;\n  } catch (error) {\n    return String(error).includes(\"tx is stopping the plugin\");\n  }\n};\nawait tx.exec({ program: \"cat\", args: [FIFO] });\nfor (let left = 1000; !stopping(); left -= 1) {\n  if (left === 0) {\n    throw new Error(\"the stop did not begin\");\n  }\n  await tx.sleep(10);\n}\n";
 
 fn evaluating(tool: &str) -> (Sandbox, std::path::PathBuf) {
     let sandbox = Sandbox::new();
