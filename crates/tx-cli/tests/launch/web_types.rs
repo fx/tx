@@ -252,6 +252,18 @@ fn types_that_cannot_be_printed_are_reported() {
 }
 
 #[test]
+fn nothing_is_printed_when_one_of_the_two_files_is_missing() {
+    let (sandbox, _) = Sandbox::with_web();
+    let root = sandbox.data().join("tx/marketplaces/standard");
+    fs::remove_file(root.join("plugins/web/types/react.d.ts")).expect("the file goes");
+    committed(&root);
+    let ran = types(&sandbox, &[]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{ran:?}");
+    let said = "tx web: plugins/web/types/react.d.ts cannot be read: ";
+    assert!(ran.err.starts_with(said), "{ran:?}");
+}
+
+#[test]
 fn arguments_types_does_not_take_are_misuse() {
     let (sandbox, _) = Sandbox::with_web();
     for (args, said) in [
