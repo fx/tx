@@ -22,7 +22,7 @@ const list = (): void => {
         .map(({ name, description = "" }) => ({ cells: [name, description], value: name }));
       lines = [
         "No other plugin with a screen is installed.",
-        "Add a marketplace with tx marketplace add <source>, then press F8.",
+        "On the desktop, tx marketplace add <source> adds plugins. Then press F8.",
       ];
     },
     (error: unknown) => {

@@ -49,7 +49,7 @@ tx marketplace add fx/tx
 
 It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command is listed too, and opens as a diagnostic saying so.
 
-`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. It needs `tx` 3.4.0 or later.
+`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. It needs `tx` 3, from 3.4.0 on.
 
 ### Sources
 

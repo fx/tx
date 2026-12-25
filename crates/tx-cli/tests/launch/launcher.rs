@@ -114,6 +114,28 @@ fn typing_narrows_the_launcher_by_name_and_by_description_until_escape_clears_it
 }
 
 #[test]
+fn terms_from_the_name_and_the_description_narrow_the_launcher_together_in_either_order() {
+    let served = installed().serve(&[]);
+    for (typed, filter) in [
+        ("apple peels", "╚═ › apple peels  ═══╝"),
+        ("peels apple", "╚═ › peels apple  ═══╝"),
+    ] {
+        shows(&served, &EVERY);
+        served.ok(&["type", typed]);
+        shows(
+            &served,
+            &[
+                "╔═ Plugins ══════════╗",
+                "║ apple  Peels fruit ║",
+                filter,
+                HINTS,
+            ],
+        );
+        served.ok(&["key", "escape"]);
+    }
+}
+
+#[test]
 fn the_launcher_says_when_nothing_matches_and_enter_then_opens_nothing() {
     let served = installed().serve(&[]);
     shows(&served, &EVERY);
@@ -152,7 +174,7 @@ fn with_no_other_plugin_the_launcher_says_so_and_how_to_add_one_and_f8_lists_it(
         &served,
         &[
             "No other plugin with a screen is installed.",
-            "Add a marketplace with tx marketplace add <source>, then press F8.",
+            "On the desktop, tx marketplace add <source> adds plugins. Then press F8.",
         ],
     );
     served.sandbox.marketplace(

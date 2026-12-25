@@ -48,6 +48,8 @@ The root manifest lists `launcher` alone, with `plugins/launcher/index.ts` as it
 - **The range names released versions.** [Web Faces: Why the Range Names Released Versions](../specs/web-faces/index.md#why-the-range-names-released-versions) gives the reason.
 - **The demonstration keeps its launcher.** It shows the `plugins` capability on both targets with nothing else installed. Whoever installs both marketplaces has one plugin named `launcher`, decided by [Plugin System: Plugin Names](../specs/plugin-system/index.md#plugin-names).
 - **The web's notice stays as it is.** Whoever opens a deployment cannot add a marketplace to it, so a command there would be advice they cannot follow.
+- **Typing narrows as in every select.** The filter's terms are separated by spaces, and a plugin stays when each is found in its name or its description, in any order and ignoring case. The launcher uses the host's select for this, so the same keys and the same matching work everywhere, from one implementation.
+- **The launcher leaves itself out of its list.** Listing it would offer the screen already shown, and there would never be nothing to list.
 
 ### Non-Goals
 
