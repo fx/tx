@@ -306,6 +306,11 @@ fn burst(stream: &mut TcpStream, streams: &Streams) {
     }
 }
 
+fn release(stream: &mut TcpStream, streams: &Streams, path: &str) {
+    record(streams, path, |held| held.released += 1);
+    respond(stream, "200 OK", "text/plain", b"released", "");
+}
+
 fn demonstrated(stream: &mut TcpStream, streams: &Streams) {
     source::speak(stream, &|sent| {
         record(streams, DEMO, |demo| demo.sent += sent);
@@ -382,20 +387,11 @@ fn serve(mut stream: TcpStream, port: u16, bundle: &Path, deployment: &Path, log
         WHOLE => return whole(&mut stream, streams),
         DROPPED => return dropped(&mut stream, streams),
         TORN => return torn(&mut stream, streams),
-        TEAR => {
-            record(streams, TORN, |torn| torn.released += 1);
-            return respond(&mut stream, "200 OK", "text/plain", b"torn", "");
-        }
+        TEAR => return release(&mut stream, streams, TORN),
         TINY => return tiny(&mut stream, streams),
-        NUDGE => {
-            record(streams, TINY, |tiny| tiny.released += 1);
-            return respond(&mut stream, "200 OK", "text/plain", b"nudged", "");
-        }
+        NUDGE => return release(&mut stream, streams, TINY),
         BURST => return burst(&mut stream, streams),
-        RELEASE => {
-            record(streams, BURST, |burst| burst.released += 1);
-            return respond(&mut stream, "200 OK", "text/plain", b"released", "");
-        }
+        RELEASE => return release(&mut stream, streams, BURST),
         _ => {}
     }
     if let Some((_, location)) = REDIRECTS.iter().find(|(source, _)| *source == path) {
