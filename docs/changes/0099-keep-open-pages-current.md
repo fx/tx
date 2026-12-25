@@ -65,7 +65,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [x] `useLive`, one pull request: the hook in `tx:web` with its declarations; its browser tests; the manual's account of it
-- [ ] Pages, one pull request: `/-/events`, the notice, `tx.plugins.list` from the catalog with `/-/plugins` removed; server and browser tests; the manual's account of what an open page does after an update
+- [x] Pages, one pull request: `/-/events`, the notice, `tx.plugins.list` from the catalog with `/-/plugins` removed; server and browser tests; the manual's account of what an open page does after an update
 - [ ] Hook, one pull request: `tx web hook`, `/-/hook/`, HMAC-SHA256; server tests and the published vectors; the manual's account of updating on a push
 
 ## References

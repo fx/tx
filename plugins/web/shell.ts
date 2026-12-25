@@ -7,6 +7,7 @@ const MODULES = [
   "boundary.tsx",
   "check.tsx",
   "chunks.ts",
+  "events.ts",
   "failure.ts",
   "fetch.ts",
   "indexed.ts",
@@ -26,6 +27,7 @@ const MODULES = [
   "storage.ts",
   "stream.ts",
   "tx.ts",
+  "update.ts",
   "web.tsx",
   "wire.ts",
 ];

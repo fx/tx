@@ -24,3 +24,15 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+.tx-update {
+  position: fixed;
+  z-index: 2147483647;
+  right: 1rem;
+  bottom: 1rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--tx-chrome);
+  background: var(--tx-background);
+  color: var(--tx-foreground);
+  font-family: monospace;
+}

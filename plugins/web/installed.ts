@@ -28,6 +28,11 @@ interface Installed {
   readonly unread: readonly InstalledMarketplace[];
 }
 
+interface Listing {
+  readonly latest: () => Promise<Installed>;
+  readonly next: () => Promise<Installed>;
+}
+
 type State =
   | { readonly status: 200; readonly face: Plugin; readonly used: readonly Plugin[] }
   | { readonly status: 403 | 404 | 500 | 501 | 503; readonly lines: readonly string[] };
@@ -112,23 +117,31 @@ const read = async (): Promise<Installed> => {
   return { plugins, unread: broken.filter(({ manifest }) => manifest === undefined) };
 };
 
-const listing = (): (() => Promise<Installed>) => {
-  let latest: Promise<Installed> | undefined;
-  return () => {
-    if (latest !== undefined) {
-      return latest;
-    }
-    const asked = read();
+const listing = (): Listing => {
+  let cached: Promise<Installed> | undefined;
+  let coming: Promise<Installed> | undefined;
+  let ended: Promise<unknown> = Promise.resolve();
+  let stale = ended;
+  const take = (): Promise<Installed> => {
+    const taken = read();
     const expire = (): void => {
-      if (latest === asked) {
-        latest = undefined;
+      if (cached === taken) {
+        cached = undefined;
       }
     };
-    latest = asked;
-    asked.catch(expire);
-    tx.sleep(FRESH).then(expire, expire);
-    return asked;
+    [cached, coming] = [taken, undefined];
+    ended = taken.catch(expire);
+    stale = tx.sleep(FRESH).then(expire, expire);
+    return taken;
   };
+  const latest = (): Promise<Installed> => {
+    if (cached !== undefined) {
+      return cached;
+    }
+    coming ??= ended.then(take);
+    return coming;
+  };
+  return { latest, next: () => stale.then(latest) };
 };
 
 const revision = ({ live, commit = "" }: InstalledMarketplace): string => {
@@ -202,14 +215,6 @@ const state = (installed: Installed, name: string): State => {
 const sound = (installed: Installed): readonly Plugin[] =>
   [...installed.plugins.values()].filter(({ marketplace }) => marketplace.problem === undefined);
 
-const directory = (installed: Installed): readonly PluginInfo[] =>
-  sound(installed).map(({ name, marketplace, description, entry }) => ({
-    name,
-    marketplace: marketplace.name,
-    ...(description !== undefined && { description }),
-    entry: entry !== "",
-  }));
-
 const faces = (installed: Installed): readonly Plugin[] =>
   sound(installed).filter(({ module }) => module !== "");
 
@@ -221,5 +226,5 @@ const serves = (installed: Installed, marketplace: string, at: string): boolean 
       state(installed, plugin.name).status === STATUS.served,
   );
 
-export type { Installed, Plugin };
-export { directory, faces, file, LIVE, listing, member, revision, serves, state };
+export type { Installed, Listing, Plugin };
+export { faces, file, LIVE, listing, member, revision, serves, sound, state };

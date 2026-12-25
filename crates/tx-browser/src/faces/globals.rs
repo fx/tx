@@ -269,8 +269,8 @@ fn opened(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = context.open("/granted/a?q")?;
     face.shows("[\"a\"]")?;
     face.is(
-        "tx.plugins.list().then(async (list) => [Object.isFrozen(list) && list.every(Object.isFrozen), JSON.stringify(list) === await (await fetch(\"/-/plugins\")).text(), list.filter(({ name }) => [\"web\", \"mirror\"].includes(name))])",
-        &json!([true, true, [
+        "tx.plugins.list().then(async (list) => [Object.isFrozen(list) && list.every(Object.isFrozen), list.filter(({ name }) => [\"web\", \"mirror\"].includes(name))])",
+        &json!([true, [
             { "name": "web", "marketplace": "standard", "description": "Serves plugins' faces as web pages", "entry": true },
             { "name": "mirror", "marketplace": "tools", "entry": false },
         ]]),

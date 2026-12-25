@@ -2,12 +2,14 @@ import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { Boundary } from "./boundary.tsx";
 import { Check } from "./check.tsx";
+import { attend } from "./events.ts";
 import { said } from "./failure.ts";
 import { end, renew } from "./life.ts";
 import { follow } from "./links.ts";
 import { Notice } from "./notice.tsx";
 import { element, page } from "./page.ts";
 import { provide } from "./tx.ts";
+import { compare } from "./update.ts";
 
 interface Module {
   readonly default?: ComponentType<{ readonly args: readonly string[] }>;
@@ -44,6 +46,7 @@ const mount = (module: Module): void => {
 };
 
 provide();
+attend(compare);
 
 try {
   const sheets = page.styles.map(sheet);

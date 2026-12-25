@@ -1,3 +1,4 @@
+mod current;
 mod fixtures;
 mod globals;
 mod live;
@@ -9,6 +10,7 @@ mod size;
 mod storage;
 
 use std::{
+    cell::RefCell,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -35,7 +37,7 @@ const NAMED: &str = "faces.example.com";
 
 struct Web {
     address: String,
-    child: Child,
+    child: RefCell<Child>,
     open: Origin,
     guarded: Origin,
     root: TempDir,
@@ -43,8 +45,7 @@ struct Web {
 
 impl Drop for Web {
     fn drop(&mut self) {
-        drop(self.child.kill());
-        drop(self.child.wait());
+        self.stop();
     }
 }
 
@@ -74,9 +75,9 @@ fn added(executable: &Path, root: &Path, marketplace: &Path, name: &str) -> Resu
     ))
 }
 
-fn served(executable: &Path, root: &Path) -> Result<(Child, String), String> {
+fn served(executable: &Path, root: &Path, listen: &str) -> Result<(Child, String), String> {
     let mut child = command(executable, root)
-        .args(["web", "--listen", "127.0.0.1:0", "--host", NAMED])
+        .args(["web", "--listen", listen, "--host", NAMED])
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
@@ -119,14 +120,31 @@ impl Web {
         ] {
             added(executable, written, &marketplace, name)?;
         }
-        let (child, address) = served(executable, written)?;
+        current::write_cloned(executable, written)?;
+        let (child, address) = served(executable, written, "127.0.0.1:0")?;
         Ok(Self {
             address,
-            child,
+            child: RefCell::new(child),
             open,
             guarded,
             root,
         })
+    }
+
+    fn stop(&self) {
+        let mut child = self.child.borrow_mut();
+        drop(child.kill());
+        drop(child.wait());
+    }
+
+    fn listen(&self) -> &str {
+        self.address.trim_start_matches("http://")
+    }
+
+    fn restart(&self, executable: &Path) -> Result<(), String> {
+        let (child, _) = served(executable, self.root.path(), self.listen())?;
+        *self.child.borrow_mut() = child;
+        Ok(())
     }
 
     fn credential(&self, executable: &Path, args: &[&str], given: &str) -> Result<(), String> {
@@ -200,6 +218,12 @@ impl Face<'_> {
             }
             thread::sleep(STEP);
         }
+    }
+
+    fn becomes(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
+        self.until(expression, |value| value == wanted)
+            .map(drop)
+            .map_err(|error| format!("{wanted} never came: {error}"))
     }
 
     fn holds(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
@@ -289,6 +313,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         SCENARIOS,
         globals::SCENARIOS,
         problems::SCENARIOS,
+        current::SCENARIOS,
         live::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,
@@ -306,6 +331,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
                 browser,
                 web: &web,
             })
+            .and_then(|()| browser.clear())
             .map(|()| Vec::new())
         },
     )

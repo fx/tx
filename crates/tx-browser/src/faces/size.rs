@@ -4,7 +4,7 @@ use super::{Context, scenarios::Scenario};
 use crate::fixtures::write;
 
 const RESPONSES: &str = "target/web/faces";
-const LOADED: &str = "Promise.all([location, ...performance.getEntriesByType(\"resource\")].map(async ({ href, name = href }) => [new URL(name).pathname, await (await fetch(name)).text()]))";
+const LOADED: &str = "Promise.all([location, ...performance.getEntriesByType(\"resource\").filter(({ name }) => name.includes(\"/-/shell/\"))].map(async ({ href, name = href }) => [new URL(name).pathname, await (await fetch(name)).text()]))";
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[(
     "what a page loads before the face's own files is kept to be measured",
