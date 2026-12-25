@@ -31,7 +31,7 @@ export const Counter = ({ label }: { label: string }) => {
 };
 "#;
 
-const NOTES: &str = r#"import { agreed, base, Counter } from "tx:widgets";
+const PINBOARD: &str = r#"import { agreed, base, Counter } from "tx:widgets";
 import * as offered from "tx:base";
 import * as near from "SPECIFIER";
 Object.assign(globalThis, { seen: { agreed, same: near === offered && near.made === base } });
@@ -168,7 +168,7 @@ pub fn write_all(root: &Path) -> Result<PathBuf, String> {
     let declared = json!({ "plugins": [
         { "name": "base", "web": { "module": AWKWARD, "styles": ["shared.css", "base/base.css"] }, "provides": provides },
         { "name": "widgets", "web": { "module": "widgets.tsx", "styles": ["widgets.css"] }, "provides": provides, "uses": { "base": "^1.0.0" } },
-        { "name": "notes", "web": { "module": "notes/face.tsx", "styles": ["./notes/../notes/notes.css", "shared.css"] }, "uses": { "widgets": "^1.0.0" } },
+        { "name": "pinboard", "web": { "module": "pinboard/face.tsx", "styles": ["./pinboard/../pinboard/pinboard.css", "shared.css"] }, "uses": { "widgets": "^1.0.0" } },
         { "name": "mirror", "web": "mirror.tsx" },
         { "name": "routed", "web": "routed.tsx" },
         { "name": "links", "web": "links.tsx" },
@@ -178,7 +178,7 @@ pub fn write_all(root: &Path) -> Result<PathBuf, String> {
         { "name": "unoffered", "web": "unoffered.ts" },
         { "name": "incomplete", "web": "incomplete.ts" },
     ] });
-    let notes = NOTES.replace("SPECIFIER", AWKWARD_SPECIFIER);
+    let pinboard = PINBOARD.replace("SPECIFIER", AWKWARD_SPECIFIER);
     for (name, text) in [
         (".tx/config.json", declared.to_string().as_str()),
         (AWKWARD, BASE),
@@ -189,9 +189,9 @@ pub fn write_all(root: &Path) -> Result<PathBuf, String> {
             "widgets.css",
             ".probe { order: 3; flex-grow: 3; flex-shrink: 3; }",
         ),
-        ("notes/face.tsx", &notes),
+        ("pinboard/face.tsx", &pinboard),
         (
-            "notes/notes.css",
+            "pinboard/pinboard.css",
             ":root { --probe: loaded; } .probe { order: 4; flex-shrink: 4; }",
         ),
         ("mirror.tsx", MIRROR),

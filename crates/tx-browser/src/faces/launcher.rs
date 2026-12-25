@@ -27,7 +27,7 @@ pub fn bare(root: &Path) -> PathBuf {
     current::cloned(root, "bare")
 }
 
-fn copied(from: &Path, to: &Path) -> Result<(), String> {
+pub fn copied(from: &Path, to: &Path) -> Result<(), String> {
     let failed = |error| format!("{} is not copied: {error}", from.display());
     for entry in fs::read_dir(from).map_err(failed)? {
         let entry = entry.map_err(failed)?;
@@ -41,11 +41,23 @@ fn copied(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn without_notes(manifest: &Path) -> Result<(), String> {
+    let written = fs::read(manifest).map_err(|error| error.to_string())?;
+    let mut declared: Value =
+        serde_json::from_slice(&written).map_err(|error| error.to_string())?;
+    declared["plugins"]
+        .as_array_mut()
+        .ok_or("the manifest lists no plugins")?
+        .retain(|plugin| plugin["name"] != "notes");
+    write(manifest, declared.to_string().as_bytes())
+}
+
 pub fn write_bare(executable: &Path, repository: &Path, root: &Path) -> Result<(), String> {
     let to = bare(root);
     for directory in [".tx", "plugins/launcher", "plugins/web"] {
         copied(&repository.join(directory), &to.join(directory))?;
     }
+    without_notes(&to.join(".tx/config.json"))?;
     fixtures::committed(&to)?;
     current::approve(executable, root, "bare")
 }

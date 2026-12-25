@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "tx": "^3.5.0",
   "plugins": [
     {
@@ -15,9 +15,21 @@
       "entry": "plugins/web/index.ts",
       "description": "Serves plugins' faces as web pages",
       "capabilities": { "listen": true, "marketplaces": true, "fetch": true, "storage": true, "memory": 256 }
+    },
+    {
+      "name": "notes",
+      "entry": "plugins/notes/index.ts",
+      "web": { "module": "plugins/notes/web/face.tsx", "styles": ["plugins/notes/web/face.css"] },
+      "description": "Keeps notes while its server runs",
+      "capabilities": { "listen": ["127.0.0.1:7359"], "fetch": ["http://127.0.0.1:7359"] }
     }
   ],
   "versions": [
+    {
+      "version": "1.3.0",
+      "ref": "d047374ceb1c8e8d7e6cf64683e610aa9e164557",
+      "tx": "^3.5.0"
+    },
     {
       "version": "1.2.0",
       "ref": "4c0816c8ab308158f040933e1a7225757479f415",

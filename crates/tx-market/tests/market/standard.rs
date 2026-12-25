@@ -78,7 +78,26 @@ fn the_repository_s_web_server_declares_what_serving_and_relaying_need_and_nothi
 }
 
 #[test]
-fn the_repository_s_versions_name_the_last_commits_before_web_its_relay_and_the_launcher_s_face() {
+fn the_repository_s_example_declares_its_own_address_and_nothing_else() {
+    let notes = standard()
+        .plugins
+        .into_iter()
+        .find(|plugin| plugin.name == "notes")
+        .expect("the repository offers notes");
+    assert_eq!(
+        notes.capabilities,
+        Capabilities {
+            listen: Origins::Listed(vec![String::from("127.0.0.1:7359")]),
+            fetch: Origins::Listed(vec![String::from("http://127.0.0.1:7359")]),
+            ..Capabilities::default()
+        }
+    );
+    assert!(notes.entry.is_some() && notes.web.is_some_and(|web| !web.sandbox));
+    assert!(!notes.home && notes.uses.is_empty() && notes.provides.is_none());
+}
+
+#[test]
+fn the_repository_s_versions_name_the_last_commits_before_each_addition() {
     let manifest = standard();
     assert!(unsatisfied(&manifest, "3.4.0").is_some());
     assert_eq!(unsatisfied(&manifest, "3.5.0"), None);
@@ -100,6 +119,11 @@ fn the_repository_s_versions_name_the_last_commits_before_web_its_relay_and_the_
     assert_eq!(
         offered,
         [
+            (
+                String::from("1.3.0"),
+                "d047374ceb1c8e8d7e6cf64683e610aa9e164557",
+                false
+            ),
             (
                 String::from("1.2.0"),
                 "4c0816c8ab308158f040933e1a7225757479f415",

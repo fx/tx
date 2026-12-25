@@ -39,7 +39,7 @@ The executable asset names did not change, so `tx update` on a 2.x installation 
 
 ## Use
 
-`tx` comes with no plugins. Add this repository's own marketplace for a launcher on the home screen, which lists the plugins you install and opens the one you choose, and for `tx web`, which serves plugins' [web faces](docs/manual/plugins.md#web-faces) to a browser:
+`tx` comes with no plugins. Add this repository's own marketplace for a launcher on the home screen, which lists the plugins you install and opens the one you choose, for `tx web`, which serves plugins' [web faces](docs/manual/plugins.md#web-faces) to a browser, and for `notes`, a [complete example](docs/manual/plugins.md#a-complete-example) for authors:
 
 ```sh
 tx marketplace add fx/tx
@@ -101,7 +101,7 @@ The repository:
 
 ```text
 crates/     Rust host: runtime, capabilities, marketplaces, command line, renderer, shell, web target, tools
-plugins/    plugin API declarations (plugins/api/tx.d.ts), the launcher (plugins/launcher), the server of web faces with the vendored React (plugins/web) and the demonstration marketplace (plugins/demo)
+plugins/    plugin API declarations (plugins/api/tx.d.ts), the launcher (plugins/launcher), the server of web faces with the vendored React (plugins/web), the example with a server and a face (plugins/notes) and the demonstration marketplace (plugins/demo)
 .tx/        the manifest that makes this repository a marketplace
 web/        page shell and worker bootstrap for the web target
 assets/     the bundled font and its licence

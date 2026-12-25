@@ -67,14 +67,14 @@ fn listed(context: &mut Context<'_>) -> Result<(), String> {
 }
 
 fn provided(context: &mut Context<'_>) -> Result<(), String> {
-    let mut face = context.open("/notes")?;
+    let mut face = context.open("/pinboard")?;
     face.shows("count 0loaded")?;
     face.is("seen", &json!({ "agreed": true, "same": true }))?;
     face.evaluate("document.querySelector(\".probe\").click()")?;
     face.shows("count 1loaded")?;
     face.is(
         "[...document.styleSheets].map((sheet) => new URL(sheet.href).pathname.replace(\"/-/m/tools/live/\", \"\"))",
-        &json!(["/-/shell/live/shell/shell.css", "shared.css", "base/base.css", "widgets.css", "notes/notes.css"]),
+        &json!(["/-/shell/live/shell/shell.css", "shared.css", "base/base.css", "widgets.css", "pinboard/pinboard.css"]),
     )?;
     face.is(
         "(({ order, flexGrow, flexShrink }) => [order, flexGrow, flexShrink])(getComputedStyle(document.querySelector(\".probe\")))",
@@ -84,7 +84,7 @@ fn provided(context: &mut Context<'_>) -> Result<(), String> {
         "performance.getEntriesByType(\"resource\").filter(({ name }) => name.includes(\"/base/%5B\") || name.includes(\"/base/[\")).length",
         &json!(1),
     )?;
-    face.is("document.title", &json!("notes"))?;
+    face.is("document.title", &json!("pinboard"))?;
     face.quiet()
 }
 

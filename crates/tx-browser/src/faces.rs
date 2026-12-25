@@ -3,6 +3,7 @@ mod fixtures;
 mod globals;
 mod launcher;
 mod live;
+mod notes;
 mod origin;
 mod palette;
 mod problems;
@@ -77,12 +78,7 @@ fn added(executable: &Path, root: &Path, marketplace: &Path, name: &str) -> Resu
     ))
 }
 
-fn served(executable: &Path, root: &Path, listen: &str) -> Result<(Child, String), String> {
-    let mut child = command(executable, root)
-        .args(["web", "--listen", listen, "--host", NAMED])
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
+fn announced(child: &mut Child) -> String {
     let output = child.stdout.take();
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -92,7 +88,16 @@ fn served(executable: &Path, root: &Path, listen: &str) -> Result<(Child, String
         }
         drop(sender.send(line));
     });
-    let line = receiver.recv_timeout(STARTUP).unwrap_or_default();
+    receiver.recv_timeout(STARTUP).unwrap_or_default()
+}
+
+fn served(executable: &Path, root: &Path, listen: &str) -> Result<(Child, String), String> {
+    let mut child = command(executable, root)
+        .args(["web", "--listen", listen, "--host", NAMED])
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
+    let line = announced(&mut child);
     let address = line
         .strip_prefix("open ")
         .and_then(|rest| rest.split_once("/ in a browser"));
@@ -120,6 +125,7 @@ impl Web {
             ),
             ("living", live::write_living(written, &open)?),
             ("choosing", palette::write_choosing(written)?),
+            ("example", notes::write_example(repository, written)?),
         ] {
             added(executable, written, &marketplace, name)?;
         }
@@ -199,6 +205,13 @@ impl Context<'_> {
 
     fn prepared(&mut self, address: &str, scripts: &[&str]) -> Result<Face<'_>, String> {
         self.at(&format!("{}{address}", self.web.address), scripts)
+    }
+
+    fn on(&mut self, session: &str) -> Face<'_> {
+        Face {
+            browser: self.browser,
+            session: session.to_owned(),
+        }
     }
 
     fn at(&mut self, address: &str, scripts: &[&str]) -> Result<Face<'_>, String> {
@@ -391,6 +404,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         palette::SCENARIOS,
         launcher::SCENARIOS,
         live::SCENARIOS,
+        notes::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,
         size::SCENARIOS,
