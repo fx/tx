@@ -752,35 +752,47 @@ fn a_project_must_inherit_the_base_configuration_unchanged() {
     assert!(report.contains("other/tsconfig.json: a TypeScript project extends"));
 }
 
-#[test]
-fn a_project_may_extend_the_base_for_pages_and_no_other_uses_the_browser() {
-    let page = "document.title = tx.version;\n";
-    let repository = with_project().write("api/index.ts", page);
-    let (verdict, report) = repository.check("types");
-    assert_eq!(verdict, Verdict::Fail);
-    assert!(report.contains("api/index.ts(1,1): error TS"), "{report}");
+const PAGES: &str =
+    "{\n  \"extends\": \"../lint/tsconfig.faces.json\",\n  \"include\": [\"*.ts\"]\n}\n";
+
+fn with_pages(project: &str) -> Repository {
+    let repository = with_project();
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tsconfig.faces.json");
     repository.copy(&base, "lint/tsconfig.faces.json");
-    let repository = repository
+    repository
         .write(
             "plugins/web/types/react.d.ts",
             "declare module \"react\";\n",
         )
-        .write(
-            "api/tsconfig.json",
-            &PROJECT.replace("tsconfig.json", "tsconfig.faces.json"),
-        );
-    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
-    let repository = repository.write(
-        "api/tsconfig.json",
-        "{\"extends\": \"../lint/tsconfig.faces.json\", \"compilerOptions\": {}}",
-    );
+        .write("api/index.ts", "document.title = tx.version;\n")
+        .write("api/tsconfig.json", project)
+}
+
+#[test]
+fn a_project_may_extend_the_base_for_pages_and_no_other_uses_the_browser() {
+    let repository = with_project().write("api/index.ts", "document.title = tx.version;\n");
     let (verdict, report) = repository.check("types");
     assert_eq!(verdict, Verdict::Fail);
-    assert!(
-        report.contains("api/tsconfig.json: a TypeScript project extends"),
-        "{report}"
+    assert!(report.contains("api/index.ts(1,1): error TS"), "{report}");
+    assert_eq!(
+        with_pages(PAGES).check("types"),
+        (Verdict::Pass, String::new())
     );
+}
+
+#[test]
+fn a_project_for_pages_sets_nothing_but_include() {
+    let files = "\"files\": [\"index.ts\", \"tx.d.ts\"]";
+    let plain = format!("{{\"extends\": \"../lint/tsconfig.json\", {files}}}");
+    let repository = with_project().write("api/tsconfig.json", &plain);
+    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
+    for set in [files, "\"compilerOptions\": {}"] {
+        let project = PAGES.replacen('{', &format!("{{{set},"), 1);
+        let (verdict, report) = with_pages(&project).check("types");
+        assert_eq!(verdict, Verdict::Fail, "{set}");
+        let refused = "api/tsconfig.json: a TypeScript project extends";
+        assert!(report.contains(refused), "{set}: {report}");
+    }
 }
 
 #[test]

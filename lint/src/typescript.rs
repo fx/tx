@@ -13,7 +13,8 @@ use serde_json::{Map, Value};
 
 use crate::{Failure, classification, repository};
 
-const BASES: [&str; 2] = ["lint/tsconfig.json", "lint/tsconfig.faces.json"];
+const FACES: &str = "lint/tsconfig.faces.json";
+const BASES: [&str; 2] = ["lint/tsconfig.json", FACES];
 const FORMATTER: &str = "lint/biome.jsonc";
 const PROJECT: &str = "tsconfig.json";
 const REJECTED: &str = "rejected";
@@ -185,9 +186,10 @@ fn inherits_base(project: &Map<String, Value>, directory: &Path) -> bool {
     project
         .keys()
         .all(|key| PROJECT_KEYS.contains(&key.as_str()))
-        && BASES
-            .iter()
-            .any(|base| project.get("extends") == Some(&Value::String(base_from(directory, base))))
+        && BASES.iter().any(|&base| {
+            project.get("extends") == Some(&Value::String(base_from(directory, base)))
+                && !(base == FACES && project.contains_key("files"))
+        })
 }
 
 fn rejected_code(name: &str) -> Option<&str> {
@@ -251,7 +253,7 @@ pub fn types(root: &Path) -> Result<Vec<String>, Failure> {
         )?;
         if !inherits_base(&settings, directory) {
             findings.push(format!(
-                "{project}: a TypeScript project extends {} as `{}`, or {} beside it, and sets nothing but include and files",
+                "{project}: a TypeScript project extends {} as `{}`, or {} beside it, and sets nothing but include and, with the first, files",
                 BASES[0],
                 base_from(directory, BASES[0]),
                 BASES[1]
