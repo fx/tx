@@ -5,6 +5,7 @@ const STATUS = {
   withheld: 403,
   missing: 404,
   method: 405,
+  live: 409,
   large: 413,
   misdirected: 421,
   unparsable: 422,

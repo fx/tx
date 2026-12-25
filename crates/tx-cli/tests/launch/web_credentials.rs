@@ -15,7 +15,7 @@ fn started(sandbox: &Sandbox, args: &[&str]) -> Child {
     sandbox.spawn(&[&["web", "credential"], args].concat())
 }
 
-fn given(mut child: Child, input: &str) -> Child {
+pub fn given(mut child: Child, input: &str) -> Child {
     let mut stdin = child.stdin.take().expect("the input");
     drop(stdin.write_all(input.as_bytes()));
     child
@@ -25,7 +25,7 @@ fn credential(sandbox: &Sandbox, args: &[&str], input: &str) -> Ran {
     finished(given(started(sandbox, args), input))
 }
 
-fn quiet(ran: &Ran) {
+pub fn quiet(ran: &Ran) {
     assert_eq!(
         (ran.code, ran.out.as_str(), ran.err.as_str()),
         (Some(0), "", ""),

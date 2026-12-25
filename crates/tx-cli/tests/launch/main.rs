@@ -16,6 +16,7 @@ mod web_check;
 mod web_credentials;
 mod web_events;
 mod web_files;
+mod web_hook;
 mod web_origin;
 mod web_page;
 mod web_relay;

@@ -4,7 +4,9 @@ const NAME = /^\w[\w-]*(?:\.\w[\w-]*)*$/u;
 const USAGE = `usage: tx web [--listen <ip:port>] [--host <name>]...
        tx web credential set <origin> [--header <name>]
        tx web credential list
-       tx web credential remove <origin>`;
+       tx web credential remove <origin>
+       tx web hook set
+       tx web hook remove`;
 
 interface Options {
   readonly address: string;

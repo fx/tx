@@ -207,7 +207,7 @@ impl Web {
     }
 }
 
-fn copied(from: &Path, to: &Path) {
+pub fn copied(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("a directory");
     for entry in fs::read_dir(from).expect("the plugin's files") {
         let entry = entry.expect("an entry");

@@ -5,7 +5,7 @@
 Tell a shown page what is installed, so it can offer to load again after an update; give faces `useLive` for values that change elsewhere; and let a push update a marketplace the server has. Implements [Web Faces: Keeping a Page Current](../specs/web-faces/index.md#keeping-a-page-current), [Web Faces: Updating on a Push](../specs/web-faces/index.md#updating-on-a-push) and [Web Faces: Showing What Changes Elsewhere](../specs/web-faces/index.md#showing-what-changes-elsewhere).
 
 **Spec:** [Web Faces](../specs/web-faces/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0097, 0098
 
 ## Motivation
@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 **One mechanism for the list.** The catalog has all that `tx.plugins.list` resolves with, so the shell answers it from the catalog, waiting for the first one, and `/-/plugins` goes away.
 
-**Hook.** HMAC-SHA256 is built on the SHA-256 that [0097](./0097-serve-web-faces.md) adds. Hashing takes about 0.6 seconds for each MiB in a plugin and one run may last a second, so the body is hashed as it arrives, in pieces with a wait between them.
+**Hook.** HMAC-SHA256 is built on the SHA-256 that [0097](./0097-serve-web-faces.md) adds. Hashing takes about 0.6 seconds for each MiB in a plugin and one run may last a second, so the body is hashed as it arrives, in pieces with a wait between them. The host drops what a plugin has not taken of a request's body when the client leaves, so the body is taken without waiting for the hashing, and one that would make too much wait to be hashed is refused.
 
 ### Decisions
 
@@ -66,7 +66,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - [x] `useLive`, one pull request: the hook in `tx:web` with its declarations; its browser tests; the manual's account of it
 - [x] Pages, one pull request: `/-/events`, the notice, `tx.plugins.list` from the catalog with `/-/plugins` removed; server and browser tests; the manual's account of what an open page does after an update
-- [ ] Hook, one pull request: `tx web hook`, `/-/hook/`, HMAC-SHA256; server tests and the published vectors; the manual's account of updating on a push
+- [x] Hook, one pull request: `tx web hook`, `/-/hook/`, HMAC-SHA256; server tests and the published vectors; the manual's account of updating on a push
 
 ## References
 

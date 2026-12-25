@@ -1,6 +1,6 @@
 import { member } from "./installed.ts";
 import { canonical } from "./origin.ts";
-import { digest, hexadecimal } from "./sha256.ts";
+import { characters, digest, hexadecimal } from "./sha256.ts";
 
 const PREFIX = "credential/";
 const TOKEN = /^[\w!#$%&'*+.^`|~-]+$/u;
@@ -17,8 +17,7 @@ interface Credential {
 type Action = (invocation: Invocation) => Promise<number>;
 type Planned = Action | { readonly problem: string };
 
-const keyed = (origin: string): string =>
-  `${PREFIX}${hexadecimal(digest(Uint8Array.from(origin, (letter) => letter.charCodeAt(0))))}`;
+const keyed = (origin: string): string => `${PREFIX}${hexadecimal(digest(characters(origin)))}`;
 
 const stored = async (key: string): Promise<Credential | undefined> => {
   const unread = `the stored value ${key} is not a credential; set or remove it again`;
@@ -114,5 +113,5 @@ const planned = ([action, given = "", ...rest]: readonly string[]): Planned => {
   return setting(origin, header);
 };
 
-export type { Credential };
-export { credential, planned };
+export type { Action, Credential, Planned };
+export { credential, planned, received };

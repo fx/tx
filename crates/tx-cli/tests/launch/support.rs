@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::Pid;
+use rustix::{
+    fs::{Mode, OFlags, open},
+    process::Pid,
+};
 use tempfile::TempDir;
 
 pub const WINDOW_FAILED: &str = "tx: failed to open a window";
@@ -306,4 +309,49 @@ pub fn exited(sandbox: &Sandbox, socket: &Path, args: &[&str]) -> Ran {
     let mut serving = vec!["drive", "serve", path.as_str()];
     serving.extend_from_slice(args);
     finished(sandbox.command(&serving).spawn().expect("tx starts"))
+}
+
+pub fn until(mut reached: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !reached() {
+        assert!(started.elapsed() < PATIENCE, "it did not happen in time");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub struct Stalled {
+    path: PathBuf,
+    aside: PathBuf,
+}
+
+impl Stalled {
+    pub fn new(sandbox: &Sandbox, path: PathBuf) -> Self {
+        let aside = sandbox.path("aside");
+        fs::write(&aside, fs::read(&path).unwrap_or_default()).expect("a copy");
+        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+        let pipe = sandbox.path("pipe");
+        let made = Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo runs").success());
+        fs::rename(pipe, &path).expect("the pipe is in place");
+        Self { path, aside }
+    }
+
+    pub fn reader(&self) -> File {
+        let mut reader = None;
+        until(|| {
+            reader = open(&self.path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).ok();
+            reader.is_some()
+        });
+        reader.expect("a reader").into()
+    }
+
+    pub fn release(self, mut reader: File) {
+        let contents = fs::read(&self.aside).expect("the copy");
+        fs::rename(&self.aside, &self.path).expect("the file is back");
+        reader.write_all(&contents).expect("the reader goes on");
+    }
+}
+
+pub fn fetching(sandbox: &Sandbox, author: &Path) -> Stalled {
+    Stalled::new(sandbox, author.join(".git/refs/heads/main"))
 }

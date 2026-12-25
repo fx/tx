@@ -812,7 +812,7 @@ changes:
     path: changes/0099-keep-open-pages-current.md
     description: Tell a shown web face what is installed so it can offer to load again after an update, give faces a hook for values that change elsewhere, and let a push update a marketplace
     spec: web-faces
-    status: draft
+    status: complete
     depends_on: ["0097", "0098"]
   - id: "0100"
     name: find-and-write-faces
