@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 **One mechanism for the list.** The catalog has all that `tx.plugins.list` resolves with, so the shell answers it from the catalog, waiting for the first one, and `/-/plugins` goes away.
 
-**Hook.** HMAC-SHA256 is built on the SHA-256 that [0097](./0097-serve-web-faces.md) adds. Hashing takes about 0.6 seconds for each MiB in a plugin and one run may last a second, so the body is hashed as it arrives, in pieces with a wait between them. The host drops what a plugin has not taken of a request's body when the client leaves, so the body is taken without waiting for the hashing, and one that would make too much wait to be hashed is refused.
+**Hook.** HMAC-SHA256 is built on the SHA-256 that [0097](./0097-serve-web-faces.md) adds. Hashing takes about 0.6 seconds for each MiB in a plugin and one run may last a second, so the body is hashed as it arrives, in small pieces that each get a run of their own. A run that takes longer ends the server, and a busy machine can stretch a short one many times over, so a piece takes about a third of a millisecond. The host drops what a plugin has not taken of a request's body when the client leaves, so the body is taken without waiting for the hashing, and one that would make too much wait to be hashed is refused.
 
 ### Decisions
 

@@ -402,17 +402,21 @@ fn a_body_cut_short_updates_nothing() {
     assert_eq!(web.stopped(), "");
 }
 
-const BODIES: &str = "import { hook } from \"./hook.ts\";\nimport { seen } from \"./sha256.ts\";\n\nconst LARGEST = 1_048_576;\nconst chunk = (size: number) => ({ bytes: new Uint8Array(size), text: \"\" });\nconst [WHOLE, PART, BYTE] = [chunk(LARGEST), chunk(8192), chunk(1)];\nconst signed = { \"x-hub-signature-256\": `sha256=${\"0\".repeat(64)}` };\nconst bearer = { authorization: \"Bearer 0123456789abcdef\" };\n\ntx.command(async ({ out }) => {\n  const said: string[] = [];\n  const ask = (headers: Record<string, string>, body: AsyncIterable<unknown>) =>\n    hook({ headers, body } as Incoming, \"gone\", (text) => said.push(text));\n  const show = ({ status, body }: Answer) => out(`${status} ${body}`);\n  const giving = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n  };\n  const failing = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n    throw new Error(\"cut short\");\n  };\n  let taken = 0;\n  const counted = async function* (chunks: number) {\n    for (let left = chunks; left > 0; left -= 1) {\n      taken += 1;\n      yield BYTE;\n    }\n  };\n\n  await tx.storage.write(\"hook/secret\", \"short\");\n  show(await ask({ ...signed, \"content-length\": `${LARGEST + 1}` }, counted(1)));\n  out(`${taken} ${said.length}\\n`);\n  await tx.storage.write(\"hook/secret\", \"0123456789abcdef\");\n  show(await ask(bearer, failing()));\n  show(await ask(bearer, failing(BYTE)));\n\n  for (const rest of [failing(PART, PART), giving(PART, PART, WHOLE)]) {\n    seen.bytes = 0;\n    const begun = new Promise<void>((resolve) => {\n      seen.begun = resolve;\n    });\n    const body = async function* () {\n      yield PART;\n      await begun;\n      yield* rest;\n    };\n    const { status } = await ask(signed, body());\n    out(`${status} ${seen.bytes}\\n`);\n  }\n\n  const refused = Array.from({ length: 14 }, (_, index) =>\n    ask(signed, index % 2 ? giving(WHOLE, BYTE) : failing(WHOLE)),\n  );\n  out(`${(await Promise.all(refused)).map(({ status }) => status).join(\" \")}\\n`);\n  const body = async function* () {\n    yield PART;\n    yield* counted(1200);\n  };\n  const tiny = async () => {\n    taken = 0;\n    show(await ask(signed, body()));\n    out(`${taken}\\n`);\n  };\n  for (const _ of [\"first\", \"again\"]) {\n    const others = Array.from({ length: 15 }, () => ask({}, giving(WHOLE)));\n    await tiny();\n    await Promise.all(others);\n  }\n  await tiny();\n});\n";
+const BODIES: &str = "import { hook } from \"./hook.ts\";\nimport { seen } from \"./sha256.ts\";\n\nconst LARGEST = 1_048_576;\nconst chunk = (size: number) => ({ bytes: new Uint8Array(size), text: \"\" });\nconst [WHOLE, PART, BYTE] = [chunk(LARGEST), chunk(8192), chunk(1)];\nconst signed = { \"x-hub-signature-256\": `sha256=${\"0\".repeat(64)}` };\nconst bearer = { authorization: \"Bearer 0123456789abcdef\" };\n\ntx.command(async ({ out }) => {\n  const said: string[] = [];\n  const ask = (headers: Record<string, string>, body: AsyncIterable<unknown>) =>\n    hook({ headers, body } as Incoming, \"gone\", (text) => said.push(text));\n  const show = ({ status, body }: Answer) => out(`${status} ${body}`);\n  const giving = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n  };\n  const failing = async function* (...chunks: readonly unknown[]) {\n    yield* chunks;\n    throw new Error(\"cut short\");\n  };\n  let taken = 0;\n  const counted = async function* (chunks: number) {\n    for (let left = chunks; left > 0; left -= 1) {\n      taken += 1;\n      yield BYTE;\n    }\n  };\n\n  await tx.storage.write(\"hook/secret\", \"short\");\n  show(await ask({ ...signed, \"content-length\": `${LARGEST + 1}` }, counted(1)));\n  out(`${taken} ${said.length}\\n`);\n  await tx.storage.write(\"hook/secret\", \"0123456789abcdef\");\n  show(await ask(bearer, failing()));\n  show(await ask(bearer, failing(BYTE)));\n\n  for (const rest of [failing(PART, PART), giving(PART, PART, WHOLE)]) {\n    seen.bytes = 0;\n    const begun = new Promise<void>((resolve) => {\n      seen.begun = resolve;\n    });\n    const body = async function* () {\n      yield PART;\n      await begun;\n      yield* rest;\n    };\n    const { status } = await ask(signed, body());\n    out(`${status} ${seen.bytes}\\n`);\n  }\n\n  const refused = Array.from({ length: 8 }, (_, index) =>\n    ask(signed, index % 2 ? giving(PART, WHOLE) : failing(PART)),\n  );\n  out(`${(await Promise.all(refused)).map(({ status }) => status).join(\" \")}\\n`);\n  const tiny = async () => {\n    taken = 0;\n    show(await ask(signed, counted(1200)));\n    out(`${taken}\\n`);\n  };\n  for (const _ of [\"first\", \"again\"]) {\n    const others = [...Array(7).fill(PART), chunk(7168)].map((one) => ask({}, giving(one)));\n    await tiny();\n    await Promise.all(others);\n  }\n  await tiny();\n});\n";
 
 const COUNTING: &str = "import { hmac as real } from \"./real.ts\";\n\nexport * from \"./real.ts\";\nexport const seen = { bytes: 0, begun: () => {} };\nexport const hmac = (key: Uint8Array) => {\n  const { add, end } = real(key);\n  const counted = (bytes: Uint8Array) => {\n    seen.bytes += bytes.length;\n    seen.begun();\n    add(bytes);\n  };\n  return { add: counted, end };\n};\n";
 
 #[test]
-fn a_refused_body_is_no_longer_hashed_and_one_too_many_is_refused() {
+fn a_body_is_hashed_in_short_runs_that_end_once_it_is_refused_as_one_too_many_is() {
     let sandbox = Sandbox::new();
     let manifest = r#"{"name": "bodies", "entry": "web/bodies.ts", "capabilities": {"storage": true, "marketplaces": true}}"#;
     let root = sandbox.marketplace("tools", manifest, &[("web/bodies.ts", BODIES)]);
     let web = root.join("web");
     copied(&vendored(), &web);
+    let source = fs::read_to_string(web.join("hook.ts")).expect("the source");
+    let bounded = source.replace("TOGETHER = 16_777_216", "TOGETHER = 65_536");
+    assert_ne!(bounded, source);
+    fs::write(web.join("hook.ts"), bounded).expect("a lower bound");
     fs::rename(web.join("sha256.ts"), web.join("real.ts")).expect("the hashing has another name");
     fs::write(web.join("sha256.ts"), COUNTING).expect("one that counts");
     sandbox.approved("tools");
@@ -422,13 +426,13 @@ fn a_refused_body_is_no_longer_hashed_and_one_too_many_is_refused() {
         "0 0",
         "400 the body of the request did not arrive whole",
         "400 the body of the request did not arrive whole",
-        "400 8192",
-        "413 8192",
-        &["400 413"; 7].join(" "),
+        "400 512",
+        "413 512",
+        &["400 413"; 4].join(" "),
         "503 too many pushes are being checked at once; send it again",
-        "1000",
+        "1025",
         "503 too many pushes are being checked at once; send it again",
-        "1000",
+        "1025",
         "403 the request does not prove that it knows the secret",
         "1200",
     ];

@@ -8,8 +8,7 @@ const SIGNATURE = "x-hub-signature-256";
 const SIGNED = /^sha256=[\da-f]{64}$/u;
 const LARGEST = 1_048_576;
 const TOGETHER = 16_777_216;
-const OVERHEAD = 1024;
-const PIECE = 4096;
+const PIECE = 512;
 
 const setting: Action = async (invocation) => {
   const secret = await received(invocation);
@@ -56,18 +55,6 @@ const stored = async (err: Invocation["err"]): Promise<string | undefined> => {
   return undefined;
 };
 
-const hashed = async (mac: Hasher, bytes: Uint8Array, before: number): Promise<void> => {
-  const held = before % PIECE;
-  const piece = bytes.subarray(0, PIECE - held);
-  mac.add(piece);
-  if (held + piece.length === PIECE) {
-    await tx.sleep(0);
-  }
-  if (piece.length < bytes.length) {
-    await hashed(mac, bytes.subarray(piece.length), before + piece.length);
-  }
-};
-
 const signing = async (
   secret: Promise<string | undefined>,
   signature: string,
@@ -88,35 +75,52 @@ const refusal = async (
   body: Incoming["body"],
   signed: Promise<Hasher | undefined>,
 ): Promise<Answer | undefined> => {
+  const pieces: Promise<void>[] = [];
+  let piece = new Uint8Array(PIECE);
   let [size, over] = [0, false];
-  let hashing = Promise.resolve();
-  const hash = async (bytes: Uint8Array, before: number): Promise<void> => {
+  const hash = async (bytes: Uint8Array): Promise<void> => {
+    waiting += bytes.length;
     const mac = await signed;
-    if (mac !== undefined && !over) {
-      await hashed(mac, bytes, before);
+    if (mac !== undefined) {
+      await tx.sleep(0);
+      if (!over) {
+        mac.add(bytes);
+      }
     }
-    waiting -= bytes.length + OVERHEAD;
+    waiting -= bytes.length;
+  };
+  const take = (bytes: Uint8Array): void => {
+    let at = 0;
+    while (at < bytes.length) {
+      const held = size % PIECE;
+      const part = bytes.subarray(at, at + PIECE - held);
+      piece.set(part, held);
+      at += part.length;
+      size += part.length;
+      if (size % PIECE === 0) {
+        pieces.push(hash(piece));
+        piece = new Uint8Array(PIECE);
+      }
+    }
   };
   try {
     for await (const { bytes } of body) {
-      const before = size;
-      size += bytes.length;
-      if (size > LARGEST) {
+      if (size + bytes.length > LARGEST) {
         return lengthy();
       }
-      if (waiting + bytes.length + OVERHEAD > TOGETHER) {
+      if (waiting + bytes.length > TOGETHER) {
         return plain(STATUS.broken, "too many pushes are being checked at once; send it again");
       }
-      waiting += bytes.length + OVERHEAD;
-      hashing = hashing.then(() => hash(bytes, before));
+      take(bytes);
     }
-    await hashing;
+    pieces.push(hash(piece.subarray(0, size % PIECE)));
+    await Promise.all(pieces);
     return undefined;
   } catch {
     return plain(STATUS.malformed, "the body of the request did not arrive whole");
   } finally {
     over = true;
-    await hashing;
+    await Promise.all(pieces);
   }
 };
 
