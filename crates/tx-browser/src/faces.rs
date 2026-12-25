@@ -15,6 +15,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +30,7 @@ use crate::{
 use origin::Origin;
 use scenarios::SCENARIOS;
 
+const STARTUP: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(20);
 const STEP: Duration = Duration::from_millis(25);
 const NAMED: &str = "faces.example.com";
@@ -79,16 +81,25 @@ fn served(executable: &Path, root: &Path, listen: &str) -> Result<(Child, String
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|error| format!("cannot start {}: {error}", executable.display()))?;
-    let mut line = String::new();
-    if let Some(output) = child.stdout.take() {
-        BufReader::new(output)
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?;
+    let output = child.stdout.take();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        if let Some(output) = output {
+            drop(BufReader::new(output).read_line(&mut line));
+        }
+        drop(sender.send(line));
+    });
+    let line = receiver.recv_timeout(STARTUP).unwrap_or_default();
+    let address = line
+        .strip_prefix("open ")
+        .and_then(|rest| rest.split_once("/ in a browser"));
+    if let Some((address, _)) = address {
+        return Ok((child, address.to_owned()));
     }
-    line.strip_prefix("open ")
-        .and_then(|rest| rest.split_once("/ in a browser"))
-        .map(|(address, _)| (child, address.to_owned()))
-        .ok_or_else(|| format!("tx web printed no address: {line:?}"))
+    drop(child.kill());
+    drop(child.wait());
+    Err(format!("tx web printed no address in time: {line:?}"))
 }
 
 impl Web {
