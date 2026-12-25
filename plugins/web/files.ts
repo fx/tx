@@ -3,6 +3,7 @@ import { file, LIVE } from "./installed.ts";
 
 const EXTENSION = /\.[^./]+$/u;
 const MODULES = new Set(["ts", "mts", "tsx", "js", "mjs"]);
+const ATTRIBUTED = new Set(["css", "json"]);
 const CSS = "text/css; charset=utf-8";
 const SCRIPT = "text/javascript; charset=utf-8";
 
@@ -34,6 +35,8 @@ const caching = (at: string): string => {
 const extended = (path: string): string => EXTENSION.exec(path)?.[0].slice(1) ?? "";
 
 const compiles = (path: string): boolean => MODULES.has(extended(path));
+
+const attributed = (path: string): boolean => ATTRIBUTED.has(extended(path));
 
 const kept = (at: string, type: string, body: string | Uint8Array, gzip: boolean): Answer => ({
   headers: { "content-type": type, "cache-control": caching(at) },
@@ -70,4 +73,4 @@ const served = async (marketplace: string, at: string, path: string): Promise<An
   return plain(STATUS.missing, "files of this kind are not served");
 };
 
-export { CSS, compiles, kept, place, SCRIPT, served };
+export { attributed, CSS, compiles, kept, place, SCRIPT, served };

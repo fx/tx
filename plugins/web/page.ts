@@ -67,4 +67,4 @@ const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer =>
   });
 };
 
-export { face, offers };
+export { address, face, offers };

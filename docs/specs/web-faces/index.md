@@ -189,7 +189,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 - A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
 - When rendering throws, the page MUST show the message and the components it came through.
-- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing. It reads at most 1,000 files, and finds nothing beyond them.
+- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing. It follows relative specifiers and the ones the page offers, reads at most 1,000 files, and finds nothing beyond them.
 - When a page fails and the `web` installed is no longer the one that is running, the page MUST also say that `web` was updated and that `tx web` has to be started again.
 
 ### Requests to Other Origins

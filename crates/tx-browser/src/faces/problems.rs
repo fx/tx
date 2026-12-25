@@ -35,6 +35,8 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
         { "name": "unnamed", "web": "unnamed.ts" },
         { "name": "undeclared", "web": "undeclared.ts" },
         { "name": "faceless", "web": "faceless.ts", "uses": { "library": "^1.0.0" } },
+        { "name": "pictured", "web": "pictured.ts" },
+        { "name": "itself", "web": "itself.ts" },
         { "name": "library", "entry": "library.ts", "provides": provides },
     ] });
     for (name, text) in [
@@ -46,6 +48,12 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
         ("undeclared.ts", "import \"tx:base\";\nexport default 1;\n"),
         ("faceless.ts", "import \"tx:library\";\nexport default 1;\n"),
         ("library.ts", ""),
+        (
+            "pictured.ts",
+            "import logo from \"./logo.svg\";\nexport default logo;\n",
+        ),
+        ("logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        ("itself.ts", "import \"tx:itself\";\nexport default 1;\n"),
     ] {
         write(&faulty.join(name), text.as_bytes())?;
     }
@@ -94,6 +102,16 @@ fn found(context: &mut Context<'_>) -> Result<(), String> {
             "/faceless",
             UNFETCHED,
             "faceless.ts:1:8 in faulty: the page does not offer \"tx:library\", because library has no face",
+        ),
+        (
+            "/pictured",
+            UNFETCHED,
+            "pictured.ts:1:18 in faulty: a browser cannot import logo.svg as a module; use its address instead",
+        ),
+        (
+            "/itself",
+            UNFETCHED,
+            "itself.ts:1:8 in faulty: itself has to import its own files by relative path, not as \"tx:itself\"",
         ),
     ] {
         shows(context, address, &[UNLOADED, message, problem])?;

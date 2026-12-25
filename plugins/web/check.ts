@@ -1,8 +1,8 @@
 import { read } from "./address.ts";
 import { reason, STATUS } from "./answers.ts";
-import { compiles, served } from "./files.ts";
-import { file, type Installed, type Plugin, revision, serves, state } from "./installed.ts";
-import { offers } from "./page.ts";
+import { attributed, compiles, served } from "./files.ts";
+import { file, type Installed, type Plugin, serves, state } from "./installed.ts";
+import { address, offers } from "./page.ts";
 
 const MOST = 1000;
 const OWN = "tx:";
@@ -69,6 +69,17 @@ const first = <Item>(items: readonly Item[], look: (item: Item) => Found): Found
     Promise.resolve(undefined),
   );
 
+const unimportable = async ({ marketplace, at, path }: Module, tell: Tell): Found => {
+  const { status, body } = await served(marketplace, at, path);
+  if (status !== undefined) {
+    return tell(String(body).trimEnd());
+  }
+  if (attributed(path)) {
+    return undefined;
+  }
+  return tell(`a browser cannot import ${path} as a module; use its address instead`);
+};
+
 const search = (
   installed: Installed,
   face: Plugin,
@@ -89,11 +100,7 @@ const search = (
       return tell(`no marketplace with a served face has ${path}`);
     }
     if (!compiles(path)) {
-      const { status, body } = await served(marketplace, at, path);
-      if (status === undefined) {
-        return undefined;
-      }
-      return tell(String(body).trimEnd());
+      return await unimportable(module, tell);
     }
     try {
       const found = await tx.marketplaces.module(file(marketplace, path, at));
@@ -107,6 +114,18 @@ const search = (
     }
   };
 
+  const reach = async (asked: string, plugin: Plugin, tell: Tell): Found => {
+    const to = read(asked);
+    if (to.kind === "shell") {
+      return undefined;
+    }
+    if (to.kind !== "file") {
+      return tell(`tx web serves no file at ${asked}`);
+    }
+    const { marketplace, revision: at, path } = to;
+    return await visit({ plugin, marketplace, at, path }, tell);
+  };
+
   const follow = async (from: Module, { specifier, line, column }: ModuleImport): Found => {
     const tell = (problem: string): Problem => ({
       problem,
@@ -115,29 +134,20 @@ const search = (
       line,
       column,
     });
-    const address = offered.get(specifier) ?? resolved(specifier, from);
-    if (address === undefined) {
+    const asked = offered.get(specifier) ?? resolved(specifier, from);
+    if (asked === undefined) {
       return tell(unoffered(specifier, from.plugin));
     }
-    const to = read(address);
-    if (to.kind === "shell") {
-      return undefined;
-    }
-    if (to.kind !== "file") {
-      return tell(`no file is at "${specifier}"`);
-    }
     const plugin = used.find(({ name }) => specifier === `${OWN}${name}`) ?? from.plugin;
-    return await visit(
-      { plugin, marketplace: to.marketplace, at: to.revision, path: to.path },
-      tell,
-    );
+    return await reach(asked, plugin, tell);
   };
 
   const { marketplace, module: path } = face;
-  return visit(
-    { plugin: face, marketplace: marketplace.name, at: revision(marketplace), path },
-    (problem) => ({ problem, marketplace: marketplace.name, file: path }),
-  );
+  return reach(address(face, path), face, (problem) => ({
+    problem,
+    marketplace: marketplace.name,
+    file: path,
+  }));
 };
 
 const told = (status: number, problem: Problem | undefined, updated: boolean): Answer => ({

@@ -51,6 +51,27 @@ type Case = (&'static str, &'static str, u32, u32, &'static str);
 const MODULE: &str = "notes/face.tsx";
 const PROBLEMS: &[Case] = &[
     (
+        "import logo from \"./logo.svg\";\nexport default logo;\n",
+        MODULE,
+        1,
+        18,
+        "a browser cannot import notes/logo.svg as a module; use its address instead",
+    ),
+    (
+        "import \"./data.json\";\nimport \"./face.woff2\";\n",
+        MODULE,
+        2,
+        8,
+        "a browser cannot import notes/face.woff2 as a module",
+    ),
+    (
+        "import \"./gone.png\";\n",
+        MODULE,
+        1,
+        8,
+        "does not resolve to a file",
+    ),
+    (
         "import \"./fine.ts\";\nimport \"./[a]%20b%25.ts\";\n",
         "notes/bad.ts",
         2,
@@ -127,7 +148,13 @@ const PROBLEMS: &[Case] = &[
         8,
         "files of this kind are not served",
     ),
-    ("import \"/\";\n", MODULE, 1, 8, "no file is at \"/\""),
+    (
+        "import \"/\";\n",
+        MODULE,
+        1,
+        8,
+        "tx web serves no file at /",
+    ),
     (
         "import \"../../../gone/live/a.ts\";\n",
         MODULE,
@@ -157,6 +184,8 @@ fn a_check_finds_the_first_problem_of_a_face_and_where_it_is() {
                 ),
                 ("notes/data.json", "{}"),
                 ("notes/read.md", ""),
+                ("notes/logo.svg", ""),
+                ("notes/face.woff2", ""),
                 ("notes/deep.ts", "import \"./gone.ts\";\n"),
             ],
         );
@@ -301,4 +330,45 @@ fn a_check_reads_a_bounded_number_of_files() {
     let within = &checked(&web, "within").1["problem"];
     assert_eq!(within["file"], format!("f{MOST}.js"), "{within}");
     assert_eq!(checked(&web, "beyond").1, json!({ "updated": false }));
+}
+
+#[test]
+fn a_check_reads_no_module_the_server_refuses() {
+    let (sandbox, _) = Sandbox::with_web();
+    let root = sandbox.path("tools");
+    let manifest = format!(
+        r#"{{"plugins": [
+            {{"name": "hidden", "web": ".hidden/face.ts"}},
+            {{"name": "slashed", "web": "a\\b.ts", {PROVIDES}}},
+            {{"name": "user", "web": "user.ts", "uses": {{"slashed": "^1.0.0"}}}}
+        ]}}"#
+    );
+    Sandbox::files(
+        &root,
+        &[
+            (".tx/config.json", &manifest),
+            (".hidden/face.ts", "const = 1;\n"),
+            ("a\\b.ts", "const = 1;\n"),
+            ("user.ts", "import \"tx:slashed\";\n"),
+        ],
+    );
+    live(&sandbox, &root);
+    let web = Web::local(sandbox);
+    for (plugin, address, file) in [
+        (
+            "hidden",
+            "/-/m/tools/live/.hidden/face.ts",
+            ".hidden/face.ts",
+        ),
+        ("slashed", "/-/m/tools/live/a%5Cb.ts", "a\\b.ts"),
+        ("user", "/-/m/tools/live/a%5Cb.ts", "user.ts"),
+    ] {
+        assert_eq!(web.get(address).status, 404, "{address}");
+        let problem = &checked(&web, plugin).1["problem"];
+        assert_eq!(
+            problem["problem"],
+            format!("tx web serves no file at {address}")
+        );
+        assert_eq!(problem["file"], file, "{problem}");
+    }
 }
