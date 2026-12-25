@@ -10,6 +10,7 @@ type Address =
       readonly path: string;
     }
   | { readonly kind: "check" | "fetch"; readonly plugin: string }
+  | { readonly kind: "hook"; readonly marketplace: string }
   | { readonly kind: "events" }
   | { readonly kind: "shell"; readonly revision: string; readonly path: string }
   | { readonly kind: "malformed" }
@@ -33,6 +34,10 @@ const own = ([kind, ...rest]: readonly string[]): Address => {
   if ((kind === "check" || kind === "fetch") && rest.length === 1) {
     const [plugin = ""] = rest;
     return { kind, plugin };
+  }
+  if (kind === "hook" && rest.length === 1) {
+    const [marketplace = ""] = rest;
+    return { kind, marketplace };
   }
   if (kind === "events" && rest.length === 0) {
     return { kind };

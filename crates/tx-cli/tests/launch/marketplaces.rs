@@ -1,21 +1,14 @@
 use std::{
-    fs::{self, File},
-    io::Write,
-    mem,
+    fs, mem,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
-    process::{Child, Command},
-    thread,
-    time::{Duration, Instant},
+    process::Child,
 };
 
-use rustix::{
-    fs::{Mode, OFlags, open},
-    process::{Pid, Signal, kill_process},
-};
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
-use crate::support::{PATIENCE, Sandbox, finished, git, plugin};
+use crate::support::{Sandbox, Stalled, fetching, finished, git, plugin, until};
 
 const READER: &str = "tx.command(async (invocation: Invocation) => {\n  const [marketplace, path, commit, compile] = invocation.args;\n  try {\n    if (path === undefined) {\n      invocation.out(JSON.stringify(await tx.marketplaces.list()));\n    } else if (compile !== undefined) {\n      invocation.out(JSON.stringify(await tx.marketplaces.module({ marketplace, path, commit })));\n    } else {\n      const file = commit === undefined ? { marketplace, path } : { marketplace, path, commit };\n      const bytes = await tx.marketplaces.read(file);\n      invocation.out(String.fromCharCode(...bytes));\n    }\n  } catch (error) {\n    invocation.out(`error: ${(error as Error).message}`);\n  }\n});\n";
 
@@ -208,51 +201,6 @@ fn an_update_that_is_blocked_live_unknown_or_unapproved_is_refused() {
     assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{ran:?}");
     assert!(ran.err.contains("tx marketplace approve tools"), "{ran:?}");
     assert_eq!(head(&shop.clone), first);
-}
-
-fn until(mut reached: impl FnMut() -> bool) {
-    let started = Instant::now();
-    while !reached() {
-        assert!(started.elapsed() < PATIENCE, "it did not happen in time");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-struct Stalled {
-    path: PathBuf,
-    aside: PathBuf,
-}
-
-impl Stalled {
-    fn new(sandbox: &Sandbox, path: PathBuf) -> Self {
-        let aside = sandbox.path("aside");
-        fs::write(&aside, fs::read(&path).unwrap_or_default()).expect("a copy");
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-        let pipe = sandbox.path("pipe");
-        let made = Command::new("mkfifo").arg(&pipe).status();
-        assert!(made.expect("mkfifo runs").success());
-        fs::rename(pipe, &path).expect("the pipe is in place");
-        Self { path, aside }
-    }
-
-    fn reader(&self) -> File {
-        let mut reader = None;
-        until(|| {
-            reader = open(&self.path, OFlags::WRONLY | OFlags::NONBLOCK, Mode::empty()).ok();
-            reader.is_some()
-        });
-        reader.expect("a reader").into()
-    }
-
-    fn release(self, mut reader: File) {
-        let contents = fs::read(&self.aside).expect("the copy");
-        fs::rename(&self.aside, &self.path).expect("the file is back");
-        reader.write_all(&contents).expect("the reader goes on");
-    }
-}
-
-fn fetching(sandbox: &Sandbox, author: &Path) -> Stalled {
-    Stalled::new(sandbox, author.join(".git/refs/heads/main"))
 }
 
 const ENTRY: &str = "todo/t.ts";

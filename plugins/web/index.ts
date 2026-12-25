@@ -1,10 +1,11 @@
 import { read } from "./address.ts";
 import { plain, reason, STATUS, sealed } from "./answers.ts";
 import { check } from "./check.ts";
-import { planned } from "./credentials.ts";
+import { planned as credentials, type Planned } from "./credentials.ts";
 import { faces as list, refusal } from "./documents.ts";
 import { events } from "./events.ts";
 import { served } from "./files.ts";
+import { hook, planned as hooks } from "./hook.ts";
 import { admitted } from "./host.ts";
 import { faces, type Installed, type Listing, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
@@ -34,7 +35,7 @@ const page = (installed: Installed, plugin: string, at: string): Answer => {
 };
 
 const methods = (kind: string): string => {
-  if (kind === "fetch") {
+  if (kind === "fetch" || kind === "hook") {
     return "POST";
   }
   return "GET, HEAD";
@@ -68,6 +69,8 @@ const answered = async (
     }
     case "fetch":
       return relay(request, address.plugin, await installed.latest());
+    case "hook":
+      return hook(request, address.marketplace, err);
     case "events":
       return events(request, installed, err);
     case "shell":
@@ -125,8 +128,7 @@ const serve = async (invocation: Invocation): Promise<number> => {
   return 0;
 };
 
-const keep = (invocation: Invocation, args: readonly string[]): number | Promise<number> => {
-  const plan = planned(args);
+const keep = (invocation: Invocation, plan: Planned): number | Promise<number> => {
   if ("problem" in plan) {
     return misused(invocation, plan.problem);
   }
@@ -137,7 +139,10 @@ tx.command(async (invocation) => {
   const [first, ...rest] = invocation.args;
   try {
     if (first === "credential") {
-      return await keep(invocation, rest);
+      return await keep(invocation, credentials(rest));
+    }
+    if (first === "hook") {
+      return await keep(invocation, hooks(rest));
     }
     return await serve(invocation);
   } catch (error) {
