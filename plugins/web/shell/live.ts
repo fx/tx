@@ -11,6 +11,7 @@ interface Source<T> {
 
 interface Turn<T> {
   readonly ask: () => void;
+  readonly hold: () => () => void;
   readonly state: () => State<T>;
   readonly start: (changed: () => void) => () => void;
 }
@@ -72,11 +73,13 @@ export const living = <T>(source: Source<T>): Turn<T> => {
   const { watch } = source;
   let state: State<T> = { value: undefined, error: undefined };
   let tell = (): void => undefined;
-  let [wanted, running, again] = [false, false, false];
+  let [started, held, running, again] = [false, false, false, false];
   const show = (next: State<T>): void => {
-    if (wanted) {
+    if (started && held) {
       state = next;
       tell();
+    } else {
+      again = started;
     }
   };
   const run = async (): Promise<void> => {
@@ -87,18 +90,26 @@ export const living = <T>(source: Source<T>): Turn<T> => {
       show({ value: state.value, error });
     }
     running = false;
-    if (again) {
+    proceed();
+  };
+  const proceed = (): void => {
+    if (again && held && !running) {
       run();
     }
   };
   const ask = (): void => {
-    again = wanted;
-    if (again && !running) {
-      run();
-    }
+    again = started;
+    proceed();
+  };
+  const hold = (): (() => void) => {
+    held = true;
+    proceed();
+    return () => {
+      held = false;
+    };
   };
   const start = (changed: () => void): (() => void) => {
-    [tell, wanted] = [changed, true];
+    [tell, started] = [changed, true];
     const follower = watch && following(() => watch.call(source), ask);
     const look = (): void => {
       if (shown()) {
@@ -114,10 +125,10 @@ export const living = <T>(source: Source<T>): Turn<T> => {
       follower?.open();
     }
     return () => {
-      [wanted, again] = [false, false];
+      [started, again] = [false, false];
       unwatch();
       follower?.close();
     };
   };
-  return { ask, start, state: () => state };
+  return { ask, hold, start, state: () => state };
 };

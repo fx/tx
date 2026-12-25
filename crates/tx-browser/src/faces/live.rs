@@ -52,15 +52,29 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         eager,
     ),
     (
+        "useLive loads nothing more for earlier deps once other ones are on the page",
+        moved,
+    ),
+    (
+        "useLive starts again when a dep is added or removed",
+        counted,
+    ),
+    (
+        "useLive catches up with what it missed while a Suspense hid its component, and loads nothing when it missed nothing",
+        suspended,
+    ),
+    (
         "useLive closes the connection of a silent tx.fetch stream",
         silent,
     ),
 ];
 
-const FACE: &str = r#"import { Activity, useLayoutEffect, useState } from "react";
+const FACE: &str = r#"import { Activity, startTransition, Suspense, use, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { useLive } from "tx:web";
-type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible"; eager?: boolean };
+type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible"; eager?: boolean; deps?: unknown[]; until?: Promise<void> };
+let landed = Promise.withResolvers<void>();
+let begun = Promise.withResolvers<void>();
 const loads: (PromiseWithResolvers<unknown> & { id: string })[] = [];
 const watches: ReturnType<typeof stub>[] = [];
 const renders: unknown[][] = [];
@@ -91,9 +105,9 @@ const watching = (id: string) => () => {
   throwing();
   return watches.at(-1)?.promise;
 };
-const Probe = ({ id, watched, source, eager }: Given) => {
+const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   const own = { load: loading(id), ...(watched && { watch: watching(id) }), ...source };
-  const { value = "-", error = "-", reload } = useLive(own as never, [id]);
+  const { value = "-", error = "-", reload } = useLive(own as never, deps);
   renders.push([id, value, String(error)]);
   Object.assign(globalThis, { reload });
   useLayoutEffect(() => {
@@ -101,7 +115,15 @@ const Probe = ({ id, watched, source, eager }: Given) => {
       reload();
     }
   }, [id, eager, reload]);
+  useLayoutEffect(() => landed.resolve(), [id]);
+  useEffect(() => begun.resolve(), [id]);
   return <>{String(value)} {String(error)}</>;
+};
+const Wait = ({ until }: Pick<Given, "until">) => {
+  if (until) {
+    use(until);
+  }
+  return null;
 };
 const Left = ({ eager }: Pick<Given, "eager">) => {
   useLayoutEffect(() => {
@@ -113,14 +135,22 @@ const Left = ({ eager }: Pick<Given, "eager">) => {
 };
 export default () => {
   const [given, set] = useState<Given>({ id: "a", mounted: false, watched: false });
-  Object.assign(globalThis, { set: (next: Partial<Given>) => flushSync(() => set({ ...given, ...next })) });
-  return given.mounted ? <><Activity mode={given.mode ?? "visible"}><Probe {...given} /></Activity>{given.mode === "hidden" && <Left {...given} />}</> : <Left {...given} />;
+  Object.assign(globalThis, {
+    set: (next: Partial<Given>) => flushSync(() => set({ ...given, ...next })),
+    move: (next: Partial<Given>) => {
+      [landed, begun] = [Promise.withResolvers(), Promise.withResolvers()];
+      startTransition(() => set({ ...given, ...next }));
+      return landed.promise;
+    },
+  });
+  return given.mounted ? <><Activity mode={given.mode ?? "visible"}><Suspense fallback="waiting"><Probe {...given} /><Wait {...given} /></Suspense></Activity>{given.mode === "hidden" && <Left {...given} />}</> : <Left {...given} />;
 };
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 Object.assign(globalThis, {
   at: ORIGIN,
   load: (index = -1) => loads.at(index),
   watch: (index = -1) => watches.at(index),
+  begun: () => begun.promise,
   renders,
   throwing: (message: string) => { thrown = message; },
   report: async () => {
@@ -406,6 +436,45 @@ fn eager(context: &mut Context<'_>) -> Result<(), String> {
     face.step("set({ mode: \"visible\" })", ["3 -", "abbb", ""])?;
     face.step("load().resolve(4)", ["4 -", "abbb", ""])?;
     face.step("set({ mounted: false })", ["none", "abbb", ""])?;
+    face.quiet()
+}
+
+fn moved(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true }); reload()", ["- -", "a", ""])?;
+    face.step(
+        "await move({ id: \"b\" }); load().resolve(\"late\"); reload(); await begun()",
+        ["- -", "ab", ""],
+    )?;
+    face.step("load().resolve(1)", ["1 -", "ab", ""])?;
+    face.step("reload()", ["1 -", "abb", ""])?;
+    face.quiet()
+}
+
+fn counted(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true, deps: [] })", ["- -", "a", ""])?;
+    face.step("load().resolve(1)", ["1 -", "a", ""])?;
+    face.step("set({ deps: [\"room\"] })", ["- -", "aa", ""])?;
+    face.step("load().resolve(2)", ["2 -", "aa", ""])?;
+    face.step("set({ deps: [\"room\"] })", ["2 -", "aa", ""])?;
+    face.step("set({ deps: [] })", ["- -", "aaa", ""])?;
+    face.step("load().resolve(3)", ["3 -", "aaa", ""])?;
+    face.quiet()
+}
+
+fn suspended(context: &mut Context<'_>) -> Result<(), String> {
+    const HIDE: &str = "set({ until: new Promise(() => {}) })";
+    const SHOW: &str = "set({ until: undefined })";
+    let mut face = open(context)?;
+    face.step("reload()", ["2 -", "aaa", "a0"])?;
+    face.step(HIDE, ["waiting", "aaa", "a0"])?;
+    face.step("load().resolve(3)", ["waiting", "aaa", "a0"])?;
+    face.step("watch().item()", ["waiting", "aaa", "a0"])?;
+    face.step(SHOW, ["2 -", "aaaa", "a0"])?;
+    face.step("load().resolve(4)", ["4 -", "aaaa", "a0"])?;
+    face.step(HIDE, ["waiting", "aaaa", "a0"])?;
+    face.step(SHOW, ["4 -", "aaaa", "a0"])?;
     face.quiet()
 }
 

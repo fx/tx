@@ -39,19 +39,15 @@ const pages: typeof Declared.pages = (patterns) => {
   };
 };
 
-const idle = (): void => undefined;
-
 const useLive: typeof Declared.useLive = (source, deps) => {
-  const turn = useMemo(() => living(source), deps);
-  const latest = useRef(idle);
+  const turn = useMemo(() => living(source), [deps.length, ...deps]);
+  const latest = useRef(turn);
   useLayoutEffect(() => {
-    latest.current = turn.ask;
-    return () => {
-      latest.current = idle;
-    };
+    latest.current = turn;
+    return turn.hold();
   }, [turn]);
   const { value, error } = useSyncExternalStore(turn.start, turn.state);
-  const reload = useCallback(() => latest.current(), []);
+  const reload = useCallback(() => latest.current.ask(), []);
   return { value, error, reload };
 };
 
