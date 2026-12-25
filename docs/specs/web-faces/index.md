@@ -166,7 +166,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 ### The Global `tx` in a Face
 
-- A face MUST have a global `tx` with the members of the [plugin API](../plugin-system/index.md#plugin-api), so code shared with a screen runs in both. Each member below MUST have the signature it has there and MUST refuse with the same error when the face's own plugin does not declare its capability.
+- A face MUST have a global `tx` with the members of the [plugin API](../plugin-system/index.md#plugin-api), so code shared with a screen runs in both. Each member below MUST have the signature it has there and MUST refuse with the same error when the face's own plugin does not declare its capability, except `fetch`, for which a provider's declaration counts too.
 
 | Member | In a face |
 |---|---|
@@ -176,7 +176,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 | `clipboard.write` | Writes to the browser's clipboard, over plain HTTP too |
 | `plugins.list` | Lists as on the desktop |
 | `plugins.open` | Goes to that plugin's address with no arguments |
-| `fetch` | Sends a [request to another origin](#requests-to-other-origins). A provider's declaration of `fetch` counts too |
+| `fetch` | Sends a [request to another origin](#requests-to-other-origins) |
 | `storage` | Keeps the plugin's values in this browser, by the rules of [Config: Reading and Writing](../config/index.md#reading-and-writing), apart from those of any other marketplace or plugin. They are not the values the plugin keeps where the server runs, and the browser sets the bounds |
 
 - `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported. `plugins.open` works at any time, unlike on the desktop: a page can always lead elsewhere by itself, so a check would stop nothing.
@@ -192,10 +192,10 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 A page may connect only to its own server. The server sends a face's requests on for it, which makes it a *relay*.
 
-- `tx.fetch` in a face MUST behave as [Plugin System: Capabilities](../plugin-system/index.md#capabilities) and [Streamed Responses](../plugin-system/index.md#streamed-responses) state for the desktop, except that a response read whole has no bound and that a request body over 8 MiB MUST be refused.
-- A request MUST reach only the origins that the face's plugin and the providers it uses, directly or in turn, declare for `fetch`, a redirect included. That is what approving the plugin showed.
+- `tx.fetch` in a face MUST behave as [Plugin System: Capabilities](../plugin-system/index.md#capabilities) and [Streamed Responses](../plugin-system/index.md#streamed-responses) state for the desktop, except that a response read whole has no bound. A request MUST be rejected, saying why, when its body is over 8 MiB or would take the bodies the server holds at once past 64 MiB, and when its address and headers, or the headers of its response, are over 32 KiB.
+- A request MUST reach only the origins that the face's plugin and the providers it uses, directly or in turn, declare for `fetch`, a redirect included. That is what approving the plugin showed. `origins` on the request narrows this further, as it does on the desktop.
 - A request in the name of a plugin whose face is not served MUST be refused, also from a page opened earlier.
-- The relay MUST NOT send on a request that a page of another site could have made.
+- The relay MUST NOT send on a request that a page of another site could have made, nor a `host` header from the face: the request names the host of the address that was checked.
 - When a face closes a response or its page goes away, the connection to the origin MUST be closed, at the latest when the origin begins to answer.
 
 ### Credentials
@@ -227,15 +227,15 @@ export function useLive<T>(
 ): Live<T>;
 ```
 
-- `load` MUST be called when the component mounts, when `reload` is called, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
+- `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
 - `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
-- While the page is hidden or once the component is gone, what `watch` opened MUST be closed. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
+- While the page is hidden or once the component is gone, what `watch` opened MUST be closed, or, when it is still opening, closed as soon as it has opened. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 
 ### Keeping a Page Current
 
 - A shown page MUST learn of a change in what is installed without asking again. `tx.plugins.list` in a face answers from the same knowledge.
 - A hidden page MUST hold no connection for this, and MUST learn what is installed now when it is shown again.
-- When the module or a style sheet of the open face or of a provider in its page has moved to another commit, or the face is no longer served, the page MUST show a notice with a button that loads it again. It MUST NOT load itself again, since the user may be typing.
+- When the module or a style sheet of the open face or of a provider in its page has moved to another commit, or the face or such a provider is no longer served, the page MUST show a notice with a button that loads it again. It MUST NOT load itself again, since the user may be typing.
 
 #### Scenario: An update while a page is open
 
@@ -247,8 +247,8 @@ export function useLive<T>(
 
 - `POST /-/hook/<marketplace>` MUST update that marketplace as [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) defines `update`, so it approves nothing. The body's content MUST NOT decide anything.
 - `tx web hook set` MUST store the secret it reads from standard input, without a line break at its end and at least 16 characters long, in the storage of `web`. `tx web hook remove` MUST remove it. There is one, for all marketplaces, and a change counts for the next request.
-- A request MUST prove that it knows the secret, with `authorization: Bearer <secret>`, or with `x-hub-signature-256`, the HMAC-SHA256 of the body as [GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) sends it. Without proof, or with no secret set, the answer MUST be status 403, whether or not the marketplace exists, and nothing is done. The comparison MUST take as long whatever the first difference is.
-- A body over 1 MiB MUST be answered with status 413.
+- A request MUST prove that it knows the secret, with `authorization: Bearer <secret>`, or with `x-hub-signature-256`, the HMAC-SHA256 of the body as [GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) sends it. For a body within the bound, without proof or with no secret set, the answer MUST be status 403, whether or not the marketplace exists, and nothing is done. The comparison MUST take as long whatever the first difference is.
+- A body over 1 MiB MUST be answered with status 413 before any proof is looked at.
 - After the proof, the answer MUST come once the update has ended, and an update MUST go on when the client stops waiting:
 
 | Status | Answer |
@@ -280,6 +280,7 @@ export function useCommands(commands: readonly Command[]): void;
 ### The Example
 
 - The plugin `notes` MUST be a complete small example: `tx notes serve` offers a list of notes on `127.0.0.1:7359`, kept while it runs, and a face shows them, adds one, and shows at once what another page added. It uses nothing but this API and React, and needs no network.
+- `tx notes serve` MUST refuse a request whose `Host` is not its own address, and one with an `Origin` header, which the relay does not send, so no web page can write to it directly.
 - When nothing answers at that address, the face MUST say to run `tx notes serve`.
 
 ## Design
@@ -320,7 +321,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 
 - The standard marketplace is not a catalog. It lists no other marketplace and recommends none, under [Architecture: Trust Posture](../architecture/index.md#trust-posture).
 - A page offers one version of React, and one of `tx:web`: those the running `web` carries.
-- Browsers open at most six connections to one plain-HTTP server, over all tabs. A shown page holds one, and one more for each `watch`, so a few windows side by side can leave none for anything else. A proxy that offers HTTP/2 lifts this.
+- Browsers open at most six connections to one plain-HTTP server, over all tabs. A shown page holds one, and one more for each `watch`, which a page hidden while it opens keeps until it has opened, so a few windows side by side can leave none for anything else. A proxy that offers HTTP/2 lifts this.
 - A change to a live marketplace's files is not announced, since their addresses stay the same.
 - The relay offers no cookies, no WebSockets and no streamed request bodies.
 - The server speaks plain HTTP. TLS and signing in belong to a proxy.
