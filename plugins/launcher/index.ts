@@ -1,5 +1,6 @@
 let lines: readonly string[] = ["Listing the installed plugins"];
 let options: readonly SelectOption<string>[] = [];
+let refusal: readonly string[] = [];
 let round = 0;
 
 const launcher = (): Node => {
@@ -10,7 +11,7 @@ const launcher = (): Node => {
     type: "select",
     id: `plugins-${round}`,
     focus: true,
-    request: { message: "Plugins", options, filter: "always" },
+    request: { message: refusal[0] ?? "Plugins", options, filter: "always" },
   };
 };
 
@@ -21,6 +22,7 @@ const list = (): void => {
         .filter((plugin) => plugin.entry && plugin.name !== "launcher")
         .map(({ name, description = "" }) => ({ cells: [name, description], value: name }));
       lines = [
+        ...refusal,
         "No other plugin with a screen is installed.",
         "On the desktop, tx marketplace add <source> adds plugins. Then press F8.",
       ];
@@ -33,8 +35,13 @@ const list = (): void => {
 };
 
 const answered = (event: NodeEvent): void => {
+  refusal = [];
   if (event.type === "submit") {
-    tx.plugins.open((event.result as SelectResult<string>).value);
+    try {
+      tx.plugins.open((event.result as SelectResult<string>).value);
+    } catch (error) {
+      refusal = [(error as Error).message];
+    }
   }
   round += 1;
   list();

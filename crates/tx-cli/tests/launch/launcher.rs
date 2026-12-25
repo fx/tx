@@ -66,6 +66,11 @@ fn shows(served: &Served, expected: &[&str]) {
     }
 }
 
+fn removed(served: &Served, marketplace: &str) {
+    let ran = served.sandbox.run(&["marketplace", "remove", marketplace]);
+    assert_eq!(ran.code, Some(0), "{ran:?}");
+}
+
 #[test]
 fn the_launcher_lists_every_other_plugin_with_an_entry_in_order_with_its_description() {
     let served = installed().serve(&[]);
@@ -186,5 +191,44 @@ fn with_no_other_plugin_the_launcher_says_so_and_how_to_add_one_and_f8_lists_it(
     shows(
         &served,
         &["╔═ Plugins ═╗", "║ notes     ║", "╚═ ›   ═════╝", HINTS],
+    );
+}
+
+#[test]
+fn choosing_a_plugin_that_has_gone_says_so_and_lists_what_is_left() {
+    let served = installed().serve(&[]);
+    shows(&served, &EVERY);
+    removed(&served, "alpha");
+    served.ok(&["key", "enter"]);
+    shows(
+        &served,
+        &[
+            "╔═ tx.plugins.open is refused: no plugin is named \"zebra\" ═╗",
+            "║ orchard  Grows apples and counters                       ║",
+            "╚═ ›   ════════════════════════════════════════════════════╝",
+            HINTS,
+        ],
+    );
+    served.ok(&["key", "enter"]);
+    shows(&served, &["the orchard"]);
+    served.ok(&["key", "f9"]);
+    shows(
+        &served,
+        &[
+            "╔═ Plugins ══════════════════════════╗",
+            "║ orchard  Grows apples and counters ║",
+            "╚═ ›   ══════════════════════════════╝",
+            HINTS,
+        ],
+    );
+    removed(&served, "tools");
+    served.ok(&["key", "enter"]);
+    shows(
+        &served,
+        &[
+            "tx.plugins.open is refused: no plugin is named \"orchard\"",
+            "No other plugin with a screen is installed.",
+            "On the desktop, tx marketplace add <source> adds plugins. Then press F8.",
+        ],
     );
 }
