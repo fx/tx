@@ -43,6 +43,7 @@ const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer =>
   const imports = inert({ imports: Object.fromEntries(offers(plugin, used, shell)) });
   const styles = used.flatMap((user) => user.styles.map((path) => address(user, path)));
   const page = {
+    marketplace: plugin.marketplace.name,
     plugin: plugin.name,
     module: address(plugin, plugin.module),
     version: tx.version,

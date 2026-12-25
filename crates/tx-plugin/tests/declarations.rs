@@ -255,6 +255,10 @@ fn a_face_is_given_the_members_it_shares_with_a_plugin_under_the_same_declaratio
             "Tx.plugins.list",
             "Tx.plugins.open",
             "Tx.sleep",
+            "Tx.storage.list",
+            "Tx.storage.read",
+            "Tx.storage.remove",
+            "Tx.storage.write",
             "Tx.version",
         ]
     );
