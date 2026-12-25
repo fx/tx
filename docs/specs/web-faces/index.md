@@ -24,12 +24,13 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - Its plugins MUST be ordinary ones. They are installed, approved, withheld and removed like any other, use only the published plugin API, and get nothing from the host that another marketplace's plugin could not declare. `tx` MUST NOT install the marketplace by itself.
 - The manifest MUST declare a `version` and a `tx` range. The lowest version the range admits MUST be a released one, and every plugin MUST work on it. The range MUST admit the version the repository's own build reports.
 - A host change a plugin needs MUST therefore be released before the plugin uses it. The pull request that begins to use it MUST raise the range and the `version`, and MUST add to `versions` the last commit of the default branch that supports the earlier range, so an earlier `tx` is still offered that commit under [Updates: Compatible Marketplace Versions](../updates/index.md#compatible-marketplace-versions).
+- A `tx` that does not know a capability the newest manifest declares refuses that manifest before it reads `versions`. It is therefore not offered the earlier commit, and an installation it already has stays at the commit it is at.
 - An unpinned installation follows the default branch, so every merge publishes. A plugin MUST enter the manifest only once it is usable, and every later merge MUST leave it so.
 - The demonstration marketplace, `plugins/demo`, is a marketplace of its own and MUST NOT be listed in this manifest.
 
 #### Scenario: An earlier tx stays served
 
-- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does
+- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does, and which knows every capability the manifest there declares
 - **WHEN** the user adds the marketplace
 - **THEN** the commit that entry names is installed, and its plugins run
 

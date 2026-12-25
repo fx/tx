@@ -51,7 +51,14 @@ It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alon
 
 It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages.
 
-`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. It needs `tx` 3, from 3.5.0 on; `tx` 3.4 is given an earlier version of it, with the launcher alone.
+`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. A new installation needs `tx` 3.5.0 or later. `tx` 3.4 keeps the version it has, with the launcher alone: `tx update` then reports that `tx` does not know a capability, and updates `tx` itself. Run it once more to update the marketplace.
+
+If you added the marketplace before it had `web`, `tx update` brings `web`, withheld until you approve it:
+
+```sh
+tx update
+tx marketplace approve tx
+```
 
 ### Sources
 
@@ -1750,7 +1757,7 @@ When a face cannot be loaded or drawn, its page says why, with the file and line
 
 ### Links and pages
 
-A plain `<a href>` is a link. One to another address of the same plugin changes `args` with no page load, and the browser's back button works. The module `tx:web` helps with addresses:
+A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses:
 
 | Export | What it does |
 |---|---|
@@ -1789,7 +1796,7 @@ export default pages({ "": List, ":id": Item, "new": Create });
 
 A pattern is parts joined by `/`. A part is fixed text, or `:name` for one argument, which the component gets in `params`. A fixed part wins over a named one, whatever the order you write them in. `""` matches no arguments. When no pattern matches, the page says there is no such page.
 
-`href` gives an address that decodes to exactly its arguments, whatever characters they hold. It throws for `.` and `..`, which browsers remove from an address.
+`href` gives an address that decodes to exactly its arguments. It throws for `.` and `..`, which browsers remove from an address, and for text that holds half of a surrogate pair.
 
 ### The global tx in a face
 
@@ -1838,6 +1845,12 @@ A plugin can offer components to the faces of other plugins. It declares a brows
 export const Badge = ({ text }: { readonly text: string }) => <b className="badge">{text}</b>;
 ```
 
+```css
+.badge {
+  color: var(--tx-positive);
+}
+```
+
 A plugin that `uses` it imports the module as `tx:widgets`:
 
 ```json
@@ -1873,11 +1886,11 @@ Copy `plugins/web/types/face.d.ts` and `plugins/web/types/react.d.ts` of this re
     "strict": true,
     "paths": { "tx:widgets": ["./widgets/widgets.tsx"] }
   },
-  "include": ["**/*.tsx", "types/*.d.ts"]
+  "include": ["**/*.ts", "**/*.mts", "**/*.tsx"]
 }
 ```
 
-`paths` tells the compiler where a provider of your own marketplace is. Leave it out if you use none.
+`paths` tells the compiler where a provider of your own marketplace is. Leave it out if you use none. When the marketplace has screens too, name only the directories of faces, and `types`, in `include`.
 
 ### Who can reach the server
 
