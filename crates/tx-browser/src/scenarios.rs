@@ -1274,8 +1274,7 @@ fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     ));
     hovering(&mut page, double, "row")?;
     notes.push(highlighted(&mut page, graphics, &over)?);
-    page.clicked(double, 1)?;
-    page.clicked(double, 2)?;
+    page.clicks(double, 2)?;
     let doubled = page.shows("seen 4 click:rowx1 click:rowx2")?;
     notes.push(format!(
         "a double click counted: {}",
@@ -1387,9 +1386,7 @@ fn selections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         .and_then(|row| u16::try_from(row).ok())
         .ok_or("the approval screen names no plugin")?;
     page.put(UNCHANGED)?;
-    for count in 1..=3 {
-        page.clicked(pointer.at(2, row), count)?;
-    }
+    page.clicks(pointer.at(2, row), 3)?;
     let approved = page.clipboard()?;
     if !approved.contains("selected needs your approval") {
         return Err(format!(
@@ -1417,17 +1414,11 @@ fn selections(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     page.put(UNCHANGED)?;
     page.drag(pointer.at(1, 1), pointer.at(19, 1), 0)?;
     notes.push(page.copied("the same drag forward", "left 中x    right o")?);
-    for count in 1..=2 {
-        page.clicked(pointer.at(15, 1), count)?;
-    }
+    page.clicks(pointer.at(15, 1), 2)?;
     notes.push(page.copied("a double click", "right")?);
-    for count in 1..=2 {
-        page.clicked(pointer.at(1, 4), count)?;
-    }
+    page.clicks(pointer.at(1, 4), 2)?;
     notes.push(page.copied("a double click on a text node's own line", "a─b")?);
-    for count in 1..=3 {
-        page.clicked(pointer.at(7, 4), count)?;
-    }
+    page.clicks(pointer.at(7, 4), 3)?;
     notes.push(page.copied("a triple click", " a─b │ c")?);
     page.drag(pointer.at(4, 2), pointer.at(1, 0), ALT)?;
     notes.push(page.copied("an Alt-drag up and left", "\nleft\n")?);
