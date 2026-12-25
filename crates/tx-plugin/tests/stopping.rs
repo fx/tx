@@ -39,6 +39,7 @@ impl Clock for Manual {
     }
 }
 
+type Once = Box<dyn FnOnce() + Send>;
 type Hook = Box<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone, Default)]
@@ -116,10 +117,18 @@ impl Shelf for Log {
 struct Counted {
     desktop: Desktop,
     started: Rc<RefCell<Vec<String>>>,
+    finishing: Rc<RefCell<Option<Once>>>,
 }
 
 impl Engine for Counted {
     type Isolate = DesktopIsolate;
+
+    fn writing(&self) -> bool {
+        if let Some(hook) = self.finishing.take() {
+            hook();
+        }
+        false
+    }
 
     fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<DesktopIsolate, Failure>> {
         self.started
@@ -134,6 +143,7 @@ struct World {
     clock: Manual,
     log: Log,
     lines: Arc<Mutex<Vec<String>>>,
+    reported: Arc<Mutex<Option<Once>>>,
     stopping: Arc<Stopping>,
     engine: Counted,
     routed: Routed<Counted>,
@@ -161,6 +171,8 @@ fn assembled(clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
     let log = Log::default();
     let lines: Arc<Mutex<Vec<String>>> = Arc::default();
     let heard = Arc::clone(&lines);
+    let reported: Arc<Mutex<Option<Once>>> = Arc::default();
+    let reporting = Arc::clone(&reported);
     let stopping = Arc::new(Stopping::new(
         Arc::clone(&timing),
         Box::new(move |line| {
@@ -168,6 +180,13 @@ fn assembled(clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(line.to_owned());
+            let hook = reporting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(hook) = hook {
+                hook();
+            }
         }),
     ));
     let (wake, woken) = mpsc::channel();
@@ -184,6 +203,7 @@ fn assembled(clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
     let engine = Counted {
         desktop,
         started: Rc::default(),
+        finishing: Rc::default(),
     };
     let routed = Routed::new(engine.clone()).halting(Arc::clone(&stopping));
     World {
@@ -191,6 +211,7 @@ fn assembled(clock: Manual, timing: Arc<dyn Clock + Send + Sync>) -> World {
         clock,
         log,
         lines,
+        reported,
         stopping,
         engine,
         routed,
@@ -1444,6 +1465,79 @@ fn a_quit_while_a_reloaded_plugins_handler_resumes_takes_over_the_stop() {
     assert_eq!(writes_of(&world, "tools/clock stopped="), 1);
     assert_eq!(world.started(), ["clock", "notes"]);
     assert_eq!(world.stopping.status(), Some(130));
+}
+
+fn quitting(world: &World) -> Once {
+    let stopping = Arc::clone(&world.stopping);
+    Box::new(move || {
+        stopping.quit(None);
+    })
+}
+
+#[test]
+fn a_quit_asked_for_as_a_reload_finishes_is_a_stop_of_its_own() {
+    let world = world();
+    let notes = world.plugin("notes", &screen(&writes("draft")));
+    let clock = world.plugin("clock", &screen(&writes("stopped")));
+    let _clock = world.start(&clock);
+    let _notes = world.start(&notes);
+    world.engine.finishing.replace(Some(quitting(&world)));
+    assert!(world.stopping.reload(&notes));
+    assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+    assert_eq!(
+        world.log.order(),
+        ["tools/notes draft=0", "tools/clock stopped=0"]
+    );
+    assert_eq!(world.lines(), Vec::<String>::new());
+    assert_eq!(world.started(), ["clock", "notes"]);
+    assert!(!world.stopping.asked());
+}
+
+#[test]
+fn a_quit_asked_for_as_a_reload_reports_a_handler_still_notifies_the_plugins_it_left_running() {
+    let world = world();
+    let notes = world.plugin("notes", &screen(&format!("async () => {{ {FOREVER} }}")));
+    let clock = world.plugin(
+        "clock",
+        &screen("async () => { await tx.sleep(800); await tx.storage.write(\"stopped\", count); }"),
+    );
+    let _clock = world.start(&clock);
+    let _notes = world.start(&notes);
+    *world
+        .reported
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(quitting(&world));
+    assert!(world.stopping.reload(&notes));
+    assert_eq!(world.halt(Some(&notes)), Halted::Waiting(Some(STOP_BOUND)));
+    world.clock.at(2_000);
+    assert_eq!(
+        world.halt(Some(&notes)),
+        Halted::Waiting(Some(Duration::from_millis(800)))
+    );
+    world.clock.at(2_800);
+    assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+    assert_eq!(world.log.order(), ["tools/clock stopped=0"]);
+    assert_eq!(world.lines(), ["tx: notes did not finish stopping"]);
+    assert_eq!(world.started(), ["clock", "notes"]);
+    assert!(!world.stopping.asked());
+}
+
+#[test]
+fn a_reload_driven_while_a_stop_is_asked_for_is_refused_and_leaves_the_plugin_to_the_stop() {
+    let world = world();
+    let notes = world.plugin("notes", &screen(&writes("draft")));
+    let _notes = world.start(&notes);
+    world.stopping.quit(None);
+    assert_eq!(
+        block_on(world.routed.reload(&notes))
+            .err()
+            .map(|failure| failure.cause),
+        Some(Cause::Stopped)
+    );
+    assert_eq!(world.settle(Some(&notes)), Halted::Quit);
+    assert_eq!(world.log.order(), ["tools/notes draft=0"]);
+    assert_eq!(world.lines(), Vec::<String>::new());
+    assert_eq!(world.started(), ["notes"]);
 }
 
 #[test]

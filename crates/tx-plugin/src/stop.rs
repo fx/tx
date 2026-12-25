@@ -340,17 +340,36 @@ impl Stopping {
         self.told(at);
     }
 
-    pub fn end(&self) {
-        if let Some(current) = locked(&self.state).current.as_mut() {
+    pub(crate) fn ended_by(&self, serial: u64, identity: &Identity) -> bool {
+        let state = locked(&self.state);
+        state.cut.contains(identity)
+            || state
+                .current
+                .as_ref()
+                .is_some_and(|current| current.request.serial == serial && current.ends(identity))
+    }
+
+    pub fn end(&self, serial: u64) {
+        let mut state = locked(&self.state);
+        let current = state.current.as_mut();
+        if let Some(current) = current.filter(|current| current.request.serial == serial) {
             current.ended = true;
         }
     }
 
-    pub fn finish(&self) {
+    pub fn finish(&self, serial: u64) -> bool {
         let mut state = locked(&self.state);
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|current| current.request.serial != serial)
+        {
+            return false;
+        }
         state.current = None;
         state.finished = state.serial;
         state.cut.clear();
+        true
     }
 
     #[must_use]
@@ -459,7 +478,7 @@ mod tests {
         assert_eq!(stopping.status(), Some(130));
         stopping.command(&identity("a"));
         assert_eq!(stopping.current().map(|request| request.serial), Some(1));
-        stopping.finish();
+        stopping.finish(stopping.begun());
         assert!(!stopping.asked());
         assert_eq!(stopping.status(), Some(130));
         assert_eq!(heard.lock().expect("heard").len(), 2);
@@ -483,7 +502,7 @@ mod tests {
         assert!(stopping.ends(&identity("c")));
         assert!(!stopping.over());
         assert_eq!(heard.load(Ordering::SeqCst), 1);
-        stopping.finish();
+        stopping.finish(stopping.begun());
         let used = plugin("b", &[]);
         assert!(stopping.reload(&plugin("a", &[used])));
         stopping.discard();
@@ -499,7 +518,7 @@ mod tests {
             [identity("a"), identity("b")]
         );
         assert_eq!(heard.load(Ordering::SeqCst), 3);
-        stopping.finish();
+        stopping.finish(stopping.begun());
         assert_eq!(stopping.cut_short().len(), 0);
         stopping.command(&identity("c"));
         stopping.discard();
@@ -535,11 +554,11 @@ mod tests {
         assert!(stopping.ends(&identity("c")));
         assert_eq!(stopping.cut_short().len(), 3);
         assert!(!stopping.reload(&top));
-        stopping.end();
+        stopping.end(stopping.begun());
         assert!(stopping.cut(&identity("c")));
-        stopping.finish();
+        stopping.finish(stopping.begun());
         assert!(stopping.cut_short().is_empty());
-        stopping.end();
+        stopping.end(stopping.begun());
         assert_eq!(stopping.status(), None);
     }
 
@@ -548,26 +567,52 @@ mod tests {
         let (_, stopping, _) = stopping();
         let counted = || (stopping.begun(), stopping.finished());
         assert_eq!(counted(), (0, 0));
-        stopping.finish();
+        stopping.finish(stopping.begun());
         assert_eq!(counted(), (0, 0));
         assert!(stopping.reload(&plugin("a", &[])));
         assert_eq!(counted(), (1, 0));
         assert!(stopping.reload(&plugin("a", &[])));
-        stopping.end();
+        stopping.end(stopping.begun());
         assert_eq!(counted(), (1, 0));
-        stopping.finish();
+        stopping.finish(stopping.begun());
         assert_eq!(counted(), (1, 1));
         assert!(stopping.reload(&plugin("a", &[])));
         stopping.quit(None);
         assert_eq!(counted(), (3, 1));
-        stopping.finish();
+        stopping.finish(stopping.begun());
         assert_eq!(counted(), (3, 3));
         assert!(stopping.reload(&plugin("a", &[])));
         stopping.discard();
         assert_eq!(counted(), (5, 3));
-        stopping.finish();
-        stopping.finish();
+        stopping.finish(stopping.begun());
+        stopping.finish(stopping.begun());
         assert_eq!(counted(), (5, 5));
+    }
+
+    #[test]
+    fn a_reload_that_ends_and_finishes_leaves_the_quit_that_took_it_over_as_it_was() {
+        let (_, stopping, _) = stopping();
+        assert!(stopping.reload(&plugin("a", &[])));
+        let reload = stopping.begun();
+        assert!(stopping.ended_by(reload, &identity("a")));
+        assert!(!stopping.ended_by(reload, &identity("c")));
+        stopping.quit(None);
+        let quit = stopping.current().expect("the quit takes over");
+        stopping.end(reload);
+        assert!(!stopping.over());
+        assert_eq!(stopping.remaining(None), Some(STOP_BOUND));
+        assert!(stopping.ended_by(reload, &identity("a")));
+        assert!(!stopping.ended_by(reload, &identity("c")));
+        assert!(!stopping.finish(reload));
+        assert_eq!(stopping.current(), Some(quit.clone()));
+        assert_eq!(stopping.cut_short().len(), 1);
+        assert_eq!(stopping.finished(), 0);
+        assert!(stopping.ended_by(quit.serial, &identity("c")));
+        stopping.end(quit.serial);
+        assert!(stopping.over());
+        assert!(stopping.finish(quit.serial));
+        assert!(!stopping.asked());
+        assert_eq!(stopping.finished(), quit.serial);
     }
 
     #[test]

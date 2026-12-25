@@ -745,11 +745,14 @@ impl<E: Engine> Pool<E> {
     }
 
     fn ended(&mut self, stopping: &Stopping) {
-        self.missed(stopping, |identity| stopping.ends(identity));
+        let serial = self.halting.serial;
+        self.missed(stopping, |identity| stopping.ended_by(serial, identity));
         let ended: Vec<Caller> = self
             .entries
             .iter()
-            .filter(|(identity, entry)| entry.failure.is_none() && stopping.ends(identity))
+            .filter(|(identity, entry)| {
+                entry.failure.is_none() && stopping.ended_by(serial, identity)
+            })
             .map(|(identity, entry)| (identity.clone(), entry.generation))
             .collect();
         for caller in ended {
@@ -767,10 +770,20 @@ impl<E: Engine> Pool<E> {
         }
         if self.halting.reload.is_some() {
             let kept = self.latest.iter_mut();
-            for (_, kept) in kept.filter(|(identity, _)| stopping.ends(identity)) {
+            for (_, kept) in kept.filter(|(identity, _)| stopping.ended_by(serial, identity)) {
                 *kept = Arc::new(Plugin::clone(kept));
             }
         }
+    }
+
+    fn finished(&mut self, stopping: &Stopping) -> Option<Halted> {
+        stopping.end(self.halting.serial);
+        self.ended(stopping);
+        if self.engine.writing() || !stopping.finish(self.halting.serial) {
+            return None;
+        }
+        let halting = mem::take(&mut self.halting);
+        Some(halting.reload.map_or(Halted::Quit, Halted::Reload))
     }
 }
 
@@ -797,42 +810,31 @@ async fn halt<E: Engine + Clone>(pool: &Shared<E>, about: Option<Identity>) -> H
                 continue;
             }
         }
-        if stopping.over() {
-            break;
+        if !stopping.over() {
+            resumed(pool).await;
+            pump(pool).await;
+            if pool.borrow_mut().renewed(&stopping, about.as_ref()) {
+                continue;
+            }
+            let (queued, settled) = pool.borrow().halting_state();
+            if queued {
+                continue;
+            }
+            if !settled {
+                let until = pool
+                    .borrow()
+                    .until()
+                    .into_iter()
+                    .chain(stopping.remaining(None))
+                    .min();
+                return Halted::Waiting(until);
+            }
         }
-        resumed(pool).await;
-        pump(pool).await;
-        if pool.borrow_mut().renewed(&stopping, about.as_ref()) {
-            continue;
+        let halted = pool.borrow_mut().finished(&stopping);
+        if halted.is_some() || !pool.borrow_mut().renewed(&stopping, about.as_ref()) {
+            return halted.unwrap_or(Halted::Waiting(None));
         }
-        let (queued, settled) = pool.borrow().halting_state();
-        if queued {
-            continue;
-        }
-        if settled {
-            stopping.end();
-            break;
-        }
-        let until = pool
-            .borrow()
-            .until()
-            .into_iter()
-            .chain(stopping.remaining(None))
-            .min();
-        return Halted::Waiting(until);
     }
-    pool.borrow_mut().ended(&stopping);
-    let writing = pool.borrow().engine.writing();
-    finished(&mut pool.borrow_mut().halting, &stopping, writing)
-}
-
-fn finished(halting: &mut Halting, stopping: &Stopping, writing: bool) -> Halted {
-    if writing {
-        return Halted::Waiting(None);
-    }
-    let halting = mem::take(halting);
-    stopping.finish();
-    halting.reload.map_or(Halted::Quit, Halted::Reload)
 }
 
 pub struct Routed<E: Engine> {
@@ -955,6 +957,9 @@ impl<E: Engine + Clone> Engine for Routed<E> {
         async move {
             let (engine, judged) = {
                 let mut pool = routed.pool.borrow_mut();
+                if pool.halted() {
+                    return Err(stopped());
+                }
                 pool.retire(&plugin, &plugin.identity.plugin);
                 (pool.engine.clone(), pool.judged(&plugin))
             };
@@ -1257,15 +1262,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_stop_finishes_only_once_the_storage_work_is_done() {
-        let writing = Rc::new(Cell::new(true));
+    fn stopping() -> (Arc<Stopping>, Arc<std::sync::Mutex<Vec<String>>>) {
         let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
         let heard = Arc::clone(&lines);
         let stopping = Arc::new(Stopping::new(
             Arc::new(Still),
             Box::new(move |line: &str| heard.lock().expect("lines").push(line.to_owned())),
         ));
+        (stopping, lines)
+    }
+
+    #[test]
+    fn a_stop_finishes_only_once_the_storage_work_is_done() {
+        let writing = Rc::new(Cell::new(true));
+        let (stopping, lines) = stopping();
         let routed = Routed::new(Writing(Rc::clone(&writing))).halting(Arc::clone(&stopping));
         let _a = block_on(routed.start(&plugin("a", "a.ts", &[]))).expect("a starts");
         stopping.quit(None);
@@ -1552,6 +1562,22 @@ mod tests {
             running.standing(),
             Err(Failure::new(Cause::Exception, "absent"))
         );
+    }
+
+    #[test]
+    fn a_reload_is_refused_while_a_stop_is_asked_for() {
+        let (stopping, _) = stopping();
+        let routed = Routed::new(Fake).halting(Arc::clone(&stopping));
+        let running = block_on(routed.start(&plugin("z", "z.ts", &[]))).expect("z starts");
+        stopping.quit(None);
+        assert_eq!(
+            block_on(routed.reload(&plugin("z", "z.ts", &[])))
+                .err()
+                .map(|failure| failure.cause),
+            Some(Cause::Stopped)
+        );
+        assert_eq!(running.standing(), Ok(()));
+        assert_eq!(block_on(routed.halt(None)), Halted::Quit);
     }
 
     #[test]

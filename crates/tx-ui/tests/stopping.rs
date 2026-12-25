@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, VecDeque},
     fs, future,
     rc::Rc,
@@ -12,8 +12,8 @@ use std::{
 
 use tempfile::TempDir;
 use tx_plugin::{
-    Admit, Clock, Desktop, Grant, Halted, Identity, Limits, Plugin, PluginInfo, Routed, Shelf,
-    Shelving, Sizes, Stopping, block_on,
+    Admit, Clock, Desktop, Engine, Failure, Grant, Halted, Handle, Identity, Limits, Plugin,
+    PluginInfo, Routed, Shelf, Shelving, Sizes, Stopping, block_on,
 };
 use tx_ui::{
     Approval, Dimensions, Directory, First, Home, Inbox, Launch, Message, Modifiers, Opening,
@@ -101,10 +101,15 @@ impl Shelf for Log {
     }
 }
 
-struct Named(BTreeMap<String, Launch>);
+type Asking = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+
+struct Named(BTreeMap<String, Launch>, Asking);
 
 impl Directory for Named {
     fn open(&self, name: &str) -> Opening {
+        if let Some(ask) = self.1.take() {
+            ask();
+        }
         Opening::Launch(self.0[name].clone())
     }
 
@@ -119,6 +124,7 @@ struct World {
     log: Log,
     lines: Arc<Mutex<Vec<String>>>,
     stopping: Arc<Stopping>,
+    opening: Asking,
     routed: Routed<Desktop>,
 }
 
@@ -157,6 +163,7 @@ fn world(limits: Limits) -> World {
         log,
         lines,
         routed: Routed::new(desktop).halting(Arc::clone(&stopping)),
+        opening: Rc::default(),
         stopping,
     }
 }
@@ -197,7 +204,7 @@ impl World {
                 first: First::Plugin(first.clone()),
             },
             Rc::new(Steady::started()),
-            Box::new(Named(named)),
+            Box::new(Named(named, Rc::clone(&self.opening))),
             SIZE,
         ))
     }
@@ -648,7 +655,7 @@ fn an_engine_that_stops_its_plugins_itself_quits_at_once() {
             first: First::Plugin(notes),
         },
         Rc::new(Steady::started()),
-        Box::new(Named(BTreeMap::new())),
+        Box::new(Named(BTreeMap::new(), Rc::default())),
         SIZE,
     ));
     let stopping = Arc::clone(&world.stopping);
@@ -683,7 +690,7 @@ fn the_updates_of_an_engine_that_cannot_be_stopped_carry_no_stop() {
             first: First::Plugin(notes),
         },
         Rc::new(Steady::started()),
-        Box::new(Named(BTreeMap::new())),
+        Box::new(Named(BTreeMap::new(), Rc::default())),
         SIZE,
     ));
     let mut inbox = Scripted {
@@ -779,6 +786,205 @@ fn a_quit_while_the_reloaded_plugins_handler_runs_quits_instead_of_starting_it_a
     assert_eq!(text(last), "a 2");
     assert_eq!(world.stored("notes", "draft"), Some(String::from("\"a\"")));
     assert_eq!(world.stopping.status(), Some(130));
+}
+
+type Shown = Vec<(String, u64, bool)>;
+
+fn asked_for_as_the_reload_opens(world: &World, ask: impl FnOnce(&Launch) + 'static) -> Shown {
+    let clock = world.launch(
+        "clock",
+        "tx.mount({ view: () => ({ type: \"text\", text: \"clock\" }) });\ntx.stopping(() => { void tx.storage.write(\"stopped\", true); });\n",
+    );
+    let notes = world.launch(
+        "notes",
+        "void tx.storage.write(\"started\", true);\ntx.mount({ view: () => ({ type: \"text\", text: \"notes\" }) });\ntx.stopping(() => { void tx.storage.write(\"stopped\", true); });\n",
+    );
+    let mut sessions = world.sessions(&clock, &[&clock, &notes]);
+    block_on(sessions.open(notes.clone()));
+    let reloaded = notes.clone();
+    world
+        .opening
+        .replace(Some(Box::new(move || ask(&reloaded))));
+    let stopping = Arc::clone(&world.stopping);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([Box::new(move || {
+            assert!(stopping.reload(&notes.plugin));
+            Waited::Message(Message::Stopping(Duration::ZERO))
+        }) as Step]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push((
+            update.frame.text().join("\n").trim_end().to_owned(),
+            update.stop,
+            update.quit,
+        ));
+        true
+    }));
+    updates.dedup();
+    updates
+}
+
+#[test]
+fn a_quit_before_the_reloaded_plugin_starts_afresh_starts_nothing_and_quits() {
+    let world = world(Limits::default());
+    let stopping = Arc::clone(&world.stopping);
+    let updates = asked_for_as_the_reload_opens(&world, move |_| {
+        stopping.quit(None);
+    });
+    assert_eq!(
+        world.order(),
+        [
+            "tools/notes started=true",
+            "tools/notes stopped=true",
+            "tools/clock stopped=true"
+        ]
+    );
+    assert_eq!(
+        updates,
+        [
+            (String::from("notes"), 0, false),
+            (String::from("notes"), 2, true)
+        ]
+    );
+    assert_eq!(world.lines(), Vec::<String>::new());
+    assert!(!world.stopping.asked());
+}
+
+#[test]
+fn a_reload_asked_for_again_before_the_plugin_starts_afresh_starts_it_once() {
+    let world = world(Limits::default());
+    let stopping = Arc::clone(&world.stopping);
+    let updates = asked_for_as_the_reload_opens(&world, move |notes| {
+        assert!(stopping.reload(&notes.plugin));
+    });
+    assert_eq!(
+        world.order(),
+        [
+            "tools/notes started=true",
+            "tools/notes stopped=true",
+            "tools/notes started=true"
+        ]
+    );
+    assert_eq!(
+        updates,
+        [
+            (String::from("notes"), 0, false),
+            (String::from("notes"), 2, false)
+        ]
+    );
+    assert!(!world.stopping.asked());
+}
+
+#[derive(Clone)]
+struct Reloaded {
+    routed: Routed<Desktop>,
+    reloading: Asking,
+}
+
+impl Engine for Reloaded {
+    type Isolate = Handle<Desktop>;
+
+    fn stopping(&self) -> Option<Arc<Stopping>> {
+        self.routed.stopping()
+    }
+
+    fn halt(&self, about: Option<Identity>) -> impl Future<Output = Halted> {
+        self.routed.halt(about)
+    }
+
+    fn start(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>> {
+        self.routed.start(plugin)
+    }
+
+    fn reload(&self, plugin: &Plugin) -> impl Future<Output = Result<Self::Isolate, Failure>> {
+        if let Some(ask) = self.reloading.take() {
+            ask();
+        }
+        self.routed.reload(plugin)
+    }
+}
+
+const RESIZED: Size = Size {
+    columns: 60,
+    rows: 5,
+};
+
+fn resized_while_the_reload_stops(world: &World, reloading: Asking) -> Vec<Update> {
+    let notes = world.launch(
+        "notes",
+        "let views = 0;\ntx.mount({ view: (size: Size) => { views += 1; return { type: \"text\", text: `${size.columns}x${size.rows} ${views}` }; } });\ntx.stopping(async () => { await tx.sleep(100); await tx.storage.write(\"views\", views); });\n",
+    );
+    let sessions = block_on(Sessions::start(
+        Reloaded {
+            routed: world.routed.clone(),
+            reloading,
+        },
+        Start {
+            driven: false,
+            home: Home::Unclaimed,
+            first: First::Plugin(notes.clone()),
+        },
+        Rc::new(Steady::started()),
+        Box::new(Named(
+            BTreeMap::from([(notes.name.clone(), notes.clone())]),
+            Rc::default(),
+        )),
+        SIZE,
+    ));
+    let stopping = Arc::clone(&world.stopping);
+    let mut inbox = Scripted {
+        steps: VecDeque::from([
+            Box::new(move || {
+                assert!(stopping.reload(&notes.plugin));
+                Waited::Message(Message::Stopping(Duration::ZERO))
+            }) as Step,
+            Box::new(|| Waited::Message(Message::Resize(RESIZED))),
+        ]),
+        clock: world.clock.clone(),
+        stopping: Arc::clone(&world.stopping),
+    };
+    let mut updates = Vec::new();
+    block_on(serve(sessions, &mut inbox, &mut |update: Update| {
+        updates.push(update);
+        true
+    }));
+    updates
+}
+
+#[test]
+fn a_window_resized_while_a_reload_stops_the_plugin_shows_it_afresh_at_the_new_size() {
+    let world = world(Limits::default());
+    let updates = resized_while_the_reload_stops(&world, Rc::default());
+    let shown: Vec<_> = updates
+        .iter()
+        .map(|update| (text(update), update.frame.size(), update.quit))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (String::from("40x4 1"), SIZE, false),
+            (String::from("60x5 1"), RESIZED, false)
+        ]
+    );
+    assert_eq!(world.order(), ["tools/notes views=1"]);
+}
+
+#[test]
+fn a_quit_after_a_resize_during_a_reload_keeps_the_last_frame_and_shows_no_diagnostic() {
+    let world = world(Limits::default());
+    let stopping = Arc::clone(&world.stopping);
+    let quitting: Asking = Rc::new(RefCell::new(Some(Box::new(move || {
+        stopping.quit(None);
+    }))));
+    let updates = resized_while_the_reload_stops(&world, quitting);
+    let quits: Vec<bool> = updates.iter().map(|update| update.quit).collect();
+    assert_eq!(quits, [false, true]);
+    assert_eq!(text(&updates[0]), "40x4 1");
+    assert_eq!(updates[1].frame, updates[0].frame);
+    assert_eq!(world.order(), ["tools/notes views=1"]);
 }
 
 #[test]

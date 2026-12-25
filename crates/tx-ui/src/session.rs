@@ -543,6 +543,10 @@ impl<E: Engine> Session<E> {
         self.resume().await
     }
 
+    pub fn fit(&mut self, size: Size) {
+        self.size = size;
+    }
+
     pub async fn reload(&mut self, launch: Launch) {
         self.launch = launch;
         self.start(true).await;

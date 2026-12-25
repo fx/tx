@@ -347,7 +347,7 @@ fn f8_reloads_a_plugin_on_screen_through_the_stop_and_otherwise_is_paced_droppin
     rig.shows("still stopping", false);
     assert_eq!(rig.driver.deadline(), Some(Duration::from_millis(1000)));
     assert!(reloading.try_recv().is_err());
-    rig.stopping.finish();
+    rig.stopping.finish(rig.stopping.begun());
     rig.driver.settle();
     assert!(reloading.try_recv().is_err());
     rig.shows_after(1, "reloaded");
@@ -363,7 +363,9 @@ fn a_wait_after_f8_answers_with_the_reloaded_screen_however_soon_the_stop_finish
     let mut rig = rig();
     rig.shows_a_plugin("before");
     let stopping = Arc::clone(&rig.stopping);
-    let finishing: Listener = Arc::new(move |_| stopping.finish());
+    let finishing: Listener = Arc::new(move |_| {
+        stopping.finish(stopping.begun());
+    });
     rig.stopping.listen(&finishing);
     assert_eq!(rig.answered("key f8"), Reply::ok(Vec::new()));
     assert!(!rig.stopping.asked());
@@ -383,7 +385,7 @@ fn a_frame_made_before_the_stop_finished_and_received_after_it_settles_no_wait()
     rig.shows_a_plugin("before");
     rig.answered("key f8");
     let reloading = rig.ask("wait 0 1000");
-    rig.stopping.finish();
+    rig.stopping.finish(rig.stopping.begun());
     rig.shows_after(0, "still before");
     assert!(reloading.try_recv().is_err());
     rig.shows_after(1, "reloaded");
