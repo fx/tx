@@ -1,4 +1,4 @@
-use std::{fs, os::unix::fs::symlink};
+use std::{fmt::Write as _, fs, os::unix::fs::symlink};
 
 use serde_json::Value;
 
@@ -321,3 +321,67 @@ const LENGTHS: [&str; 4] = [
     "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
     "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
 ];
+
+pub fn hexadecimal(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").expect("text takes more text");
+        text
+    })
+}
+
+const SIGNING: &str = "import { hexadecimal, hmac } from \"./sha256.ts\";\n\nconst bytes = (hex: string): Uint8Array =>\n  Uint8Array.from(hex.match(/../gu) ?? [], (pair) => Number.parseInt(pair, 16));\n\ntx.command(({ args: [step = \"\", key = \"\", hex = \"\"], out }) => {\n  const [mac, data] = [hmac(bytes(key)), bytes(hex)];\n  for (let at = 0; at < data.length; at += Number(step)) {\n    mac.add(data.subarray(at, at + Number(step)));\n  }\n  out(hexadecimal(mac.end()));\n});\n";
+
+#[test]
+fn hmac_sha_256_agrees_with_the_published_vectors_however_the_message_is_divided() {
+    let sandbox = Sandbox::new();
+    let source = fs::read_to_string(vendored().join("sha256.ts")).expect("the source");
+    sandbox.marketplace(
+        "tools",
+        &plugin("sign", "sign.ts"),
+        &[("sign.ts", SIGNING), ("sha256.ts", &source)],
+    );
+    let counted: Vec<u8> = (1..=25).collect();
+    for (key, message, code) in [
+        (
+            vec![0x0b; 20],
+            b"Hi There".to_vec(),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+        ),
+        (
+            b"Jefe".to_vec(),
+            b"what do ya want for nothing?".to_vec(),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+        ),
+        (
+            vec![0xaa; 20],
+            vec![0xdd; 50],
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe",
+        ),
+        (
+            counted,
+            vec![0xcd; 50],
+            "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b",
+        ),
+        (
+            vec![0x0c; 20],
+            b"Test With Truncation".to_vec(),
+            "a3b6167473100ee06e0c796c2955552b",
+        ),
+        (
+            vec![0xaa; 131],
+            b"Test Using Larger Than Block-Size Key - Hash Key First".to_vec(),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+        ),
+        (
+            vec![0xaa; 131],
+            b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.".to_vec(),
+            "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2",
+        ),
+    ] {
+        for step in ["1", "7", "63", "64", "65", "200"] {
+            let ran = sandbox.run(&["sign", step, &hexadecimal(&key), &hexadecimal(&message)]);
+            assert!(ran.out.starts_with(code), "{step} {code}: {ran:?}");
+            assert_eq!(ran.out.trim_end().len(), 64, "{ran:?}");
+        }
+    }
+}

@@ -4,6 +4,11 @@ interface Turns {
   readonly third: number;
 }
 
+interface Hasher {
+  readonly add: (bytes: Uint8Array) => void;
+  readonly end: () => Uint8Array;
+}
+
 const WORD_BITS = 32;
 const WORD = 4;
 const BLOCK = 64;
@@ -17,6 +22,8 @@ const TRIPLE = 3;
 const QUADRUPLE = 4;
 const SEXTET = 6;
 const LOW = 0x3f;
+const INNER = 0x36;
+const OUTER = 0x5c;
 
 const LETTERS = 26;
 
@@ -50,22 +57,20 @@ const small = (word: number, { first, second, third }: Turns): number =>
 const big = (word: number, { first, second, third }: Turns): number =>
   turned(word, first) ^ turned(word, second) ^ turned(word, third);
 
-const padded = (bytes: Uint8Array): DataView => {
-  const size = Math.ceil((bytes.length + 1 + LENGTH) / BLOCK) * BLOCK;
-  const message = new Uint8Array(size);
-  message.set(bytes);
-  message[bytes.length] = END;
-  const view = new DataView(message.buffer);
-  view.setBigUint64(size - LENGTH, BigInt(bytes.length * BYTE));
-  return view;
+const padding = (size: number): Uint8Array => {
+  const zeros = BLOCK - ((size + LENGTH) % BLOCK);
+  const bytes = new Uint8Array(zeros + LENGTH);
+  bytes[0] = END;
+  new DataView(bytes.buffer).setBigUint64(zeros, BigInt(size * BYTE));
+  return bytes;
 };
 
-const scheduled = (message: DataView, block: number): Uint32Array => {
+const scheduled = (block: DataView): Uint32Array => {
   const schedule = new Uint32Array(ROUNDS.length);
   const before = (index: number, back: number): number => schedule[index - back] ?? 0;
   for (const index of schedule.keys()) {
     if (index < FIRST) {
-      schedule[index] = message.getUint32(block + index * WORD);
+      schedule[index] = block.getUint32(index * WORD);
     } else {
       schedule[index] =
         before(index, FIRST) +
@@ -91,20 +96,74 @@ const compressed = (
   return state.map((word, index) => word + (added[index] ?? 0));
 };
 
-export const digest = (bytes: Uint8Array): Uint8Array => {
-  const message = padded(bytes);
+const hashing = (): Hasher => {
+  const block = new Uint8Array(BLOCK);
+  const view = new DataView(block.buffer);
   let state = Uint32Array.from(START);
-  for (let block = 0; block < message.byteLength; block += BLOCK) {
-    state = compressed(state, scheduled(message, block));
-  }
-  const result = new DataView(new ArrayBuffer(DIGEST));
-  for (const [index, word] of state.entries()) {
-    result.setUint32(index * WORD, word);
-  }
-  return new Uint8Array(result.buffer);
+  let size = 0;
+  const add = (bytes: Uint8Array): void => {
+    let at = 0;
+    while (at < bytes.length) {
+      const held = size % BLOCK;
+      const piece = bytes.subarray(at, at + BLOCK - held);
+      block.set(piece, held);
+      at += piece.length;
+      size += piece.length;
+      if (size % BLOCK === 0) {
+        state = compressed(state, scheduled(view));
+      }
+    }
+  };
+  const end = (): Uint8Array => {
+    add(padding(size));
+    const result = new DataView(new ArrayBuffer(DIGEST));
+    for (const [index, word] of state.entries()) {
+      result.setUint32(index * WORD, word);
+    }
+    return new Uint8Array(result.buffer);
+  };
+  return { add, end };
 };
 
-export const base64 = (bytes: Uint8Array): string => {
+const digest = (bytes: Uint8Array): Uint8Array => {
+  const hasher = hashing();
+  hasher.add(bytes);
+  return hasher.end();
+};
+
+const shortened = (key: Uint8Array): Uint8Array => {
+  if (key.length > BLOCK) {
+    return digest(key);
+  }
+  return key;
+};
+
+const hmac = (key: Uint8Array): Hasher => {
+  const block = new Uint8Array(BLOCK);
+  block.set(shortened(key));
+  const inner = hashing();
+  inner.add(block.map((byte) => byte ^ INNER));
+  const end = (): Uint8Array => {
+    const outer = hashing();
+    outer.add(block.map((byte) => byte ^ OUTER));
+    outer.add(inner.end());
+    return outer.end();
+  };
+  return { add: inner.add, end };
+};
+
+const same = (expected: string, given: string): boolean => {
+  let different = expected.length ^ given.length;
+  for (let index = 0; index < expected.length; index += 1) {
+    different |= expected.charCodeAt(index) ^ given.charCodeAt(index);
+  }
+  return different === 0;
+};
+
+const characters = (text: string): Uint8Array =>
+  Uint8Array.from(text, (character) => character.charCodeAt(0));
+
+const base64 = (bytes: Uint8Array): string => {
   const sextets = Array.from(
     { length: Math.ceil(bytes.length / TRIPLE) * QUADRUPLE },
     (_, index) => {
@@ -118,5 +177,8 @@ export const base64 = (bytes: Uint8Array): string => {
   return sextets.join("").slice(0, sextets.length - missing) + "=".repeat(missing);
 };
 
-export const hexadecimal = (bytes: Uint8Array): string =>
+const hexadecimal = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(HEX).padStart(2, "0")).join("");
+
+export type { Hasher };
+export { base64, characters, digest, hexadecimal, hmac, same };
