@@ -3,10 +3,11 @@ import { file, LIVE } from "./installed.ts";
 
 const EXTENSION = /\.[^./]+$/u;
 const MODULES = new Set(["ts", "mts", "tsx", "js", "mjs"]);
+const CSS = "text/css; charset=utf-8";
 const SCRIPT = "text/javascript; charset=utf-8";
 
 const TEXTS = new Map([
-  ["css", "text/css; charset=utf-8"],
+  ["css", CSS],
   ["json", "application/json"],
   ["svg", "image/svg+xml"],
 ]);
@@ -65,4 +66,4 @@ const served = async (marketplace: string, at: string, path: string): Promise<An
   return plain(STATUS.missing, "files of this kind are not served");
 };
 
-export { kept, SCRIPT, served };
+export { CSS, kept, place, SCRIPT, served };

@@ -1,12 +1,20 @@
 import { CLOSED, STATUS } from "./answers.ts";
 import type { Plugin } from "./installed.ts";
 
+interface Page {
+  readonly status: number;
+  readonly title: string;
+  readonly body: string;
+  readonly head?: string;
+  readonly policy?: string;
+}
+
 const SPECIAL = /[&<>"']/gu;
 
 const escaped = (text: string): string =>
   text.replace(SPECIAL, (character) => `&#${character.charCodeAt(0)};`);
 
-const html = (status: number, title: string, body: string, policy = CLOSED): Answer => ({
+const html = ({ status, title, body, head = "", policy = CLOSED }: Page): Answer => ({
   status,
   headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": policy },
   body: `<!doctype html>
@@ -16,6 +24,7 @@ const html = (status: number, title: string, body: string, policy = CLOSED): Ans
 <meta name="viewport" content="width=device-width">
 <meta name="color-scheme" content="dark">
 <title>${escaped(title)}</title>
+${head}
 </head>
 <body>${body}</body>
 </html>
@@ -24,7 +33,7 @@ const html = (status: number, title: string, body: string, policy = CLOSED): Ans
 });
 
 const refusal = (status: number, title: string, lines: readonly string[]): Answer =>
-  html(status, title, lines.map((line) => `<p>${escaped(line)}</p>`).join(""));
+  html({ status, title, body: lines.map((line) => `<p>${escaped(line)}</p>`).join("") });
 
 const faces = (plugins: readonly Plugin[]): Answer => {
   if (plugins.length === 0) {
@@ -34,9 +43,11 @@ const faces = (plugins: readonly Plugin[]): Answer => {
     ({ name, description }) =>
       `<li><a href="/${escaped(name)}">${escaped(name)}</a> ${escaped(description)}</li>`,
   );
-  return html(STATUS.served, "Faces", `<h1>Faces</h1><ul>${items.join("")}</ul>`);
+  return html({
+    status: STATUS.served,
+    title: "Faces",
+    body: `<h1>Faces</h1><ul>${items.join("")}</ul>`,
+  });
 };
 
-const face = (plugin: string, policy: string): Answer => html(STATUS.served, plugin, "", policy);
-
-export { face, faces, refusal };
+export { faces, html, refusal };

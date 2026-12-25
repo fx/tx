@@ -8,9 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::Engine as _;
+use sha2::{Digest, Sha256};
+
 use crate::support::{PATIENCE, Running, Sandbox, git, standard};
 
 pub const CLOSED: &str = "default-src 'none'; frame-ancestors 'none'";
+pub const IMPORT_MAP: &str = "<script type=\"importmap\">";
 const WEB: &str = r#"{"name": "web", "entry": "./plugins/web/index.ts", "capabilities": {"listen": true, "marketplaces": true, "memory": 256}}"#;
 
 #[derive(Debug)]
@@ -55,6 +59,18 @@ impl Reply {
 
     pub fn text(&self) -> String {
         String::from_utf8(self.body.clone()).expect("a body of text")
+    }
+
+    pub fn script(&self, tag: &str) -> String {
+        let text = self.text();
+        let (_, rest) = text.split_once(tag).expect("the script's tag");
+        let (script, _) = rest.split_once("</script>").expect("the script's end");
+        script.to_owned()
+    }
+
+    pub fn map_hash(&self) -> String {
+        let digest = Sha256::digest(self.script(IMPORT_MAP));
+        base64::engine::general_purpose::STANDARD.encode(digest)
     }
 }
 

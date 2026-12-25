@@ -6576,9 +6576,11 @@ version = "3.5.0"
 dependencies = [
  "async-io",
  "async-signal",
+ "base64",
  "futures-lite",
  "rustix",
  "serde_json",
+ "sha2",
  "tempfile",
  "tx-control",
  "tx-market",

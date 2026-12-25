@@ -1,4 +1,5 @@
 mod browser;
+mod faces;
 mod fixtures;
 mod page;
 mod scenarios;
@@ -19,6 +20,7 @@ use tx_loopback::Loopback;
 
 const BUNDLE: &str = "target/web/bundle";
 const BROWSERS: &str = "target/browsers";
+const TX: &str = "target/debug/tx";
 
 fn prune(root: &Path) -> Result<usize, String> {
     for build in browser::prune(&root.join(BROWSERS))? {
@@ -97,6 +99,13 @@ fn run() -> Result<usize, String> {
             .nth(2)
             .map_or_else(|| root.join(BUNDLE), PathBuf::from);
         return serve(&root.join(bundle));
+    }
+    if env::args_os().nth(1).is_some_and(|first| first == "faces") {
+        let tx = env::args_os()
+            .nth(2)
+            .map_or_else(|| root.join(TX), PathBuf::from);
+        let browser = browser::executable(&root.join(BROWSERS))?;
+        return faces::check(&tx, &browser, &root);
     }
     let bundle = env::args_os()
         .nth(1)

@@ -174,9 +174,10 @@ fn a_face_has_a_document_whatever_its_arguments() {
     sandbox.cloned("tools", &format!("{NOTES}, {images}"), &[("face.ts", "")]);
     sandbox.approved("tools");
     let web = Web::local(sandbox);
-    let policy = |images: &str| {
+    let policy = |reply: &Reply, images: &str| {
+        let hash = reply.map_hash();
         format!(
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{images}; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            "default-src 'none'; script-src 'self' 'sha256-{hash}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{images}; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         )
     };
     for target in [
@@ -197,12 +198,18 @@ fn a_face_has_a_document_whatever_its_arguments() {
             Some("text/html; charset=utf-8")
         );
         let given = reply.header("content-security-policy");
-        assert_eq!(given, Some(policy("").as_str()), "{target}");
+        assert_eq!(given, Some(policy(&reply, "").as_str()), "{target}");
     }
     let given = web.page("/charts");
     assert_eq!(
         given.header("content-security-policy"),
-        Some(policy(" https: https://c.example https://a.example https://b.example:8443").as_str())
+        Some(
+            policy(
+                &given,
+                " https: https://c.example https://a.example https://b.example:8443"
+            )
+            .as_str()
+        )
     );
     for target in ["/notes/%zz", "/notes/%ff", "/%zz", "/-/m/tools/live/%zz.ts"] {
         assert_eq!(web.get(target).status, 400, "{target}");

@@ -3,6 +3,8 @@ import { allowing } from "./policy.ts";
 
 const FRESH = 2000;
 const LONGEST = 16_384;
+const HASH = 44;
+const UNHASHED = "=".repeat(HASH);
 const LIVE = "live";
 const NAME = /^[a-z\d][\w.-]*$/iu;
 
@@ -11,7 +13,8 @@ interface Plugin {
   readonly marketplace: InstalledMarketplace;
   readonly description: string;
   readonly entry: string;
-  readonly face: boolean;
+  readonly module: string;
+  readonly styles: readonly string[];
   readonly sandbox: boolean;
   readonly home: boolean;
   readonly uses: readonly string[];
@@ -24,7 +27,7 @@ interface Installed {
 }
 
 type State =
-  | { readonly status: 200; readonly policy: string }
+  | { readonly status: 200; readonly face: Plugin; readonly used: readonly Plugin[] }
   | { readonly status: 403 | 404 | 500 | 501 | 503; readonly lines: readonly string[] };
 
 const member = (value: unknown, name: string): unknown => {
@@ -48,6 +51,18 @@ const listed = (value: unknown): readonly unknown[] => {
   return [];
 };
 
+const normalised = (path: string): string => {
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "..") {
+      parts.pop();
+    } else if (part !== "" && part !== ".") {
+      parts.push(part);
+    }
+  }
+  return parts.join("/");
+};
+
 const origins = (images: unknown): readonly string[] => {
   if (images === true) {
     return ["https:"];
@@ -63,8 +78,9 @@ const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
         name: text(member(plugin, "name")),
         marketplace,
         description: text(member(plugin, "description")),
-        entry: text(member(plugin, "entry")),
-        face: text(member(web, "module") ?? web) !== "",
+        entry: normalised(text(member(plugin, "entry"))),
+        module: normalised(text(member(web, "module") ?? web)),
+        styles: listed(member(web, "styles")).map(text).map(normalised),
         sandbox: member(web, "sandbox") === true,
         home: member(plugin, "home") === true,
         uses: Object.keys(member(plugin, "uses") ?? {}),
@@ -105,15 +121,15 @@ const listing = (): (() => Promise<Installed>) => {
   };
 };
 
-const revision = ({ live, commit }: InstalledMarketplace): string | undefined => {
+const revision = ({ live, commit = "" }: InstalledMarketplace): string => {
   if (live) {
     return LIVE;
   }
   return commit;
 };
 
-const file = (marketplace: string, path: string, at: string | undefined): MarketplaceFile => {
-  if (at === undefined || at === LIVE) {
+const file = (marketplace: string, path: string, at: string): MarketplaceFile => {
+  if (at === LIVE) {
     return { marketplace, path };
   }
   return { marketplace, path, commit: at };
@@ -142,7 +158,7 @@ const unknown = ({ unread }: Installed, name: string): State => ({
 
 const state = (installed: Installed, name: string): State => {
   const plugin = installed.plugins.get(name);
-  if (plugin?.face !== true) {
+  if (plugin === undefined || plugin.module === "") {
     return unknown(installed, name);
   }
   const { marketplace } = plugin;
@@ -165,17 +181,17 @@ const state = (installed: Installed, name: string): State => {
     const line = `${apart.name} asks to be kept apart from other plugins, which this server cannot do.`;
     return { status: STATUS.apart, lines: [line] };
   }
-  const policy = allowing(used.flatMap(({ images }) => images));
-  if (policy.length > LONGEST) {
+  const images = used.flatMap((user) => user.images);
+  if (allowing(images, UNHASHED).length > LONGEST) {
     const line = `${name} and the plugins it uses declare too many image origins for one page.`;
     return { status: STATUS.failed, lines: [line] };
   }
-  return { status: STATUS.served, policy };
+  return { status: STATUS.served, face: plugin, used };
 };
 
 const faces = ({ plugins }: Installed): readonly Plugin[] =>
   [...plugins.values()].filter(
-    ({ face, marketplace }) => face && marketplace.problem === undefined,
+    ({ module, marketplace }) => module !== "" && marketplace.problem === undefined,
   );
 
 const serves = (installed: Installed, marketplace: string, at: string): boolean =>
