@@ -91,7 +91,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 - `.` and `..` cannot be arguments, because browsers remove them from an address.
 - The server MUST NOT interpret arguments, a query or a fragment. Arguments approve nothing. A face SHOULD show what they name rather than act on it, for the reason [Architecture: Why an Address May Carry Arguments](../architecture/index.md#why-an-address-may-carry-arguments) gives.
 - `/` MUST redirect to the first plugin with a face that declares `home`, in the order [Plugin System: Home Screen](../plugin-system/index.md#home-screen) sets, whether or not it has an `entry`. With none, it MUST answer with a page that lists every face with its description and a link. Neither answer MAY be stored.
-- A `.ts`, `.mts`, `.tsx`, `.js` or `.mjs` file MUST be served as the JavaScript [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) makes of it, its specifiers unchanged. A `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico`, `.woff` or `.woff2` file MUST be served as it is. Any other extension, a path with a part that begins with `.`, and a marketplace none of whose faces is served MUST be answered with status 404.
+- A `.ts`, `.mts`, `.tsx`, `.js` or `.mjs` file MUST be served as the JavaScript [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) makes of it, its specifiers unchanged. A `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico`, `.woff` or `.woff2` file MUST be served as it is. Any other extension, a path with a part that begins with `.` or holds a `\`, and a marketplace none of whose faces is served MUST be answered with status 404.
 - `.` and `..` in a path the manifest gives are resolved as text, as a browser resolves them in an address, and not through symbolic links.
 - A file at a commit MUST be served as immutable and private to the browser. One of an earlier commit is served for as long as the host still reads it and the marketplace has a face that is served; after that, an open page that asks for one has to be loaded again. A live file MUST NOT be stored, so an edit shows when the page is loaded again.
 - A file that cannot be read MUST be answered with status 404 and the host's reason, and a module that does not parse with status 422 and its problem. Neither answer MAY be stored.
@@ -142,7 +142,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 
 ### Writing a Face
 
-- A face's module MUST export a React component by default. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no default export, the page MUST say that the plugin offers modules only. Anything else is given to React as the component, and an error it throws is shown [like any other](#when-a-face-fails).
+- A face's module MUST export a React component by default, and MUST NOT export the name `then`: the page loads it with a dynamic import, and JavaScript takes a module with that export for a promise. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no default export, the page MUST say that the plugin offers modules only. Anything else is given to React as the component, and an error it throws is shown [like any other](#when-a-face-fails).
 - The module `tx:web` MUST offer:
 
 ```ts
@@ -159,7 +159,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 - `href` MUST give an address that decodes to exactly its arguments, and `href` and `navigate` MUST throw for an argument no address can carry.
 - A pattern of `pages` is parts joined by `/`, each fixed text or `:name`, which stands for exactly one argument and gives it in `params`; `""` matches no arguments. Compared from the left, a fixed part MUST win over a named one, whatever the order they are written in. Two patterns that match the same arguments and differ only in names, or one that uses a name twice, MUST make `pages` throw, naming the patterns. When none matches, the page MUST say there is no such page.
-- A plain `<a href>` is a link. The shell MUST handle an unmodified primary click that nothing has prevented, on a link with no `target` or `download`, to another path or query of the same plugin, without loading a page. Every other link is the browser's. The shell does this when the browser is about to leave the page, through the Navigation API, so a face may stop or prevent the click first; a browser without that API loads the page. A new page MUST start at the top, and going back is left to the browser.
+- A plain `<a href>` is a link. The shell MUST handle an unmodified primary click that nothing has prevented, on a link with no `target` or `download`, to another path or query of the same plugin, without loading a page. Every other link is the browser's, as is one in a closed shadow root or drawn in SVG. The shell does this when the browser is about to leave the page, through the Navigation API, so a face may stop or prevent the click first; a browser without that API loads the page. A new page MUST start at the top, and going back is left to the browser.
 
 #### Scenario: A fixed part wins
 
