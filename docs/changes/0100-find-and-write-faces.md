@@ -45,7 +45,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 **Palette.** It is part of the shell, in a `<dialog>`, which gives it focus and Escape. The shell looks at the key press after the face has had it. The plugins come from the catalog of [0099](./0099-keep-open-pages-current.md), and so does `usePlugins`.
 
-**Declarations.** The output is `plugins/web/types/face.d.ts` and `react.d.ts`, one after the other. An author keeps it as a file of the project, and maps `tx:<plugin>` to the output of `tx web types <plugin>` with `paths` in `tsconfig.json`.
+**Declarations.** The output is `plugins/web/types/face.d.ts` and `react.d.ts`, one after the other. An author keeps it as a file of the project, and maps `tx:<plugin>` to the output of `tx web types <plugin>` with `paths` in `tsconfig.json`. The manual tells the author of a provider to keep the `types` file free of relative imports.
 
 **Example.** The server has an address to list notes, one to add a note with a `POST`, and a stream that says something changed. The face reaches them through the relay, so it works from another machine's browser too. It is written with plain elements and a style sheet of its own that uses the `--tx-` colours.
 

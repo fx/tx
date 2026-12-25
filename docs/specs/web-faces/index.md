@@ -200,7 +200,7 @@ A page may connect only to its own server. The server sends a face's requests on
 
 ### Credentials
 
-- `tx web credential set <origin> [--header <name>]` MUST store the value it reads from standard input, without a line break at its end, as the credential of that origin, in place of an earlier one. The header is `authorization` unless one is named, so the value is then all of it, such as `Bearer <token>`; `host`, `content-length` or `transfer-encoding` MUST be refused. `tx web credential list` MUST print each origin and its header and never a value, and `tx web credential remove <origin>` MUST remove one.
+- `tx web credential set <origin> [--header <name>]` MUST store the value it reads from standard input, without a line break at its end, as the credential of that origin, in place of an earlier one. The header is `authorization` unless one is named, so the value is then all of it, such as `Bearer <token>`; `host`, `content-length` or `transfer-encoding` MUST be refused. `tx web credential list` MUST print each origin and its header and never a value, and `tx web credential remove <origin>` MUST remove one. Origins MUST be compared as those declared for `fetch` are, so `https://API.example.com:443` and `https://api.example.com` are one.
 - The relay MUST add the credential to every request a face makes for an address on its origin, in place of a header of that name from the face. A change MUST count for the next request, with no restart.
 - A credential MUST NOT reach another origin by a redirect: the redirect is followed without it, and without a credential of the origin it leads to, or not at all.
 - `web` MUST NOT put a credential in any answer or output of its own. The relay MUST leave `set-cookie` out of what it passes back, since a cookie given for a credential can be one itself. An origin that repeats what it was sent in any other way still shows it to the face.
@@ -229,7 +229,7 @@ export function useLive<T>(
 
 - `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
 - `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
-- `watch` MUST be called when the component is mounted and the page shown, and again when `deps` change. When they change, the page is hidden or the component goes, what it opened before MUST be closed, or, when it is still opening, closed as soon as it has opened. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
+- `watch` MUST run, the first time or again, only while the component is mounted, the page is shown and `deps` are those it is called for. As soon as that stops being so, what it opened MUST be closed, and what opens later at once. When it ends or fails before that, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 
 ### Keeping a Page Current
 
@@ -275,7 +275,7 @@ export function useCommands(commands: readonly Command[]): void;
 ### Declarations for Authors
 
 - `tx web types` MUST print, as one file of TypeScript declarations, the global `tx` of a face, `tx:web`, and [React](#react). With the DOM library and JSX set to `react-jsx`, a face that imports nothing else MUST type-check with that file alone.
-- `tx web types <plugin>` MUST print the file the plugin's `types` names. A plugin that is not installed or names none MUST be reported on standard error with status 1.
+- `tx web types <plugin>` MUST print the file the plugin's `types` names, unchanged. Such a file SHOULD stand alone, importing only names [a page offers](#the-page), because a relative import does not resolve where the output is saved. A plugin that is not installed or names none MUST be reported on standard error with status 1.
 
 ### The Example
 
