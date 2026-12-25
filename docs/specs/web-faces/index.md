@@ -80,7 +80,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 | `/-/m/<marketplace>/<commit>/<path>` | A file of a cloned marketplace, as committed |
 | `/-/m/<marketplace>/live/<path>` | A file of a live marketplace, as it is now |
 | `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
-| `/-/check/<plugin>` | The modules a face loads and the first problem in them, for [the page to show](#when-a-face-fails) |
+| `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
 | `/-/plugins` | What `tx.plugins.list` gives [a face](#the-global-tx-in-a-face) |
 
 - Each part of the path after the plugin's name is one argument, percent-decoded, in order, empty ones included, except that one `/` at the end MUST be dropped: `/notes` and `/notes/` give none, and `/notes//` gives one empty argument. In `/notes/tag/a%2Fb/` they are `tag` and `a/b`. A part that does not decode to text MUST be answered with status 400.
@@ -88,7 +88,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 - The server MUST NOT interpret arguments, a query or a fragment. Arguments approve nothing. A face SHOULD show what they name rather than act on it, for the reason [Architecture: Why an Address May Carry Arguments](../architecture/index.md#why-an-address-may-carry-arguments) gives.
 - `/` MUST redirect to the first plugin with a face that declares `home`, in the order [Plugin System: Home Screen](../plugin-system/index.md#home-screen) sets, whether or not it has an `entry`. With none, it MUST answer with a page that lists every face with its description and a link. Neither answer MAY be stored.
 - A `.ts`, `.mts`, `.tsx`, `.js` or `.mjs` file MUST be served as the JavaScript [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) makes of it, its specifiers unchanged. A `.css`, `.json`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.ico`, `.woff` or `.woff2` file MUST be served as it is. Any other extension, a path with a part that begins with `.`, and a marketplace none of whose faces is served MUST be answered with status 404.
-- A file at a commit, an earlier one included for as long as the host still reads it, MUST be served as immutable and private to the browser. A live file MUST NOT be stored, so an edit shows when the page is loaded again.
+- A file at a commit MUST be served as immutable and private to the browser. One of an earlier commit is served for as long as the host still reads it and the marketplace has a face that is served; after that, an open page that asks for one has to be loaded again. A live file MUST NOT be stored, so an edit shows when the page is loaded again.
 - A file that cannot be read MUST be answered with status 404 and the host's reason, and a module that does not parse with status 422 and its problem. Neither answer MAY be stored.
 - The shell and React MUST be served as they were when the command started. A new version of `web` therefore takes effect when `tx web` is started again; an update of a face needs no restart.
 
@@ -136,7 +136,7 @@ A plugin has a face when it owns its name and declares `web`. The first row that
 
 ### Writing a Face
 
-- A face's module MUST export a React component by default. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no default export, the page MUST say that the plugin offers modules only. Whatever is exported by default is rendered, and when it is no component the page shows React's own error.
+- A face's module MUST export a React component by default. It is rendered with `args`, the arguments of the address, and again with new ones when the address changes within the plugin. For a module with no default export, the page MUST say that the plugin offers modules only. Anything else is given to React as the component, and an error it throws is shown [like any other](#when-a-face-fails).
 - The module `tx:web` MUST offer:
 
 ```ts
@@ -181,8 +181,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 - A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
 - When rendering throws, the page MUST show the message and the components it came through.
-- When a module cannot be loaded, the page MUST show the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. When none is found, it MUST show the browser's own message.
-- That search reads what is installed now, which may be newer than the page. Its answer MUST name the addresses of the modules it followed for the face and its providers. When those are not the page's own, the page MUST say that the plugin was updated and to load it again, instead of showing a problem.
+- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing.
 
 ## Design
 
