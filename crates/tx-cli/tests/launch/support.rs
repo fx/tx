@@ -39,9 +39,17 @@ impl From<Output> for Ran {
 
 impl Sandbox {
     pub fn new() -> Self {
-        let sandbox = Self {
-            root: tempfile::tempdir().expect("a temporary directory"),
-        };
+        Self::rooted(tempfile::tempdir().expect("a temporary directory"))
+    }
+
+    pub fn in_memory() -> Self {
+        Self::rooted(
+            tempfile::tempdir_in("/dev/shm").expect("a temporary directory in memory, in /dev/shm"),
+        )
+    }
+
+    fn rooted(root: TempDir) -> Self {
+        let sandbox = Self { root };
         fs::create_dir_all(sandbox.path("runtime")).expect("an empty runtime directory");
         fs::create_dir_all(sandbox.path("work")).expect("a working directory");
         sandbox
