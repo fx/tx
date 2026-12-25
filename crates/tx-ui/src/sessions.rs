@@ -443,6 +443,7 @@ impl<E: Engine + Clone> Sessions<E> {
         if let Some(session) = self.current_mut() {
             session.tick().await;
         }
+        self.effects().await;
     }
 
     pub async fn open(&mut self, launch: Launch) {

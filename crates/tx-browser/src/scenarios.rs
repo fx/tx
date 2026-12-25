@@ -107,7 +107,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     ),
     ("each reserved key reaches the application", reserved),
     (
-        "an address gives its arguments to the plugin it names once the plugin is approved, F8 on the plugin and on a request approved meanwhile keeps them, going back shows the screen as it was left, a plugin opened from the home screen gets none, and they stand in for no key press",
+        "an address gives its arguments to the plugin it names once the plugin is approved, F8 on the plugin and on a request approved meanwhile keeps them, going back shows the screen as it was left, a plugin opened from the home screen gets none, one opened as a select submits appears without another key, and they stand in for no key press",
         argued,
     ),
     ("F8 reloads the edited plugin", reload),
@@ -1911,6 +1911,12 @@ fn opened_with_arguments(context: &mut Context<'_>) -> Result<Vec<String>, Strin
             unargued.text.join("\n")
         ));
     }
+    page.key(&function(9).down)?;
+    page.shows("opener ready")?;
+    page.key(&letter("s").down)?;
+    page.shows("Open from a select")?;
+    page.key(&named("Enter", "Enter", 13, "enter").down)?;
+    page.shows("argued opens 0 keys 0")?;
     let approvals = page.evaluate(
         "(() => { const kept = Object.entries(localStorage).filter(([key]) => key.endsWith(',\"argued\"]')); for (const [key] of kept) localStorage.removeItem(key); return JSON.stringify(kept); })()",
     )?;
@@ -1921,6 +1927,7 @@ fn opened_with_arguments(context: &mut Context<'_>) -> Result<Vec<String>, Strin
         String::from(
             "the home screen's plugin went back to the screen as it was left, and opened another with no call of open",
         ),
+        String::from("a plugin opened as a select submitted appeared with no further key"),
         format!("F8 on the request, approved meanwhile, opened the plugin with {GIVEN}"),
     ])
 }
