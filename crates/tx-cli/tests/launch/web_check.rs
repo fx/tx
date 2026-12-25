@@ -51,6 +51,13 @@ type Case = (&'static str, &'static str, u32, u32, &'static str);
 const MODULE: &str = "notes/face.tsx";
 const PROBLEMS: &[Case] = &[
     (
+        "import \"./data.json\";\nimport \"./marked.json\";\nimport \"./bad.json\";\n",
+        MODULE,
+        3,
+        8,
+        "notes/bad.json is not valid JSON: ",
+    ),
+    (
         "import logo from \"./logo.svg\";\nexport default logo;\n",
         MODULE,
         1,
@@ -182,7 +189,9 @@ fn a_check_finds_the_first_problem_of_a_face_and_where_it_is() {
                     "notes/fine.ts",
                     "import \"./face.tsx\";\nexport const b = 1;\n",
                 ),
-                ("notes/data.json", "{}"),
+                ("notes/data.json", "{\"caf\u{e9}\": \"\u{1f600}\"}"),
+                ("notes/marked.json", "\u{feff}[]"),
+                ("notes/bad.json", "{\"a\": 1,}"),
                 ("notes/read.md", ""),
                 ("notes/logo.svg", ""),
                 ("notes/face.woff2", ""),
@@ -371,4 +380,33 @@ fn a_check_reads_no_module_the_server_refuses() {
         );
         assert_eq!(problem["file"], file, "{problem}");
     }
+}
+
+#[test]
+fn a_check_names_the_plugin_whose_file_has_the_import() {
+    let (sandbox, _) = Sandbox::with_web();
+    sandbox.cloned(
+        "tools",
+        &format!(
+            r#"{{"name": "notes", "web": "notes.ts", "uses": {{"kit": "^1.0.0"}}}},
+               {{"name": "kit", "web": "./kit/kit.ts", {PROVIDES}}}"#
+        ),
+        &[
+            ("notes.ts", "import \"./kit/kit.ts\";\n"),
+            ("kit/kit.ts", "import \"./part.ts\";\n"),
+            ("kit/part.ts", "import \"tx:gone\";\n"),
+        ],
+    );
+    sandbox.approved("tools");
+    let web = Web::local(sandbox);
+    assert_eq!(
+        checked(&web, "notes").1["problem"],
+        json!({
+            "problem": "the page does not offer \"tx:gone\"; declare gone in the uses of kit",
+            "marketplace": "tools",
+            "file": "kit/part.ts",
+            "line": 1,
+            "column": 8,
+        })
+    );
 }

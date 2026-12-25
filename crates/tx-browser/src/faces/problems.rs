@@ -36,6 +36,7 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
         { "name": "undeclared", "web": "undeclared.ts" },
         { "name": "faceless", "web": "faceless.ts", "uses": { "library": "^1.0.0" } },
         { "name": "pictured", "web": "pictured.ts" },
+        { "name": "listed", "web": "listed.ts" },
         { "name": "itself", "web": "itself.ts" },
         { "name": "library", "entry": "library.ts", "provides": provides },
     ] });
@@ -53,6 +54,11 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
             "import logo from \"./logo.svg\";\nexport default logo;\n",
         ),
         ("logo.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        (
+            "listed.ts",
+            "import list from \"./list.json\" with { type: \"json\" };\nexport default list;\n",
+        ),
+        ("list.json", "[1,]"),
         ("itself.ts", "import \"tx:itself\";\nexport default 1;\n"),
     ] {
         write(&faulty.join(name), text.as_bytes())?;
@@ -112,6 +118,11 @@ fn found(context: &mut Context<'_>) -> Result<(), String> {
             "/itself",
             UNFETCHED,
             "itself.ts:1:8 in faulty: itself has to import its own files by relative path, not as \"tx:itself\"",
+        ),
+        (
+            "/listed",
+            "SyntaxError: ",
+            "listed.ts:1:18 in faulty: list.json is not valid JSON: ",
         ),
     ] {
         shows(context, address, &[UNLOADED, message, problem])?;

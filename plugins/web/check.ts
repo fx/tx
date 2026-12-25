@@ -1,13 +1,15 @@
 import { read } from "./address.ts";
 import { reason, STATUS } from "./answers.ts";
-import { attributed, compiles, served } from "./files.ts";
-import { file, type Installed, type Plugin, serves, state } from "./installed.ts";
+import { compiles, served } from "./files.ts";
+import { file, type Installed, type Plugin, revision, serves, state } from "./installed.ts";
 import { address, offers } from "./page.ts";
 
 const MOST = 1000;
 const OWN = "tx:";
 const RELATIVE = /^(?:\/(?!\/)|\.{1,2}\/)/u;
 const ENDING = /[?#]/u;
+const CHUNK = 8192;
+const MARK = /^\u00ef\u00bb\u00bf/u;
 const DOT = /%2e/giu;
 const DROPPED = /[\t\n\r]/gu;
 
@@ -69,16 +71,40 @@ const first = <Item>(items: readonly Item[], look: (item: Item) => Found): Found
     Promise.resolve(undefined),
   );
 
+const characters = (bytes: Uint8Array): string => {
+  const chunks: string[] = [];
+  for (let at = 0; at < bytes.length; at += CHUNK) {
+    chunks.push(String.fromCharCode(...bytes.subarray(at, at + CHUNK)));
+  }
+  return chunks.join("").replace(MARK, "");
+};
+
 const unimportable = async ({ marketplace, at, path }: Module, tell: Tell): Found => {
   const { status, body } = await served(marketplace, at, path);
   if (status !== undefined) {
     return tell(String(body).trimEnd());
   }
-  if (attributed(path)) {
+  if (path.endsWith(".css")) {
     return undefined;
+  }
+  if (path.endsWith(".json") && body instanceof Uint8Array) {
+    try {
+      JSON.parse(characters(body));
+      return undefined;
+    } catch (error) {
+      return tell(`${path} is not valid JSON: ${reason(error)}`);
+    }
   }
   return tell(`a browser cannot import ${path} as a module; use its address instead`);
 };
+
+const owner = ({ plugin, marketplace, at, path }: Module, used: readonly Plugin[]): Plugin =>
+  [plugin, ...used].find(
+    (one) =>
+      one.module === path &&
+      one.marketplace.name === marketplace &&
+      revision(one.marketplace) === at,
+  ) ?? plugin;
 
 const search = (
   installed: Installed,
@@ -123,7 +149,8 @@ const search = (
       return tell(`tx web serves no file at ${asked}`);
     }
     const { marketplace, revision: at, path } = to;
-    return await visit({ plugin, marketplace, at, path }, tell);
+    const reached = { plugin, marketplace, at, path };
+    return await visit({ ...reached, plugin: owner(reached, used) }, tell);
   };
 
   const follow = async (from: Module, { specifier, line, column }: ModuleImport): Found => {
