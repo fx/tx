@@ -1,0 +1,77 @@
+# 0098: Relay Requests of Web Faces
+
+## Summary
+
+Give `fetch` and `storage` to web faces. A face's request goes through `tx web`, which holds it to the origins the plugin and its providers declare and can add a credential the browser never sees. Values a face stores stay in the browser. Implements [Web Faces: Requests to Other Origins](../specs/web-faces/index.md#requests-to-other-origins) and [Web Faces: Credentials](../specs/web-faces/index.md#credentials).
+
+**Spec:** [Web Faces](../specs/web-faces/)
+**Status:** draft
+**Depends On:** 0094, 0097
+
+## Motivation
+
+- A face can show nothing that comes from a service: its page may connect only to its own server.
+- Opening the page to other origins would help little. A service has to allow each page that asks, most do not, and a token for one would have to be kept in every browser.
+- Code shared by a screen and a face stops at the first `tx.fetch` or `tx.storage`.
+
+## Requirements
+
+### Testing Requirements
+
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+
+- New observable behavior MUST have automated tests, the server's and the page's as [0097](./0097-serve-web-faces.md) runs them, with a local HTTP server as the origin. Coverage does not count TypeScript, so this list names what MUST be tested.
+- The relay: an origin of the plugin, of a provider used in turn, of neither, and `true`; a redirect inside and outside that reach; a request without the relay's header, and a preflight; a face that stops being served while its page is open; an origin that answers with an error, cannot be reached, or goes silent while the page closes; a body at and over the bound.
+- Credentials: set, replaced, listed and removed while the server runs; one a face's own header would override; one in `authorization` and one in another header, each across a redirect to another origin; that no value is in any output or answer of `web`; malformed input.
+- `tx.fetch` in a page: streamed and not, text and bytes, non-ASCII header values, a refusal, and `close()`. `tx.storage` in a page: each function, each kind of value refused, and two plugins with one key.
+- Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
+- Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
+- A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
+- Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
+- Every new file MUST be classified in `lint/files.toml`.
+- The `mise` validation task MUST pass locally, and CI runs the same task.
+
+Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
+
+### Functional requirements
+
+- The relay, credentials and the two members of `tx` MUST behave as [Web Faces](../specs/web-faces/) states.
+- `web` MUST declare `fetch` as `true`, since the origins are those of whatever is installed, and `storage`. Both widen what was approved, so the update that brings them withholds `web` until the user approves it again.
+
+## Design
+
+**On the wire.** The shell sends every request as `POST /-/fetch/<plugin>`. The header `tx-request` holds `{url, method, headers}` as JSON with every character outside ASCII escaped, and the body is the request's. When the origin answered, the relay answers with status 200, the origin's status and headers in `tx-response` in the same form, and its body as it arrives, as `application/octet-stream`. Without `tx-response` the answer is the relay's own refusal, with the reason as text, so the two are never confused.
+
+**Reach.** The relay computes the origins from the current listing and passes them as the `origins` of [0094](./0094-narrow-a-request-to-given-origins.md), so the host checks the address and every redirect. When one of the plugins declares `true` it passes none.
+
+**Credentials.** They are one value in the storage of `web`, read for each request. The host drops `authorization`, `cookie` and `proxy-authorization` when a redirect changes origin. For a credential in any other header the relay passes that one origin as `origins`, so such a redirect fails.
+
+**Bodies.** The request's is held whole, since `tx.fetch` takes no stream. The answer's is the `body` of a streamed `tx.fetch`, which the host closes when the page goes away.
+
+### Decisions
+
+- **A header no other site can send.** A page elsewhere can make a browser post to this server, but not with a header of its own unless the server allows it, and it allows none. Checking `Origin` as well would refuse nothing more, and would fail behind a proxy that changes `Host`.
+- **Any origin for `web`, narrowed for each request.** Rejected: a list in the manifest of `web`, which cannot know what else is installed.
+- **Credentials belong to the server.** Whoever runs it stores a token once, and it stays out of every browser and every face's code. Rejected: one for each plugin, since [any face can ask in any plugin's name](../specs/web-faces/index.md#trust).
+- **Read from standard input.** An argument would be left in the shell's history and shown in the list of processes.
+- **Storage in the browser.** Rejected: the plugin's storage on the server. `tx.storage` reaches only the values of the plugin that calls it, and everyone who opens the page would share one set.
+
+### Non-Goals
+
+- Cookies, WebSockets and streamed request bodies.
+- Relaying for anything but the server's own pages.
+- Encrypting a stored credential, or one that differs between users.
+- The web target: `tx.listen` is refused there, so the split below is not by platform.
+
+## Tasks
+
+A `tx` release that has 0094 MUST exist first. The pull request that adds the relay raises the marketplace's range to it and adds to `versions`, as [Web Faces: The Standard Marketplace](../specs/web-faces/index.md#the-standard-marketplace) requires.
+
+- [ ] Relay, one pull request: `/-/fetch/`, the reach, `tx web credential`, the two capabilities, the range; server tests; the manual's account of credentials and of who can use them
+- [ ] Faces, one pull request: `tx.fetch` and `tx.storage` in the page with their declarations; page tests; the manual's account of both
+
+## References
+
+- Spec: [Web Faces](../specs/web-faces/), [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities), [Plugin System: Streamed Responses](../specs/plugin-system/index.md#streamed-responses), [Config: Reading and Writing](../specs/config/index.md#reading-and-writing)
+- Related changes: [0084-slow-a-stream-to-its-reader](./0084-slow-a-stream-to-its-reader.md), [0094-narrow-a-request-to-given-origins](./0094-narrow-a-request-to-given-origins.md), [0097-serve-web-faces](./0097-serve-web-faces.md)
+- [Fetch: CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol)

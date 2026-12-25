@@ -793,3 +793,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0085", "0086", "0087", "0090", "0095", "0096"]
+  - id: "0098"
+    name: relay-requests-of-web-faces
+    path: changes/0098-relay-requests-of-web-faces.md
+    description: Let a web face send requests through tx web, held to the origins its plugin and providers declare and carrying credentials only the server has, and keep values in the browser
+    spec: web-faces
+    status: draft
+    depends_on: ["0094", "0097"]
