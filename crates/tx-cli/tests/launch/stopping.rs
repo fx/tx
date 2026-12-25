@@ -148,11 +148,17 @@ fn a_handler_that_throws_leaves_the_status_and_writes_one_line() {
     assert!(ran.err.contains("disk full"), "{ran:?}");
 }
 
+const STOP_BEGUN: &str = "let begin = (): void => {};\nconst begun = new Promise<void>((resolve) => { begin = resolve; });\ntx.stopping(async () => { begin(); await tx.sleep(400); });\n";
+
+fn settling_once_stopping(settled: &str) -> Sandbox {
+    installed(&format!(
+        "{STOP_BEGUN}tx.command(async (invocation: Invocation) => {{\n  void tx.sleep(60000);\n  invocation.out(\"ready\\n\");\n  await begun;\n  {settled}\n}});\n"
+    ))
+}
+
 #[test]
 fn a_command_that_rejects_after_a_signal_began_the_stop_keeps_the_signals_status() {
-    let sandbox = installed(
-        "tx.command(async (invocation: Invocation) => {\n  invocation.out(\"ready\\n\");\n  await tx.sleep(50);\n  throw new Error(\"late\");\n});\ntx.stopping(async () => { await tx.sleep(400); });\n",
-    );
+    let sandbox = settling_once_stopping("throw new Error(\"late\");");
     let mut child = sandbox.spawn(&["tool"]);
     let _streams = ready(&mut child);
     kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
@@ -219,9 +225,7 @@ fn a_host_command_keeps_the_default_effect_of_sigint() {
 #[test]
 fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
     for (returned, lines) in [("0", 0), ("\"not a status\"", 1)] {
-        let sandbox = installed(&format!(
-            "tx.command(async (invocation: Invocation) => {{\n  invocation.out(\"ready\\n\");\n  await tx.sleep(100);\n  return {returned};\n}});\ntx.stopping(async () => {{ await tx.sleep(300); }});\n"
-        ));
+        let sandbox = settling_once_stopping(&format!("return {returned};"));
         let mut child = sandbox.spawn(&["tool"]);
         let _streams = ready(&mut child);
         kill_process(Pid::from_child(&child), Signal::TERM).expect("the signal is sent");
@@ -237,6 +241,8 @@ fn what_a_command_settles_to_after_a_signal_never_sets_the_status() {
     }
 }
 
+const UNTIL_STOPPING: &str = "const stopping = (): boolean => {\n  try {\n    tx.clipboard.write(\"\");\n    return false;\n  } catch (error) {\n    return String(error).includes(\"tx is stopping the plugin\");\n  }\n};\nawait tx.exec({ program: \"cat\", args: [FIFO] });\nfor (let left = 1000; left > 0 && !stopping(); left -= 1) {\n  await tx.sleep(10);\n}\n";
+
 fn evaluating(tool: &str) -> (Sandbox, std::path::PathBuf) {
     let sandbox = Sandbox::new();
     let fifo = sandbox.path("evaluating.fifo");
@@ -246,10 +252,10 @@ fn evaluating(tool: &str) -> (Sandbox, std::path::PathBuf) {
         .expect("mkfifo runs");
     assert!(made.success());
     let path = serde_json::to_string(&fifo).expect("the path is JSON");
-    let tool = tool.replace("FIFO", &path);
+    let tool = format!("{}{tool}", UNTIL_STOPPING.replace("FIFO", &path));
     sandbox.marketplace(
         "tools",
-        r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true, "exec": ["cat"]}, "uses": {"vault": "^1.0.0"}}, {"name": "vault", "entry": "vault.ts", "provides": {"version": "1.0.0"}, "capabilities": {"storage": true}}"#,
+        r#"{"name": "tool", "entry": "tool.ts", "capabilities": {"storage": true, "clipboard": true, "exec": ["cat"]}, "uses": {"vault": "^1.0.0"}}, {"name": "vault", "entry": "vault.ts", "provides": {"version": "1.0.0"}, "capabilities": {"storage": true}}"#,
         &[("tool.ts", &tool), ("vault.ts", VAULT)],
     );
     let approved = sandbox.run(&["marketplace", "approve", "tools", "--approve"]);
@@ -271,7 +277,7 @@ fn signalled_while_evaluating(tool: &str, signal: Signal) -> (Sandbox, Option<i3
     (sandbox, exited.code(), said)
 }
 
-const FAILING_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\nawait tx.sleep(500);\ntx.command(() => 0);\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\nthrow new Error(\"late\");\n";
+const FAILING_ENTRY: &str = "tx.command(() => 0);\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\nthrow new Error(\"late\");\n";
 
 #[test]
 fn a_signal_during_an_entry_module_that_then_fails_sets_the_status_and_writes_one_line() {
@@ -288,7 +294,7 @@ fn a_signal_during_an_entry_module_that_then_fails_sets_the_status_and_writes_on
     }
 }
 
-const SCREEN_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\nawait tx.sleep(500);\ntx.mount({ view: () => ({ type: \"text\", text: \"screen\" }) });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+const SCREEN_ENTRY: &str = "tx.mount({ view: () => ({ type: \"text\", text: \"screen\" }) });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
 
 #[test]
 fn a_signal_while_a_plugin_without_a_command_starts_stops_it_without_opening_a_window() {
@@ -350,7 +356,7 @@ fn the_first_of_two_signals_sets_the_status() {
     assert_eq!(said, "tx: tool did not finish stopping\n");
 }
 
-const COMMAND_ENTRY: &str = "await tx.exec({ program: \"cat\", args: [FIFO] });\nawait tx.sleep(500);\ntx.command(async () => { await tx.storage.write(\"ran\", true); return 0; });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
+const COMMAND_ENTRY: &str = "tx.command(async () => { await tx.storage.write(\"ran\", true); return 0; });\ntx.stopping(async () => { await tx.storage.write(\"stopped\", true); });\n";
 
 #[test]
 fn a_signal_while_a_command_plugin_starts_stops_it_without_running_the_command() {
