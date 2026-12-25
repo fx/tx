@@ -1,6 +1,14 @@
 import type * as Declared from "tx:web";
-import type { ReactNode } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { go, inside } from "./links.ts";
+import { living } from "./live.ts";
 import { Notice } from "./notice.tsx";
 import { page } from "./page.ts";
 import { address } from "./path.ts";
@@ -31,4 +39,16 @@ const pages: typeof Declared.pages = (patterns) => {
   };
 };
 
-export { href, navigate, pages };
+const useLive: typeof Declared.useLive = (source, deps) => {
+  const turn = useMemo(() => living(source), [deps.length, ...deps]);
+  const latest = useRef(turn);
+  useLayoutEffect(() => {
+    latest.current = turn;
+    return turn.hold();
+  }, [turn]);
+  const { value, error } = useSyncExternalStore(turn.start, turn.state);
+  const reload = useCallback(() => latest.current.ask(), []);
+  return { value, error, reload };
+};
+
+export { href, navigate, pages, useLive };

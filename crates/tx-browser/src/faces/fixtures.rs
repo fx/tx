@@ -9,6 +9,8 @@ use crate::fixtures::write;
 
 pub const VIOLATIONS: &str = "globalThis.violations = []; addEventListener(\"securitypolicyviolation\", ({ effectiveDirective, blockedURI }) => { violations.push(`${effectiveDirective} ${blockedURI}`); });";
 pub const INTERCEPTED: &str = "globalThis.intercepted = 0; { const { intercept } = NavigateEvent.prototype; NavigateEvent.prototype.intercept = function (options) { intercepted += 1; intercept.call(this, options); }; }";
+pub const CONCEALABLE: &str = "{ let hidden = false; Object.defineProperties(Document.prototype, { hidden: { get: () => hidden }, visibilityState: { get: () => hidden ? \"hidden\" : \"visible\" } }); globalThis.conceal = (given) => { hidden = given; document.dispatchEvent(new Event(\"visibilitychange\")); }; }";
+pub const CLOCK: &str = "{ const [set, clear] = [setTimeout, clearTimeout]; const waiting = new Map(); let [now, next] = [0, -1]; performance.now = () => now; globalThis.setTimeout = (run, ms = 0, ...given) => { if (ms < 1000) { return set(run, ms, ...given); } next -= 1; waiting.set(next, { run: () => run(...given), left: ms }); return next; }; globalThis.clearTimeout = (id) => { waiting.delete(id); clear(id); }; globalThis.waits = () => [...waiting.values()].map(({ left }) => left); globalThis.advance = (ms) => { now += ms; for (const [id, timer] of [...waiting]) { timer.left -= ms; if (timer.left <= 0) { waiting.delete(id); timer.run(); } } }; }";
 pub const SHOWN: &str = "document.querySelector(\"#tx-root\")?.innerText ?? null";
 pub const AWKWARD: &str = "base/[id] a+b,'(c)^|~;=@$&!%41#?\t\u{e9}\u{1f600}.ts";
 const AWKWARD_SPECIFIER: &str = "../base/[id] a+b,'(c)^|~;=@$&!%2541%23%3F%09\u{e9}\u{1f600}.ts";

@@ -1759,13 +1759,14 @@ When a face cannot be loaded or drawn, its page says why, with the file and line
 
 ### Links and pages
 
-A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses:
+A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses, and with [values that change elsewhere](#values-that-change-elsewhere):
 
 | Export | What it does |
 |---|---|
 | `href(args, plugin?)` | Gives the address of these arguments, in this plugin or another. |
 | `navigate(args, { plugin, replace }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. |
 | `pages(routes)` | Makes a face of one component for each pattern. |
+| `useLive(source, deps)` | Keeps a value [current](#values-that-change-elsewhere). |
 
 ```tsx
 import { href, navigate, pages } from "tx:web";
@@ -1877,6 +1878,57 @@ export default Titles;
 - Chunks of a stream reach a face as they arrive: drawing does not hold them back.
 - Stored values are in this browser's IndexedDB for the server's origin. Each browser has its own, no other plugin's `tx.storage` reads them, and they are not the values the plugin keeps where the server runs. How much fits, and how long it is kept, is up to the browser: clearing the site's data removes it. They are kept by the names of the marketplace and the plugin: removing the marketplace does not remove them, and one added later under the same name finds them.
 - They are not encrypted, and the code of every face of this server can read them. So keep no secret there. A token belongs in a [credential](#credentials).
+
+### Values that change elsewhere
+
+The hook `useLive` of `tx:web` shows a value a service holds and loads it again when it may have changed:
+
+```tsx
+import { useLive } from "tx:web";
+
+const at = "https://api.example.com/rooms";
+
+const messages = async (room: string): Promise<readonly string[]> => {
+  const { status, text } = await tx.fetch({ url: `${at}/${room}/messages` });
+  if (status !== 200) {
+    throw new Error(`the service answered with status ${status}`);
+  }
+  return JSON.parse(text) as readonly string[];
+};
+
+const Room = ({ args }: { readonly args: readonly string[] }) => {
+  const room = encodeURIComponent(args[0] ?? "lobby");
+  const { value, error, reload } = useLive(
+    {
+      load: () => messages(room),
+      watch: () => tx.fetch({ url: `${at}/${room}/events`, stream: true }),
+    },
+    [room],
+  );
+  return (
+    <main>
+      {error !== undefined && <p>{String(error)}</p>}
+      {value === undefined ? <p>Loading</p> : <ul>{value.map((text) => <li key={text}>{text}</li>)}</ul>}
+      <button type="button" onClick={reload}>
+        Load again
+      </button>
+    </main>
+  );
+};
+
+export default Room;
+```
+
+```json
+{ "name": "room", "web": "room.tsx", "capabilities": { "fetch": ["https://api.example.com"] } }
+```
+
+- `load` gives the value. It is called when the component appears, when you call `reload`, when `deps` change and when the page is shown again. One load runs at a time for the current `deps`, and one more follows if anything asked meanwhile.
+- `watch` is optional. It gives a stream, such as a [streamed response](#streamed-responses), and each piece that arrives means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. A stream that ends or fails is opened again after 1 second, then 2, up to 30.
+- `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success. Both start again as `undefined` when `deps` change.
+- List in `deps` every value `load` and `watch` use, as for `useEffect`. An array or object made anew in each render is a change every time, so list strings and numbers.
+- The stream is closed when the page is hidden, the component goes or `deps` change, and opened again when it is wanted. If you open streams yourself, call `close()` on each one you no longer read.
+- A browser opens only six connections to a plain-HTTP server, over all its tabs. Each `watch` of a shown page holds one. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
 
 ### Share components
 
