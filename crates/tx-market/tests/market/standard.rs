@@ -1,13 +1,19 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tx_market::{
     compatibility::unsatisfied,
     manifest::{Capabilities, Manifest},
 };
 
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the repository is a directory")
+}
+
 fn standard() -> Manifest {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    Manifest::load(&repository).expect("the repository is a marketplace")
+    Manifest::load(&repository()).expect("the repository is a marketplace")
 }
 
 #[test]
@@ -22,9 +28,10 @@ fn the_repository_s_manifest_has_a_version_and_a_range_that_admits_the_workspace
 fn each_plugin_of_the_repository_s_manifest_keeps_its_files_in_its_own_directory() {
     for plugin in standard().plugins {
         assert_ne!(plugin.name, "demo");
-        let own = Path::new("plugins").join(&plugin.name);
-        for directory in plugin.directories() {
-            assert!(directory.starts_with(&own), "{}", directory.display());
+        let own = repository().join("plugins").join(&plugin.name);
+        for (field, path) in plugin.files() {
+            let file = repository().join(path).canonicalize().expect("a file");
+            assert!(file.starts_with(&own), "{field}: {}", file.display());
         }
     }
 }
