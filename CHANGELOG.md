@@ -1,5 +1,27 @@
 # Changelog
 
+## [3.7.0](https://github.com/fx/tx/compare/v3.6.0...v3.7.0) (2026-12-25)
+
+
+### Features
+
+* **plugins:** add notes, an example with a server and a face ([#233](https://github.com/fx/tx/issues/233)) ([d40c6f0](https://github.com/fx/tx/commit/d40c6f0acd3ce2a018f0e76221592fac7daf8c97))
+* **web:** find and open plugins from the launcher and a palette ([#232](https://github.com/fx/tx/issues/232)) ([d047374](https://github.com/fx/tx/commit/d047374ceb1c8e8d7e6cf64683e610aa9e164557))
+* **web:** give faces tx.fetch ([#225](https://github.com/fx/tx/issues/225)) ([e95e17c](https://github.com/fx/tx/commit/e95e17cec05942f0f6e3ec8e0ce65b23ca0366f9))
+* **web:** give faces tx.storage ([#224](https://github.com/fx/tx/issues/224)) ([42b9f28](https://github.com/fx/tx/commit/42b9f2816006842db0670a79d6a25634fe6edbc0))
+* **web:** keep a value of a face current with useLive ([#226](https://github.com/fx/tx/issues/226)) ([7a774bd](https://github.com/fx/tx/commit/7a774bd57c9d8acb7686888b578678f81d6f0513))
+* **web:** print the declarations a face is checked against ([#234](https://github.com/fx/tx/issues/234)) ([b51db31](https://github.com/fx/tx/commit/b51db31a4bf604eabf10765bf526db95d5794b05))
+* **web:** relay the requests of faces and keep credentials ([#221](https://github.com/fx/tx/issues/221)) ([5b7bb46](https://github.com/fx/tx/commit/5b7bb46551c77c638fb71274767fc823692dba7c))
+* **web:** tell an open page when its plugins change ([#227](https://github.com/fx/tx/issues/227)) ([3e39602](https://github.com/fx/tx/commit/3e39602a7884e11823b5d57c97e578ef748dab6d))
+* **web:** update a marketplace on an authenticated push ([#228](https://github.com/fx/tx/issues/228)) ([14ec64d](https://github.com/fx/tx/commit/14ec64dcbfe927c0a1389cde98498d738f4f679f))
+
+
+### Bug Fixes
+
+* **plugins:** bound a run by what it computes, not by elapsed time ([#230](https://github.com/fx/tx/issues/230)) ([bed94f2](https://github.com/fx/tx/commit/bed94f278eda23ad32902a9ce227844f5607cc61))
+* **updates:** name a failed write of the downloaded executable ([#222](https://github.com/fx/tx/issues/222)) ([770ab7e](https://github.com/fx/tx/commit/770ab7eecd8088db5624941d963b736701273c29))
+* **web:** keep the server running while it hashes a push ([#229](https://github.com/fx/tx/issues/229)) ([2cf9f3b](https://github.com/fx/tx/commit/2cf9f3bfc5be2217da8ebfdc2f3bb325d76d4a03))
+
 ## [3.6.0](https://github.com/fx/tx/compare/v3.5.0...v3.6.0) (2026-12-25)
 
 
