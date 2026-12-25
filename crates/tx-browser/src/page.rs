@@ -14,6 +14,10 @@ const PROBE: &str = "typeof globalThis.txScreen === \"function\" ? globalThis.tx
 const DRAWN: &str = "typeof globalThis.txScreen === \"function\" ? (JSON.parse(globalThis.txScreen() ?? \"null\")?.drawn ?? null) : null";
 const IMAGES: &str = "typeof globalThis.txScreen === \"function\" ? JSON.stringify((({ images, pictures }) => ({ images, pictures }))(JSON.parse(globalThis.txScreen() ?? \"{}\"))) : null";
 const POINTER: &str = "JSON.stringify({ pointer: typeof globalThis.txPointer === \"function\" ? JSON.parse(globalThis.txPointer() ?? \"null\") : null, cursor: document.body.style.cursor })";
+const BETWEEN_CLICKS: Duration = Duration::from_millis(200);
+const HOLD_CLOCK: &str =
+    "window.txNow = Date.now; window.txHeld = Date.now(); Date.now = () => window.txHeld; 0";
+const RELEASE_CLOCK: &str = "Date.now = window.txNow; 0";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pointer {
@@ -300,6 +304,24 @@ impl<'a> Page<'a> {
             self.mouse(kind, at, count)?;
         }
         Ok(())
+    }
+
+    pub fn clicks(&mut self, at: (f64, f64), count: u32) -> Result<(), String> {
+        self.evaluate(HOLD_CLOCK)?;
+        let clicked = self.clicked(at, 1).and_then(|()| {
+            (2..=count).try_for_each(|click| {
+                self.advance(BETWEEN_CLICKS)?;
+                self.clicked(at, click)
+            })
+        });
+        let released = self.evaluate(RELEASE_CLOCK).map(drop);
+        clicked.and(released)
+    }
+
+    fn advance(&mut self, by: Duration) -> Result<(), String> {
+        thread::sleep(by);
+        self.evaluate(&format!("window.txHeld += {}; 0", by.as_millis()))
+            .map(drop)
     }
 
     pub fn drag(&mut self, from: (f64, f64), to: (f64, f64), modifiers: u32) -> Result<(), String> {

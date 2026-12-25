@@ -82,16 +82,19 @@ impl Linked<'_> {
     }
 
     fn click(&mut self, at: (f64, f64), count: u32) -> Result<(), String> {
-        if count == 1
-            && let Some(rest) = self
-                .clicked
-                .and_then(|clicked| RUN.checked_sub(clicked.elapsed()))
+        if let Some(rest) = self
+            .clicked
+            .and_then(|clicked| RUN.checked_sub(clicked.elapsed()))
         {
             thread::sleep(rest);
         }
         self.page.mouse("mouseMoved", at, 0)?;
         self.page.evaluate(FRAMES)?;
-        self.page.clicked(at, count)?;
+        if count == 1 {
+            self.page.clicked(at, 1)?;
+        } else {
+            self.page.clicks(at, count)?;
+        }
         self.clicked = Some(Instant::now());
         Ok(())
     }
@@ -242,10 +245,8 @@ fn clicks(linked: &mut Linked<'_>, pointer: &Pointer, rows: u64) -> Result<Vec<S
     linked.click(pointer.at(1, 0), 1)?;
     notes.push(linked.opened("a click", std::slice::from_ref(&plain))?);
     notes.push(linked.isolated()?);
-    linked.click(pointer.at(1, 0), 1)?;
     linked.click(pointer.at(1, 0), 2)?;
     notes.push(linked.opened("a double click", std::slice::from_ref(&plain))?);
-    linked.click(pointer.at(1, 1), 1)?;
     linked.click(pointer.at(1, 1), 2)?;
     notes.push(linked.opened(
         "a double click on a link with click",
