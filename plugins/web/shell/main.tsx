@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { Boundary } from "./boundary.tsx";
+import { Check } from "./check.tsx";
 import { said } from "./failure.ts";
 import { follow } from "./links.ts";
 import { Notice } from "./notice.tsx";
@@ -44,5 +45,9 @@ try {
   const [module]: [Module, ...unknown[]] = await Promise.all([import(page.module), ...sheets]);
   mount(module);
 } catch (error) {
-  root.render(<Notice text="This page cannot be loaded." detail={said(error)} />);
+  root.render(
+    <Notice text="This page cannot be loaded." detail={said(error)}>
+      <Check modules={true} />
+    </Notice>,
+  );
 }

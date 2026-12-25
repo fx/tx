@@ -1,5 +1,7 @@
 mod fixtures;
+mod problems;
 mod scenarios;
+mod size;
 
 use std::{
     fs,
@@ -25,7 +27,7 @@ const STEP: Duration = Duration::from_millis(25);
 struct Web {
     address: String,
     child: Child,
-    _root: TempDir,
+    root: TempDir,
 }
 
 impl Drop for Web {
@@ -64,7 +66,11 @@ fn added(executable: &Path, root: &Path, marketplace: &Path) -> Result<(), Strin
 impl Web {
     fn start(executable: &Path, repository: &Path) -> Result<Self, String> {
         let root = tempfile::tempdir().map_err(|error| error.to_string())?;
-        for marketplace in fixtures::write_all(root.path(), repository)? {
+        let faulty = problems::write_faulty(root.path())?;
+        for marketplace in fixtures::write_all(root.path(), repository)?
+            .into_iter()
+            .chain([faulty])
+        {
             added(executable, root.path(), &marketplace)?;
         }
         let mut child = command(executable, root.path())
@@ -76,7 +82,7 @@ impl Web {
         let mut web = Self {
             address: String::new(),
             child,
-            _root: root,
+            root,
         };
         let mut line = String::new();
         if let Some(output) = output {
@@ -94,6 +100,8 @@ impl Web {
 }
 
 pub struct Context<'a> {
+    executable: &'a Path,
+    repository: &'a Path,
     browser: &'a mut Browser,
     web: &'a Web,
 }
@@ -182,10 +190,19 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         )
     })?;
     let web = Web::start(&executable, repository)?;
+    let scenarios = [SCENARIOS, problems::SCENARIOS, size::SCENARIOS].concat();
     each(
         Graphics::WebGl2,
-        SCENARIOS,
+        &scenarios,
         || Browser::launch(browser, Graphics::WebGl2, ""),
-        |browser, scenario| scenario(&mut Context { browser, web: &web }).map(|()| Vec::new()),
+        |browser, scenario| {
+            scenario(&mut Context {
+                executable: &executable,
+                repository,
+                browser,
+                web: &web,
+            })
+            .map(|()| Vec::new())
+        },
     )
 }

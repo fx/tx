@@ -12,6 +12,7 @@ mod storage;
 mod support;
 mod upgrade;
 mod web;
+mod web_check;
 mod web_files;
 mod web_page;
 mod web_server;

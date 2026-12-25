@@ -3,7 +3,7 @@ use tx_ui::{Color, Theme, Variable};
 
 use super::{Context, fixtures};
 
-type Scenario = fn(&mut Context<'_>) -> Result<(), String>;
+pub type Scenario = fn(&mut Context<'_>) -> Result<(), String>;
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[
     (

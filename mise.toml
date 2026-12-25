@@ -130,11 +130,12 @@ run = [
 ]
 
 [tasks."check:faces"]
-description = "Run tx web on a marketplace of its own and its pages of plugins' faces in headless Chromium"
+description = "Run tx web on a marketplace of its own and its pages of plugins' faces in headless Chromium, and hold the compressed size of what a page loads before the face's own files to the recorded baseline"
 depends = ["web:browser"]
 run = [
   "cargo build --locked --package tx-cli",
   "cargo run --quiet --locked --package tx-browser -- faces target/debug/tx",
+  "cargo run --quiet --locked --package tx-bundle -- size target/web/faces plugins/web/size.json",
 ]
 
 [tasks."release:desktop"]
