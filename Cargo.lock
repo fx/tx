@@ -6545,7 +6545,7 @@ dependencies = [
 
 [[package]]
 name = "tx-browser"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "base64",
  "image",
@@ -6558,7 +6558,7 @@ dependencies = [
 
 [[package]]
 name = "tx-bundle"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -6567,7 +6567,7 @@ dependencies = [
 
 [[package]]
 name = "tx-cli"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "async-io",
  "async-signal",
@@ -6586,7 +6586,7 @@ dependencies = [
 
 [[package]]
 name = "tx-control"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "async-channel",
  "rustix",
@@ -6598,14 +6598,14 @@ dependencies = [
 
 [[package]]
 name = "tx-json"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "tx-lint"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "globset",
  "jsonc-parser",
@@ -6617,7 +6617,7 @@ dependencies = [
 
 [[package]]
 name = "tx-loopback"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "base64",
  "rcgen",
@@ -6627,7 +6627,7 @@ dependencies = [
 
 [[package]]
 name = "tx-market"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "regex",
  "rustix",
@@ -6638,7 +6638,7 @@ dependencies = [
 
 [[package]]
 name = "tx-plugin"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "flate2",
  "hyper",
@@ -6663,7 +6663,7 @@ dependencies = [
 
 [[package]]
 name = "tx-release"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -6674,7 +6674,7 @@ dependencies = [
 
 [[package]]
 name = "tx-render"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "async-channel",
  "gpui",
@@ -6689,7 +6689,7 @@ dependencies = [
 
 [[package]]
 name = "tx-site"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "pulldown-cmark",
  "tempfile",
@@ -6697,7 +6697,7 @@ dependencies = [
 
 [[package]]
 name = "tx-ui"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "image",
  "libc",
@@ -6716,7 +6716,7 @@ dependencies = [
 
 [[package]]
 name = "tx-update"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -6728,7 +6728,7 @@ dependencies = [
 
 [[package]]
 name = "tx-web"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "js-sys",
  "serde_json",

@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.5.0](https://github.com/fx/tx/compare/v3.4.0...v3.5.0) (2026-12-25)
+
+
+### Features
+
+* **plugins:** compress an answer with gzip ([#192](https://github.com/fx/tx/issues/192)) ([c2f2aa1](https://github.com/fx/tx/commit/c2f2aa10f9d56f2640370f9cb289e56baf94292b))
+* **plugins:** let a plugin accept HTTP requests ([#189](https://github.com/fx/tx/issues/189)) ([91769da](https://github.com/fx/tx/commit/91769dab83cb73d5d14c0b278a56a6df8a3b33ef))
+* **plugins:** narrow a fetch request to given origins ([#206](https://github.com/fx/tx/issues/206)) ([80b899d](https://github.com/fx/tx/commit/80b899d8979a6a8d54755cab6e55878d7e78e70d))
+
+
+### Bug Fixes
+
+* **desktop:** count lines as the engine does when locating an error ([#187](https://github.com/fx/tx/issues/187)) ([3089fed](https://github.com/fx/tx/commit/3089fed26ab8ed99e742346e24f448acb120d188))
+* **plugins:** bound the chunks a stream holds for its plugin ([#205](https://github.com/fx/tx/issues/205)) ([1db7b00](https://github.com/fx/tx/commit/1db7b00815b2a8547ecd4d89755525f285568a9a))
+* **plugins:** drop keys pressed before F8 instead of replaying them ([#199](https://github.com/fx/tx/issues/199)) ([0ee6416](https://github.com/fx/tx/commit/0ee6416266a829ee75a1c1e271e09df19adcd06b))
+* **plugins:** keep a quit that arrives as a reload finishes ([#188](https://github.com/fx/tx/issues/188)) ([63d353e](https://github.com/fx/tx/commit/63d353ec6d8a2f5fd20c366805593f5e044c75a4))
+
 ## [3.4.0](https://github.com/fx/tx/compare/v3.3.0...v3.4.0) (2026-12-24)
 
 
