@@ -28,6 +28,11 @@ interface Installed {
   readonly unread: readonly InstalledMarketplace[];
 }
 
+interface Taken {
+  readonly asked: Promise<Installed>;
+  readonly stale: Promise<void>;
+}
+
 interface Listing {
   readonly latest: () => Promise<Installed>;
   readonly next: () => Promise<Installed>;
@@ -118,30 +123,35 @@ const read = async (): Promise<Installed> => {
 };
 
 const listing = (): Listing => {
-  let cached: Promise<Installed> | undefined;
+  let last: Taken | undefined;
+  let cached: Taken | undefined;
   let coming: Promise<Installed> | undefined;
-  const take = (): Promise<Installed> => {
-    const asked = read();
+  const take = (): Taken => {
+    const taken = { asked: read(), stale: tx.sleep(FRESH) };
     const expire = (): void => {
-      if (cached === asked) {
+      if (cached === taken) {
         cached = undefined;
       }
     };
-    cached = asked;
-    asked.catch(expire);
-    tx.sleep(FRESH).then(expire, expire);
-    return asked;
+    [last, cached] = [taken, taken];
+    taken.asked.catch(expire);
+    taken.stale.then(expire, expire);
+    return taken;
   };
   const turn = async (): Promise<Installed> => {
-    await tx.sleep(FRESH).finally(() => {
-      coming = undefined;
-    });
-    return take();
+    const before = last;
+    await Promise.allSettled([before?.asked, before?.stale]);
+    if (last === undefined || last === before) {
+      return take().asked;
+    }
+    return last.asked;
   };
   return {
-    latest: () => cached ?? take(),
+    latest: () => (cached ?? take()).asked,
     next: () => {
-      coming ??= turn();
+      coming ??= turn().finally(() => {
+        coming = undefined;
+      });
       return coming;
     },
   };

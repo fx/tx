@@ -5,12 +5,13 @@ use std::{
     net::TcpStream,
     os::unix::fs::symlink,
     path::Path,
+    time::Instant,
 };
 
 use serde_json::{Value, json};
 
 use crate::{
-    support::{Sandbox, git},
+    support::{PATIENCE, Sandbox, finished, git, plugin},
     web::{CLOSED, Web, vendored},
 };
 
@@ -46,7 +47,12 @@ impl Events {
     }
 
     fn next(&mut self) -> String {
+        self.within(Instant::now())
+    }
+
+    fn within(&mut self, started: Instant) -> String {
         loop {
+            assert!(started.elapsed() < PATIENCE, "no event came in time");
             if let Some((event, rest)) = self.unread.split_once("\n\n") {
                 let event = format!("{event}\n\n");
                 self.unread = rest.to_owned();
@@ -63,7 +69,8 @@ impl Events {
     }
 
     pub fn catalog(&mut self) -> Value {
-        let event = iter::repeat_with(|| self.next())
+        let started = Instant::now();
+        let event = iter::repeat_with(|| self.within(started))
             .find(|event| event != COMMENT)
             .expect("an event");
         let data = event.strip_prefix("data: ").expect("data");
@@ -220,23 +227,134 @@ fn a_listing_that_fails_keeps_the_stream_and_is_told_once() {
     assert_eq!(said.lines().count(), 1, "{said}");
 }
 
-const LISTER: &str = "import { listing } from \"./installed.ts\";\n\ntx.command(async ({ out }) => {\n  const { latest, next } = listing();\n  const before = await latest();\n  const [one, other] = [next(), next()];\n  const after = await one;\n  out(JSON.stringify([one === other, after === before, next() === one]));\n});\n";
+const CLOCK: &str = r"
+const sleeping = [];
+let now = 0;
+export const lists = [];
+export const settled = () => globalThis.tx.sleep(0);
+export const advance = async (ms) => {
+  now += ms;
+  for (const sleeper of sleeping) {
+    if (sleeper.until <= now) {
+      sleeper.resolve();
+    }
+  }
+  await settled();
+};
+export const tx = {
+  sleep: (ms) => {
+    const sleeper = { until: now + ms, ...Promise.withResolvers() };
+    sleeping.push(sleeper);
+    return sleeper.promise;
+  },
+  marketplaces: {
+    list: () => {
+      lists.push(Promise.withResolvers());
+      return lists.at(-1).promise;
+    },
+  },
+};
+";
+
+const TURNS: &str = r#"import { advance, lists, settled } from "./clock.js";
+import { listing } from "./installed.ts";
+const { latest, next } = listing();
+const said = [];
+const count = (what) => said.push(`${what} ${lists.length}`);
+const answer = async (index, error) => {
+  if (error === undefined) {
+    lists[index].resolve([]);
+  } else {
+    lists[index].reject(new Error(error));
+  }
+  await settled();
+};
+const ask = async () => {
+  const [one, other] = [next(), next()];
+  said.push(one === other ? "shared" : "apart");
+  const told = { by: undefined };
+  one.then((installed) => { told.by = installed; }, ({ message }) => { told.by = message; });
+  await settled();
+  return told;
+};
+tx.command(async ({ out }) => {
+  const first = latest();
+  await advance(1500);
+  await answer(0);
+  let told = await ask();
+  await advance(499);
+  count("before 2 s");
+  await advance(1);
+  count("2 s after the first began");
+  await advance(5000);
+  count("while the second runs");
+  await answer(1);
+  said.push(told.by !== undefined && told.by !== await first ? "new" : "old");
+  told = await ask();
+  count("once the slow second ended");
+  await answer(2, "lost");
+  said.push(told.by);
+  told = await ask();
+  await advance(1999);
+  count("after a failure");
+  await advance(1);
+  count("2 s after the failed one began");
+  await answer(3);
+  await advance(2000);
+  const page = latest();
+  count("for a page");
+  told = await ask();
+  await advance(3000);
+  const other = latest();
+  count("for another page");
+  await answer(4);
+  count("with that one running");
+  await answer(5);
+  said.push(told.by === await other && told.by !== await page ? "its own" : "another");
+  out(said.join("\n"));
+});
+"#;
 
 #[test]
-fn streams_share_the_next_listing_which_is_taken_anew() {
+fn streams_share_a_listing_begun_2_seconds_after_the_last_and_never_beside_it() {
     let sandbox = Sandbox::new();
     let own = |name: &str| fs::read_to_string(vendored().join(name)).expect("the source");
+    let installed = format!(
+        "import {{ tx }} from \"./clock.js\";\n{}",
+        own("installed.ts")
+    );
     sandbox.marketplace(
         "tools",
-        r#"{"name": "turns", "entry": "said.ts", "capabilities": {"marketplaces": true}}"#,
+        &plugin("turns", "turns.js"),
         &[
-            ("said.ts", LISTER),
-            ("installed.ts", &own("installed.ts")),
+            ("turns.js", TURNS),
+            ("clock.js", CLOCK),
+            ("installed.ts", &installed),
             ("answers.ts", &own("answers.ts")),
             ("policy.ts", &own("policy.ts")),
         ],
     );
-    sandbox.approved("tools");
-    let ran = sandbox.run(&["turns"]);
-    assert_eq!(ran.out, "[true,false,false]", "{ran:?}");
+    let ran = finished(sandbox.spawn(&["turns"]));
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{ran:?}");
+    assert_eq!(
+        ran.out.lines().collect::<Vec<_>>(),
+        [
+            "shared",
+            "before 2 s 1",
+            "2 s after the first began 2",
+            "while the second runs 2",
+            "new",
+            "shared",
+            "once the slow second ended 3",
+            "lost",
+            "shared",
+            "after a failure 3",
+            "2 s after the failed one began 4",
+            "for a page 5",
+            "shared",
+            "for another page 6",
+            "with that one running 6",
+            "its own",
+        ]
+    );
 }
