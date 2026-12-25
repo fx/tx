@@ -211,14 +211,13 @@ fn inherited_files(project: &Path) -> Result<Vec<PathBuf>, Failure> {
         .get("extends")
         .and_then(Value::as_str)
         .map_or_default(|base| project.with_file_name(base));
-    let files = settings(&base)?;
-    let files = files.get("files").and_then(Value::as_array);
-    Ok(files
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|file| base.with_file_name(file).canonicalize())
-        .collect::<Result<_, _>>()?)
+    let settings = settings(&base)?;
+    let listed = settings.get("files").and_then(Value::as_array);
+    let mut files = Vec::new();
+    for file in listed.into_iter().flatten().filter_map(Value::as_str) {
+        files.push(base.with_file_name(file).canonicalize()?);
+    }
+    Ok(files)
 }
 
 fn check_rejected(root: &Path, project: &Path, fixture: &str) -> Result<Option<String>, Failure> {
