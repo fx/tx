@@ -2,7 +2,7 @@ import type * as Declared from "tx:web";
 import {
   type ReactNode,
   useCallback,
-  useInsertionEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -39,11 +39,16 @@ const pages: typeof Declared.pages = (patterns) => {
   };
 };
 
+const idle = (): void => undefined;
+
 const useLive: typeof Declared.useLive = (source, deps) => {
   const turn = useMemo(() => living(source), deps);
-  const latest = useRef(turn.ask);
-  useInsertionEffect(() => {
+  const latest = useRef(idle);
+  useLayoutEffect(() => {
     latest.current = turn.ask;
+    return () => {
+      latest.current = idle;
+    };
   }, [turn]);
   const { value, error } = useSyncExternalStore(turn.start, turn.state);
   const reload = useCallback(() => latest.current(), []);

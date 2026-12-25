@@ -103,10 +103,18 @@ const Probe = ({ id, watched, source, eager }: Given) => {
   }, [id, eager, reload]);
   return <>{String(value)} {String(error)}</>;
 };
+const Left = ({ eager }: Pick<Given, "eager">) => {
+  useLayoutEffect(() => {
+    if (eager) {
+      (globalThis as never as { reload: () => void }).reload();
+    }
+  });
+  return "none";
+};
 export default () => {
   const [given, set] = useState<Given>({ id: "a", mounted: false, watched: false });
   Object.assign(globalThis, { set: (next: Partial<Given>) => flushSync(() => set({ ...given, ...next })) });
-  return given.mounted ? <Activity mode={given.mode ?? "visible"}><Probe {...given} /></Activity> : "none";
+  return given.mounted ? <><Activity mode={given.mode ?? "visible"}><Probe {...given} /></Activity>{given.mode === "hidden" && <Left {...given} />}</> : <Left {...given} />;
 };
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 Object.assign(globalThis, {
@@ -371,13 +379,13 @@ fn rested(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = open(context)?;
     let shown = |mode: &str| format!("set({{ mounted: true, watched: true, mode: \"{mode}\" }})");
     face.step("reload()", ["2 -", "aaa", "a0"])?;
-    face.step(&shown("hidden"), ["", "aaa", "a1"])?;
+    face.step(&shown("hidden"), ["none", "aaa", "a1"])?;
     face.step(&shown("visible"), ["2 -", "aaa", "a1 a0"])?;
     face.step("load().resolve(3)", ["3 -", "aaaa", "a1 a0"])?;
     face.step("load().resolve(4)", ["4 -", "aaaa", "a1 a0"])?;
     face.step("reload()", ["4 -", "aaaaa", "a1 a0"])?;
-    face.step(&shown("hidden"), ["", "aaaaa", "a1 a0"])?;
-    face.step("load().resolve(\"late\")", ["", "aaaaa", "a1 a0"])?;
+    face.step(&shown("hidden"), ["none", "aaaaa", "a1 a0"])?;
+    face.step("load().resolve(\"late\")", ["none", "aaaaa", "a1 a0"])?;
     face.step(&shown("visible"), ["4 -", "aaaaaa", "a1 a0 a0"])?;
     face.step("load().resolve(5)", ["5 -", "aaaaaa", "a1 a0 a0"])?;
     face.quiet()
@@ -393,6 +401,11 @@ fn eager(context: &mut Context<'_>) -> Result<(), String> {
     )?;
     face.step("load().resolve(2)", ["2 -", "ab", ""])?;
     face.step("reload()", ["2 -", "abb", ""])?;
+    face.step("load().resolve(3)", ["3 -", "abb", ""])?;
+    face.step("set({ mode: \"hidden\" })", ["none", "abb", ""])?;
+    face.step("set({ mode: \"visible\" })", ["3 -", "abbb", ""])?;
+    face.step("load().resolve(4)", ["4 -", "abbb", ""])?;
+    face.step("set({ mounted: false })", ["none", "abbb", ""])?;
     face.quiet()
 }
 
