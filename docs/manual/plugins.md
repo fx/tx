@@ -39,6 +39,18 @@ The full set of commands and options:
 
 None of these opens a window or needs a display, and none of them runs plugin code.
 
+### The standard marketplace
+
+`tx` comes with no plugins. Its own repository, `fx/tx`, is a marketplace of plugins for everyday use, and one command adds it:
+
+```sh
+tx marketplace add fx/tx
+```
+
+It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command is listed too, and opens as a diagnostic saying so.
+
+`tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. It needs `tx` 3.4.0 or later.
+
 ### Sources
 
 `add` accepts any Git clone source. A bare `owner/repository` expands to its GitHub HTTPS clone URL. An HTTP(S) source is tried over HTTP(S) first; if that clone fails for any reason, `tx` clones once more from the SSH source derived from it, `git@host:path`, under the same name, so a private repository installs from the shorthand with the SSH key you already have. The derived source never carries the HTTP(S) user, password or port; if you need another SSH login or port, give that SSH source yourself. Clones and fetches do not stop on a prompt: Git's terminal prompt is off, SSH runs in batch mode unless you have configured an SSH command of your own (which is used as it stands), and your credential helpers stay in effect. When both attempts fail, the message names both sources and carries both failures with credentials removed.
@@ -1256,7 +1268,7 @@ tx.command(async (): Promise<number> => {
 
 ### The plugins capability
 
-`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, `description` when it has one, and `entry`, which is `false` for a plugin with only a [browser module](#browser-modules) — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/demo/launcher.ts` is one.
+`tx.plugins.list()` resolves with every plugin that owns its name — `name`, `marketplace`, `description` when it has one, and `entry`, which is `false` for a plugin with only a [browser module](#browser-modules) — in marketplace order and then manifest order, without loading any of them. `tx.plugins.open(name)` opens that plugin's screen in place of the caller's, as you opening it would, with no arguments; it never runs the plugin's command. It is honoured only while the caller's screen is shown and answering a key you pressed or an event that key caused, never a [pointer](#pointer) event, and the opened plugin learns nothing from the caller and acts with its own approved access. A withheld or failing plugin opens as its approval request or diagnostic, and a name no plugin owns is refused. This is what a launcher needs; `plugins/launcher/index.ts`, the [standard marketplace](#the-standard-marketplace)'s, is one built on a `select` node, and `plugins/demo/launcher.ts` one that draws its own rows.
 
 ### The marketplaces capability
 
@@ -1319,7 +1331,7 @@ An error, a `detail` or a `problem` never tells where a marketplace came from, w
 
 ### The home screen
 
-`tx` has no home screen of its own. A plugin claims it with `"home": true` and an `entry`; the first claim wins, taking marketplaces in name order and plugins in manifest order, and `tx marketplace list` says which plugin has it. The plugin with the home screen is an ordinary plugin: approved, withheld and isolated like any other, and when it is withheld or failing the home screen shows that rather than falling through to the next claim. With no claim, `tx` opens on a notice saying so and how to open a plugin by name. `tx` with no arguments opens the home screen, and F9 returns to it.
+`tx` has no home screen of its own. A plugin claims it with `"home": true` and an `entry`; the first claim wins, taking marketplaces in name order and plugins in manifest order, and `tx marketplace list` says which plugin has it. The plugin with the home screen is an ordinary plugin: approved, withheld and isolated like any other, and when it is withheld or failing the home screen shows that rather than falling through to the next claim. With no claim, `tx` opens on a notice saying so and how to open a plugin by name; on the desktop it also names `tx marketplace add fx/tx`, which adds the launcher of the [standard marketplace](#the-standard-marketplace). `tx` with no arguments opens the home screen, and F9 returns to it.
 
 ### Desktop and web
 

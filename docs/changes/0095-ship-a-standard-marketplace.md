@@ -5,7 +5,7 @@
 Make this repository a marketplace that `tx marketplace add fx/tx` installs, with a launcher as its first plugin, and have the notice of a fresh installation name that command. Implements [Web Faces: The Standard Marketplace](../specs/web-faces/index.md#the-standard-marketplace) and [Web Faces: The Launcher](../specs/web-faces/index.md#the-launcher).
 
 **Spec:** [Web Faces](../specs/web-faces/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0052, 0086
 
 ## Motivation
@@ -57,7 +57,7 @@ The root manifest lists `launcher` alone, with `plugins/launcher/index.ts` as it
 
 ## Tasks
 
-- [ ] Standard marketplace, one pull request: the root manifest and the test that holds it; `plugins/launcher` with its driven tests; the desktop notice; the manual's account of the marketplace, the launcher and the notice, and the README's first steps
+- [x] Standard marketplace, one pull request: the root manifest and the test that holds it; `plugins/launcher` with its driven tests; the desktop notice; the manual's account of the marketplace, the launcher and the notice, and the README's first steps
 
 ## References
 

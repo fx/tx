@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** Nothing described here is implemented yet. [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) plans the marketplace and its launcher, [Change 0096](../../changes/0096-vendor-react.md) React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face. Nothing else described here is implemented yet: [Change 0096](../../changes/0096-vendor-react.md) plans React, [Change 0097](../../changes/0097-serve-web-faces.md) the server and faces, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
 
 ## Background
 
@@ -36,7 +36,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 ### The Launcher
 
 - The plugin `launcher` MUST claim the home screen and declare `plugins` and no other capability.
-- It MUST list every plugin `tx.plugins.list` reports with an `entry`, in the order given, with its description. Typing MUST narrow the list to the plugins whose name or description contains what was typed, and Enter MUST open the chosen one.
+- It MUST list every other plugin `tx.plugins.list` reports with an `entry`, in the order given, with its description. Typing MUST narrow the list by name and description, as [Dialogs: Filtering](../dialogs/index.md#filtering) states, and Enter MUST open the chosen one.
 - It MUST say so when there is nothing to list and when nothing matches.
 - It MUST also have [a face](#the-page), which does the same for the plugins that have a served face, itself left out. Whether `/` leads to it is decided under [Addresses](#addresses).
 

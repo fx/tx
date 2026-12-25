@@ -39,6 +39,14 @@ The executable asset names did not change, so `tx update` on a 2.x installation 
 
 ## Use
 
+`tx` comes with no plugins. Add this repository's own marketplace for a launcher on the home screen that lists the plugins you install and opens the one you choose:
+
+```sh
+tx marketplace add fx/tx
+```
+
+Then:
+
 ```sh
 tx                         # open the application on the home screen
 tx <plugin> [arguments]    # run a plugin's command, or open its screen
@@ -93,7 +101,8 @@ The repository:
 
 ```text
 crates/     Rust host: runtime, capabilities, marketplaces, command line, renderer, shell, web target, tools
-plugins/    plugin API declarations (plugins/api/tx.d.ts) and the demonstration marketplace (plugins/demo)
+plugins/    plugin API declarations (plugins/api/tx.d.ts), the launcher (plugins/launcher) and the demonstration marketplace (plugins/demo)
+.tx/        the manifest that makes this repository a marketplace
 web/        page shell and worker bootstrap for the web target
 assets/     the bundled font and its licence
 lint/       file classification and project lint rules with their fixtures
