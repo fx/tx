@@ -36,7 +36,7 @@ specs:
     status: active
   - name: web-faces
     path: specs/web-faces/
-    description: The standard marketplace this repository publishes, with its launcher and the versions of tx it supports.
+    description: The standard marketplace this repository publishes, with its launcher, the versions of tx it supports, and the React it carries for web pages.
     status: active
 
 changes:
@@ -779,3 +779,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0052", "0086"]
+  - id: "0096"
+    name: vendor-react
+    path: changes/0096-vendor-react.md
+    description: Carry React's production builds and their type declarations in the standard marketplace as ES modules, unchanged inside, with a record checked offline
+    spec: web-faces
+    status: draft
+    depends_on: ["0095"]
