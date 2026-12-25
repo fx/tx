@@ -98,12 +98,12 @@ const queue = (signed: Promise<Hasher | undefined>) => {
   });
   const turn = (): void => {
     tx.sleep(0).then(() => {
-      if (!known) {
-        turn();
-        return;
-      }
       const bytes = pieces[next];
       if (bytes === undefined) {
+        return;
+      }
+      if (!known) {
+        turn();
         return;
       }
       pieces[next] = undefined;
@@ -160,7 +160,7 @@ const refusal = async (
       if (size + bytes.length > LARGEST) {
         return lengthy();
       }
-      if (waiting + bytes.length > TOGETHER) {
+      if (!unsigned() && waiting + bytes.length > TOGETHER) {
         return plain(STATUS.broken, "too many pushes are being checked at once; send it again");
       }
       take(bytes);
