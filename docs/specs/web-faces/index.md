@@ -182,7 +182,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 | `plugins.list` | Lists as on the desktop |
 | `plugins.open` | Goes to that plugin's address with no arguments |
 | `fetch` | Sends a [request to another origin](#requests-to-other-origins) |
-| `storage` | Keeps the plugin's values in this browser, by the rules of [Config: Reading and Writing](../config/index.md#reading-and-writing), apart from those of any other marketplace or plugin. They are not the values the plugin keeps where the server runs, and the browser sets the bounds |
+| `storage` | Keeps the plugin's values in this browser, by the rules of [Config: Reading and Writing](../config/index.md#reading-and-writing), apart from those of any other marketplace or plugin. They are not the values the plugin keeps where the server runs, and the browser sets the bounds. They are kept by the names of the marketplace and the plugin, and removing the marketplace does not remove them from browsers |
 
 - `browse` and `clipboard.write` work while the user is clicking or pressing a key, as the browser judges it. What the browser itself refuses is not reported. `plugins.open` works at any time, unlike on the desktop: a page can always lead elsewhere by itself, so a check would stop nothing.
 - `tx.use` MUST refuse, saying to import `tx:<plugin>` instead. Every other member MUST refuse, saying that a browser does not provide it.
