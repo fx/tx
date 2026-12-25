@@ -25,6 +25,7 @@ depends = [
   "check:suppressions",
   "check:rules",
   "check:crates",
+  "check:vendored",
   "check:test",
   "check:dependencies",
   "check:web",
@@ -47,8 +48,12 @@ description = "Check that Bash source is formatted and passes the linter"
 run = "cargo run --quiet --locked --package tx-lint -- shell"
 
 [tasks."check:types"]
-description = "Type-check every TypeScript project and compile each rejected type fixture apart from it"
-run = "cargo run --quiet --locked --package tx-lint -- types"
+description = "Type-check every TypeScript project and compile each rejected type fixture apart from it, then React's vendored declarations with the browser's"
+run = [
+  "cargo run --quiet --locked --package tx-lint -- types",
+  # lint/tsconfig.json has no browser declarations, which React's need, so its options are given here with them.
+  "tsc --ignoreConfig --noEmit --target ES2025 --lib ES2025,ESNext.Disposable,DOM,DOM.Iterable --types '' --module Preserve --moduleResolution Bundler --isolatedModules --verbatimModuleSyntax --forceConsistentCasingInFileNames --skipLibCheck false --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --noImplicitOverride --noImplicitReturns --noFallthroughCasesInSwitch --noPropertyAccessFromIndexSignature --noUnusedLocals --noUnusedParameters --noUncheckedSideEffectImports --allowUnreachableCode false --allowUnusedLabels false plugins/web/types/react.d.ts",
+]
 
 [tasks."check:files"]
 description = "Check that every file is classified in lint/files.toml"
@@ -76,6 +81,10 @@ run = [
   "cargo run --quiet --locked --package tx-lint -- boundary",
 ]
 
+[tasks."check:vendored"]
+description = "Check, without a network, that the vendored React modules, licence and declarations agree with plugins/web/react/vendor.json"
+run = "cargo run --quiet --locked --package tx-bundle -- vendor check plugins/web"
+
 [tasks."check:test"]
 description = "Run every test and hold line and function coverage at 100%"
 # Coverage exclusions, each with its reason:
@@ -86,8 +95,15 @@ env = { TX_COVERAGE_EXCLUDED = "/crates/(tx-render|tx-browser)/|/crates/tx-plugi
 run = "cargo llvm-cov --workspace --locked --show-missing-lines --fail-under-lines 100 --fail-under-functions 100 --ignore-filename-regex \"$TX_COVERAGE_EXCLUDED\""
 
 [tasks."check:dependencies"]
-description = "Check dependency advisories, bans and sources"
-run = "cargo deny --locked check --deny warnings advisories bans sources"
+description = "Check dependency advisories, bans and sources, and ask npm for advisories about the vendored packages"
+run = [
+  "cargo deny --locked check --deny warnings advisories bans sources",
+  "cargo run --quiet --locked --package tx-bundle -- vendor advisories plugins/web https://registry.npmjs.org",
+]
+
+[tasks."vendor:react"]
+description = "Download the npm packages plugins/web/react/vendor.json names, check their integrity, and write the vendored React modules, licence, declarations and the rest of the record, saying which files changed"
+run = "cargo run --quiet --locked --package tx-bundle -- vendor write plugins/web https://registry.npmjs.org"
 
 [tasks."web:browser"]
 description = "Install the headless Chromium that check:web drives into target/browsers"
@@ -106,7 +122,7 @@ run = [
 ]
 
 [tasks."check:web"]
-description = "Run the bundle in headless Chromium under WebGPU and WebGL 2 and hold its compressed size to the recorded baseline"
+description = "Run the bundle and the vendored React modules in headless Chromium under WebGPU and WebGL 2 and hold the bundle's compressed size to the recorded baseline"
 depends = ["web:build", "web:browser"]
 run = [
   "cargo run --quiet --locked --package tx-browser -- target/web/bundle",
@@ -122,7 +138,7 @@ run = [
 ]
 
 [tasks."release:web"]
-description = "Archive the web bundle as target/dist/tx-web.tar.gz and run the archived bundle in headless Chromium"
+description = "Archive the web bundle as target/dist/tx-web.tar.gz and run the archived bundle, and the vendored React modules, in headless Chromium"
 depends = ["web:build", "web:browser"]
 run = [
   "mkdir -p target/dist",

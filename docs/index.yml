@@ -791,7 +791,7 @@ changes:
     path: changes/0096-vendor-react.md
     description: Carry React's production builds, unchanged inside ES modules, and type declarations generated from npm's in the standard marketplace, with a record checked offline
     spec: web-faces
-    status: draft
+    status: complete
     depends_on: ["0095"]
   - id: "0097"
     name: serve-web-faces

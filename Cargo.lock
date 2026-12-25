@@ -6560,8 +6560,13 @@ dependencies = [
 name = "tx-bundle"
 version = "3.5.0"
 dependencies = [
+ "base64",
  "flate2",
+ "reqwest",
+ "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
 ]
 

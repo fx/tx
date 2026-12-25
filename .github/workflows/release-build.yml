@@ -43,6 +43,7 @@ name: Release build
       - package.json
       - plugins/api/**
       - plugins/demo/**
+      - plugins/web/react/**
       - release-please-config.json
       - web/**
 

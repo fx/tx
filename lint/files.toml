@@ -43,6 +43,7 @@ configuration = [
   "plugins/demo/.tx/config.json",
   "plugins/demo/tsconfig.json",
   "plugins/launcher/tsconfig.json",
+  "plugins/web/react/vendor.json",
   "release-please-config.json",
   "site/CNAME",
   "web/size.json",
@@ -60,3 +61,15 @@ asset = [
   "site/favicon.svg",
 ]
 
+
+[[excluded]]
+reason = "React's code, licence and type declarations as npm publishes them, written by `mise run vendor:react` and held to plugins/web/react/vendor.json by `mise run check:vendored`"
+files = [
+  "plugins/web/react/LICENSE",
+  "plugins/web/react/jsx-runtime.js",
+  "plugins/web/react/react-dom-client.js",
+  "plugins/web/react/react-dom.js",
+  "plugins/web/react/react.js",
+  "plugins/web/react/scheduler.js",
+  "plugins/web/types/react.d.ts",
+]

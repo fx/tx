@@ -1,3 +1,5 @@
+mod vendor;
+
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -7,7 +9,7 @@ use std::{
 use flate2::{Compression, write::GzEncoder};
 use serde_json::{Value, json};
 
-pub const USAGE: &str = "usage: tx-bundle assemble <bindings> <web> <bundle> | tx-bundle size <bundle> <baseline> [--record]";
+pub const USAGE: &str = "usage: tx-bundle assemble <bindings> <web> <bundle> | tx-bundle size <bundle> <baseline> [--record] | tx-bundle vendor write <web> <registry> | tx-bundle vendor check <web> | tx-bundle vendor advisories <web> <registry>";
 pub const PAGE: &str = "index.html";
 pub const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src *; base-uri 'none'; form-action 'none'; object-src 'none'";
 const BINDINGS: [&str; 2] = ["tx_web.js", "tx_web_bg.wasm"];
@@ -167,6 +169,9 @@ pub fn run(arguments: &[String], summary: Option<&Path>) -> (u8, Vec<String>) {
         ["size", bundle, recorded] => size(Path::new(bundle), Path::new(recorded), false, summary),
         ["size", bundle, recorded, "--record"] => {
             size(Path::new(bundle), Path::new(recorded), true, summary)
+        }
+        ["vendor", arguments @ ..] => {
+            vendor::run(arguments).unwrap_or_else(|| Err((2, vec![USAGE.to_owned()])))
         }
         _ => Err((2, vec![USAGE.to_owned()])),
     };

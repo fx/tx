@@ -2,6 +2,7 @@ mod audio;
 mod browse;
 mod links;
 mod pictures;
+mod react;
 mod stopping;
 
 use std::{
@@ -208,6 +209,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "a plugin that declares only a browser module is listed without an entry, refuses a call from the plugin that uses it, opens as its diagnostic from a launcher and from the address, and nothing of it is requested",
         paged,
+    ),
+    (
+        "a page imports the vendored React modules through an import map, each exports the names the record gives, and a component that uses hooks of react and react-dom draws, answers a click and is drawn again within flushSync, with nothing on the console",
+        react::react,
     ),
 ];
 
