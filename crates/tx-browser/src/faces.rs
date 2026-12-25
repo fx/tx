@@ -3,6 +3,7 @@ mod globals;
 mod problems;
 mod scenarios;
 mod size;
+mod storage;
 
 use std::{
     fs,
@@ -74,6 +75,7 @@ impl Web {
             ("tools", fixtures::write_all(written)?),
             ("faulty", problems::write_faulty(written)?),
             ("granted", globals::write_granted(written)?),
+            ("asking", storage::write_asking(written)?),
         ] {
             added(executable, written, &marketplace, name)?;
         }
@@ -162,7 +164,11 @@ impl Face<'_> {
     }
 
     fn is(&mut self, expression: &str, wanted: &Value) -> Result<(), String> {
-        let value = self.evaluate(expression)?;
+        let bounded = format!(
+            "Promise.race([{expression}, new Promise((_, reject) => {{ setTimeout(reject, {}, \"no answer in time\"); }})])",
+            PATIENCE.as_millis()
+        );
+        let value = self.evaluate(&bounded)?;
         if value == *wanted {
             return Ok(());
         }
@@ -213,6 +219,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         SCENARIOS,
         globals::SCENARIOS,
         problems::SCENARIOS,
+        storage::SCENARIOS,
         size::SCENARIOS,
     ]
     .concat();

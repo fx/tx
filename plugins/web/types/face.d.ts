@@ -9,6 +9,12 @@ interface Tx {
   readonly version: string;
   readonly clipboard: { readonly write: (text: string) => void };
   readonly browse: (url: string) => void;
+  readonly storage: {
+    readonly read: (key: string) => Promise<unknown>;
+    readonly write: (key: string, value: unknown) => Promise<void>;
+    readonly remove: (key: string) => Promise<void>;
+    readonly list: (prefix?: string) => Promise<readonly string[]>;
+  };
   readonly plugins: {
     readonly list: () => Promise<readonly PluginInfo[]>;
     readonly open: (name: string) => void;

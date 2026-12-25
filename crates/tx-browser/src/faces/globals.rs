@@ -15,7 +15,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         undeclared,
     ),
     (
-        "tx refuses by name what a browser does not provide, tx.use, and the fetch and storage a face or its provider declares",
+        "tx refuses by name what a browser does not provide, tx.use, and the fetch a face or its provider declares",
         unprovided,
     ),
     (
@@ -79,7 +79,7 @@ export const refused = async () => {
     Object.entries(value).flatMap(([name, member]) =>
       typeof member === "object" ? each(member, `${path}${name}.`)
         : typeof member === "function" ? [[`${path}${name}`, () => member({})] as const] : []);
-  const offered = /^(browse|clipboard|plugins|sleep|use)/;
+  const offered = /^(browse|clipboard|plugins|sleep|storage|use)/;
   const calls = each(tx, "").filter(([name]) => !offered.test(name));
   return Object.fromEntries(await Promise.all(calls.map(async ([name, call]) => [name, await outcome(call)])));
 };
@@ -173,25 +173,8 @@ fn unprovided(context: &mut Context<'_>) -> Result<(), String> {
     ] {
         wanted[member] = absent("rejected", member);
     }
-    for (address, storing) in [
-        ("/granted", "tx web does not provide it yet"),
-        (
-            "/borrower",
-            "the plugin has not declared the storage capability, or it was not approved",
-        ),
-    ] {
-        wanted["fetch"] =
-            json!("rejected Error: tx.fetch is refused: tx web does not provide it yet");
-        for member in ["read", "write", "remove", "list"] {
-            let refused = if address == "/granted" {
-                format!("storage.{member}")
-            } else {
-                String::from("storage")
-            };
-            wanted[format!("storage.{member}")] = json!(format!(
-                "rejected Error: tx.{refused} is refused: {storing}"
-            ));
-        }
+    wanted["fetch"] = json!("rejected Error: tx.fetch is refused: tx web does not provide it yet");
+    for address in ["/granted", "/borrower"] {
         let mut face = context.open(address)?;
         face.shows("[]")?;
         face.is("refused()", &wanted)?;
