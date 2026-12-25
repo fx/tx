@@ -841,7 +841,7 @@ const TURNING_FOR: Duration = Duration::from_secs(3);
 const TURNING_AT_LEAST: Duration = Duration::from_millis(2500);
 const GLYPHS: u128 = 4;
 const TURNED_EVERY: u128 = 125;
-const PUBLISHED_WITHIN: u128 = 1000;
+const PUBLISHED_WITHIN: u128 = 500;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
@@ -3329,11 +3329,11 @@ mod tests {
         (0..SAMPLES).map(|sample| sample * BETWEEN_SAMPLES)
     }
 
-    fn sampled(turn: u128, samples: impl IntoIterator<Item = u128>) -> Vec<Sight> {
+    fn sampled(turn: u128, every: u128, samples: impl IntoIterator<Item = u128>) -> Vec<Sight> {
         let mut seen: Vec<Sight> = Vec::new();
         let mut before = None;
         for at in samples {
-            let shown = usize::try_from(at / TURNED_EVERY * turn % 4).expect("a glyph's place");
+            let shown = usize::try_from(at / every * turn % 4).expect("a glyph's place");
             if seen.last().map(|sight| sight.glyph) != Some(TURN[shown]) {
                 seen.push(sight(TURN[shown], at, before));
             }
@@ -3361,14 +3361,23 @@ mod tests {
             sight('◐', 136, Some(130)),
             sight('◒', 378, Some(355)),
         ]));
+        assert!(onward(&[
+            sight('◒', 107, None),
+            sight('◐', 480, Some(470)),
+            sight('◒', 490, Some(480)),
+        ]));
     }
 
     #[test]
     fn a_spinner_that_turns_onward_passes_however_long_the_stalls() {
-        assert!(onward(&sampled(ONWARD, steadily())));
+        assert!(onward(&sampled(ONWARD, TURNED_EVERY, steadily())));
         for stall in [250, 375, 380, 499, 875, 1375] {
             assert!(
-                onward(&sampled(ONWARD, (0..12).map(|index| index * stall))),
+                onward(&sampled(
+                    ONWARD,
+                    TURNED_EVERY,
+                    (0..12).map(|index| index * stall)
+                )),
                 "{stall}"
             );
         }
@@ -3376,14 +3385,19 @@ mod tests {
 
     #[test]
     fn a_spinner_that_turns_backward_is_refused() {
-        assert!(!onward(&sampled(BACKWARD, steadily())));
+        assert!(!onward(&sampled(BACKWARD, TURNED_EVERY, steadily())));
     }
 
     #[test]
     fn a_spinner_that_turns_backward_is_refused_across_three_stalls() {
         let stalls = [400..650, 1000..1250, 1600..1850];
         let samples = steadily().filter(|at| !stalls.iter().any(|stall| stall.contains(at)));
-        assert!(!onward(&sampled(BACKWARD, samples)));
+        assert!(!onward(&sampled(BACKWARD, TURNED_EVERY, samples)));
+    }
+
+    #[test]
+    fn a_spinner_that_turns_backward_at_half_the_pace_is_refused() {
+        assert!(!onward(&sampled(BACKWARD, 2 * TURNED_EVERY, steadily())));
     }
 
     #[test]
@@ -3395,11 +3409,11 @@ mod tests {
                 sight('◐', 200, Some(177)),
                 sight('◒', 300, Some(277)),
                 sight('◑', 400, Some(377)),
-                sight('◓', last, Some(423)),
+                sight('◓', last, Some(last - BETWEEN_SAMPLES)),
             ]
         };
-        assert!(onward(&twelve_steps(476)));
-        assert!(!onward(&twelve_steps(475)));
+        assert!(onward(&twelve_steps(976)));
+        assert!(!onward(&twelve_steps(975)));
     }
 
     #[test]
