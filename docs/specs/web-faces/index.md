@@ -229,7 +229,7 @@ export function useLive<T>(
 
 - `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
 - `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
-- `watch` MUST run, the first time or again, only while the component is mounted, the page is shown and `deps` are those it is called for. As soon as that stops being so, what it opened MUST be closed, and what opens later at once. When it ends or fails before that, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
+- Whenever the component is mounted and the page is shown, one `watch` MUST be open, opening or waiting to be tried again for the current `deps`, so it is called again when the page is shown again or `deps` change; otherwise there MUST be none. One that is no longer wanted MUST be closed at once, or as soon as it has opened. When a wanted one ends or fails, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 
 ### Keeping a Page Current
 
