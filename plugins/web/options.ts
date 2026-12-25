@@ -6,7 +6,8 @@ const USAGE = `usage: tx web [--listen <ip:port>] [--host <name>]...
        tx web credential list
        tx web credential remove <origin>
        tx web hook set
-       tx web hook remove`;
+       tx web hook remove
+       tx web types [<plugin>]`;
 
 interface Options {
   readonly address: string;

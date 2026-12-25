@@ -1,6 +1,6 @@
 import { plain, STATUS, TEXT } from "./answers.ts";
 import { CSS, kept, place, SCRIPT } from "./files.ts";
-import { file, type Installed, revision } from "./installed.ts";
+import { beside, type Installed, revision } from "./installed.ts";
 
 const MODULES = [
   "address.ts",
@@ -53,12 +53,9 @@ export const shell = async ({ plugins }: Installed): Promise<Shell> => {
     throw new Error("no installed marketplace declares web");
   }
   const running = revision(web.marketplace);
-  const directory = web.entry.split("/").slice(0, -1);
-  const own = (path: string): MarketplaceFile =>
-    file(web.marketplace.name, [...directory, path].join("/"), running);
-  const read = (path: string): Promise<Uint8Array> => tx.marketplaces.read(own(path));
+  const read = (path: string): Promise<Uint8Array> => tx.marketplaces.read(beside(web, path));
   const compiled = async (path: string): Promise<string> => {
-    const found = await tx.marketplaces.module(own(path));
+    const found = await tx.marketplaces.module(beside(web, path));
     if ("problem" in found) {
       throw new Error(`${place(found)}: ${found.problem}`);
     }

@@ -23,4 +23,5 @@ mod web_page;
 mod web_relay;
 mod web_server;
 mod web_states;
+mod web_types;
 mod window;

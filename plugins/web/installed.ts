@@ -15,6 +15,7 @@ interface Plugin {
   readonly entry: string;
   readonly module: string;
   readonly styles: readonly string[];
+  readonly types: string;
   readonly sandbox: boolean;
   readonly home: boolean;
   readonly uses: readonly string[];
@@ -94,6 +95,7 @@ const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
         entry: normalised(text(member(plugin, "entry"))),
         module: normalised(text(member(web, "module") ?? web)),
         styles: listed(member(web, "styles")).map(text).map(normalised),
+        types: normalised(text(member(web, "types"))),
         sandbox: member(web, "sandbox") === true,
         home: member(plugin, "home") === true,
         uses: Object.keys(member(plugin, "uses") ?? {}),
@@ -158,6 +160,11 @@ const file = (marketplace: string, path: string, at: string): MarketplaceFile =>
   return { marketplace, path, commit: at };
 };
 
+const beside = ({ marketplace, entry }: Plugin, path: string): MarketplaceFile => {
+  const directory = entry.split("/").slice(0, -1);
+  return file(marketplace.name, [...directory, path].join("/"), revision(marketplace));
+};
+
 const chain = (
   plugins: ReadonlyMap<string, Plugin>,
   name: string,
@@ -171,24 +178,28 @@ const chain = (
   return [...plugin.uses.flatMap((used) => chain(plugins, used, seen)), plugin];
 };
 
-const unknown = ({ unread }: Installed, name: string): State => ({
-  status: STATUS.missing,
-  lines: [
-    `No plugin named ${name} has a face.`,
-    ...unread.map((broken) => `Marketplace ${broken.name} may offer it: ${broken.problem}`),
-  ],
-});
+const unknown = ({ unread }: Installed, name: string, has: string): readonly string[] => [
+  `No plugin named ${name} ${has}.`,
+  ...unread.map((broken) => `Marketplace ${broken.name} may offer it: ${broken.problem}`),
+];
+
+const trouble = ({ name, marketplace }: Plugin): string | undefined => {
+  if (marketplace.problem === undefined) {
+    return undefined;
+  }
+  return `Marketplace ${marketplace.name}, which offers ${name}, has a problem: ${marketplace.problem}`;
+};
 
 const state = (installed: Installed, name: string): State => {
   const plugin = installed.plugins.get(name);
   if (plugin === undefined || plugin.module === "") {
-    return unknown(installed, name);
+    return { status: STATUS.missing, lines: unknown(installed, name, "has a face") };
+  }
+  const problem = trouble(plugin);
+  if (problem !== undefined) {
+    return { status: STATUS.broken, lines: [problem] };
   }
   const { marketplace } = plugin;
-  if (marketplace.problem !== undefined) {
-    const line = `Marketplace ${marketplace.name}, which offers ${name}, has a problem: ${marketplace.problem}`;
-    return { status: STATUS.broken, lines: [line] };
-  }
   if (marketplace.withheld.includes(name)) {
     return {
       status: STATUS.withheld,
@@ -227,4 +238,17 @@ const serves = (installed: Installed, marketplace: string, at: string): boolean 
   );
 
 export type { Installed, Listing, Plugin };
-export { faces, file, LIVE, listing, member, revision, serves, sound, state };
+export {
+  beside,
+  faces,
+  file,
+  LIVE,
+  listing,
+  member,
+  revision,
+  serves,
+  sound,
+  state,
+  trouble,
+  unknown,
+};

@@ -2190,7 +2190,14 @@ const submitted = async (event: SubmitEvent): Promise<void> => {
 
 ### Type-check a face
 
-Copy `plugins/web/types/face.d.ts` and `plugins/web/types/react.d.ts` of this repository into a directory `types` of your marketplace. They declare `tx:web`, a face's global `tx`, and React. A face needs the DOM library and a screen must not have it, so give faces a `tsconfig.json` of their own:
+`tx web types` prints the declarations of `tx:web`, a face's global `tx` and React as one file. Save it in your marketplace:
+
+```sh
+mkdir -p types
+tx web types > types/face.d.ts
+```
+
+A face needs the DOM library and a screen must not have it, so give faces a `tsconfig.json` of their own:
 
 ```json
 {
@@ -2205,13 +2212,25 @@ Copy `plugins/web/types/face.d.ts` and `plugins/web/types/react.d.ts` of this re
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "strict": true,
-    "paths": { "tx:widgets": ["./widgets/widgets.tsx"] }
+    "paths": { "tx:widgets": ["./types/widgets.d.ts"] }
   },
   "include": ["**/*.ts", "**/*.mts", "**/*.tsx"]
 }
 ```
 
-`paths` tells the compiler where a provider of your own marketplace is. Leave it out if you use none. When the marketplace has screens too, name only the directories of faces, and `types`, in `include`.
+Then run the TypeScript compiler, `tsc -p ./my-faces`, which writes nothing and fails on any error.
+
+`paths` says where the declarations of each provider are. Leave it out if you use none. For a provider of another marketplace, print the file its `types` names:
+
+```sh
+tx web types widgets > types/widgets.d.ts
+```
+
+For a provider of your own marketplace, name its module instead, such as `"./widgets/widgets.tsx"`.
+
+The declarations are those of what is installed. Print them again after an update of `web`, which may bring another React, or of the provider.
+
+When the marketplace has screens too, name only the files of faces and `types` in `include`.
 
 ### Credentials
 
