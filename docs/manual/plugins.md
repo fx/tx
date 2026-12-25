@@ -1812,10 +1812,11 @@ A face has a global `tx` with the members a plugin has, so a module shared with 
 | `tx.clipboard.write(text)` | Copies text, over plain HTTP too. Needs `clipboard`. |
 | `tx.plugins.list()` | Lists the installed plugins. Needs `plugins`. |
 | `tx.plugins.open(name)` | Goes to that plugin's face, with no arguments. Needs `plugins`. |
+| `tx.storage` | Keeps values [in this browser](#stored-values). Needs `storage`. |
 
 Declare what you call in `capabilities`, as for a screen. A call without the declaration is refused with the same error. `tx.browse` and `tx.clipboard.write` work while the user clicks or presses a key, as the browser judges it, and what the browser itself refuses is not reported.
 
-Every other member is refused with an error that names it. `tx.fetch` and `tx.storage` are refused for now, and `tx.use` says to import the other plugin's face instead.
+Every other member is refused with an error that names it. `tx.fetch` is refused for now, and `tx.use` says to import the other plugin's face instead.
 
 ```tsx
 const Copy = () => (
@@ -1830,6 +1831,40 @@ export default Copy;
 ```json
 { "name": "copy", "web": "copy.tsx", "capabilities": { "clipboard": true } }
 ```
+
+### Stored values
+
+`tx.storage` is called as [in a screen](#storage), and it refuses the same keys and values in the same words.
+
+```tsx
+import { useEffect, useState } from "react";
+
+const Note = () => {
+  const [text, setText] = useState<string>();
+  const [problem, setProblem] = useState("");
+  const failed = (error: unknown) => setProblem(String(error));
+  useEffect(() => {
+    tx.storage.read("note").then((kept) => setText(String(kept ?? "")), failed);
+  }, []);
+  const change = (next: string) => {
+    setText(next);
+    tx.storage.write("note", next).catch(failed);
+  };
+  if (text === undefined) {
+    return problem;
+  }
+  return <>{problem}<textarea value={text} onChange={(event) => change(event.target.value)} /></>;
+};
+
+export default Note;
+```
+
+```json
+{ "name": "note", "web": "note.tsx", "capabilities": { "storage": true } }
+```
+
+- Stored values are in this browser's IndexedDB for the server's origin. Each browser has its own, no other plugin's `tx.storage` reads them, and they are not the values the plugin keeps where the server runs. How much fits, and how long it is kept, is up to the browser: clearing the site's data removes it. They are kept by the names of the marketplace and the plugin: removing the marketplace does not remove them, and one added later under the same name finds them.
+- They are not encrypted, and the code of every face of this server can read them. So keep no secret there. A token belongs in a [credential](#credentials).
 
 ### Share components
 
@@ -1920,7 +1955,7 @@ A credential can be used, for anything the token allows and without seeing it, b
 
 ### Who can reach the server
 
-`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can. Install a plugin with a face only if you trust it with that.
+`tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can, reading [stored values](#stored-values) included. Install a plugin with a face only if you trust it with that.
 
 The default address, `127.0.0.1`, lets in only this machine. A request must also name an IP address, `localhost` or a name you gave with `--host`, or it is answered with status 421. This keeps a web page on another site from reading your faces under a name of its own.
 
