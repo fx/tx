@@ -1,6 +1,6 @@
 import { reason } from "./answers.ts";
 import type { Action, Planned } from "./credentials.ts";
-import { beside, file, type Installed, listing, revision, trouble, unknown } from "./installed.ts";
+import { beside, file, type Installed, listing, revision, unknown } from "./installed.ts";
 
 const OWN = ["types/face.d.ts", "types/react.d.ts"];
 const PIECE = 65_536;
@@ -59,10 +59,6 @@ const declarations = (
     throw new Error(
       unknown(installed, name ?? "web", "declares types for its browser module").join("\n"),
     );
-  }
-  const problem = trouble(plugin);
-  if (problem !== undefined) {
-    throw new Error(problem);
   }
   if (name === undefined) {
     return OWN.map((path) => beside(plugin, path));

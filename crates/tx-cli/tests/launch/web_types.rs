@@ -190,6 +190,17 @@ fn the_types_of_a_withheld_plugin_are_printed() {
     assert_eq!(printed(&sandbox, &["clip"]), "declared");
 }
 
+#[test]
+fn the_types_of_a_marketplace_for_another_tx_are_printed() {
+    let (sandbox, _) = Sandbox::with_web();
+    let later = format!(r#"{{"tx": "^99.0.0", "plugins": [{}]}}"#, typed("next"));
+    let files = &[("face.ts", ""), ("next.d.ts", "declared")];
+    committed(&sandbox.raw_marketplace("later", &later, files));
+    let list = sandbox.run(&["marketplace", "list"]).out;
+    assert!(list.contains("^99.0.0"), "{list}");
+    assert_eq!(printed(&sandbox, &["next"]), "declared");
+}
+
 fn refused(sandbox: &Sandbox, name: &str) -> String {
     let ran = types(sandbox, &[name]);
     assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{ran:?}");
@@ -222,20 +233,12 @@ fn types_that_cannot_be_printed_are_reported() {
     assert_eq!(refused(&sandbox, "latin"), "latin.d.ts is not UTF-8\n");
     sandbox.cloned("gone", &typed("lost"), &[("face.ts", "")]);
     let said = refused(&sandbox, "lost");
-    assert!(said.contains("lost.d.ts"), "{said}");
+    assert!(said.starts_with("lost.d.ts cannot be read: "), "{said}");
     let long = "a".repeat(LARGEST + 1);
     let files = &[("face.ts", ""), ("long.d.ts", long.as_str())];
     sandbox.cloned("lengthy", &typed("long"), files);
     let said = refused(&sandbox, "long");
     assert!(said.starts_with("long.d.ts cannot be read: "), "{said}");
-    let later = format!(r#"{{"tx": "^99.0.0", "plugins": [{}]}}"#, typed("next"));
-    let files = &[("face.ts", ""), ("next.d.ts", "")];
-    committed(&sandbox.raw_marketplace("later", &later, files));
-    let said = refused(&sandbox, "next");
-    assert!(
-        said.starts_with("Marketplace later, which offers next, has a problem: "),
-        "{said}"
-    );
     committed(&sandbox.raw_marketplace("unread", "{", &[]));
     for name in ["nothing", "plain"] {
         let said = refused(&sandbox, name);
