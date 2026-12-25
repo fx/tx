@@ -140,6 +140,7 @@ pub fn unclaimed() -> Node {
     Node::col(vec![
         emphasis(String::from(UNCLAIMED)),
         Node::text("Run tx <plugin> [arguments] to open a plugin by name."),
+        Node::text("Run tx marketplace add fx/tx to install a launcher."),
         Node::text(""),
         hint(),
     ])

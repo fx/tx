@@ -427,6 +427,11 @@ fn home(context: &mut Context<'_>) -> Result<Vec<String>, String> {
             "the home screen offers F10, which a page cannot honour",
         ));
     }
+    if screen.shows("marketplace add") {
+        return Err(String::from(
+            "the home screen says to add a marketplace, which a page cannot do",
+        ));
+    }
     page.close()?;
     Ok(vec![format!(
         "{}x{} cells",

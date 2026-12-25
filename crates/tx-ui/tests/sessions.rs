@@ -303,6 +303,7 @@ fn with_no_claim_the_home_screen_is_the_host_s_notice() {
     let notice = [
         "tx: no plugin claims the home screen",
         "Run tx <plugin> [arguments] to open a plugin by name.",
+        "Run tx marketplace add fx/tx to install a launcher.",
         "",
         KEYS,
     ];
