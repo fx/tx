@@ -222,8 +222,8 @@ async fn stopped<E: Engine + Clone>(
     send: &mut dyn FnMut(Update) -> bool,
     progress: &mut Progress,
 ) -> bool {
+    progress.answered |= inbox.withhold();
     loop {
-        progress.answered |= inbox.withhold();
         match sessions.halt().await {
             Halted::Waiting(until) => {
                 let waited = inbox.wait(until).await;
@@ -246,6 +246,7 @@ async fn stopped<E: Engine + Clone>(
                 if !sessions.asked() {
                     return true;
                 }
+                progress.answered |= inbox.withhold();
             }
         }
     }
