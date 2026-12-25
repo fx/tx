@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    env,
     ffi::{OsStr, OsString},
     fmt::Write as _,
     fs, io,
@@ -7,7 +8,7 @@ use std::{
     net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Output,
+    process::{Command, Output},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -34,7 +35,7 @@ fn hex(bytes: &[u8]) -> String {
         })
 }
 
-type Routes = Arc<Mutex<BTreeMap<String, (String, Vec<u8>)>>>;
+type Routes = Arc<Mutex<BTreeMap<String, (String, usize, Vec<u8>)>>>;
 
 struct Rig {
     root: TempDir,
@@ -67,15 +68,14 @@ impl Rig {
                     .unwrap_or_default()
                     .to_owned();
                 recorded.lock().expect("the log").push(head.join("\n"));
-                let (status, body) = served
+                let (status, length, body) = served
                     .lock()
                     .expect("the routes")
                     .get(&path)
                     .cloned()
-                    .unwrap_or_else(|| ("404 Not Found".to_owned(), b"missing".to_vec()));
+                    .unwrap_or_else(|| ("404 Not Found".to_owned(), 7, b"missing".to_vec()));
                 let mut reply = format!(
-                    "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
-                    body.len()
+                    "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
                 )
                 .into_bytes();
                 reply.extend(body);
@@ -110,16 +110,20 @@ impl Rig {
     }
 
     fn serve(&self, path: &str, body: &[u8]) {
-        self.routes
-            .lock()
-            .expect("the routes")
-            .insert(path.to_owned(), ("200 OK".to_owned(), body.to_vec()));
+        self.declare(path, body.len(), body);
+    }
+
+    fn declare(&self, path: &str, length: usize, body: &[u8]) {
+        self.routes.lock().expect("the routes").insert(
+            path.to_owned(),
+            ("200 OK".to_owned(), length, body.to_vec()),
+        );
     }
 
     fn redirect(&self, path: &str, location: &str) {
         self.routes.lock().expect("the routes").insert(
             path.to_owned(),
-            (format!("302 Found\r\nlocation: {location}"), Vec::new()),
+            (format!("302 Found\r\nlocation: {location}"), 0, Vec::new()),
         );
     }
 
@@ -254,6 +258,42 @@ fn a_checksum_mismatch_replaces_nothing() {
         "the downloaded tx-linux-x64 does not match its published checksum: SHA256SUMS lists {wrong}, the download hashes to {}",
         hex(PUBLISHED.as_bytes())
     ));
+}
+
+#[test]
+fn a_download_that_is_cut_off_replaces_nothing() {
+    let _serial = serial();
+    let rig = Rig::new();
+    let path = "/download/tx-linux-x64";
+    rig.declare(path, PUBLISHED.len() + 1, PUBLISHED.as_bytes());
+    rig.failure(&format!("cannot download {}{path}: ", rig.origin));
+}
+
+#[test]
+fn a_download_that_cannot_be_written_replaces_nothing() {
+    let _serial = serial();
+    if env::var_os("TX_TEST_FILE_LIMIT").is_some() {
+        let rig = Rig::new();
+        let body = vec![b'x'; 64 * 1024];
+        rig.serve("/download/tx-linux-x64", &body);
+        rig.sums(&format!("{}  tx-linux-x64\n", hex(&body)));
+        rig.failure("cannot write the new executable: File too large");
+        return;
+    }
+    let limited = Command::new("env")
+        .args(["--ignore-signal=XFSZ", "prlimit", "--fsize=4096"])
+        .arg(env::current_exe().expect("this program"))
+        .args([
+            "--exact",
+            "a_download_that_cannot_be_written_replaces_nothing",
+        ])
+        .env("TX_TEST_FILE_LIMIT", "1")
+        .env("LLVM_PROFILE_FILE", "/dev/null")
+        .output()
+        .expect("another process");
+    let out = String::from_utf8_lossy(&limited.stdout);
+    assert!(limited.status.success(), "{out}");
+    assert!(out.contains("1 passed"), "{out}");
 }
 
 #[test]

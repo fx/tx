@@ -1,4 +1,8 @@
-use std::{fmt::Display, io::Write, time::Duration};
+use std::{
+    fmt::Display,
+    io::{Read, Write},
+    time::Duration,
+};
 
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
@@ -135,11 +139,17 @@ impl Transport {
     }
 
     pub fn download(&self, url: &str, into: &mut dyn Write) -> Result<(), String> {
-        reason(
-            checked(self.get(&self.following, url)?.send(), url)?.copy_to(into),
-            format_args!("cannot download {url}"),
-        )
-        .map(drop)
+        let mut response = checked(self.get(&self.following, url)?.send(), url)?;
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = response.read(&mut buffer);
+            let count = reason(read, format_args!("cannot download {url}"))?;
+            if count == 0 {
+                return Ok(());
+            }
+            let written = into.write_all(&buffer[..count]);
+            reason(written, "cannot write the new executable")?;
+        }
     }
 }
 
