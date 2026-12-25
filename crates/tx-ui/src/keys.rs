@@ -188,9 +188,13 @@ impl Pacer {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.pending.clear();
+    }
+
     pub fn input(&mut self, input: Input) -> Option<Input> {
         if input == Input::Press(Press::Reserved(Reserved::Reload)) {
-            self.pending.clear();
+            self.clear();
         }
         if self.answering {
             self.pending.push_back(input);

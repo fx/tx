@@ -359,6 +359,26 @@ fn f8_reloads_a_plugin_on_screen_through_the_stop_and_otherwise_is_paced_droppin
 }
 
 #[test]
+fn f8_drops_the_keys_waiting_behind_the_one_being_answered_and_a_key_after_the_reload_is_sent() {
+    let mut rig = rig();
+    rig.shows_a_plugin("before");
+    rig.sent();
+    rig.answered("type ab");
+    rig.answered("key f8");
+    assert_eq!(presses(&rig.sent()), [plain("a")]);
+    assert_eq!(rig.answered("stats").lines, ["updates 1 gap 0.0 pending 1"]);
+    rig.stopping.finish(rig.stopping.begun());
+    rig.answered("type c");
+    assert_eq!(rig.sent(), Vec::<Message>::new());
+    let reloaded = Update {
+        stop: 1,
+        ..update(frame("reloaded", START), true)
+    };
+    rig.receive(reloaded);
+    assert_eq!(presses(&rig.sent()), [plain("c")]);
+}
+
+#[test]
 fn a_wait_after_f8_answers_with_the_reloaded_screen_however_soon_the_stop_finishes() {
     let mut rig = rig();
     rig.shows_a_plugin("before");

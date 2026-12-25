@@ -227,11 +227,18 @@ impl Shell {
         self.link.send(message);
     }
 
-    fn reloading(&self) -> bool {
-        self.on_screen.as_ref().map_or_else(
+    fn reloading(&mut self) -> bool {
+        let asked = self.on_screen.as_ref().map_or_else(
             || self.stopping.asked(),
             |plugin| self.stopping.reload(plugin) || self.stopping.asked(),
-        )
+        );
+        if asked {
+            self.pacer.clear();
+            if let Some(trace) = &mut self.trace {
+                trace.cleared();
+            }
+        }
+        asked
     }
 
     fn pace(&mut self, aim: Option<Aim>) {
@@ -469,7 +476,7 @@ impl Shell {
         trace.queued();
     }
 
-    fn waiting(&self, pressed: Option<&Press>, cx: &mut Context<Self>) {
+    fn waiting(&mut self, pressed: Option<&Press>, cx: &mut Context<Self>) {
         let Some(pressed) = pressed else {
             return;
         };
