@@ -2058,6 +2058,7 @@ The answer comes once the update has ended:
 | 409 | The marketplace is a local directory, which has nothing to update. |
 | 413 | The body is over 1 MiB. |
 | 502 | The update was blocked or failed, for the reason in the answer. |
+| 503 | Too many pushes are being checked at once. Nothing was done; send it again. |
 
 - What the request says does not matter: the marketplace moves to what `tx update` would move it to. Every push therefore causes an update, whatever its branch.
 - It approves nothing. A plugin that now declares more is withheld until you run `tx marketplace approve` on the server.

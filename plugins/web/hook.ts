@@ -79,12 +79,15 @@ const signing = async (
   return hmac(characters(known));
 };
 
+const lengthy = (): Answer =>
+  plain(STATUS.large, `the body of a request is at most ${LARGEST} bytes`);
+
 let waiting = 0;
 
-const measured = async (
+const refusal = async (
   body: Incoming["body"],
   signed: Promise<Hasher | undefined>,
-): Promise<number> => {
+): Promise<Answer | undefined> => {
   let [size, over] = [0, false];
   let hashing = Promise.resolve();
   const hash = async (bytes: Uint8Array, before: number): Promise<void> => {
@@ -99,16 +102,18 @@ const measured = async (
       const before = size;
       size += bytes.length;
       if (size > LARGEST) {
-        return size;
+        return lengthy();
+      }
+      if (waiting + bytes.length + OVERHEAD > TOGETHER) {
+        return plain(STATUS.broken, "too many pushes are being checked at once; send it again");
       }
       waiting += bytes.length + OVERHEAD;
       hashing = hashing.then(() => hash(bytes, before));
-      if (waiting > TOGETHER) {
-        await hashing;
-      }
     }
     await hashing;
-    return size;
+    return undefined;
+  } catch {
+    return plain(STATUS.malformed, "the body of the request did not arrive whole");
   } finally {
     over = true;
     await hashing;
@@ -130,9 +135,6 @@ const updated = async (marketplace: string): Promise<Answer> => {
   }
 };
 
-const lengthy = (): Answer =>
-  plain(STATUS.large, `the body of a request is at most ${LARGEST} bytes`);
-
 const hook = async (
   { headers, body }: Incoming,
   marketplace: string,
@@ -144,14 +146,9 @@ const hook = async (
   }
   const kept = stored(err);
   const signed = signing(kept, signature);
-  let size: number;
-  try {
-    size = await measured(body, signed);
-  } catch {
-    return plain(STATUS.malformed, "the body of the request did not arrive whole");
-  }
-  if (size > LARGEST) {
-    return lengthy();
+  const refused = await refusal(body, signed);
+  if (refused !== undefined) {
+    return refused;
   }
   const [secret, mac] = await Promise.all([kept, signed]);
   const proven =
