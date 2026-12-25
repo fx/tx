@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::VecDeque, fs, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, fs, rc::Rc, thread, time::Duration};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -20,6 +20,7 @@ struct Recorder {
     events: Rc<RefCell<Vec<Event>>>,
     input: Rc<RefCell<VecDeque<Vec<u8>>>>,
     refusal: Option<String>,
+    pause: Duration,
 }
 
 impl Recorder {
@@ -39,6 +40,7 @@ impl Recorder {
 
 impl Streams for Recorder {
     fn out(&mut self, text: &str) {
+        thread::sleep(self.pause);
         self.events.borrow_mut().push(Event::Out(text.to_owned()));
     }
 
@@ -67,7 +69,11 @@ fn plugin(source: &str) -> Market {
 
 impl Market {
     fn start(&self) -> DesktopIsolate {
-        Desktop::new("3.0.0-test", Limits::default())
+        self.start_with(Limits::default())
+    }
+
+    fn start_with(&self, limits: Limits) -> DesktopIsolate {
+        Desktop::new("3.0.0-test", limits)
             .start(&Plugin {
                 marketplace: self.0.path().to_path_buf(),
                 entry: Some(String::from("index.ts")),
@@ -177,6 +183,38 @@ fn writing_something_other_than_text_fails_the_command() {
             format!("TypeError: invocation.{member} expects a string")
         );
     }
+}
+
+fn after_a_pause_past_the_bound(work: &str) -> Result<Ending, Failure> {
+    let limits = Limits {
+        time: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let recorder = Recorder {
+        pause: 4 * limits.time,
+        ..Recorder::default()
+    };
+    let source =
+        format!("tx.command((invocation) => {{ invocation.out(\"written\"); {work} }});\n");
+    let ending = plugin(&source)
+        .start_with(limits)
+        .command(&invocation(&[]), Box::new(recorder.clone()));
+    assert_eq!(recorder.events(), [out("written")]);
+    ending
+}
+
+#[test]
+fn a_run_that_waits_past_the_time_bound_goes_on() {
+    assert_eq!(
+        after_a_pause_past_the_bound("for (let step = 0; step < 20_000; step += 1) {}"),
+        Ok(Ending::Status(0))
+    );
+}
+
+#[test]
+fn a_run_that_never_returns_after_a_wait_is_stopped() {
+    let failure = after_a_pause_past_the_bound("for (;;) {}").expect_err("the loop is stopped");
+    assert_eq!(failure.cause, Cause::Time);
 }
 
 #[test]

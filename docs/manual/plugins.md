@@ -683,7 +683,7 @@ These are the current limits; they may be tuned.
 
 | Limit | Value |
 |---|---|
-| One synchronous run of plugin code (evaluating modules, `view`, a key, a paste, an event, a call, a continuation) | 1 second |
+| One synchronous run of plugin code (evaluating modules, `view`, a key, a paste, an event, a call, a continuation) | 1 second, of processor time on the desktop and of elapsed time on the web |
 | Plugin memory | 64 MiB on the desktop unless the plugin [declares its own](#memory-and-response-bounds), from 1 to 1,024 MiB, a `Uint8Array` handed to a capability counting only as the array itself; not enforced on the web |
 | One module; all modules of a plugin together | A sixteenth of the plugin's memory, 4 MiB by default; its memory, 64 MiB by default, on the desktop and the web alike |
 | The result of one `view`, key, event, command or call, as JSON text | A sixteenth of the plugin's memory, 4 MiB by default |
@@ -721,6 +721,8 @@ These are the current limits; they may be tuned.
 | Nesting of each argument and of the result of a call | 64 levels of arrays and objects |
 | The shortest sleep | 16 milliseconds |
 | A whole [stop](#stopping), from the moment it is asked for | 2 seconds |
+
+On the desktop, waiting does not use up the bound on one synchronous run: a machine short of CPU, a slow disk or a slow reader of a command's output makes the run take longer, and only what it computes counts. An endless loop is stopped once it has computed for a second, which takes longer on a busy machine; F8, F10 or a signal still ends it within 2 seconds, but while it waits inside a call to `tx`, such as a write, can end it only after that call returns. On the web a page cannot tell computing from waiting, so on a very busy machine a run that computes little can still be stopped.
 
 A plugin failure — a load error, an uncaught exception, an exceeded bound, or an invalid description — replaces that plugin's screen with a diagnostic showing the plugin's name, the message, and the file and position when known, and how to reload (F8) or go home (F9). A headless command writes `tx: <plugin> failed: <message>` to standard error and exits `1`. Other plugins and `tx` itself are unaffected, and F8 starts the plugin afresh. An answer to an HTTP request that fails is not a plugin failure: only [that request](#listen) fails. A diagnostic never shows host paths outside the plugin's marketplace or environment values.
 
