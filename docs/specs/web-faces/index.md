@@ -201,8 +201,8 @@ A page may connect only to its own server. The server sends a face's requests on
 ### Credentials
 
 - `tx web credential set <origin> [--header <name>]` MUST store the value it reads from standard input, without a line break at its end, as the credential of that origin, in place of an earlier one. The header is `authorization` unless one is named, so the value is then all of it, such as `Bearer <token>`; `host`, `content-length` or `transfer-encoding` MUST be refused. `tx web credential list` MUST print each origin and its header and never a value, and `tx web credential remove <origin>` MUST remove one.
-- The relay MUST add the credential to every request for its origin, in place of a header of that name from the face. A change MUST count for the next request, with no restart.
-- A credential MUST NOT reach another origin by a redirect: the redirect is followed without it, or not at all.
+- The relay MUST add the credential to every request a face makes for an address on its origin, in place of a header of that name from the face. A change MUST count for the next request, with no restart.
+- A credential MUST NOT reach another origin by a redirect: the redirect is followed without it, and without a credential of the origin it leads to, or not at all.
 - `web` MUST NOT put a credential in any answer or output of its own. The relay MUST leave `set-cookie` out of what it passes back, since a cookie given for a credential can be one itself. An origin that repeats what it was sent in any other way still shows it to the face.
 - Credentials are values in the plugin storage of `web`, [unencrypted](../config/index.md#plugin-storage).
 
@@ -229,7 +229,7 @@ export function useLive<T>(
 
 - `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time, and one more after it when anything asked meanwhile.
 - `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
-- While the page is hidden or once the component is gone, what `watch` opened MUST be closed, or, when it is still opening, closed as soon as it has opened. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
+- `watch` MUST be called when the component is mounted and the page shown, and again when `deps` change. When they change, the page is hidden or the component goes, what it opened before MUST be closed, or, when it is still opening, closed as soon as it has opened. When it ends or fails otherwise, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 
 ### Keeping a Page Current
 
@@ -246,7 +246,7 @@ export function useLive<T>(
 ### Updating on a Push
 
 - `POST /-/hook/<marketplace>` MUST update that marketplace as [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) defines `update`, so it approves nothing. The body's content MUST NOT decide anything.
-- `tx web hook set` MUST store the secret it reads from standard input, without a line break at its end and at least 16 characters long, in the storage of `web`. `tx web hook remove` MUST remove it. There is one, for all marketplaces, and a change counts for the next request.
+- `tx web hook set` MUST store the secret it reads from standard input, without a line break at its end and at least 16 characters long, in the storage of `web`. `tx web hook remove` MUST remove it. There is one, so a proof counts for every marketplace, and a change counts for the next request.
 - A request MUST prove that it knows the secret, with `authorization: Bearer <secret>`, or with `x-hub-signature-256`, the HMAC-SHA256 of the body as [GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) sends it. For a body within the bound, without proof or with no secret set, the answer MUST be status 403, whether or not the marketplace exists, and nothing is done. The comparison MUST take as long whatever the first difference is.
 - A body over 1 MiB MUST be answered with status 413 before any proof is looked at.
 - After the proof, the answer MUST come once the update has ended, and an update MUST go on when the client stops waiting:
@@ -280,7 +280,7 @@ export function useCommands(commands: readonly Command[]): void;
 ### The Example
 
 - The plugin `notes` MUST be a complete small example: `tx notes serve` offers a list of notes on `127.0.0.1:7359`, kept while it runs, and a face shows them, adds one, and shows at once what another page added. It uses nothing but this API and React, and needs no network.
-- `tx notes serve` MUST refuse a request whose `Host` is not its own address, and one with an `Origin` header, which the relay does not send, so no web page can write to it directly.
+- `tx notes serve` MUST refuse a request whose `Host` is not its own address, and one with an `Origin` header, which the relay does not send. A note is added by a `POST` and a `GET` changes nothing, since a browser sends a plain `GET` for another site's page with no `Origin`. No web page can therefore write to it directly.
 - When nothing answers at that address, the face MUST say to run `tx notes serve`.
 
 ## Design

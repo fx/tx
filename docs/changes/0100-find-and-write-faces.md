@@ -23,7 +23,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests, the server's and the page's as [0097](./0097-serve-web-faces.md) runs them. Coverage does not count TypeScript, so this list names what MUST be tested.
 - The launcher's face: which plugins it lists and in what order, narrowing, opening, nothing to list, and a plugin installed while it is open. That `/` leads to it.
 - The palette: opened by each key and not when the face prevented it; plugins and commands narrowed together; a command run, and gone with its component; focus back where it was once closed.
-- `notes`: the face with its server running, stopped and started again, and two pages of which one adds a note; a page of another origin that writes to its server directly, and a request with another `Host`, each refused.
+- `notes`: the face with its server running, stopped and started again, and two pages of which one adds a note; a page of another origin that writes to its server directly, and a request with another `Host`, each refused, and a `GET` to every address, which adds nothing.
 - `tx web types` MUST be tested by type-checking the face of `notes` in a directory that has only that file and a `tsconfig.json`, and with a plugin's declarations mapped to `tx:<plugin>`; and each error.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -47,7 +47,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 **Declarations.** The output is `plugins/web/types/face.d.ts` and `react.d.ts`, one after the other. An author keeps it as a file of the project, and maps `tx:<plugin>` to the output of `tx web types <plugin>` with `paths` in `tsconfig.json`.
 
-**Example.** The server has an address to list notes, one to add a note, and a stream that says something changed. The face reaches them through the relay, so it works from another machine's browser too. It is written with plain elements and a style sheet of its own that uses the `--tx-` colours.
+**Example.** The server has an address to list notes, one to add a note with a `POST`, and a stream that says something changed. The face reaches them through the relay, so it works from another machine's browser too. It is written with plain elements and a style sheet of its own that uses the `--tx-` colours.
 
 ### Decisions
 

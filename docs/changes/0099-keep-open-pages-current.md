@@ -22,8 +22,8 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 
 - New observable behavior MUST have automated tests, the server's and the page's as [0097](./0097-serve-web-faces.md) runs them. Coverage does not count TypeScript, so this list names what MUST be tested.
 - Pages: an update of the face, of a provider and of an unrelated marketplace; approval withdrawn from the face and from a provider; a page hidden during an update and shown after it; the server stopped and started again; ten tabs of which one is shown.
-- `useLive`: each cause of a load; several causes during one load; a failure followed by a success; `deps` changed while a load runs; a stream that ends, fails and never opens; hiding and unmounting, each while a stream is silent and while it is being opened.
-- The hook: each proof right, wrong and missing; no secret set; an unknown marketplace with and without proof; each status; a body at the bound, and over it with a right and a wrong proof; a client that leaves before the update ends; a push after which a plugin is withheld.
+- `useLive`: each cause of a load; several causes during one load; a failure followed by a success; `deps` changed while a load runs, while a stream is open and while it is opening; a stream that ends, fails and never opens; hiding and unmounting, each while a stream is silent and while it is being opened.
+- The hook: each proof right, wrong and missing; no secret set; an unknown marketplace with and without proof; each status; a body at the bound, and over it with a right and a wrong proof; a client that leaves before the update ends; a proof sent again to another marketplace's address; a push after which a plugin is withheld.
 - HMAC-SHA256 MUST be tested against published vectors.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -53,7 +53,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Load again, not apply a change.** Applying one means ordering it against a load that is under way, which each face would get wrong in its own way. A face that needs it has `tx.fetch` streams and React's effects.
 - **Loading when `watch` opens.** A change between the first load and the moment the stream opens would be missed otherwise.
 - **The user supplies the secret.** A plugin has no secure randomness to make one from.
-- **The body is only proof.** Any push updates, and an update to the commit already installed does nothing. A signature that is sent again only updates again.
+- **The body is only proof.** All a proof can cause, sent again or to another marketplace's address, is an update to what that marketplace's own origin publishes now, which approves nothing. Rejected: a secret for each marketplace, which is more to set up and protects nothing more.
 
 ### Non-Goals
 
