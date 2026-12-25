@@ -17,6 +17,7 @@ const STDERR: &str = "browser-stderr.log";
 const STDERR_LINES: usize = 20;
 const STARTUP: Duration = Duration::from_secs(30);
 const STEP: Duration = Duration::from_millis(50);
+const CRASHED: &str = "Inspector.targetCrashed";
 const WITHOUT_WEBGPU: &str = "delete Navigator.prototype.gpu;";
 const UNRESOLVED: &str = "--host-resolver-rules=MAP pictures.example.com ~NOTFOUND";
 pub const WIDTH: u32 = 800;
@@ -50,6 +51,7 @@ pub struct Browser {
     socket: Socket,
     next: u64,
     pub events: Vec<Value>,
+    crashed: Vec<String>,
     _profile: TempDir,
 }
 
@@ -92,6 +94,14 @@ fn active_port(profile: &Path, child: &mut Child) -> Result<(u16, String), Strin
             ));
         }
         thread::sleep(STEP);
+    }
+}
+
+fn crashed(event: &Value) -> Option<&str> {
+    if event["method"].as_str() == Some(CRASHED) {
+        event["sessionId"].as_str()
+    } else {
+        None
     }
 }
 
@@ -156,6 +166,7 @@ impl Browser {
                 socket,
                 next: 0,
                 events: Vec::new(),
+                crashed: Vec::new(),
                 _profile: profile,
             }),
             Err(error) => {
@@ -182,6 +193,10 @@ impl Browser {
             .send(&message.to_string())
             .map_err(|error| format!("{method}: {error}"))?;
         loop {
+            if session.is_some_and(|session| self.crashed.iter().any(|crashed| crashed == session))
+            {
+                return Err(format!("{method}: the page crashed"));
+            }
             let text = self
                 .socket
                 .receive()
@@ -193,6 +208,9 @@ impl Browser {
                     return Err(format!("{method}: {error}"));
                 }
                 return Ok(answer.get("result").cloned().unwrap_or(Value::Null));
+            }
+            if let Some(session) = crashed(&answer) {
+                self.crashed.push(session.to_owned());
             }
             self.events.push(answer);
         }
@@ -487,9 +505,31 @@ pub fn executable(root: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{net::TcpStream, path::Path, process::Command};
+
+    use serde_json::{Value, json};
 
     use super::{Browser, Graphics};
+    use crate::socket::{TIMEOUT, tests::answering};
+
+    fn driving(messages: &[Value]) -> (Browser, TcpStream) {
+        let messages: Vec<String> = messages.iter().map(Value::to_string).collect();
+        let (socket, peer) = answering(&messages, TIMEOUT);
+        let browser = Browser {
+            graphics: Graphics::WebGl2,
+            child: Command::new("true").spawn().expect("a process"),
+            socket,
+            next: 0,
+            events: Vec::new(),
+            crashed: Vec::new(),
+            _profile: tempfile::tempdir().expect("a directory"),
+        };
+        (browser, peer)
+    }
+
+    fn crash(session: &str) -> Value {
+        json!({ "method": "Inspector.targetCrashed", "sessionId": session })
+    }
 
     fn refusal(executable: &str) -> String {
         match Browser::launch(Path::new(executable), Graphics::WebGl2, "") {
@@ -515,6 +555,29 @@ mod tests {
         assert_eq!(
             refusal("false"),
             "the browser did not open its debugging port: it exited with exit status: 1; it wrote nothing to standard error"
+        );
+    }
+
+    #[test]
+    fn a_page_that_crashes_fails_the_call_that_waits_for_it() {
+        let (mut browser, _peer) = driving(&[
+            json!({ "method": "Page.loadEventFired", "sessionId": "page" }),
+            crash("page"),
+            json!({ "id": 1, "result": "answered" }),
+        ]);
+        assert_eq!(
+            browser.call(Some("page"), "Runtime.evaluate", &json!({})),
+            Err(String::from("Runtime.evaluate: the page crashed"))
+        );
+    }
+
+    #[test]
+    fn another_page_that_crashes_leaves_a_call_waiting_for_its_answer() {
+        let (mut browser, _peer) =
+            driving(&[crash("other"), json!({ "id": 1, "result": "answered" })]);
+        assert_eq!(
+            browser.call(Some("page"), "Runtime.evaluate", &json!({})),
+            Ok(json!("answered"))
         );
     }
 }

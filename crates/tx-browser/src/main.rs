@@ -54,6 +54,36 @@ fn stream() -> Result<usize, String> {
     }
 }
 
+fn each<B, S>(
+    graphics: Graphics,
+    scenarios: &[(&str, S)],
+    mut launch: impl FnMut() -> Result<B, String>,
+    mut play: impl FnMut(&mut B, &S) -> Result<Vec<String>, String>,
+) -> Result<usize, String> {
+    let mut failed = 0;
+    let mut ready = None;
+    for (name, scenario) in scenarios {
+        let mut browser = match ready.take() {
+            Some(browser) => browser,
+            None => launch()?,
+        };
+        match play(&mut browser, scenario) {
+            Ok(notes) => {
+                println!("ok    {:<8} {name}", graphics.name());
+                for note in notes {
+                    println!("        {note}");
+                }
+                ready = Some(browser);
+            }
+            Err(error) => {
+                failed += 1;
+                println!("FAIL  {:<8} {name}\n{error}", graphics.name());
+            }
+        }
+    }
+    Ok(failed)
+}
+
 fn run() -> Result<usize, String> {
     let root = env::current_dir().map_err(|error| error.to_string())?;
     if env::args_os().nth(1).is_some_and(|first| first == "prune") {
@@ -84,28 +114,20 @@ fn run() -> Result<usize, String> {
     let stranger = Loopback::start().map_err(|error| error.to_string())?;
     let mut failed = 0;
     for graphics in [Graphics::WebGpu, Graphics::WebGl2] {
-        let mut browser = Browser::launch(&executable, graphics, pictures.fingerprint())?;
-        for (name, scenario) in SCENARIOS {
-            let mut context = Context {
-                browser: &mut browser,
-                server: &server,
-                deployment: &deployment,
-                pictures: &pictures,
-                stranger: &stranger,
-            };
-            match scenario(&mut context) {
-                Ok(notes) => {
-                    println!("ok    {:<8} {name}", graphics.name());
-                    for note in notes {
-                        println!("        {note}");
-                    }
-                }
-                Err(error) => {
-                    failed += 1;
-                    println!("FAIL  {:<8} {name}\n{error}", graphics.name());
-                }
-            }
-        }
+        failed += each(
+            graphics,
+            SCENARIOS,
+            || Browser::launch(&executable, graphics, pictures.fingerprint()),
+            |browser, scenario| {
+                scenario(&mut Context {
+                    browser,
+                    server: &server,
+                    deployment: &deployment,
+                    pictures: &pictures,
+                    stranger: &stranger,
+                })
+            },
+        )?;
     }
     Ok(failed)
 }
@@ -121,5 +143,51 @@ fn main() -> ExitCode {
             eprintln!("tx-browser: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Graphics, each};
+
+    #[test]
+    fn only_a_scenario_after_a_failure_gets_a_newly_launched_browser() {
+        let mut launched = 0;
+        let mut played = Vec::new();
+        let failed = each(
+            Graphics::WebGl2,
+            &[
+                ("first", true),
+                ("second", false),
+                ("third", false),
+                ("fourth", true),
+                ("fifth", true),
+            ],
+            || {
+                launched += 1;
+                Ok((launched, 0))
+            },
+            |(browser, scenarios), passes| {
+                *scenarios += 1;
+                played.push((*browser, *scenarios, *passes));
+                if *passes {
+                    Ok(Vec::new())
+                } else {
+                    Err(String::from("it failed"))
+                }
+            },
+        );
+        assert_eq!(failed, Ok(2));
+        assert_eq!(
+            played,
+            [
+                (1, 1, true),
+                (1, 2, false),
+                (2, 1, false),
+                (3, 1, true),
+                (3, 2, true),
+            ]
+        );
+        assert_eq!(launched, 3);
     }
 }
