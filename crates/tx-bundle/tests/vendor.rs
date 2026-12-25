@@ -409,6 +409,40 @@ fn a_name_lost_from_the_record_and_the_epilogue_together_is_found() {
 }
 
 #[test]
+fn a_record_that_names_something_twice_fails_every_command() {
+    let place = Place::vendored();
+    let record = place.record();
+    let refused = |what: &str| {
+        let refusal = (
+            2,
+            vec![format!(
+                "{} names the {what} twice",
+                place.path("react/vendor.json")
+            )],
+        );
+        assert_eq!(place.update(), refusal);
+        assert_eq!(place.check(), refusal);
+        assert_eq!(place.advisories(), refusal);
+        place.write("react/vendor.json", &record.to_string());
+    };
+    place.edit(|record| {
+        let mut again = record["packages"][0].clone();
+        again["version"] = json!("9.0.0");
+        record["packages"]
+            .as_array_mut()
+            .expect("packages")
+            .push(again);
+    });
+    refused("package react");
+    place.edit(|record| record["modules"][1]["name"] = json!("react"));
+    refused("module react");
+    place.edit(|record| record["modules"][1]["file"] = json!("react/react.js"));
+    refused("file react/react.js");
+    place.edit(|record| record["licence"]["file"] = json!("react/vendor.json"));
+    refused("file react/vendor.json");
+}
+
+#[test]
 fn a_missing_file_and_a_changed_licence_or_declaration_are_found() {
     let place = Place::vendored();
     fs::remove_file(place.path("react/react.js")).expect("the module is removed");

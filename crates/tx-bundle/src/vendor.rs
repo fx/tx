@@ -146,8 +146,17 @@ fn load(web: &Path) -> Result<Record, String> {
     let path = web.join(RECORD);
     let text = fs::read_to_string(&path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    serde_json::from_str(&text)
-        .map_err(|error| format!("{} is not a vendor record: {error}", path.display()))
+    let record: Record = serde_json::from_str(&text)
+        .map_err(|error| format!("{} is not a vendor record: {error}", path.display()))?;
+    match record.repeated() {
+        Some(repeated) => Err(format!("{} names the {repeated} twice", path.display())),
+        None => Ok(record),
+    }
+}
+
+fn first_repeated<'a>(names: &[&'a str]) -> Option<&'a str> {
+    let mut met = BTreeSet::new();
+    names.iter().find(|name| !met.insert(**name)).copied()
 }
 
 fn rendered(record: &Record) -> Result<Vec<u8>, Failure> {
@@ -156,6 +165,20 @@ fn rendered(record: &Record) -> Result<Vec<u8>, Failure> {
 }
 
 impl Record {
+    fn repeated(&self) -> Option<String> {
+        let packages: Vec<&str> = self.packages.iter().map(|one| one.name.as_str()).collect();
+        let modules: Vec<&str> = self.modules.iter().map(|one| one.name.as_str()).collect();
+        let mut files: Vec<&str> = self.modules.iter().map(|one| one.file.as_str()).collect();
+        files.extend([
+            RECORD,
+            self.licence.file.as_str(),
+            self.declarations.file.as_str(),
+        ]);
+        [("package", packages), ("module", modules), ("file", files)]
+            .iter()
+            .find_map(|(kind, names)| Some(format!("{kind} {}", first_repeated(names)?)))
+    }
+
     fn package(&self, name: &str) -> Result<&Package, String> {
         self.packages
             .iter()
