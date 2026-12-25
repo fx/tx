@@ -747,9 +747,40 @@ fn a_project_must_inherit_the_base_configuration_unchanged() {
     let (verdict, report) = repository.check("types");
     assert_eq!(verdict, Verdict::Fail);
     assert!(report.contains(
-        "api/tsconfig.json: a TypeScript project extends lint/tsconfig.json as `../lint/tsconfig.json`"
+        "api/tsconfig.json: a TypeScript project extends lint/tsconfig.json as `../lint/tsconfig.json`, or lint/tsconfig.faces.json beside it,"
     ));
     assert!(report.contains("other/tsconfig.json: a TypeScript project extends"));
+}
+
+#[test]
+fn a_project_may_extend_the_base_for_pages_and_no_other_uses_the_browser() {
+    let page = "document.title = tx.version;\n";
+    let repository = with_project().write("api/index.ts", page);
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(report.contains("api/index.ts(1,1): error TS"), "{report}");
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tsconfig.faces.json");
+    repository.copy(&base, "lint/tsconfig.faces.json");
+    let repository = repository
+        .write(
+            "plugins/web/types/react.d.ts",
+            "declare module \"react\";\n",
+        )
+        .write(
+            "api/tsconfig.json",
+            &PROJECT.replace("tsconfig.json", "tsconfig.faces.json"),
+        );
+    assert_eq!(repository.check("types"), (Verdict::Pass, String::new()));
+    let repository = repository.write(
+        "api/tsconfig.json",
+        "{\"extends\": \"../lint/tsconfig.faces.json\", \"compilerOptions\": {}}",
+    );
+    let (verdict, report) = repository.check("types");
+    assert_eq!(verdict, Verdict::Fail);
+    assert!(
+        report.contains("api/tsconfig.json: a TypeScript project extends"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -776,7 +807,7 @@ fn a_script_outside_every_project_fails() {
     assert_eq!(verdict, Verdict::Fail);
     assert_eq!(
         report,
-        "loose/stray.ts: not compiled by any TypeScript project extending lint/tsconfig.json"
+        "loose/stray.ts: not compiled by any TypeScript project extending lint/tsconfig.json or lint/tsconfig.faces.json"
     );
 }
 

@@ -1,6 +1,7 @@
 {
-  // The one TypeScript configuration of the repository. Every project's tsconfig.json extends it
-  // and sets nothing but `include` and `files`; `tx-lint types` fails for one that does otherwise.
+  // The one set of TypeScript rules of the repository. Every project's tsconfig.json extends it, or
+  // lint/tsconfig.faces.json, which adds a browser page's declarations to it, and sets nothing but
+  // `include` and `files`; `tx-lint types` fails for one that does otherwise.
   //
   // Left out, each with its reason:
   //   erasableSyntaxOnly: enums and other constructs with runtime meaning are part of the plugin

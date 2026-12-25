@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::{Failure, classification, repository};
 
-pub const BASE: &str = "lint/tsconfig.json";
+const BASES: [&str; 2] = ["lint/tsconfig.json", "lint/tsconfig.faces.json"];
 const FORMATTER: &str = "lint/biome.jsonc";
 const PROJECT: &str = "tsconfig.json";
 const REJECTED: &str = "rejected";
@@ -176,16 +176,18 @@ fn compile(root: &Path, project: &Path, extra: &[&str]) -> Result<Output, Failur
         .output()?)
 }
 
-fn base_from(directory: &Path) -> String {
+fn base_from(directory: &Path, base: &str) -> String {
     let depth = directory.components().count();
-    format!("{}{BASE}", "../".repeat(depth))
+    format!("{}{base}", "../".repeat(depth))
 }
 
 fn inherits_base(project: &Map<String, Value>, directory: &Path) -> bool {
     project
         .keys()
         .all(|key| PROJECT_KEYS.contains(&key.as_str()))
-        && project.get("extends") == Some(&Value::String(base_from(directory)))
+        && BASES
+            .iter()
+            .any(|base| project.get("extends") == Some(&Value::String(base_from(directory, base))))
 }
 
 fn rejected_code(name: &str) -> Option<&str> {
@@ -233,7 +235,9 @@ pub fn types(root: &Path) -> Result<Vec<String>, Failure> {
     let files = repository::files(root)?;
     let projects: Vec<String> = classification::configuration(root)?
         .into_iter()
-        .filter(|path| Path::new(path).file_name() == Some(PROJECT.as_ref()) && path != BASE)
+        .filter(|path| {
+            Path::new(path).file_name() == Some(PROJECT.as_ref()) && !BASES.contains(&path.as_str())
+        })
         .collect();
     let mut findings = Vec::new();
     let mut compiled = BTreeSet::new();
@@ -247,8 +251,10 @@ pub fn types(root: &Path) -> Result<Vec<String>, Failure> {
         )?;
         if !inherits_base(&settings, directory) {
             findings.push(format!(
-                "{project}: a TypeScript project extends {BASE} as `{}` and sets nothing but include and files",
-                base_from(directory)
+                "{project}: a TypeScript project extends {} as `{}`, or {} beside it, and sets nothing but include and files",
+                BASES[0],
+                base_from(directory, BASES[0]),
+                BASES[1]
             ));
             continue;
         }
@@ -280,7 +286,10 @@ pub fn types(root: &Path) -> Result<Vec<String>, Failure> {
             .into_iter()
             .filter(|script| !compiled.contains(script))
             .map(|script| {
-                format!("{script}: not compiled by any TypeScript project extending {BASE}")
+                format!(
+                    "{script}: not compiled by any TypeScript project extending {}",
+                    BASES.join(" or ")
+                )
             }),
     );
     Ok(findings)
