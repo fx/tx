@@ -2,11 +2,23 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::capability::{Completion, Delivery, Outcome};
+use crate::capability::{Completion, Delivery, Outcome, UNKNOWN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Flow {
     Once,
+    #[cfg(not(target_family = "wasm"))]
+    Bound,
+    #[cfg(not(target_family = "wasm"))]
+    Request,
+    #[cfg(not(target_family = "wasm"))]
+    Next,
+    #[cfg(not(target_family = "wasm"))]
+    Take,
+    #[cfg(not(target_family = "wasm"))]
+    Over,
+    #[cfg(not(target_family = "wasm"))]
+    Door,
     Opened,
     Shut,
     Part,
@@ -44,12 +56,18 @@ pub(crate) trait Tapped {
     fn failed(&self) -> bool;
 }
 
+struct Running<T> {
+    tap: T,
+    given: u64,
+    parts: u64,
+}
+
 pub(crate) struct Arrivals<T> {
     holding: bool,
     chunked: bool,
     held: VecDeque<Arrival>,
     gathered: VecDeque<Arrival>,
-    open: BTreeMap<u32, T>,
+    open: BTreeMap<u32, Running<T>>,
 }
 
 impl<T> Default for Arrivals<T> {
@@ -66,11 +84,24 @@ impl<T> Default for Arrivals<T> {
 
 impl<T: Tapped> Arrivals<T> {
     pub(crate) fn open(&mut self, id: u32, tap: T) {
-        self.open.insert(id, tap);
+        self.open.insert(
+            id,
+            Running {
+                tap,
+                given: 0,
+                parts: 0,
+            },
+        );
     }
 
-    pub(crate) fn tap(&self, id: u32) -> Option<&T> {
-        self.open.get(&id)
+    pub(crate) fn credit(&mut self, id: u32, bytes: u64) -> Result<Option<&T>, String> {
+        let Some(running) = self.open.get_mut(&id) else {
+            return Ok(None);
+        };
+        let parts = running.parts.checked_sub(1).ok_or(UNKNOWN)?;
+        running.given = running.given.checked_sub(bytes).ok_or(UNKNOWN)?;
+        running.parts = parts;
+        Ok(Some(&running.tap))
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -80,13 +111,26 @@ impl<T: Tapped> Arrivals<T> {
 
     pub(crate) fn close(&mut self, id: u32) -> Option<T> {
         self.held.retain(|arrival| arrival.completion.id != id);
-        self.open.remove(&id)
+        self.open.remove(&id).map(|running| running.tap)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn whole(&self, id: u32) -> bool {
+        self.held
+            .iter()
+            .find(|arrival| arrival.completion.id == id)
+            .is_some_and(|arrival| {
+                arrival.flow == Flow::Ended && arrival.completion.outcome.is_ok()
+            })
     }
 
     pub(crate) fn clear(&mut self) -> Vec<T> {
         self.held.clear();
         self.gathered.clear();
-        std::mem::take(&mut self.open).into_values().collect()
+        std::mem::take(&mut self.open)
+            .into_values()
+            .map(|running| running.tap)
+            .collect()
     }
 
     pub(crate) fn gather(&mut self, queued: impl IntoIterator<Item = Arrival>) {
@@ -105,11 +149,21 @@ impl<T: Tapped> Arrivals<T> {
         let id = arrival.completion.id;
         match arrival.flow {
             Flow::Once => return Some(arrival),
+            #[cfg(not(target_family = "wasm"))]
+            Flow::Bound | Flow::Request | Flow::Next | Flow::Take | Flow::Over | Flow::Door => {
+                return Some(arrival);
+            }
             Flow::Opened => {
                 self.open.get(&id)?;
             }
             Flow::Part => {
-                self.open.get(&id).filter(|tap| !tap.failed())?;
+                let running = self.open.get_mut(&id);
+                let running = running.filter(|running| !running.tap.failed())?;
+                let delivery = arrival.completion.outcome.as_ref().ok();
+                let bytes = delivery.and_then(|delivery| delivery.bytes.as_deref());
+                let length = bytes.map_or(0, <[u8]>::len);
+                running.given += u64::try_from(length).unwrap_or(0);
+                running.parts += 1;
             }
             Flow::Shut | Flow::Ended => {
                 self.open.remove(&id)?;
@@ -151,7 +205,7 @@ mod tests {
     use serde_json::json;
 
     use super::{Arrival, Arrivals, Flow, Tapped, ended, opened};
-    use crate::capability::Delivery;
+    use crate::capability::{Delivery, UNKNOWN};
 
     impl Tapped for () {
         fn failed(&self) -> bool {
@@ -304,11 +358,56 @@ mod tests {
     }
 
     #[test]
+    fn no_more_is_taken_than_was_given() {
+        let mut arrivals = Arrivals::default();
+        arrivals.open(1, "tap");
+        let part = |length| {
+            let delivery = Delivery {
+                bytes: Some(vec![0; length]),
+                ..Delivery::value(json!({}))
+            };
+            Arrival::new(1, Flow::Part, Ok(delivery))
+        };
+        arrivals.hold(true);
+        assert_eq!(arrivals.next(&mut || None), None);
+        arrivals.gather([part(3), part(4)]);
+        assert_eq!(arrivals.next(&mut || None), None);
+        assert_eq!(arrivals.credit(1, 1), Err(UNKNOWN.to_owned()));
+        arrivals.hold(false);
+        assert!(arrivals.next(&mut || None).is_some());
+        assert_eq!(arrivals.credit(1, 4), Err(UNKNOWN.to_owned()));
+        assert_eq!(arrivals.credit(1, 2), Ok(Some(&"tap")));
+        assert_eq!(arrivals.credit(1, 2), Err(UNKNOWN.to_owned()));
+        assert!(arrivals.next(&mut || None).is_some());
+        assert_eq!(arrivals.credit(1, 5), Ok(Some(&"tap")));
+        assert_eq!(arrivals.credit(1, 0), Err(UNKNOWN.to_owned()));
+        assert_eq!(arrivals.credit(2, 1), Ok(None));
+    }
+
+    #[test]
+    fn a_stream_is_whole_when_only_its_end_is_held() {
+        let mut arrivals = Arrivals::default();
+        for id in 1..=4 {
+            arrivals.open(id, ());
+        }
+        arrivals.hold(true);
+        let held = vec![
+            arrival(1, Flow::Ended),
+            arrival(2, Flow::Part),
+            arrival(2, Flow::Ended),
+            Arrival::new(3, Flow::Ended, Err(String::from("cut short"))),
+        ];
+        assert_eq!(drained(&mut arrivals, held), [] as [(u32, Flow); 0]);
+        let whole: Vec<bool> = (1..=4).map(|id| arrivals.whole(id)).collect();
+        assert_eq!(whole, [true, false, false, false]);
+    }
+
+    #[test]
     fn a_closed_stream_delivers_nothing_more() {
         let mut arrivals = Arrivals::default();
         arrivals.open(1, "tap");
         arrivals.open(2, "other");
-        assert_eq!(arrivals.tap(1), Some(&"tap"));
+        assert_eq!(arrivals.credit(1, 0), Err(UNKNOWN.to_owned()));
         arrivals.hold(true);
         assert_eq!(
             drained(&mut arrivals, vec![arrival(1, Flow::Part)]),
@@ -316,7 +415,7 @@ mod tests {
         );
         assert_eq!(arrivals.close(1), Some("tap"));
         assert_eq!(arrivals.close(1), None);
-        assert_eq!(arrivals.tap(1), None);
+        assert_eq!(arrivals.credit(1, 0), Ok(None));
         arrivals.hold(false);
         let taken = drained(
             &mut arrivals,

@@ -559,6 +559,41 @@ fn the_home_claim_and_the_named_plugin_come_from_their_owners_and_a_broken_marke
 }
 
 #[test]
+fn a_deployment_validates_and_asks_for_the_addresses_a_plugin_listens_on() {
+    let declaring = |listen: Value| {
+        offering(&[(
+            "alpha",
+            json!({ "plugins": [
+                { "name": "hooks", "entry": "h.ts", "home": true, "capabilities": { "listen": listen } }
+            ] }),
+        )])
+    };
+    let Home::Approval(approval) =
+        started(&declaring(json!(["127.0.0.1:8080", "0.0.0.0:81"])), "").home
+    else {
+        panic!("the plugin is withheld");
+    };
+    assert_eq!(
+        approval.text,
+        [
+            "Marketplace alpha declares access that needs your approval:",
+            "  hooks",
+            "    listen: accept HTTP requests on these addresses",
+            "      0.0.0.0:81 (any machine that can reach this one)",
+            "      127.0.0.1:8080 (this machine only, including web pages open in a browser on it)",
+        ]
+    );
+    let start = started(&declaring(json!(["localhost:8080"])), "?plugin=hooks");
+    assert_eq!(
+        start.first,
+        refused(
+            "hooks",
+            "unknown plugin \"hooks\": no marketplace of this deployment offers a plugin by that name; marketplace alpha is broken and may offer it: invalid manifest .tx/config.json: plugins[0].capabilities.listen[0]: must be addresses, each an IP address and a port from 1 to 65535"
+        )
+    );
+}
+
+#[test]
 fn a_withheld_plugin_asks_for_approval_and_is_recorded_for_this_deployment() {
     let site = offering(&[(
         "alpha",

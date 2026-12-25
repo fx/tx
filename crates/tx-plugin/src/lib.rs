@@ -8,14 +8,22 @@ mod body;
 mod browser;
 mod capability;
 mod chunk;
+#[cfg(not(target_family = "wasm"))]
+mod coding;
 mod command;
 #[cfg(not(target_family = "wasm"))]
 mod desktop;
+#[cfg(not(target_family = "wasm"))]
+mod doors;
+#[cfg(not(target_family = "wasm"))]
+mod exchange;
 mod failure;
 mod flow;
 #[cfg(not(target_family = "wasm"))]
 mod marketplace;
 mod module;
+#[cfg(not(target_family = "wasm"))]
+mod network;
 #[cfg(target_family = "wasm")]
 mod output;
 #[cfg(not(target_family = "wasm"))]
@@ -61,7 +69,11 @@ pub use chunk::{CHUNK_BOUND, HELD_BOUND, Piece, Splitter};
 pub use command::{Ending, Invocation, Streams, Terminal};
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::{Desktop, DesktopIsolate};
+#[cfg(not(target_family = "wasm"))]
+pub use doors::Reporter;
 pub use failure::{Cause, Failure, Position};
+#[cfg(not(target_family = "wasm"))]
+pub use network::Reception;
 #[cfg(not(target_family = "wasm"))]
 pub use perform::{
     Clocked, Library, Listing, MarketplaceFile, Notify, Shelved, Stocked, Ticket, Updating,

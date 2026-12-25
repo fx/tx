@@ -295,6 +295,88 @@ fn images_are_shown_recorded_compared_and_widened_like_fetch() {
     );
 }
 
+const ADDRESSES: &str = "    listen: accept HTTP requests on these addresses";
+const ANY_ADDRESS: &str = "    listen: accept HTTP requests on any address and port, including from other machines that can reach this one";
+
+#[test]
+fn listening_addresses_are_shown_with_who_reaches_them_and_widened_exactly() {
+    let header = "Marketplace tools declares access that needs your approval:";
+    let list = parsed(&declaring(
+        r#"{"listen": ["[0:0::1]:8080", "127.0.0.2:8080", "0.0.0.0:80"], "images": true, "fetch": true}"#,
+    ));
+    assert_eq!(
+        request("tools", &list, &Record::default()).text(),
+        [
+            header,
+            "  fetcher",
+            ANYWHERE,
+            ADDRESSES,
+            "      0.0.0.0:80 (any machine that can reach this one)",
+            "      127.0.0.2:8080 (this machine only, including web pages open in a browser on it)",
+            "      [::1]:8080 (this machine only, including web pages open in a browser on it)",
+            PICTURES_ANYWHERE,
+        ]
+    );
+    let mut record = Record::default();
+    request("tools", &list, &record).grant(&mut record);
+    assert_eq!(
+        record.approved("fetcher").listen,
+        listed(&["0.0.0.0:80", "127.0.0.2:8080", "[::1]:8080"])
+    );
+    let written = record.to_text();
+    assert_eq!(Record::parse(written.as_bytes()), Ok(record.clone()));
+    assert_eq!(standing(&list, 0, &record), Standing::Granted);
+    let more = parsed(&declaring(
+        r#"{"listen": ["127.0.0.2:8080", "127.0.0.1:80"]}"#,
+    ));
+    assert_eq!(standing(&more, 0, &record), Standing::Withheld);
+    assert_eq!(
+        request("tools", &more, &record).text(),
+        [
+            header,
+            "  fetcher",
+            ADDRESSES,
+            "      127.0.0.1:80 (this machine only, including web pages open in a browser on it) (new)",
+            "      127.0.0.2:8080 (this machine only, including web pages open in a browser on it)",
+        ]
+    );
+    let any = parsed(&declaring(r#"{"listen": true}"#));
+    assert_eq!(
+        request("tools", &any, &Record::default()).text(),
+        [header, "  fetcher", ANY_ADDRESS]
+    );
+    let widened = request("tools", &any, &record);
+    assert_eq!(
+        widened.text(),
+        [header, "  fetcher", &format!("{ANY_ADDRESS} (new)")]
+    );
+    widened.grant(&mut record);
+    assert_eq!(record.approved("fetcher").listen, Origins::Any);
+    assert_eq!(standing(&more, 0, &record), Standing::Granted);
+    assert!(request("tools", &more, &record).is_empty());
+}
+
+#[test]
+fn listening_addresses_combine_like_origins() {
+    let on = |addresses: Origins| Capabilities {
+        listen: addresses,
+        ..Capabilities::default()
+    };
+    let one = on(listed(&["127.0.0.1:80"]));
+    let two = on(listed(&["0.0.0.0:80"]));
+    assert!(!covers(&two, &one));
+    assert!(!covers(&one, &two));
+    assert!(covers(&on(Origins::Any), &one));
+    assert_eq!(
+        union(&one, &two).listen,
+        listed(&["0.0.0.0:80", "127.0.0.1:80"])
+    );
+    assert_eq!(union(&one, &on(Origins::Any)).listen, Origins::Any);
+    assert_eq!(within(&on(Origins::Any), &one).listen, one.listen);
+    let unread = on(listed(&["nowhere"]));
+    assert_eq!(canonical(&unread), unread);
+}
+
 #[test]
 fn a_record_holds_the_approved_capabilities_per_plugin() {
     let mut record = Record::default();

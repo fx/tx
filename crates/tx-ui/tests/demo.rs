@@ -430,6 +430,7 @@ fn the_demonstration_marketplace_claims_the_home_screen_for_its_launcher() {
             ("words", false, false),
             ("wordcount", false, false),
             ("request", false, false),
+            ("serve", false, false),
             ("installed", false, false),
             ("idle", false, false),
             ("clock", false, false)

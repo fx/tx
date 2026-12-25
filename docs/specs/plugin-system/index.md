@@ -606,11 +606,11 @@ type Listener = {
 **The protocol**
 
 - What this section does not say, the host MUST do as HTTP/1.1 ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112)) requires of a server. It speaks HTTP/1.1 without TLS, keeps connections open between requests, and offers no protocol upgrade and no `CONNECT`.
-- `method` MUST be as sent. `url` MUST be the path and query exactly as sent, or `*` for `OPTIONS *`; a request that names its target as a whole URL gives that URL's path and query, with its authority as `host`. A header sent more than once MUST be joined with `, `, and `cookie` with `; `. Header values are UTF-8 text in both directions, as they are for `tx.fetch`.
+- `method` MUST be as sent. `url` MUST be the path and query exactly as sent, or `*` for `OPTIONS *`; a request that names its target as a whole URL gives that URL's path and query, with its authority as `host`. A header sent more than once MUST be joined with `, `, and `cookie` with `; `. Header values are UTF-8 text in both directions, as they are for `tx.fetch`: bytes of a request's header that are not UTF-8 MUST arrive as U+FFFD, as those of a response do.
 - The host MUST itself answer a request whose head it cannot accept, with status 400, 408 or 431, without calling the plugin. `answer` is called as soon as the head is accepted, so a body that turns out malformed or cut short is found by the iteration of `body`.
 - A connection carries one request at a time, answered in order. The host MUST close it after an answer when the request's body has not wholly arrived by then.
 - The host MUST own how a body is framed, and MUST ignore the `connection`, `content-length`, `keep-alive`, `te`, `trailer`, `transfer-encoding` and `upgrade` headers of an answer, so a plugin need not remove them from a response it passes on. Every other header MUST be sent as given, as often as given. `tx.fetch` joins a repeated header into one string, which cannot be split again for `set-cookie`; a plugin that sends several cookies gives an array. The host MAY add `date`. It MUST NOT guess a content type, nor add a header that names `tx` or the plugin.
-- An answer to `HEAD`, and one with status 204, 205 or 304, MUST be sent without its body. The iterator of a streamed one is still taken, and is returned at once.
+- An answer to `HEAD`, and one with status 204, 205 or 304, MUST be sent without its body. The iterator of a streamed one is still taken, and is returned at once. An answer to `HEAD` MUST carry the headers the same answer to `GET` would, `content-length` included when the body is text or an array, and MUST leave out `content-length` when the body is streamed and `transfer-encoding` always.
 
 **Answering**
 
@@ -1734,10 +1734,11 @@ These are starting values, most of them taken from the prototype. They are desig
 | Bytes of a streamed response held for a plugin that has not taken them, at which the host stops reading until the plugin takes some | 4 MiB |
 | Listeners of one plugin, open or opening | 16 |
 | Connections to every listener of one running `tx` together | 256, further ones waiting for a place |
-| Head of one request to a listener | 64 KiB, and 10 seconds from its first byte to arrive whole |
+| Head of one request to a listener | 64 KiB and 4,096 header lines, and 10 seconds from its first byte to arrive whole |
 | An idle connection to a listener, until the first byte of a head | 60 seconds |
-| Bytes of one request's body held for a plugin that has not taken them, at which the host stops reading | 256 KiB |
-| Headers a plugin gives one answer, names and values together | 64 KiB |
+| A connection the host closes, until the client closes it too | 2 seconds, what still arrives being read and dropped |
+| What is held of one request's body for a plugin that has not taken it, at which the host stops reading | 256 KiB, or 256 chunks |
+| Headers a plugin gives one answer | 64 KiB, names and values together, and 4,096 header lines |
 | Bytes of one answer the host has taken and not yet sent, headers and compressed ones included | 256 KiB |
 | The shortest sleep | 16 milliseconds |
 | The wait for the plugins one stop notifies | 2 seconds from the moment the stop is asked for, a run already in progress then included, for all of them together and for the code of the plugins it ends only, a run of a plugin a reload leaves running never being cut short by it: storage writes and removals that reached `tx` before the stop ended are still processed after it, per [Stopping](#stopping); set by the maintainer |

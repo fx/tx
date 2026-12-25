@@ -710,7 +710,7 @@ changes:
     path: changes/0085-let-plugins-accept-http-requests.md
     description: Let a plugin approved for the listen capability accept HTTP requests on a declared address of the desktop and answer each with a function, with streamed bodies both ways, notice of a client that left, failures kept to one request, and fixed bounds
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0053", "0074", "0084"]
   - id: "0086"
     name: let-a-plugin-declare-a-browser-module

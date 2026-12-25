@@ -1,5 +1,7 @@
 import type { Sounds } from "./audio.ts";
 import type { Fetching } from "./fetch.ts";
+import type { Listening } from "./listen.ts";
+import type { Asking, Genuine, Makers, Telling } from "./maker.ts";
 import type { Library } from "./marketplaces.ts";
 import type { Programs } from "./programs.ts";
 
@@ -20,20 +22,16 @@ interface Link {
   readonly ask: Ask;
   readonly copier: Copier;
   readonly pending: Map<number, Pending>;
+  readonly fetch: Fetch;
   readonly fetching: Fetching;
+  readonly listening: Listening;
   readonly programs: Programs;
   readonly library: Library;
   readonly sounds: Sounds;
   next: number;
 }
 
-type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
-
-type Telling = (kind: string, json: string) => void;
-
 type Copier = (value: unknown, path?: string) => { problem: string | undefined; copy: unknown };
-
-type Genuine = (value: unknown) => value is Uint8Array;
 
 const typed = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
 
@@ -47,6 +45,7 @@ const intrinsic = Object.freeze({
   descriptor: Object.getOwnPropertyDescriptor,
   isArray: Array.isArray,
   stringify: JSON.stringify,
+  orphan: Object.setPrototypeOf,
   parse: JSON.parse,
   promise: Promise,
   error: Error,
@@ -86,8 +85,8 @@ const ask = (link: Link, kind: string, json: string, bytes?: Uint8Array): Promis
   });
 };
 
-const notify = (link: Link, kind: string, json: string): void => {
-  const refused = link.ask(0, kind, json, undefined);
+const notify = (link: Link, kind: string, json: string, bytes?: Uint8Array): void => {
+  const refused = link.ask(0, kind, json, bytes);
   if (refused !== undefined) {
     throw new intrinsic.error(refused);
   }
@@ -102,13 +101,17 @@ const storing = (link: Link, op: string, key: unknown, value?: unknown): Promise
     return invalid(`tx.storage.${op} expects a string key`);
   }
   if (op !== "write") {
-    return ask(link, "storage", intrinsic.stringify({ op, key }));
+    return ask(link, "storage", intrinsic.stringify(intrinsic.orphan({ op, key }, null)));
   }
   const checked = link.copier(value, "value");
   if (checked.problem !== undefined) {
     return invalid(`tx.storage.write cannot store the value: ${checked.problem}`);
   }
-  return ask(link, "storage", intrinsic.stringify({ op, key, value: checked.copy }));
+  return ask(
+    link,
+    "storage",
+    intrinsic.stringify(intrinsic.orphan({ op, key, value: checked.copy }, null)),
+  );
 };
 
 const sleeping = (link: Link, ms: unknown): Promise<unknown> => {
@@ -122,7 +125,7 @@ const listing = (link: Link, prefix: unknown): Promise<unknown> => {
   if (prefix !== undefined && typeof prefix !== "string") {
     return invalid("tx.storage.list expects a string prefix");
   }
-  return ask(link, "storage", intrinsic.stringify({ op: "list", prefix }));
+  return ask(link, "storage", intrinsic.stringify(intrinsic.orphan({ op: "list", prefix }, null)));
 };
 
 const capabilities = (link: Link) => ({
@@ -148,7 +151,8 @@ const capabilities = (link: Link) => ({
       guarded(() => storing(link, "remove", key)) as Promise<void>,
     list: (prefix?: string) => guarded(() => listing(link, prefix)) as Promise<readonly string[]>,
   }),
-  fetch: link.fetching.fetch,
+  fetch: link.fetch,
+  listen: link.listening.listen,
   exec: link.programs.exec,
   spawn: link.programs.spawn,
   audio: Object.freeze({
@@ -219,7 +223,11 @@ const delivered = (link: Link, answer: Answer, kind: string): unknown => {
 const settle = (link: Link, answer: Answer): void => {
   const waiting = link.pending.get(answer.id);
   if (waiting === undefined) {
-    link.fetching.arrive(answer);
+    if (answer.ok && answer.json[0] === "[") {
+      link.listening.heard(answer.id, answer.json);
+    } else {
+      link.fetching.arrive(answer);
+    }
     return;
   }
   link.pending.delete(answer.id);
@@ -249,31 +257,19 @@ export interface Connection {
   readonly waiting: () => boolean;
 }
 
-export type Fetcher = (asking: Asking, notify: Telling, genuine: Genuine) => Fetching;
-
-export type Programmer = (asking: Asking, notify: Telling, genuine: Genuine) => Programs;
-
-export type Librarian = (asking: Asking) => Library;
-
-export type Sounder = (asking: Asking, notify: Telling, genuine: Genuine) => Sounds;
-
-export interface Makers {
-  readonly fetching: Fetcher;
-  readonly programs: Programmer;
-  readonly library: Librarian;
-  readonly sounds: Sounder;
-}
-
 export const connect = (request: Ask, copier: Copier, makers: Makers): Connection => {
   const asking: Asking = (kind, json, bytes) => ask(link, kind, json, bytes);
-  const telling: Telling = (kind, json) => {
-    notify(link, kind, json);
+  const telling: Telling = (kind, json, bytes) => {
+    notify(link, kind, json, bytes);
   };
+  const fetching = makers.fetching(telling);
   const link: Link = {
     ask: request,
     copier,
     pending: new Map(),
-    fetching: makers.fetching(asking, telling, genuine),
+    fetch: makers.sending(asking, genuine),
+    fetching,
+    listening: makers.listening(asking, telling, genuine, fetching.accepted),
     programs: makers.programs(asking, telling, genuine),
     library: makers.library(asking),
     sounds: makers.sounds(asking, telling, genuine),

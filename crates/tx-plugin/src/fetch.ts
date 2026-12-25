@@ -16,6 +16,7 @@ interface Line<T> {
   readonly add: (value: T) => void;
   readonly take: () => T | undefined;
   readonly clear: () => void;
+  readonly empty: () => boolean;
 }
 
 interface Flow {
@@ -29,35 +30,40 @@ interface Flow {
 
 type Notify = (kind: string, json: string) => void;
 
-type Asking = (kind: string, json: string, bytes?: Uint8Array) => Promise<unknown>;
-
-type Genuine = (value: unknown) => value is Uint8Array;
-
 interface Open {
   readonly notify: Notify;
   readonly flows: Map<number, Flow>;
 }
 
+interface Received {
+  readonly body: AsyncIterableIterator<FetchChunk>;
+  readonly over: (whole: boolean) => void;
+}
+
 interface Fetching {
-  readonly fetch: Fetch;
   readonly opened: (id: number, value: object) => FetchStream;
+  readonly accepted: (id: number, empty: boolean) => Received;
   readonly arrive: (arrived: Arrived) => void;
   readonly open: () => boolean;
 }
 
+const typed = Reflect.getPrototypeOf(Uint8Array.prototype) as object;
+
+const sized = Reflect.getOwnPropertyDescriptor(typed, "length") as PropertyDescriptor;
+
 const intrinsic = Object.freeze({
+  apply: Reflect.apply,
+  length: sized.get as () => number,
   read: Reflect.get,
-  keys: Object.keys,
-  isArray: Array.isArray,
   freeze: Object.freeze,
   create: Object.create,
   remove: Reflect.deleteProperty,
   descriptor: Object.getOwnPropertyDescriptor,
   stringify: JSON.stringify,
+  orphan: Object.setPrototypeOf,
   parse: JSON.parse,
   promise: Promise,
   error: Error,
-  typeError: TypeError,
   bytes: Uint8Array,
   iterator: Symbol.asyncIterator,
 });
@@ -68,63 +74,6 @@ const guarded = <T>(work: () => Promise<T>): Promise<T> => {
   } catch (thrown) {
     return intrinsic.promise.reject(thrown);
   }
-};
-
-const invalid = (message: string): Promise<never> =>
-  intrinsic.promise.reject(new intrinsic.typeError(message));
-
-const optionalText = (value: unknown): boolean => value === undefined || typeof value === "string";
-
-const record = (value: unknown): Record<string, string> | undefined => {
-  if (value === undefined) {
-    return {};
-  }
-  if (typeof value !== "object" || value === null || intrinsic.isArray(value)) {
-    return undefined;
-  }
-  const copy: Record<string, string> = {};
-  for (const name of intrinsic.keys(value)) {
-    const field: unknown = intrinsic.read(value, name);
-    if (typeof field !== "string") {
-      return undefined;
-    }
-    copy[name] = field;
-  }
-  return copy;
-};
-
-const requested = (asking: Asking, genuine: Genuine, request: unknown): Promise<unknown> => {
-  if (typeof request !== "object" || request === null) {
-    return invalid("tx.fetch expects a request object");
-  }
-  const url: unknown = intrinsic.read(request, "url");
-  const method: unknown = intrinsic.read(request, "method");
-  const headers = record(intrinsic.read(request, "headers"));
-  const body: unknown = intrinsic.read(request, "body");
-  const stream: unknown = intrinsic.read(request, "stream");
-  if (typeof url !== "string") {
-    return invalid("tx.fetch expects request.url to be a string");
-  }
-  if (!optionalText(method)) {
-    return invalid("tx.fetch expects request.method to be a string");
-  }
-  if (headers === undefined) {
-    return invalid("tx.fetch expects request.headers to be an object of strings");
-  }
-  if (stream !== undefined && typeof stream !== "boolean") {
-    return invalid("tx.fetch expects request.stream to be a boolean");
-  }
-  let kind = "fetch";
-  if (stream === true) {
-    kind = "stream";
-  }
-  if (genuine(body)) {
-    return asking(kind, intrinsic.stringify({ url, method, headers }), body);
-  }
-  if (!optionalText(body)) {
-    return invalid("tx.fetch expects request.body to be a string or a Uint8Array");
-  }
-  return asking(kind, intrinsic.stringify({ url, method, headers, body }));
 };
 
 const line = <T>(): Line<T> => {
@@ -151,14 +100,18 @@ const line = <T>(): Line<T> => {
         first += 1;
       }
     },
+    empty: (): boolean => first === next,
   });
 };
+
+const UNTAKEN = "the request ended before the plugin had taken its whole body";
 
 const finished: Step = intrinsic.freeze({ done: true, value: undefined });
 
 const taken = (open: Open, flow: Flow, chunk: FetchChunk): Step => {
   if (open.flows.has(flow.id)) {
-    open.notify("taken", intrinsic.stringify([flow.id, chunk.bytes.length]));
+    const length = intrinsic.apply(intrinsic.length, chunk.bytes, []);
+    open.notify("taken", intrinsic.stringify(intrinsic.orphan([flow.id, length], null)));
   }
   return intrinsic.freeze({ done: false, value: chunk });
 };
@@ -215,6 +168,12 @@ const failed = (open: Open, flow: Flow, message: string): void => {
   }
 };
 
+const complete = (open: Open, flow: Flow): void => {
+  open.flows.delete(flow.id);
+  flow.ended = true;
+  release(flow);
+};
+
 const arrive = (open: Open, arrived: Arrived): void => {
   const flow = open.flows.get(arrived.id);
   if (flow === undefined) {
@@ -226,9 +185,7 @@ const arrive = (open: Open, arrived: Arrived): void => {
   }
   const value: object = intrinsic.parse(arrived.json);
   if (intrinsic.descriptor(value, "end") !== undefined) {
-    open.flows.delete(flow.id);
-    flow.ended = true;
-    release(flow);
+    complete(open, flow);
     return;
   }
   const chunk: FetchChunk = intrinsic.freeze({
@@ -243,16 +200,16 @@ const arrive = (open: Open, arrived: Arrived): void => {
   }
 };
 
-const opened = (open: Open, id: number, value: object): FetchStream => {
-  const flow: Flow = {
-    id,
-    chunks: line(),
-    waiters: line(),
-    ended: false,
-    failure: undefined,
-    settled: false,
-  };
-  open.flows.set(id, flow);
+const flowing = (id: number, ended: boolean): Flow => ({
+  id,
+  chunks: line(),
+  waiters: line(),
+  ended,
+  failure: undefined,
+  settled: false,
+});
+
+const iterated = (open: Open, flow: Flow): AsyncIterableIterator<FetchChunk> => {
   const body: AsyncIterableIterator<FetchChunk> = intrinsic.freeze({
     next: (): Promise<Step> => guarded(() => pull(open, flow)),
     return: (): Promise<Step> =>
@@ -262,22 +219,46 @@ const opened = (open: Open, id: number, value: object): FetchStream => {
       }),
     [intrinsic.iterator]: (): AsyncIterableIterator<FetchChunk> => body,
   });
+  return body;
+};
+
+const opened = (open: Open, id: number, value: object): FetchStream => {
+  const flow = flowing(id, false);
+  open.flows.set(id, flow);
   return intrinsic.freeze({
     status: intrinsic.read(value, "status") as number,
     headers: intrinsic.freeze(intrinsic.read(value, "headers") as Record<string, string>),
-    body,
+    body: iterated(open, flow),
     close: (): void => {
       shut(open, flow);
     },
   });
 };
 
-const fetching = (asking: Asking, notify: Notify, genuine: Genuine): Fetching => {
+const accepted = (open: Open, id: number, empty: boolean): Received => {
+  const flow = flowing(id, empty);
+  if (!empty) {
+    open.flows.set(id, flow);
+  }
+  return intrinsic.freeze({
+    body: iterated(open, flow),
+    over: (whole: boolean): void => {
+      if (whole) {
+        complete(open, flow);
+      }
+      const settled = flow.settled || (flow.ended && flow.chunks.empty());
+      if (!settled && flow.failure === undefined) {
+        failed(open, flow, UNTAKEN);
+      }
+    },
+  });
+};
+
+const fetching = (notify: Notify): Fetching => {
   const open: Open = { notify, flows: new Map() };
   return intrinsic.freeze({
-    fetch: ((request: FetchRequest): Promise<unknown> =>
-      guarded(() => requested(asking, genuine, request))) as Fetch,
     opened: (id: number, value: object): FetchStream => opened(open, id, value),
+    accepted: (id: number, empty: boolean): Received => accepted(open, id, empty),
     arrive: (arrived: Arrived): void => {
       arrive(open, arrived);
     },
@@ -285,5 +266,5 @@ const fetching = (asking: Asking, notify: Notify, genuine: Genuine): Fetching =>
   });
 };
 
-export type { Fetching };
+export type { Fetching, Received };
 export { fetching };

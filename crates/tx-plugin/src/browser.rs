@@ -790,7 +790,7 @@ impl Page {
         let Ok((id, bytes)) = serde_json::from_str::<(u32, u64)>(json) else {
             return;
         };
-        if let Some(tap) = self.arrivals.borrow().tap(id) {
+        if let Ok(Some(tap)) = self.arrivals.borrow_mut().credit(id, bytes) {
             tap.taken(bytes);
         }
     }
@@ -891,6 +891,13 @@ impl Page {
                 let outcome = SpawnRequest::parse(&asked.json)
                     .and_then(|request| self.gate.spawn(&request.program))
                     .map(|()| Delivery::value(Value::Null));
+                self.complete(asked.id, outcome);
+            }
+            "listen" => {
+                let outcome = self
+                    .gate
+                    .listen(&asked.json)
+                    .map(|_| Delivery::value(Value::Null));
                 self.complete(asked.id, outcome);
             }
             kind if kind.starts_with(MARKETPLACES) => {

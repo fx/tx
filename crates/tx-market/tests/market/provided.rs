@@ -911,6 +911,44 @@ fn a_used_plugin_s_pictures_are_shown_beside_its_requests_each_in_its_own_form()
 }
 
 #[test]
+fn an_address_a_used_plugin_listens_on_counts_toward_what_its_user_reaches() {
+    let tools = parsed(
+        r#"{"name": "hooks", "entry": "h.ts", "provides": {"version": "1.0.0"}, "capabilities": {"listen": ["127.0.0.1:8080"]}},{"name": "chat", "entry": "c.ts", "uses": {"hooks": "^1.0.0"}}"#,
+    );
+    let offerings = [offering("tools", &tools)];
+    let reach = Capabilities {
+        listen: Origins::Listed(vec![String::from("127.0.0.1:8080")]),
+        ..Capabilities::default()
+    };
+    let first = |_: &str| Ok(record(&[("hooks", approved(reach.clone(), &[]))]));
+    assert_eq!(
+        Graph::new(&offerings, &first).request("tools").text(),
+        [
+            "Marketplace tools declares access that needs your approval:",
+            "  chat",
+            "    uses hooks ^1.0.0 of marketplace tools, which can reach:",
+            "      listen: accept HTTP requests on these addresses",
+            "        127.0.0.1:8080 (this machine only, including web pages open in a browser on it)",
+        ]
+    );
+    let chat = Found {
+        marketplace: 0,
+        plugin: &tools.plugins[1],
+    };
+    let standing = |reached: Capabilities| {
+        let chat_record = approved(Capabilities::default(), &[("hooks", "tools", reached)]);
+        let records = record(&[
+            ("hooks", approved(reach.clone(), &[])),
+            ("chat", chat_record),
+        ]);
+        let read = |_: &str| Ok(records.clone());
+        Graph::new(&offerings, &read).standing(chat)
+    };
+    assert_eq!(standing(Capabilities::default()), Standing::Withheld);
+    assert_eq!(standing(reach.clone()), Standing::Granted);
+}
+
+#[test]
 fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
     let user = parsed(r#"{"name": "user", "entry": "u.ts", "uses": {"provider": "^1.0.0"}}"#);
     let narrow = parsed(

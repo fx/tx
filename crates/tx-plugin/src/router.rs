@@ -1116,6 +1116,13 @@ mod desktop {
             .any(|waiter| waiter.caller == *caller)
     }
 
+    fn serving<E: Engine<Isolate = DesktopIsolate>>(pool: &Pool<E>) -> bool {
+        pool.entries
+            .values()
+            .filter_map(|entry| entry.isolate.as_ref())
+            .any(DesktopIsolate::serving)
+    }
+
     impl<E: Engine + Clone> Routed<E> {
         #[must_use]
         pub fn notifying(self, notify: Notify, signal: Arc<Signal>) -> Self {
@@ -1166,11 +1173,11 @@ mod desktop {
                 .into_iter()
                 .chain(isolate.until())
                 .min();
-            Ok(
-                settled
-                    || !quiet
-                    || (waiting_on(&self.pool.borrow(), &self.me) && self.wait(until)),
-            )
+            let shared = {
+                let pool = self.pool.borrow();
+                waiting_on(&pool, &self.me) || (isolate.outstanding() && serving(&pool))
+            };
+            Ok(settled || !quiet || (shared && self.wait(until)))
         }
     }
 

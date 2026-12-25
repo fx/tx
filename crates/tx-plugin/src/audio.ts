@@ -21,6 +21,7 @@ const intrinsic = Object.freeze({
   settle: Promise.prototype.then,
   freeze: Object.freeze,
   stringify: JSON.stringify,
+  orphan: Object.setPrototypeOf,
   string: String,
   integer: Number.isInteger,
   promise: Promise,
@@ -79,7 +80,11 @@ const playing = (wire: Wire, request: unknown): Promise<unknown> => {
   }
   const whole = data !== undefined;
   if (format === "wav") {
-    return wire.asking("play", intrinsic.stringify({ format, whole }), data);
+    return wire.asking(
+      "play",
+      intrinsic.stringify(intrinsic.orphan({ format, whole }, null)),
+      data,
+    );
   }
   const encoding: unknown = intrinsic.read(request, "encoding");
   const rate: unknown = intrinsic.read(request, "rate");
@@ -97,7 +102,9 @@ const playing = (wire: Wire, request: unknown): Promise<unknown> => {
       `tx.audio.play expects request.channels to be a whole number from ${CHANNELS.least} to ${CHANNELS.most}`,
     );
   }
-  const json = intrinsic.stringify({ format, encoding, rate, channels, whole });
+  const json = intrinsic.stringify(
+    intrinsic.orphan({ format, encoding, rate, channels, whole }, null),
+  );
   return wire.asking("play", json, data);
 };
 
@@ -113,7 +120,11 @@ const writing = (
   if (released) {
     return intrinsic.promise.reject(new intrinsic.error(OVER));
   }
-  return wire.asking("audio.write", intrinsic.stringify({ playback }), data);
+  return wire.asking(
+    "audio.write",
+    intrinsic.stringify(intrinsic.orphan({ playback }, null)),
+    data,
+  );
 };
 
 const played = (wire: Wire, playback: number): Playback => {

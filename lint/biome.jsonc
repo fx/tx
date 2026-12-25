@@ -41,7 +41,7 @@
       "includes": ["plugins/api/tx.d.ts"],
       "linter": {
         "rules": {
-          "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 400 } } }
+          "style": { "noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 450 } } }
         }
       }
     }

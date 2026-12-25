@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     task::{Poll, Waker},
@@ -34,10 +34,11 @@ use crate::capability::{
     joined, listing, optional, origin, text, too_large, unowned, unprovided,
 };
 use crate::{
-    Listener,
+    Failure, Listener,
     audio::{Output, Playing},
     block::block_on,
     chunk::{HELD_BOUND, Splitter},
+    doors::Doors,
     flow::{Arrival, Arrivals, Flow, Tapped, ended, opened},
     served::{Dialect, MODULE_STACK, module},
     sleep::{Clock, Sleeps},
@@ -312,10 +313,13 @@ struct Cut {
     waker: Option<Waker>,
 }
 
+pub(crate) const QUEUED_BOUND: usize = 256;
+
 #[derive(Default)]
 pub(crate) struct Tap {
     cut: Mutex<Cut>,
     held: AtomicU64,
+    queued: AtomicUsize,
     failed: AtomicBool,
 }
 
@@ -330,22 +334,30 @@ impl Tap {
         self.cut.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         let mut cut = self.cut();
         cut.cancelled = true;
         cut.waker.take().into_iter().for_each(Waker::wake);
     }
 
-    fn fail(&self) {
+    pub(crate) fn fail(&self) {
         self.failed.store(true, Ordering::SeqCst);
     }
 
-    fn arrived(&self, bytes: usize) {
+    pub(crate) fn arrived(&self, bytes: usize) {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
         self.held.fetch_add(bytes, Ordering::SeqCst);
     }
 
-    fn taken(&self, bytes: u64) {
+    pub(crate) fn queued(&self) {
+        self.queued.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn taken(&self, bytes: u64) {
+        self.queued
+            .update(Ordering::SeqCst, Ordering::SeqCst, |queued| {
+                queued.saturating_sub(1)
+            });
         self.held
             .update(Ordering::SeqCst, Ordering::SeqCst, |held| {
                 held.saturating_sub(bytes)
@@ -353,9 +365,10 @@ impl Tap {
         self.cut().waker.take().into_iter().for_each(Waker::wake);
     }
 
-    async fn below(&self, bound: u64) -> Option<()> {
+    pub(crate) async fn below(&self, bound: u64) -> Option<()> {
         self.until(poll_fn(|_| {
-            if self.held.load(Ordering::SeqCst) < bound {
+            let queued = self.queued.load(Ordering::SeqCst);
+            if self.held.load(Ordering::SeqCst) < bound && queued < QUEUED_BOUND {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -364,7 +377,7 @@ impl Tap {
         .await
     }
 
-    async fn until<F: Future>(&self, future: F) -> Option<F::Output> {
+    pub(crate) async fn until<F: Future>(&self, future: F) -> Option<F::Output> {
         let mut future = pin!(future);
         poll_fn(|context| {
             {
@@ -638,6 +651,8 @@ pub(crate) struct Host {
     gate: Gate,
     context: Cell<Context>,
     outstanding: Cell<usize>,
+    moved: Cell<bool>,
+    doors: Doors,
     post: Post,
     receiver: mpsc::Receiver<Option<Arrival>>,
     received: Cell<u64>,
@@ -678,7 +693,7 @@ impl Host {
         shelf: Option<Shelved>,
         clock: Clocked,
         stop: Option<Stop>,
-        output: Output,
+        (output, doors): (Output, Doors),
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let poke = stop.as_ref().map(|stop| {
@@ -691,6 +706,8 @@ impl Host {
             gate,
             context: Cell::new(Context::default()),
             outstanding: Cell::new(0),
+            moved: Cell::new(false),
+            doors,
             post: Post {
                 sender,
                 sent: Arc::default(),
@@ -733,16 +750,67 @@ impl Host {
     }
 
     pub(crate) fn outstanding(&self) -> bool {
-        self.outstanding.get() > 0 || self.until().is_some() || self.arrivals.borrow().streaming()
+        self.outstanding.get() > 0
+            || self.until().is_some()
+            || self.arrivals.borrow().streaming()
+            || self.serving()
     }
 
-    fn deliverable(&self, fresh: &mut dyn FnMut() -> Option<Arrival>) -> Option<Completion> {
-        let arrival = self.arrivals.borrow_mut().next(fresh)?;
-        if arrival.flow == Flow::Once {
+    pub(crate) fn serving(&self) -> bool {
+        self.doors.serving()
+    }
+
+    pub(crate) fn moved(&self) -> bool {
+        self.moved.take()
+    }
+
+    pub(crate) fn complain(&self, id: u32, failure: &Failure) {
+        self.doors.failed(id, failure);
+    }
+
+    fn passed(&self, arrival: Arrival) -> Option<Completion> {
+        let Arrival {
+            mut completion,
+            flow,
+        } = arrival;
+        let id = completion.id;
+        if matches!(flow, Flow::Once | Flow::Bound) {
             self.outstanding
                 .set(self.outstanding.get().saturating_sub(1));
         }
-        Some(arrival.completion)
+        let passed = match flow {
+            Flow::Request => {
+                let open = |tap| self.arrivals.borrow_mut().open(id, tap);
+                self.doors.admit(id, self.ending(), open).then_some(())
+            }
+            Flow::Next | Flow::Take => self.doors.talking(id).then_some(()),
+            Flow::Over => self.doors.over(id).then(|| {
+                let mut arrivals = self.arrivals.borrow_mut();
+                let whole = Value::from(arrivals.whole(id));
+                arrivals.close(id);
+                let told = completion.outcome.iter_mut();
+                let told = told.filter_map(|delivery| delivery.value.as_array_mut());
+                told.for_each(|event| event.push(whole.clone()));
+            }),
+            Flow::Door => self.doors.shut(id).then_some(()),
+            Flow::Bound => {
+                completion.outcome = self.doors.opened(id, completion.outcome, self.ending());
+                Some(())
+            }
+            Flow::Once | Flow::Opened | Flow::Shut | Flow::Part | Flow::Ended => Some(()),
+        };
+        passed?;
+        self.moved.set(self.moved.get() || flow != Flow::Take);
+        Some(completion)
+    }
+
+    fn deliverable(&self, fresh: &mut dyn FnMut() -> Option<Arrival>) -> Option<Completion> {
+        loop {
+            let arrival = self.arrivals.borrow_mut().next(fresh)?;
+            if let Some(completion) = self.passed(arrival) {
+                return Some(completion);
+            }
+        }
     }
 
     pub(crate) fn ready(&self) -> Option<Completion> {
@@ -821,7 +889,9 @@ impl Host {
     }
 
     fn slept(&self) -> Option<Completion> {
-        self.sleeps.borrow_mut().due(self.clock.now())
+        let slept = self.sleeps.borrow_mut().due(self.clock.now());
+        self.moved.set(self.moved.get() || slept.is_some());
+        slept
     }
 
     pub(crate) fn until(&self) -> Option<Duration> {
@@ -838,6 +908,7 @@ impl Host {
         for tap in self.arrivals.borrow_mut().clear() {
             tap.cancel();
         }
+        self.doors.end();
     }
 
     fn expect(&self) {
@@ -883,7 +954,7 @@ impl Host {
     fn taken(&self, json: &str) -> Result<(), String> {
         let (id, bytes) =
             serde_json::from_str::<(u32, u64)>(json).map_err(|_| UNKNOWN.to_owned())?;
-        if let Some(tap) = self.arrivals.borrow().tap(id) {
+        if let Some(tap) = self.arrivals.borrow_mut().credit(id, bytes)? {
             tap.taken(bytes);
         }
         Ok(())
@@ -909,6 +980,11 @@ impl Host {
             }),
             "fetch" => self.fetch(id, json, bytes, false),
             "stream" => self.fetch(id, json, bytes, true),
+            "listen" => self.listen(id, context, json),
+            "listen.close" => self.doors.close(json),
+            "answer" => self.doors.begin(json),
+            "answer.part" => self.doors.part(json, bytes),
+            "answer.end" => self.doors.finish(json),
             "close" => self.close(json),
             "taken" => self.taken(json),
             "exec" => self.exec(id, context, json, bytes),
@@ -1076,6 +1152,20 @@ impl Host {
         Ok(())
     }
 
+    fn listen(&self, id: u32, context: Context, json: &str) -> Result<(), String> {
+        let Some(address) = self.gate.listen(json)? else {
+            self.answered(id, Ok(Delivery::value(Value::Null)));
+            return Ok(());
+        };
+        if context.stopping {
+            return Err(refused_while_stopping("tx.listen"));
+        }
+        self.doors
+            .open(id, address, self.post.clone(), self.stop.as_ref())?;
+        self.expect();
+        Ok(())
+    }
+
     fn play(&self, id: u32, json: &str, bytes: Option<Vec<u8>>) -> Result<(), String> {
         let request = AudioRequest::parse(json)?;
         self.gate.audio()?;
@@ -1133,7 +1223,9 @@ mod tests {
             Context, Delivery, Effect, Gate, Grant, MALFORMED, Origins, Outcome, PluginInfo,
             Target, UNKNOWN, unprovided,
         },
+        doors::Doors,
         flow::{Arrival, Flow},
+        network::{Network, Reception},
         sleep::Clock,
         stop::Stop,
     };
@@ -1166,6 +1258,11 @@ mod tests {
         Output::new(Arc::new(Unplugged))
     }
 
+    fn doors() -> Doors {
+        let network = Arc::new(Network::new(Reception::default()));
+        Doors::new(network, Arc::new(|_| ()), "plugin")
+    }
+
     fn timed(grant: Grant, clock: Clocked) -> Host {
         Host::new(
             Gate::new(grant, Target::Desktop),
@@ -1174,7 +1271,7 @@ mod tests {
             None,
             clock,
             None,
-            unplugged(),
+            (unplugged(), doors()),
         )
     }
 
@@ -1204,7 +1301,7 @@ mod tests {
                 stopping: Arc::clone(&stopping),
                 identity: Identity::default(),
             }),
-            unplugged(),
+            (unplugged(), doors()),
         );
         let _key = host.during(Context {
             key: true,
@@ -1446,7 +1543,7 @@ mod tests {
             None,
             still(),
             None,
-            unplugged(),
+            (unplugged(), doors()),
         );
         let _key = host.during(Context {
             key: true,
@@ -1471,7 +1568,7 @@ mod tests {
         assert_eq!(host.request(0, "taken", "[9, 3]", None), None);
         let refused = r#"{"url":"http://127.0.0.1:1/"}"#;
         assert_eq!(host.request(7, "stream", refused, None), None);
-        assert_eq!(host.request(0, "taken", "[7, 3]", None), None);
+        assert!(host.request(0, "taken", "[7, 3]", None).is_some());
         assert_eq!(host.request(0, "close", "7", None), None);
         assert_eq!(
             host.effects(),
@@ -1493,6 +1590,39 @@ mod tests {
                 return completion.outcome;
             }
         }
+    }
+
+    #[test]
+    fn what_a_listener_is_not_asked_well_is_refused_and_a_malformed_address_is_null() {
+        let host = host(Grant::default());
+        for kind in ["listen.close", "answer", "answer.part", "answer.end"] {
+            assert_eq!(
+                host.request(0, kind, "not json", None),
+                Some(MALFORMED.to_owned()),
+                "{kind}"
+            );
+        }
+        assert_eq!(host.request(1, "listen", "\"localhost:80\"", None), None);
+        let told = host.ready().expect("it is answered");
+        assert_eq!(told.outcome, Ok(Delivery::value(Value::Null)));
+        assert!(!host.outstanding());
+    }
+
+    #[test]
+    fn what_the_plugin_takes_makes_room_once() {
+        let host = host(Grant::default());
+        let tap = Arc::new(Tap::default());
+        host.arrivals.borrow_mut().open(1, Arc::clone(&tap));
+        tap.arrived(3);
+        let part = Delivery {
+            bytes: Some(vec![0; 3]),
+            ..Delivery::value(Value::Null)
+        };
+        host.post.post(Arrival::new(1, Flow::Part, Ok(part)));
+        assert!(host.ready().is_some());
+        assert_eq!(host.request(0, "taken", "[1, 3]", None), None);
+        assert_eq!(tap.held.load(Ordering::SeqCst), 0);
+        assert!(host.request(0, "taken", "[1, 0]", None).is_some());
     }
 
     #[test]

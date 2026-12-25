@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use serde_json::{Map, Value, json};
 
 use crate::{ADDRESS_BOUND, Offer, Plugin, address, stop::refused_while_stopping};
@@ -47,6 +49,7 @@ pub struct Grant {
     pub browse: bool,
     pub storage: Option<String>,
     pub fetch: Origins,
+    pub listen: Origins,
     pub images: Origins,
     pub exec: Vec<String>,
     pub audio: bool,
@@ -448,6 +451,37 @@ impl Gate {
         }
     }
 
+    pub fn listen(&self, json: &str) -> Result<Option<SocketAddr>, String> {
+        let asked = serde_json::from_str::<String>(json).ok();
+        let address = asked
+            .filter(|text| !text.contains('%'))
+            .and_then(|text| text.parse().ok());
+        address
+            .map(|address| self.covered(address).map(|()| address))
+            .transpose()
+    }
+
+    fn covered(&self, address: SocketAddr) -> Result<(), String> {
+        if self.target == Target::Web {
+            return Err(unprovided(
+                "listen",
+                ", because a browser cannot accept connections",
+            ));
+        }
+        let allowed = match &self.grant.listen {
+            Origins::Any => true,
+            Origins::Listed(listed) if listed.is_empty() => return Err(refused("listen")),
+            Origins::Listed(listed) => listed.iter().any(|listed| listed.parse() == Ok(address)),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(format!(
+                "tx.listen is refused: {address} is not an address the plugin declared"
+            ))
+        }
+    }
+
     fn running(&self, member: &str, program: &str) -> Result<(), String> {
         if self.target == Target::Web {
             return Err(format!(
@@ -617,7 +651,8 @@ pub struct Completion {
 #[cfg(test)]
 mod tests {
     use super::{
-        Context, ExecRequest, FetchRequest, Gate, Grant, MALFORMED, SpawnRequest, Target, origin,
+        Context, ExecRequest, FetchRequest, Gate, Grant, MALFORMED, Origins, SpawnRequest, Target,
+        origin, refused,
     };
 
     #[test]
@@ -657,6 +692,57 @@ mod tests {
             );
         }
         assert_eq!(Gate::new(granted, Target::Desktop).spawn("cat"), Ok(()));
+    }
+
+    #[test]
+    fn listening_is_refused_outside_what_was_declared_and_always_on_the_web() {
+        let quoted = |text: &str| format!("{text:?}");
+        let any = Grant {
+            listen: Origins::Any,
+            ..Grant::default()
+        };
+        let listed = Grant {
+            listen: Origins::Listed(vec![String::from("0.0.0.0:80"), String::from("[::1]:80")]),
+            ..Grant::default()
+        };
+        let gate = |grant: &Grant| Gate::new(grant.clone(), Target::Desktop);
+        assert_eq!(
+            gate(&any).listen(&quoted("127.0.0.1:0")),
+            Ok("127.0.0.1:0".parse().ok())
+        );
+        assert_eq!(
+            gate(&listed).listen(&quoted("[0:0::1]:80")),
+            Ok("[::1]:80".parse().ok())
+        );
+        for other in ["127.0.0.1:80", "0.0.0.0:81", "[::]:80"] {
+            assert_eq!(
+                gate(&listed).listen(&quoted(other)),
+                Err(format!(
+                    "tx.listen is refused: {other} is not an address the plugin declared"
+                ))
+            );
+        }
+        assert_eq!(
+            gate(&Grant::default()).listen(&quoted("127.0.0.1:80")),
+            Err(refused("listen"))
+        );
+        assert_eq!(
+            Gate::new(any.clone(), Target::Web).listen(&quoted("127.0.0.1:80")),
+            Err(String::from(
+                "tx.listen is refused: this target does not provide the listen capability, because a browser cannot accept connections"
+            ))
+        );
+        for json in [
+            "4",
+            "{",
+            r#""localhost:80""#,
+            r#""[fe80::1%1]:80""#,
+            r#""127.0.0.1""#,
+        ] {
+            for target in [Target::Desktop, Target::Web] {
+                assert_eq!(Gate::new(any.clone(), target).listen(json), Ok(None));
+            }
+        }
     }
 
     #[test]
