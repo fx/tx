@@ -44,8 +44,12 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         cancelled,
     ),
     (
-        "useLive stops while an Activity hides its component, and starts again without what was asked before",
+        "useLive stops while an Activity hides its component, and starts again with one load at a time",
         rested,
+    ),
+    (
+        "useLive takes a reload from a layout effect, when mounted and when the deps change, as part of the load that follows",
+        eager,
     ),
     (
         "useLive closes the connection of a silent tx.fetch stream",
@@ -53,10 +57,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     ),
 ];
 
-const FACE: &str = r#"import { Activity, useState } from "react";
+const FACE: &str = r#"import { Activity, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { useLive } from "tx:web";
-type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible" };
+type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible"; eager?: boolean };
 const loads: (PromiseWithResolvers<unknown> & { id: string })[] = [];
 const watches: ReturnType<typeof stub>[] = [];
 const renders: unknown[][] = [];
@@ -87,11 +91,16 @@ const watching = (id: string) => () => {
   throwing();
   return watches.at(-1)?.promise;
 };
-const Probe = ({ id, watched, source }: Given) => {
+const Probe = ({ id, watched, source, eager }: Given) => {
   const own = { load: loading(id), ...(watched && { watch: watching(id) }), ...source };
   const { value = "-", error = "-", reload } = useLive(own as never, [id]);
   renders.push([id, value, String(error)]);
   Object.assign(globalThis, { reload });
+  useLayoutEffect(() => {
+    if (eager) {
+      reload();
+    }
+  }, [id, eager, reload]);
   return <>{String(value)} {String(error)}</>;
 };
 export default () => {
@@ -360,12 +369,30 @@ fn cancelled(context: &mut Context<'_>) -> Result<(), String> {
 
 fn rested(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = open(context)?;
-    face.step("reload()", ["2 -", "aaa", "a0"])?;
     let shown = |mode: &str| format!("set({{ mounted: true, watched: true, mode: \"{mode}\" }})");
+    face.step("reload()", ["2 -", "aaa", "a0"])?;
     face.step(&shown("hidden"), ["", "aaa", "a1"])?;
-    face.step(&shown("visible"), ["2 -", "aaaa", "a1 a0"])?;
-    face.step("load(-2).resolve(\"late\")", ["2 -", "aaaa", "a1 a0"])?;
+    face.step(&shown("visible"), ["2 -", "aaa", "a1 a0"])?;
+    face.step("load().resolve(3)", ["3 -", "aaaa", "a1 a0"])?;
     face.step("load().resolve(4)", ["4 -", "aaaa", "a1 a0"])?;
+    face.step("reload()", ["4 -", "aaaaa", "a1 a0"])?;
+    face.step(&shown("hidden"), ["", "aaaaa", "a1 a0"])?;
+    face.step("load().resolve(\"late\")", ["", "aaaaa", "a1 a0"])?;
+    face.step(&shown("visible"), ["4 -", "aaaaaa", "a1 a0 a0"])?;
+    face.step("load().resolve(5)", ["5 -", "aaaaaa", "a1 a0 a0"])?;
+    face.quiet()
+}
+
+fn eager(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true, eager: true })", ["- -", "a", ""])?;
+    face.step("load().resolve(1)", ["1 -", "a", ""])?;
+    face.step(
+        "set({ id: \"b\", mounted: true, eager: true })",
+        ["- -", "ab", ""],
+    )?;
+    face.step("load().resolve(2)", ["2 -", "ab", ""])?;
+    face.step("reload()", ["2 -", "abb", ""])?;
     face.quiet()
 }
 

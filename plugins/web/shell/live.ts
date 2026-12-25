@@ -10,6 +10,7 @@ interface Source<T> {
 }
 
 interface Turn<T> {
+  readonly ask: () => void;
   readonly state: () => State<T>;
   readonly start: (changed: () => void) => () => void;
 }
@@ -67,35 +68,37 @@ const following = (watch: () => Promise<Watched>, ask: () => void): Following =>
   return { open, close };
 };
 
-export const living = <T>(source: Source<T>, latest: { current: () => void }): Turn<T> => {
+export const living = <T>(source: Source<T>): Turn<T> => {
   const { watch } = source;
   let state: State<T> = { value: undefined, error: undefined };
+  let tell = (): void => undefined;
+  let [wanted, running, again] = [false, false, false];
+  const show = (next: State<T>): void => {
+    if (wanted) {
+      state = next;
+      tell();
+    }
+  };
+  const run = async (): Promise<void> => {
+    [running, again] = [true, false];
+    try {
+      show({ value: await source.load(), error: undefined });
+    } catch (error) {
+      show({ value: state.value, error });
+    }
+    running = false;
+    if (again) {
+      run();
+    }
+  };
+  const ask = (): void => {
+    again = wanted;
+    if (again && !running) {
+      run();
+    }
+  };
   const start = (changed: () => void): (() => void) => {
-    let [wanted, running, again] = [true, false, false];
-    const show = (next: State<T>): void => {
-      if (wanted) {
-        state = next;
-        changed();
-      }
-    };
-    const run = async (): Promise<void> => {
-      [running, again] = [true, false];
-      try {
-        show({ value: await source.load(), error: undefined });
-      } catch (error) {
-        show({ value: state.value, error });
-      }
-      running = false;
-      if (again) {
-        run();
-      }
-    };
-    const ask = (): void => {
-      again = wanted;
-      if (again && !running) {
-        run();
-      }
-    };
+    [tell, wanted] = [changed, true];
     const follower = watch && following(() => watch.call(source), ask);
     const look = (): void => {
       if (shown()) {
@@ -106,7 +109,6 @@ export const living = <T>(source: Source<T>, latest: { current: () => void }): T
       }
     };
     const unwatch = watching(look);
-    latest.current = ask;
     ask();
     if (shown()) {
       follower?.open();
@@ -117,5 +119,5 @@ export const living = <T>(source: Source<T>, latest: { current: () => void }): T
       follower?.close();
     };
   };
-  return { state: () => state, start };
+  return { ask, start, state: () => state };
 };

@@ -1,5 +1,12 @@
 import type * as Declared from "tx:web";
-import { type ReactNode, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { go, inside } from "./links.ts";
 import { living } from "./live.ts";
 import { Notice } from "./notice.tsx";
@@ -33,8 +40,11 @@ const pages: typeof Declared.pages = (patterns) => {
 };
 
 const useLive: typeof Declared.useLive = (source, deps) => {
-  const latest = useRef((): void => undefined);
-  const turn = useMemo(() => living(source, latest), deps);
+  const turn = useMemo(() => living(source), deps);
+  const latest = useRef(turn.ask);
+  useInsertionEffect(() => {
+    latest.current = turn.ask;
+  }, [turn]);
   const { value, error } = useSyncExternalStore(turn.start, turn.state);
   const reload = useCallback(() => latest.current(), []);
   return { value, error, reload };
