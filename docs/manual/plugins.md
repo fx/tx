@@ -49,7 +49,7 @@ tx marketplace add fx/tx
 
 It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command, as `web` does, is listed too, and opens as a diagnostic saying so.
 
-It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages.
+It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages. The launcher has a face too: open the address `tx web` prints, and it lists your other plugins that have a face. Type to narrow, move with Up and Down, and press Enter or click to open one.
 
 `tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. A new installation needs `tx` 3.5.0 or later. `tx` 3.4 keeps the version it has, with the launcher alone: `tx update` then reports that `tx` does not know a capability, and updates `tx` itself. Run it once more to update the marketplace.
 
@@ -1688,7 +1688,7 @@ tx web
 | `--listen <ip:port>` | Serve on this address. Port 0 picks a free one. |
 | `--host <name>` | Also answer requests for this host name. Give it once for each name. |
 
-- `/` leads to the first plugin with a face that declares `home`. With none, it lists the faces.
+- `/` leads to the first plugin with a face that declares `home`: the launcher of the standard marketplace, unless a plugin of a marketplace whose name sorts before it claims `home` too. With none, it lists the faces.
 - `/notes` is the face of the plugin `notes`, and `/notes/tag/red` the same face with the arguments `tag` and `red`.
 - Ctrl+K, or ⌘K on a Mac, opens a palette in every face. It lists the [commands](#plugins-and-commands) of the open face, and then all plugins with a face. Type to narrow both, move with Up and Down, press Enter or click to choose, and Escape to close it. It works in a face that failed too. A face that uses the key itself keeps it.
 - An approval, a removal or an update counts within 2 seconds, with no restart. Only a new version of `web` itself needs `tx web` to be started again.

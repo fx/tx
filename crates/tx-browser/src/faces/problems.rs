@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use super::{Context, Web, added, fixtures, scenarios::Scenario};
+use super::{Context, Web, added, fixtures, launcher, scenarios::Scenario};
 use crate::fixtures::write;
 
 const UPDATED: &str = "web was updated. Stop tx web and start it again.";
@@ -23,6 +23,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "a page that fails to load or to draw says that web was updated, once it was",
         updated,
+    ),
+    (
+        "a launcher that needs a newer web than the one running is shown with the browser's message and what to do",
+        behind,
     ),
 ];
 
@@ -176,5 +180,37 @@ fn updated(context: &mut Context<'_>) -> Result<(), String> {
         &mut context,
         "/broken",
         &["This page failed while it was drawn.", "Inner", UPDATED],
+    )
+}
+
+fn behind(context: &mut Context<'_>) -> Result<(), String> {
+    let web = Web::bare(context.executable, context.repository)?;
+    let mut context = Context {
+        executable: context.executable,
+        repository: context.repository,
+        browser: context.browser,
+        web: &web,
+    };
+    let mut face = context.open("/launcher")?;
+    let checked = "fetch(\"/-/check/launcher\").then((answer) => answer.json())";
+    face.becomes(checked, &json!({ "updated": false }))?;
+    let root = launcher::bare(web.root.path());
+    write(
+        &root.join("plugins/launcher/web/face.tsx"),
+        b"import { later } from \"tx:web\";\nexport default later;\n",
+    )?;
+    write(&root.join("plugins/web/later.ts"), b"export {};\n")?;
+    fixtures::git(&root, &["add", "--all"])?;
+    fixtures::git(&root, &["commit", "--quiet", "-m", "later"])?;
+    face.becomes(checked, &json!({ "updated": true }))?;
+    face.close()?;
+    shows(
+        &mut context,
+        "/",
+        &[
+            UNLOADED,
+            "SyntaxError: The requested module 'tx:web' does not provide an export named 'later'",
+            UPDATED,
+        ],
     )
 }

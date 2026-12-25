@@ -1,6 +1,7 @@
 mod current;
 mod fixtures;
 mod globals;
+mod launcher;
 mod live;
 mod origin;
 mod palette;
@@ -124,6 +125,12 @@ impl Web {
         }
         current::write_cloned(executable, written)?;
         Self::over(executable, root, [open, guarded])
+    }
+
+    fn bare(executable: &Path, repository: &Path) -> Result<Self, String> {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        launcher::write_bare(executable, repository, root.path())?;
+        Self::over(executable, root, [Origin::start()?, Origin::start()?])
     }
 
     fn over(
@@ -353,6 +360,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         problems::SCENARIOS,
         current::SCENARIOS,
         palette::SCENARIOS,
+        launcher::SCENARIOS,
         live::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,

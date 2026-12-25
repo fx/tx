@@ -78,7 +78,7 @@ fn the_repository_s_web_server_declares_what_serving_and_relaying_need_and_nothi
 }
 
 #[test]
-fn the_repository_s_versions_name_the_last_commits_before_web_and_before_its_relay() {
+fn the_repository_s_versions_name_the_last_commits_before_web_its_relay_and_the_launcher_s_face() {
     let manifest = standard();
     assert!(unsatisfied(&manifest, "3.4.0").is_some());
     assert_eq!(unsatisfied(&manifest, "3.5.0"), None);
@@ -100,6 +100,11 @@ fn the_repository_s_versions_name_the_last_commits_before_web_and_before_its_rel
     assert_eq!(
         offered,
         [
+            (
+                String::from("1.2.0"),
+                "4c0816c8ab308158f040933e1a7225757479f415",
+                false
+            ),
             (
                 String::from("1.1.0"),
                 "bd4a829159f75fe6844d1606786a6e782070651c",
