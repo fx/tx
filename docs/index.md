@@ -70,7 +70,7 @@
 | 0096 | [Vendor React](changes/0096-vendor-react.md) | [Web Faces](specs/web-faces/) | complete | 0095 |
 | 0097 | [Serve Web Faces](changes/0097-serve-web-faces.md) | [Web Faces](specs/web-faces/) | complete | 0085, 0086, 0087, 0090, 0095, 0096 |
 | 0098 | [Relay Requests of Web Faces](changes/0098-relay-requests-of-web-faces.md) | [Web Faces](specs/web-faces/) | complete | 0094, 0097 |
-| 0099 | [Keep Open Pages Current](changes/0099-keep-open-pages-current.md) | [Web Faces](specs/web-faces/) | draft | 0097, 0098 |
+| 0099 | [Keep Open Pages Current](changes/0099-keep-open-pages-current.md) | [Web Faces](specs/web-faces/) | complete | 0097, 0098 |
 | 0100 | [Find and Write Faces](changes/0100-find-and-write-faces.md) | [Web Faces](specs/web-faces/) | draft | 0095, 0096, 0098, 0099 |
 | 0101 | [Select Past Unknown Capabilities](changes/0101-select-past-unknown-capabilities.md) | [Updates](specs/updates/) | complete | 0058 |
 

@@ -2018,6 +2018,52 @@ echo "Bearer $TOKEN" | tx web credential set https://api.example.com
 
 A credential can be used, for anything the token allows and without seeing it, by every face the server serves and by whoever can [reach the server](#who-can-reach-the-server), as long as some served face may reach its origin: its plugin, or a provider it uses, declares that origin or `true` for `fetch`. It does not matter which plugin the token was meant for. Give a token no more rights than your faces need.
 
+### Update on a push
+
+A server that others use can take an update as soon as it is pushed, with nobody running `tx update` on its machine. The sender of the push has to know a secret. Make one, keep it to give to the sender, and store it on the server:
+
+```sh
+openssl rand -hex 32 > hook-secret
+tx web hook set < hook-secret
+```
+
+| Command | What it does |
+|---|---|
+| `tx web hook set` | Store what standard input holds as the secret, in place of an earlier one. |
+| `tx web hook remove` | Remove the secret. Nothing can then be updated this way. |
+
+The secret is 16 to 256 characters of printable ASCII without a space. There is one for all marketplaces, and a change counts for the next request, with no restart. `tx web` never shows it. Like a [credential](#credentials), it is stored unencrypted, and `tx marketplace remove tx` removes it.
+
+A `POST` to `/-/hook/<marketplace>` then updates that marketplace, under the name `tx marketplace list` shows. For a GitHub repository, add a webhook with these settings:
+
+- **Payload URL:** `https://faces.example.com/-/hook/my-plugins`
+- **Content type:** either
+- **Secret:** the content of `hook-secret`
+- **Events:** just the push event
+
+GitHub signs each request with the secret. Any other sender can send the secret itself:
+
+```sh
+curl --request POST --header "Authorization: Bearer $(cat hook-secret)" https://faces.example.com/-/hook/my-plugins
+```
+
+The answer comes once the update has ended:
+
+| Status | What it means |
+|---|---|
+| 200 | The marketplace is up to date. The answer is JSON: `commit` is what is installed now, `moved` whether that changed, and `detail`, when present, what to know about it, such as a plugin that is now withheld. |
+| 403 | The secret is missing or wrong, or none is set. |
+| 404 | No marketplace of that name is installed. |
+| 409 | The marketplace is a local directory, which has nothing to update. |
+| 413 | The body is over 1 MiB. |
+| 502 | The update was blocked or failed, for the reason in the answer. |
+
+- What the request says does not matter: the marketplace moves to what `tx update` would move it to. Every push therefore causes an update, whatever its branch.
+- It approves nothing. A plugin that now declares more is withheld until you run `tx marketplace approve` on the server.
+- A sender may give up waiting before the update has ended. GitHub does so after 10 seconds. The update goes on.
+- Open pages show their notice within a few seconds after the update.
+- The sender has to reach the server. The next section says how to let it in.
+
 ### Who can reach the server
 
 `tx web` has no sign-in. Whoever can reach its address can open every face, and can read the files of every marketplace that has one, the source of its other plugins included. They can also make requests to every origin a served face may reach, with the [credential](#credentials) you set for it. All faces share one origin, so each can do in the browser what any other can, reading [stored values](#requests-and-stored-values) included. Install a plugin with a face only if you trust it with that.
@@ -2029,6 +2075,8 @@ To let others in, put a proxy with a sign-in and TLS in front of `tx web`, and l
 ```sh
 tx web --host faces.example.com
 ```
+
+A sender of [pushes](#update-on-a-push) cannot sign in. Let the proxy pass requests for addresses that begin with `/-/hook/` without a sign-in, and nothing else. They need the secret instead.
 
 ## Web deployments
 
