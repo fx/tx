@@ -838,7 +838,7 @@ fn drawn(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 
 const TURN: [char; 4] = ['◐', '◓', '◑', '◒'];
 const TURNING_FOR: Duration = Duration::from_secs(3);
-const UNAMBIGUOUS: u128 = 375;
+const SHORTEST_THREE_TURNS: u128 = 250;
 const SAMPLED: Duration = Duration::from_millis(20);
 const STILL_FOR: Duration = Duration::from_secs(1);
 const SETTLING: Duration = Duration::from_millis(300);
@@ -850,31 +850,58 @@ fn phase(glyph: char) -> Option<usize> {
     TURN.iter().position(|turn| *turn == glyph)
 }
 
-fn forward(from: char, to: char, elapsed: u128) -> bool {
+fn forward(from: char, to: char, elapsed: Option<u128>) -> bool {
     match (phase(from), phase(to)) {
         (Some(from), Some(to)) => {
             let step = (to + TURN.len() - from) % TURN.len();
-            step == 1 || step == 2 || (step == 3 && elapsed >= UNAMBIGUOUS)
+            step == 1
+                || step == 2
+                || (step == 3 && elapsed.is_none_or(|elapsed| elapsed >= SHORTEST_THREE_TURNS))
         }
         _ => false,
     }
 }
 
-fn timeline(seen: &[(u128, char, u64)]) -> String {
+struct Sight {
+    glyph: char,
+    seen: u128,
+    drawn_after: Option<u128>,
+    frame: u64,
+}
+
+fn onward(seen: &[Sight]) -> bool {
+    seen.windows(2).all(|pair| match pair {
+        [from, to] => forward(
+            from.glyph,
+            to.glyph,
+            from.drawn_after.map(|after| to.seen - after),
+        ),
+        _ => false,
+    })
+}
+
+fn timeline(seen: &[Sight]) -> String {
     seen.iter()
-        .map(|(at, glyph, drawn)| format!("{glyph} at {at} ms (frame {drawn})"))
+        .map(|sight| {
+            format!(
+                "{} at {} ms (frame {})",
+                sight.glyph, sight.seen, sight.frame
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, String> {
+fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<Sight>, String> {
     let started = Instant::now();
-    let mut seen: Vec<(u128, char, u64)> = Vec::new();
-    let shown = |seen: &[(u128, char, u64)]| {
+    let mut seen: Vec<Sight> = Vec::new();
+    let mut sampled = None;
+    let shown = |seen: &[Sight]| {
         TURN.iter()
-            .all(|glyph| seen.iter().any(|(_, held, _)| held == glyph))
+            .all(|glyph| seen.iter().any(|sight| sight.glyph == *glyph))
     };
     while started.elapsed() < TURNING_FOR && !shown(&seen) {
+        let sampling = started.elapsed().as_millis();
         let screen = page
             .screen()?
             .ok_or("nothing is drawn while the spinner turns")?;
@@ -891,9 +918,15 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, Str
             .and_then(|row| row.chars().next())
             .filter(|glyph| phase(*glyph).is_some())
             .ok_or_else(|| format!("the spinner's cell holds no spinner: {:?}", screen.text))?;
-        if seen.last().map(|(_, held, _)| *held) != Some(glyph) {
-            seen.push((started.elapsed().as_millis(), glyph, drawn));
+        if seen.last().map(|sight| sight.glyph) != Some(glyph) {
+            seen.push(Sight {
+                glyph,
+                seen: started.elapsed().as_millis(),
+                drawn_after: sampled,
+                frame: drawn,
+            });
         }
+        sampled = Some(sampling);
         thread::sleep(SAMPLED);
     }
     if !shown(&seen) {
@@ -903,11 +936,7 @@ fn turns(page: &mut Page<'_>, views: &str) -> Result<Vec<(u128, char, u64)>, Str
             TURNING_FOR.as_millis()
         ));
     }
-    let onward = seen.windows(2).all(|pair| match pair {
-        [(before, from, _), (after, to, _)] => forward(*from, *to, after - before),
-        _ => false,
-    });
-    if !onward {
+    if !onward(&seen) {
         return Err(format!("the spinner turned backward: {}", timeline(&seen)));
     }
     Ok(seen)
@@ -3260,4 +3289,65 @@ fn paged(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let outcome = unentered(context);
     context.deployment.offer(&[])?;
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sight, onward};
+
+    const BETWEEN_SAMPLES: u128 = 23;
+
+    fn sights(timeline: &[(char, u128)]) -> Vec<Sight> {
+        timeline
+            .iter()
+            .enumerate()
+            .map(|(index, (glyph, seen))| Sight {
+                glyph: *glyph,
+                seen: *seen,
+                drawn_after: (index > 0).then(|| seen - BETWEEN_SAMPLES),
+                frame: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_first_glyph_drawn_long_before_it_was_seen_turns_onward() {
+        for timeline in [
+            [('◓', 25), ('◐', 48), ('◓', 73), ('◑', 220), ('◒', 321)],
+            [('◒', 3), ('◑', 39), ('◒', 177), ('◐', 278), ('◓', 420)],
+            [('◑', 2), ('◓', 25), ('◑', 96), ('◒', 200), ('◐', 302)],
+            [('◐', 3), ('◒', 40), ('◐', 111), ('◓', 204), ('◑', 332)],
+        ] {
+            assert!(onward(&sights(&timeline)), "{timeline:?}");
+        }
+    }
+
+    #[test]
+    fn a_spinner_that_turns_backward_is_refused() {
+        assert!(!onward(&sights(&[
+            ('◐', 0),
+            ('◒', 125),
+            ('◑', 250),
+            ('◓', 375),
+        ])));
+    }
+
+    #[test]
+    fn one_step_back_amid_steps_onward_is_refused() {
+        assert!(!onward(&sights(&[
+            ('◐', 0),
+            ('◓', 125),
+            ('◑', 250),
+            ('◓', 375),
+            ('◑', 500),
+            ('◒', 625),
+        ])));
+    }
+
+    #[test]
+    fn three_steps_at_once_need_the_time_of_two_whole_ones() {
+        let jump = |seen| sights(&[('◐', 0), ('◓', 125), ('◐', seen)]);
+        assert!(onward(&jump(352)));
+        assert!(!onward(&jump(351)));
+    }
 }
