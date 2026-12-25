@@ -497,6 +497,36 @@ const bounded = async (): Promise<void> => {
 };
 const refused = (label: string, url: string): Promise<void> =>
   tx.fetch({ url, stream: true }).then((response) => show(label, `${response.status}`), failed(label));
+const narrowed = async (): Promise<void> => {
+  const [here, there] = [base.slice(0, -1), other.slice(0, -1)];
+  const outside = `${base}ECHO/refused`;
+  const ungiven = `Error: tx.fetch is refused: ${here} is not one of the origins given for this request`;
+  const shapeless = "TypeError: tx.fetch expects request.origins to be an array of origins";
+  const cases: [string, unknown, string, string?][] = [
+    [`${base}ECHO`, [here], "200"],
+    [outside, [there], ungiven],
+    [outside, [], ungiven],
+    [outside, [here, `${here}/`], "TypeError: tx.fetch expects request.origins[1] to be an http or https origin with nothing after the host and port"],
+    [outside, here, shapeless],
+    [outside, { 0: here, length: 1 }, shapeless],
+    [outside, null, shapeless],
+    ["https://undeclared.example/", ["https://undeclared.example"], "Error: tx.fetch is refused: https://undeclared.example is not an origin the plugin declared"],
+    [`${other}ECHO`, [there.replace("localhost", "LocalHost")], `Error: tx.fetch failed: the request to ${other}ECHO failed`],
+    ["http://127.0.0.1/", ["http://127.0.0.1:80"], "Error: tx.fetch failed: the request to http://127.0.0.1/ failed", "BAD METHOD"],
+    [`${base}LEAVING`, [here], `Error: tx.fetch failed: the response to ${base}LEAVING is a redirect, and tx.fetch on the web follows no redirect`],
+  ];
+  const wrong: string[] = [];
+  for (const stream of [false, true]) {
+    for (const [url, origins, wanted, method = "GET"] of cases) {
+      const answer = await tx.fetch({ url, method, origins: origins as string[], stream }).then((response) => {
+        if ("close" in response) response.close();
+        return `${response.status}`;
+      }, String);
+      if (!answer.startsWith(wanted)) wrong.push(`${url} ${stream} ${JSON.stringify(origins)} gave ${answer}`);
+    }
+  }
+  show("narrowed", wrong.join("; ") || `${cases.length} cases as wanted, plain and streamed`);
+};
 tx.mount({
   view: () => {
     if (seen[seen.length - 1] !== taken) seen.push(taken);
@@ -528,6 +558,7 @@ tx.mount({
     if (key.key === "u") return refused("undeclared", "https://undeclared.example/");
     if (key.key === "x") return refused("blocked", `${other}ECHO`);
     if (key.key === "r") return refused("bounced", `${base}BOUNCE`);
+    if (key.key === "g") return narrowed().catch(failed("narrowed"));
   },
 });
 "#;
@@ -1778,7 +1809,7 @@ impl Deployment {
     pub fn stream(&self, origin: &str, other: &str) -> Result<(), String> {
         let streamed = self.marketplace(STREAMED);
         let manifest = json!({ "plugins": [
-            { "name": "streamer", "entry": "index.ts", "capabilities": { "fetch": [origin, other] } },
+            { "name": "streamer", "entry": "index.ts", "capabilities": { "fetch": [origin, other, "http://127.0.0.1"] } },
             { "name": "unstreamed", "entry": "unstreamed.ts" },
         ] });
         write(
@@ -1798,6 +1829,7 @@ impl Deployment {
             .replace("DROPPED", crate::server::DROPPED.trim_start_matches('/'))
             .replace("ECHO", crate::server::ECHO.trim_start_matches('/'))
             .replace("BOUNCE", crate::server::BOUNCE.trim_start_matches('/'))
+            .replace("LEAVING", crate::server::LEAVING.trim_start_matches('/'))
             .replace("BURST", crate::server::BURST.trim_start_matches('/'))
             .replace("RELEASE", crate::server::RELEASE.trim_start_matches('/'));
         write(&streamed.join("index.ts"), plugin.as_bytes())?;

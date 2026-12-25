@@ -5,7 +5,7 @@
 Add `origins` to a `fetch` request: the origins that one request may reach, out of those the plugin is approved for. The host holds the URL and every redirect it follows to them. Implements the `origins` rules of [Plugin System: Capabilities](../specs/plugin-system/index.md#capabilities), which now also state what happens to a request's credentials when a redirect changes origin.
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0065, 0073
 
 ## Motivation
@@ -56,10 +56,10 @@ This is one pull request. The rule lives in shared code, and neither target adds
 
 ## Tasks
 
-- [ ] Desktop and web: `origins` on a `fetch` request
-  - [ ] Check its shape in the isolate, and its origins in the shared gate, for the URL on both targets and for each redirect on the desktop, with tests on both
-  - [ ] Declare it in `plugins/api/tx.d.ts`
-  - [ ] Describe it in the `fetch` section of `docs/manual/plugins.md`, with the headers dropped when a redirect changes origin and the advice for a credential in any other header
+- [x] Desktop and web: `origins` on a `fetch` request
+  - [x] Check its shape in the isolate, and its origins in the shared gate, for the URL on both targets and for each redirect on the desktop, with tests on both
+  - [x] Declare it in `plugins/api/tx.d.ts`
+  - [x] Describe it in the `fetch` section of `docs/manual/plugins.md`, with the headers dropped when a redirect changes origin and the advice for a credential in any other header
 
 ## Open Questions
 

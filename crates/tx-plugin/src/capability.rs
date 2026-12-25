@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 
 use serde_json::{Map, Value, json};
+use url::Url;
 
 use crate::{ADDRESS_BOUND, Offer, Plugin, address, stop::refused_while_stopping};
 
@@ -210,6 +211,7 @@ pub struct FetchRequest {
     pub method: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+    pub origins: Origins,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,6 +244,19 @@ pub(crate) fn optional(value: &Value, key: &str) -> Result<Option<String>, Strin
     }
 }
 
+fn narrowed(value: &Value) -> Result<Origins, String> {
+    let Some(given) = value.get("origins") else {
+        return Ok(Origins::Any);
+    };
+    let mut origins = Vec::new();
+    for element in given.as_array().ok_or(MALFORMED)? {
+        if let Ok(url) = Url::parse(element.as_str().ok_or(MALFORMED)?) {
+            origins.push(url.origin().ascii_serialization());
+        }
+    }
+    Ok(Origins::Listed(origins))
+}
+
 impl FetchRequest {
     pub fn parse(json: &str, bytes: Option<Vec<u8>>) -> Result<Self, String> {
         let value: Value = serde_json::from_str(json).map_err(|_| MALFORMED.to_owned())?;
@@ -262,6 +277,7 @@ impl FetchRequest {
             method,
             headers,
             body,
+            origins: narrowed(&value)?,
         })
     }
 }
@@ -433,7 +449,7 @@ impl Gate {
         self.grant.response.unwrap_or(RESPONSE_BOUND)
     }
 
-    pub fn fetch(&self, url: &str, origin: Option<&str>) -> Result<(), String> {
+    pub fn fetch(&self, url: &str, origin: Option<&str>, within: &Origins) -> Result<(), String> {
         if self.grant.fetch.is_empty() {
             return Err(refused("fetch"));
         }
@@ -442,13 +458,17 @@ impl Gate {
                 "tx.fetch is refused: {url:?} is not an absolute http or https URL without credentials"
             ));
         };
-        if self.grant.fetch.allows(origin) {
-            Ok(())
-        } else {
-            Err(format!(
+        if !self.grant.fetch.allows(origin) {
+            return Err(format!(
                 "tx.fetch is refused: {origin} is not an origin the plugin declared"
-            ))
+            ));
         }
+        if !within.allows(origin) {
+            return Err(format!(
+                "tx.fetch is refused: {origin} is not one of the origins given for this request"
+            ));
+        }
+        Ok(())
     }
 
     pub fn listen(&self, json: &str) -> Result<Option<SocketAddr>, String> {
@@ -828,6 +848,11 @@ mod tests {
             "{}",
             r#"{"url": "u", "method": 1}"#,
             r#"{"url": "u", "headers": {"a": 1}}"#,
+            r#"{"url": "u", "origins": null}"#,
+            r#"{"url": "u", "origins": "https://example.com"}"#,
+            r#"{"url": "u", "origins": {"0": "https://example.com"}}"#,
+            r#"{"url": "u", "origins": ["https://example.com", null]}"#,
+            r#"{"url": "u", "origins": [1]}"#,
         ] {
             assert_eq!(FetchRequest::parse(json, None).err(), malformed, "{json}");
         }
@@ -859,5 +884,90 @@ mod tests {
                 .map(|request| request.headers),
             Ok(vec![(String::from("a"), String::from("b"))])
         );
+    }
+
+    #[test]
+    fn a_request_without_origins_is_unlimited_and_an_empty_list_allows_nothing() {
+        let origins = |rest: &str| {
+            FetchRequest::parse(&format!(r#"{{"url": "u"{rest}}}"#), None)
+                .map(|request| request.origins)
+        };
+        assert_eq!(origins(""), Ok(Origins::Any));
+        assert_eq!(
+            origins(r#", "origins": []"#),
+            Ok(Origins::Listed(Vec::new()))
+        );
+        assert_eq!(
+            origins(
+                r#", "origins": ["https://API.Example.com:443", "http://example.com:80", "http://[0:0::1]:8080", "https://example.com:80", "https://1.2.3.400"]"#
+            ),
+            Ok(Origins::Listed(
+                [
+                    "https://api.example.com",
+                    "http://example.com",
+                    "http://[::1]:8080",
+                    "https://example.com:80",
+                ]
+                .map(String::from)
+                .to_vec()
+            ))
+        );
+    }
+
+    #[test]
+    fn given_origins_are_checked_after_the_grant_and_only_narrow_it() {
+        let declared = "https://api.example.com";
+        let other = "https://other.example.net";
+        let listed = |origin: &str| Origins::Listed(vec![origin.to_owned()]);
+        let gate = |fetch: Origins, target: Target| {
+            Gate::new(
+                Grant {
+                    fetch,
+                    ..Grant::default()
+                },
+                target,
+            )
+        };
+        let narrow = |origin: &str| {
+            Err(format!(
+                "tx.fetch is refused: {origin} is not one of the origins given for this request"
+            ))
+        };
+        for target in [Target::Desktop, Target::Web] {
+            let ungranted = gate(Origins::default(), target);
+            let one = gate(listed(declared), target);
+            let any = gate(Origins::Any, target);
+            for within in [Origins::Any, listed(other), Origins::default()] {
+                assert_eq!(
+                    ungranted.fetch(other, Some(other), &within),
+                    Err(refused("fetch"))
+                );
+                assert_eq!(
+                    any.fetch("/relative", None, &within),
+                    Err(String::from(
+                        "tx.fetch is refused: \"/relative\" is not an absolute http or https URL without credentials"
+                    ))
+                );
+                assert_eq!(
+                    one.fetch(other, Some(other), &within),
+                    Err(format!(
+                        "tx.fetch is refused: {other} is not an origin the plugin declared"
+                    ))
+                );
+            }
+            for gate in [one, any] {
+                assert_eq!(gate.fetch(declared, Some(declared), &Origins::Any), Ok(()));
+                assert_eq!(
+                    gate.fetch(declared, Some(declared), &listed(declared)),
+                    Ok(())
+                );
+                for within in [listed(other), Origins::default()] {
+                    assert_eq!(
+                        gate.fetch(declared, Some(declared), &within),
+                        narrow(declared)
+                    );
+                }
+            }
+        }
     }
 }

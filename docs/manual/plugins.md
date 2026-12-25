@@ -1003,14 +1003,33 @@ interface FetchRequest {
   headers?: Record<string, string>;
   body?: string | Uint8Array;
   stream?: boolean;
+  origins?: readonly string[];
 }
 ```
 
 `tx.fetch` sends an HTTP request to one of the declared origins — `scheme://host` with an optional port and nothing after it — or, when `fetch` is declared as `true`, to [any `http` or `https` origin](#any-origin), and resolves with `status`, `headers` (names in lower case, repeated values joined with `, `), `bytes` and `text` (the body decoded as UTF-8), whatever the status. `method` defaults to `GET`. A request to any other origin is refused before anything is sent. `tx` sends only what you put in the request: no cookies, no stored credentials, no identifying headers. On the desktop a redirect is followed only while it stays within the declared origins, which for `true` is every `http` or `https` origin, up to ten times; on the web no redirect is followed and a redirecting response is a failed request. On the web the browser's cross-origin rules also apply, and a request the browser blocks is a failed request. A refused, blocked or failed request, or a response over the plugin's [response bound](#memory-and-response-bounds) — 4 MiB unless it declares its own — rejects.
 
+`origins` limits one request to some of the origins the plugin may reach:
+
+```ts
+const response = await tx.fetch({
+  url: "https://api.example.com/items",
+  headers: { "x-api-key": key },
+  origins: ["https://api.example.com"],
+});
+```
+
+- It only narrows. Each entry is written as a `fetch` origin in the manifest is, and an origin the plugin did not declare is still refused when `origins` names it.
+- The URL is checked before anything is sent and, on the desktop, so is every redirect. A URL or a redirect that leads elsewhere rejects with an error naming the origin, and nothing is sent there. On the web a redirect still fails.
+- An empty list refuses every URL. Leave `origins` out to allow every origin the plugin may reach.
+- The case of the host and a default port written out make no difference: `https://API.example.com:443` is `https://api.example.com`.
+- An `origins` that is not an array, or an entry that is not an origin, rejects with a `TypeError`.
+
+When a redirect changes origin, `tx` drops the `authorization`, `cookie` and `proxy-authorization` headers. Every other header goes along, because `tx` cannot know that one such as `x-api-key` holds a credential. Give a request that carries a credential in any other header that credential's own origin alone in `origins`, as above.
+
 #### Streamed responses
 
-A body worth showing before it has all arrived — a model's answer, a log, an event stream — can be asked for as a stream with `stream: true`. It needs nothing beyond the `fetch` declaration, and every rule above applies to it unchanged: the declared origins, the redirects, what is sent, the browser's cross-origin rules, resolving whatever the status, and rejecting a request that is refused, blocked or fails before its headers arrive.
+A body worth showing before it has all arrived — a model's answer, a log, an event stream — can be asked for as a stream with `stream: true`. It needs nothing beyond the `fetch` declaration, and every rule above applies to it unchanged: the declared origins, `origins`, the redirects, what is sent, the browser's cross-origin rules, resolving whatever the status, and rejecting a request that is refused, blocked or fails before its headers arrive.
 
 ```ts
 interface FetchStream {

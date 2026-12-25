@@ -609,14 +609,16 @@ impl Page {
                     .take(3)
                     .collect::<Vec<_>>()
                     .join("/");
-                self.gate.fetch(&request.url, Some(&origin)).map(|()| {
-                    Fetched {
-                        status: 200,
-                        headers: Vec::new(),
-                        bytes: b"fetched".to_vec(),
-                    }
-                    .delivery()
-                })
+                self.gate
+                    .fetch(&request.url, Some(&origin), &request.origins)
+                    .map(|()| {
+                        Fetched {
+                            status: 200,
+                            headers: Vec::new(),
+                            bytes: b"fetched".to_vec(),
+                        }
+                        .delivery()
+                    })
             }),
         };
         Completion {

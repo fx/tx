@@ -3,6 +3,7 @@ use std::{
     fmt,
     future::{Future, poll_fn},
     io::{self, Read, Write},
+    mem,
     os::unix::process::CommandExt,
     pin::pin,
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
@@ -30,8 +31,8 @@ use serde_json::{Value, json};
 
 use crate::capability::{
     Completion, Context, Delivery, Effect, ExecRequest, FetchRequest, Fetched, Gate, HOPS,
-    MALFORMED, MARKETPLACES, OUTPUT_BOUND, Outcome, PluginInfo, SpawnRequest, UNKNOWN, is_redirect,
-    joined, listing, optional, origin, text, too_large, unowned, unprovided,
+    MALFORMED, MARKETPLACES, OUTPUT_BOUND, Origins, Outcome, PluginInfo, SpawnRequest, UNKNOWN,
+    is_redirect, joined, listing, optional, origin, text, too_large, unowned, unprovided,
 };
 use crate::{
     Failure, Listener,
@@ -194,8 +195,17 @@ fn send(client: &Client, hop: &Hop) -> reqwest::Result<Response> {
 
 pub(crate) type Check<'a> = &'a (dyn Fn(&Url) -> Result<(), String> + Sync);
 
-fn gated(gate: &Gate) -> impl Fn(&Url) -> Result<(), String> + Sync + '_ {
-    |url| gate.fetch(url.as_str(), desktop_origin(url.as_str()).as_deref())
+fn gated<'a>(
+    gate: &'a Gate,
+    within: &'a Origins,
+) -> impl Fn(&Url) -> Result<(), String> + Sync + 'a {
+    move |url| {
+        gate.fetch(
+            url.as_str(),
+            desktop_origin(url.as_str()).as_deref(),
+            within,
+        )
+    }
 }
 
 fn next(
@@ -294,13 +304,14 @@ fn failed(first: &str) -> String {
     format!("tx.fetch failed: the request to {first} failed")
 }
 
-fn fetch(client: &Client, gate: &Gate, request: FetchRequest) -> Outcome {
+fn fetch(client: &Client, gate: &Gate, mut request: FetchRequest) -> Outcome {
+    let within = mem::take(&mut request.origins);
     let (first, mut hop) = begin(request)?;
     for _ in 0..=HOPS {
         let response = reason(send(client, &hop), &failed(&first))?;
         let status = response.status().as_u16();
         match located(status, response.headers()) {
-            Some(location) => hop = next(&gated(gate), hop, status, &location, &first)?,
+            Some(location) => hop = next(&gated(gate, &within), hop, status, &location, &first)?,
             None => return received(response, &first, gate.response()),
         }
     }
@@ -446,11 +457,12 @@ impl Stream<'_> {
         self.part(Flow::Part, Ok(piece.delivery()));
     }
 
-    async fn flow(&self, client: &reqwest::Client, request: FetchRequest) -> Result<(), Sent> {
+    async fn flow(&self, client: &reqwest::Client, mut request: FetchRequest) -> Result<(), Sent> {
+        let within = mem::take(&mut request.origins);
         let (first, hop) = begin(request).map_err(shut)?;
         let Some(reached) = self
             .tap
-            .until(reached(client, &gated(self.gate), &first, hop))
+            .until(reached(client, &gated(self.gate, &within), &first, hop))
             .await
         else {
             return Ok(());
@@ -1187,8 +1199,11 @@ impl Host {
         streamed: bool,
     ) -> Result<(), String> {
         let request = FetchRequest::parse(json, bytes)?;
-        self.gate
-            .fetch(&request.url, desktop_origin(&request.url).as_deref())?;
+        self.gate.fetch(
+            &request.url,
+            desktop_origin(&request.url).as_deref(),
+            &request.origins,
+        )?;
         if streamed {
             self.stream(id, request);
             return Ok(());

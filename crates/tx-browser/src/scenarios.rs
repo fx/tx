@@ -141,7 +141,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         launched,
     ),
     (
-        "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, a body of 64 MiB nobody reads at first stops the page asking the browser for more at the held bound and is then read whole, a body sent one byte at a time stops it at the held chunks and is then read whole too, closing, leaving the loop, a failure and F8 close a stream paused there, a connection dropped there rejects the next step with nothing held delivered, a connection dropped behind a chunk not yet delivered rejects the step that waits, a stream is refused off its origins, across origins and through a redirect, and the demonstration streams its source and closes it while it waits",
+        "a streamed response resolves at its headers and shows each piece before the next is written, a chunk that arrives during a resume waits for the next one, leaving the loop, a sleep-based close and F8 close the connection the server sees, a body of 64 MiB nobody reads at first stops the page asking the browser for more at the held bound and is then read whole, a body sent one byte at a time stops it at the held chunks and is then read whole too, closing, leaving the loop, a failure and F8 close a stream paused there, a connection dropped there rejects the next step with nothing held delivered, a connection dropped behind a chunk not yet delivered rejects the step that waits, a stream is refused off its origins, across origins and through a redirect, a request given origins of its own is held to them, plain and streamed, with nothing sent when it is refused, and the demonstration streams its source and closes it while it waits",
         streamed,
     ),
     (
@@ -3003,6 +3003,17 @@ fn refusing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String>
     let blocked = displays(page, "blocked:", "tx.fetch failed: the request to")?;
     page.key(&letter("r").down)?;
     let bounced = displays(page, "bounced:", "tx.fetch on the web follows no redirect")?;
+    page.key(&letter("g").down)?;
+    let narrowed = displays(page, "narrowed:", "11 cases as wanted, plain and streamed")?;
+    if server
+        .requests()
+        .iter()
+        .any(|path| path.ends_with("/refused") || path == server::LEFT)
+    {
+        return Err(String::from(
+            "a refused request was sent, or a redirect was followed",
+        ));
+    }
     server.reset();
     page.key(&letter("w").down)?;
     page.shows("opened: 200")?;
@@ -3013,6 +3024,7 @@ fn refusing(page: &mut Page<'_>, server: &Server) -> Result<Vec<String>, String>
         undeclared,
         blocked,
         bounced,
+        narrowed,
         format!(
             "F8 while the loop waited on a silent server closed the connection, the server having sent {} bytes of body",
             reloaded.sent

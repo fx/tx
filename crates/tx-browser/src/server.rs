@@ -19,7 +19,10 @@ const ENDLESS: [&str; 4] = [
     "/tools/tx/marketplaces/fixtures/huge/big.png",
     FLOOD,
 ];
-pub const REDIRECTS: [(&str, &str); 4] = [
+pub const LEAVING: &str = "/tools/tx/capability/leaving";
+pub const LEFT: &str = "/tools/tx/capability/left";
+pub const REDIRECTS: [(&str, &str); 5] = [
+    (LEAVING, LEFT),
     (
         "/tools/tx/marketplaces/fixtures/moved/index.ts",
         "/tools/tx/marketplaces/elsewhere/index.ts",
