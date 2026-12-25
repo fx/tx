@@ -415,7 +415,8 @@ fn located(method: &Method, uri: &Uri, head: &[u8]) -> Option<String> {
     if path == "*" && *method != Method::OPTIONS {
         return None;
     }
-    Some(path.to_owned())
+    let root = if path.starts_with('?') { "/" } else { "" };
+    Some(format!("{root}{path}"))
 }
 
 fn coded(headers: &HeaderMap) -> bool {
