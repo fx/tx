@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::support::{PATIENCE, Running, Sandbox, git, standard};
 
 pub const CLOSED: &str = "default-src 'none'; frame-ancestors 'none'";
+const LAST_WORDS: Duration = Duration::from_secs(5);
 pub const IMPORT_MAP: &str = "<script type=\"importmap\">";
 const WEB: &str = r#"{"name": "web", "entry": "./plugins/web/index.ts", "capabilities": {"listen": true, "marketplaces": true, "fetch": true, "storage": true, "memory": 256}}"#;
 
@@ -32,7 +33,10 @@ impl Reply {
         let end = bytes
             .windows(4)
             .position(|window| window == b"\r\n\r\n")
-            .expect("the end of the head");
+            .unwrap_or_else(|| {
+                let came = String::from_utf8_lossy(&bytes);
+                panic!("the reply ended before its head did, after {came:?}")
+            });
         let head = String::from_utf8(bytes[..end].to_vec()).expect("a head of text");
         let mut lines = head.split("\r\n");
         let status = lines
@@ -204,6 +208,25 @@ impl Web {
         assert_eq!(rest, "");
         let output = child.wait_with_output().expect("the server ends");
         String::from_utf8(output.stderr).expect("errors of text")
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        if thread::panicking()
+            && let Some(mut child) = self.child.0.take()
+        {
+            let started = Instant::now();
+            while started.elapsed() < LAST_WORDS && matches!(child.try_wait(), Ok(None)) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            drop(child.kill());
+            let mut printed = Vec::new();
+            drop(self.printed.read_to_end(&mut printed));
+            let printed = String::from_utf8_lossy(&printed);
+            let output = child.wait_with_output();
+            eprintln!("tx web printed {printed:?} and ended with {output:?}");
+        }
     }
 }
 
