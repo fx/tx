@@ -36,12 +36,13 @@ use crate::{
     chunk::CHUNK_BOUND,
     coding::Coding,
     flow::{Arrival, Flow},
+    gzip::{Gzip, PRESSED_BOUND, accepted},
     perform::{Post, Tap},
 };
 
 pub(crate) const HEAD_BOUND: usize = 64 * 1024;
 pub(crate) const HEADERS: usize = 4096;
-const SEPARATORS: usize = ": \r\n".len();
+pub(crate) const SEPARATORS: usize = ": \r\n".len();
 const READ: usize = 16 * 1024;
 const NOTHING: Feed = Feed::Sized(0);
 const OWNED: [&str; 7] = [
@@ -65,6 +66,7 @@ pub(crate) struct Opening {
     pub(crate) headers: HeaderMap,
     pub(crate) size: usize,
     pub(crate) form: Form,
+    pub(crate) gzip: bool,
 }
 
 pub(crate) enum Said {
@@ -132,6 +134,7 @@ pub(crate) struct Accepted {
     pub(crate) said: mpsc::UnboundedSender<Said>,
     pub(crate) over: Arc<AtomicBool>,
     pub(crate) place: Option<Place>,
+    pub(crate) gzip: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -169,6 +172,7 @@ struct Exchange {
     received: bool,
     old: bool,
     left: Option<u64>,
+    gzip: Option<Gzip>,
     stage: Stage,
     want: Want,
     end: End,
@@ -189,13 +193,34 @@ impl Exchange {
         }
     }
 
+    fn pressed(&mut self, bytes: Vec<u8>, last: bool) -> Vec<u8> {
+        let pressing = self.gzip.as_mut();
+        let Some(gzip) = pressing.filter(|_| last || !bytes.is_empty()) else {
+            return bytes;
+        };
+        let pressed = gzip.press(&bytes, last);
+        self.end = pressed.as_ref().map_or(End::Failed, |_| self.end);
+        pressed.unwrap_or_default()
+    }
+
+    fn push(&mut self, bytes: Vec<u8>) {
+        let bytes = self.pressed(bytes, self.want == Want::Nothing);
+        if !bytes.is_empty() {
+            self.unsent.fetch_add(bytes.len(), Ordering::SeqCst);
+            self.queue.push_back(Bytes::from_owner(Counted {
+                bytes,
+                unsent: Arc::clone(&self.unsent),
+            }));
+        }
+    }
+
     fn frame(&mut self) -> Poll<Option<Result<Frame<Bytes>, &'static str>>> {
         if self.end == End::Failed {
             return Poll::Ready(Some(Err("the answer failed")));
         }
         let bytes = self.queue.pop_front();
         let finished = self.want == Want::Nothing;
-        if finished && self.queue.is_empty() && (self.left.is_some() || bytes.is_none()) {
+        if finished && self.queue.is_empty() && (self.sized() || bytes.is_none()) {
             self.end = End::Ended;
         }
         match bytes {
@@ -220,24 +245,24 @@ impl Exchange {
             (false, Some(_)) => Want::Nothing,
             (false, None) => Want::Next,
         };
-        if !bytes.is_empty() {
-            self.unsent.fetch_add(bytes.len(), Ordering::SeqCst);
-            self.queue.push_back(Bytes::from_owner(Counted {
-                bytes,
-                unsent: Arc::clone(&self.unsent),
-            }));
-        }
+        self.push(bytes);
     }
 
     fn finish(&mut self) {
         if self.want != Want::Asked || self.left.is_some() {
             self.end = End::Failed;
+            return;
         }
         self.want = Want::Nothing;
+        self.push(Vec::new());
+    }
+
+    fn sized(&self) -> bool {
+        self.left.is_some() && self.gzip.is_none()
     }
 
     fn cut(&self) -> bool {
-        self.old && self.left.is_none() && self.stage >= Stage::Begun
+        self.old && !self.sized() && self.stage >= Stage::Begun
     }
 }
 
@@ -547,6 +572,7 @@ impl Wire {
             received,
             old: parts.version == Version::HTTP_10,
             left: None,
+            gzip: None,
             stage: Stage::Waiting,
             want: Want::Next,
             end: End::Unended,
@@ -558,6 +584,7 @@ impl Wire {
             said,
             over,
             place: Some(Arc::clone(&self.place)),
+            gzip: accepted(&parts.headers),
         };
         guest
             .accepting
@@ -621,6 +648,7 @@ impl Wire {
                     headers: HeaderMap::new(),
                     size: 0,
                     form: Form::Empty(None),
+                    gzip: false,
                 };
                 self.open(exchange, opening);
             }
@@ -632,10 +660,11 @@ impl Wire {
         exchange.reserved = opening.size;
         exchange.unsent.fetch_add(opening.size, Ordering::SeqCst);
         let mut headers = opening.headers;
+        let plain = !opening.gzip;
         exchange.left = match opening.form {
             Form::Empty(length) => {
                 exchange.want = Want::Nothing;
-                if let Some(length) = length {
+                if let Some(length) = length.filter(|_| plain) {
                     headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
                 }
                 Some(0)
@@ -646,9 +675,11 @@ impl Wire {
             }
             Form::Streamed => None,
         };
+        let bodied = exchange.want != Want::Nothing;
+        exchange.gzip = (opening.gzip && bodied).then(Gzip::new);
         let mut response = Response::new(Outgoing {
             wire: Some(Arc::clone(self)),
-            length: exchange.left,
+            length: exchange.left.filter(|_| exchange.sized()),
         });
         if opening.status.canonical_reason().is_none() {
             response
@@ -671,7 +702,11 @@ impl Wire {
         let mut state = self.state();
         let Some(exchange) = state.exchange.as_mut().filter(|exchange| {
             let unsent = exchange.unsent.load(Ordering::SeqCst);
-            let room = unsent == 0 || unsent.saturating_add(CHUNK_BOUND) <= bound;
+            let most = exchange
+                .gzip
+                .as_ref()
+                .map_or(CHUNK_BOUND, |_| PRESSED_BOUND);
+            let room = unsent == 0 || unsent.saturating_add(most) <= bound;
             exchange.stage == Stage::Headed && exchange.end == End::Unended && room
         }) else {
             return;

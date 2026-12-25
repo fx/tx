@@ -586,6 +586,7 @@ mod tests {
         chunk::CHUNK_BOUND,
         exchange::{Accepted, Form, Opening, Place, Said},
         flow::{Arrival, Flow},
+        gzip::{PRESSED_BOUND, noise},
         perform::{Post, QUEUED_BOUND},
         stop::{Stop, refused_while_stopping},
     };
@@ -690,6 +691,7 @@ mod tests {
             headers: HeaderMap::new(),
             size: 0,
             form: Form::Whole(length),
+            gzip: false,
         })
     }
 
@@ -699,6 +701,7 @@ mod tests {
             headers: HeaderMap::new(),
             size: 0,
             form: Form::Streamed,
+            gzip: false,
         })
     }
 
@@ -761,6 +764,48 @@ mod tests {
                 yield_now().await;
             }
             assert!(seen.unsent() <= bound - CHUNK_BOUND);
+            conversing.abort();
+        });
+    }
+
+    #[test]
+    fn what_compressing_made_stays_within_the_bound_while_the_client_reads_nothing() {
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let porter = porter(post, watched);
+        let bound = porter.reception.unsent;
+        run(async {
+            let (mut client, wire) = wired("GET / HTTP/1.1\r\nhost: a\r\n\r\n").await;
+            let seen = Arc::clone(&wire);
+            let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+            let begun = Said::Began(Opening {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                size: 0,
+                form: Form::Whole(1 << 40),
+                gzip: true,
+            });
+            accepted.said.send(begun).expect("it is answered");
+            asked(&arrivals, Flow::Take).await;
+            let piece = noise(CHUNK_BOUND);
+            loop {
+                let bytes = piece.clone();
+                let part = Said::Part { bytes, more: true };
+                accepted.said.send(part).expect("a piece is given");
+                settle().await;
+                assert!(seen.unsent() <= bound);
+                if arrivals.try_recv().is_err() {
+                    break;
+                }
+            }
+            assert!(seen.unsent() > bound - PRESSED_BOUND);
+            client.set_nonblocking(true).expect("it does not block");
+            let mut read = vec![0; 65536];
+            while arrivals.try_recv().is_err() {
+                let _ = client.read(&mut read);
+                yield_now().await;
+            }
+            assert!(seen.unsent() <= bound - PRESSED_BOUND);
             conversing.abort();
         });
     }
@@ -1088,6 +1133,7 @@ mod tests {
             headers: HeaderMap::new(),
             size: 0,
             form: Form::Empty(None),
+            gzip: false,
         })
     }
 

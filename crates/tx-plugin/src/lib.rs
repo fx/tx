@@ -20,6 +20,8 @@ mod exchange;
 mod failure;
 mod flow;
 #[cfg(not(target_family = "wasm"))]
+mod gzip;
+#[cfg(not(target_family = "wasm"))]
 mod marketplace;
 mod module;
 #[cfg(not(target_family = "wasm"))]

@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use flate2::{read::GzDecoder, write::GzDecoder as Decoding};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
@@ -987,6 +988,7 @@ const wrong: Record<string, () => unknown> = {
     return { body: bytes };
   },
   taking: () => ({ body: { [Symbol.asyncIterator]: () => { throw new Error("not taken"); } } }),
+  gzip: () => ({ gzip: 1 }),
   streamed: () => ({ status: 1, body: (async function* () { yield "x"; })() }),
 };
 const answer = (request: Incoming): any => wrong[request.url.split("/")[1]]();
@@ -1050,6 +1052,7 @@ fn an_answer_that_fails_is_one_failed_request_and_says_why_only_on_standard_erro
         ("detached", "GET", detached),
         ("shrunk", "GET", detached),
         ("taking", "GET", "Error: not taken"),
+        ("gzip", "GET", "the answer's gzip is not a boolean"),
         ("streamed", "GET", status),
     ] {
         client.send(format!(
@@ -1366,6 +1369,290 @@ fn tried(setting: Setting, tries: &Value) -> Vec<Value> {
 
 fn asking(address: &str) -> Value {
     json!({ "address": address, "answer": true })
+}
+
+const PRESSED: &str = r#"
+const text = "héllo, wörld 😀\n".repeat(20000);
+const bodies: Record<string, () => Answer["body"]> = {
+  none: () => undefined, text: () => text, bytes: () => new Uint8Array(200000).fill(120),
+  stream: () => (async function* () { yield "one"; yield ""; yield new Uint8Array([33]); })(),
+  silent: () => (async function* () {})(),
+};
+const extra: Record<string, Answer> = {
+  asked: { gzip: true }, unasked: {}, refused: { gzip: false },
+  named: { gzip: true, headers: { "Content-Encoding": "br" } },
+  varied: { gzip: true, headers: { vary: ["Origin", "x-one"] } },
+  covered: { gzip: true, headers: { vary: "Accept-Encoding, Origin" } },
+};
+const answer = (request: Incoming): Answer => {
+  const [, status, body, kind] = request.url.split("/");
+  const { headers, ...rest } = extra[kind];
+  const kept = {
+    "content-type": "text/plain", etag: '"1"', digest: "sha-256=x", "accept-ranges": "bytes",
+    "content-length": "7",
+  };
+  return { status: Number(status), body: bodies[body](), headers: { ...kept, ...headers }, ...rest };
+};
+"#;
+
+fn unpacked(bytes: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::new();
+    GzDecoder::new(bytes)
+        .read_to_end(&mut plain)
+        .expect("the body decodes to its end");
+    plain
+}
+
+fn offering(client: &mut Client, method: &str, path: &str, accept: Option<&str>) -> Response {
+    let accept = accept.map_or(String::new(), |accept| {
+        format!("accept-encoding: {accept}\r\n")
+    });
+    client.send(format!(
+        "{method} {path} HTTP/1.1\r\nhost: a\r\n{accept}\r\n"
+    ));
+    if method == "HEAD" {
+        client.head()
+    } else {
+        client.response()
+    }
+}
+
+fn described(response: &Response) -> Vec<String> {
+    let mut lines: Vec<String> = response
+        .head
+        .lines()
+        .filter(|line| !line.starts_with("date: ") && !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    lines.sort_unstable();
+    lines
+}
+
+#[test]
+fn an_answer_is_compressed_when_it_asks_for_it_and_the_client_accepts_it() {
+    let server = serving(PRESSED);
+    let mut client = server.connect();
+    let text = "héllo, wörld 😀\n".repeat(20000).into_bytes();
+    for (body, plain) in [
+        ("text", text),
+        ("bytes", vec![b'x'; 200_000]),
+        ("stream", b"one!".to_vec()),
+        ("silent", Vec::new()),
+    ] {
+        for accept in ["gzip", "br, *;q=0.1"] {
+            let path = format!("/200/{body}/asked");
+            let response = offering(&mut client, "GET", &path, Some(accept));
+            assert_eq!(response.header("content-encoding"), ["gzip"], "{body}");
+            assert_eq!(response.header("transfer-encoding"), ["chunked"], "{body}");
+            assert!(unpacked(&response.body) == plain, "{body}");
+            assert!(response.body.len() < plain.len().max(64), "{body}");
+        }
+        for (kind, accept, vary) in [
+            ("asked", None, vec!["accept-encoding"]),
+            ("asked", Some("br, gzip;q=0"), vec!["accept-encoding"]),
+            ("unasked", Some("gzip"), vec![]),
+            ("refused", Some("gzip"), vec![]),
+            ("named", Some("gzip"), vec![]),
+        ] {
+            let path = format!("/200/{body}/{kind}");
+            let response = offering(&mut client, "GET", &path, accept);
+            let coded = if kind == "named" { vec!["br"] } else { vec![] };
+            assert_eq!(response.header("content-encoding"), coded, "{path}");
+            assert_eq!(response.header("vary"), vary, "{path}");
+            assert!(response.body == plain, "{path}");
+        }
+    }
+    let empty = offering(&mut client, "GET", "/200/none/asked", Some("gzip"));
+    assert_eq!(empty.header("content-length"), ["0"]);
+    assert_eq!(empty.header("content-encoding"), Vec::<&str>::new());
+    assert_eq!(empty.header("vary"), ["accept-encoding"]);
+    server.end();
+}
+
+#[test]
+fn compressing_changes_only_the_headers_that_tell_of_it() {
+    let server = serving(PRESSED);
+    let mut client = server.connect();
+    for (kind, vary) in [
+        ("asked", vec!["vary: accept-encoding"]),
+        (
+            "varied",
+            vec!["vary: Origin", "vary: accept-encoding", "vary: x-one"],
+        ),
+        ("covered", vec!["vary: Accept-Encoding, Origin"]),
+    ] {
+        let path = format!("/200/text/{kind}");
+        let response = offering(&mut client, "GET", &path, Some("gzip"));
+        let mut expected = vec![
+            "HTTP/1.1 200 OK",
+            "accept-ranges: bytes",
+            "content-encoding: gzip",
+            "content-type: text/plain",
+            "digest: sha-256=x",
+            "etag: \"1\"",
+            "transfer-encoding: chunked",
+        ];
+        expected.extend(vary);
+        assert_eq!(described(&response), expected);
+    }
+    server.end();
+}
+
+#[test]
+fn an_answer_to_head_has_the_headers_of_the_compressed_one_and_some_are_never_compressed() {
+    let server = serving(PRESSED);
+    let mut client = server.connect();
+    for status in [200, 404] {
+        for body in ["none", "text", "bytes", "stream", "silent"] {
+            for accept in [None, Some("gzip")] {
+                let path = format!("/{status}/{body}/asked");
+                let get = offering(&mut client, "GET", &path, accept);
+                let head = offering(&mut client, "HEAD", &path, accept);
+                let mut expected = described(&get);
+                expected.retain(|line| line != "transfer-encoding: chunked");
+                assert_eq!(described(&head), expected, "{path} {accept:?}");
+                let coded = accept.is_some() && body != "none";
+                assert_eq!(head.header("content-encoding").len(), usize::from(coded));
+            }
+        }
+    }
+    for status in [204, 205, 304] {
+        for body in ["none", "text", "stream"] {
+            for method in ["GET", "HEAD"] {
+                let path = format!("/{status}/{body}/asked");
+                let response = offering(&mut client, method, &path, Some("gzip"));
+                assert_eq!(response.status, status);
+                assert_eq!(response.header("content-encoding"), Vec::<&str>::new());
+                assert_eq!(response.header("vary"), ["accept-encoding"]);
+                assert_eq!(response.body, b"");
+            }
+        }
+    }
+    server.end();
+}
+
+#[test]
+fn a_client_without_chunks_gets_a_compressed_body_that_ends_with_its_connection() {
+    let server = serving(PRESSED);
+    let mut client = server.connect();
+    client.send("GET /200/bytes/asked HTTP/1.0\r\naccept-encoding: gzip\r\n\r\n");
+    let head = client.head();
+    assert_eq!(head.header("transfer-encoding"), Vec::<&str>::new());
+    assert_eq!(head.header("content-encoding"), ["gzip"]);
+    assert_eq!(unpacked(&client.rest()), vec![b'x'; 200_000]);
+    server.end();
+}
+
+fn decoded(decoder: &mut Decoding<Vec<u8>>, chunk: &[u8]) -> Vec<u8> {
+    decoder.write_all(chunk).expect("the chunk decodes");
+    decoder.flush().expect("all of it is given");
+    std::mem::take(decoder.get_mut())
+}
+
+#[test]
+fn a_streamed_chunk_can_be_decoded_before_the_next_is_made() {
+    let server = serving(
+        r#"
+const answer = (request: Incoming): Answer => ({ gzip: true, body: (async function* () {
+  yield "one";
+  await gate("two").promise;
+  yield "";
+  yield new Uint8Array(100).fill(50);
+  await gate("three").promise;
+  if (request.url === "/failing") throw new Error("midway");
+  yield { bytes: new Uint8Array([51]), text: "?" };
+})() });"#,
+    );
+    let mut clients = ["/", "/failing"].map(|path| {
+        let mut client = server.connect();
+        client.send(format!(
+            "GET {path} HTTP/1.1\r\nhost: a\r\naccept-encoding: gzip\r\n\r\n"
+        ));
+        assert_eq!(client.head().header("content-encoding"), ["gzip"]);
+        let mut decoder = Decoding::new(Vec::new());
+        assert_eq!(decoded(&mut decoder, &client.chunk()), b"one");
+        (client, decoder)
+    });
+    assert_eq!(server.get("/open/two").status, 200);
+    for (client, decoder) in &mut clients {
+        assert_eq!(decoded(decoder, &client.chunk()), [50; 100]);
+    }
+    assert_eq!(server.get("/open/three").status, 200);
+    let [(mut whole, mut decoder), (mut failing, _)] = clients;
+    assert_eq!(decoded(&mut decoder, &whole.chunk()), b"3");
+    assert_eq!(decoded(&mut decoder, &whole.chunk()), b"");
+    decoder.try_finish().expect("the stream is complete");
+    assert_eq!(whole.chunk(), b"");
+    assert_eq!(whole.get("/open/two").status, 200);
+    assert_eq!(failing.rest(), b"");
+    assert!(server.line().ends_with("Error: midway"));
+    server.end();
+}
+
+#[test]
+fn a_large_chunk_is_compressed_only_as_far_as_the_client_reads() {
+    const SIZE: usize = 33 * 1024 * 1024;
+    const TAIL: usize = 1024 * 1024;
+    let server = serving(
+        r#"
+const block = new Uint8Array(65536);
+let state = 1;
+for (let at = 0; at < block.length; at += 1) {
+  state ^= state << 13;
+  state ^= state >>> 17;
+  state ^= state << 5;
+  block[at] = state >>> 8;
+}
+const large = new Uint8Array(33 * 1024 * 1024);
+for (let at = 0; at < large.length; at += block.length) large.set(block, at);
+const answer = (request: Incoming): Answer => {
+  if (request.url === "/block") return { body: block };
+  if (request.url === "/change") { large.fill(7, large.length - 1048576); return {}; }
+  void request.wait().then(log);
+  let given = false;
+  return { gzip: true, body: { [Symbol.asyncIterator]: () => ({
+    next: async () => {
+      if (given) return { done: true as const, value: undefined };
+      given = true;
+      return { done: false as const, value: large };
+    },
+    return: async () => { log("returned"); return { done: true as const, value: undefined }; },
+  }) } };
+};"#,
+    );
+    let block = server.get("/block").body;
+    let ask = || {
+        let mut client = server.connect();
+        client.send("GET / HTTP/1.1\r\nhost: a\r\naccept-encoding: gzip\r\n\r\n");
+        assert_eq!(client.head().header("content-encoding"), ["gzip"]);
+        client
+    };
+    let mut reading = ask();
+    let mut leaving = ask();
+    let first = leaving.chunk();
+    assert_eq!(
+        decoded(&mut Decoding::new(Vec::new()), &first),
+        block,
+        "the first piece"
+    );
+    drop(leaving);
+    assert_eq!(server.said(), json!("returned"));
+    assert_eq!(server.said(), json!("left"));
+    assert_eq!(server.get("/change").status, 200);
+    let mut body = Vec::new();
+    loop {
+        let chunk = reading.chunk();
+        if chunk.is_empty() {
+            break;
+        }
+        body.extend(chunk);
+    }
+    assert!(body.len() > SIZE - TAIL);
+    let mut expected = block.repeat(SIZE / block.len());
+    expected[SIZE - TAIL..].fill(7);
+    assert!(unpacked(&body) == expected);
+    assert_eq!(server.said(), json!("sent"));
+    server.end();
 }
 
 #[test]

@@ -284,6 +284,7 @@ interface Answer {
   status?: number;
   headers?: Readonly<Record<string, string | readonly string[]>>;
   body?: string | Uint8Array | AsyncIterable<string | Uint8Array | FetchChunk>;
+  gzip?: boolean;
 }
 
 interface Listener {

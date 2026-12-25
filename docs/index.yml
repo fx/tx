@@ -745,7 +745,7 @@ changes:
     path: changes/0090-compress-answers.md
     description: Let an answer to an HTTP request ask for its body to be compressed with gzip, streamed chunks included without delay
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0085"]
   - id: "0091"
     name: deliver-waiting-results-before-asking-again

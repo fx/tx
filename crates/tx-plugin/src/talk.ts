@@ -189,7 +189,7 @@ const answered = (wire: Wire, exchange: Exchange, answer: unknown): void => {
     exchange.streaming = { iterator, next: undefined };
     exchange.streaming.next = intrinsic.read(iterator, "next");
   }
-  const { status, headers, form, length, source, unsent } = wire.replies.reply(
+  const { status, headers, form, length, source, unsent, gzip } = wire.replies.reply(
     method,
     answer,
     body,
@@ -201,7 +201,7 @@ const answered = (wire: Wire, exchange: Exchange, answer: unknown): void => {
   if (iterator !== undefined && typeof exchange.streaming?.next !== "function") {
     throw new intrinsic.typeError("the iterator of the answer's body has no next function");
   }
-  const begun = intrinsic.orphan([id, status, headers, form, length], null);
+  const begun = intrinsic.orphan([id, status, headers, form, length, gzip], null);
   wire.notify("answer", intrinsic.stringify(begun));
   exchange.source = source;
   if (unsent) {

@@ -5,7 +5,7 @@
 Add `gzip` to the answer a plugin gives an HTTP request: the host compresses the body for a client that accepts it. Implements the compression rules of [Plugin System: Accepting Requests](../specs/plugin-system/index.md#accepting-requests).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0085
 
 ## Motivation
@@ -36,7 +36,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-The host compresses on the listener's own threads. It takes a chunk a piece at a time and takes the next piece only while the bound on unsent bytes, which counts what compressing produced, leaves room for what it may become; the rest stays in the plugin's memory. It flushes the compressor at the end of each chunk.
+The host compresses on the listener's own threads. It takes a chunk a piece at a time and takes the next piece only while the bound on unsent bytes, which counts what compressing produced, leaves room for what it may become; the rest stays in the plugin's memory. It flushes the compressor after each piece, and so at the end of each chunk, which leaves nothing taken and uncounted inside it.
 
 ### Decisions
 
@@ -49,7 +49,7 @@ The host compresses on the listener's own threads. It takes a chunk a piece at a
 
 ## Tasks
 
-- [ ] Desktop: `gzip`, with its declaration, its tests and the manual's account of it
+- [x] Desktop: `gzip`, with its declaration, its tests and the manual's account of it
 
 ## Open Questions
 
