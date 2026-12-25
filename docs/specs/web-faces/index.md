@@ -194,7 +194,7 @@ A page may connect only to its own server. The server sends a face's requests on
 - A request MUST reach only the origins that the face's plugin and the providers it uses, directly or in turn, declare for `fetch`, a redirect included. That is what approving the plugin showed. `origins` on the request narrows this further, as it does on the desktop.
 - A request in the name of a plugin whose face is not served MUST be refused, also from a page opened earlier.
 - The relay MUST NOT send on a request that a page of another site could have made, nor a `host` header from the face: the request names the host of the address that was checked.
-- When a face closes a response or its page goes away, the connection to the origin MUST be closed, at the latest when the origin begins to answer.
+- When a face closes a response or its page goes away, the connection to the origin MUST be closed, at the latest when the final response, redirects followed, begins or the request fails by itself.
 
 ### Credentials
 
