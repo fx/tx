@@ -4,6 +4,7 @@ import { file, type Installed, revision } from "./installed.ts";
 
 const MODULES = [
   "boundary.tsx",
+  "failure.ts",
   "links.ts",
   "main.tsx",
   "notice.tsx",

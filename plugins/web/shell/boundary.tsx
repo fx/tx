@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { said } from "./failure.ts";
 import { Notice } from "./notice.tsx";
 
 interface Given {
@@ -15,7 +16,7 @@ export class Boundary extends Component<Given, Failed> {
   override state: Failed = { detail: "" };
 
   override componentDidCatch(error: unknown, { componentStack }: ErrorInfo): void {
-    this.setState({ at: this.props.args, detail: `${String(error)}\n${componentStack ?? ""}` });
+    this.setState({ at: this.props.args, detail: `${said(error)}\n${componentStack ?? ""}` });
   }
 
   override render(): ReactNode {
