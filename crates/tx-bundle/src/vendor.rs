@@ -242,6 +242,17 @@ fn exported(code: &str) -> Vec<String> {
         .collect()
 }
 
+fn required(code: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for rest in code.split("require(\"").skip(1) {
+        let name = rest.split('"').next().unwrap_or_default().to_owned();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 fn stated(code: &str) -> Option<&str> {
     code.lines()
         .find_map(|line| line.strip_prefix("exports.version = \""))
@@ -273,6 +284,9 @@ fn inside(record: &Record, module: &Module, bytes: &[u8]) -> Vec<String> {
     let code = String::from_utf8_lossy(code);
     if exported(&code) != module.exports {
         problems.push("npm's code exports other names than the record".to_owned());
+    }
+    if required(&code) != module.needs {
+        problems.push("npm's code requires other modules than the record".to_owned());
     }
     if let Some(version) = stated(&code)
         && version != package.version
@@ -526,16 +540,16 @@ fn write(web: &Path, registry: &str) -> Result<Vec<String>, Failure> {
         let files = downloaded(&client, registry, package)?;
         published.0.insert(package.name.clone(), files);
     }
-    let mut files = Vec::new();
-    let preludes = record
-        .modules
-        .iter()
-        .map(|module| record.prelude(module))
-        .collect::<Result<Vec<_>, _>>()?;
-    for (module, prelude) in record.modules.iter_mut().zip(preludes) {
+    for module in &mut record.modules {
         let code = published.text(&module.package, &module.source)?;
+        module.needs = required(code);
         module.sha256 = hex(code.as_bytes());
         module.exports = exported(code);
+    }
+    let mut files = Vec::new();
+    for module in &record.modules {
+        let prelude = record.prelude(module)?;
+        let code = published.text(&module.package, &module.source)?;
         let text = format!("{prelude}{code}{}", epilogue(&module.exports));
         files.push((module.file.clone(), text.into_bytes()));
     }

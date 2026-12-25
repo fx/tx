@@ -17,7 +17,7 @@ use tx_bundle::{USAGE, run};
 
 const BULK: &str = "/-/npm/v1/security/advisories/bulk";
 const REACT: &str = "\"use strict\";\nexports.useState = function () {\n  exports.inner.held = 1;\n};\nexports.Fragment =\n  1;\nexports.version = \"1.0.0\";\n";
-const DOM: &str = "\"use strict\";\nvar React = require(\"react\");\nif (React)\n  exports.now = 1;\nelse exports.now = 2;\n  exports.now = 3;\nexports.now() == 3;\nexports.version = \"2.0.0\";";
+const DOM: &str = "\"use strict\";\nvar React = require(\"react\");\nvar Again = require(\"react\");\nif (React)\n  exports.now = 1;\nelse exports.now = 2;\n  exports.now = 3;\nexports.now() == 3;\nexports.version = \"2.0.0\";";
 const LICENCE: &str = "MIT License\n\nCopyright (c) Somebody\n";
 const STYLES: &str = "Copyright (c) Somebody Else\n";
 const REACT_TYPES: &str = "/// <reference path=\"global.d.ts\" />\n\nimport * as CSS from \"csstype\";\ndeclare const HELD: unique symbol;\nexport = React;\nexport as namespace React;\ndeclare namespace React {\n    export declare function useState(): void;\n    const declared: 1;\n}\n";
@@ -142,7 +142,7 @@ impl Place {
             "packages": [],
             "modules": [
                 { "file": "react/react.js", "name": "react", "package": "react", "source": "cjs/react.js", "needs": [], "sha256": "", "exports": [] },
-                { "file": "react/dom-client.js", "name": "dom/client", "package": "dom", "source": "cjs/dom.js", "needs": ["react"], "sha256": "", "exports": [] },
+                { "file": "react/dom-client.js", "name": "dom/client", "package": "dom", "source": "cjs/dom.js", "needs": [], "sha256": "", "exports": [] },
             ],
             "licence": { "file": "react/LICENSE", "packages": ["react", "dom"], "sha256": "" },
             "declarations": { "file": "types/react.d.ts", "packages": ["@types/react", "@types/react-dom", "csstype"], "sha256": "" },
@@ -272,6 +272,7 @@ impl Place {
 
 const BYTES: &str = "npm's code has another digest than the record";
 const NAMES: &str = "npm's code exports other names than the record";
+const NEEDS: &str = "npm's code requires other modules than the record";
 const BEFORE: &str = "what comes before npm's code is not what the record gives";
 const AFTER: &str = "what comes after npm's code is not what the record gives";
 const DIGEST: &str = "it has another digest than the record";
@@ -296,6 +297,8 @@ fn a_module_is_npms_file_between_a_prelude_and_an_epilogue() {
         place.record()["modules"][1]["exports"],
         json!(["now", "version"])
     );
+    assert_eq!(place.record()["modules"][0]["needs"], json!([]));
+    assert_eq!(place.record()["modules"][1]["needs"], json!(["react"]));
     assert_eq!(place.read("react/LICENSE"), LICENCE);
 }
 
@@ -406,6 +409,19 @@ fn a_name_lost_from_the_record_and_the_epilogue_together_is_found() {
         record["modules"][0]["exports"] = json!(["useState", "version"]);
     });
     place.found(&[("react/react.js", NAMES)]);
+}
+
+#[test]
+fn a_need_lost_from_the_record_and_the_prelude_together_is_found() {
+    let place = Place::vendored();
+    place.replace(
+        "react/dom-client.js",
+        "import $from_react from \"./react.js\";\n",
+        "",
+    );
+    place.replace("react/dom-client.js", "[\"react\", $from_react]", "");
+    place.edit(|record| record["modules"][1]["needs"] = json!([]));
+    place.found(&[("react/dom-client.js", NEEDS)]);
 }
 
 #[test]
@@ -553,12 +569,14 @@ fn a_package_without_what_the_record_asks_of_it_is_refused() {
     };
     place.publish_archive("dom", "2.0.0", &archive);
     place.refused("cjs/dom.js of dom is not text: invalid utf-8 sequence of 1 bytes from index 0");
-    place.edit(|record| record["modules"][1]["needs"] = json!(["preact"]));
+    let code = DOM.replace("require(\"react\")", "require(\"preact\")");
+    place.publish(
+        "dom",
+        "2.0.0",
+        &[("LICENSE", LICENCE), ("cjs/dom.js", &code)],
+    );
     place.refused("the record names no module preact");
-    place.edit(|record| {
-        record["modules"][1]["needs"] = json!([]);
-        record["modules"][1]["package"] = json!("preact");
-    });
+    place.edit(|record| record["modules"][1]["package"] = json!("preact"));
     place.refused("the record names no package preact");
 }
 
