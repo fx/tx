@@ -25,12 +25,13 @@ const EVERY: [&str; 8] = [
 
 fn alone() -> Sandbox {
     let sandbox = Sandbox::new();
-    let launcher = standard().join("plugins/launcher/index.ts");
-    let launcher = fs::read_to_string(launcher).expect("the launcher");
+    let [launcher, list] = ["index.ts", "list.ts"].map(|name| {
+        fs::read_to_string(standard().join("plugins/launcher").join(name)).expect("the launcher")
+    });
     sandbox.marketplace(
         "only",
         r#"{"name": "launcher", "entry": "index.ts", "home": true, "capabilities": {"plugins": true}}"#,
-        &[("index.ts", &launcher)],
+        &[("index.ts", &launcher), ("list.ts", &list)],
     );
     sandbox.approved("only");
     sandbox

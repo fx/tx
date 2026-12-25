@@ -1,5 +1,5 @@
 import { STATUS } from "./answers.ts";
-import { address, served } from "./catalog.ts";
+import { address, catalog } from "./catalog.ts";
 import { html } from "./documents.ts";
 import type { Installed, Plugin } from "./installed.ts";
 import { allowing } from "./policy.ts";
@@ -55,9 +55,8 @@ const face = (
         (name === "fetch" && used.some(({ capabilities }) => capabilities.includes(name))),
     ),
     styles: [...new Set([inside(shell, "shell/shell.css"), ...styles])],
-    shown: used
-      .filter(({ module }) => module !== "")
-      .map((user) => ({ name: user.name, face: served(installed, user) })),
+    shown: used.filter(({ module }) => module !== "").map(({ name }) => name),
+    catalog: catalog(installed),
   };
   const hash = base64(digest(Uint8Array.from(imports, (character) => character.charCodeAt(0))));
   return html({

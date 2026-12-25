@@ -1,8 +1,10 @@
 mod current;
 mod fixtures;
 mod globals;
+mod launcher;
 mod live;
 mod origin;
+mod palette;
 mod problems;
 mod requests;
 mod scenarios;
@@ -117,11 +119,26 @@ impl Web {
                 requests::write_asking(written, [&open, &guarded])?,
             ),
             ("living", live::write_living(written, &open)?),
+            ("choosing", palette::write_choosing(written)?),
         ] {
             added(executable, written, &marketplace, name)?;
         }
         current::write_cloned(executable, written)?;
-        let (child, address) = served(executable, written, "127.0.0.1:0")?;
+        Self::over(executable, root, [open, guarded])
+    }
+
+    fn bare(executable: &Path, repository: &Path) -> Result<Self, String> {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        launcher::write_bare(executable, repository, root.path())?;
+        Self::over(executable, root, [Origin::start()?, Origin::start()?])
+    }
+
+    fn over(
+        executable: &Path,
+        root: TempDir,
+        [open, guarded]: [Origin; 2],
+    ) -> Result<Self, String> {
+        let (child, address) = served(executable, root.path(), "127.0.0.1:0")?;
         Ok(Self {
             address,
             child: RefCell::new(child),
@@ -267,6 +284,63 @@ impl Face<'_> {
         Ok(())
     }
 
+    fn key(&mut self, name: &str, modifiers: u32) -> Result<(), String> {
+        let text = match name {
+            "Enter" => "\r",
+            _ if modifiers == 0 && name.chars().count() == 1 => name,
+            _ => "",
+        };
+        let upper = name.to_ascii_uppercase();
+        let code = match name {
+            "Enter" => 13,
+            "Escape" => 27,
+            "ArrowUp" => 38,
+            "ArrowDown" => 40,
+            _ => upper.chars().next().map_or(0, u32::from),
+        };
+        self.browser.key(
+            &self.session,
+            &json!({
+                "type": if text.is_empty() { "rawKeyDown" } else { "keyDown" },
+                "key": name, "text": text, "modifiers": modifiers, "windowsVirtualKeyCode": code,
+            }),
+        )
+    }
+
+    fn chosen(&mut self, wanted: &[&str]) -> Result<(), String> {
+        let tree = self.browser.call(
+            Some(&self.session),
+            "Accessibility.getFullAXTree",
+            &json!({}),
+        )?;
+        let nodes = tree["nodes"].as_array().ok_or("no accessibility tree")?;
+        let named = |id: &Value| {
+            nodes
+                .iter()
+                .find(|node| node["backendDOMNodeId"] == *id && node["role"]["value"] == "option")
+                .map(|node| node["name"]["value"].clone())
+        };
+        let chosen: Vec<_> = nodes
+            .iter()
+            .filter(|node| node["role"]["value"] == "combobox")
+            .filter_map(|node| node["properties"].as_array())
+            .flatten()
+            .filter(|property| property["name"] == "activedescendant")
+            .map(|property| named(&property["value"]["relatedNodes"][0]["backendDOMNodeId"]))
+            .collect();
+        if json!(chosen) == json!(wanted) {
+            return Ok(());
+        }
+        Err(format!(
+            "the row a screen reader is told of is {chosen:?}, not {wanted:?}"
+        ))
+    }
+
+    fn types(&mut self, text: &str) -> Result<(), String> {
+        text.chars()
+            .try_for_each(|character| self.key(&character.to_string(), 0))
+    }
+
     fn close(self) -> Result<(), String> {
         self.browser.close(&self.session)
     }
@@ -314,6 +388,8 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         globals::SCENARIOS,
         problems::SCENARIOS,
         current::SCENARIOS,
+        palette::SCENARIOS,
+        launcher::SCENARIOS,
         live::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,

@@ -49,6 +49,11 @@
     {
       "includes": ["plugins/web/sha256.ts"],
       "linter": { "rules": { "suspicious": { "noBitwiseOperators": "off" } } }
+    },
+    // The page of a face takes the component to show from its module's default export, as the web faces spec requires.
+    {
+      "includes": ["plugins/launcher/web/face.tsx"],
+      "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
     }
   ]
 }

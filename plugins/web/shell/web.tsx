@@ -7,11 +7,15 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { offer, type Slot } from "./commands.ts";
+import { subscribe } from "./events.ts";
 import { go, inside } from "./links.ts";
 import { living } from "./live.ts";
 import { Notice } from "./notice.tsx";
 import { page } from "./page.ts";
 import { address } from "./path.ts";
+import { plugins } from "./plugins.ts";
+import { demand } from "./refusal.ts";
 import { compiled, matched } from "./routes.ts";
 
 const href: typeof Declared.href = (args, plugin = page.plugin) => address(args, plugin);
@@ -51,4 +55,19 @@ const useLive: typeof Declared.useLive = (source, deps) => {
   return { value, error, reload };
 };
 
-export { href, navigate, pages, useLive };
+const usePlugins: typeof Declared.usePlugins = () => {
+  demand("plugins");
+  return useSyncExternalStore(subscribe, plugins);
+};
+
+const useCommands: typeof Declared.useCommands = (commands) => {
+  const slot = useRef<Slot>(undefined);
+  useLayoutEffect(() => {
+    const own = offer();
+    slot.current = own;
+    return own.withdraw;
+  }, []);
+  useLayoutEffect(() => slot.current?.replace(commands), [commands]);
+};
+
+export { href, navigate, pages, useCommands, useLive, usePlugins };

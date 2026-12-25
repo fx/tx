@@ -1,10 +1,11 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "tx": "^3.5.0",
   "plugins": [
     {
       "name": "launcher",
       "entry": "plugins/launcher/index.ts",
+      "web": { "module": "plugins/launcher/web/face.tsx", "styles": ["plugins/launcher/web/face.css"] },
       "description": "Lists the other installed plugins and opens the one you choose",
       "home": true,
       "capabilities": { "plugins": true }
@@ -17,6 +18,11 @@
     }
   ],
   "versions": [
+    {
+      "version": "1.2.0",
+      "ref": "4c0816c8ab308158f040933e1a7225757479f415",
+      "tx": "^3.5.0"
+    },
     {
       "version": "1.1.0",
       "ref": "bd4a829159f75fe6844d1606786a6e782070651c",

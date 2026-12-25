@@ -49,7 +49,7 @@ tx marketplace add fx/tx
 
 It holds `launcher`, which claims the [home screen](#the-home-screen): `tx` alone then opens on a list of your other plugins that declare an `entry`, with their descriptions. Type to narrow the list by name or description, move with Up and Down, press Enter to open the chosen plugin, and F9 to come back. Escape clears what you typed. A plugin that offers only a command, as `web` does, is listed too, and opens as a diagnostic saying so.
 
-It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages.
+It also holds `web`, whose command `tx web` serves plugins' [faces](#web-faces) as web pages. The launcher has a face too: open the address `tx web` prints, and it lists your other plugins that have a face. Type to narrow, move with Up and Down, and press Enter or click to open one.
 
 `tx` never adds this marketplace by itself, and treats it like any other: you approve what its plugins declare, `tx update` moves it forward, and `tx marketplace remove tx` removes it. A new installation needs `tx` 3.5.0 or later. `tx` 3.4 keeps the version it has, with the launcher alone: `tx update` then reports that `tx` does not know a capability, and updates `tx` itself. Run it once more to update the marketplace.
 
@@ -1688,8 +1688,9 @@ tx web
 | `--listen <ip:port>` | Serve on this address. Port 0 picks a free one. |
 | `--host <name>` | Also answer requests for this host name. Give it once for each name. |
 
-- `/` leads to the first plugin with a face that declares `home`. With none, it lists the faces.
+- `/` leads to the first plugin with a face that declares `home`: the launcher of the standard marketplace, unless a plugin of a marketplace whose name sorts before it claims `home` too. With none, it lists the faces.
 - `/notes` is the face of the plugin `notes`, and `/notes/tag/red` the same face with the arguments `tag` and `red`.
+- Ctrl+K, or ⌘K on a Mac, opens a palette in every face. It lists the [commands](#plugins-and-commands) of the open face, and then all plugins with a face. Type to narrow both, move with Up and Down, press Enter or click to choose, and Escape to close it. It works in a face that failed too. A face that uses the key itself keeps it.
 - An approval, a removal or an update counts within 2 seconds, with no restart. Only a new version of `web` itself needs `tx web` to be started again.
 - The open page of a face goes on with the version it was loaded with. After an update of its plugin, or of a plugin whose face it uses, it shows a notice with a button that loads it again, and so it does when one of them is no longer served. It never loads itself again, so nothing you typed is lost. A hidden page shows the notice when you come back to it. Edits in a local directory are not announced.
 - A plugin that is withheld, refused or asks for `sandbox` has a page that says so instead of its face.
@@ -1762,7 +1763,7 @@ When a face cannot be loaded or drawn, its page says why, with the file and line
 
 ### Links and pages
 
-A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses, and with [values that change elsewhere](#values-that-change-elsewhere):
+A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses, with [values that change elsewhere](#values-that-change-elsewhere), and with [plugins and commands](#plugins-and-commands):
 
 | Export | What it does |
 |---|---|
@@ -1770,6 +1771,8 @@ A plain `<a href>` is a link. A plain click on one to another address of the sam
 | `navigate(args, { plugin, replace }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. |
 | `pages(routes)` | Makes a face of one component for each pattern. |
 | `useLive(source, deps)` | Keeps a value [current](#values-that-change-elsewhere). |
+| `usePlugins()` | Lists the [installed plugins](#plugins-and-commands), and keeps the list current. Needs `plugins`. |
+| `useCommands(commands)` | Offers [commands](#plugins-and-commands) in the palette. |
 
 ```tsx
 import { href, navigate, pages } from "tx:web";
@@ -1814,7 +1817,7 @@ A face has a global `tx` with the members a plugin has, so a module shared with 
 | `tx.sleep(ms)` | [Waits](#waiting). |
 | `tx.browse(url)` | Opens a new tab, for an address [links](#links) allow. Needs `browse`. |
 | `tx.clipboard.write(text)` | Copies text, over plain HTTP too. Needs `clipboard`. |
-| `tx.plugins.list()` | Lists the installed plugins. Needs `plugins`. |
+| `tx.plugins.list()` | Lists the installed plugins. Needs `plugins`. [`usePlugins`](#plugins-and-commands) keeps the list current. |
 | `tx.plugins.open(name)` | Goes to that plugin's face, with no arguments. Needs `plugins`. |
 | `tx.fetch(request)` | Sends an HTTP request [through the server](#requests-and-stored-values). Needs `fetch`, declared by the plugin or by a provider it uses. |
 | `tx.storage` | Keeps values [in this browser](#requests-and-stored-values). Needs `storage`. |
@@ -1932,6 +1935,45 @@ export default Room;
 - List in `deps` every value `load` and `watch` use, as for `useEffect`. An array or object made anew in each render is a change every time, so list strings and numbers.
 - The stream is closed when the page is hidden, the component goes or `deps` change, and opened again when it is wanted. If you open streams yourself, call `close()` on each one you no longer read.
 - A browser opens only six connections to a plain-HTTP server, over all its tabs. Each shown page holds one, and one more for each `watch`. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
+
+### Plugins and commands
+
+The hook `useCommands` of `tx:web` offers commands in the [palette](#serve-faces), and `usePlugins` gives what is installed:
+
+```tsx
+import { useState } from "react";
+import { href, useCommands, usePlugins } from "tx:web";
+
+const Overview = () => {
+  const [all, setAll] = useState(false);
+  const plugins = usePlugins();
+  useCommands([
+    { name: all ? "Show faces only" : "Show every plugin", run: () => setAll(!all) },
+    { name: "Print", run: () => print() },
+  ]);
+  return (
+    <ul>
+      {plugins
+        .filter(({ face }) => all || face)
+        .map(({ name, face }) => (
+          <li key={name}>{face ? <a href={href([], name)}>{name}</a> : name}</li>
+        ))}
+    </ul>
+  );
+};
+
+export default Overview;
+```
+
+```json
+{ "name": "overview", "web": "overview.tsx", "capabilities": { "plugins": true } }
+```
+
+- `usePlugins` gives what `tx.plugins.list()` gives, with `face`, which says whether the plugin has a face that is served. The list is there on the first render, and the component is drawn again when it changes. It stays the same array until then, so it can be one of the `deps` of an effect.
+- `usePlugins` needs `plugins`. Without it, it throws the error `tx.plugins.list()` rejects with, and the page shows it. `useCommands` needs no capability.
+- Commands are in the palette while the component that offers them is on the page. Commands of several components are listed together. `run` is always the one of the last render, so it can use the component's values.
+- The palette closes before `run` is called, and the focus is back where it was.
+- To keep Ctrl+K for your face, call `preventDefault()` on the key press. While the palette is open, the keys pressed in it do not reach your listeners, except those for the capture phase.
 
 ### Share components
 

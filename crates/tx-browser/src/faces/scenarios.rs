@@ -7,7 +7,7 @@ pub type Scenario = fn(&mut Context<'_>) -> Result<(), String>;
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
-        "tx web runs from the repository's own manifest and lists the faces, itself and the launcher left out",
+        "tx web runs from the repository's own manifest and its start leads to the launcher's face",
         listed,
     ),
     (
@@ -55,10 +55,11 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
 
 fn listed(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = context.open("/")?;
-    face.until("document.title", |title| title == "Faces")?;
-    face.is(
-        "[\"/mirror\", \"/web\", \"/launcher\"].map((address) => document.querySelector(`a[href=\"${address}\"]`) !== null)",
-        &json!([true, false, false]),
+    face.until("document.title", |title| title == "launcher")?;
+    face.is("location.pathname", &json!("/launcher"))?;
+    face.until(
+        "document.querySelector(\"a[href='/mirror']\") !== null",
+        |found| *found == json!(true),
     )?;
     face.evaluate("document.querySelector(\"a[href='/mirror']\").click()")?;
     face.shows("[]")?;

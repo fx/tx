@@ -35,7 +35,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         hidden,
     ),
     (
-        "a page opened in the background lists the plugins and then holds no stream",
+        "a page opened in the background lists the plugins with no stream, and shows the notice of an update since once it is shown",
         background,
     ),
     (
@@ -47,7 +47,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         crowded,
     ),
     (
-        "a page that cannot open the stream works without it",
+        "a page that cannot open the stream works without it and asks for it again, ever later",
         unreached,
     ),
 ];
@@ -61,11 +61,11 @@ const BAD_GATEWAY: &[u8] =
 
 const FORM: &str = r#"export default () => <form><input id="name" /><p>first</p></form>;"#;
 
-fn cloned(root: &Path, name: &str) -> PathBuf {
+pub fn cloned(root: &Path, name: &str) -> PathBuf {
     root.join("data/tx/marketplaces").join(name)
 }
 
-fn approve(executable: &Path, root: &Path, name: &str) -> Result<(), String> {
+pub fn approve(executable: &Path, root: &Path, name: &str) -> Result<(), String> {
     let output = command(executable, root)
         .args(["marketplace", "approve", name, "--approve"])
         .output()
@@ -109,6 +109,11 @@ pub fn write_cloned(executable: &Path, root: &Path) -> Result<(), String> {
         ),
         ("unseen", plain("covert"), FORM),
         (
+            "later",
+            json!([{ "name": "unopened", "web": "face.tsx", "capabilities": { "plugins": true } }]),
+            FORM,
+        ),
+        (
             "lasting",
             json!([{ "name": "steady", "web": "face.tsx", "capabilities": { "plugins": true } }]),
             FORM,
@@ -123,13 +128,13 @@ pub fn write_cloned(executable: &Path, root: &Path) -> Result<(), String> {
         write(&path.join("face.tsx"), face.as_bytes())?;
         fixtures::committed(&path)?;
     }
-    for name in ["demand", "lent", "borrowed", "lasting"] {
+    for name in ["demand", "lent", "borrowed", "later", "lasting"] {
         approve(executable, root, name)?;
     }
     Ok(())
 }
 
-fn update(web: &Web, name: &str) -> Result<(), String> {
+pub fn update(web: &Web, name: &str) -> Result<(), String> {
     let path = cloned(web.root.path(), name);
     write(
         &path.join("face.tsx"),
@@ -138,7 +143,7 @@ fn update(web: &Web, name: &str) -> Result<(), String> {
     fixtures::git(&path, &["commit", "--quiet", "--all", "-m", "update"])
 }
 
-fn describe(web: &Web, name: &str, text: &str) -> Result<(), String> {
+pub fn describe(web: &Web, name: &str, text: &str) -> Result<(), String> {
     let path = cloned(web.root.path(), name);
     let manifest = path.join(".tx/config.json");
     let written = fs::read(&manifest).map_err(|error| error.to_string())?;
@@ -158,7 +163,7 @@ impl Face<'_> {
         self.becomes(NOTICE, &Value::Null)
     }
 
-    fn hears(&mut self) -> Result<(), String> {
+    pub fn hears(&mut self) -> Result<(), String> {
         self.until("typeof heard", |kind| kind == "string")
             .map(drop)
     }
@@ -256,13 +261,22 @@ fn hidden(context: &mut Context<'_>) -> Result<(), String> {
 }
 
 fn background(context: &mut Context<'_>) -> Result<(), String> {
-    let mut face = context.prepared("/granted", &[CONCEALABLE, "conceal(true);", STREAMS])?;
-    face.shows("[]")?;
+    let web = context.web;
+    let mut face = context.prepared("/unopened", &[CONCEALABLE, "conceal(true);", STREAMS])?;
+    face.shows("first")?;
     face.is(
-        "tx.plugins.list().then((list) => list.some(({ name }) => name === \"granted\"))",
+        "tx.plugins.list().then((list) => list.some(({ name }) => name === \"unopened\"))",
         &json!(true),
     )?;
-    face.is("streams()", &json!([CLOSED]))?;
+    update(web, "later")?;
+    face.is("streams()", &json!([]))?;
+    face.unnotified()?;
+    face.evaluate("conceal(false)")?;
+    face.notified()?;
+    face.is("streams()", &json!([1]))?;
+    face.press(".tx-update button")?;
+    face.shows("second")?;
+    face.unnotified()?;
     face.quiet()
 }
 
@@ -348,8 +362,8 @@ fn crowded(context: &mut Context<'_>) -> Result<(), String> {
             session,
         };
         face.shows("[]")?;
-        let open = if page + 1 < PAGES { CLOSED } else { 1 };
-        face.becomes("streams()", &json!([open]))?;
+        let open: &[u8] = if page + 1 < PAGES { &[] } else { &[1] };
+        face.becomes("streams()", &json!(open))?;
     }
     Ok(())
 }
@@ -358,15 +372,18 @@ fn unreached(context: &mut Context<'_>) -> Result<(), String> {
     let elsewhere = "globalThis.elsewhere = \"/-/nothing\";";
     let mut face = context.prepared("/granted", &[CLOCK, STREAMS, elsewhere])?;
     face.shows("[]")?;
-    face.evaluate("tx.plugins.list().then((list) => { globalThis.listed = list.length > 0; }); 0")?;
+    face.holds(
+        "tx.plugins.list().then((list) => list.length > 0)",
+        &json!(true),
+    )?;
     for wait in [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000] {
         face.becomes("waits()", &json!([wait]))?;
-        face.holds("globalThis.listed ?? null", &Value::Null)?;
+        face.holds("typeof heard", &json!("undefined"))?;
         face.evaluate(&format!("advance({wait})"))?;
     }
     face.becomes("waits()", &json!([30_000]))?;
     face.unnotified()?;
     face.evaluate("globalThis.elsewhere = undefined; advance(30000)")?;
-    face.becomes("globalThis.listed ?? null", &json!(true))?;
+    face.hears()?;
     face.unlogged()
 }

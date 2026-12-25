@@ -1,3 +1,4 @@
+import { known } from "./events.ts";
 import { page } from "./page.ts";
 import type { Entry } from "./wire.ts";
 
@@ -11,11 +12,11 @@ button.textContent = "Load again";
 button.addEventListener("click", () => location.reload());
 notice.append("This page was updated. ", button);
 
-export const compare = (catalog: readonly Entry[]): void => {
-  const stale = page.shown.some(({ name, face }) => {
-    const now = catalog.find((entry) => entry.name === name)?.face;
-    return JSON.stringify(now) !== JSON.stringify(face);
-  });
+const served = (name: string, catalog: readonly Entry[]): string =>
+  JSON.stringify(catalog.find((entry) => entry.name === name)?.face ?? null);
+
+export const compare = (): void => {
+  const stale = page.shown.some((name) => served(name, known()) !== served(name, page.catalog));
   if (!stale) {
     notice.remove();
   } else if (!notice.isConnected) {

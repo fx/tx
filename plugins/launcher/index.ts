@@ -1,3 +1,5 @@
+import { others } from "./list.ts";
+
 let lines: readonly string[] = ["Listing the installed plugins"];
 let options: readonly SelectOption<string>[] = [];
 let refusal: readonly string[] = [];
@@ -18,9 +20,10 @@ const launcher = (): Node => {
 const list = (): void => {
   tx.plugins.list().then(
     (installed) => {
-      options = installed
-        .filter((plugin) => plugin.entry && plugin.name !== "launcher")
-        .map(({ name, description = "" }) => ({ cells: [name, description], value: name }));
+      options = others(installed, "entry").map(({ name, description = "" }) => ({
+        cells: [name, description],
+        value: name,
+      }));
       lines = [
         ...refusal,
         "No other plugin with a screen is installed.",

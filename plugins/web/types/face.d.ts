@@ -92,4 +92,17 @@ declare module "tx:web" {
     source: { readonly load: () => Promise<T>; readonly watch?: () => Promise<Watched> },
     deps: readonly unknown[],
   ): Live<T>;
+
+  export interface Plugin extends PluginInfo {
+    readonly face: boolean;
+  }
+
+  export interface Command {
+    readonly name: string;
+    readonly run: () => void;
+  }
+
+  export function usePlugins(): readonly Plugin[];
+
+  export function useCommands(commands: readonly Command[]): void;
 }
