@@ -36,6 +36,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         taken,
     ),
     (
+        "in a browser without the Navigation API a link loads its page",
+        alone,
+    ),
+    (
         "a render that throws shows its message and its components until the address changes",
         broken,
     ),
@@ -226,16 +230,16 @@ fn followed(context: &mut Context<'_>) -> Result<(), String> {
     face.quiet()
 }
 
-const CLICKED: &str = "({ id, ...options }) => { let taken; addEventListener(\"click\", (event) => { taken = event.defaultPrevented; event.preventDefault(); }, { once: true }); document.querySelector(id).dispatchEvent(new MouseEvent(\"click\", { bubbles: true, cancelable: true, composed: true, ...options })); return [taken, location.pathname + location.search + location.hash]; }";
+const CLICKED: &str = "({ id, ...options }) => { const before = intercepted; const stop = (event) => { if (intercepted === before) { event.preventDefault(); } }; navigation.addEventListener(\"navigate\", stop); const link = (globalThis.shadow ?? document).querySelector(id); link.dispatchEvent(new MouseEvent(\"click\", { bubbles: true, cancelable: true, composed: true, ...options })); navigation.removeEventListener(\"navigate\", stop); return [intercepted - before, location.pathname + location.search + location.hash]; }";
 
 fn taken(context: &mut Context<'_>) -> Result<(), String> {
     let click = |options: &Value| format!("({CLICKED})({options})");
-    let mut face = context.open("/links/start?s")?;
+    let start = "/links/start?s";
+    let mut face = context.open(start)?;
     face.until("document.querySelector(\"#at\")?.innerText", |at| {
         at == "start"
     })?;
     for id in [
-        "hash",
         "other",
         "longer",
         "server",
@@ -246,33 +250,79 @@ fn taken(context: &mut Context<'_>) -> Result<(), String> {
         "download",
         "none",
         "button",
+        "kept",
     ] {
         face.is(
             &click(&json!({ "id": format!("#{id}") })),
-            &json!([false, "/links/start?s"]),
-        )?;
+            &json!([0, start]),
+        )
+        .map_err(|error| format!("{id}: {error}"))?;
     }
-    face.is(
-        &click(&json!({ "id": "#kept" })),
-        &json!([true, "/links/start?s"]),
-    )?;
     for option in ["altKey", "ctrlKey", "metaKey", "shiftKey", "button"] {
         let mut options = json!({ "id": "#path" });
         options[option] = json!(1);
-        face.is(&click(&options), &json!([false, "/links/start?s"]))?;
+        face.is(&click(&options), &json!([0, start]))?;
     }
+    face.evaluate(
+        "addEventListener(\"click\", (event) => event.preventDefault(), { once: true })",
+    )?;
+    face.is(&click(&json!({ "id": "#path" })), &json!([0, start]))?;
+    face.evaluate("location.assign(\"#at\"); globalThis.stayed = true")?;
+    face.is(
+        &click(&json!({ "id": "#hash" })),
+        &json!([0, "/links/start?s#at"]),
+    )?;
     for (id, address, at) in [
         ("#path b", "/links/a%20b", "a b"),
+        ("#stopped", "/links/stopped", "stopped"),
         ("#encoded", "/%6cinks/x", "x"),
         ("#query", "/%6cinks/x?q=1", "x"),
     ] {
-        face.is(&click(&json!({ "id": id })), &json!([true, address]))?;
-        face.is("document.querySelector(\"#at\").innerText", &json!(at))?;
+        face.is(&click(&json!({ "id": id })), &json!([1, address]))?;
+        face.until("document.querySelector(\"#at\").innerText", |shown| {
+            shown == at
+        })?;
     }
     face.is(
         &click(&json!({ "id": "#query" })),
-        &json!([false, "/%6cinks/x?q=1"]),
+        &json!([0, "/%6cinks/x?q=1"]),
     )?;
+    face.is(
+        "(() => { const before = intercepted; document.querySelector(\"#pushed\").click(); return [intercepted - before, location.pathname]; })()",
+        &json!([0, "/links/x"]),
+    )?;
+    face.evaluate(
+        "{ const host = document.createElement(\"div\"); globalThis.shadow = host.attachShadow({ mode: \"open\" }); shadow.innerHTML = \"<a id=in href=/links/shadow>in</a>\"; document.body.append(host); }",
+    )?;
+    face.is(
+        &click(&json!({ "id": "#in" })),
+        &json!([1, "/links/shadow"]),
+    )?;
+    face.is("stayed", &json!(true))?;
+    face.close()?;
+    for id in ["sent", "assigned"] {
+        let mut face = context.open(start)?;
+        face.until("document.querySelector(\"#at\")?.innerText", |at| {
+            at == "start"
+        })?;
+        face.evaluate(&format!(
+            "globalThis.stayed = true; document.querySelector(\"#{id}\").click()"
+        ))?;
+        face.until("document.querySelector(\"#at\")?.innerText", |at| at == "x")?;
+        face.is("typeof stayed", &json!("undefined"))
+            .map_err(|error| format!("{id}: {error}"))?;
+        face.close()?;
+    }
+    Ok(())
+}
+
+fn alone(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = context.prepared("/routed", &["delete globalThis.navigation;"])?;
+    face.shows("list")?;
+    face.is("\"navigation\" in globalThis", &json!(false))?;
+    face.evaluate("globalThis.kept = true; document.querySelector(\"#new\").click()")?;
+    face.shows("create {} 1")?;
+    face.is("typeof kept", &json!("undefined"))?;
     face.quiet()
 }
 
@@ -304,14 +354,35 @@ fn broken(context: &mut Context<'_>) -> Result<(), String> {
     )?;
     face.evaluate("history.back()")?;
     face.shows("fine")?;
-    face.close()
+    face.close()?;
+    let mut face = context.open("/broken/odd")?;
+    let shown = face.until(fixtures::SHOWN, |shown| {
+        shown
+            .as_str()
+            .is_some_and(|shown| shown.contains("cannot be shown as text."))
+    })?;
+    if shown
+        .as_str()
+        .is_some_and(|shown| shown.contains("tools/live/broken.tsx"))
+    {
+        return face.close();
+    }
+    Err(format!("{shown} names no component"))
 }
 
 fn unloaded(context: &mut Context<'_>) -> Result<(), String> {
     for (address, said) in [
         ("/unstyled", "/-/m/tools/live/sheet.txt cannot be loaded."),
-        ("/unoffered", "/-/m/tools/live/unoffered.ts"),
-        ("/incomplete", "/-/m/tools/live/incomplete.ts"),
+        ("/partial", "/gone.css cannot be loaded."),
+        (
+            "/unoffered",
+            "TypeError: Failed to fetch dynamically imported module: http",
+        ),
+        (
+            "/incomplete",
+            "TypeError: Failed to fetch dynamically imported module: http",
+        ),
+        ("/odd", "What was thrown cannot be shown as text."),
         (
             "/widgets",
             "widgets offers modules only, so it has no page to show.",

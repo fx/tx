@@ -5,7 +5,14 @@ import { addressed } from "./path.ts";
 type Place = Pick<Location, "origin" | "pathname" | "search" | "hash">;
 type Show = (args: readonly string[]) => void;
 
-const place: { shown: string; show: Show } = { shown: "", show: () => undefined };
+interface Current {
+  shown: string;
+  show: Show;
+  click?: MouseEvent | undefined;
+  link?: HTMLAnchorElement | undefined;
+}
+
+const place: Current = { shown: "", show: () => undefined };
 
 const located = ({ pathname, search }: Place): string => `${pathname}${search}`;
 
@@ -27,6 +34,11 @@ const update = (): void => {
   }
 };
 
+const arrive = (): void => {
+  update();
+  scrollTo({ top: 0, left: 0, behavior: "instant" });
+};
+
 const go = (to: Place, replace: boolean): void => {
   const address = `${located(to)}${to.hash}`;
   if (replace) {
@@ -34,11 +46,16 @@ const go = (to: Place, replace: boolean): void => {
   } else {
     history.pushState(null, "", address);
   }
-  update();
-  scrollTo({ top: 0, left: 0, behavior: "instant" });
+  arrive();
+};
+
+const remember = (event: MouseEvent): void => {
+  place.click = event;
+  place.link = event.composedPath().find((target) => target instanceof HTMLAnchorElement);
 };
 
 const plain = (event: MouseEvent): boolean =>
+  event.eventPhase === Event.NONE &&
   !(
     event.defaultPrevented ||
     event.button !== 0 ||
@@ -48,17 +65,27 @@ const plain = (event: MouseEvent): boolean =>
     event.shiftKey
   );
 
-const clicked = (event: MouseEvent): void => {
-  const link = event.composedPath().find((target) => target instanceof HTMLAnchorElement);
+const own = (link: HTMLAnchorElement): boolean =>
+  !(link.hasAttribute("target") || link.hasAttribute("download")) && inside(link);
+
+const navigated = (event: NavigateEvent): void => {
+  const { click, link } = place;
+  place.click = undefined;
   if (
+    click !== undefined &&
     link !== undefined &&
-    plain(event) &&
-    !link.hasAttribute("target") &&
-    !link.hasAttribute("download") &&
-    inside(link)
+    event.canIntercept &&
+    !event.defaultPrevented &&
+    !event.destination.sameDocument &&
+    event.destination.url === link.href &&
+    plain(click) &&
+    own(link)
   ) {
-    event.preventDefault();
-    go(link, false);
+    event.intercept({
+      focusReset: "manual",
+      scroll: "manual",
+      handler: () => Promise.resolve(arrive()),
+    });
   }
 };
 
@@ -66,8 +93,11 @@ const follow = (show: Show): void => {
   place.shown = "";
   place.show = show;
   update();
-  document.addEventListener("click", clicked);
   addEventListener("popstate", update);
+  if ("navigation" in globalThis) {
+    addEventListener("click", remember, { capture: true });
+    navigation.addEventListener("navigate", navigated);
+  }
 };
 
 export { follow, go, inside };

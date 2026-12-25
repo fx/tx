@@ -100,10 +100,12 @@ pub struct Context<'a> {
 
 impl Context<'_> {
     fn open(&mut self, address: &str) -> Result<Face<'_>, String> {
+        self.prepared(address, &[fixtures::VIOLATIONS, fixtures::INTERCEPTED])
+    }
+
+    fn prepared(&mut self, address: &str, scripts: &[&str]) -> Result<Face<'_>, String> {
         let address = format!("{}{address}", self.web.address);
-        let session = self
-            .browser
-            .open(&address, HEIGHT, &[fixtures::VIOLATIONS])?;
+        let session = self.browser.open(&address, HEIGHT, scripts)?;
         Ok(Face {
             browser: self.browser,
             session,

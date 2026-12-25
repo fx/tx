@@ -1,6 +1,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use serde_json::json;
@@ -8,9 +9,10 @@ use serde_json::json;
 use crate::fixtures::write;
 
 pub const VIOLATIONS: &str = "globalThis.violations = []; addEventListener(\"securitypolicyviolation\", ({ effectiveDirective, blockedURI }) => { violations.push(`${effectiveDirective} ${blockedURI}`); });";
+pub const INTERCEPTED: &str = "globalThis.intercepted = 0; { const { intercept } = NavigateEvent.prototype; NavigateEvent.prototype.intercept = function (options) { intercepted += 1; intercept.call(this, options); }; }";
 pub const SHOWN: &str = "document.querySelector(\"#tx-root\")?.innerText ?? null";
-pub const AWKWARD: &str = "base/[id] a+b,'(c)^|~;=@$&!%41#?\u{e9}\u{1f600}.ts";
-const AWKWARD_SPECIFIER: &str = "../base/[id] a+b,'(c)^|~;=@$&!%2541%23%3F\u{e9}\u{1f600}.ts";
+pub const AWKWARD: &str = "base/[id] a+b,'(c)^|~;=@$&!%41#?\t\u{e9}\u{1f600}.ts";
+const AWKWARD_SPECIFIER: &str = "../base/[id] a+b,'(c)^|~;=@$&!%2541%23%3F%09\u{e9}\u{1f600}.ts";
 
 const BASE: &str = r#"import * as React from "react";
 export const react = React;
@@ -85,6 +87,10 @@ export default ({ args }: { args: readonly string[] }) => (
     <a id="target" href="/links/x" target="_self">target</a>
     <a id="download" href="/links/x" download="x">download</a>
     <a id="none">none</a>
+    <p onClick={(event) => event.stopPropagation()}><a id="stopped" href={href(["stopped"])}>stopped</a></p>
+    <a id="assigned" href="/links/x" onClick={(event) => { location.assign("/links/x"); event.preventDefault(); }}>assigned</a>
+    <a id="pushed" href="/links/x" onClick={(event) => { history.pushState(null, "", "/links/x"); event.preventDefault(); }}>pushed</a>
+    <form action="/links/x"><button id="sent">sent</button></form>
     <a id="kept" href="/links/x" onClick={(event) => event.preventDefault()}>kept</a>
     <button id="button">button</button>
   </>
@@ -95,8 +101,12 @@ const BROKEN: &str = r#"const Inner = ({ why }: { why: string }) => {
   throw new Error(why);
 };
 const Outer = () => <section><Inner why="no <b>luck</b>" /></section>;
-export default ({ args: [first] }: { args: readonly string[] }) =>
-  first === "fine" ? <a id="bad" href="/broken/bad">fine</a> : <Outer />;
+export default ({ args: [first] }: { args: readonly string[] }) => {
+  if (first === "odd") {
+    throw Object.create(null);
+  }
+  return first === "fine" ? <a id="bad" href="/broken/bad">fine</a> : <Outer />;
+};
 "#;
 
 const MOUNTED: &str = r#"export default () => {
@@ -117,6 +127,45 @@ fn copied(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn git(directory: &Path, arguments: &[&str]) -> Result<(), String> {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=tx test",
+            "-c",
+            "user.email=tx-test@example.invalid",
+        ])
+        .args(arguments)
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .map_err(|error| format!("cannot start git: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    ))
+}
+
+fn uncommitted(root: &Path) -> Result<(), String> {
+    let partial = root.join("data/tx/marketplaces/partial");
+    let declared = json!({ "plugins": [
+        { "name": "partial", "web": { "module": "mounted.tsx", "styles": ["gone.css"] } },
+    ] });
+    write(
+        &partial.join(".tx/config.json"),
+        declared.to_string().as_bytes(),
+    )?;
+    write(&partial.join("mounted.tsx"), MOUNTED.as_bytes())?;
+    git(&partial, &["init", "--quiet"])?;
+    git(&partial, &["add", "--all"])?;
+    git(&partial, &["commit", "--quiet", "-m", "faces"])?;
+    write(&partial.join("gone.css"), b"")
 }
 
 pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String> {
@@ -145,6 +194,7 @@ pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String>
         { "name": "links", "web": "links.tsx" },
         { "name": "broken", "web": "broken.tsx" },
         { "name": "unstyled", "web": { "module": "mounted.tsx", "styles": ["sheet.txt"] } },
+        { "name": "odd", "web": "odd.ts" },
         { "name": "unoffered", "web": "unoffered.ts" },
         { "name": "incomplete", "web": "incomplete.ts" },
     ] });
@@ -170,6 +220,7 @@ pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String>
         ("broken.tsx", BROKEN),
         ("mounted.tsx", MOUNTED),
         ("sheet.txt", ""),
+        ("odd.ts", "throw Object.create(null);\n"),
         (
             "unoffered.ts",
             "import \"tx:widgets\";\nexport default 1;\n",
@@ -182,5 +233,6 @@ pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String>
     ] {
         write(&tools.join(name), text.as_bytes())?;
     }
+    uncommitted(root)?;
     Ok([standard, tools])
 }
