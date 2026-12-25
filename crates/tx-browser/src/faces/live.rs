@@ -1,0 +1,432 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use super::{
+    Context, Face,
+    fixtures::{CLOCK, CONCEALABLE},
+    origin::Origin,
+    scenarios::Scenario,
+};
+use crate::fixtures::write;
+
+pub const SCENARIOS: &[(&str, Scenario)] = &[
+    (
+        "useLive with load alone loads when mounted, asked, shown again and given other deps",
+        alone,
+    ),
+    (
+        "useLive loads when its watch has opened, for each item, and after a page was hidden and shown again",
+        watched,
+    ),
+    (
+        "useLive runs one load at a time and one more after it, however much was asked meanwhile",
+        gathered,
+    ),
+    (
+        "useLive keeps its value when a load fails or throws, says why, and forgets the error at the next success",
+        failed,
+    ),
+    (
+        "useLive starts again with other deps, whether a load runs, a watch is open or one is opening, and drops what came before",
+        changed,
+    ),
+    (
+        "useLive tries a watch that ends, fails, breaks or throws again after a wait that doubles to 30 seconds and starts over",
+        retried,
+    ),
+    (
+        "useLive closes its watch at once, or as soon as it has opened, when the page is hidden or the component goes",
+        dropped,
+    ),
+    (
+        "useLive gives up a pending try when the page is hidden, the component goes or the deps change",
+        cancelled,
+    ),
+    (
+        "useLive stops while an Activity hides its component, and starts again with one load at a time",
+        rested,
+    ),
+    (
+        "useLive takes a reload from a layout effect, when mounted and when the deps change, as part of the load that follows",
+        eager,
+    ),
+    (
+        "useLive closes the connection of a silent tx.fetch stream",
+        silent,
+    ),
+];
+
+const FACE: &str = r#"import { Activity, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
+import { useLive } from "tx:web";
+type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible"; eager?: boolean };
+const loads: (PromiseWithResolvers<unknown> & { id: string })[] = [];
+const watches: ReturnType<typeof stub>[] = [];
+const renders: unknown[][] = [];
+let thrown = "";
+const throwing = () => {
+  if (thrown !== "") {
+    throw new Error(thrown);
+  }
+};
+const loading = (id: string) => () => {
+  loads.push({ id, ...Promise.withResolvers() });
+  throwing();
+  return loads.at(-1)?.promise;
+};
+const stub = (id: string) => {
+  const { promise, resolve, reject: fail } = Promise.withResolvers<unknown>();
+  const made = { id, closed: 0, promise, fail, end: () => {}, item: () => {}, crash: (_: unknown) => {}, open: () => {} };
+  const body = new ReadableStream({ start: (controller) => {
+    made.end = () => controller.close();
+    made.item = () => controller.enqueue(0);
+    made.crash = (error) => controller.error(error);
+  } });
+  made.open = () => resolve({ body, close: () => { made.closed += 1; } });
+  return made;
+};
+const watching = (id: string) => () => {
+  watches.push(stub(id));
+  throwing();
+  return watches.at(-1)?.promise;
+};
+const Probe = ({ id, watched, source, eager }: Given) => {
+  const own = { load: loading(id), ...(watched && { watch: watching(id) }), ...source };
+  const { value = "-", error = "-", reload } = useLive(own as never, [id]);
+  renders.push([id, value, String(error)]);
+  Object.assign(globalThis, { reload });
+  useLayoutEffect(() => {
+    if (eager) {
+      reload();
+    }
+  }, [id, eager, reload]);
+  return <>{String(value)} {String(error)}</>;
+};
+const Left = ({ eager }: Pick<Given, "eager">) => {
+  useLayoutEffect(() => {
+    if (eager) {
+      (globalThis as never as { reload: () => void }).reload();
+    }
+  });
+  return "none";
+};
+export default () => {
+  const [given, set] = useState<Given>({ id: "a", mounted: false, watched: false });
+  Object.assign(globalThis, { set: (next: Partial<Given>) => flushSync(() => set({ ...given, ...next })) });
+  return given.mounted ? <><Activity mode={given.mode ?? "visible"}><Probe {...given} /></Activity>{given.mode === "hidden" && <Left {...given} />}</> : <Left {...given} />;
+};
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+Object.assign(globalThis, {
+  at: ORIGIN,
+  load: (index = -1) => loads.at(index),
+  watch: (index = -1) => watches.at(index),
+  renders,
+  throwing: (message: string) => { thrown = message; },
+  report: async () => {
+    await settled();
+    return [document.getElementById("tx-root")?.textContent, loads.map(({ id }) => id).join(""),
+      watches.map(({ id, closed }) => `${id}${closed}`).join(" ")];
+  },
+});
+"#;
+
+pub fn write_living(root: &Path, origin: &Origin) -> Result<PathBuf, String> {
+    let living = root.join("living");
+    let at = json!(origin.address());
+    let declared = json!({ "plugins": [
+        { "name": "living", "web": "living.tsx", "capabilities": { "fetch": [at] } },
+    ] });
+    write(
+        &living.join(".tx/config.json"),
+        declared.to_string().as_bytes(),
+    )?;
+    let face = FACE.replace("ORIGIN", &at.to_string());
+    write(&living.join("living.tsx"), face.as_bytes())?;
+    Ok(living)
+}
+
+impl Face<'_> {
+    fn step(&mut self, act: &str, wanted: [&str; 3]) -> Result<(), String> {
+        self.holds(
+            &format!("(async () => {{ {act}; return report(); }})()"),
+            &json!(wanted),
+        )
+        .map_err(|error| format!("after {act}: {error}"))
+    }
+
+    fn waits(&mut self, wanted: &[u32]) -> Result<(), String> {
+        self.holds("waits()", &json!(wanted))
+    }
+}
+
+fn living<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+    let mut face = context.prepared("/living", &[CONCEALABLE, CLOCK])?;
+    face.shows("none")?;
+    Ok(face)
+}
+
+fn following<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true, watched: true })", ["- -", "a", "a0"])?;
+    face.step("load().resolve(1)", ["1 -", "a", "a0"])?;
+    Ok(face)
+}
+
+fn open<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+    let mut face = following(context)?;
+    face.step("watch().open()", ["1 -", "aa", "a0"])?;
+    face.step("load().resolve(2)", ["2 -", "aa", "a0"])?;
+    Ok(face)
+}
+
+fn alone(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true })", ["- -", "a", ""])?;
+    face.step("load().resolve(1)", ["1 -", "a", ""])?;
+    face.step("reload()", ["1 -", "aa", ""])?;
+    face.step("load().resolve(2)", ["2 -", "aa", ""])?;
+    face.step("conceal(true)", ["2 -", "aa", ""])?;
+    face.step("reload()", ["2 -", "aaa", ""])?;
+    face.step("load().resolve(3)", ["3 -", "aaa", ""])?;
+    face.step("conceal(false)", ["3 -", "aaaa", ""])?;
+    face.step("load().resolve(4)", ["4 -", "aaaa", ""])?;
+    face.step(
+        "globalThis.kept = reload; set({ id: \"b\", mounted: true })",
+        ["- -", "aaaab", ""],
+    )?;
+    face.step("load().resolve(5)", ["5 -", "aaaab", ""])?;
+    face.step("kept()", ["5 -", "aaaabb", ""])?;
+    face.step("load().resolve(6)", ["6 -", "aaaabb", ""])?;
+    face.step("set({ mounted: false })", ["none", "aaaabb", ""])?;
+    face.step(
+        "kept(); conceal(true); conceal(false)",
+        ["none", "aaaabb", ""],
+    )?;
+    face.waits(&[])?;
+    face.quiet()
+}
+
+fn watched(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = open(context)?;
+    face.step("watch().item()", ["2 -", "aaa", "a0"])?;
+    face.step("load().resolve(3)", ["3 -", "aaa", "a0"])?;
+    face.step("watch().item()", ["3 -", "aaaa", "a0"])?;
+    face.step("load().resolve(4)", ["4 -", "aaaa", "a0"])?;
+    face.step("conceal(true)", ["4 -", "aaaa", "a1"])?;
+    face.step("watch().item()", ["4 -", "aaaa", "a1"])?;
+    face.step("conceal(false)", ["4 -", "aaaaa", "a1 a0"])?;
+    face.step("load().resolve(5)", ["5 -", "aaaaa", "a1 a0"])?;
+    face.step("watch().open()", ["5 -", "aaaaaa", "a1 a0"])?;
+    face.step("load().resolve(6)", ["6 -", "aaaaaa", "a1 a0"])?;
+    face.step("watch().item()", ["6 -", "aaaaaaa", "a1 a0"])?;
+    face.step("load().resolve(7)", ["7 -", "aaaaaaa", "a1 a0"])?;
+    face.waits(&[])?;
+    face.quiet()
+}
+
+fn gathered(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step(
+        "set({ mounted: true, watched: true }); watch().open(); reload()",
+        ["- -", "a", "a0"],
+    )?;
+    face.step(
+        "watch().item(); watch().item(); reload(); conceal(true); conceal(false)",
+        ["- -", "a", "a1 a0"],
+    )?;
+    face.step("load().resolve(1)", ["1 -", "aa", "a1 a0"])?;
+    face.step("load().resolve(2)", ["2 -", "aa", "a1 a0"])?;
+    face.step("reload()", ["2 -", "aaa", "a1 a0"])?;
+    face.quiet()
+}
+
+fn failed(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true })", ["- -", "a", ""])?;
+    face.step("load().reject(\"lost\")", ["- lost", "a", ""])?;
+    face.step("reload()", ["- lost", "aa", ""])?;
+    face.step("load().resolve(1)", ["1 -", "aa", ""])?;
+    face.step("reload(); load().reject(\"gone\")", ["1 gone", "aaa", ""])?;
+    face.step(
+        "throwing(\"broken\"); reload()",
+        ["1 Error: broken", "aaaa", ""],
+    )?;
+    face.step("throwing(\"\"); reload()", ["1 Error: broken", "aaaaa", ""])?;
+    face.step("load().resolve(2)", ["2 -", "aaaaa", ""])?;
+    face.quiet()
+}
+
+fn changed(context: &mut Context<'_>) -> Result<(), String> {
+    const FIRST: &str = "renders.find(([id]) => id === \"b\")";
+    let blank = json!(["b", "-", "-"]);
+    let mut face = open(context)?;
+    face.step("reload(); load().reject(\"lost\")", ["2 lost", "aaa", "a0"])?;
+    face.step("reload()", ["2 lost", "aaaa", "a0"])?;
+    let other = "set({ id: \"b\", mounted: true, watched: true })";
+    face.step(other, ["- -", "aaaab", "a1 b0"])?;
+    face.holds(FIRST, &blank)?;
+    face.step(
+        "load(-2).resolve(\"late\"); watch(-2).item()",
+        ["- -", "aaaab", "a1 b0"],
+    )?;
+    face.step("load().resolve(1)", ["1 -", "aaaab", "a1 b0"])?;
+    face.close()?;
+
+    let mut face = following(context)?;
+    face.step(other, ["- -", "ab", "a0 b0"])?;
+    face.holds(FIRST, &blank)?;
+    face.step("load().resolve(1)", ["1 -", "ab", "a0 b0"])?;
+    face.step("watch(-2).open()", ["1 -", "ab", "a1 b0"])?;
+    face.step("watch().open()", ["1 -", "abb", "a1 b0"])?;
+    face.step("load().resolve(2)", ["2 -", "abb", "a1 b0"])?;
+    face.waits(&[])?;
+    face.quiet()
+}
+
+fn retried(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = following(context)?;
+    let mut watches = String::from("a0");
+    for (index, wait) in [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]
+        .into_iter()
+        .enumerate()
+    {
+        let next = match index {
+            0 => "watch().fail(\"no\")",
+            _ => "watch().fail(new Error())",
+        };
+        face.step(next, ["1 -", "a", &watches])?;
+        face.waits(&[wait])?;
+        face.step(&format!("advance({})", wait - 1), ["1 -", "a", &watches])?;
+        watches.push_str(" a0");
+        face.step("advance(1)", ["1 -", "a", &watches])?;
+        face.waits(&[])?;
+    }
+    face.step("watch().open()", ["1 -", "aa", &watches])?;
+    face.step("load().resolve(2)", ["2 -", "aa", &watches])?;
+    watches.replace_range(watches.len() - 1.., "1");
+    face.step("advance(29000); watch().end()", ["2 -", "aa", &watches])?;
+    face.waits(&[30_000])?;
+    watches.push_str(" a0");
+    face.step("advance(30000)", ["2 -", "aa", &watches])?;
+    face.step("watch().open()", ["2 -", "aaa", &watches])?;
+    face.step("load().resolve(3)", ["3 -", "aaa", &watches])?;
+    watches.replace_range(watches.len() - 1.., "1");
+    face.step(
+        "advance(30000); watch().crash(\"cut\")",
+        ["3 -", "aaa", &watches],
+    )?;
+    face.waits(&[1000])?;
+    watches.push_str(" a0");
+    face.step(
+        "throwing(\"broken\"); advance(1000); throwing(\"\")",
+        ["3 -", "aaa", &watches],
+    )?;
+    face.waits(&[2000])?;
+    face.quiet()
+}
+
+fn dropped(context: &mut Context<'_>) -> Result<(), String> {
+    for (leave, text) in [
+        ("conceal(true)", "2 -"),
+        ("set({ mounted: false })", "none"),
+    ] {
+        let mut face = open(context)?;
+        face.step(leave, [text, "aa", "a1"])?;
+        face.step("watch().item()", [text, "aa", "a1"])?;
+        face.waits(&[])?;
+        face.quiet()?;
+        let text = text.replace('2', "1");
+        let mut face = following(context)?;
+        face.step(leave, [&text, "a", "a0"])?;
+        face.step("watch().open()", [&text, "a", "a1"])?;
+        face.waits(&[])?;
+        face.quiet()?;
+    }
+    let mut face = living(context)?;
+    face.step("conceal(true)", ["none", "", ""])?;
+    face.step("set({ mounted: true, watched: true })", ["- -", "a", ""])?;
+    face.step("load().resolve(1)", ["1 -", "a", ""])?;
+    face.step("conceal(false)", ["1 -", "aa", "a0"])?;
+    face.quiet()
+}
+
+fn cancelled(context: &mut Context<'_>) -> Result<(), String> {
+    for (leave, after) in [
+        ("conceal(true)", ["1 -", "a", "a0"]),
+        ("set({ mounted: false })", ["none", "a", "a0"]),
+        (
+            "set({ id: \"b\", mounted: true, watched: true })",
+            ["- -", "ab", "a0 b0"],
+        ),
+    ] {
+        let mut face = following(context)?;
+        face.step("watch().fail()", ["1 -", "a", "a0"])?;
+        face.waits(&[1000])?;
+        face.step(leave, after)?;
+        face.waits(&[])?;
+        face.step("advance(30000)", after)?;
+        face.quiet()?;
+    }
+    let mut face = following(context)?;
+    face.step("watch().fail()", ["1 -", "a", "a0"])?;
+    face.step("conceal(true); conceal(false)", ["1 -", "aa", "a0 a0"])?;
+    face.waits(&[])?;
+    face.quiet()
+}
+
+fn rested(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = open(context)?;
+    let shown = |mode: &str| format!("set({{ mounted: true, watched: true, mode: \"{mode}\" }})");
+    face.step("reload()", ["2 -", "aaa", "a0"])?;
+    face.step(&shown("hidden"), ["none", "aaa", "a1"])?;
+    face.step(&shown("visible"), ["2 -", "aaa", "a1 a0"])?;
+    face.step("load().resolve(3)", ["3 -", "aaaa", "a1 a0"])?;
+    face.step("load().resolve(4)", ["4 -", "aaaa", "a1 a0"])?;
+    face.step("reload()", ["4 -", "aaaaa", "a1 a0"])?;
+    face.step(&shown("hidden"), ["none", "aaaaa", "a1 a0"])?;
+    face.step("load().resolve(\"late\")", ["none", "aaaaa", "a1 a0"])?;
+    face.step(&shown("visible"), ["4 -", "aaaaaa", "a1 a0 a0"])?;
+    face.step("load().resolve(5)", ["5 -", "aaaaaa", "a1 a0 a0"])?;
+    face.quiet()
+}
+
+fn eager(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step("set({ mounted: true, eager: true })", ["- -", "a", ""])?;
+    face.step("load().resolve(1)", ["1 -", "a", ""])?;
+    face.step(
+        "set({ id: \"b\", mounted: true, eager: true })",
+        ["- -", "ab", ""],
+    )?;
+    face.step("load().resolve(2)", ["2 -", "ab", ""])?;
+    face.step("reload()", ["2 -", "abb", ""])?;
+    face.step("load().resolve(3)", ["3 -", "abb", ""])?;
+    face.step("set({ mode: \"hidden\" })", ["none", "abb", ""])?;
+    face.step("set({ mode: \"visible\" })", ["3 -", "abbb", ""])?;
+    face.step("load().resolve(4)", ["4 -", "abbb", ""])?;
+    face.step("set({ mounted: false })", ["none", "abbb", ""])?;
+    face.quiet()
+}
+
+fn silent(context: &mut Context<'_>) -> Result<(), String> {
+    let origin = context.web.open.clone();
+    for (name, leave) in [
+        ("concealed", "conceal(true)"),
+        ("unmounted", "set({ mounted: false })"),
+        ("changed", "set({ id: \"b\", mounted: true })"),
+    ] {
+        let target = format!("/silent/live/{name}");
+        let mut face = living(context)?;
+        face.evaluate(&format!(
+            "set({{ mounted: true, source: {{ load: () => Promise.resolve(globalThis.count = (globalThis.count ?? 0) + 1), watch: () => tx.fetch({{ url: `${{at}}{target}`, stream: true }}) }} }})"
+        ))?;
+        face.until("globalThis.count", |count| {
+            count.as_u64().is_some_and(|count| count > 1)
+        })?;
+        face.evaluate(leave)?;
+        origin.closed(&target)?;
+        face.quiet()?;
+    }
+    Ok(())
+}
