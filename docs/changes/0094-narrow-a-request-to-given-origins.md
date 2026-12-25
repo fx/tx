@@ -37,9 +37,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-The gate that checks a request's origin against the plugin's grant also takes the request's `origins`, and checks them after the grant. The desktop asks the same gate before the request and before each redirect, plain or streamed, so both are covered by one check. The web asks it once, for the URL, and passes one more argument; a redirect there fails as it does today, because a page cannot see where it leads. An origin the grant allows and the request does not, whether `origins` is empty or names others, is refused with `tx.fetch is refused: <origin> is not one of the origins given for this request`. Without a `fetch` grant, or for an origin the plugin did not declare, the existing refusals stand.
-
-The shape of `origins` is checked in the isolate, where the rest of the request's shape is checked today, in code both targets share.
+The shape of `origins` is checked first, in the isolate, with the rest of the request's shape and in code both targets share. The gate then checks the request's origin against the plugin's grant, as today, and after it against `origins`. The desktop asks the same gate before the request and before each redirect, plain or streamed, so both are covered by one check. The web asks it once, for the URL, and passes one more argument; a redirect there fails as it does today, because a page cannot see where it leads. An origin the grant allows and the request does not, whether `origins` is empty or names others, is refused with `tx.fetch is refused: <origin> is not one of the origins given for this request`. Without a `fetch` grant, or for an origin the plugin did not declare, the existing refusals stand.
 
 This is one pull request. The rule lives in shared code, and neither target adds significant code of its own.
 
