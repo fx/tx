@@ -136,7 +136,7 @@ A marketplace may declare the range of `tx` versions it supports. When the runni
 tx: marketplace tools requires tx ^2.0.0, but this is tx 3.0.0; run `tx update` for a tx it supports, pin a compatible version with `tx marketplace pin tools <ref>`, or set TX_IGNORE_COMPATIBILITY=1 to load it anyway
 ```
 
-Other marketplaces are unaffected, and the refused one stays listed, updatable and removable. A local reference's diagnostic offers only the override. When you add a Git source without a ref and its default branch requires a `tx` you are not running, `add` installs the newest release from the manifest's `versions` history that supports your `tx`, and says so; when none does, it installs nothing and tells you how to install a specific version with `@<ref>`. A source you name with `@<ref>`, a local source, and a `pin` are never second-guessed: they warn that the plugins will be refused, and succeed.
+Other marketplaces are unaffected, and the refused one stays listed, updatable and removable. A local reference's diagnostic offers only the override. When you add a Git source without a ref and its default branch requires a `tx` you are not running, `add` installs the newest release from the manifest's `versions` history that supports your `tx`, and says so; when none does, it installs nothing and tells you how to install a specific version with `@<ref>`. It makes that choice from `version`, `tx` and `versions` alone, so a capability your `tx` does not know does not stand in the way; the release it picks is validated in full. A source you name with `@<ref>`, a local source, and a `pin` are never second-guessed: they warn that the plugins will be refused, and succeed.
 
 To load a refused marketplace anyway, set `TX_IGNORE_COMPATIBILITY` to exactly `1`. Each marketplace it loads this way prints one warning line on standard error. Any other value leaves refusal in effect. The override does not make an invalid manifest valid, does not change what `add` or `tx update` installs, and does not exist on the web.
 
@@ -164,7 +164,7 @@ A cloned marketplace is fetched from its recorded remote, and its target commit 
 - **One at a time.** While one `tx` updates a marketplace, another update or removal of it fails at once and says to run it again.
 - **Interruption.** Once Git has begun to move the checkout, neither Ctrl+C nor the end of `tx` stops it. If Git itself is killed, the next update is blocked until you delete the `.git/index.lock` it left, as the message says.
 - **Submodules** are neither fetched nor checked out; one you initialized stays where you left it.
-- **Compatibility.** When the default branch requires a `tx` you are not running, the target is the newest release in its `versions` history that supports yours. A marketplace already on a commit that works is *held* there with nothing to apply (`held at 1.5.0: 2.0.0 requires tx ^4.0.0`). One whose installed commit your `tx` refuses moves back to that release, or fails with the remedies when there is none.
+- **Compatibility.** When the default branch requires a `tx` you are not running, the target is the newest release in its `versions` history that supports yours, even if the default branch declares a capability your `tx` does not know. A marketplace whose installed commit works and is an ancestor of that release's commit moves forward to it; one on any other commit that works is *held* there with nothing to apply (`held at 1.5.0: 2.0.0 requires tx ^4.0.0`). One whose installed commit your `tx` refuses moves back to that release, or fails with the remedies when there is none.
 - **Approval.** An update whose new manifest declares more than you approved is still applied, but approves nothing: the detail names each plugin that is now withheld and `tx marketplace approve <name>`. A dry run reports the same, so you learn about wider access before taking it.
 
 `tx update` runs no plugin code, so it works on a marketplace whose plugins cannot load, which is how you move off a broken or refused commit.
@@ -200,6 +200,8 @@ Only the history on the default branch is read, and each release commit's own ma
 1. Set `version` and `tx` in the release commit, and tag it if you publish tags.
 2. In a later commit, since a commit cannot contain its own object name, add a `versions` element with that commit's full object name (`git rev-parse 'v1.5.0^{commit}'`) and the same range.
 3. Before the default branch raises its `tx` range, make sure the last release supporting the previous range is in the history; that is what users of an older `tx` install instead.
+
+A `tx` outside the default branch's range reads only `version`, `tx` and `versions` there, so a release may declare a capability an earlier `tx` does not know, as long as its range leaves that `tx` out. The file must still be valid JSON, without numbers or nesting too large for a parser, and those three fields must be valid. Releases of `tx` up to 3.5.0 check the whole manifest first and still fail on such a branch. A `tx` inside the range, or any `tx` when there is no range, checks everything.
 
 Keep every release commit reachable from a branch or tag you publish, because `tx` fetches it by object name. Declaring a range at all is what lets a `tx` that cannot run your plugins refuse them with a clear diagnostic.
 

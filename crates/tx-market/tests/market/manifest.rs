@@ -5,8 +5,8 @@ use std::{
 };
 
 use tx_market::manifest::{
-    Capabilities, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError, Module,
-    Origins, RESPONSE_CEILING, RESPONSE_DEFAULT,
+    Capabilities, Declaration, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError,
+    Module, Origins, RESPONSE_CEILING, RESPONSE_DEFAULT,
 };
 
 use crate::support::{Sandbox, manifest, plugin};
@@ -552,6 +552,16 @@ fn compatibility_fields_are_validated() {
         plugin("a", "a.ts")
     );
     let parsed = Manifest::parse(valid.as_bytes()).expect("a valid manifest");
+    let unjudged = valid.replace(r#""plugins": ["#, r#""plugins": [1, "#);
+    assert_eq!(content_error(&unjudged), "plugins[0]: must be an object");
+    assert_eq!(
+        Declaration::parse(unjudged.as_bytes()),
+        Ok(Declaration {
+            version: parsed.version.clone(),
+            tx: parsed.tx.clone(),
+            versions: parsed.versions.clone(),
+        })
+    );
     assert_eq!(
         parsed.version.map(|version| version.to_string()).as_deref(),
         Some("1.4.0")
@@ -625,6 +635,11 @@ fn compatibility_fields_are_validated() {
     for (fields, expected) in cases {
         let text = format!(r#"{{{fields}, "plugins": [{}]}}"#, plugin("a", "a.ts"));
         assert_eq!(content_error(&text), expected, "{fields}");
+        assert_eq!(
+            Declaration::parse(text.as_bytes()),
+            Err(ManifestError::Content(expected.to_owned())),
+            "{fields}"
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::{
     checkout::Checkout,
-    compatibility::unsatisfied,
-    manifest::{Manifest, ManifestError, Release},
+    compatibility::{excluding, unsatisfied},
+    manifest::{Declaration, ManifestError, Release},
     version::Version,
 };
 
@@ -22,8 +22,8 @@ pub enum Selection {
 }
 
 #[must_use]
-pub fn describe(checkout: &Checkout<'_>, commit: &str, manifest: Option<&Manifest>) -> String {
-    match manifest.and_then(|manifest| manifest.version.as_ref()) {
+pub fn describe(checkout: &Checkout<'_>, commit: &str, version: Option<&Version>) -> String {
+    match version {
         Some(version) => version.to_string(),
         None => checkout.label(commit).unwrap_or(commit.to_owned()),
     }
@@ -36,9 +36,9 @@ pub fn compatible(checkout: &Checkout<'_>, commit: &str, running: &str) -> bool 
         .is_ok_and(|manifest| unsatisfied(&manifest, running).is_none())
 }
 
-fn candidate<'a>(manifest: &'a Manifest, running: &str) -> Option<&'a Release> {
+fn candidate<'a>(declaration: &'a Declaration, running: &str) -> Option<&'a Release> {
     let running = Version::parse(running)?;
-    manifest
+    declaration
         .versions
         .iter()
         .filter(|release| !release.version.has_prerelease() && release.tx.range.matches(&running))
@@ -73,14 +73,14 @@ fn usable(checkout: &Checkout<'_>, release: &Release, running: &str) -> Result<(
 
 #[must_use]
 pub fn select(checkout: &Checkout<'_>, tip: &str, running: &str) -> Selection {
-    let Ok(manifest) = checkout.manifest_at(tip) else {
+    let Ok(declaration) = checkout.declaration_at(tip) else {
         return Selection::Tip;
     };
-    let Some(range) = unsatisfied(&manifest, running) else {
+    let Some(range) = excluding(declaration.tx.as_ref(), running) else {
         return Selection::Tip;
     };
-    let described = describe(checkout, tip, Some(&manifest));
-    let Some(release) = candidate(&manifest, running) else {
+    let described = describe(checkout, tip, declaration.version.as_ref());
+    let Some(release) = candidate(&declaration, running) else {
         return Selection::Nothing {
             tip: described,
             range: range.to_owned(),

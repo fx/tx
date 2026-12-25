@@ -192,13 +192,14 @@ fn labelled(checkout: &Checkout<'_>, commit: &str) -> Result<Told, String> {
 }
 
 fn described(checkout: &Checkout<'_>, commit: &str) -> Told {
-    let manifest = checkout.manifest_at(commit).ok();
-    let version = manifest
-        .as_ref()
-        .and_then(|manifest| manifest.version.as_ref());
+    let declaration = checkout.declaration_at(commit).ok();
+    let version = declaration.and_then(|declaration| declaration.version);
     Told {
-        terminal: describe(checkout, commit, manifest.as_ref()),
-        plugin: version.map_or_else(|| commit.chars().take(SHORT).collect(), ToString::to_string),
+        terminal: describe(checkout, commit, version.as_ref()),
+        plugin: version.map_or_else(
+            || commit.chars().take(SHORT).collect(),
+            |version| version.to_string(),
+        ),
     }
 }
 

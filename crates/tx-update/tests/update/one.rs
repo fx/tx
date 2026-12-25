@@ -16,7 +16,7 @@ use tx_update::{Named, Told, Updated, update_one};
 
 use crate::{
     held::{DAY, change, held, hold, installed, server},
-    support::{Failing, Hook, MANIFEST, RUNNING, Sandbox, Setup, notes},
+    support::{Failing, Hook, MANIFEST, RUNNING, Sandbox, Setup, notes, telepathic},
 };
 
 const BUSY: &str = "it is being updated or removed by another tx; run it again";
@@ -122,6 +122,24 @@ fn an_update_of_one_reports_each_outcome() {
         assert_eq!(&sandbox.head("tools"), at, "{kind}");
         assert_eq!(commit.as_ref(), moved.is_ok().then_some(at), "{kind}");
     }
+}
+
+#[test]
+fn an_update_of_one_passes_over_a_tip_outside_its_range() {
+    let sandbox = Sandbox::new();
+    installed(&sandbox);
+    let supported = notes(r#""version": "1.5.0", "tx": ">=3.1.0 <4.0.0", "#);
+    let candidate = sandbox.commit("tools", &[(MANIFEST, &supported)]);
+    let tip = notes(&format!(
+        r#""version": "2.0.0", "tx": "^4.0.0", "versions": [{{"version": "1.5.0", "ref": "{candidate}", "tx": ">=3.1.0 <4.0.0"}}], "#
+    ));
+    sandbox.commit("tools", &[(MANIFEST, &telepathic(&tip))]);
+    let detail = "2.0.0 requires tx ^4.0.0; 1.5.0 is the newest version supporting tx 3.2.0";
+    assert_eq!(
+        answer(one(&sandbox, "tools")),
+        Ok((true, Some(detail.to_owned())))
+    );
+    assert_eq!(sandbox.head("tools"), candidate);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     git::{self, Environment, Git},
-    manifest::{MANIFEST, Manifest, ManifestError},
+    manifest::{Declaration, MANIFEST, Manifest, ManifestError},
     objects::{Lookup, Tree},
 };
 
@@ -238,9 +238,17 @@ impl<'a> Checkout<'a> {
     }
 
     pub fn manifest_at(&self, commit: &str) -> Result<Manifest, ManifestError> {
+        Manifest::parse(&self.manifest_text(commit)?)
+    }
+
+    pub fn declaration_at(&self, commit: &str) -> Result<Declaration, ManifestError> {
+        Declaration::parse(&self.manifest_text(commit)?)
+    }
+
+    fn manifest_text(&self, commit: &str) -> Result<Vec<u8>, ManifestError> {
         match self.look_up(commit, MANIFEST) {
             Ok(Lookup::Absent) => Err(ManifestError::Missing),
-            found => Manifest::parse(&contents(found, MANIFEST)?),
+            found => contents(found, MANIFEST),
         }
     }
 

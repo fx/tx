@@ -24,13 +24,13 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - Its plugins MUST be ordinary ones. They are installed, approved, withheld and removed like any other, use only the published plugin API, and get nothing from the host that another marketplace's plugin could not declare. `tx` MUST NOT install the marketplace by itself.
 - The manifest MUST declare a `version` and a `tx` range. The lowest version the range admits MUST be a released one, and every plugin MUST work on it. The range MUST admit the version the repository's own build reports.
 - A host change a plugin needs MUST therefore be released before the plugin uses it. The pull request that begins to use it MUST raise the range and the `version`, and MUST add to `versions` the last commit of the default branch that supports the earlier range, so an earlier `tx` is still offered that commit under [Updates: Compatible Marketplace Versions](../updates/index.md#compatible-marketplace-versions).
-- A `tx` that does not know a capability the newest manifest declares refuses that manifest before it reads `versions`. It is therefore not offered the earlier commit, and an installation it already has stays at the commit it is at.
+- A `tx` up to 3.5.0 that does not know a capability the newest manifest declares refuses that manifest before it reads `versions`. It is therefore not offered the earlier commit, and an installation it already has stays at the commit it is at. A later `tx` reads the range and `versions` first and is offered it.
 - An unpinned installation follows the default branch, so every merge publishes. A plugin MUST enter the manifest only once it is usable, and every later merge MUST leave it so.
 - The demonstration marketplace, `plugins/demo`, is a marketplace of its own and MUST NOT be listed in this manifest.
 
 #### Scenario: An earlier tx stays served
 
-- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does, and which knows every capability the manifest there declares
+- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does, and which is later than 3.5.0 or knows every capability the manifest there declares
 - **WHEN** the user adds the marketplace
 - **THEN** the commit that entry names is installed, and its plugins run
 
@@ -351,6 +351,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0098: Relay Requests of Web Faces](../../changes/0098-relay-requests-of-web-faces.md)
 - [Change 0099: Keep Open Pages Current](../../changes/0099-keep-open-pages-current.md)
 - [Change 0100: Find and Write Faces](../../changes/0100-find-and-write-faces.md)
+- [Change 0101: Select Past Unknown Capabilities](../../changes/0101-select-past-unknown-capabilities.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -363,3 +364,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-25 | `tx.fetch` in a face goes through the server, held to the declared origins, with credentials the server keeps; `tx.storage` in a face keeps values in the browser | [0098-relay-requests-of-web-faces](../../changes/0098-relay-requests-of-web-faces.md) |
 | 2026-12-25 | A shown page learns what is installed and offers to load again after an update; `useLive`; a push can update a marketplace | [0099-keep-open-pages-current](../../changes/0099-keep-open-pages-current.md) |
 | 2026-12-25 | The launcher's face, a palette with commands from the open face, declarations for authors, and the example `notes` | [0100-find-and-write-faces](../../changes/0100-find-and-write-faces.md) |
+| 2026-12-25 | A `tx` later than 3.5.0 is offered the earlier commit even if the newest manifest declares a capability it does not know | [0101-select-past-unknown-capabilities](../../changes/0101-select-past-unknown-capabilities.md) |
