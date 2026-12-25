@@ -332,40 +332,50 @@ fn escaped(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = bench(context)?;
     let before = face.evaluate("document.body.innerHTML")?;
     face.is(HERE, &json!(["field", 2, 5]))?;
+    face.evaluate("field.setSelectionRange(2, 5, \"backward\")")?;
     face.summons()?;
     face.types("anvil")?;
+    face.evaluate("field.setSelectionRange(0, 0)")?;
     face.dismisses()?;
     face.is(HERE, &json!(["field", 2, 5]))?;
+    face.is("field.selectionDirection", &json!("backward"))?;
     face.is("document.body.innerHTML", &before)?;
     face.is("[ran, location.pathname]", &json!([[], "/bench"]))?;
     face.summons()?;
     face.is("document.querySelector(\".tx-filter\").value", &json!(""))?;
+    face.dismisses()?;
+    face.evaluate("const box = document.createElement(\"input\"); box.type = \"checkbox\"; document.body.append(box); box.focus()")?;
+    face.summons()?;
+    face.dismisses()?;
+    face.is("document.activeElement.type", &json!("checkbox"))?;
     face.quiet()
 }
 
 fn selected(context: &mut Context<'_>) -> Result<(), String> {
-    const SELECTED: &str = "((at) => [String(at), at.anchorOffset])(getSelection())";
+    const SELECTED: &str =
+        "((at) => [String(at), at.anchorOffset, at.focusOffset])(getSelection())";
     let mut face = bench(context)?;
     for (chosen, offsets, text) in [
         ("edited", "2, 5", "ite"),
         ("edited", "4, 4", ""),
         ("plain", "2, 5", "ain"),
+        ("edited", "5, 2", "ite"),
+        ("plain", "5, 2", "ain"),
     ] {
-        let start = offsets[..1]
-            .parse::<u32>()
-            .map_err(|error| error.to_string())?;
         let select = format!(
             "document.activeElement.blur(); if (\"{chosen}\" === \"edited\") {{ {chosen}.focus(); }} getSelection().setBaseAndExtent(...[{offsets}].flatMap((at) => [{chosen}.firstChild, at]))"
         );
         face.evaluate(&select)?;
-        let wanted = json!([text, start]);
+        let wanted = face.evaluate(&format!("[\"{text}\", {offsets}]"))?;
         face.is(SELECTED, &wanted)?;
         face.summons()?;
         face.dismisses()?;
         face.is(SELECTED, &wanted)?;
         face.summons()?;
         face.types("count")?;
-        face.evaluate("globalThis.at = undefined; ran.push = () => { globalThis.at = [String(getSelection()), getSelection().anchorOffset]; }")?;
+        face.evaluate(&format!(
+            "globalThis.at = undefined; ran.push = () => {{ globalThis.at = {SELECTED}; }}"
+        ))?;
         face.key("Enter", 0)?;
         face.is("at", &wanted)?;
         face.becomes(OPEN, &json!(0))?;
