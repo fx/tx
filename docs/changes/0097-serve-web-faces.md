@@ -76,7 +76,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - [x] Server, one pull request: the second TypeScript base; the command, its options and the check of `Host`; addresses, files, the states of a face, the start face and the list of faces; SHA-256; server tests
 - [x] Page, first of two pull requests: the page with its import map, style sheets and colours; the shell, which shows a failure with the browser's own message; `tx:web` with its declarations; `check:faces`
-- [ ] Page, second: `/-/check/` and the problem it finds, shown with the browser's message; the sentence that `web` was updated; `size.json`
+- [x] Page, second: `/-/check/` and the problem it finds, shown with the browser's message; the sentence that `web` was updated; `size.json`
 - [ ] Faces, one pull request: the global `tx`, `/-/plugins` and the declarations; `web` in the root manifest; the manual's chapter on web faces, with the command, writing a face, and who can reach it
 
 ## References
