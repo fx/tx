@@ -2025,6 +2025,8 @@ export default Board;
 
 The page has one React and one copy of each module, so hooks and context work across plugins. The style sheets of `widgets` apply before those of `board`. Both plugins' code runs in one page and shares everything in it.
 
+`widgets` is listed with the faces all the same. Since its module has no default export, its page says that `widgets` offers modules only, so it has no page to show.
+
 The file `types` names is for authors of other marketplaces, who [check their faces](#type-check-a-face) against a copy of it:
 
 ```ts
@@ -2033,7 +2035,7 @@ import type { ReactNode } from "react";
 export declare const Badge: (props: { readonly text: string }) => ReactNode;
 ```
 
-It has to stand alone. Import only names a page offers, such as `react` and `tx:web`: a relative import leads nowhere where the copy is saved.
+It has to stand alone. Import only names a page offers, such as `react` and `tx:web`: a relative import leads nowhere where the copy is saved. Write it in UTF-8.
 
 ### Share code with a screen
 
@@ -2377,7 +2379,7 @@ The proxy has to do this:
 - Give `tx web` a host name of its own, and pass that name on in `Host`. Pass the path on unchanged too: `a%2Fb` in it is one argument.
 - Ask for a sign-in at every address except those that begin with `/-/hook/`. A sender of pushes cannot sign in, and proves that it knows the secret instead.
 - Pass each piece of an answer on as it arrives, without buffering. `/-/events` stays open as long as a page is shown and is silent for up to 20 seconds at a time. Answers to the requests of a face can be streams as well.
-- Allow request bodies of 8 MiB, and headers of a little over 32 KiB in requests and in answers.
+- Allow request bodies of 8 MiB, and a single header of 32 KiB in requests and in answers. Cookies and whatever the sign-in adds come on top, so a limit on all headers together has to be larger.
 - Offer HTTP/2 to browsers, if it can. It lifts their limit of six connections.
 
 Ctrl-C or SIGTERM stops `tx web`. Everything it keeps is in the data directory, and open pages connect again once it runs again.
