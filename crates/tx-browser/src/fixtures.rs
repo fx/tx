@@ -3,7 +3,7 @@ pub mod addresses;
 
 use std::{
     fs,
-    io::Cursor,
+    io::{self, Cursor},
     path::{Path, PathBuf},
 };
 
@@ -1514,6 +1514,67 @@ fn listed() -> Value {
     ] })
 }
 
+pub const REACT: &str = "react";
+const REACT_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>React</title>
+<link rel="icon" href="data:,">
+<style>button { position: fixed; inset: 0 auto auto 0; width: 200px; height: 100px; }</style>
+<script type="importmap">
+{ "imports": {
+  "react": "./react/react.js",
+  "react/jsx-runtime": "./react/jsx-runtime.js",
+  "react-dom": "./react/react-dom.js",
+  "react-dom/client": "./react/react-dom-client.js"
+} }
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+import * as react from "react";
+import * as runtime from "react/jsx-runtime";
+import * as dom from "react-dom";
+import * as client from "react-dom/client";
+import * as scheduler from "./react/scheduler.js";
+
+const modules = {
+  "react": react,
+  "react/jsx-runtime": runtime,
+  "react-dom": dom,
+  "react-dom/client": client,
+  "scheduler": scheduler,
+};
+let put;
+const Counter = () => {
+  const [count, setCount] = react.useState(0);
+  const { pending } = dom.useFormStatus();
+  put = setCount;
+  return runtime.jsx("button", {
+    type: "button",
+    onClick: () => setCount(count + 1),
+    children: `count ${count} pending ${pending}`,
+  });
+};
+globalThis.shown = () => document.querySelector("button")?.textContent ?? null;
+globalThis.putAtOnce = (count) => {
+  dom.flushSync(() => put(count));
+  return shown();
+};
+globalThis.names = Object.fromEntries(
+  Object.entries(modules).map(([name, module]) => [
+    name,
+    { exports: Object.keys(module), own: Object.keys(module.default) },
+  ]),
+);
+client.createRoot(document.getElementById("root")).render(runtime.jsx(Counter, {}));
+</script>
+</body>
+</html>
+"#;
+
 impl Deployment {
     pub fn write(repository: &Path) -> Result<Self, String> {
         let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -1594,6 +1655,7 @@ impl Deployment {
         deployment.chain()?;
         deployment.demonstrate(&deployment.demo)?;
         deployment.stops()?;
+        deployment.vendor(&repository.join("plugins/web/react"))?;
         deployment.offer(&[])?;
         Ok(deployment)
     }
@@ -1613,6 +1675,25 @@ impl Deployment {
         write(&provided.join("phrases.ts"), PHRASES.as_bytes())?;
         write(&provided.join("wordy.ts"), WORDY.as_bytes())?;
         Ok(())
+    }
+
+    fn vendor(&self, source: &Path) -> Result<(), String> {
+        let unreadable = |error: io::Error| format!("cannot read {}: {error}", source.display());
+        for entry in fs::read_dir(source).map_err(unreadable)? {
+            let entry = entry.map_err(unreadable)?;
+            let bytes = fs::read(entry.path()).map_err(unreadable)?;
+            write(
+                &self
+                    .marketplace(REACT)
+                    .join("react")
+                    .join(entry.file_name()),
+                &bytes,
+            )?;
+        }
+        write(
+            &self.marketplace(REACT).join("index.html"),
+            REACT_PAGE.as_bytes(),
+        )
     }
 
     fn stops(&self) -> Result<(), String> {
