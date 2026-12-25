@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
@@ -501,6 +502,10 @@ fn a_repeated_request_stops_a_busy_handler_at_once_and_keeps_its_write() {
     assert_eq!(world.lines(), ["tx: busy did not finish stopping"]);
 }
 
+fn computed() -> Duration {
+    Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).expect("the thread's processor time")
+}
+
 #[test]
 fn a_slow_write_finishes_and_its_run_is_stopped_as_it_returns_not_as_a_failure() {
     let world = world();
@@ -513,7 +518,8 @@ fn a_slow_write_finishes_and_its_run_is_stopped_as_it_returns_not_as_a_failure()
     let _handle = world.start(&plugin);
     let stopping = Arc::clone(&world.stopping);
     world.log.hook(move |_, _| {
-        thread::sleep(Limits::default().time + Duration::from_millis(200));
+        let over = computed() + Limits::default().time + Duration::from_millis(200);
+        while computed() < over {}
         stopping.quit(None);
         Ok(())
     });

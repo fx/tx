@@ -18,6 +18,7 @@ use rquickjs::{
     module::Declared,
     promise::PromiseState,
 };
+use rustix::time::{ClockId, clock_gettime};
 
 use crate::{
     Ending, Engine, HostRequest, Invocation, Isolate, Limits, Offer, Offered, Plugin, Reply,
@@ -272,8 +273,14 @@ fn thrown(described: Thrown, error: &Error) -> Thrown {
     }
 }
 
+fn computed() -> Duration {
+    let spent = clock_gettime(ClockId::ThreadCPUTime);
+    Duration::from_secs(spent.tv_sec.unsigned_abs())
+        + Duration::from_nanos(spent.tv_nsec.unsigned_abs())
+}
+
 struct Watch {
-    deadline: Cell<Option<Instant>>,
+    limit: Cell<Option<Duration>>,
     expired: Cell<bool>,
     stopped: Cell<bool>,
     stop: Option<Stop>,
@@ -283,14 +290,14 @@ struct Armed<'a>(&'a Watch);
 
 impl Drop for Armed<'_> {
     fn drop(&mut self) {
-        self.0.deadline.set(None);
+        self.0.limit.set(None);
     }
 }
 
 impl Watch {
     fn arm(&self, bound: Duration) -> Armed<'_> {
         self.expired.set(false);
-        self.deadline.set(Some(Instant::now() + bound));
+        self.limit.set(Some(computed() + bound));
         Armed(self)
     }
 
@@ -308,7 +315,7 @@ impl Watch {
 
     fn new(stop: Option<Stop>) -> Rc<Self> {
         Rc::new(Self {
-            deadline: Cell::new(None),
+            limit: Cell::new(None),
             expired: Cell::new(false),
             stopped: Cell::new(false),
             stop,
@@ -319,10 +326,7 @@ impl Watch {
         if self.cut() {
             return true;
         }
-        let expired = self
-            .deadline
-            .get()
-            .is_some_and(|deadline| Instant::now() > deadline);
+        let expired = self.limit.get().is_some_and(|limit| computed() > limit);
         if expired {
             self.expired.set(true);
         }

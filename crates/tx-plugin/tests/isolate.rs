@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::time::{ClockId, clock_gettime};
 use serde_json::json;
 use tempfile::TempDir;
 use tx_plugin::{
@@ -659,7 +660,6 @@ fn a_synchronous_run_that_exceeds_the_time_bound_is_stopped() {
         time: Duration::from_millis(50),
         ..Limits::default()
     };
-    let started = Instant::now();
     let failure = single("for (;;) {}\n")
         .start_with("index.ts", limits)
         .err()
@@ -669,7 +669,6 @@ fn a_synchronous_run_that_exceeds_the_time_bound_is_stopped() {
         failure.message,
         "the plugin ran longer than the time bound of 50 ms"
     );
-    assert!(started.elapsed() < Duration::from_secs(5));
 
     let mut isolate = single(
         "tx.mount({ view: () => ({ type: \"text\", text: \"\" }), key: () => { for (;;) {} } });\n",
@@ -688,6 +687,27 @@ fn a_synchronous_run_that_exceeds_the_time_bound_is_stopped() {
         .err()
         .expect("the jobs never end");
     assert_eq!(jobs.cause, Cause::Time);
+}
+
+fn computed() -> Duration {
+    Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).expect("the thread's processor time")
+}
+
+#[test]
+fn an_endless_loop_is_stopped_once_it_has_computed_for_the_time_bound() {
+    let limits = Limits {
+        time: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let mut isolate = single("tx.command(() => { for (;;) {} });\n")
+        .start_with("index.ts", limits)
+        .expect("the plugin starts");
+    let before = computed();
+    let failure = run(&mut isolate).expect_err("the command never returns");
+    let spent = computed().saturating_sub(before);
+    assert_eq!(failure.cause, Cause::Time);
+    assert!(spent >= limits.time, "{spent:?}");
+    assert!(spent < 10 * limits.time, "{spent:?}");
 }
 
 #[test]
@@ -1173,7 +1193,7 @@ fn within_bound(entry: String, member: Option<&'static str>) -> Failure {
         sender.send(outcome).expect("the outcome is sent");
     });
     let outcome = receiver
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the host stays responsive");
     outcome.expect_err("the plugin is stopped")
 }

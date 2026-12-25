@@ -828,3 +828,10 @@ changes:
     spec: updates
     status: complete
     depends_on: ["0058"]
+  - id: "0102"
+    name: bound-a-run-by-what-it-computes
+    path: changes/0102-bound-a-run-by-what-it-computes.md
+    description: Count the processor time a plugin's run uses on the desktop instead of the time that passes, so a machine short of CPU does not end a healthy plugin while an endless loop is still stopped
+    spec: plugin-system
+    status: complete
+    depends_on: ["0048"]
