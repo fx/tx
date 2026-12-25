@@ -505,11 +505,31 @@ pub fn executable(root: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{net::TcpStream, path::Path, process::Command};
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{Browser, Graphics, crashed};
+    use super::{Browser, Graphics};
+    use crate::socket::{TIMEOUT, tests::answering};
+
+    fn driving(messages: &[Value]) -> (Browser, TcpStream) {
+        let messages: Vec<String> = messages.iter().map(Value::to_string).collect();
+        let (socket, peer) = answering(&messages, TIMEOUT);
+        let browser = Browser {
+            graphics: Graphics::WebGl2,
+            child: Command::new("true").spawn().expect("a process"),
+            socket,
+            next: 0,
+            events: Vec::new(),
+            crashed: Vec::new(),
+            _profile: tempfile::tempdir().expect("a directory"),
+        };
+        (browser, peer)
+    }
+
+    fn crash(session: &str) -> Value {
+        json!({ "method": "Inspector.targetCrashed", "sessionId": session })
+    }
 
     fn refusal(executable: &str) -> String {
         match Browser::launch(Path::new(executable), Graphics::WebGl2, "") {
@@ -539,14 +559,25 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_names_the_session_of_the_page_that_crashed() {
+    fn a_page_that_crashes_fails_the_call_that_waits_for_it() {
+        let (mut browser, _peer) = driving(&[
+            json!({ "method": "Page.loadEventFired", "sessionId": "page" }),
+            crash("page"),
+            json!({ "id": 1, "result": "answered" }),
+        ]);
         assert_eq!(
-            crashed(&json!({ "method": "Inspector.targetCrashed", "sessionId": "page" })),
-            Some("page")
+            browser.call(Some("page"), "Runtime.evaluate", &json!({})),
+            Err(String::from("Runtime.evaluate: the page crashed"))
         );
+    }
+
+    #[test]
+    fn another_page_that_crashes_leaves_a_call_waiting_for_its_answer() {
+        let (mut browser, _peer) =
+            driving(&[crash("other"), json!({ "id": 1, "result": "answered" })]);
         assert_eq!(
-            crashed(&json!({ "method": "Page.loadEventFired", "sessionId": "page" })),
-            None
+            browser.call(Some("page"), "Runtime.evaluate", &json!({})),
+            Ok(json!("answered"))
         );
     }
 }

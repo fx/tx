@@ -16,44 +16,50 @@ const LENGTH: u8 = 0x7F;
 const MASKED: u8 = 0x80;
 const MEDIUM: u8 = 126;
 const LONG: u8 = 127;
-const TIMEOUT: Duration = Duration::from_mins(2);
+pub const TIMEOUT: Duration = Duration::from_mins(2);
 
 pub struct Socket {
     stream: TcpStream,
+    timeout: Duration,
 }
 
 fn broken(reason: &str) -> io::Error {
     io::Error::other(reason.to_owned())
 }
 
-fn unanswered(error: io::Error) -> io::Error {
+fn unanswered(error: io::Error, timeout: Duration) -> io::Error {
     match error.kind() {
-        ErrorKind::WouldBlock | ErrorKind::TimedOut => broken(&format!(
-            "the browser did not answer within {} s",
-            TIMEOUT.as_secs()
-        )),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => {
+            broken(&format!("the browser did not answer within {timeout:?}"))
+        }
         _ => error,
     }
 }
 
 impl Socket {
     pub fn connect(port: u16, path: &str) -> io::Result<Self> {
-        let mut stream = TcpStream::connect(("127.0.0.1", port))?;
-        stream.set_read_timeout(Some(TIMEOUT))?;
+        Self::opened(TcpStream::connect(("127.0.0.1", port))?, path, TIMEOUT)
+    }
+
+    fn opened(mut stream: TcpStream, path: &str, timeout: Duration) -> io::Result<Self> {
+        let host = stream.peer_addr()?;
+        stream.set_read_timeout(Some(timeout))?;
         write!(
             stream,
-            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {KEY}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {KEY}\r\nSec-WebSocket-Version: 13\r\n\r\n"
         )?;
         let mut head = Vec::new();
         let mut byte = [0];
         while !head.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).map_err(unanswered)?;
+            stream
+                .read_exact(&mut byte)
+                .map_err(|error| unanswered(error, timeout))?;
             head.push(byte[0]);
         }
         if !head.starts_with(b"HTTP/1.1 101") {
             return Err(broken("the browser refused the debugging connection"));
         }
-        Ok(Self { stream })
+        Ok(Self { stream, timeout })
     }
 
     fn frame(&mut self, opcode: u8, payload: &[u8]) -> io::Result<()> {
@@ -86,7 +92,9 @@ impl Socket {
 
     fn exact(&mut self, count: usize) -> io::Result<Vec<u8>> {
         let mut bytes = vec![0; count];
-        self.stream.read_exact(&mut bytes).map_err(unanswered)?;
+        self.stream
+            .read_exact(&mut bytes)
+            .map_err(|error| unanswered(error, self.timeout))?;
         Ok(bytes)
     }
 
@@ -134,25 +142,64 @@ impl Socket {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::ErrorKind;
+pub mod tests {
+    use std::{
+        io::{ErrorKind, Write},
+        net::{TcpListener, TcpStream},
+        time::Duration,
+    };
 
-    use super::unanswered;
+    use super::{FINAL, Socket, TEXT, TIMEOUT, unanswered};
+
+    const BRIEF: Duration = Duration::from_millis(5);
+
+    fn connected() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a loopback port");
+        let address = listener.local_addr().expect("its address");
+        let stream = TcpStream::connect(address).expect("a connection");
+        let (peer, _) = listener.accept().expect("its other end");
+        (stream, peer)
+    }
+
+    pub fn answering(messages: &[String], timeout: Duration) -> (Socket, TcpStream) {
+        let (stream, mut peer) = connected();
+        let mut answers = b"HTTP/1.1 101 Switching Protocols\r\n\r\n".to_vec();
+        for message in messages {
+            answers.push(FINAL | TEXT);
+            answers.push(u8::try_from(message.len()).expect("a short message"));
+            answers.extend(message.as_bytes());
+        }
+        peer.write_all(&answers).expect("the answers are sent");
+        stream.peek(&mut [0]).expect("the answers arrive");
+        let socket = Socket::opened(stream, "/", timeout).expect("a debugging connection");
+        (socket, peer)
+    }
 
     #[test]
     fn a_read_that_times_out_says_the_browser_did_not_answer() {
-        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
-            assert_eq!(
-                unanswered(kind.into()).to_string(),
-                "the browser did not answer within 120 s"
-            );
-        }
+        let (mut socket, _peer) = answering(&[String::from("{}")], BRIEF);
+        assert_eq!(socket.receive().expect("the one message"), "{}");
+        assert_eq!(
+            socket.receive().map_err(|error| error.to_string()),
+            Err(String::from("the browser did not answer within 5ms"))
+        );
+    }
+
+    #[test]
+    fn a_connection_that_is_not_answered_says_so() {
+        let (stream, _peer) = connected();
+        assert_eq!(
+            Socket::opened(stream, "/", BRIEF)
+                .err()
+                .map(|error| error.to_string()),
+            Some(String::from("the browser did not answer within 5ms"))
+        );
     }
 
     #[test]
     fn a_read_that_fails_otherwise_keeps_its_error() {
         assert_eq!(
-            unanswered(ErrorKind::ConnectionReset.into()).kind(),
+            unanswered(ErrorKind::ConnectionReset.into(), TIMEOUT).kind(),
             ErrorKind::ConnectionReset
         );
     }
