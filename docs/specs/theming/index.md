@@ -26,7 +26,7 @@ Theming resolves both by giving the decision one owner. `tx` draws its own inter
 - A theme MUST define the canvas: the background colour, the default foreground colour, the colour each named hue is drawn in, and the colour dimmed text is drawn in. It MUST also define every highlight [Highlights](#highlights) names.
 - A theme MUST define an appearance for every variable [Theme Variables](#theme-variables) names, so nothing that names one has to handle an unresolved variable.
 - The host MUST NOT name a colour, a dim, a bold, or an inversion itself where a variable exists for the role it is drawing.
-- A plugin names a variable in the `variable` member [UI: Description](../ui/index.md#description) gives every styled node, or on a cell where [Grid](../grid/) allows one. That is the whole of a plugin's access to the theme: there is no theme API, no capability, and no way for a plugin to read the appearance or the colour a variable resolves to. How a node's `variable` combines with its explicit colours and with its container's style is UI's.
+- A plugin names a variable in the `variable` member [UI: Description](../ui/index.md#description) gives every styled node, or on a cell where [Grid](../grid/) allows one. That is the whole of a plugin's access to the theme: there is no theme API, no capability, and no way for a plugin to read the appearance or the colour a variable resolves to. A [web face](../web-faces/index.md#the-page) is drawn by a browser and not by the host, so its page carries a copy of the default theme's canvas colours, which [Web Faces](../web-faces/) owns; the copy MUST equal what [Default Theme Colours](#default-theme-colours) states. How a node's `variable` combines with its explicit colours and with its container's style is UI's.
 - A `variable` whose value is not a variable this spec defines MUST be drawn as `content`, so a description written for a later `tx` degrades rather than fails.
 
 The shape is conceptual:
@@ -237,11 +237,15 @@ A plugin styles its own nodes, with variables or with explicit colours, and noth
 
 The colour-enablement order exists because a terminal belongs to someone else: it may be a pipe, it may not render colour, and the user may have said they want none. All of that describes a headless command's standard output, so printed text follows those conventions. None of it describes the application's own canvas, where `tx` knows exactly what it is drawing on. Consulting `NO_COLOR` there would let a variable set for unrelated terminal programs strip a theme the user chose.
 
+### Why a Web Face Gets a Copy
+
+A face draws with the browser's own styles, so it cannot name a role and leave the rest to the host. It gets the colours as custom properties named after the roles, and a face that uses them still says what a thing is rather than what it looks like. A copy is right for as long as there is one theme. Once a theme can be chosen, the copy would be wrong, and only then is an interface for reading the theme worth adding.
+
 ## Constraints
 
 - A user-selectable theme, a theme name, a configuration key, and any persistence of a theme choice are out of scope for 3.0.0. There is one theme, and it is the default.
 - A plugin cannot change the theme, the canvas, or how any other plugin or the host is drawn. It styles its own nodes with variables or explicit colours.
-- There is no plugin-facing theme API and no theme capability. A plugin cannot read a resolved appearance, a canvas colour, or whether printed colour is enabled.
+- There is no plugin-facing theme API and no theme capability. A plugin cannot read a resolved appearance, a canvas colour, or whether printed colour is enabled. The page of a web face holds a copy of the default theme's, not what is in effect.
 - Underline, italic, strikethrough, and blink are out of scope; the appearance vocabulary is dim, bold, inverse, and one of the eight named hues — `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, and `white` — plus `gray`, nine in all. A variable cannot carry a background colour of its own; a node can, through the explicit colours [UI](../ui/) owns.
 - Terminal capability detection beyond `TERM` being `dumb` is out of scope for printed text; `tx` does not probe the terminal.
 - Per-surface variable sets, theme inheritance, cascading scopes, and any selector language are out of scope. There is one variable set and one theme per application.
@@ -266,10 +270,12 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 - [Dialogs](../dialogs/)
 - [Grid](../grid/)
 - [Config](../config/)
+- [Web Faces](../web-faces/)
 - [Change 0055: Theme the Application](../../changes/0055-theme-the-application.md)
 - [Change 0062: Deliver Pointer Events](../../changes/0062-deliver-pointer-events.md)
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 - [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
+- [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [NO_COLOR](https://no-color.org/)
 
 ## Changelog
@@ -281,3 +287,4 @@ The colour-enablement order exists because a terminal belongs to someone else: i
 | 2026-12-13 | Add highlights, and the hover highlight with its default colour | [0062-deliver-pointer-events](../../changes/0062-deliver-pointer-events.md) |
 | 2026-12-13 | Add the selection highlight with its default colour | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
 | 2026-12-14 | `chrome` names the address lines the host shows for links | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
+| 2026-12-25 | The page of a web face carries a copy of the default theme's canvas colours; the host still offers no way to read a theme | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |

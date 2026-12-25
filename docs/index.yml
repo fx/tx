@@ -36,7 +36,7 @@ specs:
     status: active
   - name: web-faces
     path: specs/web-faces/
-    description: The standard marketplace this repository publishes, with its launcher, the versions of tx it supports, and the React it carries for web pages.
+    description: The standard marketplace this repository publishes, its launcher, and its server that shows plugins' browser modules as web pages, with addresses, the page, the modules and the global tx a face is given, and trust.
     status: active
 
 changes:
@@ -786,3 +786,10 @@ changes:
     spec: web-faces
     status: draft
     depends_on: ["0095"]
+  - id: "0097"
+    name: serve-web-faces
+    path: changes/0097-serve-web-faces.md
+    description: Add the web plugin, whose command serves each plugin's browser module as a page of its own, with React, the tx:web module, a global tx, the theme's colours, and the place of a mistake shown
+    spec: web-faces
+    status: draft
+    depends_on: ["0085", "0086", "0087", "0090", "0095", "0096"]

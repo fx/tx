@@ -19,7 +19,7 @@ The design rests on four decisions, each exercised by a prototype built outside 
 
 The prototype was run on Linux (Wayland) and in Chromium with WebGPU. It rendered the same plugin on both, delivered keys, reloaded an edited plugin without restarting, showed a plugin's exception without taking the host down, stopped a plugin that never returned, copied text to the clipboard, and drew vector and raster images. It did not cover touch input, any browser other than Chromium, Android, iOS, macOS or Windows.
 
-Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and capabilities. [UI](../ui/) owns the screen description and input. [Dialogs](../dialogs/), [Grid](../grid/) and [Theming](../theming/) own the interactive and tabular nodes and their appearance. [Config](../config/) owns persisted values. [Updates](../updates/) owns `tx update`. [Web Faces](../web-faces/) owns the standard marketplace this repository publishes.
+Related specs: [Plugin System](../plugin-system/) owns plugins, marketplaces and capabilities. [UI](../ui/) owns the screen description and input. [Dialogs](../dialogs/), [Grid](../grid/) and [Theming](../theming/) own the interactive and tabular nodes and their appearance. [Config](../config/) owns persisted values. [Updates](../updates/) owns `tx update`. [Web Faces](../web-faces/) owns the standard marketplace this repository publishes, and the serving of plugins' browser modules as pages.
 
 ## Requirements
 
@@ -358,7 +358,7 @@ Linting:
 - Every source file MUST be formatted by its language's formatter and MUST pass its language's linter. A language MUST NOT be used for source until the validation task formats it, lints it and checks it for comments.
 - Each language's lint configuration MUST start from the strictest rule set its linter publishes for general use, and the TypeScript compiler MUST run with its strictness options on, not only strict mode. A rule or option left out MUST be listed in configuration with its reason. A rule that demands a comment MUST be left out.
 - Every diagnostic a compiler, formatter or linter reports for source MUST fail validation. There is no warning level.
-- Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it.
+- Lint configuration MUST be declared once per language for the whole repository. Every crate and package MUST inherit it, and validation MUST fail for one that does not or that weakens it. TypeScript that runs in a web page, under [Web Faces](../web-faces/), MAY have a second compiler configuration, which extends the first and adds only the browser's declarations, JSX and the declarations of the modules a page offers.
 - Unsafe Rust MUST be reported as a diagnostic like any other.
 - A diagnostic MUST NOT be suppressed by a comment or without a stated reason. An exception MUST cover the smallest scope that can be expressed without a comment: one item that contains no other item, where the language has a form for that, and otherwise one rule in one file, named in the linter's configuration. Validation MUST fail on an exception that covers more. It MUST state its reason where the tool records it, and MUST fail validation once it no longer suppresses anything, where the tool can tell.
 - A pull request that removes a rule, lowers its level or adds an exception MUST say so in its description, with the reason. Weakening the configuration to land a change is a defect in the change.
@@ -564,6 +564,7 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 - [Change 0088: Carry Arguments in a Web Address](../../changes/0088-carry-arguments-in-a-web-address.md)
 - [Change 0089: Update a Marketplace From a Plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md)
 - [Change 0095: Ship a Standard Marketplace](../../changes/0095-ship-a-standard-marketplace.md)
+- [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [The /llms.txt file](https://llmstxt.org/)
 - [GPUI](https://gpui.rs/)
 - [mise](https://mise.jdx.dev/)
@@ -591,3 +592,4 @@ Ctrl+Shift+C is the copy key of terminals on Linux and leaves Ctrl+C to plugins;
 | 2026-12-24 | A web address may carry arguments for the plugin it names, in repeated `arg` parameters, reversing the earlier rule against it; they approve nothing and stand in for no key press | [0088-carry-arguments-in-a-web-address](../../changes/0088-carry-arguments-in-a-web-address.md) |
 | 2026-12-24 | The host may also contact a marketplace's remote to update it for a plugin approved for `marketplaces` | [0089-update-a-marketplace-from-a-plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md) |
 | 2026-12-25 | The project ships a launcher in a standard marketplace the user adds, which answers the open question, and the desktop's notice that nothing claims the home screen names the command | [0095-ship-a-standard-marketplace](../../changes/0095-ship-a-standard-marketplace.md) |
+| 2026-12-25 | TypeScript that runs in a web page may have a second compiler configuration, which extends the first | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |

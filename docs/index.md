@@ -12,7 +12,7 @@
 | [Theming](specs/theming/) | Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
 | [UI](specs/ui/) | The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images sized by their proportions and loaded from the network, and the failure screen. | active |
 | [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited. | active |
-| [Web Faces](specs/web-faces/) | The standard marketplace this repository publishes, with its launcher, the versions of tx it supports, and the React it carries for web pages. | active |
+| [Web Faces](specs/web-faces/) | The standard marketplace this repository publishes, its launcher, and its server that shows plugins' browser modules as web pages, with addresses, the page, the modules and the global tx a face is given, and trust. | active |
 
 ## Changes
 
@@ -67,6 +67,7 @@
 | 0094 | [Narrow a Request to Given Origins](changes/0094-narrow-a-request-to-given-origins.md) | [Plugin System](specs/plugin-system/) | draft | 0065, 0073 |
 | 0095 | [Ship a Standard Marketplace](changes/0095-ship-a-standard-marketplace.md) | [Web Faces](specs/web-faces/) | draft | 0052, 0086 |
 | 0096 | [Vendor React](changes/0096-vendor-react.md) | [Web Faces](specs/web-faces/) | draft | 0095 |
+| 0097 | [Serve Web Faces](changes/0097-serve-web-faces.md) | [Web Faces](specs/web-faces/) | draft | 0085, 0086, 0087, 0090, 0095, 0096 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
