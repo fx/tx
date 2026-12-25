@@ -221,7 +221,11 @@ impl Drop for Web {
                 thread::sleep(Duration::from_millis(10));
             }
             drop(child.kill());
-            eprintln!("tx web ended with {:?}", child.wait_with_output());
+            let mut printed = Vec::new();
+            drop(self.printed.read_to_end(&mut printed));
+            let printed = String::from_utf8_lossy(&printed);
+            let output = child.wait_with_output();
+            eprintln!("tx web printed {printed:?} and ended with {output:?}");
         }
     }
 }
