@@ -240,6 +240,7 @@ interface FetchRequest {
   headers?: Record<string, string>;
   body?: string | Uint8Array;
   stream?: boolean;
+  origins?: readonly string[];
 }
 
 interface FetchResponse {

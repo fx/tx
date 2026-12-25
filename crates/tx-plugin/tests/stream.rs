@@ -45,7 +45,7 @@ const placed = (at: number, bytes: Uint8Array): boolean => {
   return alone(0, lead) && alone(lead + words.length * 4, bytes.length);
 };
 const orders: Record<string, (order: any) => unknown> = {
-  open: (order) => tx.fetch({ url: order.open, method: order.method, headers: order.headers, body: order.body, stream: true }).then((s: any) => {
+  open: (order) => tx.fetch({ url: order.open, method: order.method, headers: order.headers, body: order.body, origins: order.origins, stream: true }).then((s: any) => {
     current = s;
     return { status: s.status, headers: s.headers, frozen: Object.isFrozen(s) && Object.isFrozen(s.headers) && Object.isFrozen(s.body) };
   }),
@@ -142,7 +142,7 @@ tx.command(async (invocation) => {
 
 const BODY: usize = 64 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(60);
-const PARAMETERS: [&str; 5] = ["body", "headers", "method", "ms", "stream"];
+const PARAMETERS: [&str; 6] = ["body", "headers", "method", "ms", "origins", "stream"];
 
 type Trip = Box<dyn FnOnce() + Send>;
 
@@ -1148,6 +1148,80 @@ fn a_stream_granted_any_origin_reaches_an_origin_no_list_names_and_follows_its_r
             })
         );
     }
+}
+
+#[test]
+fn a_stream_is_held_to_the_origins_given_for_it_and_so_are_its_redirects() {
+    let moved = |location: &str| {
+        format!(
+            "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
+    };
+    let other = serve(|_| {
+        let whole =
+            "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nother".to_owned();
+        vec![whole.clone(), whole]
+    });
+    let away = other.origin.clone();
+    let source = serve(|_| {
+        vec![
+            moved("/hop"),
+            moved(&format!("{away}/refused")),
+            moved(&format!("{away}/followed")),
+            moved(&format!("{away}/crossed")),
+            moved("/inside"),
+            STREAMED.to_owned(),
+        ]
+    });
+    let mut rig = Rig::new(Grant {
+        fetch: Origins::Any,
+        ..Grant::default()
+    });
+    let ungiven = |origin: &str| {
+        json!({
+            "error": format!("tx.fetch is refused: {origin} is not one of the origins given for this request"),
+            "name": "Error",
+        })
+    };
+    for origins in [json!([other.origin]), json!([])] {
+        assert_eq!(
+            rig.act(&json!({ "open": source.url(), "origins": origins })),
+            ungiven(&source.origin)
+        );
+    }
+    assert_eq!(
+        rig.act(&json!({ "open": source.url(), "origins": [source.origin] })),
+        ungiven(&other.origin)
+    );
+    assert_eq!(
+        rig.act(&json!({ "open": source.url() }))["ok"]["status"],
+        json!(200)
+    );
+    let crossing = rig.act(&json!({
+        "open": source.url(),
+        "origins": [source.origin, other.origin],
+        "headers": { "x-api-key": "own", "authorization": "secret" },
+    }));
+    assert_eq!(crossing["ok"]["status"], json!(200));
+    assert!(other.requested().starts_with("GET /followed "));
+    let crossed = other.requested().to_ascii_lowercase();
+    assert!(crossed.starts_with("get /crossed "), "{crossed}");
+    assert!(crossed.contains("x-api-key: own"), "{crossed}");
+    assert!(!crossed.contains("secret"), "{crossed}");
+    let named = source.origin.replace("127.0.0.1", "LOCALHOST");
+    let inside = rig.act(&json!({
+        "open": source.url().replace("127.0.0.1", "localhost"),
+        "origins": [named],
+    }));
+    assert_eq!(inside["ok"]["status"], json!(200));
+    for path in ["stream", "hop", "stream", "stream", "stream", "inside"] {
+        let arrived = source.requested();
+        assert!(arrived.starts_with(&format!("GET /{path} ")), "{arrived}");
+    }
+    source.write(b"piece");
+    assert_eq!(rig.act(&json!({ "next": true })), piece("piece"));
+    source.say(Say::End);
+    assert_eq!(rig.act(&json!({ "next": true })), finished());
 }
 
 #[test]

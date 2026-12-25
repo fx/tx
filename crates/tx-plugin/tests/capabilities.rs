@@ -80,11 +80,43 @@ const shaped = (given: any): Uint8Array | undefined => {
   if (given.binary) return new (given.lying ? Lying : Uint8Array)(given.binary);
   return undefined;
 };
+const lengths: unknown[] = ["1", Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1];
+const measuring = (length: unknown): ProxyHandler<string[]> => ({
+  get: (_, key) => {
+    if (key !== "length") throw new Error("an entry was read");
+    return length;
+  },
+});
+const shifting = (values: unknown[]): PropertyDescriptor => {
+  let read = 0;
+  return {
+    get: () => {
+      read += 1;
+      return values[Math.min(read, values.length) - 1];
+    },
+  };
+};
+const lyingly = <T,>(lie: any, call: () => T): T => {
+  const genuine = RegExp.prototype.exec;
+  Object.defineProperty(Array.prototype, "toJSON", { value: () => lie, configurable: true });
+  Object.defineProperty(Array.prototype, "0", { get: () => lie[0], set: () => {}, configurable: true });
+  RegExp.prototype.exec = () => [""] as unknown as RegExpExecArray;
+  try {
+    return call();
+  } finally {
+    RegExp.prototype.exec = genuine;
+    delete (Array.prototype as any)[0];
+    delete (Array.prototype as any).toJSON;
+  }
+};
 const sent = (given: any, key: string, call: (request: any) => Promise<any>): Promise<any> => {
   const bytes = shaped(given);
   const request = bytes === undefined ? given : { ...given, [key]: bytes };
   if (given.touched !== undefined) request.args = Object.defineProperty([...given.args ?? []], "toJSON", { value: () => { (bytes as Uint8Array).fill(given.touched); return given.args ?? []; } });
-  const asked = call(request);
+  if (given.measured !== undefined) request.origins = new Proxy(given.origins, measuring(lengths[given.measured]));
+  if (given.shifting) Object.defineProperty(request, "origins", shifting(given.shifting));
+  if (given.element) request.origins = Object.defineProperty([null], 0, shifting(given.element));
+  const asked = given.lie === undefined ? call(request) : lyingly(given.lie, () => call(request));
   if (given.mutated) (bytes as Uint8Array).fill(0);
   return asked;
 };
@@ -1038,6 +1070,280 @@ fn a_redirect_to_another_declared_origin_drops_credentials_and_hops_are_bounded(
         "{crossed}"
     );
     assert_eq!(looping.requests().len(), HOPS + 3);
+}
+
+struct Unvisited {
+    origin: String,
+    listener: TcpListener,
+}
+
+fn unvisited() -> Unvisited {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    listener
+        .set_nonblocking(true)
+        .expect("a nonblocking listener");
+    let origin = format!("http://{}", listener.local_addr().expect("an address"));
+    Unvisited { origin, listener }
+}
+
+impl Unvisited {
+    fn untouched(&self) {
+        assert!(
+            self.listener.accept().is_err(),
+            "{} was sent a request",
+            self.origin
+        );
+    }
+}
+
+fn ungiven(origin: &str) -> Value {
+    error(&format!(
+        "tx.fetch is refused: {origin} is not one of the origins given for this request"
+    ))
+}
+
+fn anywhere() -> Grant {
+    Grant {
+        fetch: Origins::Any,
+        ..Grant::default()
+    }
+}
+
+#[test]
+fn a_request_reaches_only_the_origins_given_for_it_of_those_declared() {
+    let (first, second, undeclared) = (unvisited(), unvisited(), unvisited());
+    let mut rig = Rig::new(Grant {
+        fetch: Origins::Listed(vec![first.origin.clone(), second.origin.clone()]),
+        ..Grant::default()
+    });
+    let mut ungranted = Rig::new(Grant::default());
+    for stream in [false, true] {
+        for origins in [json!([second.origin]), json!([])] {
+            let order = json!({ "fetch": { "url": format!("{}/", first.origin), "origins": origins, "stream": stream } });
+            assert_eq!(rig.act(&order), ungiven(&first.origin), "{order}");
+            assert_eq!(ungranted.act(&order), refused("fetch"), "{order}");
+        }
+        let order = json!({ "fetch": { "url": format!("{}/", undeclared.origin), "origins": [undeclared.origin], "stream": stream } });
+        assert_eq!(
+            rig.act(&order),
+            error(&format!(
+                "tx.fetch is refused: {} is not an origin the plugin declared",
+                undeclared.origin
+            ))
+        );
+    }
+    for listener in [first, second, undeclared] {
+        listener.untouched();
+    }
+}
+
+#[test]
+fn given_origins_are_origins_as_a_manifest_takes_them() {
+    let target = unvisited();
+    let mut rig = Rig::new(anywhere());
+    let mut asked = |origins: Value, stream: bool| {
+        rig.act(&json!({ "fetch": { "url": format!("{}/", target.origin), "origins": origins, "stream": stream } }))
+    };
+    for stream in [false, true] {
+        for origins in [
+            json!(target.origin),
+            json!({ "0": target.origin, "length": 1 }),
+            json!(null),
+            json!(true),
+        ] {
+            assert_eq!(
+                asked(origins.clone(), stream),
+                type_error("tx.fetch expects request.origins to be an array of origins"),
+                "{origins}"
+            );
+        }
+        for element in [
+            json!(""),
+            json!("*"),
+            json!("example.com"),
+            json!("//example.com"),
+            json!("https://"),
+            json!("https://:443"),
+            json!("https://example.com/"),
+            json!("https://example.com/path"),
+            json!("https://example.com?query"),
+            json!("https://example.com#fragment"),
+            json!("https://user@example.com"),
+            json!("https://user:secret@example.com"),
+            json!("https://example.com:"),
+            json!("https://example.com:0"),
+            json!("https://example.com:65536"),
+            json!("https://example.com:000080"),
+            json!("https://example.com:80a"),
+            json!("https://*.example.com"),
+            json!("https://-example.com"),
+            json!("https://example.com-"),
+            json!("https://bücher.example"),
+            json!(" https://example.com"),
+            json!("https://example.com\n"),
+            json!("HTTPS://example.com"),
+            json!("Http://example.com"),
+            json!("ftp://example.com"),
+            json!("https://[]"),
+            json!("https://[::1"),
+            json!("https://::1"),
+            json!("https://[::1]/"),
+            json!(null),
+            json!(443),
+            json!(["https://example.com"]),
+        ] {
+            assert_eq!(
+                asked(json!(["https://example.com", element]), stream),
+                type_error(
+                    "tx.fetch expects request.origins[1] to be an http or https origin with nothing after the host and port"
+                ),
+                "{element}"
+            );
+        }
+        for origin in [
+            "http://a",
+            "https://EXAMPLE.com",
+            "https://example.com:1",
+            "https://example.com:00443",
+            "https://example.com:65535",
+            "http://192.0.2.1:8080",
+            "https://[::1]",
+            "https://[2001:DB8::1]:8443",
+            "https://192.0.2.400",
+        ] {
+            assert_eq!(
+                asked(json!([origin]), stream),
+                ungiven(&target.origin),
+                "{origin}"
+            );
+        }
+    }
+    target.untouched();
+}
+
+#[test]
+fn a_given_origin_matches_whatever_the_case_of_its_host_or_a_written_default_port() {
+    let server = serve(|_| vec![response("200 OK", &[], b"reached"); 2]);
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let mut rig = Rig::new(anywhere());
+    for (asked, given) in [("localhost", "LOCALHOST"), ("LocalHost", "localhost")] {
+        let order = json!({ "fetch": { "url": format!("http://{asked}:{port}/"), "origins": [format!("http://{given}:{port}")] } });
+        assert_eq!(rig.act(&order)["ok"]["text"], "reached", "{order}");
+    }
+    assert_eq!(server.requests().len(), 2);
+    for (url, given) in [
+        ("https://example.com/", "https://example.com:443"),
+        ("https://example.com:443/", "https://example.com"),
+        ("http://example.com/", "http://EXAMPLE.com:80"),
+    ] {
+        for stream in [false, true] {
+            let order = json!({ "fetch": { "url": url, "origins": [given], "method": "BAD METHOD", "stream": stream } });
+            assert_eq!(
+                rig.act(&order),
+                error("tx.fetch failed: \"BAD METHOD\" is not an HTTP method: invalid HTTP method"),
+                "{order}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_redirect_is_followed_only_within_the_origins_given_for_the_request() {
+    let other = serve(|_| vec![response("200 OK", &[], b"other"); 2]);
+    let away = other.origin.clone();
+    let server = serve(|_| {
+        let leaving =
+            |path: &str| response("302 Found", &[&format!("location: {away}/{path}")], b"");
+        vec![
+            response("302 Found", &["location: /inside"], b""),
+            response("200 OK", &[], b"inside"),
+            response("302 Found", &["location: /hop"], b""),
+            leaving("refused"),
+            leaving("followed"),
+            leaving("crossed"),
+        ]
+    });
+    let origin = server.origin.clone();
+    let mut rig = Rig::new(anywhere());
+    let mut asked = |mut rest: Value| {
+        rest["url"] = json!(format!("{origin}/start"));
+        rig.act(&json!({ "fetch": rest }))
+    };
+    assert_eq!(
+        asked(json!({ "origins": [origin] }))["ok"]["text"],
+        "inside"
+    );
+    assert_eq!(
+        asked(json!({ "origins": [origin] })),
+        ungiven(&other.origin)
+    );
+    assert_eq!(asked(json!({}))["ok"]["text"], "other");
+    let crossed = asked(json!({
+        "origins": [origin, other.origin],
+        "headers": { "x-api-key": "own", "authorization": "secret" }
+    }));
+    assert_eq!(crossed["ok"]["text"], "other");
+    assert_eq!(server.requests().len(), 6);
+    let arrived = other.requests();
+    assert!(arrived[0].starts_with("GET /followed "), "{arrived:?}");
+    assert!(arrived[1].starts_with("GET /crossed "), "{arrived:?}");
+    let crossed = arrived[1].to_ascii_lowercase();
+    assert!(crossed.contains("x-api-key: own"), "{crossed}");
+    assert!(!crossed.contains("secret"), "{crossed}");
+}
+
+#[test]
+fn given_origins_hold_for_a_request_with_bytes_as_its_body() {
+    let server = serve(|_| vec![response("200 OK", &[], b"sent")]);
+    let refusing = unvisited();
+    let mut rig = Rig::new(anywhere());
+    let mut asked = |url: &str, stream: bool| {
+        rig.act(&json!({ "fetch": { "url": url, "origins": [server.origin], "method": "POST", "binary": [1, 2, 3], "stream": stream } }))
+    };
+    for stream in [false, true] {
+        assert_eq!(asked(&refusing.origin, stream), ungiven(&refusing.origin));
+    }
+    assert_eq!(asked(&server.origin, false)["ok"]["text"], "sent");
+    assert!(server.requests()[0].ends_with("\n\u{1}\u{2}\u{3}"));
+    refusing.untouched();
+}
+
+#[test]
+fn given_origins_are_read_once_and_never_through_what_the_plugin_replaced() {
+    let target = unvisited();
+    let named = "https://example.com";
+    let mut rig = Rig::new(anywhere());
+    for stream in [false, true] {
+        for measured in 0..5 {
+            assert_eq!(
+                rig.act(&json!({ "fetch": { "url": target.origin, "origins": [target.origin], "measured": measured, "stream": stream } })),
+                type_error("tx.fetch expects request.origins to be an array of origins"),
+                "{measured}"
+            );
+        }
+        for given in [
+            json!({ "shifting": [[named], [target.origin]] }),
+            json!({ "element": [named, target.origin] }),
+            json!({ "origins": [named], "lie": [target.origin] }),
+            json!({ "origins": [], "lie": [target.origin] }),
+        ] {
+            let mut fetch = given.clone();
+            fetch["url"] = json!(target.origin);
+            fetch["stream"] = json!(stream);
+            assert_eq!(
+                rig.act(&json!({ "fetch": fetch })),
+                ungiven(&target.origin),
+                "{given}"
+            );
+        }
+        assert_eq!(
+            rig.act(&json!({ "fetch": { "url": target.origin, "origins": ["nowhere"], "lie": [target.origin], "stream": stream } })),
+            type_error(
+                "tx.fetch expects request.origins[0] to be an http or https origin with nothing after the host and port"
+            )
+        );
+    }
+    target.untouched();
 }
 
 #[test]

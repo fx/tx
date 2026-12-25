@@ -396,6 +396,7 @@ async fn pictured(url: String, init: RequestInit) -> Received {
         method: String::from("GET"),
         headers: Vec::new(),
         body: None,
+        origins: Origins::Any,
     };
     let response = answered(&request, &init).await?;
     let url = &request.url;
@@ -446,6 +447,7 @@ impl Pictures {
             method: String::from("GET"),
             headers: Vec::new(),
             body: None,
+            origins: Origins::Any,
         };
         let prepared = prepared(&request)
             .and_then(|init| AbortController::new().map(|controller| (init, controller)));
@@ -739,8 +741,11 @@ impl Page {
 
     fn requested(&self, json: &str, bytes: Option<Vec<u8>>) -> Result<FetchRequest, String> {
         let request = FetchRequest::parse(json, bytes)?;
-        self.gate
-            .fetch(&request.url, web_origin(&request.url).as_deref())?;
+        self.gate.fetch(
+            &request.url,
+            web_origin(&request.url).as_deref(),
+            &request.origins,
+        )?;
         Ok(request)
     }
 
