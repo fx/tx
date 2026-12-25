@@ -1842,6 +1842,7 @@ import { useEffect, useState } from "react";
 
 const Titles = () => {
   const [titles, setTitles] = useState<readonly string[]>([]);
+  const [problem, setProblem] = useState("");
   useEffect(() => {
     const load = async () => {
       setTitles(((await tx.storage.read("titles")) ?? []) as readonly string[]);
@@ -1852,9 +1853,9 @@ const Titles = () => {
         await tx.storage.write("titles", latest);
       }
     };
-    load();
+    load().catch((error: unknown) => setProblem(String(error)));
   }, []);
-  return <ul>{titles.map((title) => <li key={title}>{title}</li>)}</ul>;
+  return <>{problem}<ul>{titles.map((title) => <li key={title}>{title}</li>)}</ul></>;
 };
 
 export default Titles;
@@ -1870,7 +1871,7 @@ export default Titles;
 
 - A request goes through `tx web`, so the service need not allow the page, and the server can add a [credential](#credentials).
 - A request is rejected when its body is over 8 MiB, or its address and headers, or the headers of the response, are over 32 KiB. A response read whole has no bound: read a long one with `stream: true`. A response never has `set-cookie`.
-- Close a [streamed response](#streamed-responses) you no longer need, for example in the clean-up of `useEffect`. The connection to the service closes too, also when the page goes away.
+- Close a [streamed response](#streamed-responses) you no longer need, for example in the clean-up of `useEffect`. The connection to the service closes too, also when the page goes away or the face fails.
 - Stored values are in this browser's IndexedDB for the server's origin. Each browser has its own, no other plugin's `tx.storage` reads them, and they are not the values the plugin keeps where the server runs. How much fits, and how long it is kept, is up to the browser: clearing the site's data removes it.
 - They are not encrypted, and the code of every face of this server can read them. So keep no secret there. A token belongs in a [credential](#credentials).
 
