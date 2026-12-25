@@ -75,21 +75,38 @@ const refusal = async (
   body: Incoming["body"],
   signed: Promise<Hasher | undefined>,
 ): Promise<Answer | undefined> => {
-  const pieces: Promise<void>[] = [];
+  const pieces: Uint8Array[] = [];
   let piece = new Uint8Array(PIECE);
-  let [size, over] = [0, false];
-  const hash = async (bytes: Uint8Array): Promise<void> => {
-    waiting += bytes.length;
-    const mac = await signed;
-    if (mac !== undefined) {
-      await tx.sleep(0);
-      if (!over) {
-        mac.add(bytes);
-      }
+  let mac: Hasher | undefined;
+  let [size, known, over, ended] = [0, false, false, false];
+  let finish = (): void => undefined;
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  signed.then((hasher) => {
+    mac = hasher;
+    known = true;
+  });
+  const turn = async (): Promise<void> => {
+    await tx.sleep(0);
+    if (!known) {
+      return turn();
+    }
+    const bytes = pieces.shift() ?? new Uint8Array();
+    if (!over) {
+      mac?.add(bytes);
     }
     waiting -= bytes.length;
+    if (ended && pieces.length === 0) {
+      finish();
+    }
+  };
+  const queue = (bytes: Uint8Array): void => {
+    pieces.push(bytes);
+    turn();
   };
   const take = (bytes: Uint8Array): void => {
+    waiting += bytes.length;
     let at = 0;
     while (at < bytes.length) {
       const held = size % PIECE;
@@ -98,12 +115,12 @@ const refusal = async (
       at += part.length;
       size += part.length;
       if (size % PIECE === 0) {
-        pieces.push(hash(piece));
+        queue(piece);
         piece = new Uint8Array(PIECE);
       }
     }
   };
-  try {
+  const read = async (): Promise<Answer | undefined> => {
     for await (const { bytes } of body) {
       if (size + bytes.length > LARGEST) {
         return lengthy();
@@ -113,15 +130,15 @@ const refusal = async (
       }
       take(bytes);
     }
-    pieces.push(hash(piece.subarray(0, size % PIECE)));
-    await Promise.all(pieces);
     return undefined;
-  } catch {
-    return plain(STATUS.malformed, "the body of the request did not arrive whole");
-  } finally {
-    over = true;
-    await Promise.all(pieces);
-  }
+  };
+  const refused = await read().catch(() =>
+    plain(STATUS.malformed, "the body of the request did not arrive whole"),
+  );
+  [over, ended] = [refused !== undefined, true];
+  queue(piece.subarray(0, size % PIECE));
+  await finished;
+  return refused;
 };
 
 const updated = async (marketplace: string): Promise<Answer> => {
