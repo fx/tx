@@ -13,7 +13,7 @@ use std::{
 };
 
 pub use client::{PATIENCE, send};
-pub use connection::{BOUNDS, Bounds, accept};
+pub use connection::{BOUNDS, Bounds, Replies, accept};
 pub use driver::{Driver, Event, Flow, START, forward, run};
 pub use protocol::{
     Command, LINE_BOUND, MOST, QUIET, Reply, SIDE_BOUND, Status, WAIT_BOUND, escape, line, most,
@@ -88,7 +88,7 @@ pub fn drive(
 ) {
     let (sender, updates) = channels;
     let (events, received) = mpsc::channel();
-    accept(listener, user(), bounds, events.clone());
+    let replies = accept(listener, user(), bounds, events.clone());
     forward(updates, events);
     let driver = Driver::new(
         clock,
@@ -96,4 +96,6 @@ pub fn drive(
         stopping,
     );
     run(driver, &received);
+    drop(received);
+    replies.finish(bounds.reply);
 }

@@ -15,16 +15,17 @@ use std::{
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tempfile::TempDir;
 use tx_control::{
-    Bound, Bounds, Command, Driver, Event, LINE_BOUND, accept, forward, run, send, user,
+    Bound, Bounds, Command, Driver, Event, LINE_BOUND, accept, drive, forward, run, send, user,
 };
 use tx_plugin::Stopping;
-use tx_ui::{Message, Node, Press, Reach, Size, Steady, Theme, Update, layout};
+use tx_ui::{Message, Node, Press, Reach, Recorded, Size, Steady, Theme, Update, layout};
 
 const SHORT: Duration = Duration::from_millis(300);
 const BOUND: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(10);
 const AMPLE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(5);
+const COPIED: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Runtime {
@@ -69,6 +70,22 @@ fn screen(runtime: Runtime, size: Size, keys: &[String]) -> Node {
     Node::text(format!("keys {}", keys.join(",")))
 }
 
+fn shows(node: &Node, size: Size) -> Update {
+    Update {
+        frame: layout(node, size, &Theme::DEFAULT),
+        answered: false,
+        plugin: None,
+        run: None,
+        clipboard: None,
+        open: Vec::new(),
+        recorded: Vec::new(),
+        reach: Reach::default(),
+        paced: None,
+        stop: 0,
+        quit: false,
+    }
+}
+
 fn runtime(
     kind: Runtime,
     messages: &mpsc::Receiver<Message>,
@@ -108,17 +125,8 @@ fn runtime(
         };
         let shown = keys.lock().expect("the keys").clone();
         let update = Update {
-            frame: layout(&screen(kind, size, &shown), size, &Theme::DEFAULT),
             answered,
-            plugin: None,
-            run: None,
-            clipboard: None,
-            open: Vec::new(),
-            recorded: Vec::new(),
-            reach: Reach::default(),
-            paced: None,
-            stop: 0,
-            quit: false,
+            ..shows(&screen(kind, size, &shown), size)
         };
         if frames.send_blocking(update).is_err() {
             return;
@@ -153,7 +161,7 @@ fn served(kind: Runtime, bounds: Bounds, admitting: u32) -> Served {
     let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
     let (events, received) = mpsc::channel();
     let (accepting, accepted) = mpsc::channel();
-    accept(listener, admitting, bounds, accepting);
+    let _replies = accept(listener, admitting, bounds, accepting);
     let relayed = Arc::new(Relayed::default());
     let relaying = Arc::clone(&relayed);
     let driving = events.clone();
@@ -722,7 +730,7 @@ fn a_client_that_leaves_during_a_wait_is_reported_as_gone_long_before_its_wait_w
     let path = directory.path().join("tx.sock");
     let (_bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
     let (events, received) = mpsc::channel();
-    accept(listener, user(), bounds(64), events);
+    let _replies = accept(listener, user(), bounds(64), events);
     for _ in 0..100 {
         let mut leaving = bounded(&path);
         leaving
@@ -765,4 +773,177 @@ fn many_clients_that_leave_during_long_waits_leave_the_driver_answering() {
     let settled = served.says("wait 0 10000");
     assert!(settled.starts_with("ok\nkeys\n"), "{settled}");
     assert!(served.says("screen").starts_with("ok\nkeys\n"));
+}
+
+struct Application {
+    _directory: TempDir,
+    path: PathBuf,
+    updates: async_channel::Sender<Update>,
+    messages: mpsc::Receiver<Message>,
+    returned: mpsc::Receiver<Instant>,
+    _bound: Bound,
+}
+
+impl Application {
+    fn driven(bounds: Bounds) -> Self {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+            .expect("the directory is the user's alone");
+        let path = directory.path().join("tx.sock");
+        let (bound, listener) = Bound::bind(&path, user()).expect("the socket is bound");
+        let (to_application, messages) = mpsc::channel();
+        let (updates, from_application) = async_channel::unbounded();
+        let (returning, returned) = mpsc::channel();
+        thread::spawn(move || {
+            drive(
+                listener,
+                (to_application, from_application),
+                Arc::new(Stopping::new(Arc::new(Steady::started()), Box::new(|_| {}))),
+                Rc::new(Steady::started()),
+                bounds,
+            );
+            let _ = returning.send(Instant::now());
+        });
+        Self {
+            _directory: directory,
+            path,
+            updates,
+            messages,
+            returned,
+            _bound: bound,
+        }
+    }
+
+    fn update(&self, change: impl FnOnce(Update) -> Update) {
+        let size = Size {
+            columns: 1,
+            rows: 1,
+        };
+        self.updates
+            .send_blocking(change(shows(&Node::text("a"), size)))
+            .expect("the driver takes updates");
+    }
+
+    fn sent(&self, line: &str) -> UnixStream {
+        let mut stream = bounded(&self.path);
+        stream
+            .write_all(format!("{line}\n").as_bytes())
+            .expect("the line is sent");
+        stream
+    }
+
+    fn unread_reply(&self) -> UnixStream {
+        self.update(|update| Update {
+            recorded: vec![Recorded::Clipboard("x".repeat(COPIED))],
+            ..update
+        });
+        assert_eq!(whole(self.sent("wait 0 60000")), "ok\na\n");
+        let unread = self.sent("effects");
+        polled(&unread, PollFlags::IN);
+        unread
+    }
+
+    fn quits(&self) {
+        self.update(|update| Update {
+            quit: true,
+            ..update
+        });
+        let deadline = Instant::now() + AMPLE;
+        while self
+            .messages
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_or_else(
+                |ended| {
+                    assert_eq!(
+                        ended,
+                        RecvTimeoutError::Disconnected,
+                        "the driver did not end"
+                    );
+                    false
+                },
+                |_| true,
+            )
+        {}
+    }
+}
+
+fn whole(mut stream: UnixStream) -> String {
+    let mut reply = String::new();
+    stream
+        .read_to_string(&mut reply)
+        .expect("the reply is read to its end");
+    reply
+}
+
+#[test]
+fn a_command_that_took_effect_gets_its_whole_reply_though_the_application_quits() {
+    let application = Application::driven(bounds(64));
+    let unread = application.unread_reply();
+    application.quits();
+    assert_eq!(
+        application.returned.recv_timeout(SHORT),
+        Err(RecvTimeoutError::Timeout),
+        "drive returned before the reply was read"
+    );
+    let reply = whole(unread);
+    assert_eq!(reply.len(), "ok\nclipboard \n".len() + COPIED);
+    assert!(reply.starts_with("ok\nclipboard x") && reply.ends_with("x\n"));
+    application
+        .returned
+        .recv_timeout(PATIENCE)
+        .expect("drive returns once the reply is read");
+}
+
+#[test]
+fn a_client_that_never_reads_holds_the_exit_no_longer_than_the_reply_bound() {
+    let application = Application::driven(Bounds {
+        reply: BOUND,
+        ..bounds(64)
+    });
+    let asking = Instant::now();
+    let _unread = application.unread_reply();
+    application.quits();
+    let returned = application
+        .returned
+        .recv_timeout(BOUND + PATIENCE)
+        .expect("drive returns though the reply is never read");
+    let held = returned.duration_since(asking);
+    assert!(held >= BOUND, "returned after {held:?}, before the bound");
+}
+
+#[test]
+fn an_unfinished_line_and_a_pending_wait_do_not_hold_the_exit() {
+    let application = Application::driven(bounds(64));
+    let mut unfinished = bounded(&application.path);
+    unfinished.write_all(b"key a").expect("part of a line");
+    let waiting = application.sent("wait 60000 60000");
+    assert_eq!(whole(application.sent("effects")), "ok\n");
+    application.quits();
+    application
+        .returned
+        .recv_timeout(PATIENCE)
+        .expect("drive returns while a line is unfinished");
+    closed_without_reply(waiting);
+    assert!(
+        !seen(&unfinished, PollFlags::HUP, Duration::ZERO),
+        "the unfinished line was closed before drive returned"
+    );
+}
+
+#[test]
+fn a_command_sent_while_the_exit_is_held_is_closed_without_a_reply() {
+    let application = Application::driven(bounds(64));
+    let unread = application.unread_reply();
+    application.quits();
+    closed_without_reply(application.sent("screen"));
+    assert_eq!(
+        application.returned.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "drive returned before the reply was read"
+    );
+    drop(unread);
+    application
+        .returned
+        .recv_timeout(PATIENCE)
+        .expect("drive returns once the client has left");
 }

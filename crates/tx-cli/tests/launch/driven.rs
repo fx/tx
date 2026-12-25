@@ -33,7 +33,8 @@ fn counted() -> Sandbox {
     sandbox
 }
 
-fn stopper(sandbox: Sandbox) -> Sandbox {
+fn stopper() -> Sandbox {
+    let sandbox = Sandbox::in_memory();
     sandbox.marketplace(
         "tools",
         r#"{"name": "keeper", "entry": "keeper.ts", "capabilities": {"storage": true}}"#,
@@ -147,7 +148,7 @@ fn size_changes_what_view_is_given() {
 
 #[test]
 fn quitting_runs_the_stop_handler_exits_0_and_removes_the_socket() {
-    let mut served = stopper(Sandbox::in_memory()).serve(&["keeper"]);
+    let mut served = stopper().serve(&["keeper"]);
     assert!(served.screen().starts_with("serving\n"));
     assert_eq!(served.ok(&["quit"]), "");
     let ran = served.exited();
@@ -161,7 +162,7 @@ fn quitting_runs_the_stop_handler_exits_0_and_removes_the_socket() {
 
 #[test]
 fn f10_quits_like_closing_the_window() {
-    let mut served = stopper(Sandbox::new()).serve(&["keeper"]);
+    let mut served = stopper().serve(&["keeper"]);
     served.screen();
     assert_eq!(served.ok(&["key", "f10"]), "");
     let ran = served.exited();
@@ -176,7 +177,7 @@ fn f10_quits_like_closing_the_window() {
 #[test]
 fn a_signal_stops_the_driven_application_with_its_status_after_the_stop_handler() {
     for (signal, status) in [(Signal::INT, 130), (Signal::TERM, 143)] {
-        let mut served = stopper(Sandbox::in_memory()).serve(&["keeper"]);
+        let mut served = stopper().serve(&["keeper"]);
         served.screen();
         kill_process(served.pid(), signal).expect("the signal is sent");
         let ran = served.exited();

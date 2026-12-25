@@ -2,7 +2,7 @@ use std::{
     io::{Read as _, Write as _},
     os::unix::net::{UnixListener, UnixStream},
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -48,6 +48,47 @@ struct Open(Arc<AtomicUsize>);
 impl Drop for Open {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Default)]
+struct Unsent {
+    count: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl Unsent {
+    fn change(&self, change: impl FnOnce(&mut usize)) {
+        change(&mut self.count.lock().unwrap_or_else(PoisonError::into_inner));
+        self.changed.notify_all();
+    }
+}
+
+struct Owed(Arc<Unsent>);
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        self.0.change(|count| *count -= 1);
+    }
+}
+
+#[derive(Clone, Default)]
+#[must_use]
+pub struct Replies(Arc<Unsent>);
+
+impl Replies {
+    fn owe(&self) -> Owed {
+        self.0.change(|count| *count += 1);
+        Owed(Arc::clone(&self.0))
+    }
+
+    pub fn finish(&self, within: Duration) {
+        let count = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.0
+                .changed
+                .wait_timeout_while(count, within, |count| *count > 0),
+        );
     }
 }
 
@@ -114,17 +155,20 @@ fn connection(
     bounds: Bounds,
     events: &mpsc::Sender<Event>,
     client: u64,
+    replies: &Replies,
 ) {
     let deadline = Instant::now() + bounds.line;
     let peer = socket_peercred(stream).map(|credentials| credentials.uid.as_raw());
     if !peer.is_ok_and(|peer| admitted(peer, user)) {
         return;
     }
-    let parsed = match read(stream, deadline) {
-        Read::Line(line) => parse(&line).map(|command| (command, line)),
+    let sent = match read(stream, deadline) {
+        Read::Line(line) => Ok(line),
         Read::Refused(message) => Err(message.to_owned()),
         Read::Unfinished => return,
     };
+    let _owed = replies.owe();
+    let parsed = sent.and_then(|line| parse(&line).map(|command| (command, line)));
     let (command, line) = match parsed {
         Ok(parsed) => parsed,
         Err(message) => {
@@ -154,7 +198,14 @@ fn connection(
     }
 }
 
-pub fn accept(listener: UnixListener, user: u32, bounds: Bounds, events: mpsc::Sender<Event>) {
+pub fn accept(
+    listener: UnixListener,
+    user: u32,
+    bounds: Bounds,
+    events: mpsc::Sender<Event>,
+) -> Replies {
+    let replies = Replies::default();
+    let owing = replies.clone();
     thread::spawn(move || {
         let open = Arc::new(AtomicUsize::new(0));
         for (client, stream) in (0..).zip(listener.incoming().flatten()) {
@@ -163,10 +214,12 @@ pub fn accept(listener: UnixListener, user: u32, bounds: Bounds, events: mpsc::S
                 continue;
             }
             let events = events.clone();
+            let replies = owing.clone();
             let _ = thread::Builder::new().spawn(move || {
                 let _counted = counted;
-                connection(&stream, user, bounds, &events, client);
+                connection(&stream, user, bounds, &events, client, &replies);
             });
         }
     });
+    replies
 }
