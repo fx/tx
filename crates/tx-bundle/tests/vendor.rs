@@ -144,8 +144,8 @@ impl Place {
                 { "file": "react/react.js", "name": "react", "package": "react", "source": "cjs/react.js", "needs": [], "sha256": "", "exports": [] },
                 { "file": "react/dom-client.js", "name": "dom/client", "package": "dom", "source": "cjs/dom.js", "needs": [], "sha256": "", "exports": [] },
             ],
-            "licence": { "file": "react/LICENSE", "packages": ["react", "dom"], "sha256": "" },
-            "declarations": { "file": "types/react.d.ts", "packages": ["@types/react", "@types/react-dom", "csstype"], "sha256": "" },
+            "licence": { "file": "react/LICENSE", "packages": [], "sha256": "" },
+            "declarations": { "file": "types/react.d.ts", "packages": [], "sha256": "" },
             "accepted": [],
         }).to_string());
         place.publish(
@@ -273,6 +273,7 @@ impl Place {
 const BYTES: &str = "npm's code has another digest than the record";
 const NAMES: &str = "npm's code exports other names than the record";
 const NEEDS: &str = "npm's code requires other modules than the record";
+const PACKAGES: &str = "it covers other packages than the record lists for it";
 const BEFORE: &str = "what comes before npm's code is not what the record gives";
 const AFTER: &str = "what comes after npm's code is not what the record gives";
 const DIGEST: &str = "it has another digest than the record";
@@ -425,6 +426,25 @@ fn a_need_lost_from_the_record_and_the_prelude_together_is_found() {
 }
 
 #[test]
+fn what_a_licence_covers_is_not_taken_from_the_record() {
+    let place = Place::vendored();
+    let (record, declarations) = (place.record(), place.read("types/react.d.ts"));
+    assert_eq!(record["licence"]["packages"], json!(["dom", "react"]));
+    assert_eq!(
+        record["declarations"]["packages"],
+        json!(["@types/react", "@types/react-dom", "csstype"])
+    );
+    place.edit(|record| {
+        record["licence"]["packages"] = json!(["react"]);
+        record["declarations"]["packages"] = json!(["@types/react", "@types/react-dom"]);
+    });
+    place.found(&[("react/LICENSE", PACKAGES), ("types/react.d.ts", PACKAGES)]);
+    assert_eq!(place.update().0, 0);
+    assert_eq!(place.record(), record);
+    assert_eq!(place.read("types/react.d.ts"), declarations);
+}
+
+#[test]
 fn a_record_that_names_something_twice_fails_every_command() {
     let place = Place::vendored();
     let record = place.record();
@@ -495,12 +515,16 @@ fn a_record_that_names_what_it_does_not_hold_is_found() {
     place.edit(|record| {
         record["modules"][0]["package"] = json!("preact");
         record["modules"][1]["needs"] = json!(["preact"]);
-        record["declarations"]["packages"] = json!(["preact"]);
+        record["packages"]
+            .as_array_mut()
+            .expect("packages")
+            .retain(|package| package["name"] != "csstype");
     });
     place.found(&[
         ("react/react.js", "the record names no package preact"),
         ("react/dom-client.js", "the record names no module preact"),
-        ("types/react.d.ts", "the record names no package preact"),
+        ("react/LICENSE", PACKAGES),
+        ("types/react.d.ts", "the record names no package csstype"),
     ]);
 }
 
@@ -554,7 +578,7 @@ fn a_package_without_what_the_record_asks_of_it_is_refused() {
     place.publish("dom", "2.0.0", &[("LICENSE", LICENCE)]);
     place.refused("dom holds no cjs/dom.js");
     place.publish("dom", "2.0.0", &[("LICENSE", STYLES), ("cjs/dom.js", DOM)]);
-    place.refused("react, dom do not ship one and the same LICENSE");
+    place.refused("dom, react do not ship one and the same LICENSE");
     let archive = {
         let mut builder = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
         let mut header = Header::new_gnu();

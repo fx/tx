@@ -133,6 +133,15 @@ fn concluded(problems: Vec<String>, settled: String) -> Outcome {
     }
 }
 
+fn distinct<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let names: BTreeSet<&str> = names.collect();
+    names.into_iter().map(str::to_owned).collect()
+}
+
+fn declared() -> Vec<String> {
+    distinct(DECLARED.iter().map(|declared| declared.package))
+}
+
 fn hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -206,10 +215,14 @@ impl Record {
         ))
     }
 
+    fn licensed(&self) -> Vec<String> {
+        distinct(self.modules.iter().map(|module| module.package.as_str()))
+    }
+
     fn heading(&self) -> Result<String, String> {
         let mut packages = Vec::new();
-        for name in &self.declarations.packages {
-            packages.push(format!("{name} {}", self.package(name)?.version));
+        for name in declared() {
+            packages.push(format!("{name} {}", self.package(&name)?.version));
         }
         Ok(format!("/*\nGenerated from {}.\n", packages.join(", ")))
     }
@@ -299,16 +312,19 @@ fn inside(record: &Record, module: &Module, bytes: &[u8]) -> Vec<String> {
     problems
 }
 
-fn whole(whole: &Whole, bytes: &[u8]) -> Vec<String> {
-    if hex(bytes) == whole.sha256 {
-        Vec::new()
-    } else {
-        vec!["it has another digest than the record".to_owned()]
+fn whole(whole: &Whole, packages: &[String], bytes: &[u8]) -> Vec<String> {
+    let mut problems = Vec::new();
+    if hex(bytes) != whole.sha256 {
+        problems.push("it has another digest than the record".to_owned());
     }
+    if whole.packages != packages {
+        problems.push("it covers other packages than the record lists for it".to_owned());
+    }
+    problems
 }
 
 fn declarations(record: &Record, bytes: &[u8]) -> Vec<String> {
-    let mut problems = whole(&record.declarations, bytes);
+    let mut problems = whole(&record.declarations, &declared(), bytes);
     match record.heading() {
         Ok(heading) if bytes.starts_with(heading.as_bytes()) => {}
         Ok(_) => problems.push(
@@ -364,7 +380,7 @@ fn check(web: &Path) -> Result<Outcome, Failure> {
         }));
     }
     problems.extend(judged(web, &record.licence.file, |bytes| {
-        whole(&record.licence, bytes)
+        whole(&record.licence, &record.licensed(), bytes)
     }));
     problems.extend(judged(web, &record.declarations.file, |bytes| {
         declarations(&record, bytes)
@@ -465,7 +481,7 @@ impl Published {
 
     fn declarations(&self, record: &Record) -> Result<Vec<u8>, String> {
         let mut text = record.heading()?;
-        for (licence, packages) in self.licences(&record.declarations.packages)? {
+        for (licence, packages) in self.licences(&declared())? {
             let _ = write!(
                 text,
                 "\n{}:\n\n{}\n",
@@ -553,9 +569,11 @@ fn write(web: &Path, registry: &str) -> Result<Vec<String>, Failure> {
         let text = format!("{prelude}{code}{}", epilogue(&module.exports));
         files.push((module.file.clone(), text.into_bytes()));
     }
+    record.licence.packages = record.licensed();
     let licence = published.licence(&record.licence.packages)?;
     record.licence.sha256 = hex(&licence);
     files.push((record.licence.file.clone(), licence));
+    record.declarations.packages = declared();
     let declarations = published.declarations(&record)?;
     record.declarations.sha256 = hex(&declarations);
     files.push((record.declarations.file.clone(), declarations));
