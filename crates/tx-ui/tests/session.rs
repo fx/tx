@@ -347,13 +347,14 @@ fn the_failure_screen_shows_no_host_path() {
 }
 
 #[test]
-fn with_no_home_claim_the_host_says_so_how_to_open_a_plugin_and_names_the_reserved_keys() {
+fn with_no_home_claim_the_host_says_so_how_to_open_a_plugin_or_add_a_launcher_and_names_the_reserved_keys()
+ {
     assert_eq!(
         layout(
             &unclaimed(),
             Size {
                 columns: 70,
-                rows: 4
+                rows: 5
             },
             &Theme::DEFAULT,
         )
@@ -361,6 +362,7 @@ fn with_no_home_claim_the_host_says_so_how_to_open_a_plugin_and_names_the_reserv
         [
             "tx: no plugin claims the home screen",
             "Run tx <plugin> [arguments] to open a plugin by name.",
+            "Run tx marketplace add fx/tx to install a launcher.",
             "",
             KEYS
         ]
@@ -657,22 +659,25 @@ fn the_host_screens_take_every_appearance_from_the_theme() {
     theme.variables.chrome.hue = Some(Hue::Blue);
     let size = Size {
         columns: 70,
-        rows: 4,
+        rows: 5,
     };
     let failure = Failure {
         cause: Cause::Exception,
         message: String::from("it broke"),
         position: None,
     };
-    for shown in [
-        unclaimed(),
-        diagnostic("sample", &failure, Path::new("/nowhere"), size),
+    for (shown, keys) in [
+        (unclaimed(), 4),
+        (
+            diagnostic("sample", &failure, Path::new("/nowhere"), size),
+            3,
+        ),
     ] {
         let frame = layout(&shown, size, &theme);
         let ink = |row: u16| frame.cell(0, row).map(|cell| cell.ink);
         assert_eq!(ink(0), Some(theme.paint(Variable::Strong, None)));
         assert_eq!(ink(1), Some(theme.paint(Variable::Content, None)));
-        assert_eq!(ink(3), Some(theme.paint(Variable::Chrome, None)));
+        assert_eq!(ink(keys), Some(theme.paint(Variable::Chrome, None)));
     }
 }
 

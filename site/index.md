@@ -17,9 +17,10 @@ Each release also publishes `tx-web.tar.gz`, the static files of the web target,
 
 A plugin is a TypeScript file that returns a description of its screen — text, rows, columns, boxes, images, dialogs and grids measured in cells — and tx draws it. The same file runs unchanged on the desktop and in a browser. A plugin may also offer a command that reads arguments and standard input and writes standard output.
 
-Plugins come from Git marketplaces:
+Plugins come from Git marketplaces; `fx/tx` is one, with a launcher for the home screen:
 
 ```sh
+tx marketplace add fx/tx
 tx marketplace add owner/repository
 tx marketplace list
 tx update

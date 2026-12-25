@@ -28,6 +28,7 @@ use crate::{
 
 const TALL: u32 = 1100;
 const RED_PIXELS: usize = 64;
+const NOTICE: &str = "tx: no plugin claims the home screen\nAdd ?plugin=<name> to the address to open a plugin by name.\n\nF8 reload   F9 home";
 
 pub struct Context<'a> {
     pub browser: &'a mut Browser,
@@ -412,21 +413,7 @@ fn open<'a>(context: &'a mut Context<'_>, query: &str, height: u32) -> Result<Pa
 
 fn home(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let mut page = open(context, "", HEIGHT)?;
-    let screen = page.shows("F8 reload")?;
-    for wanted in [
-        "no plugin claims the home screen",
-        "F9 home",
-        "?plugin=<name>",
-    ] {
-        if !screen.shows(wanted) {
-            return Err(format!("the home screen does not show \"{wanted}\""));
-        }
-    }
-    if screen.shows("F10") {
-        return Err(String::from(
-            "the home screen offers F10, which a page cannot honour",
-        ));
-    }
+    let screen = page.shows_only(NOTICE)?;
     page.close()?;
     Ok(vec![format!(
         "{}x{} cells",

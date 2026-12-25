@@ -228,6 +228,12 @@ impl<'a> Page<'a> {
         .ok_or_else(|| format!("nothing drawn while waiting for \"{text}\""))
     }
 
+    pub fn shows_only(&mut self, text: &str) -> Result<Screen, String> {
+        self.until_screen(&format!("the screen to show only\n{text}"), |screen| {
+            screen.text.join("\n").trim_end() == text
+        })
+    }
+
     pub fn until_screen(
         &mut self,
         what: &str,

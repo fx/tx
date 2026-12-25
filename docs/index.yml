@@ -784,7 +784,7 @@ changes:
     path: changes/0095-ship-a-standard-marketplace.md
     description: Make this repository a marketplace that tx marketplace add fx/tx installs, with a launcher, and name the command where nothing claims the home screen
     spec: web-faces
-    status: draft
+    status: complete
     depends_on: ["0052", "0086"]
   - id: "0096"
     name: vendor-react

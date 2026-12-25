@@ -600,7 +600,7 @@ fn a_driven_run_needs_no_display_and_connects_to_none() {
     assert!(!displays.reached(1));
 }
 
-const UNCLAIMED: &str = "tx: no plugin claims the home screen\n";
+const UNCLAIMED: &str = "tx: no plugin claims the home screen\nRun tx <plugin> [arguments] to open a plugin by name.\nRun tx marketplace add fx/tx to install a launcher.\n\nF8 reload   F9 home   F10 quit\n";
 
 fn paged() -> Sandbox {
     let sandbox = Sandbox::new();
@@ -617,6 +617,13 @@ fn paged() -> Sandbox {
     );
     sandbox.approved("tools");
     sandbox
+}
+
+#[test]
+fn a_fresh_installation_opens_on_a_notice_that_names_the_command_that_installs_a_launcher() {
+    let screen = Sandbox::new().serve(&[]).screen();
+    assert!(screen.starts_with(UNCLAIMED), "{screen}");
+    assert_eq!(screen.trim_end(), UNCLAIMED.trim_end());
 }
 
 #[test]

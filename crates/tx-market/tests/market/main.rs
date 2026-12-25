@@ -17,6 +17,7 @@ mod range;
 mod range_reference;
 mod remove;
 mod source;
+mod standard;
 mod storage;
 mod store;
 mod support;

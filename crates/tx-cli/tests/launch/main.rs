@@ -1,6 +1,7 @@
 mod driven;
 mod grid;
 mod headless;
+mod launcher;
 mod marketplaces;
 mod offline;
 mod release;

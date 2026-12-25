@@ -145,7 +145,8 @@ fn directory(path: &str) -> PathBuf {
 }
 
 impl Plugin {
-    fn files(&self) -> Vec<(String, &str)> {
+    #[must_use]
+    pub fn files(&self) -> Vec<(String, &str)> {
         let mut files = Vec::new();
         if let Some(entry) = &self.entry {
             files.push((String::from("entry"), entry.as_str()));
