@@ -238,7 +238,9 @@ fn narrowed(context: &mut Context<'_>) -> Result<(), String> {
     face.is(ACTIVE, &json!(["Tested command"]))?;
     face.types(" ")?;
     face.is(ROWS, &tested)?;
-    face.types(" bENch")?;
+    face.types(" ")?;
+    face.evaluate("document.execCommand(\"insertText\", false, \"\u{85}\")")?;
+    face.types("bENch")?;
     face.is(ROWS, &json!([first]))?;
     face.is(ACTIVE, &json!(["bench"]))?;
     face.is(UNMATCHED, &Value::Null)?;

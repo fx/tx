@@ -17,7 +17,7 @@ import { remembered } from "./selection.ts";
 import { navigate } from "./web.tsx";
 
 const KEY = /^k$/iu;
-const SPACE = /\s+/u;
+const SPACE = /\p{White_Space}+/u;
 const KINDS = ["keydown", "keypress", "keyup"] as const;
 const LABEL = "Find a command or a plugin";
 const NONE = "no match";

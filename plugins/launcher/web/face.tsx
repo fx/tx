@@ -9,7 +9,7 @@ import {
 } from "react";
 import { others } from "../list.ts";
 
-const SPACE = /\s+/u;
+const SPACE = /\p{White_Space}+/u;
 const TITLE = "Plugins";
 const LABEL = "Find a plugin";
 const NONE = "no match";

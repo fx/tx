@@ -114,7 +114,8 @@ fn listed(context: &mut Context<'_>) -> Result<(), String> {
     face.types("APPLE")?;
     face.is(ROWS, &json!([apple, orchard]))?;
     face.is(ACTIVE, &json!(["/apple"]))?;
-    face.types(" grows")?;
+    face.evaluate("document.execCommand(\"insertText\", false, \"\u{85}\")")?;
+    face.types("grows")?;
     face.is(ROWS, &json!([orchard]))?;
     face.types("x")?;
     face.is(ROWS, &json!([]))?;
