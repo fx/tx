@@ -31,6 +31,10 @@ const caching = (at: string): string => {
   return "private, max-age=31536000, immutable";
 };
 
+const extended = (path: string): string => EXTENSION.exec(path)?.[0].slice(1) ?? "";
+
+const compiles = (path: string): boolean => MODULES.has(extended(path));
+
 const kept = (at: string, type: string, body: string | Uint8Array, gzip: boolean): Answer => ({
   headers: { "content-type": type, "cache-control": caching(at) },
   body,
@@ -49,12 +53,12 @@ const compiled = async (asked: MarketplaceFile, at: string): Promise<Answer> => 
 };
 
 const served = async (marketplace: string, at: string, path: string): Promise<Answer> => {
-  const extension = EXTENSION.exec(path)?.[0].slice(1) ?? "";
+  const extension = extended(path);
   const words = TEXTS.get(extension);
   const type = words ?? BINARIES.get(extension);
   const asked = file(marketplace, path, at);
   try {
-    if (MODULES.has(extension)) {
+    if (compiles(path)) {
       return await compiled(asked, at);
     }
     if (type !== undefined) {
@@ -66,4 +70,4 @@ const served = async (marketplace: string, at: string, path: string): Promise<An
   return plain(STATUS.missing, "files of this kind are not served");
 };
 
-export { CSS, kept, place, SCRIPT, served };
+export { CSS, compiles, kept, place, SCRIPT, served };

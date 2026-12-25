@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Check } from "./check.tsx";
 import { said } from "./failure.ts";
 import { Notice } from "./notice.tsx";
 
@@ -23,7 +24,11 @@ export class Boundary extends Component<Given, Failed> {
     const { at, detail } = this.state;
     const { args, children } = this.props;
     if (at === args) {
-      return <Notice text="This page failed while it was drawn." detail={detail} />;
+      return (
+        <Notice text="This page failed while it was drawn." detail={detail}>
+          <Check />
+        </Notice>
+      );
     }
     return children;
   }

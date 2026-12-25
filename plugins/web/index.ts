@@ -1,5 +1,6 @@
 import { read } from "./address.ts";
 import { plain, reason, STATUS, sealed } from "./answers.ts";
+import { check } from "./check.ts";
 import { faces as list, refusal } from "./documents.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
@@ -45,6 +46,10 @@ const answered = async (
         return served(address.marketplace, address.revision, address.path);
       }
       return plain(STATUS.missing, "no marketplace with a served face is at this address");
+    case "check": {
+      const [now, { at, updated }] = await Promise.all([installed(), files]);
+      return check(now, address.plugin, at, updated(now));
+    }
     case "shell":
       return (await files).answer(address.revision, address.path);
     case "malformed":

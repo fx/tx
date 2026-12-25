@@ -4,6 +4,7 @@ import { file, type Installed, revision } from "./installed.ts";
 
 const MODULES = [
   "boundary.tsx",
+  "check.tsx",
   "failure.ts",
   "links.ts",
   "main.tsx",
@@ -21,6 +22,7 @@ interface Vendored {
 
 interface Shell {
   readonly at: string;
+  readonly updated: (installed: Installed) => boolean;
   readonly answer: (at: string, path: string) => Answer;
 }
 
@@ -57,6 +59,12 @@ export const shell = async ({ plugins }: Installed): Promise<Shell> => {
   );
   return {
     at: running,
+    updated: (now) => {
+      const next = now.plugins.get("web")?.marketplace;
+      return (
+        next !== undefined && !(next.name === web.marketplace.name && revision(next) === running)
+      );
+    },
     answer: (at, path) => {
       const found = files.get(path);
       if (found === undefined || at !== running) {

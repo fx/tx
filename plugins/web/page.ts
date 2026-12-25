@@ -28,18 +28,29 @@ const inert = (value: unknown): string => JSON.stringify(value).replace(UNSAFE, 
 const address = ({ marketplace }: Plugin, path: string): string =>
   `/-/m/${marketplace.name}/${revision(marketplace)}/${path.replace(RESERVED, encodeURIComponent)}`;
 
-export const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer => {
-  const own = (path: string): string => `/-/shell/${shell}/${path}`;
+const inside = (shell: string, path: string): string => `/-/shell/${shell}/${path}`;
+
+const offers = (
+  plugin: Plugin,
+  used: readonly Plugin[],
+  shell: string,
+): ReadonlyMap<string, string> => {
   const offered = used
     .filter(({ name, module }) => name !== plugin.name && module !== "")
     .map((provider) => [`tx:${provider.name}`, address(provider, provider.module)] as const);
-  const modules = Object.entries(MODULES).map(([name, path]) => [name, own(path)] as const);
-  const imports = inert({ imports: Object.fromEntries([...offered, ...modules]) });
+  const modules = Object.entries(MODULES).map(
+    ([name, path]) => [name, inside(shell, path)] as const,
+  );
+  return new Map([...offered, ...modules]);
+};
+
+const face = (plugin: Plugin, used: readonly Plugin[], shell: string): Answer => {
+  const imports = inert({ imports: Object.fromEntries(offers(plugin, used, shell)) });
   const styles = used.flatMap((user) => user.styles.map((path) => address(user, path)));
   const page = {
     plugin: plugin.name,
     module: address(plugin, plugin.module),
-    styles: [...new Set([own("shell/shell.css"), ...styles])],
+    styles: [...new Set([inside(shell, "shell/shell.css"), ...styles])],
   };
   const hash = base64(digest(Uint8Array.from(imports, (character) => character.charCodeAt(0))));
   return html({
@@ -51,7 +62,9 @@ export const face = (plugin: Plugin, used: readonly Plugin[], shell: string): An
     ),
     head: `<script type="importmap">${imports}</script>
 <script type="application/json" id="tx-page">${inert(page)}</script>
-<script type="module" src="${own("shell/main.tsx")}"></script>`,
+<script type="module" src="${inside(shell, "shell/main.tsx")}"></script>`,
     body: '<div id="tx-root"></div>',
   });
 };
+
+export { face, offers };
