@@ -1,14 +1,16 @@
 use std::{
     fs,
-    io::{self, Read, Write},
-    net::TcpListener,
+    io::{self, ErrorKind, Read, Write},
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
+    thread,
+    time::Instant,
 };
 
 use serde_json::{Value, json};
 
 use super::{
-    Context, Face, Web, command,
+    Context, Face, PATIENCE, STEP, Web, command,
     fixtures::{self, CLOCK, CONCEALABLE, STREAMS},
     scenarios::Scenario,
 };
@@ -51,6 +53,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
 ];
 
 const NOTICE: &str = "document.querySelector(\".tx-update\")?.innerText ?? null";
+const DESCRIBED: &str = "tx.plugins.list().then((list) => list.find(({ name }) => name === \"steady\").description ?? null)";
 const SAID: &str = "This page was updated. Load again";
 const CLOSED: u8 = 2;
 const BAD_GATEWAY: &[u8] =
@@ -105,7 +108,11 @@ pub fn write_cloned(executable: &Path, root: &Path) -> Result<(), String> {
             "export default () => { throw new Error(\"first\"); };",
         ),
         ("unseen", plain("covert"), FORM),
-        ("lasting", plain("steady"), FORM),
+        (
+            "lasting",
+            json!([{ "name": "steady", "web": "face.tsx", "capabilities": { "plugins": true } }]),
+            FORM,
+        ),
     ] {
         let path = cloned(root, name);
         let declared = json!({ "plugins": plugins });
@@ -116,7 +123,7 @@ pub fn write_cloned(executable: &Path, root: &Path) -> Result<(), String> {
         write(&path.join("face.tsx"), face.as_bytes())?;
         fixtures::committed(&path)?;
     }
-    for name in ["demand", "lent", "borrowed"] {
+    for name in ["demand", "lent", "borrowed", "lasting"] {
         approve(executable, root, name)?;
     }
     Ok(())
@@ -129,6 +136,17 @@ fn update(web: &Web, name: &str) -> Result<(), String> {
         FORM.replace("first", "second").as_bytes(),
     )?;
     fixtures::git(&path, &["commit", "--quiet", "--all", "-m", "update"])
+}
+
+fn describe(web: &Web, name: &str, text: &str) -> Result<(), String> {
+    let path = cloned(web.root.path(), name);
+    let manifest = path.join(".tx/config.json");
+    let written = fs::read(&manifest).map_err(|error| error.to_string())?;
+    let mut declared: Value =
+        serde_json::from_slice(&written).map_err(|error| error.to_string())?;
+    declared["plugins"][0]["description"] = json!(text);
+    write(&manifest, declared.to_string().as_bytes())?;
+    fixtures::git(&path, &["commit", "--quiet", "--all", "-m", "describe"])
 }
 
 impl Face<'_> {
@@ -249,18 +267,34 @@ fn background(context: &mut Context<'_>) -> Result<(), String> {
 }
 
 fn refusing(address: &str) -> Result<TcpListener, String> {
-    TcpListener::bind(address).map_err(|error| format!("{address} is taken: {error}"))
+    TcpListener::bind(address)
+        .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+        .map_err(|error| format!("{address} is taken: {error}"))
+}
+
+fn refuse(mut stream: TcpStream) -> io::Result<bool> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    let asked = stream.read(&mut [0; 4096])? > 0;
+    if asked {
+        stream.write_all(BAD_GATEWAY)?;
+    }
+    Ok(asked)
 }
 
 fn refused(listener: &TcpListener) -> Result<(), String> {
-    let answer = || -> io::Result<()> {
-        let (mut stream, _) = listener.accept()?;
-        if stream.read(&mut [0; 4096])? > 0 {
-            stream.write_all(BAD_GATEWAY)?;
+    let started = Instant::now();
+    while started.elapsed() < PATIENCE {
+        match listener.accept().and_then(|(stream, _)| refuse(stream)) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(STEP),
+            Err(error) => return Err(format!("the page's request was not refused: {error}")),
         }
-        Ok(())
-    };
-    answer().map_err(|error| error.to_string())
+    }
+    Err(String::from(
+        "the page did not ask for the stream again in time",
+    ))
 }
 
 fn restarted(context: &mut Context<'_>) -> Result<(), String> {
@@ -283,11 +317,16 @@ fn restarted(context: &mut Context<'_>) -> Result<(), String> {
     refused(&proxy)?;
     drop(proxy);
     face.becomes("[streams(), waits()]", &json!([[CLOSED, CLOSED], [2000]]))?;
-    update(&web, "lasting")?;
+    face.holds(DESCRIBED, &Value::Null)?;
+    describe(&web, "lasting", "changed")?;
     web.restart(executable)?;
     face.unnotified()?;
+    face.holds(DESCRIBED, &Value::Null)?;
     face.evaluate("advance(2000)")?;
     face.notified()?;
+    face.holds(DESCRIBED, &json!("changed"))?;
+    describe(&web, "lasting", "changed again")?;
+    face.becomes(DESCRIBED, &json!("changed again"))?;
     face.holds("[streams(), waits()]", &json!([[CLOSED, CLOSED, 1], []]))?;
     face.unlogged()
 }
