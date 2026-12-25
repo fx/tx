@@ -798,7 +798,7 @@ changes:
     path: changes/0097-serve-web-faces.md
     description: Add the web plugin, whose command serves each plugin's browser module as a page of its own, with React, the tx:web module, a global tx, the theme's colours, and the place of a mistake shown
     spec: web-faces
-    status: draft
+    status: complete
     depends_on: ["0085", "0086", "0087", "0090", "0095", "0096"]
   - id: "0098"
     name: relay-requests-of-web-faces

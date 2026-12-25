@@ -160,7 +160,7 @@ fn updated(context: &mut Context<'_>) -> Result<(), String> {
         br#"{ "plugins": [{ "name": "web", "entry": "web.ts" }] }"#,
     )?;
     write(&newer.join("web.ts"), b"")?;
-    added(context.executable, web.root.path(), &newer)?;
+    added(context.executable, web.root.path(), &newer, "newer")?;
     let mut face = context.open("/mirror")?;
     face.until(
         "fetch(\"/-/check/mirror\").then((answer) => answer.json())",

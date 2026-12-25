@@ -1,5 +1,4 @@
 use std::{
-    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -117,20 +116,6 @@ const MOUNTED: &str = r#"export default () => {
 };
 "#;
 
-fn copied(from: &Path, to: &Path) -> io::Result<()> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copied(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
 fn git(directory: &Path, arguments: &[&str]) -> Result<(), String> {
     let output = Command::new("git")
         .args([
@@ -170,22 +155,8 @@ fn uncommitted(root: &Path) -> Result<(), String> {
     write(&partial.join("gone.css"), b"")
 }
 
-pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String> {
-    let [standard, tools] = ["standard", "tools"].map(|name| root.join(name));
-    copied(
-        &repository.join("plugins/web"),
-        &standard.join("plugins/web"),
-    )
-    .map_err(|error| format!("cannot copy the plugin web: {error}"))?;
-    let web = json!({ "plugins": [{
-        "name": "web",
-        "entry": "./plugins/web/index.ts",
-        "capabilities": { "listen": true, "marketplaces": true, "memory": 256 },
-    }] });
-    write(
-        &standard.join(".tx/config.json"),
-        web.to_string().as_bytes(),
-    )?;
+pub fn write_all(root: &Path) -> Result<PathBuf, String> {
+    let tools = root.join("tools");
     let provides = json!({ "version": "1.0.0" });
     let declared = json!({ "plugins": [
         { "name": "base", "web": { "module": AWKWARD, "styles": ["shared.css", "base/base.css"] }, "provides": provides },
@@ -236,5 +207,5 @@ pub fn write_all(root: &Path, repository: &Path) -> Result<[PathBuf; 2], String>
         write(&tools.join(name), text.as_bytes())?;
     }
     uncommitted(root)?;
-    Ok([standard, tools])
+    Ok(tools)
 }

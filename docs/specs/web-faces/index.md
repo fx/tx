@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) is under way. The server answers its addresses for faces, files, React and the shell, and decides which faces are served. The page of a served face offers its import map, style sheets, colours and `tx:web`, and shows a failure with the browser's own message, the first problem `/-/check/` finds in the face's modules, and whether `web` was updated; `web` is not in the manifest yet. Nothing else described here is implemented yet: the rest of Change 0097 adds the global `tx`, [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. In a face, `tx.fetch` and `tx.storage` refuse until Change 0098, saying that `tx web` does not provide them yet. Nothing else described here is implemented yet: [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) adds requests, credentials and storage, [Change 0099](../../changes/0099-keep-open-pages-current.md) what keeps an open page current, and [Change 0100](../../changes/0100-find-and-write-faces.md) the launcher's face, the palette, an example and the declarations for authors.
 
 ## Background
 
@@ -24,12 +24,13 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - Its plugins MUST be ordinary ones. They are installed, approved, withheld and removed like any other, use only the published plugin API, and get nothing from the host that another marketplace's plugin could not declare. `tx` MUST NOT install the marketplace by itself.
 - The manifest MUST declare a `version` and a `tx` range. The lowest version the range admits MUST be a released one, and every plugin MUST work on it. The range MUST admit the version the repository's own build reports.
 - A host change a plugin needs MUST therefore be released before the plugin uses it. The pull request that begins to use it MUST raise the range and the `version`, and MUST add to `versions` the last commit of the default branch that supports the earlier range, so an earlier `tx` is still offered that commit under [Updates: Compatible Marketplace Versions](../updates/index.md#compatible-marketplace-versions).
+- A `tx` that does not know a capability the newest manifest declares refuses that manifest before it reads `versions`. It is therefore not offered the earlier commit, and an installation it already has stays at the commit it is at.
 - An unpinned installation follows the default branch, so every merge publishes. A plugin MUST enter the manifest only once it is usable, and every later merge MUST leave it so.
 - The demonstration marketplace, `plugins/demo`, is a marketplace of its own and MUST NOT be listed in this manifest.
 
 #### Scenario: An earlier tx stays served
 
-- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does
+- **GIVEN** a running `tx` that the range on the default branch no longer admits, and that an entry of `versions` does, and which knows every capability the manifest there declares
 - **WHEN** the user adds the marketplace
 - **THEN** the commit that entry names is installed, and its plugins run
 
@@ -83,6 +84,7 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 | `/-/m/<marketplace>/live/<path>` | A file of a live marketplace, as it is now |
 | `/-/shell/<commit or live>/<path>` | The shell's files and [React](#react)'s |
 | `/-/check/<plugin>` | The first problem in a face's modules, for [the page to show](#when-a-face-fails) |
+| `/-/plugins` | What `tx.plugins.list` resolves with, as JSON, for [a face](#the-global-tx-in-a-face) |
 | `POST /-/fetch/<plugin>` | A face's [request to another origin](#requests-to-other-origins) |
 | `/-/events` | A stream that tells [a shown page](#keeping-a-page-current) what is installed |
 | `POST /-/hook/<marketplace>` | [An update](#updating-on-a-push) of that marketplace |

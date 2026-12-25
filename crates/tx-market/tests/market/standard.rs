@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use tx_market::{
     compatibility::unsatisfied,
-    manifest::{Capabilities, Manifest},
+    manifest::{Capabilities, Manifest, Origins},
 };
 
 fn repository() -> PathBuf {
@@ -52,6 +52,51 @@ fn the_repository_s_launcher_claims_the_home_screen_and_declares_plugins_alone()
                 plugins: true,
                 ..Capabilities::default()
             }
+        )]
+    );
+}
+
+#[test]
+fn the_repository_s_web_server_picks_its_address_reads_marketplaces_and_declares_nothing_else() {
+    let web = standard()
+        .plugins
+        .into_iter()
+        .find(|plugin| plugin.name == "web")
+        .expect("the repository offers web");
+    assert_eq!(
+        web.capabilities,
+        Capabilities {
+            listen: Origins::Any,
+            marketplaces: true,
+            memory: Some(256),
+            ..Capabilities::default()
+        }
+    );
+    assert!(!web.home && web.web.is_none() && web.uses.is_empty() && web.provides.is_none());
+}
+
+#[test]
+fn the_repository_s_versions_name_the_last_commit_for_the_range_before_web() {
+    let manifest = standard();
+    assert!(unsatisfied(&manifest, "3.4.0").is_some());
+    assert_eq!(unsatisfied(&manifest, "3.5.0"), None);
+    let offered: Vec<_> = manifest
+        .versions
+        .iter()
+        .filter(|release| {
+            let earlier = Manifest {
+                tx: Some(release.tx.clone()),
+                ..manifest.clone()
+            };
+            unsatisfied(&earlier, "3.4.0").is_none()
+        })
+        .map(|release| (release.version.to_string(), release.commit.as_str()))
+        .collect();
+    assert_eq!(
+        offered,
+        [(
+            String::from("1.0.0"),
+            "5b05baa5bc511760984d5e9f32ecf2c1767e565a"
         )]
     );
 }

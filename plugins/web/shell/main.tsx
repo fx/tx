@@ -6,6 +6,7 @@ import { said } from "./failure.ts";
 import { follow } from "./links.ts";
 import { Notice } from "./notice.tsx";
 import { element, page } from "./page.ts";
+import { provide } from "./tx.ts";
 
 interface Module {
   readonly default?: ComponentType<{ readonly args: readonly string[] }>;
@@ -39,6 +40,8 @@ const mount = (module: Module): void => {
     );
   });
 };
+
+provide();
 
 try {
   const sheets = page.styles.map(sheet);

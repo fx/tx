@@ -18,7 +18,7 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
         &format!(
             r#"{{"name": "base", "web": {{"module": "./x/../a+b</script>\u00e9?.ts", "styles": ["shared.css", "base\t\n\r #1.css"]}}, {provides}}},
                {{"name": "widgets", "web": {{"module": "widgets.ts", "styles": ["widgets.css"]}}, "uses": {{"base": "^1.0.0", "tool": "^1.0.0"}}, {provides}}},
-               {{"name": "tool", "entry": "tool.ts", {provides}}},
+               {{"name": "tool", "entry": "tool.ts", "capabilities": {{"fetch": true, "browse": true}}, {provides}}},
                {{"name": "unused", "web": "widgets.ts", {provides}}}"#
         ),
         &[
@@ -33,7 +33,7 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
     );
     let tools = sandbox.cloned(
         "tools",
-        r#"{"name": "notes", "web": {"module": "notes.ts", "styles": ["notes.css"]}, "uses": {"widgets": "^1.0.0", "base": "^1.0.0"}}"#,
+        r#"{"name": "notes", "web": {"module": "notes.ts", "styles": ["notes.css"]}, "uses": {"widgets": "^1.0.0", "base": "^1.0.0"}, "capabilities": {"storage": true, "clipboard": true, "audio": true}}"#,
         &[("notes.ts", ""), ("notes.css", "")],
     );
     sandbox.approved("library");
@@ -64,6 +64,8 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
         json!({
             "plugin": "notes",
             "module": format!("/-/m/tools/{tools}/notes.ts"),
+            "version": env!("CARGO_PKG_VERSION"),
+            "capabilities": ["clipboard", "fetch", "storage"],
             "styles": [
                 own("shell/shell.css"),
                 offered("shared.css"),
@@ -94,6 +96,51 @@ fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_she
         let status = if path.contains("%2F") { 404 } else { 200 };
         assert_eq!(web.get(&path).status, status, "{path}");
     }
+}
+
+#[test]
+fn what_is_installed_is_listed_as_the_host_lists_it() {
+    let (sandbox, _) = Sandbox::with_web();
+    let manifest = r#"{"name": "lister", "entry": "lister.ts", "capabilities": {"plugins": true}}"#;
+    let command = "tx.command(async ({ out }) => out(JSON.stringify(await tx.plugins.list())));\n";
+    sandbox.cloned("lists", manifest, &[("lister.ts", command)]);
+    sandbox.approved("lists");
+    sandbox.cloned(
+        "tools",
+        r#"{"name": "notes", "web": "face.ts", "description": ""},
+           {"name": "lister", "web": "face.ts"},
+           {"name": "clock", "web": "face.ts", "entry": "face.ts", "description": "Tells <time>"},
+           {"name": "withheld", "entry": "face.ts", "capabilities": {"browse": true}}"#,
+        &[("face.ts", "")],
+    );
+    sandbox.raw_marketplace(
+        "ahead",
+        r#"{"tx": "^99.0.0", "plugins": [{"name": "early", "web": "face.ts"}, {"name": "notes", "web": "face.ts"}]}"#,
+        &[("face.ts", "")],
+    );
+    let web = Web::local(sandbox);
+    let reply = web.get("/-/plugins");
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert_eq!(reply.header("content-type"), Some("application/json"));
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    let ran = web.sandbox.run(&["lister"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{ran:?}");
+    let listed: Value = serde_json::from_str(&reply.text()).expect("JSON");
+    assert_eq!(
+        listed,
+        serde_json::from_str::<Value>(&ran.out).expect("JSON")
+    );
+    assert_eq!(
+        listed,
+        json!([
+            { "name": "lister", "marketplace": "lists", "entry": true },
+            { "name": "web", "marketplace": "standard", "entry": true },
+            { "name": "notes", "marketplace": "tools", "description": "", "entry": false },
+            { "name": "clock", "marketplace": "tools", "description": "Tells <time>", "entry": true },
+            { "name": "withheld", "marketplace": "tools", "entry": true },
+        ])
+    );
+    assert_eq!(web.get("/-/plugins/notes").status, 404);
 }
 
 const ADDRESSES: &str = "import { address, addressed } from \"./path.ts\";\n\ntx.command(({ args: [path = \"\", ...args], out }) => {\n  if (args.length > 0) {\n    out(address(args, path));\n  } else {\n    out(JSON.stringify(addressed(path)));\n  }\n});\n";

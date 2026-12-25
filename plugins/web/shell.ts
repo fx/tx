@@ -12,6 +12,7 @@ const MODULES = [
   "page.ts",
   "path.ts",
   "routes.ts",
+  "tx.ts",
   "web.tsx",
 ];
 

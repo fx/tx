@@ -11,7 +11,7 @@ const NAME = /^[a-z\d][\w.-]*$/iu;
 interface Plugin {
   readonly name: string;
   readonly marketplace: InstalledMarketplace;
-  readonly description: string;
+  readonly description: string | undefined;
   readonly entry: string;
   readonly module: string;
   readonly styles: readonly string[];
@@ -19,6 +19,7 @@ interface Plugin {
   readonly home: boolean;
   readonly uses: readonly string[];
   readonly images: readonly string[];
+  readonly capabilities: readonly string[];
 }
 
 interface Installed {
@@ -37,12 +38,14 @@ const member = (value: unknown, name: string): unknown => {
   return undefined;
 };
 
-const text = (value: unknown): string => {
+const given = (value: unknown): string | undefined => {
   if (typeof value === "string") {
     return value;
   }
-  return "";
+  return undefined;
 };
+
+const text = (value: unknown): string => given(value) ?? "";
 
 const listed = (value: unknown): readonly unknown[] => {
   if (Array.isArray(value)) {
@@ -74,17 +77,19 @@ const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
   listed(member(marketplace.manifest, "plugins"))
     .map((plugin): Plugin => {
       const web = member(plugin, "web");
+      const capabilities = member(plugin, "capabilities") ?? {};
       return {
         name: text(member(plugin, "name")),
         marketplace,
-        description: text(member(plugin, "description")),
+        description: given(member(plugin, "description")),
         entry: normalised(text(member(plugin, "entry"))),
         module: normalised(text(member(web, "module") ?? web)),
         styles: listed(member(web, "styles")).map(text).map(normalised),
         sandbox: member(web, "sandbox") === true,
         home: member(plugin, "home") === true,
         uses: Object.keys(member(plugin, "uses") ?? {}),
-        images: origins(member(member(plugin, "capabilities"), "images")),
+        images: origins(member(capabilities, "images")),
+        capabilities: Object.keys(capabilities),
       };
     })
     .filter(({ name }) => NAME.test(name));
@@ -189,10 +194,19 @@ const state = (installed: Installed, name: string): State => {
   return { status: STATUS.served, face: plugin, used };
 };
 
-const faces = ({ plugins }: Installed): readonly Plugin[] =>
-  [...plugins.values()].filter(
-    ({ module, marketplace }) => module !== "" && marketplace.problem === undefined,
-  );
+const sound = (installed: Installed): readonly Plugin[] =>
+  [...installed.plugins.values()].filter(({ marketplace }) => marketplace.problem === undefined);
+
+const directory = (installed: Installed): readonly PluginInfo[] =>
+  sound(installed).map(({ name, marketplace, description, entry }) => ({
+    name,
+    marketplace: marketplace.name,
+    ...(description !== undefined && { description }),
+    entry: entry !== "",
+  }));
+
+const faces = (installed: Installed): readonly Plugin[] =>
+  sound(installed).filter(({ module }) => module !== "");
 
 const serves = (installed: Installed, marketplace: string, at: string): boolean =>
   faces(installed).some(
@@ -203,4 +217,4 @@ const serves = (installed: Installed, marketplace: string, at: string): boolean 
   );
 
 export type { Installed, Plugin };
-export { faces, file, LIVE, listing, revision, serves, state };
+export { directory, faces, file, LIVE, listing, revision, serves, state };

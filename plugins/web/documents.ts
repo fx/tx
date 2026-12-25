@@ -41,7 +41,7 @@ const faces = (plugins: readonly Plugin[]): Answer => {
   }
   const items = plugins.map(
     ({ name, description }) =>
-      `<li><a href="/${escaped(name)}">${escaped(name)}</a> ${escaped(description)}</li>`,
+      `<li><a href="/${escaped(name)}">${escaped(name)}</a> ${escaped(description ?? "")}</li>`,
   );
   return html({
     status: STATUS.served,

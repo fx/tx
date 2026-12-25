@@ -1,10 +1,10 @@
 import { read } from "./address.ts";
-import { plain, reason, STATUS, sealed } from "./answers.ts";
+import { json, plain, reason, STATUS, sealed } from "./answers.ts";
 import { check } from "./check.ts";
 import { faces as list, refusal } from "./documents.ts";
 import { served } from "./files.ts";
 import { admitted } from "./host.ts";
-import { faces, type Installed, listing, serves, state } from "./installed.ts";
+import { directory, faces, type Installed, listing, serves, state } from "./installed.ts";
 import { parsed, USAGE } from "./options.ts";
 import { face } from "./page.ts";
 import { shell } from "./shell.ts";
@@ -50,6 +50,8 @@ const answered = async (
       const [now, { at, updated }] = await Promise.all([installed(), files]);
       return check(now, address.plugin, at, updated(now));
     }
+    case "plugins":
+      return json(STATUS.served, directory(await installed()));
     case "shell":
       return (await files).answer(address.revision, address.path);
     case "malformed":

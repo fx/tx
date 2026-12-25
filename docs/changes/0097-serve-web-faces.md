@@ -5,7 +5,7 @@
 Add the plugin `web` to the standard marketplace. Its command, `tx web`, serves every plugin's browser module as a page of its own, with React, a small module for addresses and pages, a global `tx`, and the place of a mistake when one is made. Implements [Web Faces](../specs/web-faces/) from [The Server](../specs/web-faces/index.md#the-server) to [When a Face Fails](../specs/web-faces/index.md#when-a-face-fails).
 
 **Spec:** [Web Faces](../specs/web-faces/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0085, 0086, 0087, 0090, 0095, 0096
 
 ## Motivation
@@ -77,7 +77,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - [x] Server, one pull request: the second TypeScript base; the command, its options and the check of `Host`; addresses, files, the states of a face, the start face and the list of faces; SHA-256; server tests
 - [x] Page, first of two pull requests: the page with its import map, style sheets and colours; the shell, which shows a failure with the browser's own message; `tx:web` with its declarations; `check:faces`
 - [x] Page, second: `/-/check/` and the problem it finds, shown with the browser's message; the sentence that `web` was updated; `size.json`
-- [ ] Faces, one pull request: the global `tx`, `/-/plugins` and the declarations; `web` in the root manifest; the manual's chapter on web faces, with the command, writing a face, and who can reach it
+- [x] Faces, one pull request: the global `tx`, `/-/plugins` and the declarations; `web` in the root manifest; the manual's chapter on web faces, with the command, writing a face, and who can reach it
 
 ## References
 
