@@ -46,7 +46,7 @@ This is one pull request: marketplaces are cloned and updated on the desktop onl
 ### Effects
 
 - Any defect in `plugins` of a tip whose range leaves the running `tx` out stops mattering, not only an unknown capability.
-- An installation that works is held at its commit and `tx update` exits zero, where applying the update used to fail.
+- An installation that works moves forward to a candidate that descends from it, and is otherwise held at its commit. Either way `tx update` exits zero, where applying the update used to fail.
 - An installation already at such a tip moves back to the candidate. Without a usable candidate it fails with the remedies for an incompatible marketplace.
 
 ### Decisions
@@ -54,6 +54,7 @@ This is one pull request: marketplaces are cloned and updated on the desktop onl
 - **Only a readable range that leaves this `tx` out excuses the rest.** A tip that includes this `tx`, or declares no range, claims to work with it, so an unknown capability there is a mistake the user and the publisher should see.
 - **A malformed field still fails.** Ignoring unknown capabilities everywhere, or guessing past a malformed `tx` or `versions`, was rejected: it would hide mistakes and could choose a commit the publisher did not name.
 - **The candidate is read in full.** It is what gets installed, and its own manifest has the last word on what it supports.
+- **The manifest must still be JSON this `tx` can parse.** A number too large to represent, or nesting deeper than the parser allows, fails the whole file wherever it stands, as it does for every manifest. Reading three fields with a parser of its own, to allow for values no capability has, was rejected.
 
 ### Non-Goals
 
