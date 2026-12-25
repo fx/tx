@@ -233,7 +233,7 @@ export function useLive<T>(
 ### Keeping a Page Current
 
 - A shown page MUST learn of a change in what is installed without asking again. `tx.plugins.list` in a face answers from the same knowledge.
-- A hidden page MUST hold no connection for this, and MUST learn what is installed now when it is shown again.
+- A hidden page MUST hold no connection for this once it knows what is installed, and MUST learn what is installed now when it is shown again.
 - When the module or a style sheet of the open face or of a provider in its page has moved to another commit, or the face or such a provider is no longer served, the page MUST show a notice with a button that loads it again. It MUST NOT load itself again, since the user may be typing.
 
 #### Scenario: An update while a page is open
@@ -245,7 +245,7 @@ export function useLive<T>(
 ### Updating on a Push
 
 - `POST /-/hook/<marketplace>` MUST update that marketplace as [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces) defines `update`, so it approves nothing. The body's content MUST NOT decide anything.
-- `tx web hook set` MUST store the secret it reads from standard input, without a line break at its end and at least 16 characters long, in the storage of `web`. `tx web hook remove` MUST remove it. There is one, so a proof counts for every marketplace, and a change counts for the next request.
+- `tx web hook set` MUST store the secret it reads from standard input, without a line break at its end, in the storage of `web`. A secret that is not at least 16 characters, all printable ASCII and none a space, MUST be refused. `tx web hook remove` MUST remove it. There is one, so a proof counts for every marketplace, and a change counts for the next request.
 - A request MUST prove that it knows the secret, with `authorization: Bearer <secret>`, or with `x-hub-signature-256`, the HMAC-SHA256 of the body as [GitHub](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) sends it. For a body within the bound, without proof or with no secret set, the answer MUST be status 403, whether or not the marketplace exists, and nothing is done. The comparison MUST take as long whatever the first difference is.
 - A body over 1 MiB MUST be answered with status 413 before any proof is looked at.
 - After the proof, the answer MUST come once the update has ended, and an update MUST go on when the client stops waiting:
