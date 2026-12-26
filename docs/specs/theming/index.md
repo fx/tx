@@ -6,7 +6,7 @@ Theming is the one place `tx` decides what its interface looks like. A theme is 
 
 The default theme is the greyscale Norton Commander palette: a dark canvas, light text, and no hue.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the appearance of the address lines.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the appearance of the address lines. [Change 0107](../../changes/0107-draw-state-in-colour.md) has so far implemented how a hue is drawn on the cursor bar; its last part, hues for the three states in the default theme, is still to come.
 
 ## Background
 
@@ -89,6 +89,7 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 
 - An appearance MUST assert only what it carries: an absent `dim`, `bold`, or `inverse` MUST mean that attribute is not applied, and an absent `hue` MUST mean the text is drawn in the default foreground. An absent field is never an unresolved or inherited value, which is what lets the default theme resolve every variable while using no hue at all.
 - In the application, an appearance MUST be drawn from the theme's canvas: text with no hue in the default foreground colour and text with a hue in the colour the theme gives that hue; `dim` in the theme's dimmed colour; `bold` in the bold face of the bundled font; `inverse` with foreground and background exchanged.
+- What takes its colour from a variable that has a hue and is not inverted MUST be drawn in the theme's background colour where the background it is drawn on is the colour of the cursor bar, and in its hue everywhere else, because a hue chosen for a dark canvas is not legible on a bar as light as normal text. The background that counts is the nearest one: the node's own, or else that of its closest ancestor that has one. This MUST hold also for a node that inherits the variable from an ancestor, so each node is drawn for the background it is on and not for the one its ancestor is on. An explicit foreground, the node's own or an inherited one, is drawn as it is.
 - `chrome` MUST name every part a surface draws around its content: frame edges, corners, titles, dividers, key hints, prompts, overflow counts, and the address lines the host shows for links under [UI: Links](../ui/index.md#links).
 - `content` MUST name a surface's own text: an option label, a grid cell, and text the user has entered.
 - `cursor` MUST name the bar marking the active row.
@@ -102,6 +103,12 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 - **GIVEN** a plugin shows a row it considers failed
 - **WHEN** it marks that row's text with the `danger` variable
 - **THEN** the theme decides how it is drawn, and the plugin never chooses a hue, a dim, or an inversion itself
+
+#### Scenario: A hue on the cursor bar stays legible
+
+- **GIVEN** a theme that gives `danger` a hue, and a row drawn as `cursor` that holds a column naming `danger` with two text nodes, the second with the theme's background colour as its own `bg`
+- **WHEN** the row is drawn
+- **THEN** the first text is drawn in the theme's background colour on the bar, as the row's own text is, and the second in the hue of `danger`
 
 ### Highlights
 
@@ -276,6 +283,7 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 - [Change 0063: Select and Copy Text](../../changes/0063-select-and-copy-text.md)
 - [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
+- [Change 0107: Draw State in Colour](../../changes/0107-draw-state-in-colour.md)
 - [NO_COLOR](https://no-color.org/)
 
 ## Changelog
@@ -288,3 +296,4 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 | 2026-12-13 | Add the selection highlight with its default colour | [0063-select-and-copy-text](../../changes/0063-select-and-copy-text.md) |
 | 2026-12-14 | `chrome` names the address lines the host shows for links | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
 | 2026-12-25 | The page of a web face carries a copy of the default theme's canvas colours; the host still offers no way to read a theme | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
+| 2026-12-26 | A hue on the cursor bar is drawn in the background colour | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
