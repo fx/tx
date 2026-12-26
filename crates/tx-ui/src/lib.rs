@@ -54,7 +54,9 @@ pub use serve::{Inbox, Message, Recorded, Update, Waited, Waiting, serve};
 pub use session::Steady;
 pub use session::{Clock, KEYS, Launch, Session, diagnostic, unclaimed, unclaimed_on_the_web};
 pub use sessions::{First, Home, Sessions, Start};
-pub use theme::{Appearance, Highlight, Highlights, Hue, Hues, Ink, Theme, Variable, Variables};
+pub use theme::{
+    Appearance, Highlight, Highlights, Hue, Hues, Ink, Theme, Tone, Variable, Variables,
+};
 pub use timing::{Answer, Report, Timings};
 pub use trace::{TRACE, TRACE_PERIOD, Trace, traced};
 pub use width::{clusters, width};

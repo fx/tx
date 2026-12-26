@@ -856,3 +856,10 @@ changes:
     spec: web-faces
     status: complete
     depends_on: ["0099", "0103"]
+  - id: "0107"
+    name: draw-state-in-colour
+    path: changes/0107-draw-state-in-colour.md
+    description: Draw positive, caution and danger in green, yellow and red that stay apart for people with colour vision deficiency, and in the dark background colour on the cursor bar, while everything else stays greyscale
+    spec: theming
+    status: draft
+    depends_on: ["0055", "0097"]
