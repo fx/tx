@@ -1902,7 +1902,7 @@ export default Cities;
 - **Text that is typed.** Keep it in the component's own state and write the address when typing pauses. Browsers limit how often a page may change its address, and ignore or refuse what goes beyond that.
 - **Back and forward** change the query while the field holds text of its own. In the example that text counts only over the query it was typed over: any other query replaces it, and ends the timer that would write it over the new address. If the page has arguments, pass them on to `navigate`, and give the component that holds the field a `key` made of them, so that text typed for one page is not written to the next.
 - **Scroll and focus.** `keepScroll` leaves out the step that goes to the top, for an address of the same plugin. The browser itself may still move the page when the new content is too short for the position, as a list is that shows only "Loading". Keep the old content until the new has come. The field keeps the focus for as long as it stays mounted, so put it outside whatever is swapped for something else.
-- **The address already shown.** With `keepScroll`, `navigate` to it loads no page and adds no entry to the history, and draws the face only if the face changed the address through `history` by itself and was not drawn since. Without `keepScroll`, it loads the page again.
+- **The address already shown.** With `keepScroll`, and if it is an address of the same plugin, `navigate` to it loads no page and adds no entry to the history, and draws the face only if the face changed the address through `history` by itself and was not drawn since. Without `keepScroll`, it loads the page again.
 - **Another plugin's address.** `navigate` loads the page, and `keepScroll` has no effect.
 
 ### The global tx in a face
