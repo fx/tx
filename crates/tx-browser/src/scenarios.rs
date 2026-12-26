@@ -62,7 +62,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         drawn,
     ),
     (
-        "an image given one axis, the other or neither occupies a square until its picture loads and then the cells its proportions give, as on the desktop, and a missing picture shows its placeholder over a square",
+        "an image given one axis, the other or neither occupies a square until its picture loads and then the cells its proportions give, as on the desktop, and a missing picture shows its placeholder over a square, dark on the cursor bar",
         sizing,
     ),
     (
@@ -657,8 +657,79 @@ fn pictured(images: &Images, wanted: &[&str]) -> bool {
             .all(|(shown, wanted)| shown == wanted)
 }
 
+const DARK: u8 = 0x5a;
+
+fn corners(placed: &str) -> Option<[(u16, u16); 2]> {
+    let mut words = placed.split(' ').skip(1);
+    let (left, top) = words.next()?.split_once(',')?;
+    let (width, height) = words.next()?.split_once('x')?;
+    let [left, top, width, height] =
+        [left, top, width, height].map(|cells| cells.parse::<u16>().ok());
+    let (left, top) = (left?, top?);
+    Some([(left, top), (left + width? - 1, top + height? - 1)])
+}
+
+fn patterned(
+    page: &mut Page<'_>,
+    graphics: Graphics,
+    pointer: &Pointer,
+    images: &Images,
+) -> Result<String, String> {
+    let missing = images
+        .placed
+        .iter()
+        .find(|placed| placed.starts_with("missing.png"))
+        .ok_or_else(|| String::from("no missing picture is placed"))?;
+    let area = corners(missing)
+        .ok_or_else(|| format!("the placeholder's area is not read from \"{missing}\""))?;
+    let started = Instant::now();
+    loop {
+        let shown = pattern(page, graphics, pointer, area);
+        if shown.is_ok() || started.elapsed() > Duration::from_secs(20) {
+            return shown;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn pattern(
+    page: &mut Page<'_>,
+    graphics: Graphics,
+    pointer: &Pointer,
+    [first, last]: [(u16, u16); 2],
+) -> Result<String, String> {
+    let (left, top) = pointer.at(first.0, first.1);
+    let (right, bottom) = pointer.at(last.0, last.1);
+    let session = page.session.clone();
+    let shot = page.browser.screenshot(&session)?;
+    let area: Vec<_> = shot
+        .enumerate_pixels()
+        .filter(|&(x, y, _)| {
+            (left..=right).contains(&f64::from(x)) && (top..=bottom).contains(&f64::from(y))
+        })
+        .map(|(_, _, pixel)| *pixel)
+        .collect();
+    let bar = area.iter().filter(|pixel| exactly(**pixel, CURSOR)).count();
+    let darkest = area.iter().map(|pixel| pixel[0]).min().unwrap_or(u8::MAX);
+    match (graphics, bar > 0) {
+        (_, true) if darkest < DARK => Ok(format!(
+            "the placeholder on the cursor bar is as dark as {darkest:02x}, between {bar} pixels of the bar"
+        )),
+        (_, true) => Err(format!(
+            "the placeholder on the cursor bar is no darker than {darkest:02x}"
+        )),
+        (Graphics::WebGpu, false) => Ok(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; the placeholder is checked in pixels under WebGL 2",
+        )),
+        (Graphics::WebGl2, false) => Err(String::from(
+            "the cursor bar is not on screen around the placeholder",
+        )),
+    }
+}
+
 fn sizing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let deployment = context.deployment;
+    let graphics = context.browser.graphics;
     let server = context.server;
     server.reset();
     let mut page = open(context, "?plugin=sizing", HEIGHT)?;
@@ -691,14 +762,12 @@ fn sizing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let waiting = page.images("the held picture to wait in a square", |images| {
         images.placed == before && pictured(images, &loading)
     });
-    let waiting = match waiting {
-        Ok(images) => images,
-        Err(error) => {
-            server.release(server::HELD);
-            return Err(error);
-        }
-    };
+    let checked = waiting.and_then(|images| {
+        let pattern = patterned(&mut page, graphics, &pointer, &images)?;
+        Ok((images, pattern))
+    });
     server.release(server::HELD);
+    let (waiting, pattern) = checked?;
     let after = natively_sized(deployment, screen.size, cell, true);
     let drawn = [
         "drawn",
@@ -715,6 +784,7 @@ fn sizing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(vec![
         format!("a cell of {} by {} pixels", pointer.cell.0, pointer.cell.1),
         format!("while the picture loads: {}", waiting.placed.join("; ")),
+        pattern,
         format!("once it has loaded: {}", loaded.placed.join("; ")),
     ])
 }

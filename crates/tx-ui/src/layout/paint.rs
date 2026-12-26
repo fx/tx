@@ -438,6 +438,7 @@ impl Painter<'_> {
                         area: rect,
                         visible,
                         sized: measure::sized(node.sizing, source, self.scene),
+                        placeholder: self.theme.paint(Variable::Muted, ink.bg).fg,
                     });
                 }
             }
@@ -694,6 +695,7 @@ fn uncovered(placement: &Placement, cover: &Drawing, columns: u32) -> Vec<Placem
             source: placement.source.clone(),
             area: placement.area,
             sized: placement.sized,
+            placeholder: placement.placeholder,
             visible: Rect {
                 x,
                 y,
