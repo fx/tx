@@ -1,14 +1,36 @@
 use serde_json::{Value, json};
 use tx_ui::{
-    Cell, Color, Drawing, Frame, Glyph, Ink, Interactive, Nodes, Placement, Proportions, Rect, Run,
-    Size, Source, Theme, Variable, compose, layout, validate,
+    Appearance, Cell, Color, Drawing, Frame, Glyph, Hue, Ink, Interactive, Nodes, Placement,
+    Proportions, Rect, Run, Size, Source, Theme, Variable, Variables, compose, layout, validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
 
+const HUED: Theme = Theme {
+    variables: Variables {
+        caution: hue(Hue::Yellow),
+        danger: hue(Hue::Red),
+        ..THEME.variables
+    },
+    ..THEME
+};
+
+const fn hue(hue: Hue) -> Appearance {
+    Appearance {
+        dim: false,
+        bold: false,
+        inverse: false,
+        hue: Some(hue),
+    }
+}
+
 fn frame(description: &Value, columns: u16, rows: u16) -> Frame {
+    themed(description, columns, rows, &THEME)
+}
+
+fn themed(description: &Value, columns: u16, rows: u16, theme: &Theme) -> Frame {
     let description = validate(description, &["probe"]).expect("the description is valid");
-    layout(&description.root, Size { columns, rows }, &THEME)
+    layout(&description.root, Size { columns, rows }, theme)
 }
 
 fn drawn(description: &Value, columns: u16, rows: u16) -> Vec<String> {
@@ -28,6 +50,10 @@ fn ink(frame: &Frame, column: u16, row: u16) -> Ink {
 
 fn color(text: &str) -> Color {
     Color::parse(text).expect("the colour is #rrggbb")
+}
+
+fn bar_colour() -> String {
+    format!("#{:06x}", HUED.foreground.rgb())
 }
 
 fn paint(variable: Variable, beneath: Option<Color>) -> Ink {
@@ -356,6 +382,174 @@ fn an_inverted_container_fills_the_cells_it_has() {
     );
     assert_eq!(ink(&frame, 4, 0), THEME.canvas());
     assert_eq!(ink(&frame, 0, 1), paint(Variable::Content, None));
+}
+
+#[test]
+fn a_hue_on_a_cursor_row_is_drawn_in_the_background_colour() {
+    let description = json!({
+        "type": "row",
+        "variable": "cursor",
+        "children": [
+            { "type": "text", "text": "a", "variable": "danger" },
+            { "type": "rule", "vertical": true, "variable": "danger" },
+            { "type": "box", "title": "t", "variable": "danger", "children": [text("b")] },
+            { "type": "spinner", "variable": "danger" },
+            { "type": "grid", "rows": [[{ "text": "c", "variable": "danger" }]] },
+            { "type": "text", "text": "d", "variable": "danger", "bg": "#000000" },
+        ],
+    });
+    let frame = themed(&description, 10, 3, &HUED);
+    assert_eq!(frame.text(), ["a│┌─t─┐◐cd", " ││b  │", " │└───┘"]);
+    let bar = HUED.paint(Variable::Cursor, None);
+    for column in 0..9 {
+        assert_eq!(ink(&frame, column, 0), bar, "column {column}");
+    }
+    assert_eq!(ink(&frame, 3, 1), bar);
+    assert!(
+        frame
+            .lines()
+            .iter()
+            .all(|line| line.colour == HUED.background)
+    );
+    assert_eq!(
+        ink(&frame, 9, 0),
+        Ink {
+            fg: HUED.hues.red,
+            bg: Some(color("#000000")),
+            bold: false,
+        }
+    );
+}
+
+#[test]
+fn an_inherited_hue_follows_the_nearest_background() {
+    let bar = bar_colour();
+    let children = json!([
+        text("a"),
+        { "type": "text", "text": "b", "bg": "#121212" },
+        { "type": "spinner", "bg": "#121212" },
+        { "type": "row", "bg": "#202020", "children": [
+            text("c"),
+            { "type": "text", "text": "d", "bg": bar },
+        ] },
+        { "type": "row", "bg": bar, "children": [
+            text("e"),
+            { "type": "text", "text": "f", "bg": "#121212" },
+        ] },
+    ]);
+    let container = json!({ "type": "row", "variable": "danger", "children": children });
+    let on_bar = json!({ "type": "row", "variable": "cursor", "children": [container.clone()] });
+    let red = HUED.hues.red;
+    let dark = HUED.background;
+    for (description, first) in [(on_bar, dark), (container, red)] {
+        let frame = themed(&description, 7, 1, &HUED);
+        assert_eq!(frame.text(), ["ab◐cdef"]);
+        let colours = (0..7)
+            .map(|column| ink(&frame, column, 0).fg)
+            .collect::<Vec<_>>();
+        assert_eq!(colours, [first, red, red, red, dark, dark, red]);
+    }
+}
+
+#[test]
+fn a_box_passes_its_hue_to_its_contents() {
+    let description = json!({
+        "type": "box",
+        "variable": "danger",
+        "bg": bar_colour(),
+        "children": [{ "type": "box", "bg": "#121212", "children": [text("a")] }],
+    });
+    let frame = themed(&description, 5, 5, &HUED);
+    assert_eq!(ink(&frame, 0, 0).fg, HUED.background);
+    assert_eq!(ink(&frame, 1, 1).fg, HUED.dim);
+    assert_eq!(ink(&frame, 2, 2).fg, HUED.hues.red);
+}
+
+#[test]
+fn an_explicit_foreground_ends_an_inherited_hue() {
+    let bar = bar_colour();
+    let description = json!({
+        "type": "row",
+        "variable": "danger",
+        "children": [
+            { "type": "text", "text": "a", "fg": "#010101", "bg": bar },
+            { "type": "text", "text": "b", "variable": "danger", "fg": "#010101", "bg": bar },
+            { "type": "row", "fg": "#010101", "children": [
+                text("c"),
+                { "type": "text", "text": "d", "bg": bar },
+                { "type": "text", "text": "e", "variable": "danger" },
+            ] },
+            { "type": "row", "variable": "danger", "fg": "#010101", "children": [
+                { "type": "text", "text": "f", "bg": bar },
+            ] },
+        ],
+    });
+    let frame = themed(&description, 6, 1, &HUED);
+    for column in [0, 1, 2, 3, 5] {
+        assert_eq!(ink(&frame, column, 0).fg, color("#010101"), "{column}");
+    }
+    assert_eq!(ink(&frame, 4, 0).fg, HUED.hues.red);
+}
+
+#[test]
+fn a_nested_variable_replaces_an_inherited_hue() {
+    let bar = bar_colour();
+    let description = json!({
+        "type": "row",
+        "variable": "danger",
+        "children": [
+            { "type": "row", "variable": "caution", "children": [
+                text("a"),
+                { "type": "text", "text": "b", "bg": bar },
+            ] },
+            { "type": "row", "variable": "muted", "children": [
+                text("c"),
+                { "type": "text", "text": "d", "bg": bar },
+            ] },
+            { "type": "text", "text": "e", "variable": "content", "bg": bar },
+        ],
+    });
+    let frame = themed(&description, 5, 1, &HUED);
+    let colours = (0..5)
+        .map(|column| ink(&frame, column, 0).fg)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        colours,
+        [
+            HUED.hues.yellow,
+            HUED.background,
+            HUED.dim,
+            HUED.dim,
+            HUED.foreground,
+        ]
+    );
+}
+
+#[test]
+fn an_inverted_hue_fills_its_background_on_a_cursor_row_too() {
+    let mut theme = HUED;
+    theme.variables.danger.inverse = true;
+    let description = json!({
+        "type": "row",
+        "variable": "cursor",
+        "children": [
+            { "type": "row", "variable": "danger", "children": [
+                text("a"),
+                { "type": "text", "text": "b", "bg": "#121212" },
+            ] },
+            { "type": "box", "variable": "danger", "children": [text("c")] },
+        ],
+    });
+    let frame = themed(&description, 5, 3, &theme);
+    let inverted = Ink {
+        fg: theme.foreground,
+        bg: Some(theme.hues.red),
+        bold: false,
+    };
+    assert_eq!(ink(&frame, 0, 0), inverted);
+    assert_eq!(ink(&frame, 1, 0).fg, theme.foreground);
+    assert_eq!(ink(&frame, 2, 0), inverted);
+    assert_eq!(ink(&frame, 3, 1), inverted);
 }
 
 #[test]
