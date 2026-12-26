@@ -1,4 +1,4 @@
-use tx_ui::{Appearance, Color, Hue, Ink, Style, Theme, Variable};
+use tx_ui::{Appearance, Color, Hue, Ink, Style, Theme, Tone, Variable};
 
 const THEME: Theme = Theme::DEFAULT;
 
@@ -228,12 +228,43 @@ fn a_hue_is_drawn_in_the_colour_the_theme_gives_it() {
 }
 
 #[test]
+fn only_a_hue_takes_the_background_colour_on_the_cursor_bar() {
+    let mut theme = THEME;
+    theme.variables.danger.hue = Some(Hue::Red);
+    theme.variables.caution = Appearance {
+        hue: Some(Hue::Yellow),
+        inverse: true,
+        ..Appearance::default()
+    };
+    let bar = theme.paint(Variable::Cursor, None).bg;
+    let drawn = |variable, beneath| theme.paint(variable, beneath).fg;
+    assert_eq!(drawn(Variable::Danger, bar), theme.background);
+    assert_eq!(
+        drawn(Variable::Danger, Color::parse("#202020")),
+        theme.hues.red
+    );
+    assert_eq!(drawn(Variable::Muted, bar), theme.dim);
+    assert_eq!(drawn(Variable::Content, bar), theme.foreground);
+    assert_eq!(
+        theme.paint(Variable::Caution, bar),
+        Ink {
+            fg: theme.foreground,
+            bg: Some(theme.hues.yellow),
+            bold: false,
+        }
+    );
+    theme.variables.cursor.inverse = false;
+    assert_eq!(theme.paint(Variable::Danger, bar).fg, theme.hues.red);
+}
+
+#[test]
 fn resolution_takes_the_variable_then_the_explicit_members() {
-    let inherited = Ink {
+    let ink = Ink {
         fg: Color::parse("#010101").unwrap_or(THEME.foreground),
         bg: Color::parse("#020202"),
         bold: true,
     };
+    let inherited = Tone { ink, hue: None };
     assert_eq!(THEME.resolve(inherited, &Style::default()), inherited);
     let unknown = Style {
         variable: Some(String::from("sparkle")),
@@ -241,7 +272,7 @@ fn resolution_takes_the_variable_then_the_explicit_members() {
     };
     assert_eq!(
         THEME.resolve(inherited, &unknown),
-        THEME.paint(Variable::Content, inherited.bg)
+        THEME.tone(Variable::Content, ink.bg)
     );
     let explicit = Style {
         variable: Some(String::from("chrome")),
@@ -251,7 +282,7 @@ fn resolution_takes_the_variable_then_the_explicit_members() {
         ..Style::default()
     };
     assert_eq!(
-        THEME.resolve(inherited, &explicit),
+        THEME.resolve(inherited, &explicit).ink,
         Ink {
             fg: Color::parse("#030303").unwrap_or(THEME.foreground),
             bg: Color::parse("#040404"),

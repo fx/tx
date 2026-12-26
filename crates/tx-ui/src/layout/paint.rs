@@ -4,8 +4,8 @@ use super::{
     measure::{self, Axis, Extent, growable, padding, stretches},
 };
 use crate::{
-    Content, Ink, Node, Outline, Padding, Proportions, Style, Theme, Variable, clusters, grid,
-    width,
+    Content, Ink, Node, Outline, Padding, Proportions, Style, Theme, Tone, Variable, clusters,
+    grid, width,
 };
 
 fn frame_style(own: &Style) -> Style {
@@ -47,7 +47,7 @@ impl Clip {
 struct Room {
     rect: Rect,
     clip: Clip,
-    ink: Ink,
+    tone: Tone,
 }
 
 fn padded(rect: Rect, pad: Padding) -> Rect {
@@ -308,7 +308,7 @@ impl Painter<'_> {
     }
 
     fn stack(&mut self, children: &[Node], sizes: &[Extent], gap: u32, room: Room, axis: Axis) {
-        let Room { rect, clip, ink } = room;
+        let Room { rect, clip, tone } = room;
         let given = axis.main(rect.width, rect.height);
         let mains = measure::shares(children, sizes, gap, given, axis);
         let mut cursor = axis.main(rect.x, rect.y);
@@ -319,7 +319,7 @@ impl Painter<'_> {
                 axis.cross(*width, *height)
             };
             let placed = axis.rect(cursor, axis.cross(rect.x, rect.y), main, cross);
-            self.place(child, placed, clip, ink);
+            self.place(child, placed, clip, tone);
             cursor = cursor.saturating_add(main).saturating_add(gap);
         }
     }
@@ -338,7 +338,7 @@ impl Painter<'_> {
         let Room {
             rect: inner,
             clip,
-            ink,
+            tone,
         } = room;
         for child in children {
             let fills = stretches(child) || growable(child);
@@ -351,7 +351,7 @@ impl Painter<'_> {
                 width: if wide { inner.width } else { width },
                 height: if tall { inner.height } else { height },
             };
-            self.place(child, placed, clip, ink);
+            self.place(child, placed, clip, tone);
         }
     }
 
@@ -361,11 +361,11 @@ impl Painter<'_> {
         title: Option<&str>,
         children: &[Node],
         room: Room,
-        inherited: Ink,
+        inherited: Tone,
     ) {
-        let Room { rect, clip, ink } = room;
+        let Room { rect, clip, tone } = room;
         let visible = clip.visible(rect);
-        let edge = self.theme.resolve(inherited, &frame_style(&node.style));
+        let edge = self.theme.resolve(inherited, &frame_style(&node.style)).ink;
         self.frame(rect, visible, title, edge, node.style.round);
         let inner = padded(
             Rect {
@@ -380,18 +380,19 @@ impl Painter<'_> {
         let room = Room {
             rect: inner,
             clip: clip.within(inner),
-            ink,
+            tone,
         };
         self.stack(children, &sizes, 0, room, Axis::Vertical);
     }
 
-    fn contents(&mut self, node: &Node, room: Room, inherited: Ink, order: u32) {
-        let Room { rect, clip, ink } = room;
+    fn contents(&mut self, node: &Node, room: Room, inherited: Tone, order: u32) {
+        let Room { rect, clip, tone } = room;
+        let ink = tone.ink;
         let inner = padded(rect, padding(node));
         let within = Room {
             rect: inner,
             clip: clip.within(inner),
-            ink,
+            tone,
         };
         match &node.content {
             Content::Text(text) => {
@@ -412,7 +413,7 @@ impl Painter<'_> {
             }
             Content::Layer { children } => self.layer(children, within),
             Content::Rule { vertical } => {
-                let edge = self.theme.resolve(inherited, &frame_style(&node.style));
+                let edge = self.theme.resolve(inherited, &frame_style(&node.style)).ink;
                 self.rule(rect, clip.visible(rect), *vertical, edge);
             }
             Content::Spinner => {
@@ -442,9 +443,10 @@ impl Painter<'_> {
         }
     }
 
-    fn place(&mut self, node: &Node, rect: Rect, clip: Clip, inherited: Ink) {
+    fn place(&mut self, node: &Node, rect: Rect, clip: Clip, inherited: Tone) {
         let order = self.next();
-        let ink = self.theme.resolve(inherited, &node.style);
+        let tone = self.theme.resolve(inherited, &node.style);
+        let ink = tone.ink;
         let clip = clip.within(rect);
         let visible = clip.visible(rect);
         let corners = Corners::of(node.style.round, rect, visible);
@@ -455,7 +457,7 @@ impl Painter<'_> {
         if node.style.focus {
             self.focus.clone_from(&node.style.href);
         }
-        self.contents(node, Room { rect, clip, ink }, inherited, order);
+        self.contents(node, Room { rect, clip, tone }, inherited, order);
         if let Some(outline) = node.style.outline
             && !visible.is_empty()
         {
@@ -633,7 +635,7 @@ pub fn compose(
         right: columns,
         bottom: rows,
     };
-    painter.place(node, rect, clip, canvas);
+    painter.place(node, rect, clip, theme.tone(Variable::Content, None));
     if let Some(cover) = cover {
         painter.cover(cover, canvas);
         painter.images = painter
