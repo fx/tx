@@ -163,9 +163,11 @@ fn suspended(context: &mut Context<'_>) -> Result<(), String> {
         "pause(new Promise((resolve) => { globalThis.arrive = resolve; }))",
         ["waiting", "a", "a0"],
     )?;
-    face.step("watch().fail(\"no\"); arrive()", ["waiting", "a", "a0"])?;
+    face.step("watch().fail(\"no\")", ["waiting", "a", "a0"])?;
+    face.evaluate("arrive()")?;
     face.becomes("report()", &json!(["1 -", "a", "a0"]))?;
-    face.tells("", ["1 -", "a", "a0"], "no")?;
+    face.becomes("reason()", &json!("no"))?;
+    face.step("", ["1 -", "a", "a0"])?;
     face.quiet()
 }
 

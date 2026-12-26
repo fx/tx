@@ -79,8 +79,8 @@ const following = (watch: () => Promise<Watched>, { ask, note }: Follower): Foll
     const over = (reason: unknown = new Error("The watch ended.")): void => {
       if (current === own) {
         current = undefined;
-        note(reason);
         retry.failed();
+        note(reason);
         drop(own.watched);
       }
     };
@@ -104,7 +104,7 @@ export const living = <T>(source: Source<T>): Turn<T> => {
     }
   };
   const note = (watchError: unknown): void => {
-    if (state.watchError !== watchError) {
+    if (!Object.is(state.watchError, watchError)) {
       state = { ...state, watchError };
       if (held) {
         tell();

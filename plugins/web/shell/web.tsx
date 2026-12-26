@@ -9,7 +9,7 @@ import {
 } from "react";
 import { offer, type Slot } from "./commands.ts";
 import { subscribe } from "./events.ts";
-import { parsed } from "./feed.ts";
+import { feeding } from "./feed.ts";
 import { go, inside } from "./links.ts";
 import { living } from "./live.ts";
 import { Notice } from "./notice.tsx";
@@ -59,12 +59,11 @@ const useLive: typeof Declared.useLive = (source, deps) => {
 };
 
 const events: typeof Declared.events = (stream, wanted = () => true) => {
-  const { status, body, close } = stream;
-  if (status !== OK) {
-    close();
-    throw new Error(`The stream was answered with status ${status}.`);
+  if (stream.status !== OK) {
+    stream.close();
+    throw new Error(`The stream was answered with status ${stream.status}.`);
   }
-  return Object.freeze({ body: parsed(body, wanted), close });
+  return feeding(stream, wanted);
 };
 
 const usePlugins: typeof Declared.usePlugins = () => {

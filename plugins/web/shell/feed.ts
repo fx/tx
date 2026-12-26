@@ -1,5 +1,8 @@
-import type { ServerEvent } from "tx:web";
+import type { Events, ServerEvent } from "tx:web";
 
+type Wanted = (event: ServerEvent) => boolean;
+
+const FINISHED = Object.freeze({ done: true, value: undefined });
 const MARK = "\uFEFF";
 const LINE_END = /\r\n|\r|\n/u;
 const FIELD = /^(?<name>[^:]*)(?:: ?)?(?<value>.*)$/su;
@@ -51,16 +54,38 @@ const parser = (): ((text: string) => readonly ServerEvent[]) => {
   };
 };
 
-export async function* parsed(
+async function* parsed(
   chunks: FetchStream["body"],
-  wanted: (event: ServerEvent) => boolean,
-): AsyncGenerator<ServerEvent, void, undefined> {
+  closed: () => boolean,
+  wanted: Wanted,
+): AsyncGenerator<ServerEvent, undefined, undefined> {
   const parse = parser();
   for await (const { text } of chunks) {
     for (const event of parse(text)) {
-      if (wanted(event)) {
+      if (closed()) {
+        return;
+      }
+      if (wanted(event) && !closed()) {
         yield event;
       }
     }
   }
 }
+
+export const feeding = (stream: FetchStream, wanted: Wanted): Events => {
+  let closed = false;
+  const found = parsed(stream.body, () => closed, wanted);
+  const close = (): void => {
+    closed = true;
+    stream.close();
+  };
+  const body: AsyncIterableIterator<ServerEvent, undefined> = Object.freeze({
+    next: () => found.next(),
+    return: () => {
+      close();
+      return Promise.resolve(FINISHED);
+    },
+    [Symbol.asyncIterator]: () => body,
+  });
+  return Object.freeze({ body, close });
+};

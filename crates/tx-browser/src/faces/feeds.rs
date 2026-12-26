@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use super::{
     Context,
     live::{living, released},
+    origin::PIECES,
     scenarios::Scenario,
 };
 
@@ -20,7 +21,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         wanted,
     ),
     (
-        "events closes a stream with another status than 200, and useLive says so while loads still succeed",
+        "events closes a stream with another status than 200, and useLive says so while loads still succeed, until a later try opens",
         limited,
     ),
     (
@@ -30,6 +31,14 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "events closes the connection when its reader leaves early",
         left,
+    ),
+    (
+        "events gives and asks nothing more once it is closed, whether by its reader, by its wish or while the stream is silent",
+        closed,
+    ),
+    (
+        "events closes the connection when its reader leaves before it has read anything",
+        unread,
     ),
     (
         "useLive with events loads once for a wanted event in several pieces, and not for a comment or another event",
@@ -155,6 +164,10 @@ fn limited(context: &mut Context<'_>) -> Result<(), String> {
     face.step("load().resolve(2)", ["2 -", "aa", ""])?;
     face.holds("reason()", &json!(REASON))?;
     face.waits(&[1000])?;
+    face.evaluate("advance(1000)")?;
+    face.becomes("reason()", &json!("-"))?;
+    face.step("load().resolve(3)", ["3 -", "aaa", ""])?;
+    face.waits(&[])?;
     face.quiet()
 }
 
@@ -177,22 +190,54 @@ fn left(context: &mut Context<'_>) -> Result<(), String> {
     face.quiet()
 }
 
+fn closed(context: &mut Context<'_>) -> Result<(), String> {
+    let origin = context.web.open.clone();
+    let mut face = living(context)?;
+    face.is(
+        "(async () => { const fed = feed(); const asked = []; const { body, close } = events(fed.stream, ({ data }) => asked.push(data) > 0); fed.give(\"data: a\\n\\ndata: b\\n\\n\"); const { value } = await body.next(); close(); const { done } = await body.next(); return [value.data, done, asked, fed.closed]; })()",
+        &json!(["a", true, ["a"], 1]),
+    )?;
+    face.is(
+        "(async () => { const fed = feed(); const { body, close } = events(fed.stream, () => { close(); return true; }); fed.give(\"data: a\\n\\ndata: b\\n\\n\"); return [(await body.next()).done, fed.closed]; })()",
+        &json!([true, 1]),
+    )?;
+    face.is(
+        "(async () => { const { body, close } = events(await tx.fetch({ url: `${at}/silent/pending`, stream: true })); const pending = body.next(); close(); return [(await pending).done, (await body.next()).done]; })()",
+        &json!([true, true]),
+    )?;
+    origin.closed("/silent/pending")?;
+    face.quiet()
+}
+
+fn unread(context: &mut Context<'_>) -> Result<(), String> {
+    let origin = context.web.open.clone();
+    let mut face = living(context)?;
+    face.is(
+        "(async () => { const { body } = events(await tx.fetch({ url: `${at}/silent/unread`, stream: true })); return [(await body.return()).done, (await body.next()).done]; })()",
+        &json!([true, true]),
+    )?;
+    origin.closed("/silent/unread")?;
+    face.quiet()
+}
+
 fn followed(context: &mut Context<'_>) -> Result<(), String> {
     let origin = context.web.open.clone();
     let mut face = living(context)?;
     face.step(
-        "globalThis.heard = 0; globalThis.opened = false; globalThis.next = (step) => tx.fetch({ url: `${at}/next/pieces?live/${step}` }); globalThis.counted = async function* (body) { for await (const chunk of body) { heard += 1; yield chunk; } }; set({ mounted: true, source: { watch: async () => { const stream = await tx.fetch({ url: `${at}/pieces?live`, stream: true }); opened = true; return events({ ...stream, body: counted(stream.body) }, ({ type }) => type === \"message\"); } } })",
+        "globalThis.heard = \"\"; globalThis.opened = false; globalThis.next = (step) => tx.fetch({ url: `${at}/next/pieces?live/${step}` }); globalThis.counted = async function* (body) { for await (const chunk of body) { heard += chunk.text; yield chunk; } }; set({ mounted: true, source: { watch: async () => { const stream = await tx.fetch({ url: `${at}/pieces?live`, stream: true }); opened = true; return events({ ...stream, body: counted(stream.body) }, ({ type }) => type === \"message\"); } } })",
         ["- -", "a", ""],
     )?;
     face.becomes("opened", &json!(true))?;
     face.step("load().resolve(1)", ["1 -", "aa", ""])?;
     face.step("load().resolve(2)", ["2 -", "aa", ""])?;
+    let mut sent = Vec::new();
     for (step, loads) in ["aa", "aa", "aa", "aa", "aaa", "aaa"]
         .into_iter()
         .enumerate()
     {
         face.evaluate(&format!("next({step})"))?;
-        face.becomes("heard", &json!(step + 1))?;
+        sent.extend_from_slice(PIECES[step]);
+        face.becomes("heard", &json!(String::from_utf8_lossy(&sent)))?;
         face.step("load().resolve(2)", ["2 -", loads, ""])?;
     }
     face.holds("reason()", &json!("-"))?;

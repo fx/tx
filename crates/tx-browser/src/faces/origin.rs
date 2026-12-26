@@ -11,7 +11,7 @@ use super::{PATIENCE, STEP};
 const HEAD: &[u8] = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
 const LIMITED: &[u8] = b"HTTP/1.1 429 Too Many Requests\r\ntransfer-encoding: chunked\r\n\r\n";
 const PAUSED: &[&[u8]] = &[b"caf\xc3", b"\xa9", b" au", b""];
-const PIECES: &[&[u8]] = &[
+pub const PIECES: &[&[u8]] = &[
     b"\xef\xbb\xbf: ping\n\n",
     b"event: other\ndata: x\n\n: ping\n\n",
     b"data: ch",
@@ -186,8 +186,10 @@ impl Origin {
             "/dropped" => Ok(()),
             "/paced" => return self.paced(stream, PAUSED, |step| format!("/step/{step}")),
             "/pieces" => {
-                self.paced(stream, PIECES, |step| format!("/next{target}/{step}"))?;
-                self.left(stream, target)
+                let sent = self.paced(stream, PIECES, |step| format!("/next{target}/{step}"));
+                let left = self.left(stream, target);
+                sent?;
+                left
             }
             "/cut" => {
                 let part = stream.write_all(HEAD).and_then(|()| chunk(stream, b"part"));
@@ -210,9 +212,11 @@ impl Origin {
                 opened.and(self.left(stream, target))
             }
             "/limited" => {
-                let opened = stream
-                    .write_all(LIMITED)
-                    .and_then(|()| chunk(stream, b"part"));
+                let head = match self.asked(target).len() {
+                    1 => LIMITED,
+                    _ => HEAD,
+                };
+                let opened = stream.write_all(head).and_then(|()| chunk(stream, b"part"));
                 opened.and(self.left(stream, target))
             }
             _ => whole(stream, "200 OK", b""),
