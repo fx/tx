@@ -174,8 +174,9 @@ impl<'a> Assessment<'a> {
         covered: Option<&Capabilities>,
     ) -> Option<Capabilities> {
         let covered = covered?;
-        let reach = self.reach(Side::Run, overrides);
-        (self.involves(overrides) && !covers(covered, &reach)).then_some(reach)
+        let shown = self.shown(Side::Run, overrides, &mut BTreeSet::new());
+        (!covers(covered, &shown))
+            .then(|| within(&self.reach(Side::Run, overrides), &union(covered, &shown)))
     }
 
     fn web_widened(
@@ -183,28 +184,33 @@ impl<'a> Assessment<'a> {
         overrides: &[Identity<'_>],
         covered: &Capabilities,
     ) -> Option<Capabilities> {
-        let shown = self.shown(overrides, &mut BTreeSet::new());
+        let shown = self.shown(Side::Web, overrides, &mut BTreeSet::new());
         (!covers(covered, &shown)).then(|| union(covered, &shown))
     }
 
-    fn shown(&self, overrides: &[Identity<'_>], seen: &mut BTreeSet<Identity<'a>>) -> Capabilities {
+    fn shown(
+        &self,
+        side: Side,
+        overrides: &[Identity<'_>],
+        seen: &mut BTreeSet<Identity<'a>>,
+    ) -> Capabilities {
         if !seen.insert(self.identity()) {
             return Capabilities::default();
         }
         let asked = overrides.contains(&self.identity());
-        if asked && self.found.plugin.web.is_some() {
-            return self.reach(Side::Web, overrides);
+        if asked && (side == Side::Run || self.found.plugin.web.is_some()) {
+            return self.reach(side, overrides);
         }
         let own = if asked {
             self.reach(Side::Run, overrides)
         } else {
             Capabilities::default()
         };
-        self.web_needs
+        self.followed(side)
             .iter()
             .filter_map(|need| need.provider.as_ref().ok())
             .fold(own, |shown, provider| {
-                union(&shown, &provider.shown(overrides, seen))
+                union(&shown, &provider.shown(side, overrides, seen))
             })
     }
 
@@ -213,20 +219,6 @@ impl<'a> Assessment<'a> {
             &self.reach(Side::Run, overrides),
             &self.reach(Side::Web, overrides),
         )
-    }
-
-    fn involves(&self, overrides: &[Identity<'_>]) -> bool {
-        self.touches(overrides, &mut BTreeSet::new())
-    }
-
-    fn touches(&self, overrides: &[Identity<'_>], seen: &mut BTreeSet<Identity<'a>>) -> bool {
-        seen.insert(self.identity())
-            && (overrides.contains(&self.identity())
-                || self.needs.iter().any(|need| {
-                    need.provider
-                        .as_ref()
-                        .is_ok_and(|provider| provider.touches(overrides, seen))
-                }))
     }
 
     fn covered(&self, need: &Need<'_>, provider: &Self) -> bool {

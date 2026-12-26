@@ -1174,7 +1174,7 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 - When it later declares a `webUses` outside what is recorded, the plugin's browser module alone MUST be withheld until the user approves it. Moving a name from `uses` to `webUses` declares nothing wider and needs no new approval; moving it from `webUses` to `uses` does.
 - When the plugin that owns a used name comes to belong to a different marketplace than the one recorded, the using plugin MUST be withheld until the user approves the new provider, or its browser module alone when the name is in `webUses`.
 - When a plugin it uses comes to be able to reach more than the record shows for it — because that provider's own approval widened, or the approval of a plugin that provider uses did — the using plugin MUST be withheld until the user approves the wider reach, or its browser module alone when only that can use what was added.
-- A request to approve a widened declaration of a provider MUST also show the installed plugins that use it, directly or through other plugins, since what they can cause widens with it, and MUST say so where only a plugin's browser module is affected. A plugin whose browser module alone the same request asks for is shown among them when what running it can cause widens. Approving that request MUST approve the wider reach for the plugins it showed, and for no others. For a browser module it MUST add to the record only what the request showed: when the module has come to reach more through a plugin the request did not show, it stays withheld until that is approved too.
+- A request to approve a widened declaration of a provider MUST also show the installed plugins that use it, directly or through other plugins, since what they can cause widens with it, and MUST say so where only a plugin's browser module is affected. A plugin whose browser module alone the same request asks for is shown among them when what running it can cause widens. Approving that request MUST approve the wider reach for the plugins it showed, and for no others. For each of them, and for a browser module alike, it MUST add to the record only what the request showed: when the plugin or the module has come to reach more through a plugin the request did not show, it stays withheld until that is approved too.
 - `tx marketplace add` MUST ask for approval when it is run on a terminal, after validating the marketplace and before reporting success. When it is not run on a terminal it MUST NOT ask and MUST approve only if `--approve` was given. A marketplace whose declarations were not approved MUST still be installed, MUST have the affected plugins withheld, and the command MUST say how to approve or remove it.
 - `tx marketplace approve <name>` MUST show what the marketplace declares beyond what is recorded and ask for approval. Not run on a terminal, it MUST require `--approve`.
 - `tx marketplace install` MUST follow the same rule as `add` for each marketplace it installs.
@@ -1230,6 +1230,12 @@ On the web, a reload is a stop as on the desktop, because the page that waits st
 - **GIVEN** an approved plugin `notes` that uses `github`, where `github` is approved for `fetch` to one origin
 - **WHEN** `github`'s marketplace is updated to declare `exec` of one program
 - **THEN** neither plugin runs, the request to approve `github` shows the program and shows `notes` as a plugin that uses it, and both run once the user approves that request
+
+#### Scenario: An approval carries a user only as far as it showed
+
+- **GIVEN** an approved plugin `notes` that uses `github`, which uses `auth`, each from its own marketplace
+- **WHEN** `auth` is updated to declare one more program, `github` is updated to also use the approved plugin `cache`, and the user approves the request for `auth`
+- **THEN** the record of `notes` gains that program and nothing `cache` can reach, `notes` stays withheld, and the request to approve `github` shows `notes` as a plugin that uses it
 
 #### Scenario: Approval shows what a used plugin can reach
 
@@ -1963,3 +1969,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-25 | The host also stops reading a streamed response while 256 chunks of it are held for the plugin, however few bytes they carry, and reads on once the plugin has taken some | [0093-bound-the-chunks-a-stream-holds](../../changes/0093-bound-the-chunks-a-stream-holds.md) |
 | 2026-12-25 | On the desktop the bound on one synchronous run counts the processor time the run uses instead of elapsed time; the web keeps elapsed time | [0102-bound-a-run-by-what-it-computes](../../changes/0102-bound-a-run-by-what-it-computes.md) |
 | 2026-12-26 | A plugin may name in `webUses` the plugins only its browser module uses: one that is missing or not approved holds back the module and not the plugin, the record keeps what was approved for it apart, and `tx.marketplaces.list()` tells it in `withheldWeb` | [0104-let-a-face-declare-its-own-uses](../../changes/0104-let-a-face-declare-its-own-uses.md) |
+| 2026-12-26 | Approving a widened provider records for the plugins that use it only what the request showed, for `uses` as for `webUses` | — |
