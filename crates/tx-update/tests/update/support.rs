@@ -457,3 +457,60 @@ impl Git for Failing {
         }
     }
 }
+
+pub struct Recording<'a> {
+    server: &'a Server,
+    directories: RefCell<Vec<PathBuf>>,
+    lookups: RefCell<Vec<usize>>,
+}
+
+impl<'a> Recording<'a> {
+    pub fn new(server: &'a Server) -> Self {
+        Self {
+            server,
+            directories: RefCell::default(),
+            lookups: RefCell::default(),
+        }
+    }
+
+    pub fn directories(&self) -> Vec<PathBuf> {
+        self.directories.borrow().clone()
+    }
+
+    pub fn lookups_at_each_fetch(&self) -> Vec<usize> {
+        self.lookups.borrow().clone()
+    }
+
+    fn record(&self, directory: &Path, arguments: &[&OsStr]) {
+        let mut directories = self.directories.borrow_mut();
+        directories.push(directory.to_owned());
+        directories.dedup();
+        if arguments[0] == "fetch" {
+            let lookups = self.server.requests().len();
+            self.lookups.borrow_mut().push(lookups);
+        }
+    }
+}
+
+impl Git for Recording<'_> {
+    fn run(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+    ) -> io::Result<Output> {
+        self.record(directory, arguments);
+        SystemGit.run(directory, arguments, environment)
+    }
+
+    fn carry(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+        lock: &File,
+    ) -> io::Result<Output> {
+        self.record(directory, arguments);
+        SystemGit.carry(directory, arguments, environment, lock)
+    }
+}

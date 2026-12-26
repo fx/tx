@@ -16,8 +16,8 @@ pub use release::Releases;
 
 pub const USAGE: &str = "usage: tx update [--dry-run] [<name>...]
 
-Gather every installed marketplace and the tx executable, report what each could move to, and
-apply it. Name items to update only those; --dry-run reports and applies nothing.";
+Gather every installed marketplace and the tx executable, or only the items named, report what
+each could move to, and apply it. --dry-run reports and applies nothing.";
 
 pub fn locate(location: io::Result<PathBuf>) -> Result<PathBuf, String> {
     match location {
@@ -134,8 +134,17 @@ pub fn run(arguments: &[OsString], context: &mut Context<'_>) -> u8 {
     } = context;
     let mut failed = false;
     let mut items: Vec<Box<dyn Item + '_>> = Vec::new();
-    match marketplace::gather(*git, environment, &build.version) {
-        Ok(found) => items.extend(found),
+    match marketplace::gather(*git, environment, &build.version, &request.names) {
+        Ok(found) => {
+            for name in &request.names {
+                if name != executable::NAME && !found.iter().any(|item| &item.report().name == name)
+                {
+                    failed = true;
+                    line(*err, &format!("tx: no update item is named {name}"));
+                }
+            }
+            items.extend(found);
+        }
         Err(message) => {
             failed = true;
             line(
@@ -144,23 +153,18 @@ pub fn run(arguments: &[OsString], context: &mut Context<'_>) -> u8 {
             );
         }
     }
-    match executable::gather(build, releases, environment, *programs, location) {
-        Ok(item) => items.push(item),
-        Err(message) => {
-            failed = true;
-            line(
-                *err,
-                &format!("tx: cannot gather the tx executable: {message}"),
-            );
+    if request.names.is_empty() || request.names.iter().any(|name| name == executable::NAME) {
+        match executable::gather(build, releases, environment, *programs, location) {
+            Ok(item) => items.push(item),
+            Err(message) => {
+                failed = true;
+                line(
+                    *err,
+                    &format!("tx: cannot gather the tx executable: {message}"),
+                );
+            }
         }
     }
-    for name in &request.names {
-        if !items.iter().any(|item| &item.report().name == name) {
-            failed = true;
-            line(*err, &format!("tx: no update item is named {name}"));
-        }
-    }
-    items.retain(|item| request.names.is_empty() || request.names.contains(&item.report().name));
     for item in &items {
         let report = item.report();
         if let Some(failure) = &report.failure {

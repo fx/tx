@@ -12,7 +12,7 @@ use crate::{
 pub const PUBLISHED: [&str; 2] = ["linux-x64", "linux-arm64"];
 pub const RELEASES: &str = "https://api.github.com/repos/fx/tx/releases/latest";
 pub const RELEASES_OVERRIDE: &str = "TX_UPDATE_RELEASES";
-const NAME: &str = "tx";
+pub const NAME: &str = "tx";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Build {

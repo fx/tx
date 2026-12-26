@@ -1,6 +1,8 @@
-use std::fs;
+use std::{fs, path::PathBuf};
 
-use crate::support::{MANIFEST, RUNNING, Sandbox, Server, Setup, notes, response};
+use crate::support::{
+    Failing, MANIFEST, Outcome, RUNNING, Recording, Sandbox, Server, Setup, notes, response,
+};
 
 fn files() -> Vec<(&'static str, String)> {
     vec![
@@ -235,4 +237,249 @@ fn an_item_gathered_with_a_failure_is_reported_and_not_applied() {
         "{outcome:?}"
     );
     assert_eq!(sandbox.head("beta"), beta);
+}
+
+const BOTH: [&[&str]; 2] = [&["--dry-run"], &[]];
+
+fn named<'a>(name: &'a str, mode: &[&'a str]) -> Vec<&'a str> {
+    [&[name], mode].concat()
+}
+
+fn unreachable(server: &Server) -> String {
+    server.route(
+        "/releases/latest",
+        response("500 Internal Server Error", &[], b"down"),
+    );
+    format!(
+        "tx: cannot gather the tx executable: {} answered 500 Internal Server Error\n",
+        server.url("/releases/latest")
+    )
+}
+
+fn unreadable(sandbox: &Sandbox) -> String {
+    let store = sandbox.path("data/tx/marketplaces");
+    fs::remove_dir_all(&store).expect("no marketplaces");
+    fs::write(&store, "a file").expect("an unreadable store");
+    let error = fs::read_dir(&store).expect_err("an unreadable store");
+    format!(
+        "tx: cannot gather the marketplaces: cannot read {}: {error}\n",
+        store.display()
+    )
+}
+
+fn advance(sandbox: &Sandbox, name: &str) -> String {
+    sandbox.commit(name, &[("plugins/notes/index.ts", "export const a = 1;")])
+}
+
+fn recorded<'a>(
+    sandbox: &Sandbox,
+    server: &'a Server,
+    arguments: &[&str],
+) -> (Outcome, Recording<'a>) {
+    let git = Recording::new(server);
+    let mut setup = Setup::new(sandbox, server);
+    setup.git = &git;
+    let outcome = setup.run(arguments);
+    (outcome, git)
+}
+
+#[test]
+fn a_named_marketplace_updates_without_a_release_lookup() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    unreachable(&server);
+    sandbox.install("tools", &borrowed(&files()));
+    let head = sandbox.head("tools");
+    let next = advance(&sandbox, "tools");
+    let dry = sandbox.update(&server, &["tools", "--dry-run"]);
+    let label = sandbox.label("tools", &next);
+    let moves = format!("tools {} -> {label}\n", sandbox.label("tools", &head));
+    assert_eq!((dry.code, dry.err.as_str()), (0, ""), "{dry:?}");
+    assert_eq!(dry.out, moves);
+    assert_eq!(sandbox.head("tools"), head);
+    let real = sandbox.update(&server, &["tools"]);
+    assert_eq!((real.code, real.err.as_str()), (0, ""), "{real:?}");
+    assert_eq!(real.out, format!("{moves}tools: updated to {label}\n"));
+    assert_eq!(sandbox.head("tools"), next);
+    assert_eq!(server.requests(), Vec::<String>::new());
+}
+
+#[test]
+fn a_named_current_marketplace_needs_no_release_lookup() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    unreachable(&server);
+    sandbox.install("tools", &borrowed(&files()));
+    let label = sandbox.label("tools", &sandbox.head("tools"));
+    let reported = format!("tools {label} (nothing available)\n");
+    let applied = format!("{reported}tools: nothing applied\n");
+    for (mode, out) in BOTH.into_iter().zip([reported, applied]) {
+        let outcome = sandbox.update(&server, &named("tools", mode));
+        assert_eq!((outcome.code, outcome.err.as_str()), (0, ""), "{outcome:?}");
+        assert_eq!(outcome.out, out);
+    }
+    assert_eq!(server.requests(), Vec::<String>::new());
+}
+
+#[test]
+fn unnamed_marketplaces_are_neither_fetched_nor_reported() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    unreachable(&server);
+    for name in ["alpha", "beta", "gamma"] {
+        sandbox.install(name, &borrowed(&files()));
+    }
+    advance(&sandbox, "gamma");
+    fs::remove_dir_all(sandbox.path("remotes/alpha.git")).expect("a vanished remote");
+    let label = sandbox.label("beta", &sandbox.head("beta"));
+    let reported = format!("beta {label} (nothing available)\n");
+    let applied = format!("{reported}beta: nothing applied\n");
+    for (mode, out) in BOTH.into_iter().zip([reported, applied]) {
+        let (outcome, git) = recorded(&sandbox, &server, &named("beta", mode));
+        assert_eq!((outcome.code, outcome.err.as_str()), (0, ""), "{outcome:?}");
+        assert_eq!(outcome.out, out);
+        assert_eq!(git.directories(), [sandbox.checkout("beta")]);
+    }
+    assert_eq!(server.requests(), Vec::<String>::new());
+}
+
+#[test]
+fn several_names_keep_the_fixed_order() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    current(&server);
+    for name in ["alpha", "beta", "gamma"] {
+        sandbox.install(name, &borrowed(&files()));
+    }
+    let alpha = sandbox.label("alpha", &sandbox.head("alpha"));
+    let beta = sandbox.label("beta", &sandbox.head("beta"));
+    let reported = format!(
+        "alpha {alpha} (nothing available)\nbeta {beta} (nothing available)\ntx {RUNNING} (nothing available)\n"
+    );
+    let applied = format!(
+        "{reported}alpha: nothing applied\nbeta: nothing applied\ntx: nothing applied\n  tx {RUNNING} is not newer than this tx\n"
+    );
+    let once = [sandbox.checkout("alpha"), sandbox.checkout("beta")];
+    let twice = [&once[..], &once].concat();
+    let expected = [(reported, once.to_vec()), (applied, twice)];
+    for (earlier, (mode, (out, directories))) in BOTH.into_iter().zip(expected).enumerate() {
+        let arguments = [&["tx", "beta", "alpha"], mode].concat();
+        let (outcome, git) = recorded(&sandbox, &server, &arguments);
+        assert_eq!((outcome.code, outcome.err.as_str()), (0, ""), "{outcome:?}");
+        assert_eq!(outcome.out, out);
+        assert_eq!(git.directories(), directories);
+        assert_eq!(git.lookups_at_each_fetch(), [earlier; 2]);
+        assert_eq!(server.requests().len(), earlier + 1);
+    }
+}
+
+#[test]
+fn a_name_that_matches_nothing_is_the_only_error() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    unreachable(&server);
+    sandbox.install("tools", &borrowed(&files()));
+    for mode in BOTH {
+        let (outcome, git) = recorded(&sandbox, &server, &named("nope", mode));
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert_eq!(outcome.err, "tx: no update item is named nope\n");
+        assert_eq!(outcome.out, "");
+        assert_eq!(git.directories(), Vec::<PathBuf>::new());
+    }
+    assert_eq!(server.requests(), Vec::<String>::new());
+}
+
+#[test]
+fn a_named_executable_that_cannot_be_looked_up_is_the_only_error() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    let failure = unreachable(&server);
+    sandbox.install("tools", &borrowed(&files()));
+    for mode in BOTH {
+        let (outcome, git) = recorded(&sandbox, &server, &named("tx", mode));
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert_eq!(outcome.err, failure);
+        assert_eq!(outcome.out, "");
+        assert_eq!(git.directories(), Vec::<PathBuf>::new());
+    }
+}
+
+#[test]
+fn the_name_tx_selects_the_executable_and_a_marketplace_of_that_name() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    current(&server);
+    sandbox.install("tx", &borrowed(&files()));
+    sandbox.install("tools", &borrowed(&files()));
+    let head = sandbox.head("tx");
+    let label = sandbox.label("tx", &head);
+    let reported = format!("tx {label} (nothing available)\ntx {RUNNING} (nothing available)\n");
+    let applied = format!(
+        "{reported}tx: nothing applied\ntx: nothing applied\n  tx {RUNNING} is not newer than this tx\n"
+    );
+    for (mode, out) in BOTH.into_iter().zip([reported, applied]) {
+        let (outcome, git) = recorded(&sandbox, &server, &named("tx", mode));
+        assert_eq!((outcome.code, outcome.err.as_str()), (0, ""), "{outcome:?}");
+        assert_eq!(outcome.out, out);
+        assert_eq!(git.directories(), [sandbox.checkout("tx")]);
+    }
+    let failure = unreachable(&server);
+    let next = advance(&sandbox, "tx");
+    let (dry, git) = recorded(&sandbox, &server, &["tx", "--dry-run"]);
+    let target = sandbox.label("tx", &next);
+    let moves = format!("tx {label} -> {target}\n");
+    assert_eq!((dry.code, &dry.err), (1, &failure));
+    assert_eq!(dry.out, moves);
+    assert_eq!(git.directories(), [sandbox.checkout("tx")]);
+    assert_eq!(sandbox.head("tx"), head);
+    let (real, git) = recorded(&sandbox, &server, &["tx"]);
+    assert_eq!((real.code, &real.err), (1, &failure));
+    assert_eq!(real.out, format!("{moves}tx: updated to {target}\n"));
+    assert_eq!(git.directories(), [sandbox.checkout("tx")]);
+    assert_eq!(sandbox.head("tx"), next);
+}
+
+#[test]
+fn a_named_marketplace_that_fails_exits_non_zero() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    unreachable(&server);
+    sandbox.install("tools", &borrowed(&files()));
+    let failing = Failing {
+        hook: Box::new(|arguments| (arguments[0] == "fetch").then(|| "no route".to_owned())),
+    };
+    let mut setup = Setup::new(&sandbox, &server);
+    setup.git = &failing;
+    for mode in BOTH {
+        let outcome = setup.run(&named("tools", mode));
+        assert_eq!(outcome.code, 1, "{outcome:?}");
+        assert_eq!(
+            outcome.err,
+            "tx: tools: cannot fetch its remote: no route\n"
+        );
+        assert_eq!(outcome.out, "");
+    }
+    assert_eq!(server.requests(), Vec::<String>::new());
+}
+
+#[test]
+fn unreadable_marketplaces_are_the_only_error_whatever_is_named() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    current(&server);
+    let failure = unreadable(&sandbox);
+    for mode in BOTH {
+        let outcome = sandbox.update(&server, &named("tools", mode));
+        assert_eq!((outcome.code, &outcome.err), (1, &failure));
+        assert_eq!(outcome.out, "");
+    }
+    assert_eq!(server.requests(), Vec::<String>::new());
+    let reported = format!("tx {RUNNING} (nothing available)\n");
+    let applied =
+        format!("{reported}tx: nothing applied\n  tx {RUNNING} is not newer than this tx\n");
+    for (mode, out) in BOTH.into_iter().zip([reported, applied]) {
+        let outcome = sandbox.update(&server, &named("tx", mode));
+        assert_eq!((outcome.code, &outcome.err), (1, &failure));
+        assert_eq!(outcome.out, out);
+    }
 }

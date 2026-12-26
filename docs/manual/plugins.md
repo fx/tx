@@ -152,9 +152,9 @@ tx update --dry-run
 tx update tools
 ```
 
-`tx update` gathers every installed marketplace, in name order, and then the `tx` executable, reports what each could move to, and applies what it can. `--dry-run` gathers and reports exactly the same and changes nothing installed. Names limit the run to the items you name; a name that matches nothing is an error. Each item prints a line of its name, its current version label, and `-> <available>` or `(nothing available)`, followed by indented detail; applying then prints `<name>: <summary>` or `<name>: nothing applied`. Results go to standard output and failures to standard error, as `tx: <name>: <failure>`.
+`tx update` gathers every installed marketplace, in name order, and then the `tx` executable, reports what each could move to, and applies what it can. `--dry-run` gathers and reports exactly the same and changes nothing installed. Names limit the run to the items you name: with names given, no other marketplace is fetched, and the latest `tx` release is looked up only when you name `tx`, so `tx update tools` works where the release host cannot be reached. `tx` also selects a marketplace of that name. A name that matches nothing is an error. Each item prints a line of its name, its current version label, and `-> <available>` or `(nothing available)`, followed by indented detail; applying then prints `<name>: <summary>` or `<name>: nothing applied`. Results go to standard output and failures to standard error, as `tx: <name>: <failure>`.
 
-`tx update` exits `0` when every item applied or had nothing to apply, and `1` when anything failed to gather or apply; one failure never stops the other items. A dry run exits `0` whenever gathering succeeded, whether or not something is out of date.
+`tx update` exits `0` when nothing failed to gather, every name matched, and every item applied or had nothing to apply, and `1` otherwise; one failure never stops the other items. A dry run applies nothing: it exits `0` when nothing failed to gather and every name matched, whether or not something is out of date, and `1` otherwise. Installed marketplaces that cannot be read at all are a failure to gather whatever you name, `tx` included.
 
 `tx` never checks for updates on its own. A plugin approved for [`marketplaces`](#capabilities-and-approval) may ask for one marketplace to be updated; otherwise no other invocation contacts a remote to learn what is available, prints a notice, or remembers that an update exists, and nothing turns such a check on.
 
@@ -2777,7 +2777,7 @@ A driven `tx` draws nothing, opens no window and needs no display. It never read
 | `130` | SIGINT stopped the application or a plugin command, once the [stop](#stopping) has finished. A host command keeps the default effect of SIGINT. |
 | `143` | SIGTERM stopped the application or a plugin command, once the stop has finished. |
 
-A driven application exits as the application does. `tx update` exits `1` when anything failed to gather or apply, and a dry run exits `0` whenever gathering succeeded. `tx marketplace install` exits `1` when any entry failed, after trying the rest. `tx marketplace add` exits `0` when the marketplace was installed, even if you declined to approve it.
+A driven application exits as the application does. `tx update` exits `0` when nothing failed to gather, every name matched, and every item applied or had nothing to apply, and `1` otherwise; a dry run exits by the first two alone. `tx marketplace install` exits `1` when any entry failed, after trying the rest. `tx marketplace add` exits `0` when the marketplace was installed, even if you declined to approve it.
 
 ## Migrating from tx 2
 
