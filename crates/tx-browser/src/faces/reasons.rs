@@ -116,6 +116,14 @@ fn hidden(context: &mut Context<'_>) -> Result<(), String> {
     face.tells("watch().open()", ["3 -", "aaaa", "a0 a0 a0"], "-")?;
     face.tells("load().resolve(4)", ["4 -", "aaaa", "a0 a0 a0"], "-")?;
     face.tells("conceal(true)", ["4 -", "aaaa", "a0 a0 a1"], "-")?;
+    face.quiet()?;
+
+    let mut face = following(context)?;
+    face.step("conceal(true); conceal(false)", ["1 -", "aa", "a0 a0"])?;
+    face.tells("load().resolve(2)", ["2 -", "aa", "a0 a0"], "-")?;
+    face.tells("watch().fail(\"no\")", ["2 -", "aa", "a0 a0"], "no")?;
+    face.tells("watch(0).open()", ["2 -", "aa", "a1 a0"], "no")?;
+    face.waits(&[1000])?;
     face.quiet()
 }
 
@@ -132,11 +140,12 @@ fn changed(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = following(context)?;
     face.tells("set({ id: \"b\" })", ["- -", "ab", "a0 b0"], "-")?;
     face.tells("watch(0).fail(\"late\")", ["- -", "ab", "a0 b0"], "-")?;
-    face.tells(
-        "watch().fail(\"no\"); watch(0).open()",
-        ["- -", "ab", "a0 b0"],
-        "no",
-    )?;
+    face.close()?;
+
+    let mut face = following(context)?;
+    face.tells("set({ id: \"b\" })", ["- -", "ab", "a0 b0"], "-")?;
+    face.tells("watch().fail(\"no\")", ["- -", "ab", "a0 b0"], "no")?;
+    face.tells("watch(0).open()", ["- -", "ab", "a1 b0"], "no")?;
     face.close()?;
 
     let mut face = following(context)?;
