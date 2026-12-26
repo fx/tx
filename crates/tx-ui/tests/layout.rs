@@ -1,28 +1,10 @@
 use serde_json::{Value, json};
 use tx_ui::{
-    Appearance, Cell, Color, Drawing, Frame, Glyph, Hue, Ink, Interactive, Nodes, Placement,
-    Proportions, Rect, Run, Size, Source, Theme, Variable, Variables, compose, layout, validate,
+    Cell, Color, Drawing, Frame, Glyph, Hue, Ink, Interactive, Nodes, Placement, Proportions, Rect,
+    Run, Size, Source, Theme, Variable, compose, layout, validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
-
-const HUED: Theme = Theme {
-    variables: Variables {
-        caution: hue(Hue::Yellow),
-        danger: hue(Hue::Red),
-        ..THEME.variables
-    },
-    ..THEME
-};
-
-const fn hue(hue: Hue) -> Appearance {
-    Appearance {
-        dim: false,
-        bold: false,
-        inverse: false,
-        hue: Some(hue),
-    }
-}
 
 fn frame(description: &Value, columns: u16, rows: u16) -> Frame {
     themed(description, columns, rows, &THEME)
@@ -53,7 +35,7 @@ fn color(text: &str) -> Color {
 }
 
 fn bar_colour() -> String {
-    format!("#{:06x}", HUED.foreground.rgb())
+    format!("#{:06x}", THEME.foreground.rgb())
 }
 
 fn paint(variable: Variable, beneath: Option<Color>) -> Ink {
@@ -398,9 +380,9 @@ fn a_hue_on_a_cursor_row_is_drawn_in_the_background_colour() {
             { "type": "text", "text": "d", "variable": "danger", "bg": "#000000" },
         ],
     });
-    let frame = themed(&description, 10, 3, &HUED);
+    let frame = frame(&description, 10, 3);
     assert_eq!(frame.text(), ["a│┌─t─┐◐cd", " ││b  │", " │└───┘"]);
-    let bar = HUED.paint(Variable::Cursor, None);
+    let bar = THEME.paint(Variable::Cursor, None);
     for column in 0..9 {
         assert_eq!(ink(&frame, column, 0), bar, "column {column}");
     }
@@ -409,12 +391,12 @@ fn a_hue_on_a_cursor_row_is_drawn_in_the_background_colour() {
         frame
             .lines()
             .iter()
-            .all(|line| line.colour == HUED.background)
+            .all(|line| line.colour == THEME.background)
     );
     assert_eq!(
         ink(&frame, 9, 0),
         Ink {
-            fg: HUED.hues.red,
+            fg: THEME.hues.red,
             bg: Some(color("#000000")),
             bold: false,
         }
@@ -440,10 +422,10 @@ fn an_inherited_hue_follows_the_nearest_background() {
     ]);
     let container = json!({ "type": "row", "variable": "danger", "children": children });
     let on_bar = json!({ "type": "row", "variable": "cursor", "children": [container.clone()] });
-    let red = HUED.hues.red;
-    let dark = HUED.background;
+    let red = THEME.hues.red;
+    let dark = THEME.background;
     for (description, first) in [(on_bar, dark), (container, red)] {
-        let frame = themed(&description, 8, 1, &HUED);
+        let frame = frame(&description, 8, 1);
         assert_eq!(frame.text(), ["ab◐cdefg"]);
         let colours = (0..8)
             .map(|column| ink(&frame, column, 0).fg)
@@ -460,10 +442,10 @@ fn a_box_passes_its_hue_to_its_contents() {
         "bg": bar_colour(),
         "children": [{ "type": "box", "bg": "#121212", "children": [text("a")] }],
     });
-    let frame = themed(&description, 5, 5, &HUED);
-    assert_eq!(ink(&frame, 0, 0).fg, HUED.background);
-    assert_eq!(ink(&frame, 1, 1).fg, HUED.dim);
-    assert_eq!(ink(&frame, 2, 2).fg, HUED.hues.red);
+    let frame = frame(&description, 5, 5);
+    assert_eq!(ink(&frame, 0, 0).fg, THEME.background);
+    assert_eq!(ink(&frame, 1, 1).fg, THEME.dim);
+    assert_eq!(ink(&frame, 2, 2).fg, THEME.hues.red);
 }
 
 #[test]
@@ -485,11 +467,11 @@ fn an_explicit_foreground_ends_an_inherited_hue() {
             ] },
         ],
     });
-    let frame = themed(&description, 6, 1, &HUED);
+    let frame = frame(&description, 6, 1);
     for column in [0, 1, 2, 3, 5] {
         assert_eq!(ink(&frame, column, 0).fg, color("#010101"), "{column}");
     }
-    assert_eq!(ink(&frame, 4, 0).fg, HUED.hues.red);
+    assert_eq!(ink(&frame, 4, 0).fg, THEME.hues.red);
 }
 
 #[test]
@@ -510,25 +492,25 @@ fn a_nested_variable_replaces_an_inherited_hue() {
             { "type": "text", "text": "e", "variable": "content", "bg": bar },
         ],
     });
-    let frame = themed(&description, 5, 1, &HUED);
+    let frame = frame(&description, 5, 1);
     let colours = (0..5)
         .map(|column| ink(&frame, column, 0).fg)
         .collect::<Vec<_>>();
     assert_eq!(
         colours,
         [
-            HUED.hues.yellow,
-            HUED.background,
-            HUED.dim,
-            HUED.dim,
-            HUED.foreground,
+            THEME.hues.yellow,
+            THEME.background,
+            THEME.dim,
+            THEME.dim,
+            THEME.foreground,
         ]
     );
 }
 
 #[test]
 fn an_inverted_hue_fills_its_background_on_a_cursor_row_too() {
-    let mut theme = HUED;
+    let mut theme = THEME;
     theme.variables.danger.inverse = true;
     let description = json!({
         "type": "row",
@@ -555,7 +537,7 @@ fn an_inverted_hue_fills_its_background_on_a_cursor_row_too() {
 
 #[test]
 fn a_hue_on_the_canvas_passes_to_the_whole_screen() {
-    let mut theme = HUED;
+    let mut theme = THEME;
     theme.variables.content.hue = Some(Hue::Red);
     let description = json!({ "type": "row", "children": [
         text("a"),
@@ -568,7 +550,7 @@ fn a_hue_on_the_canvas_passes_to_the_whole_screen() {
 
 #[test]
 fn a_hue_on_chrome_is_drawn_for_the_background_it_is_on() {
-    let mut theme = HUED;
+    let mut theme = THEME;
     theme.variables.chrome.hue = Some(Hue::Blue);
     for (variable, colour) in [("cursor", theme.background), ("content", theme.hues.blue)] {
         let description = json!({ "type": "row", "variable": variable, "children": [
@@ -589,7 +571,7 @@ fn a_hue_on_chrome_is_drawn_for_the_background_it_is_on() {
 
 #[test]
 fn the_bar_is_the_colour_the_theme_gives_the_cursor() {
-    let mut theme = HUED;
+    let mut theme = THEME;
     theme.variables.cursor.hue = Some(Hue::Cyan);
     let description = json!({ "type": "row", "variable": "cursor", "children": [
         { "type": "text", "text": "a", "variable": "danger" },
@@ -620,15 +602,15 @@ fn a_drawn_run_and_a_cover_are_drawn_for_the_background_they_are_on() {
     let frame = compose(
         &root,
         size,
-        &HUED,
+        &THEME,
         &Plain,
         &Proportions::default(),
         Some(&cover),
     );
     assert_eq!(frame.text(), ["xx", "x", "g"]);
-    let red = HUED.paint(Variable::Danger, None);
+    let red = THEME.paint(Variable::Danger, None);
     assert_eq!(ink(&frame, 0, 0), red);
-    assert_eq!(ink(&frame, 1, 0), HUED.paint(Variable::Cursor, None));
+    assert_eq!(ink(&frame, 1, 0), THEME.paint(Variable::Cursor, None));
     assert_eq!(ink(&frame, 0, 1), red);
     assert_eq!(ink(&frame, 0, 2), red);
 }
