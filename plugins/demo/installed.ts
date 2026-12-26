@@ -11,14 +11,32 @@ let updated = "";
 let imports: readonly string[] = [];
 let code = "";
 
+const member = (value: unknown, name: string): unknown => {
+  if (typeof value === "object" && value !== null) {
+    return Reflect.get(value, name);
+  }
+  return undefined;
+};
+
+const modulesHeld = (marketplace: InstalledMarketplace): string[] => {
+  const listed = member(marketplace, "withheldWeb");
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.map((entry: unknown) => String(member(entry, "plugin")));
+};
+
 const state = (marketplace: InstalledMarketplace): string => {
   if (marketplace.problem !== undefined) {
     return marketplace.problem;
   }
-  if (marketplace.withheld.length > 0) {
-    return `withheld: ${marketplace.withheld.join(", ")}`;
-  }
-  return "";
+  return [
+    { text: "withheld", names: marketplace.withheld },
+    { text: "browser modules held", names: modulesHeld(marketplace) },
+  ]
+    .filter(({ names }) => names.length > 0)
+    .map(({ text, names }) => `${text}: ${names.join(", ")}`)
+    .join("; ");
 };
 
 const version = (marketplace: InstalledMarketplace): string => {
@@ -53,20 +71,15 @@ const shelves = (): Node[] => {
   return marketplaces.map(described);
 };
 
-const member = (value: unknown, name: string): unknown => {
-  if (typeof value === "object" && value !== null) {
-    return Reflect.get(value, name);
-  }
-  return undefined;
-};
-
 const plain = (path: string): string =>
   path
     .split("/")
     .filter((part) => part !== "" && part !== ".")
     .join("/");
 
-const modules = ({ name, commit, manifest, withheld }: InstalledMarketplace): MarketplaceFile[] => {
+const modules = (marketplace: InstalledMarketplace): MarketplaceFile[] => {
+  const { name, commit, manifest, withheld } = marketplace;
+  const held = [...withheld, ...modulesHeld(marketplace)];
   const plugins = member(manifest, "plugins");
   if (!Array.isArray(plugins)) {
     return [];
@@ -74,7 +87,7 @@ const modules = ({ name, commit, manifest, withheld }: InstalledMarketplace): Ma
   return plugins.flatMap((plugin: unknown) => {
     const web = member(plugin, "web");
     const path = member(web, "module") ?? web;
-    if (typeof path !== "string" || withheld.includes(String(member(plugin, "name")))) {
+    if (typeof path !== "string" || held.includes(String(member(plugin, "name")))) {
       return [];
     }
     const file: MarketplaceFile = { marketplace: name, path: plain(path) };

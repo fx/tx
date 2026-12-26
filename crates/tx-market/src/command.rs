@@ -258,8 +258,14 @@ impl Context<'_> {
     ) {
         let offerings = catalog.offerings();
         let records = |marketplace: &str| store.approved(marketplace);
-        for (plugin, problem) in Graph::new(&offerings, &records).blocked(name) {
+        let graph = Graph::new(&offerings, &records);
+        for (plugin, problem) in graph.blocked(name) {
             self.say(&format!("Plugin {plugin} cannot run yet: {problem}."));
+        }
+        for (plugin, problem) in graph.web_blocked(name) {
+            self.say(&format!(
+                "The browser module of plugin {plugin} cannot be served yet: {problem}."
+            ));
         }
         if let Compatibility::Refused(diagnostic) = compatibility::check(
             name,
@@ -376,17 +382,14 @@ impl Context<'_> {
                     .map_or(String::new(), |description| format!(" - {description}"));
                 let status = match catalog.hidden(marketplace, &plugin.name) {
                     Some(owner) => format!(" (hidden by marketplace {owner}'s)"),
-                    None => match graph.standing(Found {
-                        marketplace: index,
-                        plugin,
-                    }) {
-                        Standing::Granted => String::new(),
-                        Standing::Withheld => format!(
-                            " (withheld until approved: {})",
-                            approval::approve_with(&marketplace.name)
-                        ),
-                        Standing::Blocked(problem) => format!(" (cannot run: {problem})"),
-                    },
+                    None => plugin_status(
+                        &graph,
+                        Found {
+                            marketplace: index,
+                            plugin,
+                        },
+                        &marketplace.name,
+                    ),
                 };
                 let home = home_status(&catalog, &claims, index, &plugin.name);
                 self.say(&format!("  {}{description}{status}{home}", plugin.name));
@@ -468,8 +471,13 @@ impl Context<'_> {
             self.warn(&format!("warning: {left}"));
         }
         for dependent in dependents {
+            let (subject, held) = if dependent.web {
+                ("The browser module of plugin", "be served")
+            } else {
+                ("Plugin", "run")
+            };
             self.say(&format!(
-                "Plugin {} of marketplace {} uses {}, which marketplace {name} provided; it cannot run until another marketplace provides it.",
+                "{subject} {} of marketplace {} uses {}, which marketplace {name} provided; it cannot {held} until another marketplace provides it.",
                 dependent.plugin, dependent.marketplace, dependent.uses
             ));
         }
@@ -629,6 +637,24 @@ impl Context<'_> {
     fn usage(&mut self) -> u8 {
         let _ = writeln!(self.err, "{USAGE}");
         1
+    }
+}
+
+fn plugin_status<'a>(graph: &Graph<'_, 'a>, found: Found<'a>, marketplace: &str) -> String {
+    let approve = approval::approve_with(marketplace);
+    match graph.standing(found) {
+        Standing::Withheld => return format!(" (withheld until approved: {approve})"),
+        Standing::Blocked(problem) => return format!(" (cannot run: {problem})"),
+        Standing::Granted => {}
+    }
+    match graph.web_standing(found) {
+        Standing::Withheld => {
+            format!(" (its browser module is withheld until approved: {approve})")
+        }
+        Standing::Blocked(problem) => {
+            format!(" (its browser module cannot be served: {problem})")
+        }
+        Standing::Granted => String::new(),
     }
 }
 

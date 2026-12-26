@@ -134,6 +134,7 @@ pub struct Plugin {
     pub capabilities: Capabilities,
     pub provides: Option<Version>,
     pub uses: Vec<Use>,
+    pub web_uses: Vec<Use>,
 }
 
 fn directory(path: &str) -> PathBuf {
@@ -466,6 +467,24 @@ fn uses(value: &Value, field: &str, own: &str) -> Check<Vec<Use>> {
     Ok(used)
 }
 
+fn web_uses(value: &Value, field: &str, own: &str, web: bool, run: &[Use]) -> Check<Vec<Use>> {
+    if !web {
+        return Err(format!(
+            "{field}: needs a web, the browser module it is for"
+        ));
+    }
+    let used = uses(value, field, own)?;
+    match used
+        .iter()
+        .find(|used| run.iter().any(|other| other.name == used.name))
+    {
+        Some(Use { name, .. }) => Err(format!(
+            "{field}.{name}: is already in uses, which counts for the browser module too"
+        )),
+        None => Ok(used),
+    }
+}
+
 fn is_contained(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') {
         return false;
@@ -601,6 +620,16 @@ fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) ->
         Some(value) => uses(value, &format!("{field}.uses"), name)?,
         None => Vec::new(),
     };
+    let web_uses = match object.get("webUses") {
+        Some(value) => web_uses(
+            value,
+            &format!("{field}.webUses"),
+            name,
+            web.is_some(),
+            &uses,
+        )?,
+        None => Vec::new(),
+    };
     Ok(Plugin {
         name: name.to_owned(),
         entry,
@@ -610,6 +639,7 @@ fn plugin(element: &Value, index: usize, names: &mut BTreeMap<String, usize>) ->
         capabilities,
         provides,
         uses,
+        web_uses,
     })
 }
 

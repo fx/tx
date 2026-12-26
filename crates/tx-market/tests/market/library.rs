@@ -118,6 +118,7 @@ fn a_clone_is_listed_as_committed_and_withheld_as_checked_out() {
             "commit": commit,
             "manifest": serde_json::from_str::<Value>(committed).expect("JSON"),
             "withheld": withheld,
+            "withheldWeb": [],
         })
     };
     assert_eq!(listed(&sandbox, "tools"), expected(json!([])));
@@ -184,7 +185,7 @@ fn every_marketplace_is_listed_whatever_its_state() {
     fs::write(marketplaces.join("stray"), "a file").expect("a stray file");
     fs::create_dir(marketplaces.join("plain")).expect("a directory that is no checkout");
     let parsed: Value = serde_json::from_str(&notes).expect("JSON");
-    let broken = |name: &str, live: bool, problem: &str| json!({ "name": name, "live": live, "withheld": [], "problem": problem });
+    let broken = |name: &str, live: bool, problem: &str| json!({ "name": name, "live": live, "withheld": [], "withheldWeb": [], "problem": problem });
     let all = list(&sandbox, &SystemGit).expect("a list");
     assert_eq!(
         all,
@@ -193,9 +194,9 @@ fn every_marketplace_is_listed_whatever_its_state() {
             broken("gone", true, "the directory it refers to no longer exists"),
             broken("hidden", true, ".tx/config.json does not resolve to a file"),
             broken("invalid", true, ".tx/config.json is not valid JSON"),
-            { "name": "later", "live": true, "manifest": serde_json::from_str::<Value>(&later).expect("JSON"), "withheld": [], "problem": all[4]["problem"] },
-            { "name": "linked", "live": true, "withheld": [], "problem": ".tx/config.json does not resolve to a file" },
-            { "name": "live", "live": true, "manifest": parsed, "withheld": [] },
+            { "name": "later", "live": true, "manifest": serde_json::from_str::<Value>(&later).expect("JSON"), "withheld": [], "withheldWeb": [], "problem": all[4]["problem"] },
+            { "name": "linked", "live": true, "withheld": [], "withheldWeb": [], "problem": ".tx/config.json does not resolve to a file" },
+            { "name": "live", "live": true, "manifest": parsed, "withheld": [], "withheldWeb": [] },
             broken("looping", true, "the directory it refers to cannot be inspected"),
             broken("outside", true, ".tx/config.json resolves outside the marketplace"),
             broken("plain", false, "Git finds no commit installed"),
@@ -235,6 +236,88 @@ fn a_plugin_is_withheld_for_each_reason_it_would_not_run_and_a_hidden_one_is_not
 }
 
 #[test]
+fn a_browser_module_that_should_not_be_served_is_told_apart_from_a_plugin_that_would_not_run() {
+    let sandbox = Sandbox::new();
+    let entry = "plugins/notes/index.ts";
+    let face = |name: &str, fields: &str| {
+        format!(r#"{{"name": "{name}", "entry": "{entry}", "web": "{entry}"{fields}}}"#)
+    };
+    let provided = r#", "provides": {"version": "1.0.0"}"#;
+    refer(
+        &sandbox,
+        "alpha",
+        &files(&manifest(&face("hidden", provided))),
+    );
+    refer(
+        &sandbox,
+        "kit",
+        &files(&manifest(&face("widgets", provided))),
+    );
+    let uses = |name: &str| format!(r#", "webUses": {{"{name}": "^1.0.0"}}"#);
+    let later = [face("late", provided), face("loose", &uses("nobody"))].join(",");
+    let later = manifest(&later).replacen('{', r#"{"tx": ">=99", "#, 1);
+    refer(&sandbox, "later", &files(&later));
+    let refused = listed(&sandbox, "later");
+    assert_eq!(
+        (&refused["withheld"], &refused["withheldWeb"]),
+        (&json!([]), &json!([]))
+    );
+    let plugins = [
+        face("asks", r#", "capabilities": {"exec": ["git"]}"#),
+        face("early", &uses("late")),
+        face("hidden", &uses("nobody")),
+        face("lacks", &uses("nobody")),
+        face("plain", ""),
+        face("waits", &uses("widgets")),
+    ]
+    .join(",");
+    sandbox.directory("work/beta", &files(&manifest(&plugins)));
+    let outcome = sandbox.run(&["add", "beta"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let beta = listed(&sandbox, "beta");
+    assert_eq!(beta["withheld"], json!(["asks"]));
+    let held = beta["withheldWeb"].as_array().expect("a list");
+    assert_eq!(held.len(), 3, "{beta}");
+    assert_eq!(held[0]["plugin"], "early");
+    assert_eq!(
+        held[1..],
+        [
+            json!({ "plugin": "lacks", "problem": "it uses nobody ^1.0.0, but no installed plugin is named nobody; install a marketplace whose nobody provides a version in ^1.0.0" }),
+            json!({ "plugin": "waits" }),
+        ]
+    );
+    let refused = held[0]["problem"].as_str().expect("a problem");
+    assert!(
+        refused.starts_with("it uses late ^1.0.0, but plugin late is refused: marketplace later requires tx >=99, but this is tx "),
+        "{refused}"
+    );
+    assert_eq!(
+        sandbox.run(&["approve", "beta", "--approve"]).code,
+        0,
+        "approved"
+    );
+    assert_eq!(
+        listed(&sandbox, "beta")["withheldWeb"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    let record = sandbox.path("data/tx/approvals/kit.json");
+    fs::create_dir_all(record.parent().expect("a parent")).expect("a directory");
+    fs::write(&record, "secret").expect("a record nobody can read");
+    assert_eq!(
+        listed(&sandbox, "beta")["withheldWeb"][2],
+        json!({ "plugin": "waits", "problem": "it uses widgets ^1.0.0, but the browser module of plugin widgets of marketplace kit cannot be served: the approvals of marketplace kit cannot be read" })
+    );
+    let all = list(&sandbox, &SystemGit).expect("a list").to_string();
+    for place in ["data", "work"] {
+        let root = sandbox.path(place).display().to_string();
+        assert!(!all.contains(&root), "{all}");
+    }
+    assert!(!all.contains("secret"), "{all}");
+}
+
+#[test]
 fn a_clone_whose_manifest_cannot_be_told_says_why() {
     let sandbox = Sandbox::new();
     clone(&sandbox, true, &files(&notes()));
@@ -246,7 +329,7 @@ fn a_clone_whose_manifest_cannot_be_told_says_why() {
     let commit = moved(&sandbox, &[]);
     assert_eq!(
         listed(&sandbox, "tools"),
-        json!({ "name": "tools", "live": false, "commit": commit, "withheld": [], "problem": ".tx/config.json does not resolve to a file" })
+        json!({ "name": "tools", "live": false, "commit": commit, "withheld": [], "withheldWeb": [], "problem": ".tx/config.json does not resolve to a file" })
     );
     fs::remove_file(author.join(MANIFEST)).expect("removed");
     moved(&sandbox, &[(MANIFEST, "{")]);

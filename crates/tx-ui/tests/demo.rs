@@ -525,9 +525,10 @@ impl Library for Stock {
             serde_json::from_slice(&fs::read(demo().join(".tx/config.json")).expect("a manifest"))
                 .expect("JSON");
         let known = [
-            json!({ "name": "demo", "live": true, "withheld": [], "manifest": manifest }),
-            json!({ "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
+            json!({ "name": "demo", "live": true, "withheld": [], "withheldWeb": [{ "plugin": "away" }], "manifest": manifest }),
+            json!({ "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "withheldWeb": [{ "plugin": "held", "problem": "p" }], "manifest": { "plugins": [
                 { "name": "notes", "web": "notes.ts" },
+                { "name": "held", "web": "held.ts" },
                 { "name": "chart", "web": { "module": "./chart.ts" } },
                 { "name": "dotted", "web": "ui/./dotted.ts" },
                 { "name": "doubled", "web": { "module": ".//ui//doubled.ts" } },
@@ -535,7 +536,8 @@ impl Library for Stock {
                 { "name": "types", "web": "types.ts" },
                 { "name": "gone", "web": "gone.ts" }
             ] } }),
-            json!({ "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }),
+            json!({ "name": "broken", "live": false, "withheld": [], "withheldWeb": [], "problem": "it is broken" }),
+            json!({ "name": "older", "live": true, "withheld": ["notes"], "manifest": { "plugins": [{ "name": "types", "web": "types.ts" }] } }),
         ];
         Ok(names
             .iter()
@@ -681,6 +683,10 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
     let text = session.frame().text();
     assert!(text[1].starts_with("│> demo live "), "{text:?}");
     assert!(
+        text[1].contains("live browser modules held: away "),
+        "{text:?}"
+    );
+    assert!(
         text[2].starts_with("│  tools 0123456 withheld: notes, board"),
         "{text:?}"
     );
@@ -745,6 +751,24 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         text.contains("no plugin declares a browser module"),
         "{text}"
     );
+}
+
+#[test]
+fn the_demonstration_reads_a_list_that_tells_of_no_held_browser_modules() {
+    let (mut session, woken) = listing(&[Some(&["older"])]);
+    arrive(&mut session, &woken, "the list is answered");
+    assert_eq!(session.failure(), None);
+    let text = session.frame().text();
+    assert!(
+        text[1].starts_with("│> older live withheld: notes "),
+        "{text:?}"
+    );
+    keys(&mut session, &["m"]);
+    while session.frame().text().join("\n").contains("compiling") {
+        arrive(&mut session, &woken, "the module is answered");
+    }
+    let text = session.frame().text().join("\n");
+    assert!(text.contains("─older/types.ts─"), "{text}");
 }
 
 #[test]

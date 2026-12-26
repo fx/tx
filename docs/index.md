@@ -74,6 +74,7 @@
 | 0100 | [Find and Write Faces](changes/0100-find-and-write-faces.md) | [Web Faces](specs/web-faces/) | complete | 0095, 0096, 0098, 0099 |
 | 0101 | [Select Past Unknown Capabilities](changes/0101-select-past-unknown-capabilities.md) | [Updates](specs/updates/) | complete | 0058 |
 | 0102 | [Bound a Run by What It Computes](changes/0102-bound-a-run-by-what-it-computes.md) | [Plugin System](specs/plugin-system/) | complete | 0048 |
+| 0104 | [Let a Face Declare Its Own Uses](changes/0104-let-a-face-declare-its-own-uses.md) | [Plugin System](specs/plugin-system/) | draft | 0060, 0086, 0087, 0097 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

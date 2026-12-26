@@ -49,6 +49,7 @@ fn approved(capabilities: Capabilities, uses: &[(&str, &str, Capabilities)]) -> 
                 )
             })
             .collect(),
+        ..Approved::default()
     }
 }
 

@@ -302,7 +302,7 @@ fn an_approved_raise_of_the_bounds_reaches_the_grant_in_bytes_and_an_unapproved_
                     response: Some(16),
                     ..Capabilities::default()
                 },
-                uses: std::collections::BTreeMap::new(),
+                ..Approved::default()
             },
         )]
         .into(),
@@ -317,7 +317,7 @@ fn an_approved_raise_of_the_bounds_reaches_the_grant_in_bytes_and_an_unapproved_
                     response: Some(16),
                     ..Capabilities::default()
                 },
-                uses: std::collections::BTreeMap::new(),
+                ..Approved::default()
             },
         )]
         .into(),

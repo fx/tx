@@ -769,6 +769,22 @@ fn an_update_that_widens_access_is_applied_and_reported_but_not_approved() {
 }
 
 #[test]
+fn an_update_whose_browser_module_alone_needs_approval_says_so() {
+    let sandbox = Sandbox::new();
+    let server = server();
+    let one = r#"{"plugins": [{"name": "notes", "entry": "plugins/notes/index.ts", "web": "plugins/notes/index.ts"}, {"name": "widgets", "web": "plugins/notes/index.ts", "provides": {"version": "1.0.0"}}]}"#;
+    let two = one.replacen(r#""web""#, r#""webUses": {"widgets": "^1.0.0"}, "web""#, 1);
+    sandbox.install("tools", &borrowed(&files(one)));
+    sandbox.commit("tools", &[(MANIFEST, &two)]);
+    let detail = "  withheld until approved: the browser module of notes; approve with `tx marketplace approve tools`\n";
+    for arguments in [["--dry-run", "tools"].as_slice(), &["tools"]] {
+        let outcome = sandbox.update(&server, arguments);
+        assert_eq!(outcome.code, 0, "{outcome:?}");
+        assert!(outcome.out.ends_with(detail), "{outcome:?}");
+    }
+}
+
+#[test]
 fn a_dangling_reference_is_still_live() {
     let sandbox = Sandbox::new();
     let server = server();

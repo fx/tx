@@ -835,3 +835,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0048"]
+  - id: "0104"
+    name: let-a-face-declare-its-own-uses
+    path: changes/0104-let-a-face-declare-its-own-uses.md
+    description: Let a plugin name the plugins only its browser module uses, so that one that is missing or not approved holds back the face and not the command or screen
+    spec: plugin-system
+    status: draft
+    depends_on: ["0060", "0086", "0087", "0097"]

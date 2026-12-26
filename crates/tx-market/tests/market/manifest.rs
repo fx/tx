@@ -6,7 +6,7 @@ use std::{
 
 use tx_market::manifest::{
     Capabilities, Declaration, MANIFEST, MEMORY_CEILING, MEMORY_DEFAULT, Manifest, ManifestError,
-    Module, Origins, RESPONSE_CEILING, RESPONSE_DEFAULT,
+    Module, Origins, RESPONSE_CEILING, RESPONSE_DEFAULT, Use,
 };
 
 use crate::support::{Sandbox, manifest, plugin};
@@ -540,6 +540,68 @@ fn provides_carries_a_version_and_uses_maps_names_to_ranges() {
     ];
     for (fields, expected) in cases {
         assert_eq!(content_error(&with_plugin(fields)), expected, "{fields}");
+    }
+}
+
+#[test]
+fn web_uses_maps_names_to_ranges_for_the_browser_module_alone() {
+    let faced = |fields: &str| with_plugin(&format!(r#", "web": "face.ts"{fields}"#));
+    let parsed = Manifest::parse(
+        faced(
+            r#", "uses": {"github": "^1.0.0"}, "webUses": {"widgets": "^1.0.0", "icons": ">=2 <3"}"#,
+        )
+        .as_bytes(),
+    )
+    .expect("a manifest");
+    let named = |used: &[Use]| -> Vec<(String, String)> {
+        used.iter()
+            .map(|used| (used.name.clone(), used.requirement.text.clone()))
+            .collect()
+    };
+    let pair = |name: &str, range: &str| (name.to_owned(), range.to_owned());
+    let plugin = &parsed.plugins[0];
+    assert_eq!(named(&plugin.uses), [pair("github", "^1.0.0")]);
+    assert_eq!(
+        named(&plugin.web_uses),
+        [pair("widgets", "^1.0.0"), pair("icons", ">=2 <3")]
+    );
+    let without = Manifest::parse(faced("").as_bytes()).expect("a manifest");
+    assert_eq!(without.plugins[0].web_uses, Vec::new());
+    assert_eq!(
+        content_error(&with_plugin(r#", "webUses": {"widgets": "^1.0.0"}"#)),
+        "plugins[0].webUses: needs a web, the browser module it is for"
+    );
+    for (fields, expected) in [
+        (
+            r#", "webUses": []"#,
+            ": must be a non-empty object of plugin names and version ranges",
+        ),
+        (
+            r#", "webUses": {}"#,
+            ": must be a non-empty object of plugin names and version ranges",
+        ),
+        (
+            r#", "webUses": {"notes": "^1.0.0"}"#,
+            ".notes: a plugin cannot use itself",
+        ),
+        (
+            r#", "webUses": {"-bad": "^1.0.0"}"#,
+            ".-bad: \"-bad\" is not a plugin name",
+        ),
+        (
+            r#", "webUses": {"widgets": "not a range"}"#,
+            ".widgets: must be a version range",
+        ),
+        (
+            r#", "uses": {"widgets": "^1.0.0"}, "webUses": {"icons": "^1.0.0", "widgets": "^2.0.0"}"#,
+            ".widgets: is already in uses, which counts for the browser module too",
+        ),
+    ] {
+        assert_eq!(
+            content_error(&faced(fields)),
+            format!("plugins[0].webUses{expected}"),
+            "{fields}"
+        );
     }
 }
 
