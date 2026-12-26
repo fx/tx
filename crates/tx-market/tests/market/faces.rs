@@ -519,6 +519,220 @@ fn a_browser_module_is_carried_by_an_approval_only_as_far_as_the_request_showed(
     );
 }
 
+fn provider(name: &str, programs: &str, fields: &str) -> Manifest {
+    parsed(&[&format!(
+        r#"{{"name": "{name}", "entry": "p.ts", "provides": {{"version": "1.0.0"}}, "capabilities": {{"exec": [{programs}]}}{fields}}}"#
+    )])
+}
+
+fn app(fields: &str) -> Manifest {
+    parsed(&[&format!(
+        r#"{{"name": "app", "entry": "a.ts", "uses": {{"middle": "^1.0.0"}}{fields}}}"#
+    )])
+}
+
+const AUTH: &str = r#", "uses": {"auth": "^1.0.0"}"#;
+const AUTH_AND_CACHE: &str = r#", "uses": {"auth": "^1.0.0", "cache": "^1.0.0"}"#;
+
+#[test]
+fn an_approval_records_for_a_user_only_the_reach_the_request_showed() {
+    let cache = provider("cache", r#""ls""#, "");
+    let (narrow, wide) = (
+        provider("auth", r#""cat""#, ""),
+        provider("auth", r#""cat", "gh""#, ""),
+    );
+    let (fewer, more) = (
+        provider("middle", r#""make""#, AUTH),
+        provider("middle", r#""make""#, AUTH_AND_CACHE),
+    );
+    for fields in ["", r#", "web": "f.ts""#] {
+        let app = app(fields);
+        let placed = |middle, auth| {
+            [
+                offering("base", &cache),
+                offering("main", &app),
+                offering("middle", middle),
+                offering("other", auth),
+            ]
+        };
+        let (before, after) = (placed(&fewer, &narrow), placed(&more, &wide));
+        for (first, carried, second) in [
+            ("other", ["cat", "gh", "make"], "middle"),
+            ("middle", ["cat", "ls", "make"], "other"),
+        ] {
+            let ledger = Ledger::default();
+            for marketplace in ["base", "other", "middle", "main"] {
+                ledger.approve(&before, marketplace);
+            }
+            assert_eq!(ledger.standings(&before, "app").0, Standing::Granted);
+            let reach = || ledger.kept("main")["plugins"]["app"]["uses"]["middle"]["reach"].clone();
+            assert_eq!(reach(), json!({ "exec": ["cat", "make"] }));
+            ledger.approve(&after, first);
+            assert_eq!(reach(), json!({ "exec": carried }), "{first} first");
+            if first == "other" {
+                assert_eq!(ledger.standings(&after, "app").0, Standing::Withheld);
+            }
+            assert!(users(&ledger.request(&after, second)).contains(&("app", "middle", false)));
+            ledger.approve(&after, second);
+            assert_eq!(reach(), json!({ "exec": ["cat", "gh", "ls", "make"] }));
+            assert_eq!(ledger.standings(&after, "app").0, Standing::Granted);
+            assert_eq!(ledger.standings(&after, "app").1, Standing::Granted);
+        }
+    }
+}
+
+#[test]
+fn reach_that_came_back_unshown_is_asked_for_by_the_plugin_that_uses_it() {
+    let ledger = Ledger::default();
+    let app = app("");
+    let middle = provider("middle", r#""make""#, AUTH_AND_CACHE);
+    let empty = parsed(&[WIDGETS]);
+    let cache = parsed(&[
+        r#"{"name": "cache", "entry": "c.ts", "provides": {"version": "1.0.0"}, "capabilities": {"fetch": true}}"#,
+    ]);
+    let narrow = provider("auth", r#""cat""#, "");
+    let wide = parsed(&[
+        r#"{"name": "auth", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["cat"], "fetch": ["https://auth.example"]}}"#,
+    ]);
+    let placed = |cache, auth| {
+        [
+            offering("base", cache),
+            offering("main", &app),
+            offering("middle", &middle),
+            offering("other", auth),
+        ]
+    };
+    for marketplace in ["base", "other", "middle"] {
+        ledger.approve(&placed(&cache, &narrow), marketplace);
+    }
+    ledger.approve(&placed(&empty, &narrow), "main");
+    let after = placed(&cache, &wide);
+    let reach = || ledger.kept("main")["plugins"]["app"]["uses"]["middle"]["reach"].clone();
+    assert_eq!(reach(), json!({ "exec": ["cat", "make"] }));
+    ledger.approve(&after, "other");
+    assert_eq!(
+        reach(),
+        json!({ "exec": ["cat", "make"], "fetch": ["https://auth.example"] })
+    );
+    assert_eq!(ledger.standings(&after, "middle").0, Standing::Granted);
+    assert_eq!(ledger.standings(&after, "app").0, Standing::Withheld);
+    let request = ledger.request(&after, "middle");
+    assert!(request.plugins.is_empty() && request.users.is_empty());
+    let text = ledger.approve(&after, "main").join("\n");
+    assert!(
+        text.contains("fetch: send HTTP requests to any address"),
+        "{text}"
+    );
+    assert_eq!(reach(), json!({ "exec": ["cat", "make"], "fetch": true }));
+    assert_eq!(ledger.standings(&after, "app").0, Standing::Granted);
+}
+
+#[test]
+fn a_widening_a_user_s_approval_already_covers_carries_nothing_else() {
+    let ledger = Ledger::default();
+    let app = app("");
+    let cache = provider("cache", r#""ls""#, "");
+    let (narrow, wide) = (
+        provider("auth", r#""cat""#, ""),
+        provider("auth", r#""cat", "make""#, ""),
+    );
+    let (fewer, more) = (
+        provider("middle", r#""make""#, AUTH),
+        provider("middle", r#""make""#, AUTH_AND_CACHE),
+    );
+    let placed = |middle, auth| {
+        [
+            offering("base", &cache),
+            offering("main", &app),
+            offering("middle", middle),
+            offering("other", auth),
+        ]
+    };
+    for marketplace in ["base", "other", "middle", "main"] {
+        ledger.approve(&placed(&fewer, &narrow), marketplace);
+    }
+    let approved = ledger.kept("main");
+    let after = placed(&more, &wide);
+    assert_eq!(
+        users(&ledger.request(&after, "other")),
+        [("middle", "auth", false)]
+    );
+    ledger.approve(&after, "other");
+    assert_eq!(ledger.kept("main"), approved);
+}
+
+#[test]
+fn an_approval_records_what_it_showed_of_a_provider_only_whose_browser_module_waits() {
+    let app = app("");
+    let cache = provider("cache", r#""ls""#, "");
+    let widgets = parsed(&[WIDGETS]);
+    let empty = parsed(&[NOTES]);
+    let kit = |auth: &str, fields: &str| {
+        parsed(&[
+            &format!(
+                r#"{{"name": "auth", "entry": "p.ts", "provides": {{"version": "1.0.0"}}, "capabilities": {{"exec": [{auth}]}}}}"#
+            ),
+            &format!(
+                r#"{{"name": "middle", "entry": "p.ts", "web": "f.ts", "provides": {{"version": "1.0.0"}}, "capabilities": {{"exec": ["make"]}}{AUTH_AND_CACHE}{fields}}}"#
+            ),
+        ])
+    };
+    let web_uses = r#", "webUses": {"widgets": "^1.0.0"}"#;
+    let (narrow, wide) = (r#""cat""#, r#""cat", "gh""#);
+    let (first, reinstalled) = (kit(wide, ""), kit(narrow, ""));
+    let (widened, unchanged) = (kit(wide, web_uses), kit(narrow, web_uses));
+    let placed = |cache, kit| {
+        [
+            offering("base", cache),
+            offering("kit", kit),
+            offering("main", &app),
+            offering("ui", &widgets),
+        ]
+    };
+    for (asking, listed, carried, standing) in [
+        (
+            &widened,
+            [("app", "middle", false)].as_slice(),
+            json!({ "exec": ["cat", "gh", "ls", "make"] }),
+            Standing::Granted,
+        ),
+        (
+            &unchanged,
+            [].as_slice(),
+            json!({ "exec": ["cat", "make"] }),
+            Standing::Withheld,
+        ),
+    ] {
+        let ledger = Ledger::default();
+        ledger.approve(&placed(&cache, &first), "base");
+        ledger.approve(&placed(&cache, &first), "kit");
+        ledger.forget("kit", "auth");
+        ledger.approve(&placed(&empty, &reinstalled), "kit");
+        ledger.approve(&placed(&empty, &reinstalled), "main");
+        let approved = ledger.kept("main");
+        let reach = || ledger.kept("main")["plugins"]["app"]["uses"]["middle"]["reach"].clone();
+        assert_eq!(reach(), json!({ "exec": ["cat", "make"] }));
+        let after = placed(&cache, asking);
+        assert_eq!(ledger.standings(&after, "app").0, Standing::Withheld);
+        let request = ledger.request(&after, "kit");
+        let middle = request
+            .plugins
+            .iter()
+            .find(|asked| asked.plugin == "middle")
+            .expect("middle is asked for");
+        assert!(middle.web_only);
+        assert_eq!(users(&request), listed);
+        let text = ledger.approve(&after, "kit").join("\n");
+        assert!(
+            text.contains("uses cache ^1.0.0 of marketplace base"),
+            "{text}"
+        );
+        assert_eq!(reach(), carried);
+        assert_eq!(ledger.standings(&after, "app").0, standing);
+        assert_eq!(ledger.kept("main") == approved, listed.is_empty());
+    }
+}
+
 #[test]
 fn an_approval_carries_a_browser_module_past_a_provider_that_has_none() {
     let ledger = Ledger::default();
