@@ -1,5 +1,6 @@
 mod current;
 mod feeds;
+mod first;
 mod fixtures;
 mod globals;
 mod held;
@@ -409,6 +410,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         launcher::SCENARIOS,
         live::SCENARIOS,
         reasons::SCENARIOS,
+        first::SCENARIOS,
         feeds::SCENARIOS,
         notes::SCENARIOS,
         requests::SCENARIOS,

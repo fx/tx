@@ -2,11 +2,14 @@ import type { Live, Watched } from "tx:web";
 import { retrying } from "./retry.ts";
 import { shown, watching } from "./shown.ts";
 
+const PATIENCE = 2000;
+
 type State<T> = Omit<Live<T>, "reload">;
 
 interface Source<T> {
   readonly load: () => Promise<T>;
   readonly watch?: () => Promise<Watched>;
+  readonly watchFirst?: boolean;
 }
 
 interface Turn<T> {
@@ -20,14 +23,23 @@ interface Attempt {
   watched?: Watched;
 }
 
-interface Follower {
+interface Asker {
   readonly ask: () => void;
   readonly note: (reason: unknown) => void;
+}
+
+interface Follower extends Asker {
+  readonly failed: () => void;
 }
 
 interface Following {
   readonly open: () => void;
   readonly close: () => void;
+}
+
+interface Patience {
+  readonly begin: () => void;
+  readonly end: () => boolean;
 }
 
 const drop = (watched: Watched | undefined): void => {
@@ -38,7 +50,7 @@ const drop = (watched: Watched | undefined): void => {
   }
 };
 
-const following = (watch: () => Promise<Watched>, { ask, note }: Follower): Following => {
+const following = (watch: () => Promise<Watched>, { ask, note, failed }: Follower): Following => {
   let current: Attempt | undefined;
   const close = (): void => {
     const watched = current?.watched;
@@ -81,6 +93,7 @@ const following = (watch: () => Promise<Watched>, { ask, note }: Follower): Foll
         current = undefined;
         retry.failed();
         note(reason);
+        failed();
         drop(own.watched);
       }
     };
@@ -90,8 +103,63 @@ const following = (watch: () => Promise<Watched>, { ask, note }: Follower): Foll
   return { open, close };
 };
 
+const waiting = (over: () => void): Patience => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const end = (): boolean => {
+    const waited = timer !== undefined;
+    clearTimeout(timer);
+    timer = undefined;
+    return waited;
+  };
+  const begin = (): void => {
+    end();
+    timer = setTimeout(over, PATIENCE);
+  };
+  return { begin, end };
+};
+
+const attending = <T>(
+  source: Source<T>,
+  { ask, note }: Asker,
+  patience: Patience,
+): (() => void) => {
+  const { watch, watchFirst } = source;
+  const patient = watch !== undefined && watchFirst === true;
+  const failed = (): void => {
+    if (patience.end()) {
+      ask();
+    }
+  };
+  const follower = watch && following(() => watch.call(source), { ask, note, failed });
+  const begin = (): void => {
+    if (shown()) {
+      if (patient) {
+        patience.begin();
+      }
+      follower?.open();
+    }
+    if (!patient) {
+      ask();
+    }
+  };
+  const look = (): void => {
+    if (shown()) {
+      begin();
+    } else {
+      patience.end();
+      follower?.close();
+    }
+  };
+  const unwatch = watching(look);
+  begin();
+  return () => {
+    unwatch();
+    patience.end();
+    follower?.close();
+  };
+};
+
 const living = <T>(source: Source<T>): Turn<T> => {
-  const { watch } = source;
   let state: State<T> = { value: undefined, error: undefined, watchError: undefined };
   let tell = (): void => undefined;
   let [started, held, running, again] = [false, false, false, false];
@@ -126,7 +194,9 @@ const living = <T>(source: Source<T>): Turn<T> => {
       run();
     }
   };
+  const patience = waiting(() => ask());
   const ask = (): void => {
+    patience.end();
     again = started;
     proceed();
   };
@@ -140,24 +210,10 @@ const living = <T>(source: Source<T>): Turn<T> => {
   };
   const start = (changed: () => void): (() => void) => {
     [tell, started] = [changed, true];
-    const follower = watch && following(() => watch.call(source), { ask, note });
-    const look = (): void => {
-      if (shown()) {
-        follower?.open();
-        ask();
-      } else {
-        follower?.close();
-      }
-    };
-    const unwatch = watching(look);
-    if (shown()) {
-      follower?.open();
-    }
-    ask();
+    const leave = attending(source, { ask, note }, patience);
     return () => {
       [started, again] = [false, false];
-      unwatch();
-      follower?.close();
+      leave();
     };
   };
   return { ask, hold, start, state: () => state };

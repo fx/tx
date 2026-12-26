@@ -90,7 +90,11 @@ declare module "tx:web" {
   }
 
   export function useLive<T>(
-    source: { readonly load: () => Promise<T>; readonly watch?: () => Promise<Watched> },
+    source: {
+      readonly load: () => Promise<T>;
+      readonly watch?: () => Promise<Watched>;
+      readonly watchFirst?: boolean;
+    },
     deps: readonly unknown[],
   ): Live<T>;
 
