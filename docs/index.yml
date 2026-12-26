@@ -840,5 +840,5 @@ changes:
     path: changes/0104-let-a-face-declare-its-own-uses.md
     description: Let a plugin name the plugins only its browser module uses, so that one that is missing or not approved holds back the face and not the command or screen
     spec: plugin-system
-    status: draft
+    status: complete
     depends_on: ["0060", "0086", "0087", "0097"]

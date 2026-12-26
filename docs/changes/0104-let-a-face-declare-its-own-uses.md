@@ -5,7 +5,7 @@
 Let a plugin name, in `webUses`, the plugins only its browser module uses. One that is missing or not approved then holds back the face, and the plugin's command or screen goes on. Implements the amended [Plugin System: Provided Capabilities](../specs/plugin-system/index.md#provided-capabilities).
 
 **Spec:** [Plugin System](../specs/plugin-system/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0060, 0086, 0087, 0097
 
 ## Motivation
@@ -63,7 +63,6 @@ Approving what only a browser module waits for replaces that second map and leav
 - Manifests and records without `webUses` behave as before, texts included.
 - When a provider named in `uses` gains a `webUses`, the face of each plugin that uses it is held back until the provider's own is satisfied, and until what it adds is approved. Their commands run.
 - An earlier `tx` ignores `webUses` in the manifest and in the record. When it writes the record it drops them, so the face needs approval again after a return to a later one.
-- Until the second pull request lands, `tx web` does not read `webUses`: a face that imports a module only `webUses` names is told that the import is not offered. It fails closed.
 
 ### Decisions
 
@@ -93,13 +92,13 @@ Each group is one pull request.
   - [x] Test both ways a face is held back while its command runs, through the executable
   - [x] Amend the Plugin System and Updates specs and `docs/manual/plugins.md`
 
-**Serve** (pending: until it lands, `tx web` does not read `webUses`)
+**Serve**
 
-- [ ] Serve a face with the modules its `webUses` names
-  - [ ] Hold back the faces `withheldWeb` names in `plugins/web`, with the reason and the remedy, and refuse a face with `webUses` where the host does not give `withheldWeb`
-  - [ ] Offer the modules `webUses` names, in the import map, the type declarations and the stand-ins for tests
-  - [ ] Browser scenarios for a face held back and a face served
-  - [ ] Amend the Web Faces spec and the manual's section on sharing components
+- [x] Serve a face with the modules its `webUses` names
+  - [x] Hold back the faces `withheldWeb` names in `plugins/web`, with the reason and the remedy, and refuse a face with `webUses` where the host does not give `withheldWeb`
+  - [x] Offer the modules `webUses` names in the import map, with their style sheets, image origins and `fetch` origins
+  - [x] Test a face held back and then served, through the executable and in a browser
+  - [x] Amend the Web Faces spec and the manual's section on sharing components
 
 ## Open Questions
 

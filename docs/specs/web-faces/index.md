@@ -4,9 +4,9 @@
 
 A *face* is a plugin's [browser module](../plugin-system/index.md#browser-modules) shown as a web page. The plugin `web` serves faces: `tx web` starts the *server*, and the *shell* is the code around a face in its page. The server is not the [web target](../architecture/index.md#web-target), which runs `tx` itself in a browser.
 
-`web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
+`web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and `webUses` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses.
 
 ## Background
 
@@ -108,22 +108,32 @@ form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 
 A plugin has a face when it owns its name and declares `web`. The first row that applies decides what its address answers. Every page but a served one MUST mount nothing and say why.
 
+A face *uses* the plugins in its own plugin's `uses` and then those in its `webUses`, which [Plugin System: Provided Capabilities](../plugin-system/index.md#provided-capabilities) defines, and in turn those in the `uses` and `webUses` of each of them. All of these are the *providers* of the face in this spec.
+
 | State | Status | The page names |
 |---|---|---|
 | No plugin of that name, or one with no `web` | 404 | The name |
 | Its marketplace has a `problem` | 503 | The host's reason |
 | The plugin is `withheld` | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
+| `withheldWeb`, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces), names the plugin | 403 | The `problem` given there, or without one `tx marketplace list` and `tx marketplace approve <marketplace>`; and, when the plugin has an `entry`, that this does not affect `tx <plugin>` |
 | It, or a provider it uses directly or in turn, declares `sandbox: true` | 501 | The plugin that asks to be kept apart |
+| It, or a provider it uses directly or in turn, declares `webUses`, and the running `tx` gives no `withheldWeb` | 501 | The plugin that declares it, and that a `tx` later than the running one is needed |
 | Its content policy, with the `images` origins it and those providers declare, would be over 16 KiB | 500 | The plugin, and that too many image origins are declared |
 | Otherwise | 200 | The face is served |
 
 - `sandbox: true` asks that a module be kept apart from others. The server cannot do that yet, so it MUST NOT serve such a plugin's face, nor offer it as a provider.
 
+#### Scenario: Only the face waits for a provider
+
+- **GIVEN** a plugin `notes`, approved together with its browser module, with a command, a face and `"webUses": { "widgets": "^1.0.0" }`, and an installed plugin `widgets` that is not approved
+- **WHEN** the user opens `/notes`, approves what the page names, and opens it again
+- **THEN** the first page says how to approve and loads nothing of `widgets`, the second is the face with `tx:widgets` offered, and `tx notes` runs throughout
+
 ### The Page
 
 - Each plugin's face MUST have a document of its own, never stored, with the plugin's name as its title. Opening another plugin loads another document; moving inside a plugin does not.
-- An import map MUST offer `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client` and `tx:web`, and `tx:<plugin>` for every plugin with a face that this one uses, directly or in turn. No other bare name is offered. `tx:web` is always the shell's module: the plugin that owns the name `web` is the one serving the page, and it has no face, so no provider can be meant. `tx:<plugin>` and a relative import of the same file MUST be the same module, provided the import writes the file's name with no more percent-encoding than it needs, since a browser takes two spellings of an address for two modules.
-- A module SHOULD import only the providers its own plugin's `uses` names. A provider's module may be only a library.
+- An import map MUST offer `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client` and `tx:web`, and `tx:<plugin>` for every plugin with a face that this face uses, directly or in turn. No other bare name is offered. `tx:web` is always the shell's module: the plugin that owns the name `web` is the one serving the page, and it has no face, so no provider can be meant. `tx:<plugin>` and a relative import of the same file MUST be the same module, provided the import writes the file's name with no more percent-encoding than it needs, since a browser takes two spellings of an address for two modules.
+- A module SHOULD import only the providers its own plugin's `uses` or `webUses` names. A provider's module may be only a library.
 - Style sheets MUST apply in this order: the shell's, those of the providers, each once and a provider's before those of the plugins that use it, and the face's own. The face MUST NOT be mounted before all have loaded, and one that cannot be loaded is [a problem](#when-a-face-fails).
 - The face MUST be given an empty root and the whole page. The shell MUST add no bar, reset or layout, and MUST style only its own elements, by classes that begin with `tx-`.
 - The shell MUST set `color-scheme: dark` and these custom properties on the root element, with the values of the [default theme](../theming/index.md#default-theme-colours):
@@ -190,7 +200,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 - A failure MUST stay in its own page, which shows it in place of the face. Loading the page again is the way to try again.
 - When rendering throws, the page MUST show the message and the components it came through.
-- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse, JSON included, or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing. It follows relative specifiers and the ones the page offers, reads at most 1,000 files, and finds nothing beyond them.
+- When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse, JSON included, or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses` or `webUses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing. It follows relative specifiers and the ones the page offers, reads at most 1,000 files, and finds nothing beyond them.
 - When a page fails and the `web` installed is no longer the one that is running, the page MUST also say that `web` was updated and that `tx web` has to be started again.
 
 ### Requests to Other Origins
@@ -198,7 +208,7 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 A page may connect only to its own server. The server sends a face's requests on for it, which makes it a *relay*.
 
 - `tx.fetch` in a face MUST behave as [Plugin System: Capabilities](../plugin-system/index.md#capabilities) and [Streamed Responses](../plugin-system/index.md#streamed-responses) state for the desktop, except that a response read whole has no bound. A request MUST be rejected, saying why, when its body is over 8 MiB or would take the bodies the server holds at once past 64 MiB, and when its address and headers, or the headers of its response, are over 32 KiB.
-- A request MUST reach only the origins that the face's plugin and the providers it uses, directly or in turn, declare for `fetch`, a redirect included. That is what approving the plugin showed. `origins` on the request narrows this further, as it does on the desktop.
+- A request MUST reach only the origins that the face's plugin and the providers it uses, directly or in turn, declare for `fetch`, a redirect included. That is what approving the plugin and its browser module showed. `origins` on the request narrows this further, as it does on the desktop.
 - A request in the name of a plugin whose face is not served MUST be refused, also from a page opened earlier.
 - The relay MUST NOT send on a request that a page of another site could have made, nor a `host` header from the face: the request names the host of the address that was checked.
 - When a face closes a response or its page goes away, the connection to the origin MUST be closed, at the latest when the final response, redirects followed, begins or the request fails by itself.
@@ -322,7 +332,7 @@ A browser counts its six connections to a plain-HTTP server over all its tabs. I
 
 Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage, and any of them can ask the relay in any plugin's name. The plugin named says what a request may reach, not who really asks. The checks of declared capabilities help an author notice a missing declaration; they are not a wall. Installing a plugin with a face, which asks for no approval when `web` is all it declares, is therefore trusting it with everything any served face can reach, with the stored credentials.
 
-Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin, or refusing it for `sandbox: true`, therefore withholds its page and its `tx:` name, not its files.
+Files belong to the marketplace, not to a plugin. A face runs whatever of its own marketplace it imports by relative path, with its own reach, as a plugin on the desktop does. Withholding a plugin or its face, or refusing it for `sandbox: true`, therefore withholds its page and its `tx:` name, not its files.
 
 There is no sign-in. Whoever can reach the address can open every face and read files of every marketplace that has one, the source of plugins that run on the server included. They can also send requests to every origin a served face may reach, with the stored credentials; where one declares `true`, that is any address the server's machine can reach. That is why the default is a loopback address. To let others in, put a proxy with a sign-in and TLS in front, and let nothing but the proxy reach the server, or the sign-in can be passed by.
 
@@ -333,6 +343,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - Browsers open at most six connections to one plain-HTTP server, over all tabs. A shown page holds one, a hidden one none, and each `watch` one more, which a page hidden while it opens keeps until it has opened, so a few windows side by side can leave none for anything else. A proxy that offers HTTP/2 lifts this.
 - A change to a live marketplace's files is not announced, since their addresses stay the same.
 - The relay offers no cookies, no WebSockets and no streamed request bodies.
+- A `tx` up to 3.7.0 does not know `webUses`, so nothing there says whether the providers it names are installed and approved. `web` still works on every `tx` its marketplace's range admits: there it refuses the faces that need `webUses` and serves all others.
 - The server speaks plain HTTP. TLS and signing in belong to a proxy.
 
 ## Open Questions
@@ -355,6 +366,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0099: Keep Open Pages Current](../../changes/0099-keep-open-pages-current.md)
 - [Change 0100: Find and Write Faces](../../changes/0100-find-and-write-faces.md)
 - [Change 0101: Select Past Unknown Capabilities](../../changes/0101-select-past-unknown-capabilities.md)
+- [Change 0104: Let a Face Declare Its Own Uses](../../changes/0104-let-a-face-declare-its-own-uses.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -368,3 +380,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-25 | A shown page learns what is installed and offers to load again after an update; `useLive`; a push can update a marketplace | [0099-keep-open-pages-current](../../changes/0099-keep-open-pages-current.md) |
 | 2026-12-25 | The launcher's face, a palette with commands from the open face, declarations for authors, and the example `notes` | [0100-find-and-write-faces](../../changes/0100-find-and-write-faces.md) |
 | 2026-12-25 | A `tx` later than 3.5.0 is offered the earlier commit even if the newest manifest declares a capability it does not know | [0101-select-past-unknown-capabilities](../../changes/0101-select-past-unknown-capabilities.md) |
+| 2026-12-26 | A face also has the providers its plugin's `webUses` names, and is held back alone, with the reason and the remedy, while one of them is missing or not approved | [0104-let-a-face-declare-its-own-uses](../../changes/0104-let-a-face-declare-its-own-uses.md) |
