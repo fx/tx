@@ -17,6 +17,7 @@ const MODULES = [
   "links.ts",
   "live.ts",
   "main.tsx",
+  "missing.ts",
   "notice.tsx",
   "origin.ts",
   "page.ts",

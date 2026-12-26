@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde_json::json;
 
@@ -6,9 +9,52 @@ use super::{Context, Web, added, fixtures, launcher, scenarios::Scenario};
 use crate::fixtures::write;
 
 const UPDATED: &str = "web was updated. Stop tx web and start it again.";
+const NEEDED: &str = "If this name is one of tx:web or React, the web that is running does not offer it. A newer web may: run tx update, then stop tx web and start it again. If that does not help, the name may be misspelled.";
+const HELD: &str = "{ const { fetch } = globalThis; globalThis.fetch = (...given) => new Promise((resolve) => { globalThis.release = async () => { const checked = await (await fetch(...given)).json(); resolve({ json: async () => checked }); await new Promise((done) => { setTimeout(done, 100); }); return checked.updated; }; }); }";
 const OFFLINE: &str = "globalThis.fetch = () => { globalThis.asked = true; return Promise.reject(new Error(\"offline\")); };";
 const UNLOADED: &str = "This page cannot be loaded.";
 const UNFETCHED: &str = "TypeError: Failed to fetch dynamically imported module: http://";
+const UNDRAWN: &str = "This page failed while it was drawn.";
+const UNOFFERED: &str =
+    "SyntaxError: The requested module 'tx:web' does not provide an export named 'useLater'";
+const THROWN: &[(&str, &str, bool)] = &[
+    (
+        "shell",
+        "The requested module 'http://127.0.0.1:7350/-/shell/1f0c/shell/web.tsx' doesn't provide an export named: 'useLater'",
+        true,
+    ),
+    (
+        "own",
+        "The requested module 'http://127.0.0.1:7350/-/m/faulty/live/library.ts' doesn't provide an export named: 'gone'",
+        false,
+    ),
+    (
+        "provider",
+        "The requested module 'tx:widgets' does not provide an export named 'gone'",
+        false,
+    ),
+    (
+        "unnamed",
+        "Importing binding name 'useLater' is not found.",
+        true,
+    ),
+    (
+        "starred",
+        "Importing binding name 'default' cannot be resolved by star export entries.",
+        true,
+    ),
+    (
+        "indirect",
+        "Indirectly exported binding name 'default' cannot be resolved by star export entries.",
+        true,
+    ),
+    ("parsed", "\"react\" is not valid JSON", false),
+    (
+        "quoted",
+        "In line 1: The requested module 'tx:web' does not provide an export named 'useLater'",
+        false,
+    ),
+];
 const UNRESOLVED: &str = "TypeError: Failed to resolve module specifier \"lodash\"";
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[
@@ -19,6 +65,14 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "the browser's message is shown when the check cannot be asked for",
         offline,
+    ),
+    (
+        "an import that tx:web or React does not offer is shown with what to do, once the check has answered",
+        lacking,
+    ),
+    (
+        "a missing export is recognised in the words of other browsers, and nothing else is taken for one",
+        worded,
     ),
     (
         "a page that fails to load or to draw says that web was updated, once it was",
@@ -42,8 +96,18 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
         { "name": "pictured", "web": "pictured.ts" },
         { "name": "listed", "web": "listed.ts" },
         { "name": "itself", "web": "itself.ts" },
+        { "name": "lacking", "web": "lacking.ts" },
+        { "name": "hooked", "web": "hooked.ts" },
+        { "name": "lazy", "web": "lazy.tsx" },
+        { "name": "exportless", "web": "exportless.ts" },
+        { "name": "thrown", "web": "thrown.ts" },
         { "name": "library", "entry": "library.ts", "provides": provides },
     ] });
+    let texts: BTreeMap<_, _> = THROWN.iter().map(|(name, text, _)| (name, text)).collect();
+    let thrown = format!(
+        "const texts = {};\nexport default ({{ args: [name] }}) => {{ throw new SyntaxError(texts[name]); }};\n",
+        json!(texts)
+    );
     for (name, text) in [
         (".tx/config.json", declared.to_string().as_str()),
         ("unparsed.ts", "import \"./wrong.ts\";\nexport default 1;\n"),
@@ -63,6 +127,23 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
             "import list from \"./list.json\" with { type: \"json\" };\nexport default list;\n",
         ),
         ("list.json", "[1,]"),
+        (
+            "lacking.ts",
+            "import { useLater } from \"tx:web\";\nexport default useLater;\n",
+        ),
+        (
+            "hooked.ts",
+            "import { useLater } from \"react\";\nexport default useLater;\n",
+        ),
+        (
+            "lazy.tsx",
+            "import { lazy, Suspense } from \"react\";\nconst Part = lazy(() => import(\"./lacking.ts\"));\nexport default () => <Suspense><Part /></Suspense>;\n",
+        ),
+        (
+            "exportless.ts",
+            "import { gone } from \"./library.ts\";\nexport default gone;\n",
+        ),
+        ("thrown.ts", &thrown),
         ("itself.ts", "import \"tx:itself\";\nexport default 1;\n"),
     ] {
         write(&faulty.join(name), text.as_bytes())?;
@@ -84,10 +165,80 @@ fn shows(context: &mut Context<'_>, address: &str, parts: &[&str]) -> Result<(),
             .ok_or_else(|| format!("{address}: {part:?} is not shown in its place in {shown}"))?
             .1;
     }
-    if !parts.contains(&UPDATED) && shown.contains(UPDATED) {
-        return Err(format!("{address} says that web was updated: {shown}"));
+    unasked(address, shown, parts)?;
+    face.close()
+}
+
+fn unasked(address: &str, shown: &str, parts: &[&str]) -> Result<(), String> {
+    for advice in [UPDATED, NEEDED] {
+        if !parts.contains(&advice) && shown.contains(advice) {
+            return Err(format!("{address} says {advice:?}: {shown}"));
+        }
+    }
+    Ok(())
+}
+
+fn advises(
+    context: &mut Context<'_>,
+    address: &str,
+    [text, message]: [&str; 2],
+    needed: bool,
+) -> Result<(), String> {
+    let mut face = context.prepared(address, &[HELD])?;
+    face.becomes("typeof globalThis.release", &json!("function"))?;
+    let before = face.evaluate(fixtures::SHOWN)?;
+    let before = before.as_str().unwrap_or_default();
+    if !before.starts_with(text) || !before.contains(message) {
+        return Err(format!(
+            "{address} does not show {text:?} and {message:?} at once: {before}"
+        ));
+    }
+    unasked(address, before, &[])?;
+    face.is("release()", &json!(false))?;
+    let after = face.evaluate(fixtures::SHOWN)?;
+    let after = after.as_str().unwrap_or_default();
+    let wanted = if needed {
+        format!("{before}\n\n{NEEDED}")
+    } else {
+        before.to_owned()
+    };
+    if after != wanted {
+        return Err(format!("{address} shows {after:?}, not {wanted:?}"));
     }
     face.close()
+}
+
+fn lacking(context: &mut Context<'_>) -> Result<(), String> {
+    for (address, text, message, needed) in [
+        ("/lacking", UNLOADED, UNOFFERED, true),
+        (
+            "/hooked",
+            UNLOADED,
+            "SyntaxError: The requested module 'react' does not provide an export named 'useLater'",
+            true,
+        ),
+        ("/lazy", UNDRAWN, UNOFFERED, true),
+        (
+            "/exportless",
+            UNLOADED,
+            "SyntaxError: The requested module './library.ts' does not provide an export named 'gone'",
+            false,
+        ),
+    ] {
+        advises(context, address, [text, message], needed)?;
+    }
+    let mut face = context.prepared("/lacking", &[OFFLINE])?;
+    face.shows(&format!("{UNLOADED}\n\n{UNOFFERED}\n\n{NEEDED}"))?;
+    face.close()
+}
+
+fn worded(context: &mut Context<'_>) -> Result<(), String> {
+    for (name, message, needed) in THROWN {
+        let address = format!("/thrown/{name}");
+        let message = format!("SyntaxError: {message}\n");
+        advises(context, &address, [UNDRAWN, &message], *needed)?;
+    }
+    Ok(())
 }
 
 fn found(context: &mut Context<'_>) -> Result<(), String> {
@@ -176,11 +327,7 @@ fn updated(context: &mut Context<'_>) -> Result<(), String> {
         "/unparsed",
         &[UNFETCHED, "wrong.ts:2:14", UPDATED],
     )?;
-    shows(
-        &mut context,
-        "/broken",
-        &["This page failed while it was drawn.", "Inner", UPDATED],
-    )
+    shows(&mut context, "/broken", &[UNDRAWN, "Inner", UPDATED])
 }
 
 fn behind(context: &mut Context<'_>) -> Result<(), String> {
