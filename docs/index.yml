@@ -835,3 +835,10 @@ changes:
     spec: plugin-system
     status: complete
     depends_on: ["0048"]
+  - id: "0103"
+    name: say-why-live-updates-are-off
+    path: changes/0103-say-why-live-updates-are-off.md
+    description: Give faces the reason why the watch of useLive is off while its loads still succeed, and a function that gives the whole events of an event stream, so a comment or an event that does not matter loads nothing
+    spec: web-faces
+    status: draft
+    depends_on: ["0099"]

@@ -7,6 +7,7 @@ mod notes;
 mod origin;
 mod palette;
 mod problems;
+mod reasons;
 mod requests;
 mod scenarios;
 mod size;
@@ -404,6 +405,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         palette::SCENARIOS,
         launcher::SCENARIOS,
         live::SCENARIOS,
+        reasons::SCENARIOS,
         notes::SCENARIOS,
         requests::SCENARIOS,
         storage::SCENARIOS,

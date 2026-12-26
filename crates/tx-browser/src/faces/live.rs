@@ -86,6 +86,7 @@ let begun = Promise.withResolvers<void>();
 const loads: (PromiseWithResolvers<unknown> & { id: string })[] = [];
 const watches: ReturnType<typeof stub>[] = [];
 const renders: unknown[][] = [];
+const reasons: [string, string][] = [];
 let thrown = "";
 let act = () => {};
 const throwing = () => {
@@ -117,8 +118,9 @@ const watching = (id: string) => () => {
 };
 const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   const own = { load: loading(id), ...(watched && { watch: watching(id) }), ...source };
-  const { value = "-", error = "-", reload } = useLive(own as never, deps);
+  const { value = "-", error = "-", watchError = "-", reload } = useLive(own as never, deps);
   renders.push([id, value, String(error)]);
+  reasons.push([id, String(watchError)]);
   Object.assign(globalThis, { reload });
   useLayoutEffect(() => {
     if (eager) {
@@ -127,11 +129,14 @@ const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   }, [id, eager, reload]);
   useLayoutEffect(() => landed.resolve(), [id]);
   useEffect(() => begun.resolve(), [id]);
-  return <>{String(value)} {String(error)}</>;
+  return <>{String(value)} {String(error)}<i title={String(watchError)} /></>;
 };
 const Wait = ({ until }: Pick<Given, "until">) => {
-  if (until) {
-    use(until);
+  const [own, pause] = useState<Given["until"]>();
+  Object.assign(globalThis, { pause: (next: Given["until"]) => flushSync(() => pause(next)) });
+  const waited = until ?? own;
+  if (waited) {
+    use(waited);
   }
   return null;
 };
@@ -162,6 +167,8 @@ Object.assign(globalThis, {
   watch: (index = -1) => watches.at(index),
   begun: () => begun.promise,
   renders,
+  reasons,
+  reason: () => document.querySelector<HTMLElement>("i")?.title,
   acting: (next: () => void) => { act = next; },
   throwing: (message: string) => { thrown = message; },
   report: async () => {
@@ -188,7 +195,7 @@ pub fn write_living(root: &Path, origin: &Origin) -> Result<PathBuf, String> {
 }
 
 impl Face<'_> {
-    fn step(&mut self, act: &str, wanted: [&str; 3]) -> Result<(), String> {
+    pub fn step(&mut self, act: &str, wanted: [&str; 3]) -> Result<(), String> {
         self.holds(
             &format!("(async () => {{ {act}; return report(); }})()"),
             &json!(wanted),
@@ -196,25 +203,25 @@ impl Face<'_> {
         .map_err(|error| format!("after {act}: {error}"))
     }
 
-    fn waits(&mut self, wanted: &[u32]) -> Result<(), String> {
+    pub fn waits(&mut self, wanted: &[u32]) -> Result<(), String> {
         self.holds("waits()", &json!(wanted))
     }
 }
 
-fn living<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+pub fn living<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
     let mut face = context.prepared("/living", &[CONCEALABLE, CLOCK])?;
     face.shows("none")?;
     Ok(face)
 }
 
-fn following<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+pub fn following<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
     let mut face = living(context)?;
     face.step("set({ mounted: true, watched: true })", ["- -", "a", "a0"])?;
     face.step("load().resolve(1)", ["1 -", "a", "a0"])?;
     Ok(face)
 }
 
-fn open<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+pub fn open<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
     let mut face = following(context)?;
     face.step("watch().open()", ["1 -", "aa", "a0"])?;
     face.step("load().resolve(2)", ["2 -", "aa", "a0"])?;

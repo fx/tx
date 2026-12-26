@@ -1910,18 +1910,25 @@ const messages = async (room: string): Promise<readonly string[]> => {
   return JSON.parse(text) as readonly string[];
 };
 
+const changes = async (room: string) => {
+  const stream = await tx.fetch({ url: `${at}/${room}/events`, stream: true });
+  if (stream.status !== 200) {
+    stream.close();
+    throw new Error(`the service answered with status ${stream.status}`);
+  }
+  return stream;
+};
+
 const Room = ({ args }: { readonly args: readonly string[] }) => {
   const room = encodeURIComponent(args[0] ?? "lobby");
-  const { value, error, reload } = useLive(
-    {
-      load: () => messages(room),
-      watch: () => tx.fetch({ url: `${at}/${room}/events`, stream: true }),
-    },
+  const { value, error, watchError, reload } = useLive(
+    { load: () => messages(room), watch: () => changes(room) },
     [room],
   );
   return (
     <main>
       {error !== undefined && <p>{String(error)}</p>}
+      {watchError !== undefined && <p>Live updates are off: {String(watchError)}</p>}
       {value === undefined ? <p>Loading</p> : <ul>{value.map((text) => <li key={text}>{text}</li>)}</ul>}
       <button type="button" onClick={reload}>
         Load again
@@ -1939,7 +1946,10 @@ export default Room;
 
 - `load` gives the value. It is called when the component appears, when you call `reload`, when `deps` change and when the page is shown again. One load runs at a time for the current `deps`, and one more follows if anything asked meanwhile.
 - `watch` is optional. It gives a stream, such as a [streamed response](#streamed-responses), and each piece that arrives means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. A stream that ends or fails is opened again after 1 second, then 2, up to 30.
-- `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success. Both start again as `undefined` when `deps` change.
+- A service that refuses the stream answers all the same, with another status. Look at `status` in `watch`, as above, and close the stream and throw when it is not 200. Otherwise it counts as a stream that has opened, and `watchError` says no more than that it ended.
+- `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success.
+- `watchError` says why live updates are off, while `load` may still succeed. It is set when `watch` fails and when the stream breaks or ends, because changes are then missed until the next one has opened. It stays while that is tried and while the page is hidden, and is `undefined` once a stream has opened.
+- `value`, `error` and `watchError` start again as `undefined` when `deps` change.
 - List in `deps` every value `load` and `watch` use, as for `useEffect`. An array or object made anew in each render is a change every time, so list strings and numbers.
 - The stream is closed when the page is hidden, the component goes or `deps` change, and opened again when it is wanted. If you open streams yourself, call `close()` on each one you no longer read.
 - A browser opens only six connections to a plain-HTTP server, over all its tabs. Each shown page holds one, and one more for each `watch`. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
