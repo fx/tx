@@ -225,10 +225,10 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 
 `red`, `green` and `yellow` mark state, so they are chosen to stay apart for people with colour vision deficiency. The measure is CIE76, the distance between two colours in CIELAB under D65, after each colour is simulated in linear RGB with the matrices of [Machado et al. (2009)](https://doi.org/10.1109/TVCG.2009.113) at full severity. Each of the three MUST be at least 20 from the other two, from the foreground and from the dimmed colour. The smallest distances are:
 
-| Vision | Among the three | With the foreground and the dimmed colour |
+| Vision | Among the three | From the foreground and the dimmed colour |
 |--------|-----------------|-------------------------------------------|
 | Normal | 73 | 53 |
-| Protanopia | 30 | 30 |
+| Protanopia | 30 | 32 |
 | Deuteranopia | 35 | 23 |
 | Tritanopia | 60 | 24 |
 
@@ -239,7 +239,7 @@ Against the background, `green` has a contrast ratio of about 10.6:1, `yellow` 1
 | `hover` | `#8a8a8a` | 0.15 | `#242424` |
 | `selection` | `#8a8a8a` | 0.3 | `#363636` |
 
-A highlight tints the text beneath it as much as the background, so on the background, text in the default foreground keeps a contrast ratio of about 9.4:1 through the hover highlight and about 6.5:1 through the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. Through the two, `green` keeps about 8.0:1 and 5.6:1, `yellow` 9.6:1 and 6.6:1, `red` 4.7:1 and 3.5:1, and text in the background colour on the cursor bar 9.4:1 and 6.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and its dimmed and red text stay above 3:1 while the selection, which the user made and clears with any key, is shown. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
+A highlight tints the text beneath it as much as the background, so on the background, text in the default foreground keeps a contrast ratio of about 9.4:1 through the hover highlight and about 6.5:1 through the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. Through each of the two alone, `green` keeps about 8.0:1 and 5.6:1, `yellow` 9.6:1 and 6.6:1, `red` 4.7:1 and 3.5:1, and text in the background colour on the cursor bar 9.4:1 and 6.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and through it alone dimmed and red text stay above 3:1 while the selection, which the user made and clears with any key, is shown. The hover highlight can lie over a selection too. Through both at once `red` has about 2.8:1, dimmed text 2.9:1, `green` 4.3:1, and `yellow`, text in the default foreground and text in the background colour on the cursor bar 4.9:1. That is accepted, because it lasts only while the pointer rests on a selected click target. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
 
 ### Why Roles Rather Than a Palette
 
