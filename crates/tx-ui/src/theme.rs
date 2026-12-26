@@ -196,7 +196,7 @@ pub struct Ink {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tone {
     pub ink: Ink,
-    pub colour: Option<Color>,
+    pub appearance: Option<Appearance>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +227,23 @@ pub struct Theme {
     pub hues: Hues,
     pub variables: Variables,
     pub highlights: Highlights,
+}
+
+fn luminance(colour: Color) -> f64 {
+    let linear = |channel: u8| {
+        let level = f64::from(channel) / 255.0;
+        if level <= 0.040_45 {
+            level / 12.92
+        } else {
+            ((level + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(colour.red) + 0.7152 * linear(colour.green) + 0.0722 * linear(colour.blue)
+}
+
+fn contrast(first: Color, second: Color) -> f64 {
+    let (first, second) = (luminance(first), luminance(second));
+    (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }
 
 impl Theme {
@@ -281,31 +298,38 @@ impl Theme {
         }
     }
 
-    fn legible(&self, colour: Color, bg: Option<Color>) -> Color {
+    fn bar(&self) -> Option<Color> {
         let cursor = self.variables.cursor;
-        if cursor.inverse && bg == Some(self.colour(cursor)) {
+        cursor.inverse.then(|| self.colour(cursor))
+    }
+
+    fn legible(&self, appearance: Appearance, bg: Option<Color>) -> Color {
+        let own = self.colour(appearance);
+        let on = bg.unwrap_or(self.background);
+        if self.bar() == Some(on)
+            || appearance.inverse && contrast(self.background, on) >= contrast(own, on)
+        {
             self.background
         } else {
-            colour
+            own
         }
     }
 
     #[must_use]
     pub fn tone(&self, variable: Variable, beneath: Option<Color>) -> Tone {
         let appearance = self.variables.get(variable);
-        let own = self.colour(appearance);
-        let (colour, bg) = if appearance.inverse {
-            (beneath.unwrap_or(self.background), Some(own))
+        let bg = if appearance.inverse {
+            Some(self.colour(appearance))
         } else {
-            (own, beneath)
+            beneath
         };
         Tone {
             ink: Ink {
-                fg: self.legible(colour, bg),
+                fg: self.legible(appearance, bg),
                 bg,
                 bold: appearance.bold,
             },
-            colour: Some(colour),
+            appearance: Some(appearance),
         }
     }
 
@@ -329,15 +353,15 @@ impl Theme {
         let base =
             styled(style).map_or(inherited, |variable| self.tone(variable, inherited.ink.bg));
         let bg = style.bg.or(base.ink.bg);
-        let colour = base.colour.filter(|_| style.fg.is_none());
-        let drawn = colour.map_or(base.ink.fg, |colour| self.legible(colour, bg));
+        let appearance = base.appearance.filter(|_| style.fg.is_none());
+        let drawn = appearance.map_or(base.ink.fg, |appearance| self.legible(appearance, bg));
         Tone {
             ink: Ink {
                 fg: style.fg.unwrap_or(drawn),
                 bg,
                 bold: style.bold.unwrap_or(base.ink.bold),
             },
-            colour,
+            appearance,
         }
     }
 }

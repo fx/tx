@@ -415,7 +415,7 @@ fn only_the_colour_of_an_inverted_cursor_is_the_bar() {
     assert_eq!(
         theme.paint(Variable::Strong, bar),
         Ink {
-            fg: theme.foreground,
+            fg: theme.background,
             bg: Some(theme.hues.yellow),
             bold: false,
         }
@@ -432,7 +432,10 @@ fn resolution_takes_the_variable_then_the_explicit_members() {
         bg: Color::parse("#020202"),
         bold: true,
     };
-    let inherited = Tone { ink, colour: None };
+    let inherited = Tone {
+        ink,
+        appearance: None,
+    };
     assert_eq!(THEME.resolve(inherited, &Style::default()), inherited);
     let unknown = Style {
         variable: Some(String::from("sparkle")),

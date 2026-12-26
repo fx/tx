@@ -1393,7 +1393,9 @@ The default theme is greyscale, a dark canvas and light text with dimmed, bold a
 
 The three state colours are chosen to stay apart from each other and from normal text for people with colour vision deficiency. Do not rely on colour alone: some people see no colour, and a terminal may show none. Say the state in words too, such as `down` or `failed`.
 
-On the cursor bar every variable takes the dark colour of the bar's text, because the variables' own colours are not legible there. So `muted`, `chrome` and `marker` are not dimmed on the bar; `strong` is still bold. The nearest background decides: the node's own `bg`, or else the background of the closest node around it that has one. That holds also for a node that inherits the role. So a node on the bar with another `bg` keeps its colour, and a node whose own `bg` is the bar's colour gets the dark text wherever it is.
+On the cursor bar every variable takes the dark colour of the bar's text, because the variables' own colours are not legible there. So `muted`, `chrome` and `marker` are not dimmed on the bar; `strong` is still bold. The nearest background decides: the node's own `bg`, or else the background of the closest node around it that has one. That holds also for a node that inherits the role. So a node on the bar that names another variable and has another `bg` keeps that variable's colour, and a node whose own `bg` is the bar's colour gets the dark text wherever it is.
+
+Text that takes its colour from `cursor`, named or inherited, gets the dark or the light text on any other background, whichever is easier to read there. On a background of medium brightness neither may be easy to read, so set `fg` there yourself. An `fg` you set is always drawn as it is.
 
 Text a command prints through [`tx.grid.print`](#grids-and-printing) carries the terminal's own attributes. Whether it carries hues is decided by `tx`, in this order: the request's `colour` member when it is exactly `true` or `false`; `NO_COLOR` set to anything; `FORCE_COLOR` (`0` or `false` off, anything else on); `TERM=dumb`; standard output not being a terminal. A plugin never learns the outcome.
 

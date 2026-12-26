@@ -325,8 +325,9 @@ fn explicit_members_on_a_node_take_precedence_over_its_variable() {
     assert_eq!(
         ink(&frame(&background, 1, 1), 0, 0),
         Ink {
+            fg: THEME.foreground,
             bg: Some(color("#020202")),
-            ..paint(Variable::Cursor, None)
+            bold: false,
         }
     );
 }
@@ -461,6 +462,59 @@ fn an_inherited_cursor_is_dark_on_every_background_in_the_colour_of_the_bar() {
             (THEME.foreground, Some(color("#202020"))),
         ]
     );
+}
+
+#[test]
+fn a_background_of_its_own_on_the_bar_takes_the_colour_that_reads_better_on_it() {
+    for (own, fg) in [
+        ("#202020", THEME.foreground),
+        ("#166534", THEME.foreground),
+        ("#c0c0c0", THEME.background),
+    ] {
+        let description = json!({ "type": "row", "children": [
+            { "type": "row", "variable": "cursor", "children": [
+                { "type": "text", "text": "a", "bg": own },
+                { "type": "text", "text": "b", "variable": "cursor", "bg": own },
+                { "type": "col", "bg": own, "children": [text("c")] },
+            ] },
+            { "type": "text", "text": "d", "variable": "cursor", "bg": own },
+            { "type": "row", "variable": "cursor", "bg": own, "children": [text("e")] },
+        ] });
+        let frame = frame(&description, 5, 1);
+        assert_eq!(frame.text(), ["abcde"]);
+        for column in 0..5 {
+            assert_eq!(
+                ink(&frame, column, 0),
+                Ink {
+                    fg,
+                    bg: Some(color(own)),
+                    bold: false,
+                },
+                "{own}, column {column}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_explicit_foreground_on_the_bar_is_drawn_as_given_on_every_background() {
+    for own in ["#202020", "#c0c0c0"] {
+        let description = json!({ "type": "row", "children": [
+            { "type": "row", "variable": "cursor", "children": [
+                { "type": "text", "text": "a", "bg": own, "fg": "#303030" },
+            ] },
+            { "type": "row", "variable": "cursor", "fg": "#303030", "children": [
+                { "type": "text", "text": "b", "bg": own },
+            ] },
+            { "type": "text", "text": "c", "variable": "cursor", "bg": own, "fg": "#303030" },
+        ] });
+        let frame = frame(&description, 3, 1);
+        for column in 0..3 {
+            let drawn = ink(&frame, column, 0);
+            assert_eq!(drawn.fg, color("#303030"), "{own}, column {column}");
+            assert_eq!(drawn.bg, Some(color(own)), "{own}, column {column}");
+        }
+    }
 }
 
 #[test]
@@ -601,12 +655,12 @@ fn an_inverted_hue_fills_its_background_on_a_cursor_row_too() {
     });
     let frame = themed(&description, 5, 3, &theme);
     let inverted = Ink {
-        fg: theme.foreground,
+        fg: theme.background,
         bg: Some(theme.hues.red),
         bold: false,
     };
     assert_eq!(ink(&frame, 0, 0), inverted);
-    assert_eq!(ink(&frame, 1, 0).fg, theme.foreground);
+    assert_eq!(ink(&frame, 1, 0).fg, theme.hues.red);
     assert_eq!(ink(&frame, 2, 0), inverted);
     assert_eq!(ink(&frame, 3, 1), inverted);
 }
