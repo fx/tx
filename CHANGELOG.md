@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.9.0](https://github.com/fx/tx/compare/v3.8.0...v3.9.0) (2026-12-26)
+
+
+### Features
+
+* **theme:** draw a hue on the cursor bar in the background colour ([#245](https://github.com/fx/tx/issues/245)) ([bb91fcf](https://github.com/fx/tx/commit/bb91fcf558f981777a63a30152f5619ee64c3d3a))
+* **theme:** draw state in colour ([#246](https://github.com/fx/tx/issues/246)) ([1543ea8](https://github.com/fx/tx/commit/1543ea814a4282d67bf4cbf9a36a007b55845e30))
+* **web:** give a face the whole events of an event stream ([#241](https://github.com/fx/tx/issues/241)) ([3ccb9f1](https://github.com/fx/tx/commit/3ccb9f1fbd55b0514a28b339cdca248be23b27d4))
+* **web:** let the first load of a face wait for its watch ([#244](https://github.com/fx/tx/issues/244)) ([6ef16ab](https://github.com/fx/tx/commit/6ef16abf5e40a5310c38241c38098e490d904564))
+* **web:** say why the live updates of a face are off ([#239](https://github.com/fx/tx/issues/239)) ([59e5d6a](https://github.com/fx/tx/commit/59e5d6ae468832a2bd6cc57d325a3a58d97076a1))
+
+
+### Bug Fixes
+
+* **plugins:** look for a client that left before answering it ([#242](https://github.com/fx/tx/issues/242)) ([4b679f9](https://github.com/fx/tx/commit/4b679f93489aa8e9cfb71ce2a8fd55adb7e1b0bf))
+* **plugins:** record only the reach an approval showed ([#240](https://github.com/fx/tx/issues/240)) ([f99d947](https://github.com/fx/tx/commit/f99d94749652796e89f365da4f8b387728ffa512))
+
 ## [3.8.0](https://github.com/fx/tx/compare/v3.7.0...v3.8.0) (2026-12-26)
 
 
