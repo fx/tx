@@ -69,7 +69,7 @@ The contrast ratios on the background, and through each of the two highlights la
 | Hue | Background | Hover | Selection |
 |-----|------------|-------|-----------|
 | `green` | 10.6:1 | 8.0:1 | 5.6:1 |
-| `yellow` | 13.1:1 | 9.6:1 | 6.6:1 |
+| `yellow` | 13.1:1 | 9.7:1 | 6.6:1 |
 | `red` | 6.0:1 | 4.7:1 | 3.5:1 |
 
 The hover highlight can also lie over a selection, when the pointer rests on a selected click target. Through both at once green has 4.3:1, yellow 4.9:1 and red 2.8:1. Dimmed text already has 2.9:1 there. This is accepted, because it lasts only while the pointer stays.
