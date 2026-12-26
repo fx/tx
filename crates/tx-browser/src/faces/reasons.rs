@@ -7,6 +7,8 @@ use super::{
 };
 
 const ENDED: &str = "Error: The watch ended.";
+const SAID: &str = "cause instanceof Error && cause.message === \"The watch ended.\"";
+const SAME: &str = "cause === given";
 
 pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
@@ -66,23 +68,35 @@ fn lasting(context: &mut Context<'_>) -> Result<(), String> {
 }
 
 fn named(context: &mut Context<'_>) -> Result<(), String> {
-    for (act, reason) in [
-        ("watch().end()", ENDED),
-        ("watch().crash(\"cut\")", "cut"),
-        ("watch().crash()", ENDED),
+    for (act, reason, check) in [
+        ("watch().end()", ENDED, SAID),
+        (
+            "watch().crash(globalThis.given = { toString: () => \"cut\" })",
+            "cut",
+            SAME,
+        ),
+        ("watch().crash()", ENDED, SAID),
     ] {
         let mut face = open(context)?;
         face.tells(act, ["2 -", "aa", "a1"], reason)?;
+        face.holds(check, &json!(true))?;
         face.quiet()?;
     }
     let mut face = following(context)?;
     face.tells("watch().fail()", ["1 -", "a", "a0"], ENDED)?;
+    face.holds(SAID, &json!(true))?;
     face.tells(
         "throwing(\"broken\"); advance(1000); throwing(\"\")",
         ["1 -", "a", "a0 a0"],
         "Error: broken",
     )?;
     face.waits(&[2000])?;
+    face.tells(
+        "advance(2000); watch().fail(globalThis.given = { toString: () => \"no\" })",
+        ["1 -", "a", "a0 a0 a0"],
+        "no",
+    )?;
+    face.holds(SAME, &json!(true))?;
     face.quiet()
 }
 

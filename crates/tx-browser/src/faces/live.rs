@@ -121,7 +121,7 @@ const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   const { value = "-", error = "-", watchError = "-", reload } = useLive(own as never, deps);
   renders.push([id, value, String(error)]);
   reasons.push([id, String(watchError)]);
-  Object.assign(globalThis, { reload });
+  Object.assign(globalThis, { reload, cause: watchError });
   useLayoutEffect(() => {
     if (eager) {
       reload();
