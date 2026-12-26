@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.11.0](https://github.com/fx/tx/compare/v3.10.0...v3.11.0) (2026-12-26)
+
+
+### Features
+
+* **web:** say when a face needs a newer web ([#253](https://github.com/fx/tx/issues/253)) ([f15091f](https://github.com/fx/tx/commit/f15091f4f400d288cce9a71503eee218481d956c))
+
+
+### Bug Fixes
+
+* **web:** say why a face is held back ([#255](https://github.com/fx/tx/issues/255)) ([f8543b2](https://github.com/fx/tx/commit/f8543b2d8987cb226fd1aa1cf9199253d9605e79))
+
 ## [3.10.0](https://github.com/fx/tx/compare/v3.9.0...v3.10.0) (2026-12-26)
 
 
