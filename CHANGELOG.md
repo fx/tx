@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.8.0](https://github.com/fx/tx/compare/v3.7.0...v3.8.0) (2026-12-26)
+
+
+### Features
+
+* **plugin:** let a browser module declare its own uses ([#235](https://github.com/fx/tx/issues/235)) ([9096dcc](https://github.com/fx/tx/commit/9096dcc6769418475f0d03548861606b255a6a5b))
+* **web:** hold back only a face for what only it uses ([#237](https://github.com/fx/tx/issues/237)) ([b56fb05](https://github.com/fx/tx/commit/b56fb058b4a1e64ef1b246282960ba964cce1ed6))
+
 ## [3.7.0](https://github.com/fx/tx/compare/v3.6.0...v3.7.0) (2026-12-25)
 
 
