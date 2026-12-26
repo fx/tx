@@ -495,7 +495,11 @@ impl Talk {
         if let Some(Poll::Ready(whole)) = pumped {
             self.pump = None;
             wire.received(whole);
-            return Heard::Something;
+            return if wire.poll_left(context).is_ready() {
+                Heard::Gone
+            } else {
+                Heard::Something
+            };
         }
         if wire.poll_left(context).is_ready() {
             return Heard::Gone;
@@ -558,9 +562,9 @@ mod tests {
     use std::{
         cell::Cell,
         io::{self, Read, Write},
-        net::{SocketAddr, TcpListener as Plain, TcpStream as Client},
+        net::{Shutdown, SocketAddr, TcpListener as Plain, TcpStream as Client},
         pin::{Pin, pin},
-        sync::{Arc, mpsc},
+        sync::{Arc, Mutex, mpsc},
         task::Poll,
         thread,
         time::Duration,
@@ -585,7 +589,7 @@ mod tests {
         Clock, Identity, Stopping,
         chunk::{CHUNK_BOUND, HELD_CHUNKS},
         exchange::{Accepted, Form, Opening, Place, Said},
-        flow::{Arrival, Flow},
+        flow::{Arrival, Flow, Tapped},
         gzip::{PRESSED_BOUND, noise},
         perform::Post,
         stop::{Stop, refused_while_stopping},
@@ -1135,6 +1139,42 @@ mod tests {
             form: Form::Empty(None),
             gzip: false,
         })
+    }
+
+    #[test]
+    fn a_client_that_cut_its_body_short_is_sent_nothing_of_an_answer_given_on_learning_of_it() {
+        for answer in [empty(), whole(3)] {
+            let ready: Arc<Mutex<Option<(Accepted, Said)>>> = Arc::default();
+            let given = Arc::clone(&ready);
+            let (post, arrivals) = Post::notifying(Arc::new(move || {
+                let mut ready = ready.lock().expect("the answer");
+                let learned = |(accepted, _): &mut (Accepted, Said)| {
+                    accepted.tap.as_ref().is_some_and(Tapped::failed)
+                };
+                if let Some((accepted, answer)) = ready.take_if(learned) {
+                    accepted.said.send(answer).expect("it is answered");
+                }
+            }));
+            let (_phase, watched) = watch::channel(Phase::Open);
+            let mut porter = porter(post, watched);
+            porter.reception.held = Reception::default().held;
+            run(async {
+                let request = "POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 10\r\n\r\ncut";
+                let (mut client, wire) = wired(request).await;
+                let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+                *given.lock().expect("the answer") = Some((accepted, answer));
+                client.shutdown(Shutdown::Write).expect("it stops sending");
+                let ended = asked(&arrivals, Flow::Ended).await;
+                assert_eq!(ended.completion.outcome, Err(String::from(UNREAD)));
+                assert!(given.lock().expect("the answer").is_none());
+                assert_eq!(conversing.await.expect("the connection ends"), b"");
+                let mut sent = String::new();
+                client.read_to_string(&mut sent).expect("the end");
+                let over = asked(&arrivals, Flow::Over).await;
+                let how = over.completion.outcome.expect("how it ended").value;
+                assert_eq!((sent.as_str(), how), ("", json!(["over", "left"])));
+            });
+        }
     }
 
     #[test]
