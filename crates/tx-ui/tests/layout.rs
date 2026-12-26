@@ -351,7 +351,7 @@ fn a_node_variable_takes_precedence_over_its_container_style() {
     assert_eq!(
         ink(&frame, 0, 1),
         Ink {
-            fg: color("#020202"),
+            fg: THEME.background,
             bg: Some(THEME.foreground),
             bold: false,
         }
@@ -420,9 +420,7 @@ fn every_variable_on_a_cursor_row_is_drawn_in_the_background_colour() {
             ..bar
         };
         assert_eq!(ink(&frame, 11, 0), own, "{name}");
-        if name != "cursor" {
-            assert_eq!(ink(&frame, 10, 0), own, "{name}, inherited");
-        }
+        assert_eq!(ink(&frame, 10, 0), own, "{name}, inherited");
     }
 }
 
@@ -442,6 +440,42 @@ fn a_node_with_the_colour_of_the_bar_is_dark_outside_a_cursor_row() {
             assert_eq!(drawn.fg, THEME.background, "{name}, column {column}");
             assert_eq!(drawn.bg, Some(THEME.foreground), "{name}, column {column}");
         }
+    }
+}
+
+#[test]
+fn an_inherited_cursor_is_dark_on_every_background_in_the_colour_of_the_bar() {
+    let bar = bar_colour();
+    let description = json!({ "type": "row", "variable": "cursor", "children": [
+        { "type": "col", "variable": "cursor", "bg": "#202020", "children": [
+            { "type": "text", "text": "a", "bg": bar },
+            text("b"),
+        ] },
+    ] });
+    let frame = frame(&description, 1, 2);
+    let drawn = [ink(&frame, 0, 0), ink(&frame, 0, 1)];
+    assert_eq!(
+        drawn.map(|ink| (ink.fg, ink.bg)),
+        [
+            (THEME.background, Some(THEME.foreground)),
+            (THEME.foreground, Some(color("#202020"))),
+        ]
+    );
+}
+
+#[test]
+fn a_cursor_row_is_dark_over_any_background() {
+    for beneath in ["#c0c0c0", "#202020"] {
+        let description = json!({ "type": "col", "bg": beneath, "children": [
+            { "type": "row", "variable": "cursor", "children": [
+                text("a"),
+                { "type": "text", "text": "b", "variable": "cursor" },
+            ] },
+        ] });
+        let frame = frame(&description, 2, 1);
+        let bar = paint(Variable::Cursor, None);
+        assert_eq!(ink(&frame, 0, 0), bar, "{beneath}");
+        assert_eq!(ink(&frame, 1, 0), bar, "{beneath}, nested");
     }
 }
 

@@ -338,11 +338,7 @@ fn an_appearance_is_drawn_from_the_canvas() {
     let beneath = Color::parse("#202020");
     assert_eq!(
         THEME.paint(Variable::Cursor, beneath),
-        Ink {
-            fg: beneath.unwrap_or(THEME.background),
-            bg: Some(THEME.foreground),
-            bold: false,
-        }
+        THEME.paint(Variable::Cursor, None)
     );
     assert_eq!(THEME.paint(Variable::Muted, beneath).bg, beneath);
 }

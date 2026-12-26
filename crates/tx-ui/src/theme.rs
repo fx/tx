@@ -292,27 +292,20 @@ impl Theme {
 
     #[must_use]
     pub fn tone(&self, variable: Variable, beneath: Option<Color>) -> Tone {
-        self.toned(variable, beneath, None)
-    }
-
-    fn toned(&self, variable: Variable, beneath: Option<Color>, own: Option<Color>) -> Tone {
         let appearance = self.variables.get(variable);
-        let colour = self.colour(appearance);
-        let (fg, bg) = if appearance.inverse {
-            let bg = own.unwrap_or(colour);
-            let fg = beneath.filter(|beneath| *beneath != bg);
-            (fg.unwrap_or(self.background), Some(bg))
+        let own = self.colour(appearance);
+        let (colour, bg) = if appearance.inverse {
+            (beneath.unwrap_or(self.background), Some(own))
         } else {
-            let bg = own.or(beneath);
-            (self.legible(colour, bg), bg)
+            (own, beneath)
         };
         Tone {
             ink: Ink {
-                fg,
+                fg: self.legible(colour, bg),
                 bg,
                 bold: appearance.bold,
             },
-            colour: (!appearance.inverse).then_some(colour),
+            colour: Some(colour),
         }
     }
 
@@ -333,9 +326,8 @@ impl Theme {
 
     #[must_use]
     pub fn resolve(&self, inherited: Tone, style: &Style) -> Tone {
-        let base = styled(style).map_or(inherited, |variable| {
-            self.toned(variable, inherited.ink.bg, style.bg)
-        });
+        let base =
+            styled(style).map_or(inherited, |variable| self.tone(variable, inherited.ink.bg));
         let bg = style.bg.or(base.ink.bg);
         let colour = base.colour.filter(|_| style.fg.is_none());
         let drawn = colour.map_or(base.ink.fg, |colour| self.legible(colour, bg));
