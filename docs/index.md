@@ -78,6 +78,7 @@
 | 0104 | [Let a Face Declare Its Own Uses](changes/0104-let-a-face-declare-its-own-uses.md) | [Plugin System](specs/plugin-system/) | complete | 0060, 0086, 0087, 0097 |
 | 0105 | [Load Once When a Watch Opens](changes/0105-load-once-when-a-watch-opens.md) | [Web Faces](specs/web-faces/) | complete | 0099, 0103 |
 | 0107 | [Draw State in Colour](changes/0107-draw-state-in-colour.md) | [Theming](specs/theming/) | complete | 0055, 0097 |
+| 0108 | [Keep State in a Face's Address](changes/0108-keep-state-in-a-faces-address.md) | [Web Faces](specs/web-faces/) | complete | 0097 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

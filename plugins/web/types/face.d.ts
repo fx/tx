@@ -69,9 +69,16 @@ declare module "tx:web" {
     readonly params: Readonly<Record<string, string>>;
   }
 
-  export function href(args: Args, plugin?: string): string;
+  export type Query = Iterable<readonly [name: string, value: string]>;
 
-  export function navigate(args: Args, options?: { plugin?: string; replace?: boolean }): void;
+  export function href(args: Args, to?: string | { plugin?: string; query?: Query }): string;
+
+  export function navigate(
+    args: Args,
+    options?: { plugin?: string; query?: Query; replace?: boolean; keepScroll?: boolean },
+  ): void;
+
+  export function useQuery(): URLSearchParams;
 
   export function pages(
     routes: Readonly<Record<string, ComponentType<Routed>>>,

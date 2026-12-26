@@ -2,6 +2,7 @@ import type * as Declared from "tx:web";
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,7 +11,7 @@ import {
 import { offer, type Slot } from "./commands.ts";
 import { subscribe } from "./events.ts";
 import { feeding } from "./feed.ts";
-import { go, inside } from "./links.ts";
+import { go, here, inside, Queried, update } from "./links.ts";
 import { drop, living } from "./live.ts";
 import { Notice } from "./notice.tsx";
 import { page } from "./page.ts";
@@ -21,17 +22,33 @@ import { compiled, matched } from "./routes.ts";
 
 const OK = 200;
 
-const href: typeof Declared.href = (args, plugin = page.plugin) => address(args, plugin);
+const href: typeof Declared.href = (args, to = page.plugin) => {
+  if (typeof to === "string") {
+    return address(args, to);
+  }
+  const { plugin = page.plugin, query } = to;
+  return address(args, plugin, query);
+};
 
-const navigate: typeof Declared.navigate = (args, { plugin, replace = false } = {}) => {
-  const to = new URL(href(args, plugin), location.href);
-  if (inside(to)) {
-    go(to, replace);
+const navigate: typeof Declared.navigate = (
+  args,
+  { plugin = page.plugin, query, replace = false, keepScroll = false } = {},
+) => {
+  const to = new URL(address(args, plugin, query), location.href);
+  if (keepScroll && plugin === page.plugin && here(to)) {
+    update();
+  } else if (inside(to)) {
+    go(to, replace, keepScroll);
   } else if (replace) {
     location.replace(to);
   } else {
     location.assign(to);
   }
+};
+
+const useQuery: typeof Declared.useQuery = () => {
+  const text = useContext(Queried);
+  return useMemo(() => new URLSearchParams(text), [text]);
 };
 
 const pages: typeof Declared.pages = (patterns) => {
@@ -81,4 +98,4 @@ const useCommands: typeof Declared.useCommands = (commands) => {
   useLayoutEffect(() => slot.current?.replace(commands), [commands]);
 };
 
-export { events, href, navigate, pages, useCommands, useLive, usePlugins };
+export { events, href, navigate, pages, useCommands, useLive, usePlugins, useQuery };
