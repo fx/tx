@@ -233,11 +233,18 @@ impl Painter<'_> {
         }
     }
 
-    fn drawing(&mut self, drawing: &Drawing, rect: Rect, clip: Clip, inherited: Ink, order: u32) {
+    fn drawing(
+        &mut self,
+        drawing: &Drawing,
+        rect: Rect,
+        clip: Clip,
+        order: u32,
+        ink: impl Fn(Variable) -> Ink,
+    ) {
         for (y, row) in (rect.y..clip.bottom).zip(&drawing.rows) {
             let mut x = rect.x;
             for run in row {
-                let ink = self.theme.paint(run.variable, inherited.bg);
+                let ink = ink(run.variable);
                 let cells = width(&run.text);
                 if self.theme.inverts(run.variable) {
                     let span = clip.visible(Rect {
@@ -387,6 +394,7 @@ impl Painter<'_> {
 
     fn contents(&mut self, node: &Node, room: Room, inherited: Tone, order: u32) {
         let Room { rect, clip, tone } = room;
+        let theme = self.theme;
         let ink = tone.ink;
         let inner = padded(rect, padding(node));
         let within = Room {
@@ -434,11 +442,16 @@ impl Painter<'_> {
                 }
             }
             Content::Grid(grid) => {
-                self.drawing(&grid::drawn(grid, rect.width), rect, clip, ink, order);
+                let drawing = grid::drawn(grid, rect.width);
+                self.drawing(&drawing, rect, clip, order, |variable| {
+                    theme.paint(variable, ink.bg)
+                });
             }
             Content::Interactive(interactive) => {
                 let drawing = self.scene.nodes.draw(interactive, rect.width, rect.height);
-                self.drawing(&drawing, rect, clip, ink, order);
+                self.drawing(&drawing, rect, clip, order, |variable| {
+                    theme.active(variable, ink.bg)
+                });
             }
         }
     }
@@ -519,7 +532,10 @@ impl Painter<'_> {
             right: self.columns,
             bottom: self.rows,
         };
-        self.drawing(cover, whole, clip, canvas, order);
+        let theme = self.theme;
+        self.drawing(cover, whole, clip, order, |variable| {
+            theme.paint(variable, canvas.bg)
+        });
     }
 
     fn owned(&self, line: usize, rect: Rect) -> Vec<Rect> {

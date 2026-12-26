@@ -334,6 +334,21 @@ impl Theme {
     }
 
     #[must_use]
+    pub fn active(&self, variable: Variable, beneath: Option<Color>) -> Ink {
+        let ink = self.paint(variable, beneath);
+        match self.bar() {
+            Some(bar) if self.inverts(variable) && beneath == Some(bar) && ink.bg == Some(bar) => {
+                Ink {
+                    fg: bar,
+                    bg: Some(self.background),
+                    ..ink
+                }
+            }
+            _ => ink,
+        }
+    }
+
+    #[must_use]
     pub fn canvas(&self) -> Ink {
         self.paint(Variable::Content, None)
     }
