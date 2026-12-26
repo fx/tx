@@ -79,6 +79,7 @@
 | 0105 | [Load Once When a Watch Opens](changes/0105-load-once-when-a-watch-opens.md) | [Web Faces](specs/web-faces/) | complete | 0099, 0103 |
 | 0107 | [Draw State in Colour](changes/0107-draw-state-in-colour.md) | [Theming](specs/theming/) | complete | 0055, 0097 |
 | 0108 | [Keep State in a Face's Address](changes/0108-keep-state-in-a-faces-address.md) | [Web Faces](specs/web-faces/) | complete | 0097 |
+| 0109 | [Name a web That Is Too Old](changes/0109-name-a-web-that-is-too-old.md) | [Web Faces](specs/web-faces/) | complete | 0095, 0097, 0100 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

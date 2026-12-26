@@ -1793,6 +1793,8 @@ A local directory is served as it is on disk: edit a file and load the page agai
 
 When a face cannot be loaded or drawn, its page says why, with the file and line where they are known.
 
+If a face imports a name that the running `web` does not offer, the page also says how to get a newer `web`: run `tx update`, then stop `tx web` and start it again. If that does not help, look for a misspelled name. Where the page can tell that a newer `web` is installed already, it says only to start `tx web` again. Safari does not say which module lacks the name, so there the advice also appears when it is one of your own files. A member that is missing only when it is used is not recognised, such as one of `import * as web from "tx:web"` or an option that an older `web` ignores.
+
 ### Links and pages
 
 A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses and the [state they keep](#keep-state-in-the-address), with [values that change elsewhere](#values-that-change-elsewhere), and with [plugins and commands](#plugins-and-commands):
@@ -2445,6 +2447,8 @@ tx web types widgets > types/widgets.d.ts
 For a provider of your own marketplace, name its module instead, such as `"./widgets/widgets.tsx"`.
 
 The declarations are those of what is installed. Print them again after an update of `web`, which may bring another React, or of the provider.
+
+What `tx web types` prints is therefore what your own `web` offers. Somebody else's may be older, so say in your plugin's README which version of the [standard marketplace](#the-standard-marketplace) your face needs. `tx marketplace list` shows the one that is installed. From 1.5.0 on, the version rises whenever `web` gives a face something more. 1.4.0 stayed the same while `web` gained members, so it does not tell what is there.
 
 When the marketplace has screens too, name only the files of faces and `types` in `include`.
 

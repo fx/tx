@@ -1,13 +1,21 @@
 use std::{
+    fmt::Write,
     fs,
     process::{Command, Output},
 };
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::{
     support::{Ran, Sandbox, standard},
     web::{committed, vendored},
 };
 
+const DECLARED: (&str, &str) = (
+    "1.5.0",
+    "6e12c8ec282a92c425dfc4fa394b18c47d57b553890d4138598c00474cf8adf2",
+);
 const LARGEST: usize = 8 * 1024 * 1024;
 const MARK: &str = "\u{feff}";
 const WIDGETS: &str = r#"import type { ReactNode } from "react";
@@ -171,6 +179,25 @@ fn the_declarations_are_printed_unchanged() {
         let unchanged = printed(&sandbox, &[name]) == *text;
         assert!(unchanged, "{name}");
     }
+}
+
+#[test]
+fn the_marketplaces_version_is_the_one_recorded_for_the_printed_declarations() {
+    let (sandbox, _) = Sandbox::with_web();
+    let digest =
+        Sha256::digest(printed(&sandbox, &[]))
+            .iter()
+            .fold(String::new(), |mut text, byte| {
+                write!(text, "{byte:02x}").expect("text");
+                text
+            });
+    let manifest = fs::read(standard().join(".tx/config.json")).expect("the manifest");
+    let manifest: Value = serde_json::from_slice(&manifest).expect("JSON");
+    assert_eq!(
+        (manifest["version"].as_str(), digest.as_str()),
+        (Some(DECLARED.0), DECLARED.1),
+        "If web now gives a face something more, raise `version` in .tx/config.json. Then record that version and the digest of what `tx web types` prints in DECLARED."
+    );
 }
 
 #[test]

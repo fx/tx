@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and `webUses` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses. [Change 0105](../../changes/0105-load-once-when-a-watch-opens.md) implemented `watchFirst` of `useLive`. [Change 0108](../../changes/0108-keep-state-in-a-faces-address.md) implemented `useQuery`, the `query` of `href` and `navigate`, and `keepScroll`.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses. [Change 0105](../../changes/0105-load-once-when-a-watch-opens.md) implemented `watchFirst` of `useLive`. [Change 0108](../../changes/0108-keep-state-in-a-faces-address.md) implemented `useQuery`, the `query` of `href` and `navigate`, and `keepScroll`. [Change 0109](../../changes/0109-name-a-web-that-is-too-old.md) implemented what a page says about an import the running `web` does not offer, and what holds the marketplace's `version` to it.
 
 ## Background
 
@@ -26,6 +26,7 @@ Related specs: [Plugin System](../plugin-system/) owns the manifest, capabilitie
 - A host change a plugin needs MUST therefore be released before the plugin uses it. The pull request that begins to use it MUST raise the range and the `version`, and MUST add to `versions` the last commit of the default branch that supports the earlier range, so an earlier `tx` is still offered that commit under [Updates: Compatible Marketplace Versions](../updates/index.md#compatible-marketplace-versions).
 - A `tx` up to 3.5.0 that does not know a capability the newest manifest declares refuses that manifest before it reads `versions`. It is therefore not offered the earlier commit, and an installation it already has stays at the commit it is at. A later `tx` reads the range and `versions` first and is offered it.
 - An unpinned installation follows the default branch, so every merge publishes. A plugin MUST enter the manifest only once it is usable, and every later merge MUST leave it so.
+- A pull request with which `web` gives a face something it did not have MUST raise the manifest's `version`: a member or an option of `tx:web` or of the global `tx`, a newer React, or a key of a plugin's `web` that it acts on. Validation MUST hold the `version` to the declarations [`tx web types`](#declarations-for-authors) prints, so that they cannot change unnoticed. Such a pull request adds an entry to `versions` only if it also raises the range: an entry with the newest manifest's own range would serve no `tx`.
 - The demonstration marketplace, `plugins/demo`, is a marketplace of its own and MUST NOT be listed in this manifest.
 
 #### Scenario: An earlier tx stays served
@@ -224,6 +225,16 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 - When rendering throws, the page MUST show the message and the components it came through.
 - When a module cannot be loaded, the page MUST show the browser's own message and the first problem found by following the face's static imports, with file, line and column where known: a file that does not parse, JSON included, or is missing, a specifier the page does not offer, a `tx:<plugin>` its plugin does not declare in `uses` or `webUses`, or a provider with no face. The search reads what is installed when it runs, so after an update or an edit it may find something else, or nothing. It follows relative specifiers and the ones the page offers, reads at most 1,000 files, and finds nothing beyond them.
 - When a page fails and the `web` installed is no longer the one that is running, the page MUST also say that `web` was updated and that `tx web` has to be started again.
+- When a face imports a name that a module does not export, and the browser's message says that the module is `tx:web` or one of React's, the page MUST also say that the running `web` does not offer the name, that a newer one may, that `tx update` and starting `tx web` again get it, and that the name may be misspelled. This MUST be shown as well when the message does not say which module it is, as WebKit's does not. The text therefore begins with the condition that the import is from `tx:web` or React: a module of the face's own may lack a name that React does have. It MUST come only once it is known whether `web` was updated, or that this cannot be found out, and MUST give way to the sentence that it was.
+- The browser's message is recognised by its wording, so another wording is shown without that advice. A member that is missing only when it is used, such as one of `import * as web from "tx:web"` or an option an older `web` ignores, is not recognised.
+
+#### Scenario: A face is newer than web
+
+- **GIVEN** a face that imports from `tx:web` a name the running `web` does not offer, with no newer `web` installed
+- **WHEN** its page is opened
+- **THEN** the page shows the browser's message, and says to run `tx update` and start `tx web` again
+- **WHEN** a newer `web` is then installed, the page is loaded again, and the server answers whether `web` was updated
+- **THEN** the page shows the browser's message, and says only that `web` was updated and that `tx web` has to be started again
 
 ### Requests to Other Origins
 
@@ -381,6 +392,10 @@ A web page may send requests to any address, a loopback one included, but the br
 
 A browser counts its six connections to a plain-HTTP server over all its tabs. In a prototype with two streams in each page, the fourth tab showed nothing. With hidden pages holding none, ten tabs loaded in Chromium and held one stream among them. Firefox was tried with the hidden state simulated. A script shared by all tabs would hold one stream too, but it is a second program to serve and to keep fitting the pages that are open.
 
+### Why a Face Does Not Declare Which `web` It Needs
+
+A declared version would be compared with the `web` that is installed, but a page runs the one that was started, and after an update the two differ. Naming `web` among the providers would not do either: it would give the face the reach of `web`, which declares `fetch` as `true`, and the user would have to approve that. A `tx` up to 3.7.0 does not know `webUses` at all. An author who forgets the declaration, or gives too low a version, would still leave the reader with the browser's message, so the page has to explain that message in any case.
+
 ### Trust
 
 Modules in one page share everything, as [Plugin System: Constraints](../plugin-system/index.md#constraints) states. A page holds one face and the providers its plugin uses, so together they are what the user approved for that plugin. All pages share one origin, though, and with it the browser's storage, and any of them can ask the relay in any plugin's name. The plugin named says what a request may reach, not who really asks. The checks of declared capabilities help an author notice a missing declaration; they are not a wall. Installing a plugin with a face, which asks for no approval when `web` is all it declares, is therefore trusting it with everything any served face can reach, with the stored credentials.
@@ -401,7 +416,6 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 
 ## Open Questions
 
-- How should a face say which version of React or `tx:web` it needs, so that it is refused with a reason rather than failing?
 - How should a module that declares `sandbox: true` be served?
 
 ## References
@@ -423,6 +437,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0104: Let a Face Declare Its Own Uses](../../changes/0104-let-a-face-declare-its-own-uses.md)
 - [Change 0105: Load Once When a Watch Opens](../../changes/0105-load-once-when-a-watch-opens.md)
 - [Change 0108: Keep State in a Face's Address](../../changes/0108-keep-state-in-a-faces-address.md)
+- [Change 0109: Name a web That Is Too Old](../../changes/0109-name-a-web-that-is-too-old.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -441,3 +456,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-26 | With `watchFirst`, the first load of `useLive` waits until its watch has opened or failed, for at most 2 seconds | [0105-load-once-when-a-watch-opens](../../changes/0105-load-once-when-a-watch-opens.md) |
 | 2026-12-26 | The custom properties of the theme variables are their colours off the cursor bar | — |
 | 2026-12-26 | A face reads the query of its address with `useQuery` and writes one with `href` and `navigate`, which can keep the scroll position | [0108-keep-state-in-a-faces-address](../../changes/0108-keep-state-in-a-faces-address.md) |
+| 2026-12-26 | A page whose face imports what the running `web` does not offer says how to get a newer one; the marketplace's `version` rises with what `web` gives a face | [0109-name-a-web-that-is-too-old](../../changes/0109-name-a-web-that-is-too-old.md) |

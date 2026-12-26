@@ -6,6 +6,7 @@ import { attend, subscribe } from "./events.ts";
 import { said } from "./failure.ts";
 import { end, renew } from "./life.ts";
 import { follow, Queried } from "./links.ts";
+import { missing } from "./missing.ts";
 import { Notice } from "./notice.tsx";
 import { element, page } from "./page.ts";
 import { listen } from "./palette.tsx";
@@ -59,9 +60,10 @@ try {
   mount(module);
 } catch (error) {
   end();
+  const text = said(error);
   root.render(
-    <Notice text="This page cannot be loaded." detail={said(error)}>
-      <Check modules={true} />
+    <Notice text="This page cannot be loaded." detail={text}>
+      <Check modules={true} needed={missing(text)} />
     </Notice>,
   );
 }
