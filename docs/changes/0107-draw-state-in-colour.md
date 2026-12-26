@@ -1,0 +1,114 @@
+# 0107: Draw State in Colour
+
+## Summary
+
+Draw `positive`, `caution` and `danger` in green, yellow and red in the default theme, in three colours that stay apart from each other and from normal text for people with colour vision deficiency, and keep them legible on the cursor bar. Everything else stays greyscale. Implements the amended [Theming: Default Theme](../specs/theming/index.md#default-theme).
+
+**Spec:** [Theming](../specs/theming/)
+**Status:** complete
+**Depends On:** 0055, 0097
+
+## Motivation
+
+- A plugin names the roles `positive`, `caution` and `danger` so that a reader can tell states apart. The default theme draws all three as normal text, so a failed row looks as healthy as the rows around it.
+- An author who wants the difference to show has to set explicit colours. Roles exist to prevent that: a colour a plugin chose is one the theme can never change.
+- The theme already has a red, a green and a yellow for this, but no role uses them, and the green and the yellow look the same to many people with colour vision deficiency.
+
+## Requirements
+
+### Testing Requirements
+
+This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
+
+- New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both, and the web target MUST be tested through the built bundle in a real browser engine.
+- The distances between the colours MUST be tested for normal vision and for each simulated deficiency, and their contrast on the background, through each highlight and on the cursor bar.
+- The cursor bar rule MUST be tested for every kind of node that draws in its variable's colour, and for a node with a background of its own.
+- Printed output MUST be tested with hues enabled and disabled, without depending on the environment the tests run in.
+- Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
+- Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
+- A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
+- Committed tests MUST NOT be focused, and MUST NOT be ignored without a reason the test tool records.
+- Every new file MUST be classified in `lint/files.toml`.
+- The `mise` validation task MUST pass locally, and CI runs the same task.
+
+Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
+
+### Functional requirements
+
+- The default theme MUST draw state as [Theming: Default Theme](../specs/theming/index.md#default-theme) states, with the colours [Theming: Default Theme Colours](../specs/theming/index.md#default-theme-colours) records.
+- State on the cursor bar MUST be drawn as [Theming: Theme Variables](../specs/theming/index.md#theme-variables) states.
+- The page of a web face MUST carry the new colours in its copy of the theme.
+
+## Design
+
+`positive` takes the hue `green`, `caution` takes `yellow` and `danger` takes `red`, and nothing else about their appearance changes.
+
+The palette's red, green and yellow change with them. No other role names them and a plugin cannot name a palette colour, so nothing else is drawn differently.
+
+| Hue | Before | Now |
+|-----|--------|-----|
+| `red` | `#e06c75` | `#fb5c3d` |
+| `green` | `#98c379` | `#6ed892` |
+| `yellow` | `#e5c07b` | `#f7d710` |
+
+The colours were chosen by simulating each kind of dichromacy, the strongest form of colour vision deficiency, with the matrices of Machado et al. (2009) at full severity, applied to linear RGB. The distance between two simulated colours is CIE76, the plain distance in CIELAB under D65; the results were cross-checked with CIEDE2000, which ranks the two palettes the same way. The smallest distances are:
+
+| Vision | Among the three, before | Among the three, now | With normal and dimmed text, now |
+|--------|-------------------------|----------------------|----------------------------------|
+| Normal | 33 | 73 | 53 |
+| Protanopia | 3 | 30 | 30 |
+| Deuteranopia | 12 | 35 | 23 |
+| Tritanopia | 39 | 60 | 24 |
+
+The previous green and yellow are 3 apart for protanopia, which is hardly visible in a line of text. For deuteranopia the previous green and red are 14 apart, and the green and yellow 12.
+
+The contrast ratios on the background, and through the two highlights laid over it, are:
+
+| Hue | Background | Hover | Selection |
+|-----|------------|-------|-----------|
+| `green` | 10.6:1 | 8.0:1 | 5.6:1 |
+| `yellow` | 13.1:1 | 9.6:1 | 6.6:1 |
+| `red` | 6.0:1 | 4.7:1 | 3.5:1 |
+
+The cursor bar is as light as normal text. On it the green, the yellow and the red would have ratios of 1.2:1, 1.0:1 and 2.1:1, which is not legible. So a variable with a hue takes the theme's background colour there, as the bar's own text does: 12.6:1, 9.4:1 through the hover highlight and 6.5:1 through the selection highlight.
+
+This is one pull request: the theme is shared, and the copy a web face's page carries has to equal it.
+
+### Effects
+
+- A printed grid now carries the terminal's own green, yellow and red where hues are enabled. The shades are the terminal's, so the distances above do not apply to them. Output without hues does not change.
+- A web face that uses `--tx-positive`, `--tx-caution` or `--tx-danger` changes with the marketplace that serves its page.
+
+### Decisions
+
+- **State gets hues.** A glyph or bold text for each state was rejected: a glyph takes room the plugin did not plan for, and bold already means `strong`. This replaces, for these three roles, the decision in 0055 to keep the default greyscale. Every other role stays greyscale.
+- **The palette's own red, green and yellow change.** Keeping them and adding three more colours was rejected: it would leave a palette whose green and yellow look alike, although nothing uses them.
+- **One dark text colour on the cursor bar.** A second, darker palette for the bar was rejected: a dark yellow is hard to tell from a dark red or a dark green, and the bar in a dialog already draws all its text in one colour.
+- **A node's own background decides.** A node that names a role and sets its own background on the bar is not drawn on the bar's colour, so it keeps its hue; one that sets the bar's colour itself is drawn dark.
+- **Colour is not the only sign.** It does not reach everyone: people with total colour blindness, a terminal without hues, or a reader looking at the row under the cursor. The manual tells authors to say the state in words too.
+
+### Non-Goals
+
+- A theme the user selects, a light theme, and a high-contrast setting.
+- Colours for any other role, and bold or glyph cues on these three.
+- How printed grids choose the terminal's named colours, and the order that decides whether hues are printed.
+- `muted` and `content` text a plugin puts on a cursor bar, which looks as it did.
+- Text drawn over a bar that is its sibling in a `layer` rather than its container. It keeps its hue.
+
+## Tasks
+
+- [x] Draw state in colour
+  - [x] Give the three roles their hues and the palette its new red, green and yellow, in the theme and in the copy web faces get, with tests of distance and contrast
+  - [x] Draw a hue on the cursor bar in the background colour, with tests for each kind of node
+  - [x] Test printed output with and without hues, whatever the environment
+  - [x] Amend the Theming and Dialogs specs and the plugin guide
+
+## Open Questions
+
+None.
+
+## References
+
+- Spec: [Theming: Default Theme](../specs/theming/index.md#default-theme), [Theming: Default Theme Colours](../specs/theming/index.md#default-theme-colours)
+- Related changes: [0055-theme-the-application](./0055-theme-the-application.md), whose decision to keep the default greyscale this change replaces for the three state roles; [0097-serve-web-faces](./0097-serve-web-faces.md)
+- [A Physiologically-based Model for Simulation of Color Vision Deficiency](https://doi.org/10.1109/TVCG.2009.113), Machado, Oliveira and Fernandes, 2009
