@@ -340,6 +340,33 @@ fn unnamed_marketplaces_are_neither_fetched_nor_reported() {
 }
 
 #[test]
+fn several_names_keep_the_fixed_order() {
+    let sandbox = Sandbox::new();
+    let server = Server::start();
+    current(&server);
+    for name in ["alpha", "beta", "gamma"] {
+        sandbox.install(name, &borrowed(&files()));
+    }
+    let alpha = sandbox.label("alpha", &sandbox.head("alpha"));
+    let beta = sandbox.label("beta", &sandbox.head("beta"));
+    let reported = format!(
+        "alpha {alpha} (nothing available)\nbeta {beta} (nothing available)\ntx {RUNNING} (nothing available)\n"
+    );
+    let applied = format!(
+        "{reported}alpha: nothing applied\nbeta: nothing applied\ntx: nothing applied\n  tx {RUNNING} is not newer than this tx\n"
+    );
+    for (runs, (mode, out)) in (1..).zip(BOTH.into_iter().zip([reported, applied])) {
+        let arguments = [&["tx", "beta", "alpha"], mode].concat();
+        let (outcome, directories) = recorded(&sandbox, &server, &arguments);
+        assert_eq!((outcome.code, outcome.err.as_str()), (0, ""), "{outcome:?}");
+        assert_eq!(outcome.out, out);
+        let named = [sandbox.checkout("alpha"), sandbox.checkout("beta")];
+        assert_eq!(directories, named);
+        assert_eq!(server.requests().len(), runs);
+    }
+}
+
+#[test]
 fn a_name_that_matches_nothing_is_the_only_error() {
     let sandbox = Sandbox::new();
     let server = Server::start();

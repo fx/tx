@@ -23,6 +23,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests. Each of the following MUST be tested with and without `--dry-run`.
 - A named marketplace MUST be tested with a release lookup that would fail, both with an update available and with nothing to update: the command exits zero and sends no lookup. It MUST be tested beside a marketplace whose remote is gone and one that has moved on, neither of which is fetched.
 - A named marketplace that fails, and a name that matches nothing, MUST be tested to exit non-zero.
+- Several names at once, `tx` among them, MUST be tested to keep the fixed order and to look up the release once.
 - `tx` as a name MUST be tested with a lookup that works and one that fails, with and without a marketplace of that name.
 - Installed marketplaces that cannot be read MUST be tested with `tx` and with another name.
 - A failed lookup without names MUST be tested to exit non-zero.
