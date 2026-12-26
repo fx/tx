@@ -65,7 +65,7 @@ async function* parsed(
       if (closed()) {
         return;
       }
-      if (wanted(event) && !closed()) {
+      if (wanted(event)) {
         yield event;
       }
     }
@@ -80,7 +80,21 @@ export const feeding = (stream: FetchStream, wanted: Wanted): Events => {
     stream.close();
   };
   const body: AsyncIterableIterator<ServerEvent, undefined> = Object.freeze({
-    next: () => found.next(),
+    next: async () => {
+      try {
+        if (!closed) {
+          const step = await found.next();
+          if (!closed) {
+            return step;
+          }
+        }
+      } catch (error) {
+        if (!closed) {
+          throw error;
+        }
+      }
+      return FINISHED;
+    },
     return: () => {
       close();
       return Promise.resolve(FINISHED);

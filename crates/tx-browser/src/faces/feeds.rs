@@ -197,10 +197,23 @@ fn closed(context: &mut Context<'_>) -> Result<(), String> {
         "(async () => { const fed = feed(); const asked = []; const { body, close } = events(fed.stream, ({ data }) => asked.push(data) > 0); fed.give(\"data: a\\n\\ndata: b\\n\\n\"); const { value } = await body.next(); close(); const { done } = await body.next(); return [value.data, done, asked, fed.closed]; })()",
         &json!(["a", true, ["a"], 1]),
     )?;
-    face.is(
-        "(async () => { const fed = feed(); const { body, close } = events(fed.stream, () => { close(); return true; }); fed.give(\"data: a\\n\\ndata: b\\n\\n\"); return [(await body.next()).done, fed.closed]; })()",
-        &json!([true, 1]),
-    )?;
+    for wish in [
+        "close(); return true;",
+        "close(); return false;",
+        "queueMicrotask(close); return true;",
+    ] {
+        face.is(
+            &format!("(async () => {{ const fed = feed(); let asked = 0; const {{ body, close }} = events(fed.stream, () => {{ asked += 1; {wish} }}); fed.give(\"data: a\\n\\ndata: b\\n\\n\"); return [(await body.next()).done, asked, fed.closed]; }})()"),
+            &json!([true, 1, 1]),
+        )
+        .map_err(|error| format!("with {wish} {error}"))?;
+    }
+    for (leave, wanted) in [("", json!("cut")), ("close();", json!(true))] {
+        face.is(
+            &format!("(async () => {{ const {{ promise, reject }} = Promise.withResolvers(); const {{ body, close }} = events({{ ...feed().stream, body: {{ [Symbol.asyncIterator]: () => ({{ next: () => promise }}) }} }}); const pending = body.next(); reject(\"cut\"); {leave} return pending.then(({{ done }}) => done, String); }})()"),
+            &wanted,
+        )?;
+    }
     face.is(
         "(async () => { const { body, close } = events(await tx.fetch({ url: `${at}/silent/pending`, stream: true })); const pending = body.next(); close(); return [(await pending).done, (await body.next()).done]; })()",
         &json!([true, true]),
