@@ -159,7 +159,10 @@ fn a_face_whose_provider_is_not_to_be_had_names_what_leads_to_it_being_served() 
 
     notes.becomes("^99.0.0", "2.0.0", "{}");
     notes.says(
-        "<p>notes cannot run: it uses widgets ^2.0.0, but plugin widgets is refused: marketplace library requires tx ^99.0.0, ",
+        &format!(
+            "<p>notes cannot run: it uses widgets ^2.0.0, but plugin widgets is refused: marketplace library requires tx ^99.0.0, but this is tx {}; run `tx update` for a tx it supports, pin a compatible version with `tx marketplace pin library &#60;ref&#62;`, or set TX_IGNORE_COMPATIBILITY=1 to load it anyway.</p>",
+            env!("CARGO_PKG_VERSION")
+        ),
         None,
     );
     notes.becomes("*", "2.0.0", "{}");

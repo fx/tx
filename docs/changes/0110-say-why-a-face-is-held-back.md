@@ -23,7 +23,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 
 - New observable behavior MUST have automated tests. Coverage does not count TypeScript, so this list names what MUST be tested.
 - `blocked` MUST be tested for a provider that is missing, provides nothing, is outside the range, is refused, is in a cycle or is withheld, and for approvals that cannot be read. A hidden plugin and one that waits for its own approval, with something else missing or not, MUST be tested to be absent.
-- The page MUST be tested against `tx web` for a provider that is missing, refused, outside the range and withheld, and for a plugin that only waits for approval; and the face MUST be tested to be served once what the pages name is done.
+- The page MUST be tested against `tx web` for a provider that is missing, refused, outside the range and withheld, and for a plugin that only waits for approval; and the face MUST be tested to be served once the provider is installed, admitted by the running `tx`, in the range, and approved. Installing and updating a marketplace have tests of their own.
 - The page MUST be tested for a `tx` that does not give `blocked`.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
