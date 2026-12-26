@@ -82,15 +82,15 @@ fn distance(first: Color, second: Color, vision: Matrix) -> f64 {
 }
 
 fn beneath(highlight: Highlight, color: Color) -> Color {
-    let blend = |over: u8, under: u8| {
-        let percent = u16::from(highlight.percent);
-        let mixed = u16::from(over) * percent + u16::from(under) * (100 - percent);
-        u8::try_from((mixed + 50) / 100).expect("a blend of two channels is a channel")
+    let [red, green, blue, alpha] = highlight.rgba().to_be_bytes().map(u16::from);
+    let blend = |over: u16, under: u8| {
+        let mixed = over * alpha + u16::from(under) * (255 - alpha);
+        u8::try_from((mixed + 127) / 255).expect("a blend of two channels is a channel")
     };
     Color::new(
-        blend(highlight.colour.red, color.red),
-        blend(highlight.colour.green, color.green),
-        blend(highlight.colour.blue, color.blue),
+        blend(red, color.red),
+        blend(green, color.green),
+        blend(blue, color.blue),
     )
 }
 
