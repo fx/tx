@@ -15,6 +15,8 @@ const PRINTS: &str = "const files = Array.from({ length: 30 }, (_, at) => [`file
 
 const TABLE: &str = "before\n\u{1b}[1mname\u{1b}[0m      \u{1b}[1msize\u{1b}[0m\na.txt       12\nnotes[2J  3400\n\n\u{1b}[2m2 files\u{1b}[0m\nafter\n";
 
+const COLOURED: &str = "before\n\u{1b}[1mname\u{1b}[0m      \u{1b}[1msize\u{1b}[0m\na.txt       12\n\u{1b}[31mnotes[2J\u{1b}[0m  3400\n\n\u{1b}[2m2 files\u{1b}[0m\nafter\n";
+
 fn installed(source: &str) -> Sandbox {
     let sandbox = Sandbox::new();
     sandbox.marketplace(
@@ -97,10 +99,10 @@ fn piped_output_matches_the_terminal_and_never_repaints() {
     let (_, narrow) = on_terminal(&sandbox, &["tool", "flow"], 20);
     assert_eq!(narrow.lines().count(), 17);
     let (_, table) = on_terminal(&sandbox, &["tool"], 80);
-    assert_eq!(table, TABLE);
+    assert_eq!(table, COLOURED);
     for sequence in escapes(&table) {
         assert!(
-            ["[0", "[1", "[2"].contains(&sequence.as_str()),
+            ["[0", "[1", "[2", "[31"].contains(&sequence.as_str()),
             "{sequence:?}"
         );
     }
@@ -109,17 +111,17 @@ fn piped_output_matches_the_terminal_and_never_repaints() {
 #[test]
 fn the_colour_decision_never_drops_dim_or_bold() {
     let sandbox = installed(PRINTS);
-    for environment in [
-        &[("NO_COLOR", ""), ("FORCE_COLOR", "1")][..],
-        &[("FORCE_COLOR", "1"), ("TERM", "dumb")][..],
-        &[("FORCE_COLOR", "0")][..],
+    for (environment, printed) in [
+        (&[("NO_COLOR", ""), ("FORCE_COLOR", "1")][..], TABLE),
+        (&[("FORCE_COLOR", "1"), ("TERM", "dumb")][..], COLOURED),
+        (&[("FORCE_COLOR", "0")][..], TABLE),
     ] {
         let mut command = sandbox.command(&["tool"]);
         command.envs(environment.iter().copied());
         let output = command.output().expect("tx runs");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            TABLE,
+            printed,
             "{environment:?}"
         );
     }

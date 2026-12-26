@@ -359,6 +359,39 @@ fn an_inverted_container_fills_the_cells_it_has() {
 }
 
 #[test]
+fn state_on_a_cursor_row_is_drawn_in_the_background_colour() {
+    let description = json!({
+        "type": "row",
+        "variable": "cursor",
+        "children": [
+            { "type": "text", "text": "a", "variable": "danger" },
+            { "type": "rule", "vertical": true, "variable": "danger" },
+            { "type": "box", "variable": "danger", "children": [text("b")] },
+            { "type": "spinner", "variable": "danger" },
+            { "type": "grid", "rows": [[{ "text": "c", "variable": "danger" }]] },
+            { "type": "text", "text": "d", "variable": "danger", "bg": "#000000" },
+        ],
+    });
+    let frame = frame(&description, 8, 3);
+    assert_eq!(frame.text(), ["a│┌─┐◐cd", " ││b│", " │└─┘"]);
+    let bar = paint(Variable::Cursor, None);
+    for column in 0..7 {
+        assert_eq!(ink(&frame, column, 0), bar, "column {column}");
+    }
+    assert_eq!(ink(&frame, 3, 1), bar);
+    assert!(
+        frame
+            .lines()
+            .iter()
+            .all(|line| line.colour == THEME.background)
+    );
+    assert_eq!(
+        ink(&frame, 7, 0),
+        paint(Variable::Danger, Some(color("#000000")))
+    );
+}
+
+#[test]
 fn a_box_frame_is_chrome_unless_the_box_sets_its_own() {
     let plain = json!({
         "type": "row",

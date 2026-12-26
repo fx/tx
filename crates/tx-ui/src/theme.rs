@@ -112,6 +112,18 @@ impl Appearance {
         inverse: true,
         ..Self::PLAIN
     };
+    const RED: Self = Self {
+        hue: Some(Hue::Red),
+        ..Self::PLAIN
+    };
+    const GREEN: Self = Self {
+        hue: Some(Hue::Green),
+        ..Self::PLAIN
+    };
+    const YELLOW: Self = Self {
+        hue: Some(Hue::Yellow),
+        ..Self::PLAIN
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,9 +230,9 @@ impl Theme {
         dim: Color::grey(0x8a),
         hues: Hues {
             black: Color::grey(0x3a),
-            red: Color::new(0xe0, 0x6c, 0x75),
-            green: Color::new(0x98, 0xc3, 0x79),
-            yellow: Color::new(0xe5, 0xc0, 0x7b),
+            red: Color::new(0xfb, 0x5c, 0x3d),
+            green: Color::new(0x6e, 0xd8, 0x92),
+            yellow: Color::new(0xf7, 0xd7, 0x10),
             blue: Color::new(0x61, 0xaf, 0xef),
             magenta: Color::new(0xc6, 0x78, 0xdd),
             cyan: Color::new(0x56, 0xb6, 0xc2),
@@ -234,9 +246,9 @@ impl Theme {
             marker: Appearance::DIM,
             muted: Appearance::DIM,
             strong: Appearance::BOLD,
-            positive: Appearance::PLAIN,
-            caution: Appearance::PLAIN,
-            danger: Appearance::PLAIN,
+            positive: Appearance::GREEN,
+            caution: Appearance::YELLOW,
+            danger: Appearance::RED,
         },
         highlights: Highlights {
             hover: Highlight {
@@ -254,6 +266,7 @@ impl Theme {
     pub fn paint(&self, variable: Variable, beneath: Option<Color>) -> Ink {
         let appearance = self.variables.get(variable);
         let colour = match appearance.hue {
+            Some(_) if !appearance.inverse && self.is_bar(beneath) => self.background,
             Some(hue) => self.hues.get(hue),
             None if appearance.dim => self.dim,
             None => self.foreground,
@@ -273,6 +286,10 @@ impl Theme {
         }
     }
 
+    fn is_bar(&self, background: Option<Color>) -> bool {
+        background.is_some() && background == self.paint(Variable::Cursor, None).bg
+    }
+
     #[must_use]
     pub fn canvas(&self) -> Ink {
         self.paint(Variable::Content, None)
@@ -290,7 +307,14 @@ impl Theme {
 
     #[must_use]
     pub fn resolve(&self, inherited: Ink, style: &Style) -> Ink {
-        let base = styled(style).map_or(inherited, |variable| self.paint(variable, inherited.bg));
+        let base = styled(style).map_or(inherited, |variable| {
+            let beneath = if self.inverts(variable) {
+                inherited.bg
+            } else {
+                style.bg.or(inherited.bg)
+            };
+            self.paint(variable, beneath)
+        });
         Ink {
             fg: style.fg.unwrap_or(base.fg),
             bg: style.bg.or(base.bg),

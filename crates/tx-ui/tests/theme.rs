@@ -1,21 +1,97 @@
-use tx_ui::{Appearance, Color, Hue, Ink, Style, Theme, Variable};
+use tx_ui::{Appearance, Color, Highlight, Highlights, Hue, Ink, Style, Theme, Variable};
 
 const THEME: Theme = Theme::DEFAULT;
+
+const STATES: [Variable; 3] = [Variable::Positive, Variable::Caution, Variable::Danger];
 
 fn grey(color: Color) -> bool {
     color.red == color.green && color.green == color.blue
 }
 
-fn luminance(color: Color) -> f64 {
-    let linear = |channel: u8| {
+const NORMAL: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+const PROTANOPIA: Matrix = [
+    [0.152_286, 1.052_583, -0.204_868],
+    [0.114_503, 0.786_281, 0.099_216],
+    [-0.003_882, -0.048_116, 1.051_998],
+];
+
+const DEUTERANOPIA: Matrix = [
+    [0.367_322, 0.860_646, -0.227_968],
+    [0.280_085, 0.672_501, 0.047_413],
+    [-0.011_820, 0.042_940, 0.968_881],
+];
+
+const TRITANOPIA: Matrix = [
+    [1.255_528, -0.076_749, -0.178_779],
+    [-0.078_411, 0.930_809, 0.147_602],
+    [0.004_733, 0.691_367, 0.303_900],
+];
+
+const LINEAR_TO_XYZ: Matrix = [
+    [0.412_456, 0.357_576, 0.180_438],
+    [0.212_673, 0.715_152, 0.072_175],
+    [0.019_334, 0.119_192, 0.950_304],
+];
+
+const D65: [f64; 3] = [0.950_47, 1.0, 1.088_83];
+
+type Matrix = [[f64; 3]; 3];
+
+fn applied(matrix: Matrix, vector: [f64; 3]) -> [f64; 3] {
+    matrix.map(|row| row.iter().zip(vector).map(|(a, b)| a * b).sum())
+}
+
+fn linear(color: Color) -> [f64; 3] {
+    [color.red, color.green, color.blue].map(|channel| {
         let value = f64::from(channel) / 255.0;
         if value <= 0.039_28 {
             value / 12.92
         } else {
             ((value + 0.055) / 1.055).powf(2.4)
         }
+    })
+}
+
+fn luminance(color: Color) -> f64 {
+    let [red, green, blue] = linear(color);
+    0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+
+fn lab(color: Color, vision: Matrix) -> [f64; 3] {
+    let seen = applied(vision, linear(color)).map(|channel| channel.clamp(0.0, 1.0));
+    let [x, y, z] = applied(LINEAR_TO_XYZ, seen);
+    let [white_x, white_y, white_z] = D65;
+    let [x, y, z] = [x / white_x, y / white_y, z / white_z].map(|value| {
+        if value > 216.0 / 24_389.0 {
+            value.cbrt()
+        } else {
+            (value * 24_389.0 / 27.0 + 16.0) / 116.0
+        }
+    });
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+}
+
+fn distance(first: Color, second: Color, vision: Matrix) -> f64 {
+    lab(first, vision)
+        .iter()
+        .zip(lab(second, vision))
+        .map(|(a, b)| (a - b).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+fn beneath(highlight: Highlight, color: Color) -> Color {
+    let blend = |over: u8, under: u8| {
+        let percent = u16::from(highlight.percent);
+        let mixed = u16::from(over) * percent + u16::from(under) * (100 - percent);
+        u8::try_from((mixed + 50) / 100).expect("a blend of two channels is a channel")
     };
-    0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+    Color::new(
+        blend(highlight.colour.red, color.red),
+        blend(highlight.colour.green, color.green),
+        blend(highlight.colour.blue, color.blue),
+    )
 }
 
 fn contrast(first: Color, second: Color) -> f64 {
@@ -64,12 +140,16 @@ fn a_style_naming_a_variable_carries_its_name() {
 }
 
 #[test]
-fn the_default_theme_is_the_greyscale_presentation() {
+fn the_default_theme_is_greyscale_but_for_state() {
     let dim = Appearance {
         dim: true,
         ..Appearance::default()
     };
     let plain = Appearance::default();
+    let hued = |hue| Appearance {
+        hue: Some(hue),
+        ..plain
+    };
     let expected = [
         (Variable::Chrome, dim),
         (Variable::Content, plain),
@@ -89,9 +169,9 @@ fn the_default_theme_is_the_greyscale_presentation() {
                 ..plain
             },
         ),
-        (Variable::Positive, plain),
-        (Variable::Caution, plain),
-        (Variable::Danger, plain),
+        (Variable::Positive, hued(Hue::Green)),
+        (Variable::Caution, hued(Hue::Yellow)),
+        (Variable::Danger, hued(Hue::Red)),
     ];
     for (variable, appearance) in expected {
         assert_eq!(
@@ -100,7 +180,6 @@ fn the_default_theme_is_the_greyscale_presentation() {
             "{}",
             variable.name()
         );
-        assert_eq!(appearance.hue, None);
     }
 }
 
@@ -145,17 +224,117 @@ fn the_default_theme_gives_every_hue_its_own_colour() {
 }
 
 #[test]
-fn nothing_shipped_carries_a_hue() {
+fn only_state_carries_a_hue() {
     let canvas = [THEME.background, THEME.foreground, THEME.dim];
     for variable in Variable::ALL {
         let ink = THEME.paint(variable, None);
-        assert!(canvas.contains(&ink.fg), "{}", variable.name());
+        assert_eq!(
+            canvas.contains(&ink.fg),
+            !STATES.contains(&variable),
+            "{}",
+            variable.name()
+        );
         assert!(
             ink.bg.is_none_or(|bg| canvas.contains(&bg)),
             "{}",
             variable.name()
         );
     }
+}
+
+#[test]
+fn state_stays_legible_on_the_background_and_through_the_highlights() {
+    let Highlights { hover, selection } = THEME.highlights;
+    for variable in STATES {
+        let colour = THEME.paint(variable, None).fg;
+        let through = |highlight| {
+            contrast(
+                beneath(highlight, colour),
+                beneath(highlight, THEME.background),
+            )
+        };
+        assert!(
+            contrast(colour, THEME.background) >= 4.5,
+            "{}",
+            variable.name()
+        );
+        assert!(through(hover) >= 4.5, "{}", variable.name());
+        assert!(through(selection) >= 3.0, "{}", variable.name());
+    }
+}
+
+#[test]
+fn state_stays_apart_from_each_other_and_from_text_in_every_vision() {
+    let states = STATES.map(|variable| THEME.paint(variable, None).fg);
+    for (vision, matrix) in [
+        ("normal vision", NORMAL),
+        ("protanopia", PROTANOPIA),
+        ("deuteranopia", DEUTERANOPIA),
+        ("tritanopia", TRITANOPIA),
+    ] {
+        for (index, state) in states.iter().enumerate() {
+            for other in states
+                .iter()
+                .skip(index + 1)
+                .chain([&THEME.foreground, &THEME.dim])
+            {
+                let apart = distance(*state, *other, matrix);
+                assert!(
+                    apart >= 20.0,
+                    "{state:?} and {other:?} are {apart:.1} apart in {vision}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn state_on_the_cursor_bar_takes_the_background_colour() {
+    let bar = THEME.paint(Variable::Cursor, None).bg;
+    let other = Color::parse("#202020");
+    for variable in STATES {
+        let hue = THEME.paint(variable, None).fg;
+        assert_eq!(
+            THEME.paint(variable, bar),
+            Ink {
+                fg: THEME.background,
+                bg: bar,
+                bold: false,
+            }
+        );
+        assert_eq!(THEME.paint(variable, other).fg, hue);
+    }
+    assert_eq!(THEME.paint(Variable::Muted, bar).fg, THEME.dim);
+    assert_eq!(THEME.paint(Variable::Content, bar).fg, THEME.foreground);
+    let Highlights { hover, selection } = THEME.highlights;
+    assert!(contrast(THEME.background, THEME.foreground) >= 4.5);
+    for highlight in [hover, selection] {
+        let through = contrast(
+            beneath(highlight, THEME.background),
+            beneath(highlight, THEME.foreground),
+        );
+        assert!(through >= 4.5);
+    }
+}
+
+#[test]
+fn a_background_of_its_own_decides_how_state_is_drawn() {
+    let bar = THEME.paint(Variable::Cursor, None);
+    let over = |inherited, bg| {
+        THEME.resolve(
+            inherited,
+            &Style {
+                bg,
+                ..Style::from(Variable::Danger)
+            },
+        )
+    };
+    let black = Color::parse("#000000");
+    assert_eq!(over(bar, None).fg, THEME.background);
+    assert_eq!(over(bar, black).fg, THEME.hues.red);
+    assert_eq!(over(bar, black).bg, black);
+    assert_eq!(over(THEME.canvas(), bar.bg).fg, THEME.background);
+    assert_eq!(over(THEME.canvas(), bar.bg).bg, bar.bg);
 }
 
 #[test]

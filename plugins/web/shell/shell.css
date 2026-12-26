@@ -8,9 +8,9 @@
   --tx-marker: rgb(138 138 138);
   --tx-muted: rgb(138 138 138);
   --tx-strong: rgb(212 212 212);
-  --tx-positive: rgb(212 212 212);
-  --tx-caution: rgb(212 212 212);
-  --tx-danger: rgb(212 212 212);
+  --tx-positive: rgb(110 216 146);
+  --tx-caution: rgb(247 215 16);
+  --tx-danger: rgb(251 92 61);
 }
 
 .tx-notice {
