@@ -589,7 +589,7 @@ mod tests {
         Clock, Identity, Stopping,
         chunk::{CHUNK_BOUND, HELD_CHUNKS},
         exchange::{Accepted, Form, Opening, Place, Said},
-        flow::{Arrival, Flow, Tapped},
+        flow::{Arrival, Flow},
         gzip::{PRESSED_BOUND, noise},
         perform::Post,
         stop::{Stop, refused_while_stopping},
@@ -1142,16 +1142,19 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_cut_its_body_short_is_sent_nothing_of_an_answer_given_on_learning_of_it() {
-        for answer in [empty(), whole(3)] {
+    fn a_client_that_stopped_sending_is_sent_nothing_of_an_answer_given_once_its_body_ended() {
+        let whole_body = ("0\r\n\r\n", Ok(ended()));
+        let cut_body = ("", Err(String::from(UNREAD)));
+        for (answer, (rest, outcome)) in [
+            (empty(), cut_body.clone()),
+            (whole(3), cut_body),
+            (empty(), whole_body.clone()),
+            (whole(3), whole_body),
+        ] {
             let ready: Arc<Mutex<Option<(Accepted, Said)>>> = Arc::default();
             let given = Arc::clone(&ready);
             let (post, arrivals) = Post::notifying(Arc::new(move || {
-                let mut ready = ready.lock().expect("the answer");
-                let learned = |(accepted, _): &mut (Accepted, Said)| {
-                    accepted.tap.as_ref().is_some_and(Tapped::failed)
-                };
-                if let Some((accepted, answer)) = ready.take_if(learned) {
+                if let Some((accepted, answer)) = ready.lock().expect("the answer").take() {
                     accepted.said.send(answer).expect("it is answered");
                 }
             }));
@@ -1159,13 +1162,15 @@ mod tests {
             let mut porter = porter(post, watched);
             porter.reception.held = Reception::default().held;
             run(async {
-                let request = "POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 10\r\n\r\ncut";
-                let (mut client, wire) = wired(request).await;
+                let head = "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n";
+                let (mut client, wire) = wired(format!("{head}3\r\nabc\r\n")).await;
                 let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+                asked(&arrivals, Flow::Part).await;
                 *given.lock().expect("the answer") = Some((accepted, answer));
+                client.write_all(rest.as_bytes()).expect("it is sent");
                 client.shutdown(Shutdown::Write).expect("it stops sending");
                 let ended = asked(&arrivals, Flow::Ended).await;
-                assert_eq!(ended.completion.outcome, Err(String::from(UNREAD)));
+                assert_eq!(ended.completion.outcome, outcome);
                 assert!(given.lock().expect("the answer").is_none());
                 assert_eq!(conversing.await.expect("the connection ends"), b"");
                 let mut sent = String::new();
