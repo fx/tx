@@ -2,10 +2,10 @@
 
 ## Summary
 
-Draw `positive`, `caution` and `danger` in green, yellow and red in the default theme, in three colours that stay apart from each other and from normal text for people with colour vision deficiency, and keep them legible on the cursor bar. Everything else stays greyscale. It takes two pull requests: the first draws a hue on the cursor bar in the background colour, as [Theming: Theme Variables](../specs/theming/index.md#theme-variables) states; the second gives the three roles their colours and amends [Theming: Default Theme](../specs/theming/index.md#default-theme).
+Draw `positive`, `caution` and `danger` in green, yellow and red in the default theme, in three colours that stay apart from each other and from normal text for people with colour vision deficiency, and keep them legible on the cursor bar. Everything else stays greyscale. Implements the amended [Theming: Theme Variables](../specs/theming/index.md#theme-variables) and [Theming: Default Theme](../specs/theming/index.md#default-theme).
 
 **Spec:** [Theming](../specs/theming/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0055, 0097
 
 ## Motivation
@@ -36,7 +36,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ### Functional requirements
 
 - A hue on the cursor bar MUST be drawn as [Theming: Theme Variables](../specs/theming/index.md#theme-variables) states, whichever theme gives it.
-- The default theme MUST draw `positive` in green, `caution` in yellow and `danger` in red, with the colours given under [Design](#design), and every other role in greyscale. The pull request that does so MUST amend [Theming: Default Theme](../specs/theming/index.md#default-theme) and record the colours in [Theming: Default Theme Colours](../specs/theming/index.md#default-theme-colours).
+- The default theme MUST draw state as [Theming: Default Theme](../specs/theming/index.md#default-theme) states, with the colours [Theming: Default Theme Colours](../specs/theming/index.md#default-theme-colours) records.
 - The page of a web face MUST carry the new colours in its copy of the theme.
 
 ## Design
@@ -80,7 +80,7 @@ Whether a hue is on the bar is decided again at every node that is drawn, not on
 
 The work ships as two pull requests, in this order:
 
-1. The rule for the cursor bar. No role of the default theme has a hue yet, so nothing looks different.
+1. The rule for the cursor bar. No role of the default theme has a hue at that point, so nothing looks different.
 2. The hues of the three roles and the new palette colours, together with the copy a web face's page carries, which has to equal the theme.
 
 The rule comes first so that state is legible on the bar from the moment it has a colour.
@@ -99,7 +99,7 @@ All of them come with the second pull request:
 - **A lighter red was rejected.** A red of the same hue that reaches 3:1 through both highlights, such as `#ff6647`, comes closer to the green: 27 instead of 30 for protanopia, and 32 instead of 35 for deuteranopia. Moving it towards orange, such as `#ff6736`, keeps it away from the green but brings it closer to the yellow: 30 instead of 35 for deuteranopia. Dimmed text has nearly the same ratio there as the red chosen.
 - **One dark text colour on the cursor bar.** A second, darker palette for the bar was rejected: a dark yellow is hard to tell from a dark red or a dark green, and the bar in a dialog already draws all its text in one colour.
 - **The nearest background decides.** What counts is the background a node is drawn on: its own, or else that of its closest ancestor that has one. It counts for a node that inherits its variable as for one that names it. Deciding only where the variable is named was rejected: a child with a dark background inside a `danger` cell on the bar would inherit the dark text and be invisible, and a child on the bar's colour inside a `danger` container would keep a hue that is not legible there. A node with the bar's colour as its own background is drawn dark wherever it is.
-- **Colour is not the only sign.** It does not reach everyone: people with total colour blindness, a terminal without hues, or a reader looking at the row under the cursor. The second pull request has the manual tell authors to say the state in words too.
+- **Colour is not the only sign.** It does not reach everyone: people with total colour blindness, a terminal without hues, or a reader looking at the row under the cursor. The manual tells authors to say the state in words too.
 
 ### Non-Goals
 
@@ -114,10 +114,10 @@ All of them come with the second pull request:
 - [x] The cursor bar, one pull request
   - [x] Draw a hue on the cursor bar in the background colour, inherited or not, with tests for each kind of node
   - [x] State the rule in the Theming spec
-- [ ] The colours, one pull request, after the cursor bar
-  - [ ] Give the three roles their hues and the palette its new red, green and yellow, in the theme and in the copy web faces get, with tests of distance and contrast
-  - [ ] Test printed output with and without hues, whatever the environment
-  - [ ] Amend the Theming and Dialogs specs and the plugin guide
+- [x] The colours, one pull request, after the cursor bar
+  - [x] Give the three roles their hues and the palette its new red, green and yellow, in the theme and in the copy web faces get, with tests of distance and contrast
+  - [x] Test printed output with and without hues, whatever the environment
+  - [x] Amend the Theming and Dialogs specs and the plugin guide
 
 ## Open Questions
 

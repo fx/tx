@@ -1385,11 +1385,13 @@ A plugin names what a piece of text is, and the theme decides how it looks. Writ
 | `marker` | A glyph that annotates a row | dimmed |
 | `muted` | De-emphasized content | dimmed |
 | `strong` | Emphasized content | bold |
-| `positive` | A good state | foreground |
-| `caution` | A state that needs attention | foreground |
-| `danger` | A bad state | foreground |
+| `positive` | A good state | green |
+| `caution` | A state that needs attention | yellow |
+| `danger` | A bad state | red |
 
-The default theme is greyscale: a dark canvas, light text, dimmed and bold forms and their inversion, and no hue. There is one theme in `tx` 3.0.0; a plugin cannot change it, read what a variable resolves to, or restyle anything but its own nodes. A variable `tx` does not know is drawn as `content`. For colours that mean nothing as a role, such as a chart or a mark, set `fg`, `bg` and `bold` on your own nodes; those do not follow the theme.
+The default theme is greyscale, a dark canvas and light text with dimmed, bold and inverted forms, except for state: `positive`, `caution` and `danger` have a colour each. There is one theme in `tx` 3.0.0; a plugin cannot change it, read what a variable resolves to, or restyle anything but its own nodes. A variable `tx` does not know is drawn as `content`. For colours that mean nothing as a role, such as a chart or a mark, set `fg`, `bg` and `bold` on your own nodes; those do not follow the theme.
+
+The three state colours are chosen to stay apart from each other and from normal text for people with colour vision deficiency. Do not rely on colour alone: some people see no colour, and a terminal may show none. Say the state in words too, such as `down` or `failed`. On the cursor bar the three take the dark colour of the bar's text, because the colours are not legible there. The nearest background decides: the node's own `bg`, or else the background of the closest node around it that has one. That holds also for a node that inherits the role. So a node on the bar with another `bg` keeps its colour, and a node whose own `bg` is the bar's colour gets the dark text wherever it is.
 
 Text a command prints through [`tx.grid.print`](#grids-and-printing) carries the terminal's own attributes. Whether it carries hues is decided by `tx`, in this order: the request's `colour` member when it is exactly `true` or `false`; `NO_COLOR` set to anything; `FORCE_COLOR` (`0` or `false` off, anything else on); `TERM=dumb`; standard output not being a terminal. A plugin never learns the outcome.
 
@@ -1781,7 +1783,7 @@ A local directory is served as it is on disk: edit a file and load the page agai
 
 - **Arguments.** `args` holds the parts of the address after the plugin's name, decoded. Arguments prove nothing about who opened the page, so show what they name rather than act on it.
 - **Imports.** A face may import `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client`, `tx:web`, the [faces of plugins it names in `uses` or `webUses`](#share-components), and files of its own marketplace by relative path with their extension. Any other library has to be a file in your marketplace.
-- **Styles.** The page links the sheets in `styles` before it shows the face. It adds no layout or reset. It sets the colours of the [default theme](#theming) as custom properties: `--tx-background`, `--tx-foreground` and one for each theme variable, such as `--tx-muted`.
+- **Styles.** The page links the sheets in `styles` before it shows the face. It adds no layout or reset. It sets the colours of the [default theme](#theming) as custom properties: `--tx-background`, `--tx-foreground` and one for each theme variable, such as `--tx-muted`. They are chosen for the dark background, so if your face puts them on a light one, check yourself that they are legible.
 - **Other files.** Pictures, fonts and JSON of your marketplace can be loaded too: `new URL("./logo.svg", import.meta.url).href` is the address of a file beside the module. Pictures from other origins need the [`images`](#pictures-from-the-network) capability. Scripts and requests can go to no other origin.
 - **Exports.** Do not export the name `then`. The page loads the module with a dynamic import, which would take it for a promise.
 

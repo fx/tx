@@ -272,7 +272,22 @@ fn the_demonstration_command_prints_the_rows_its_screen_draws() {
         command(&["print", "fleet", "--colour"], &coloured),
         Ending::Status(0)
     );
-    assert_eq!(*coloured.out.borrow(), out);
+    let hued = coloured.out.borrow().clone();
+    let printed: Vec<String> = stripped(&hued).lines().map(str::to_owned).collect();
+    assert_eq!(printed, TABLE);
+    let mut lines = hued.lines().map(str::to_owned).collect::<Vec<_>>();
+    for (line, code, state) in [
+        (1, 32, "up"),
+        (2, 31, "down"),
+        (3, 32, "up"),
+        (4, 33, "draining"),
+        (5, 32, "up"),
+    ] {
+        let cell = format!("\u{1b}[{code}m{state}\u{1b}[0m");
+        assert!(lines[line].contains(&cell), "{:?}", lines[line]);
+        lines[line] = lines[line].replace(&cell, state);
+    }
+    assert_eq!(lines, out.lines().collect::<Vec<_>>());
     assert_eq!(*piped.err.borrow(), "");
 }
 

@@ -9,7 +9,7 @@
 | [Dialogs](specs/dialogs/) | Host-owned select and input dialogs as promise forms and description nodes, covering type-to-filter, a bounded viewport, sub-dialog columns, per-column multi-select, user-provided options, and the Norton Commander presentation. | active |
 | [Grid](specs/grid/) | Aligned cell layout as a description node, a row-selecting node with row actions, and printing from headless commands, in table and flowed presentations. | active |
 | [Plugin System](specs/plugin-system/) | Isolated TypeScript plugins, the tx plugin API, waiting, headless commands, declared capabilities and approval, origin lists or any origin, remote pictures, streamed responses, accepting HTTP requests, reading installed marketplaces, browser modules, playing sound, capabilities plugins provide to each other, the home screen claim, and marketplaces with their manifest, management, compatibility, and web deployments. | active |
-| [Theming](specs/theming/) | Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output. | active |
+| [Theming](specs/theming/) | Named appearance variables, the highlights laid over the screen, the default Norton Commander theme, greyscale but for the colours of state, and its canvas colours, and colour enablement for printed output. | active |
 | [UI](specs/ui/) | The screen contract and description vocabulary plugins return, drawing, the spinner, cell layout, keys and focus routing, pasting into a screen, pointer input, links, selection and copying, images sized by their proportions and loaded from the network, and the failure screen. | active |
 | [Updates](specs/updates/) | User-invoked updating of marketplaces and the executable, with version labels, pins, compatible-version selection, updates an approved plugin asks for, and automatic checking prohibited. | active |
 | [Web Faces](specs/web-faces/) | The standard marketplace this repository publishes, its launcher, and its server that shows plugins' browser modules as web pages, with addresses, the page, the modules and the global tx a face is given, requests with the server's credentials, updates, and trust. | active |
@@ -77,7 +77,7 @@
 | 0103 | [Say Why Live Updates Are Off](changes/0103-say-why-live-updates-are-off.md) | [Web Faces](specs/web-faces/) | complete | 0099 |
 | 0104 | [Let a Face Declare Its Own Uses](changes/0104-let-a-face-declare-its-own-uses.md) | [Plugin System](specs/plugin-system/) | complete | 0060, 0086, 0087, 0097 |
 | 0105 | [Load Once When a Watch Opens](changes/0105-load-once-when-a-watch-opens.md) | [Web Faces](specs/web-faces/) | complete | 0099, 0103 |
-| 0107 | [Draw State in Colour](changes/0107-draw-state-in-colour.md) | [Theming](specs/theming/) | draft | 0055, 0097 |
+| 0107 | [Draw State in Colour](changes/0107-draw-state-in-colour.md) | [Theming](specs/theming/) | complete | 0055, 0097 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
