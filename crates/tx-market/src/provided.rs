@@ -170,13 +170,19 @@ impl<'a> Assessment<'a> {
 
     fn widened(
         &self,
-        overrides: &[Identity<'_>],
+        run: &[Identity<'_>],
+        asked: &[Identity<'_>],
         covered: Option<&Capabilities>,
     ) -> Option<Capabilities> {
         let covered = covered?;
-        let shown = self.shown(Side::Run, overrides, &mut BTreeSet::new());
-        (!covers(covered, &shown))
-            .then(|| within(&self.reach(Side::Run, overrides), &union(covered, &shown)))
+        let shown = |overrides| self.shown(Side::Run, overrides, &mut BTreeSet::new());
+        if covers(covered, &shown(run)) {
+            return None;
+        }
+        Some(within(
+            &self.reach(Side::Run, run),
+            &union(covered, &shown(asked)),
+        ))
     }
 
     fn web_widened(
@@ -594,7 +600,7 @@ impl<'o, 'a> Graph<'o, 'a> {
                 let web_entry = recorded(approved.web_uses.get(name), provider.marketplace);
                 let run_reach = run_provider
                     .filter(|_| runs)
-                    .and_then(|provider| provider.widened(run, run_entry.as_ref()));
+                    .and_then(|provider| provider.widened(run, web, run_entry.as_ref()));
                 let covered = together(run_reach.clone().or(run_entry), web_entry);
                 let web_reach = web_provider
                     .filter(|_| serves)
