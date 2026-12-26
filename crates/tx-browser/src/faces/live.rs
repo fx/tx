@@ -40,6 +40,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         dropped,
     ),
     (
+        "useLive does not try a watch again that it closed itself, when closing it ends its stream",
+        dismissed,
+    ),
+    (
         "useLive gives up a pending try when the page is hidden, the component goes or the deps change",
         cancelled,
     ),
@@ -88,6 +92,7 @@ const watches: ReturnType<typeof stub>[] = [];
 const renders: unknown[][] = [];
 let thrown = "";
 let act = () => {};
+let ending = false;
 const throwing = () => {
   if (thrown !== "") {
     throw new Error(thrown);
@@ -107,7 +112,14 @@ const stub = (id: string) => {
     made.item = () => controller.enqueue(0);
     made.crash = (error) => controller.error(error);
   } });
-  made.open = () => resolve({ body, close: () => { made.closed += 1; act(); } });
+  const close = () => {
+    made.closed += 1;
+    if (ending) {
+      made.end();
+    }
+    act();
+  };
+  made.open = () => resolve({ body, close });
   return made;
 };
 const watching = (id: string) => () => {
@@ -162,6 +174,7 @@ Object.assign(globalThis, {
   watch: (index = -1) => watches.at(index),
   begun: () => begun.promise,
   renders,
+  ending: () => { ending = true; },
   acting: (next: () => void) => { act = next; },
   throwing: (message: string) => { thrown = message; },
   report: async () => {
@@ -390,6 +403,45 @@ fn dropped(context: &mut Context<'_>) -> Result<(), String> {
     face.step("load().resolve(1)", ["1 -", "a", ""])?;
     face.step("conceal(false)", ["1 -", "aa", "a0"])?;
     face.quiet()
+}
+
+fn dismissed(context: &mut Context<'_>) -> Result<(), String> {
+    for (leave, left, back, returned) in [
+        (
+            "conceal(true)",
+            ["2 -", "aa", "a1"],
+            "conceal(false)",
+            ["2 -", "aaa", "a1 a0"],
+        ),
+        (
+            "set({ mode: \"hidden\" })",
+            ["none", "aa", "a1"],
+            "set({ mode: \"visible\" })",
+            ["2 -", "aaa", "a1 a0"],
+        ),
+        (
+            "set({ mounted: false })",
+            ["none", "aa", "a1"],
+            "set({ mounted: true })",
+            ["- -", "aaa", "a1 a0"],
+        ),
+        (
+            "set({ id: \"b\" })",
+            ["- -", "aab", "a1 b0"],
+            "set({ id: \"a\" })",
+            ["- -", "aaba", "a1 b0 a0"],
+        ),
+    ] {
+        let mut face = open(context)?;
+        face.evaluate("ending()")?;
+        face.step(leave, left)?;
+        face.waits(&[])
+            .map_err(|error| format!("after {leave}: {error}"))?;
+        face.step(back, returned)?;
+        face.waits(&[])?;
+        face.quiet()?;
+    }
+    Ok(())
 }
 
 fn cancelled(context: &mut Context<'_>) -> Result<(), String> {
