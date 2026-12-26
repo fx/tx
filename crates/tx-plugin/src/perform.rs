@@ -535,6 +535,12 @@ impl Post {
         };
         (post, receiver)
     }
+
+    pub(crate) fn notifying(notify: Notify) -> (Self, mpsc::Receiver<Option<Arrival>>) {
+        let (post, receiver) = Self::detached();
+        let notify = Some(notify);
+        (Self { notify, ..post }, receiver)
+    }
 }
 
 fn empty() -> Box<dyn Read + Send> {

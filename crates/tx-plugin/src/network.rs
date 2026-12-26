@@ -483,24 +483,23 @@ impl Talk {
     }
 
     fn poll(&mut self, context: &mut Context<'_>, wire: &Arc<Wire>) -> Heard {
-        match self.said.poll_recv(context) {
-            Poll::Ready(Some(said)) => {
-                wire.hear(said);
-                return Heard::Something;
-            }
-            Poll::Ready(None) => return Heard::Gone,
-            Poll::Pending => {}
-        }
         let pumped = self.pump.as_mut().map(|pump| pump.as_mut().poll(context));
         if let Some(Poll::Ready(whole)) = pumped {
             self.pump = None;
             wire.received(whole);
-            return Heard::Something;
         }
-        if wire.poll_left(context).is_ready() {
+        if self.pump.is_none() && wire.poll_left(context).is_ready() {
             return Heard::Gone;
         }
-        Heard::Nothing
+        match self.said.poll_recv(context) {
+            Poll::Ready(Some(said)) => {
+                wire.hear(said);
+                Heard::Something
+            }
+            Poll::Ready(None) => Heard::Gone,
+            Poll::Pending if matches!(pumped, Some(Poll::Ready(_))) => Heard::Something,
+            Poll::Pending => Heard::Nothing,
+        }
     }
 }
 
@@ -558,9 +557,9 @@ mod tests {
     use std::{
         cell::Cell,
         io::{self, Read, Write},
-        net::{SocketAddr, TcpListener as Plain, TcpStream as Client},
+        net::{Shutdown, SocketAddr, TcpListener as Plain, TcpStream as Client},
         pin::{Pin, pin},
-        sync::{Arc, mpsc},
+        sync::{Arc, Mutex, mpsc},
         task::Poll,
         thread,
         time::Duration,
@@ -582,9 +581,9 @@ mod tests {
         poll_fn, written,
     };
     use crate::{
-        Clock, Identity, Stopping,
+        Clock, Delivery, Identity, Stopping,
         chunk::{CHUNK_BOUND, HELD_CHUNKS},
-        exchange::{Accepted, Form, Opening, Place, Said},
+        exchange::{Accepted, Form, HEAD_BOUND, Opening, Place, Said},
         flow::{Arrival, Flow},
         gzip::{PRESSED_BOUND, noise},
         perform::Post,
@@ -1135,6 +1134,153 @@ mod tests {
             form: Form::Empty(None),
             gzip: false,
         })
+    }
+
+    #[test]
+    fn a_client_that_stopped_sending_is_sent_nothing_of_an_answer_given_once_its_body_ended() {
+        let whole_body = ("0\r\n\r\n", Ok(ended()));
+        let cut_body = ("", Err(String::from(UNREAD)));
+        for (answer, (rest, outcome)) in [
+            (empty(), cut_body.clone()),
+            (whole(3), cut_body),
+            (empty(), whole_body.clone()),
+            (whole(3), whole_body),
+        ] {
+            let ready: Arc<Mutex<Option<(Accepted, Said)>>> = Arc::default();
+            let given = Arc::clone(&ready);
+            let (post, arrivals) = Post::notifying(Arc::new(move || {
+                if let Some((accepted, answer)) = ready.lock().expect("the answer").take() {
+                    accepted.said.send(answer).expect("it is answered");
+                }
+            }));
+            let (_phase, watched) = watch::channel(Phase::Open);
+            let mut porter = porter(post, watched);
+            porter.reception.held = Reception::default().held;
+            run(async {
+                let head = "POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n";
+                let (mut client, wire) = wired(format!("{head}3\r\nabc\r\n")).await;
+                let (conversing, accepted) = conversing(&porter, &arrivals, wire).await;
+                asked(&arrivals, Flow::Part).await;
+                *given.lock().expect("the answer") = Some((accepted, answer));
+                client.write_all(rest.as_bytes()).expect("it is sent");
+                client.shutdown(Shutdown::Write).expect("it stops sending");
+                let ended = asked(&arrivals, Flow::Ended).await;
+                assert_eq!(ended.completion.outcome, outcome);
+                assert!(given.lock().expect("the answer").is_none());
+                assert_eq!(conversing.await.expect("the connection ends"), b"");
+                let mut sent = String::new();
+                client.read_to_string(&mut sent).expect("the end");
+                let over = asked(&arrivals, Flow::Over).await;
+                let how = over.completion.outcome.expect("how it ended").value;
+                assert_eq!((sent.as_str(), how), ("", json!(["over", "left"])));
+            });
+        }
+    }
+
+    #[test]
+    fn a_client_that_left_before_its_answer_was_taken_up_is_sent_nothing_of_it() {
+        let bodied = "POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 3\r\n\r\nabc";
+        let bare = "POST / HTTP/1.1\r\nhost: a\r\ncontent-length: 0\r\n\r\n";
+        for (request, last, answer) in [
+            (bodied, Flow::Ended, empty()),
+            (bodied, Flow::Ended, whole(3)),
+            (bare, Flow::Request, empty()),
+            (bare, Flow::Request, whole(3)),
+        ] {
+            let (post, arrivals) = Post::detached();
+            let (_phase, watched) = watch::channel(Phase::Open);
+            let mut porter = porter(post, watched);
+            porter.reception.held = Reception::default().held;
+            run(async {
+                let (mut client, wire) = wired(request).await;
+                let mut conversing = Box::pin(porter.converse(&wire));
+                let mut told = pin!(asked(&arrivals, last));
+                let told = poll_fn(|context| {
+                    assert!(conversing.as_mut().poll(context).is_pending());
+                    told.as_mut().poll(context)
+                });
+                let accepted = accepted(&porter, told.await.completion.id);
+                client.shutdown(Shutdown::Write).expect("it stops sending");
+                wire.stream().readable().await.expect("its end is noticed");
+                accepted.said.send(answer).expect("it is answered");
+                assert_eq!(conversing.await, b"");
+                drop(wire);
+                let mut sent = String::new();
+                client.read_to_string(&mut sent).expect("the end");
+                let over = asked(&arrivals, Flow::Over).await;
+                let how = over.completion.outcome.expect("how it ended").value;
+                assert_eq!((sent.as_str(), how), ("", json!(["over", "left"])));
+            });
+        }
+    }
+
+    #[test]
+    fn a_client_that_left_after_a_whole_body_leaves_all_of_it_to_the_plugin() {
+        let head = "POST / HTTP/1.1\r\nhost: a\r\n";
+        let sized = "content-length: 9\r\n\r\nabcdefghi";
+        let chunked =
+            "transfer-encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n3\r\nghi\r\n0\r\n\r\n";
+        for (body, parts) in [
+            (sized, ["abcdefghi"].as_slice()),
+            (chunked, ["abc", "def", "ghi"].as_slice()),
+        ] {
+            let (post, arrivals) = Post::detached();
+            let (_phase, watched) = watch::channel(Phase::Open);
+            let mut porter = porter(post, watched);
+            porter.reception.held = Reception::default().held;
+            run(async {
+                let (client, wire) = wired(format!("{head}{body}")).await;
+                client.shutdown(Shutdown::Write).expect("it stops sending");
+                assert_eq!(porter.converse(&wire).await, b"");
+            });
+            let told: Vec<_> = arrivals
+                .try_iter()
+                .flatten()
+                .map(|arrival| (arrival.flow, arrival.completion.outcome))
+                .skip_while(|(flow, _)| *flow == Flow::Request)
+                .collect();
+            let mut expected: Vec<_> = parts
+                .iter()
+                .map(|part| {
+                    let bytes = Some(part.as_bytes().to_vec());
+                    let value = json!({ "text": part });
+                    (Flow::Part, Ok(Delivery { value, bytes }))
+                })
+                .collect();
+            expected.push((Flow::Ended, Ok(ended())));
+            let left = Delivery::value(json!(["over", "left"]));
+            expected.push((Flow::Over, Ok(left)));
+            assert_eq!(told, expected);
+        }
+    }
+
+    #[test]
+    fn a_client_that_left_behind_as_much_as_is_read_ahead_is_sent_its_answer() {
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let porter = porter(post, watched);
+        run(async {
+            let request = "GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n";
+            let further = "x".repeat(HEAD_BOUND);
+            let (mut client, wire) = wired(format!("{request}{further}")).await;
+            client.shutdown(Shutdown::Write).expect("it stops sending");
+            let mut conversing = Box::pin(porter.converse(&wire));
+            while wire.stream().peek(&mut [0]).await.expect("what is left") > 0 {
+                let polled = poll_fn(|context| Poll::Ready(conversing.as_mut().poll(context)));
+                assert!(polled.await.is_pending());
+            }
+            let request = asked(&arrivals, Flow::Request).await;
+            let accepted = accepted(&porter, request.completion.id);
+            accepted.said.send(empty()).expect("it is answered");
+            assert_eq!(conversing.await, b"");
+            drop(wire);
+            let mut sent = String::new();
+            client.read_to_string(&mut sent).expect("the answer");
+            assert!(sent.starts_with("HTTP/1.1 200 OK\r\n"), "{sent}");
+            let over = asked(&arrivals, Flow::Over).await;
+            let how = over.completion.outcome.expect("how it ended").value;
+            assert_eq!(how, json!(["over", "sent"]));
+        });
     }
 
     #[test]
