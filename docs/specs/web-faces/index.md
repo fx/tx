@@ -257,7 +257,7 @@ export function events(stream: FetchStream, wanted?: (event: ServerEvent) => boo
 - When `watch` is given, then whenever the component is mounted and the page is shown, one MUST be open, opening or waiting to be tried again for the current `deps`, so it is called again when the page is shown again or `deps` change; otherwise there MUST be none. One that is no longer wanted MUST be closed at once, or as soon as it has opened. When a wanted one ends or fails, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
 - `watchError` MUST be `undefined` until a wanted `watch` rejects or throws, or what it gave breaks or ends, and then the reason, or an `Error` that says the watch ended when there is none. It MUST stay, through each try and while the page or an `Activity` hides the component, until a later failure of a wanted one replaces it, a wanted one has opened, or `deps` change. One that is no longer wanted MUST NOT change it, whether it opens, fails or is closed. A change of `watchError` MUST NOT itself cause or prevent a load, and `error` and `watchError` MUST NOT affect each other; that a failure of `watch` ends the wait of `watchFirst` with a load is the one exception.
 - With `watchFirst: true` and a `watch`, the load that is due because the component mounts, `deps` change, or the page or an `Activity` shows the component again MUST wait until `watch` has opened or failed, and at most 2 seconds:
-  - When `watch` opens, during the wait or later, `load` MUST be called as for any `watch` that opens, and that call takes the place of the one that waited.
+  - When `watch` opens, during the wait or later, `load` MUST be called as for any `watch` that opens. During the wait, that call takes the place of the one that waited.
   - When `watch` fails during the wait, or the 2 seconds pass, `load` MUST be called at once. A failure after the wait MUST NOT cause a load.
   - `reload` during the wait MUST call `load` at once and end the wait. One called before the hook has started, as in a layout effect of the first render, is part of the load that waits.
   - When the page or an `Activity` hides the component, the component goes or `deps` change, the wait MUST end without a load. For a component that mounts while the page is hidden, the wait MUST begin when the page is shown, with no load before unless `reload` is called.
@@ -274,7 +274,7 @@ export function events(stream: FetchStream, wanted?: (event: ServerEvent) => boo
 #### Scenario: One load for a page that opens
 
 - **GIVEN** a face that calls `useLive` with a `watch` and `watchFirst: true`
-- **WHEN** the face is opened, and later hidden and shown again, and each time `watch` opens within 2 seconds
+- **WHEN** the face is opened, and later hidden and shown again, and each time the first try of `watch` opens within 2 seconds
 - **THEN** `load` is called once each time, after `watch` has opened, and a change after that calls it again
 
 ### Keeping a Page Current

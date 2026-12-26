@@ -852,7 +852,7 @@ changes:
   - id: "0105"
     name: load-once-when-a-watch-opens
     path: changes/0105-load-once-when-a-watch-opens.md
-    description: Give useLive an option with which the first load waits until the watch has opened or failed, for at most 2 seconds, so a page that opens or is shown again loads once and misses no change
+    description: Give useLive an option with which the first load waits until the watch has opened or failed, for at most 2 seconds, so a page that opens or is shown again loads once and misses no change if the watch opens at its first try within that time
     spec: web-faces
     status: complete
     depends_on: ["0099", "0103"]

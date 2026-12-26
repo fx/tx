@@ -2,7 +2,7 @@
 
 ## Summary
 
-Give `useLive` the option `watchFirst`, with which the first load waits until the watch has opened or failed, for at most 2 seconds. A page that opens or is shown again then loads once and misses no change. Implements the amended [Web Faces: Showing What Changes Elsewhere](../specs/web-faces/index.md#showing-what-changes-elsewhere).
+Give `useLive` the option `watchFirst`, with which the first load waits until the watch has opened or failed, for at most 2 seconds. A page that opens or is shown again then loads once and misses no change, if the watch opens at its first try within that time. If not, it loads when the try fails or the time is over, and again when a watch opens later. Implements the amended [Web Faces: Showing What Changes Elsewhere](../specs/web-faces/index.md#showing-what-changes-elsewhere).
 
 **Spec:** [Web Faces](../specs/web-faces/)
 **Status:** complete
@@ -23,6 +23,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - The wait: mounting, then a watch that opens; the page hidden and shown again; an item after each; a watch that rejects and one that throws, a second failure and a later opening; the moment before and at the 2 seconds, then a late opening and a late failure; `reload` during the wait, then an opening and a failure.
 - The end of the wait with no timer left and no load: the page hidden, an Activity hidden, the component gone, other `deps`; a component mounted while the page is hidden; a load that removes its component when the watch fails; a closed watch that hides and shows the page.
 - A Suspense that hides the component while the watch opens, fails or stays silent; `watchFirst` without a `watch`; `events` with status 429 and with 200.
+- `watch` cleared or replaced on the same source while an Activity hides the component, with and without `watchFirst`: the watch it began with is opened again.
 - The existing tests of `useLive` MUST pass with what they assert unchanged.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
@@ -47,7 +48,7 @@ The wait is one timer beside the state `useLive` keeps for its `deps`. It is set
 - **An option, not the default.** Waiting delays the first content by the time the stream takes to open, and faces written before keep their moments of loading.
 - **The wait is bounded.** A server that sends no headers before its first event looks silent though it is healthy, and an empty page is worse than a second load. Rejected: waiting for as long as the watch takes.
 - **The bound is 2 seconds, fixed.** A stream usually opens well within that, and it is short enough to look at an empty page. Rejected: a configurable bound, which each face would have to choose with nothing to go by.
-- **A load follows an opening that comes late.** What changed between the load at 2 seconds and the opening would be missed otherwise.
+- **A load follows an opening that comes after the wait.** What changed between the load at 2 seconds, or at a failure, and the opening would be missed otherwise.
 - **Nothing loads while the page is hidden.** A component mounted there begins its wait when the page is shown, since no watch is open before and that load would be repeated.
 - **The first load goes, not the second.** Rejected: dropping the load that follows the opening, which would miss what changed while the stream was opening.
 
