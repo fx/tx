@@ -60,6 +60,7 @@ fn an_approved_command_lists_and_reads_what_is_installed() {
     assert_eq!(listed[1]["name"], "tools");
     assert_eq!(listed[1]["commit"], commit.as_str());
     assert_eq!(listed[1]["withheld"], Value::Array(Vec::new()));
+    assert_eq!(listed[1]["blocked"], Value::Array(Vec::new()));
     assert_eq!(listed[1]["withheldWeb"], Value::Array(Vec::new()));
     let read = sandbox.run(&["reader", "tools", "r.ts", &commit]);
     assert_eq!(read.out, READER, "{read:?}");

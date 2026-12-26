@@ -186,14 +186,26 @@ const unknown = ({ unread }: Installed, name: string, has: string): readonly str
   ...unread.map((broken) => `Marketplace ${broken.name} may offer it: ${broken.problem}`),
 ];
 
+const named = (list: unknown, name: string): unknown =>
+  listed(list).find((one) => member(one, "plugin") === name);
+
+const stopped = (name: string, blocked: unknown, remedy: string): readonly string[] => {
+  if (blocked === undefined) {
+    return [`${name} is withheld. tx marketplace list says why and what to do.`];
+  }
+  const found = named(blocked, name);
+  if (found === undefined) {
+    return [`${name} is withheld. tx marketplace list says why.`, `To approve it, ${remedy}`];
+  }
+  return [`${name} cannot run: ${text(member(found, "problem"))}.`];
+};
+
 const withheld = ({ name, entry, marketplace }: Plugin): readonly string[] | undefined => {
   const remedy = `run tx marketplace approve ${marketplace.name}`;
   if (marketplace.withheld.includes(name)) {
-    return [`${name} is withheld. tx marketplace list says why.`, `To approve it, ${remedy}`];
+    return stopped(name, member(marketplace, "blocked"), remedy);
   }
-  const held = listed(member(marketplace, "withheldWeb")).find(
-    (one) => member(one, "plugin") === name,
-  );
+  const held = named(member(marketplace, "withheldWeb"), name);
   if (held === undefined) {
     return undefined;
   }

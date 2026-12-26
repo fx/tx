@@ -216,10 +216,18 @@ fn a_face_that_is_not_served_reaches_nothing() {
     let ahead = ahead.replacen('{', r#"{"tx": "^99.0.0", "#, 1);
     fs::write(config, ahead).expect("a marketplace for a later tx");
     refusal(&until("lost", 503), 503, "has a problem");
-    refusal(&until("leaning", 403), 403, "leaning is withheld");
+    refusal(
+        &until("leaning", 403),
+        403,
+        "leaning cannot run: it uses lost ^1.0.0, but plugin lost is refused: ",
+    );
     fs::remove_file(data.join("tx/approvals/vault.json")).expect("one approval is withdrawn");
     refusal(&until("kept", 403), 403, "kept is withheld");
-    refusal(&until("needy", 403), 403, "needy is withheld");
+    refusal(
+        &until("needy", 403),
+        403,
+        "needy cannot run: it uses kept ^1.0.0, but plugin kept of marketplace vault is withheld until approved; ",
+    );
     assert_eq!(web.posted("notes", &request, b"").status, 200);
     fs::remove_file(data.join("tx/approvals/tools.json")).expect("the other is withdrawn");
     refusal(&until("notes", 403), 403, "notes is withheld");

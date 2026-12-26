@@ -298,8 +298,11 @@ impl<'a> Assessment<'a> {
             match &need.provider {
                 Err(unsatisfied) => Some(format!("{asked}, but {}", unsatisfied.describe(used))),
                 Ok(provider) if provider.pending() => Some(format!(
-                    "{asked}, but plugin {} of marketplace {} is withheld until approved; open {} to approve it",
-                    used.name, provider.marketplace, used.name
+                    "{asked}, but plugin {} of marketplace {} is withheld until approved; open {} or run `{}` to approve it",
+                    used.name,
+                    provider.marketplace,
+                    used.name,
+                    approve_with(provider.marketplace)
                 )),
                 Ok(provider) => provider.problem().map(|problem| {
                     format!(

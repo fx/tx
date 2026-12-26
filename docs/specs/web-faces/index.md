@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and `webUses` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses. [Change 0105](../../changes/0105-load-once-when-a-watch-opens.md) implemented `watchFirst` of `useLive`. [Change 0108](../../changes/0108-keep-state-in-a-faces-address.md) implemented `useQuery`, the `query` of `href` and `navigate`, and `keepScroll`. [Change 0109](../../changes/0109-name-a-web-that-is-too-old.md) implemented what a page says about an import the running `web` does not offer, and what holds the marketplace's `version` to it.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses. [Change 0105](../../changes/0105-load-once-when-a-watch-opens.md) implemented `watchFirst` of `useLive`. [Change 0108](../../changes/0108-keep-state-in-a-faces-address.md) implemented `useQuery`, the `query` of `href` and `navigate`, and `keepScroll`. [Change 0109](../../changes/0109-name-a-web-that-is-too-old.md) implemented what a page says about an import the running `web` does not offer, and what holds the marketplace's `version` to it. [Change 0110](../../changes/0110-say-why-a-face-is-held-back.md) implemented what a page says about a plugin that cannot run.
 
 ## Background
 
@@ -115,7 +115,9 @@ A face *uses* the plugins in its own plugin's `uses` and then those in its `webU
 |---|---|---|
 | No plugin of that name, or one with no `web` | 404 | The name |
 | Its marketplace has a `problem` | 503 | The host's reason |
-| The plugin is `withheld` | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
+| The plugin is `withheld`, and `blocked`, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces), names it | 403 | That it cannot run, and the `problem` given there |
+| The plugin is `withheld`, and `blocked` is given but does not name it | 403 | `tx marketplace list`, which says why, and `tx marketplace approve <marketplace>` |
+| The plugin is `withheld`, and the running `tx` gives no `blocked` | 403 | `tx marketplace list`, which says why and what to do |
 | `withheldWeb`, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces), names the plugin | 403 | The `problem` given there, or without one `tx marketplace list` and `tx marketplace approve <marketplace>`; and, when the plugin has an `entry`, that this does not affect `tx <plugin>` |
 | It, or a provider it uses directly or in turn, declares `sandbox: true` | 501 | The plugin that asks to be kept apart |
 | It, or a provider it uses directly or in turn, declares `webUses`, and the running `tx` gives no `withheldWeb` | 501 | The plugin that declares it, and that a `tx` later than the running one is needed |
@@ -129,6 +131,12 @@ A face *uses* the plugins in its own plugin's `uses` and then those in its `webU
 - **GIVEN** a plugin `notes`, approved together with its browser module, with a command, a face and `"webUses": { "widgets": "^1.0.0" }`, and an installed plugin `widgets` that is not approved
 - **WHEN** the user opens `/notes`, approves what the page names, and opens it again
 - **THEN** the first page says how to approve and loads nothing of `widgets`, the second is the face with `tx:widgets` offered, and `tx notes` runs throughout
+
+#### Scenario: A provider is too old
+
+- **GIVEN** an approved plugin `notes` with a face and `"uses": { "widgets": "^2.0.0" }`, and an installed plugin `widgets` whose `provides` gives version 1.0.0
+- **WHEN** the user opens `/notes`
+- **THEN** the page says that `notes` cannot run, which version was found and which marketplace to update, and names no `tx marketplace approve`
 
 ### The Page
 
@@ -438,6 +446,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0105: Load Once When a Watch Opens](../../changes/0105-load-once-when-a-watch-opens.md)
 - [Change 0108: Keep State in a Face's Address](../../changes/0108-keep-state-in-a-faces-address.md)
 - [Change 0109: Name a web That Is Too Old](../../changes/0109-name-a-web-that-is-too-old.md)
+- [Change 0110: Say Why a Face Is Held Back](../../changes/0110-say-why-a-face-is-held-back.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -457,3 +466,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-26 | The custom properties of the theme variables are their colours off the cursor bar | — |
 | 2026-12-26 | A face reads the query of its address with `useQuery` and writes one with `href` and `navigate`, which can keep the scroll position | [0108-keep-state-in-a-faces-address](../../changes/0108-keep-state-in-a-faces-address.md) |
 | 2026-12-26 | A page whose face imports what the running `web` does not offer says how to get a newer one; the marketplace's `version` rises with what `web` gives a face | [0109-name-a-web-that-is-too-old](../../changes/0109-name-a-web-that-is-too-old.md) |
+| 2026-12-26 | The page of a plugin that cannot run gives the reason, and names an approval only where one helps | [0110-say-why-a-face-is-held-back](../../changes/0110-say-why-a-face-is-held-back.md) |

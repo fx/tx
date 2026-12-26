@@ -263,9 +263,7 @@ export const tx = {
 const STATES: &str = r#"import { listing, state } from "./installed.ts";
 import { listed } from "./listed.js";
 tx.command(async ({ args, out }) => {
-  if (args.length > 0) {
-    listed.withheldWeb = [];
-  }
+  Object.assign(listed, JSON.parse(args[0] ?? "{}"));
   const installed = await listing().latest();
   const states = ["plain", "notes", "board", "hidden"].map((name) => {
     const { status, lines = [] } = state(installed, name);
@@ -276,7 +274,7 @@ tx.command(async ({ args, out }) => {
 "#;
 
 #[test]
-fn a_tx_that_does_not_know_web_uses_serves_every_face_that_needs_none() {
+fn a_page_says_no_more_than_the_running_tx_tells() {
     let sandbox = Sandbox::new();
     let own = |name: &str| fs::read_to_string(vendored().join(name)).expect("the source");
     let installed = format!(
@@ -301,8 +299,7 @@ fn a_tx_that_does_not_know_web_uses_serves_every_face_that_needs_none() {
     };
     let hidden = json!([
         403,
-        "hidden is withheld. tx marketplace list says why.",
-        "To approve it, run tx marketplace approve tools"
+        "hidden is withheld. tx marketplace list says why and what to do."
     ]);
     assert_eq!(
         states(&[]),
@@ -319,5 +316,24 @@ fn a_tx_that_does_not_know_web_uses_serves_every_face_that_needs_none() {
             hidden
         ])
     );
-    assert_eq!(states(&["known"]), json!([[200], [200], [200], hidden]));
+    for (members, said) in [
+        (json!({ "withheldWeb": [] }), hidden),
+        (
+            json!({ "withheldWeb": [], "blocked": [] }),
+            json!([
+                403,
+                "hidden is withheld. tx marketplace list says why.",
+                "To approve it, run tx marketplace approve tools"
+            ]),
+        ),
+        (
+            json!({ "withheldWeb": [], "blocked": [{ "plugin": "hidden", "problem": "it uses this, but not that" }] }),
+            json!([403, "hidden cannot run: it uses this, but not that."]),
+        ),
+    ] {
+        assert_eq!(
+            states(&[&members.to_string()]),
+            json!([[200], [200], [200], said])
+        );
+    }
 }

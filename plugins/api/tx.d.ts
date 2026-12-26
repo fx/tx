@@ -359,6 +359,11 @@ interface Plugins {
   readonly open: (name: string) => void;
 }
 
+interface BlockedPlugin {
+  readonly plugin: string;
+  readonly problem: string;
+}
+
 interface WithheldWeb {
   readonly plugin: string;
   readonly problem?: string;
@@ -370,6 +375,7 @@ interface InstalledMarketplace {
   readonly commit?: string;
   readonly manifest?: unknown;
   readonly withheld: readonly string[];
+  readonly blocked: readonly BlockedPlugin[];
   readonly withheldWeb: readonly WithheldWeb[];
   readonly problem?: string;
 }

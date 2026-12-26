@@ -98,10 +98,16 @@ fn told(marketplace: &Marketplace) -> Option<String> {
     })
 }
 
-fn held<'a>(catalog: &'a Catalog, graph: &Graph<'_, 'a>, index: usize) -> (Vec<Value>, Vec<Value>) {
+#[derive(Default)]
+struct Held {
+    withheld: Vec<Value>,
+    blocked: Vec<Value>,
+    web: Vec<Value>,
+}
+
+fn held<'a>(catalog: &'a Catalog, graph: &Graph<'_, 'a>, index: usize) -> Held {
     let marketplace = &catalog.marketplaces[index];
-    let mut withheld = Vec::new();
-    let mut withheld_web = Vec::new();
+    let mut held = Held::default();
     let plugins = marketplace
         .manifest()
         .map_or(&[][..], |manifest| &manifest.plugins);
@@ -113,8 +119,13 @@ fn held<'a>(catalog: &'a Catalog, graph: &Graph<'_, 'a>, index: usize) -> (Vec<V
             marketplace: index,
             plugin,
         };
-        if graph.standing(found) != Standing::Granted {
-            withheld.push(Value::from(plugin.name.clone()));
+        let standing = graph.standing(found);
+        if standing != Standing::Granted {
+            held.withheld.push(Value::from(plugin.name.clone()));
+            if let Standing::Blocked(problem) = standing {
+                held.blocked
+                    .push(json!({ "plugin": plugin.name, "problem": problem }));
+            }
             continue;
         }
         let owner = catalog.owner(&plugin.name);
@@ -123,13 +134,14 @@ fn held<'a>(catalog: &'a Catalog, graph: &Graph<'_, 'a>, index: usize) -> (Vec<V
         }
         match graph.web_standing(found) {
             Standing::Granted => {}
-            Standing::Withheld => withheld_web.push(json!({ "plugin": plugin.name })),
+            Standing::Withheld => held.web.push(json!({ "plugin": plugin.name })),
             Standing::Blocked(problem) => {
-                withheld_web.push(json!({ "plugin": plugin.name, "problem": problem }));
+                held.web
+                    .push(json!({ "plugin": plugin.name, "problem": problem }));
             }
         }
     }
-    (withheld, withheld_web)
+    held
 }
 
 impl Library<'_> {
@@ -165,7 +177,7 @@ impl Library<'_> {
         Ok(listed
             .map(|(index, marketplace)| {
                 let (commit, manifest) = self.described(marketplace);
-                let (withheld, withheld_web) = held(&catalog, &graph, index);
+                let held = held(&catalog, &graph, index);
                 let refusal = offerings[index].refusal.map(str::to_owned);
                 let problem = if marketplace.reachable {
                     let unread = manifest.as_ref().err().cloned();
@@ -180,8 +192,9 @@ impl Library<'_> {
                 let optional = [
                     ("commit", commit.map(Value::from)),
                     ("manifest", manifest.ok()),
-                    ("withheld", Some(Value::from(withheld))),
-                    ("withheldWeb", Some(Value::from(withheld_web))),
+                    ("withheld", Some(Value::from(held.withheld))),
+                    ("blocked", Some(Value::from(held.blocked))),
+                    ("withheldWeb", Some(Value::from(held.web))),
                     ("problem", problem.map(Value::from)),
                 ];
                 for (name, value) in optional {
