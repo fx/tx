@@ -525,9 +525,10 @@ impl Library for Stock {
             serde_json::from_slice(&fs::read(demo().join(".tx/config.json")).expect("a manifest"))
                 .expect("JSON");
         let known = [
-            json!({ "name": "demo", "live": true, "withheld": [], "manifest": manifest }),
-            json!({ "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "manifest": { "plugins": [
+            json!({ "name": "demo", "live": true, "withheld": [], "withheldWeb": [{ "plugin": "away" }], "manifest": manifest }),
+            json!({ "name": "tools", "live": false, "commit": "0123456789", "withheld": ["notes", "board"], "withheldWeb": [{ "plugin": "held", "problem": "p" }], "manifest": { "plugins": [
                 { "name": "notes", "web": "notes.ts" },
+                { "name": "held", "web": "held.ts" },
                 { "name": "chart", "web": { "module": "./chart.ts" } },
                 { "name": "dotted", "web": "ui/./dotted.ts" },
                 { "name": "doubled", "web": { "module": ".//ui//doubled.ts" } },
@@ -535,7 +536,7 @@ impl Library for Stock {
                 { "name": "types", "web": "types.ts" },
                 { "name": "gone", "web": "gone.ts" }
             ] } }),
-            json!({ "name": "broken", "live": false, "withheld": [], "problem": "it is broken" }),
+            json!({ "name": "broken", "live": false, "withheld": [], "withheldWeb": [], "problem": "it is broken" }),
         ];
         Ok(names
             .iter()
@@ -680,6 +681,10 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
     block_on(session.describe());
     let text = session.frame().text();
     assert!(text[1].starts_with("│> demo live "), "{text:?}");
+    assert!(
+        text[1].contains("live browser modules held: away "),
+        "{text:?}"
+    );
     assert!(
         text[2].starts_with("│  tools 0123456 withheld: notes, board"),
         "{text:?}"

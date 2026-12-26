@@ -359,12 +359,18 @@ interface Plugins {
   readonly open: (name: string) => void;
 }
 
+interface WithheldWeb {
+  readonly plugin: string;
+  readonly problem?: string;
+}
+
 interface InstalledMarketplace {
   readonly name: string;
   readonly live: boolean;
   readonly commit?: string;
   readonly manifest?: unknown;
   readonly withheld: readonly string[];
+  readonly withheldWeb: readonly WithheldWeb[];
   readonly problem?: string;
 }
 

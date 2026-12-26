@@ -6,7 +6,7 @@ use std::{
 };
 
 use rustix::fs::OFlags;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{
     approval::Standing,
@@ -98,6 +98,40 @@ fn told(marketplace: &Marketplace) -> Option<String> {
     })
 }
 
+fn held<'a>(catalog: &'a Catalog, graph: &Graph<'_, 'a>, index: usize) -> (Vec<Value>, Vec<Value>) {
+    let marketplace = &catalog.marketplaces[index];
+    let mut withheld = Vec::new();
+    let mut withheld_web = Vec::new();
+    let plugins = marketplace
+        .manifest()
+        .map_or(&[][..], |manifest| &manifest.plugins);
+    for plugin in plugins {
+        if catalog.hidden(marketplace, &plugin.name).is_some() {
+            continue;
+        }
+        let found = Found {
+            marketplace: index,
+            plugin,
+        };
+        if graph.standing(found) != Standing::Granted {
+            withheld.push(Value::from(plugin.name.clone()));
+            continue;
+        }
+        let owner = catalog.owner(&plugin.name);
+        if owner.is_none_or(|(owner, _)| owner.name != marketplace.name) {
+            continue;
+        }
+        match graph.web_standing(found) {
+            Standing::Granted => {}
+            Standing::Withheld => withheld_web.push(json!({ "plugin": plugin.name })),
+            Standing::Blocked(problem) => {
+                withheld_web.push(json!({ "plugin": plugin.name, "problem": problem }));
+            }
+        }
+    }
+    (withheld, withheld_web)
+}
+
 impl Library<'_> {
     fn checkout<'a>(&'a self, path: &'a Path) -> Checkout<'a> {
         Checkout::offline(self.git, path, self.environment)
@@ -121,26 +155,17 @@ impl Library<'_> {
         let catalog = Catalog::read(&self.store, self.environment, self.running)
             .map_err(|_| UNREADABLE.to_owned())?;
         let offerings = catalog.offerings();
-        let records = |marketplace: &str| self.store.approved(marketplace);
+        let records = |marketplace: &str| {
+            self.store
+                .approved(marketplace)
+                .map_err(|_| format!("the approvals of marketplace {marketplace} cannot be read"))
+        };
         let graph = Graph::new(&offerings, &records);
         let listed = catalog.marketplaces.iter().enumerate();
         Ok(listed
             .map(|(index, marketplace)| {
                 let (commit, manifest) = self.described(marketplace);
-                let withheld: Vec<Value> = marketplace
-                    .manifest()
-                    .map_or(&[][..], |manifest| &manifest.plugins)
-                    .iter()
-                    .filter(|plugin| {
-                        let standing = graph.standing(Found {
-                            marketplace: index,
-                            plugin,
-                        });
-                        standing != Standing::Granted
-                            && catalog.hidden(marketplace, &plugin.name).is_none()
-                    })
-                    .map(|plugin| Value::from(plugin.name.clone()))
-                    .collect();
+                let (withheld, withheld_web) = held(&catalog, &graph, index);
                 let refusal = offerings[index].refusal.map(str::to_owned);
                 let problem = if marketplace.reachable {
                     let unread = manifest.as_ref().err().cloned();
@@ -156,6 +181,7 @@ impl Library<'_> {
                     ("commit", commit.map(Value::from)),
                     ("manifest", manifest.ok()),
                     ("withheld", Some(Value::from(withheld))),
+                    ("withheldWeb", Some(Value::from(withheld_web))),
                     ("problem", problem.map(Value::from)),
                 ];
                 for (name, value) in optional {

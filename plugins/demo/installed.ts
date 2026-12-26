@@ -15,10 +15,16 @@ const state = (marketplace: InstalledMarketplace): string => {
   if (marketplace.problem !== undefined) {
     return marketplace.problem;
   }
-  if (marketplace.withheld.length > 0) {
-    return `withheld: ${marketplace.withheld.join(", ")}`;
-  }
-  return "";
+  return [
+    { text: "withheld", names: marketplace.withheld },
+    {
+      text: "browser modules held",
+      names: marketplace.withheldWeb.map(({ plugin }) => plugin),
+    },
+  ]
+    .filter(({ names }) => names.length > 0)
+    .map(({ text, names }) => `${text}: ${names.join(", ")}`)
+    .join("; ");
 };
 
 const version = (marketplace: InstalledMarketplace): string => {
@@ -66,7 +72,9 @@ const plain = (path: string): string =>
     .filter((part) => part !== "" && part !== ".")
     .join("/");
 
-const modules = ({ name, commit, manifest, withheld }: InstalledMarketplace): MarketplaceFile[] => {
+const modules = (marketplace: InstalledMarketplace): MarketplaceFile[] => {
+  const { name, commit, manifest, withheld, withheldWeb } = marketplace;
+  const held = [...withheld, ...withheldWeb.map(({ plugin }) => plugin)];
   const plugins = member(manifest, "plugins");
   if (!Array.isArray(plugins)) {
     return [];
@@ -74,7 +82,7 @@ const modules = ({ name, commit, manifest, withheld }: InstalledMarketplace): Ma
   return plugins.flatMap((plugin: unknown) => {
     const web = member(plugin, "web");
     const path = member(web, "module") ?? web;
-    if (typeof path !== "string" || withheld.includes(String(member(plugin, "name")))) {
+    if (typeof path !== "string" || held.includes(String(member(plugin, "name")))) {
       return [];
     }
     const file: MarketplaceFile = { marketplace: name, path: plain(path) };
