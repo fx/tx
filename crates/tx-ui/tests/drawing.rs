@@ -786,11 +786,10 @@ fn a_background_of_its_own_in_the_colour_beneath_still_clears_and_hides() {
     );
     assert_eq!(
         frame.lines(),
-        [frame_line(
-            rect(0, 0, 10, 3),
-            Corners::SQUARE,
-            vec![rect(0, 2, 10, 1)]
-        )]
+        [Line {
+            colour: THEME.background,
+            ..frame_line(rect(0, 0, 10, 3), Corners::SQUARE, vec![rect(0, 2, 10, 1)])
+        }]
     );
     assert_eq!(frame.edges()[0].shown, [rect(0, 2, 10, 1)]);
 }
