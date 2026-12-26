@@ -1793,7 +1793,7 @@ A local directory is served as it is on disk: edit a file and load the page agai
 
 When a face cannot be loaded or drawn, its page says why, with the file and line where they are known.
 
-If a face imports a name that the running `web` does not offer, the page also says how to get a newer `web`: run `tx update`, then stop `tx web` and start it again. If a newer `web` is installed already, it says only to start `tx web` again. If that does not help, look for a misspelled name. Safari does not say which module lacks the name, so there the advice also appears when it is one of your own files. A member that is missing only when it is used is not recognised, such as one of `import * as web from "tx:web"` or an option that an older `web` ignores.
+If a face imports a name that the running `web` does not offer, the page also says how to get a newer `web`: run `tx update`, then stop `tx web` and start it again. If that does not help, look for a misspelled name. Where the page can tell that a newer `web` is installed already, it says only to start `tx web` again. Safari does not say which module lacks the name, so there the advice also appears when it is one of your own files. A member that is missing only when it is used is not recognised, such as one of `import * as web from "tx:web"` or an option that an older `web` ignores.
 
 ### Links and pages
 
