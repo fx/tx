@@ -103,12 +103,20 @@ const loading = (id: string) => () => {
 const stub = (id: string) => {
   const { promise, resolve, reject: fail } = Promise.withResolvers<unknown>();
   const made = { id, closed: 0, promise, fail, end: () => {}, item: () => {}, crash: (_: unknown) => {}, open: () => {} };
+  let over = false;
   const body = new ReadableStream({ start: (controller) => {
-    made.end = () => controller.close();
-    made.item = () => controller.enqueue(0);
-    made.crash = (error) => controller.error(error);
+    made.end = () => { over = true; controller.close(); };
+    made.item = () => { if (!over) { controller.enqueue(0); } };
+    made.crash = (error) => { over = true; controller.error(error); };
   } });
-  made.open = () => resolve({ body, close: () => { made.closed += 1; act(); } });
+  const close = () => {
+    made.closed += 1;
+    if (!over) {
+      made.end();
+    }
+    act();
+  };
+  made.open = () => resolve({ body, close });
   return made;
 };
 const watching = (id: string) => () => {

@@ -24,6 +24,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         hidden,
     ),
     (
+        "useLive gives no reason for an open watch it closes itself, and does not try that one again",
+        dismissed,
+    ),
+    (
         "useLive has no reason with other deps, and takes none from a watch of earlier ones",
         changed,
     ),
@@ -125,6 +129,46 @@ fn hidden(context: &mut Context<'_>) -> Result<(), String> {
     face.tells("watch(0).open()", ["2 -", "aa", "a1 a0"], "no")?;
     face.waits(&[1000])?;
     face.quiet()
+}
+
+fn dismissed(context: &mut Context<'_>) -> Result<(), String> {
+    const TOLD: &str = "[...new Set(reasons.map(([, reason]) => reason))]";
+    for (leave, left, back, returned) in [
+        (
+            "conceal(true)",
+            ["2 -", "aa", "a1"],
+            "conceal(false)",
+            ["2 -", "aaa", "a1 a0"],
+        ),
+        (
+            "set({ mode: \"hidden\" })",
+            ["none", "aa", "a1"],
+            "set({ mode: \"visible\" })",
+            ["2 -", "aaa", "a1 a0"],
+        ),
+        (
+            "set({ mounted: false })",
+            ["none", "aa", "a1"],
+            "set({ mounted: true })",
+            ["- -", "aaa", "a1 a0"],
+        ),
+        (
+            "set({ id: \"b\" })",
+            ["- -", "aab", "a1 b0"],
+            "set({ id: \"a\" })",
+            ["- -", "aaba", "a1 b0 a0"],
+        ),
+    ] {
+        let mut face = open(context)?;
+        face.step(leave, left)?;
+        face.waits(&[])
+            .map_err(|error| format!("after {leave}: {error}"))?;
+        face.tells(back, returned, "-")?;
+        face.waits(&[])?;
+        face.holds(TOLD, &json!(["-"]))?;
+        face.quiet()?;
+    }
+    Ok(())
 }
 
 fn changed(context: &mut Context<'_>) -> Result<(), String> {
