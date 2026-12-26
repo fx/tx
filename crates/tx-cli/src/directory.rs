@@ -102,7 +102,7 @@ mod tests {
     use std::fs;
 
     use tempfile::TempDir;
-    use tx_market::git::Environment;
+    use tx_market::{approval::Record, git::Environment};
     use tx_plugin::{Grant, Origins, PluginInfo, Value};
     use tx_ui::{Approval, Directory, Launch, Opening};
 
@@ -264,6 +264,35 @@ mod tests {
                 ..Grant::default()
             }
         );
+    }
+
+    #[test]
+    fn a_held_browser_module_leaves_its_screen_open_and_is_approved_with_what_asks() {
+        let data = Data::new(
+            r#"{"plugins": [
+                {"name": "notes", "entry": "index.ts", "web": "index.ts", "webUses": {"widgets": "^1.0.0"}},
+                {"name": "store", "entry": "index.ts", "capabilities": {"storage": true}},
+                {"name": "widgets", "web": "index.ts", "provides": {"version": "1.0.0"}}
+            ]}"#,
+        );
+        let directory = Catalogued(data.environment());
+        assert!(launch_of(directory.open("notes")).is_some());
+        let approval = approval_of(directory.open("store")).expect("store is withheld");
+        assert_eq!(
+            approval.text[1..3],
+            [
+                "  notes",
+                "    its browser module uses widgets ^1.0.0 of marketplace tools, which reaches nothing outside itself",
+            ]
+        );
+        assert_eq!(directory.approve(&approval), Ok(()));
+        let written = fs::read(data.0.path().join("tx/approvals/tools.json")).expect("the record");
+        let record = Record::parse(&written).expect("a record");
+        assert_eq!(
+            record.plugins["notes"].web_uses["widgets"].marketplace,
+            "tools"
+        );
+        assert!(launch_of(directory.open("notes")).is_some());
     }
 
     #[test]

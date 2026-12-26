@@ -1013,3 +1013,40 @@ fn a_plugin_without_an_entry_that_declares_access_asks_for_approval_and_then_ope
         First::Plugin(clock)
     );
 }
+
+#[test]
+fn a_browser_module_that_awaits_approval_holds_back_no_screen_and_is_approved_with_what_asks() {
+    let site = offering(&[(
+        "alpha",
+        json!({ "plugins": [
+            { "name": "notes", "entry": "n.ts", "web": "f.ts", "webUses": { "widgets": "^1.0.0" } },
+            { "name": "store", "entry": "s.ts", "capabilities": { "storage": true } },
+            { "name": "widgets", "web": "w.ts", "provides": { "version": "1.0.0" } }
+        ] }),
+    )]);
+    let ledger = Kept::default();
+    assert_eq!(
+        deployed_first(&site, "?plugin=notes", &ledger).0,
+        First::Plugin(launched("alpha", "n.ts", "notes"))
+    );
+    let (first, deployed) = deployed_first(&site, "?plugin=store", &ledger);
+    let First::Approval(approval) = first else {
+        panic!("the declared access needs approval: {first:?}");
+    };
+    assert_eq!(
+        approval.text[1..3],
+        [
+            "  notes",
+            "    its browser module uses widgets ^1.0.0 of marketplace alpha, which reaches nothing outside itself",
+        ]
+    );
+    assert_eq!(deployed.approve(&approval), Ok(()));
+    let recorded: Value = serde_json::from_str(&ledger.0.borrow()["alpha"]).expect("a record");
+    assert_eq!(
+        recorded,
+        json!({ "plugins": {
+            "notes": { "capabilities": {}, "webUses": { "widgets": { "marketplace": "alpha", "reach": {} } } },
+            "store": { "capabilities": { "storage": true } }
+        } })
+    );
+}

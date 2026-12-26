@@ -60,6 +60,7 @@ fn an_approved_command_lists_and_reads_what_is_installed() {
     assert_eq!(listed[1]["name"], "tools");
     assert_eq!(listed[1]["commit"], commit.as_str());
     assert_eq!(listed[1]["withheld"], Value::Array(Vec::new()));
+    assert_eq!(listed[1]["withheldWeb"], Value::Array(Vec::new()));
     let read = sandbox.run(&["reader", "tools", "r.ts", &commit]);
     assert_eq!(read.out, READER, "{read:?}");
     let compiled = sandbox.run(&["reader", "tools", "part.ts", &commit, "compile"]);
@@ -164,6 +165,60 @@ fn an_approved_command_updates_a_marketplace_and_is_told_what_is_withheld() {
     );
     assert_eq!(head(&shop.clone), next);
     assert_eq!(fs::read_to_string(&approvals).ok(), approved);
+}
+
+const COUNTER: &str =
+    "tx.command((invocation: Invocation) => {\n  invocation.out(\"3 notes\\n\");\n});\n";
+
+#[test]
+fn a_command_goes_on_while_its_browser_module_waits_for_what_only_that_module_uses() {
+    let shop = Shop::new();
+    let base =
+        r#"{"name": "notes", "entry": "n.ts", "web": "f.ts", "capabilities": {"storage": true}"#;
+    let runs = || {
+        let ran = shop.sandbox.run(&["notes"]);
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (Some(0), "3 notes\n", "")
+        );
+    };
+    let listed = |expected: &str| {
+        let list = shop.sandbox.run(&["marketplace", "list"]);
+        assert!(
+            list.out.contains(&format!("  notes{expected}\n")),
+            "{list:?}"
+        );
+    };
+    shop.commit(&format!("{base}}}"), &[("n.ts", COUNTER), ("f.ts", "")]);
+    shop.update("notes");
+    shop.sandbox.approved("notes");
+    runs();
+    listed("");
+
+    let next = shop.commit(
+        &format!(r#"{base}, "webUses": {{"widgets": "^1.0.0"}}}}"#),
+        &[],
+    );
+    assert_eq!(
+        shop.update("notes").parse::<Value>().expect("JSON"),
+        json!({ "commit": next, "moved": true })
+    );
+    runs();
+    listed(
+        " (its browser module cannot be served: it uses widgets ^1.0.0, but no installed plugin is named widgets; install a marketplace whose widgets provides a version in ^1.0.0)",
+    );
+
+    shop.sandbox.marketplace(
+        "ui",
+        r#"{"name": "widgets", "web": "w.ts", "provides": {"version": "1.0.0"}}"#,
+        &[("w.ts", "")],
+    );
+    runs();
+    listed(" (its browser module is withheld until approved: tx marketplace approve notes)");
+
+    shop.sandbox.approved("notes");
+    runs();
+    listed("");
 }
 
 #[test]
