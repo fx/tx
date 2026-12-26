@@ -19,6 +19,7 @@
 - A clone edited by hand: the plugin API reads a cloned marketplace at its installed commit and does not say which marketplace the calling plugin is in. A plugin of the standard marketplace may take what the commit says as what is installed. That this differs in a clone whose tracked files the user edited, which `tx update` refuses to touch as well, is not a finding.
 - Files beside a plugin's entry: a plugin of the standard marketplace finds files of its own beside the `entry` its manifest names. A marketplace that reaches the same file through a symbolic link elsewhere is not supported, and the host offers no way to ask where the link leads, so this is not a finding.
 - What `/-/check/` finds: the answer is a hint shown beside the browser's own message. It follows relative specifiers and the ones the page offers, as a face ordinarily writes them. That it misjudges a spelling no face writes, such as a trailing space or an address of the shell written by hand, is not a finding.
+- Themes other than the default: there is one theme, and other `Theme` values exist only in tests. Frames, titles, rules and outlines are drawn without a fill, so a theme that inverted `chrome` would draw them in the colour they are on, on any background. That no such theme works is not a finding; whoever adds a second theme settles it.
 
 ## tx 3 rules
 
