@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.10.0](https://github.com/fx/tx/compare/v3.9.0...v3.10.0) (2026-12-26)
+
+
+### Features
+
+* **web:** let a face keep state in its address ([#250](https://github.com/fx/tx/issues/250)) ([1428898](https://github.com/fx/tx/commit/142889854fcac27ba3036cc940ad10f4c5eae78f))
+
+
+### Bug Fixes
+
+* **theme:** keep every role legible on the cursor bar ([#248](https://github.com/fx/tx/issues/248)) ([6cfed0a](https://github.com/fx/tx/commit/6cfed0a7f816a51385112ad33d525a6f33f27658))
+* **theme:** keep text and the active row visible on the cursor bar ([#251](https://github.com/fx/tx/issues/251)) ([a28f48a](https://github.com/fx/tx/commit/a28f48a5963ce9fa6a450f40395c084e153f89ba))
+* **ui:** draw an image's placeholder for the background it is on ([#252](https://github.com/fx/tx/issues/252)) ([589fa06](https://github.com/fx/tx/commit/589fa0682db113e311cf119204704269f4925b3d))
+
 ## [3.9.0](https://github.com/fx/tx/compare/v3.8.0...v3.9.0) (2026-12-26)
 
 
