@@ -49,7 +49,7 @@ The wait is one timer beside the state `useLive` keeps for its `deps`. It is set
 - **The wait is bounded.** A server that sends no headers before its first event looks silent though it is healthy, and an empty page is worse than a second load. Rejected: waiting for as long as the watch takes.
 - **The bound is 2 seconds, fixed.** A stream usually opens well within that, and it is short enough to look at an empty page. Rejected: a configurable bound, which each face would have to choose with nothing to go by.
 - **A load follows an opening that comes after the wait.** What changed between the load at 2 seconds, or at a failure, and the opening would be missed otherwise.
-- **Nothing loads by itself while the page is hidden.** A component mounted there begins its wait when the page is shown, since no watch is open before and that load would be repeated. `reload` still loads there.
+- **The wait does not begin while the page is hidden.** A component mounted there begins it when the page is shown, since no watch is open before and a load made earlier would be repeated.
 - **The first load goes, not the second.** Rejected: dropping the load that follows the opening, which would miss what changed while the stream was opening.
 
 ### Non-Goals
