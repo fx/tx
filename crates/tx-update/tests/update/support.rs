@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -455,5 +455,37 @@ impl Git for Failing {
             Some(output) => Ok(output),
             None => SystemGit.carry(directory, arguments, environment, lock),
         }
+    }
+}
+
+#[derive(Default)]
+pub struct Recording(RefCell<BTreeSet<PathBuf>>);
+
+impl Recording {
+    pub fn directories(&self) -> Vec<PathBuf> {
+        self.0.borrow().iter().cloned().collect()
+    }
+}
+
+impl Git for Recording {
+    fn run(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+    ) -> io::Result<Output> {
+        self.0.borrow_mut().insert(directory.to_owned());
+        SystemGit.run(directory, arguments, environment)
+    }
+
+    fn carry(
+        &self,
+        directory: &Path,
+        arguments: &[&OsStr],
+        environment: &Environment,
+        lock: &File,
+    ) -> io::Result<Output> {
+        self.0.borrow_mut().insert(directory.to_owned());
+        SystemGit.carry(directory, arguments, environment, lock)
     }
 }

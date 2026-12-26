@@ -48,7 +48,7 @@ A name is compared with the marketplaces found and with `tx`, the name the execu
 
 ### Decisions
 
-- **Unreadable marketplaces fail every run, also `tx update tx`.** A name selects every item that carries it, and nothing rules out a marketplace named `tx` while the list cannot be read. The executable is still gathered and updated. Rejected: ignoring the failure when only `tx` is named, which could skip a selected marketplace and exit zero.
+- **Unreadable marketplaces fail every run, also `tx update tx`.** A name selects every item that carries it, and nothing rules out a marketplace named `tx` while the list cannot be read. When the executable is in scope, it is still handled as in any other run. Rejected: ignoring the failure when only `tx` is named, which could skip a selected marketplace and exit zero.
 - **Items that are not named are not gathered.** Rejected: gathering them and dropping their failures, which still waits for hosts that cannot be reached.
 - **A named `tx` whose lookup fails still exits non-zero**, also when a marketplace named `tx` was updated. The executable was asked for too.
 
