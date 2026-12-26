@@ -266,6 +266,7 @@ fn state_stays_legible_on_the_background_and_through_the_highlights() {
 #[test]
 fn state_stays_apart_from_each_other_and_from_text_in_every_vision() {
     let states = STATES.map(|variable| THEME.paint(variable, None).fg);
+    let Highlights { hover, selection } = THEME.highlights;
     for (vision, matrix) in [
         ("normal vision", NORMAL),
         ("protanopia", PROTANOPIA),
@@ -283,6 +284,19 @@ fn state_stays_apart_from_each_other_and_from_text_in_every_vision() {
                     apart >= 20.0,
                     "{state:?} and {other:?} are {apart:.1} apart in {vision}"
                 );
+            }
+            for other in states.iter().skip(index + 1) {
+                for highlight in [hover, selection] {
+                    let apart = distance(
+                        beneath(highlight, *state),
+                        beneath(highlight, *other),
+                        matrix,
+                    );
+                    assert!(
+                        apart >= 20.0,
+                        "{state:?} and {other:?} are {apart:.1} apart in {vision} through {highlight:?}"
+                    );
+                }
             }
         }
     }

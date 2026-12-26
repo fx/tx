@@ -21,7 +21,7 @@ Draw `positive`, `caution` and `danger` in green, yellow and red in the default 
 This change MUST satisfy the project's standing testing rules (see [Architecture: Development Conventions](../specs/architecture/index.md#development-conventions), [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) and [Architecture: Continuous Integration](../specs/architecture/index.md#continuous-integration)). CI enforces these as merge gates:
 
 - New observable behavior MUST have automated tests; behavior that differs between the desktop and web targets MUST be tested on both, and the web target MUST be tested through the built bundle in a real browser engine.
-- The distances between the colours MUST be tested for normal vision and for each simulated deficiency, and their contrast on the background, through each highlight and on the cursor bar.
+- The distances between the colours MUST be tested for normal vision and for each simulated deficiency, those among the three states also through each highlight, and their contrast on the background, through each highlight and on the cursor bar.
 - The cursor bar rule MUST be tested for every kind of node that draws in its variable's colour, and for a node with another background of its own.
 - Printed output MUST be tested with hues enabled and disabled, without depending on the environment the tests run in.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
@@ -59,6 +59,8 @@ The colours were chosen by simulating each kind of dichromacy, the strongest for
 | Protanopia | 3 | 30 | 32 |
 | Deuteranopia | 12 | 35 | 23 |
 | Tritanopia | 39 | 60 | 24 |
+
+These distances are taken on the colours themselves. A highlight brings all colours beneath it closer together: the smallest distance among the three is 26 through the hover highlight and 22 through the selection highlight, both for protanopia, but the green comes within 19.6 and 15.9 of normal text for deuteranopia. This is accepted, because a highlight tints everything beneath it alike and is laid only on what the user points at or has selected.
 
 The previous green and yellow are 3 apart for protanopia, which is hardly visible in a line of text. For deuteranopia the previous green and red are 14 apart, and the green and yellow 12.
 

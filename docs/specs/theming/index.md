@@ -123,7 +123,7 @@ A highlight is what the host lays over part of a screen to answer the pointer. I
 
 - The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` in the default foreground, `strong` bold, and `cursor` inverted. State is the one exception: `positive` MUST be drawn in the hue `green`, `caution` in `yellow` and `danger` in `red`.
 - The default theme MUST resolve no hue for any other variable or for a highlight, so a `tx` whose content marks no state draws only its foreground and background, their dimmed and bold forms, their inversion, and those beneath a highlight.
-- The colours of the three states MUST be distinguishable from each other, from the default foreground and from the dimmed colour, for normal vision and for simulated protanopia, deuteranopia and tritanopia, as [Default Theme Colours](#default-theme-colours) measures it.
+- The colours of the three states MUST be distinguishable from each other, from the default foreground and from the dimmed colour, for normal vision and for simulated protanopia, deuteranopia and tritanopia, as [Default Theme Colours](#default-theme-colours) measures it on the colours themselves, without a highlight. Through the hover highlight alone and through the selection highlight alone, the three MUST stay distinguishable from each other by the same measure.
 - The colours of the three states MUST have a contrast ratio of at least 4.5:1 against the background, and MUST keep it through the hover highlight.
 - Every highlight of the default theme MUST be its dimmed colour, at an opacity that leaves text in the default foreground legible through it.
 - The default theme's canvas MUST be greyscale too: a dark background, a light foreground, and a dimmed colour between them, none carrying a hue. Dimmed text MUST remain legible against the background.
@@ -223,7 +223,7 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 
 `black` is a dark grey rather than the background itself, so a theme or a variable that later names it still draws something visible.
 
-`red`, `green` and `yellow` mark state, so they are chosen to stay apart for people with colour vision deficiency. The measure is CIE76, the distance between two colours in CIELAB under D65, after each colour is simulated in linear RGB with the matrices of [Machado et al. (2009)](https://doi.org/10.1109/TVCG.2009.113) at full severity. Each of the three MUST be at least 20 from the other two, from the foreground and from the dimmed colour. The smallest distances are:
+`red`, `green` and `yellow` mark state, so they are chosen to stay apart for people with colour vision deficiency. The measure is CIE76, the distance between two colours in CIELAB under D65, after each colour is simulated in linear RGB with the matrices of [Machado et al. (2009)](https://doi.org/10.1109/TVCG.2009.113) at full severity. The distances are taken on the colours themselves, without a highlight, and each of the three MUST be at least 20 from the other two, from the foreground and from the dimmed colour. The smallest distances are:
 
 | Vision | Among the three | From the foreground and the dimmed colour |
 |--------|-----------------|-------------------------------------------|
@@ -231,6 +231,17 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 | Protanopia | 30 | 32 |
 | Deuteranopia | 35 | 23 |
 | Tritanopia | 60 | 24 |
+
+A highlight is translucent, so it brings all colours beneath it closer together. The three states MUST still be at least 20 from each other through the hover highlight alone and through the selection highlight alone. The smallest distances among the three are:
+
+| Vision | Hover | Selection |
+|--------|-------|-----------|
+| Normal | 66 | 58 |
+| Protanopia | 26 | 22 |
+| Deuteranopia | 30 | 24 |
+| Tritanopia | 56 | 47 |
+
+A highlight also brings state closer to normal text, and there the limit of 20 does not apply. The smallest distance from the foreground and the dimmed colour is 19.6 through the hover highlight and 15.9 through the selection highlight, both between `green` and the foreground for deuteranopia. That is accepted, because a highlight tints everything beneath it alike and is laid only on what the user points at or has selected.
 
 Against the background, `green` has a contrast ratio of about 10.6:1, `yellow` 13.1:1 and `red` 6.0:1. On the cursor bar, which is as light as normal text, they would have 1.2:1, 1.0:1 and 2.1:1, so state is drawn there in the background colour, at about 12.6:1. A second, darker set for the bar would not help: a dark yellow is hard to tell from a dark red or a dark green. The state of the row under the cursor is therefore not shown by colour, and a plugin should say it in words as well.
 
