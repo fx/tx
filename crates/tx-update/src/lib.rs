@@ -16,8 +16,8 @@ pub use release::Releases;
 
 pub const USAGE: &str = "usage: tx update [--dry-run] [<name>...]
 
-Gather every installed marketplace and the tx executable, report what each could move to, and
-apply it. Name items to update only those; --dry-run reports and applies nothing.";
+Gather every installed marketplace and the tx executable, or only the items named, report what
+each could move to, and apply it. --dry-run reports and applies nothing.";
 
 pub fn locate(location: io::Result<PathBuf>) -> Result<PathBuf, String> {
     match location {

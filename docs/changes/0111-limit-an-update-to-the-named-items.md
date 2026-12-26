@@ -2,7 +2,7 @@
 
 ## Summary
 
-`tx update <name>...` gathers only the items it names. It looks up the published version of `tx` only when `tx` is named, and fetches no other marketplace, so an item that was not named cannot decide the exit code. Implements the amended [Updates: The Update Command](../specs/updates/index.md#the-update-command).
+`tx update <name>...` gathers only the items it names. With names given, it looks up the published version of `tx` only when `tx` is one of them and fetches no other marketplace, so an item that was not named cannot decide the exit code. Implements the amended [Updates: The Update Command](../specs/updates/index.md#the-update-command).
 
 **Spec:** [Updates](../specs/updates/)
 **Status:** complete
@@ -42,14 +42,14 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-The names reach the gathering of marketplaces, which reads the list of installed ones from disk and drops those not named before it fetches anything. The executable is gathered only without names or when `tx` is one of them.
+The names reach the gathering of marketplaces, which reads the list of installed ones from disk and, with names given, drops those not named before it fetches anything. The executable is gathered only without names or when `tx` is one of them.
 
 A name is compared with the marketplaces found and with `tx`, the name the executable always has. A failed lookup therefore no longer makes `tx` look like an unknown name. If the marketplaces cannot be read, no name is called unknown, because it may belong to one of them.
 
 ### Decisions
 
 - **Unreadable marketplaces fail every run, also `tx update tx`.** A name selects every item that carries it, and nothing rules out a marketplace named `tx` while the list cannot be read. When the executable is in scope, it is still handled as in any other run. Rejected: ignoring the failure when only `tx` is named, which could skip a selected marketplace and exit zero.
-- **Items that are not named are not gathered.** Rejected: gathering them and dropping their failures, which still waits for hosts that cannot be reached.
+- **With names given, items that are not named are not gathered.** Rejected: gathering them and dropping their failures, which still waits for hosts that cannot be reached.
 - **A named `tx` whose lookup fails still exits non-zero**, also when a marketplace named `tx` was updated. The executable was asked for too.
 
 ### Non-Goals

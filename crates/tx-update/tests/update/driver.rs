@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf};
 
 use crate::support::{
-    MANIFEST, Outcome, RUNNING, Recording, Sandbox, Server, Setup, notes, response,
+    Failing, MANIFEST, Outcome, RUNNING, Recording, Sandbox, Server, Setup, notes, response,
 };
 
 fn files() -> Vec<(&'static str, String)> {
@@ -411,18 +411,18 @@ fn a_named_marketplace_that_fails_exits_non_zero() {
     let server = Server::start();
     unreachable(&server);
     sandbox.install("tools", &borrowed(&files()));
-    fs::remove_dir_all(sandbox.path("remotes/tools.git")).expect("a vanished remote");
+    let failing = Failing {
+        hook: Box::new(|arguments| (arguments[0] == "fetch").then(|| "no route".to_owned())),
+    };
+    let mut setup = Setup::new(&sandbox, &server);
+    setup.git = &failing;
     for mode in BOTH {
-        let outcome = sandbox.update(&server, &named("tools", mode));
-        let err = &outcome.err;
+        let outcome = setup.run(&named("tools", mode));
         assert_eq!(outcome.code, 1, "{outcome:?}");
-        assert!(
-            err.starts_with("tx: tools: cannot fetch its remote: "),
-            "{outcome:?}"
+        assert_eq!(
+            outcome.err,
+            "tx: tools: cannot fetch its remote: no route\n"
         );
-        let errors = err.lines().filter(|line| line.starts_with("tx: ")).count();
-        assert_eq!(errors, 1, "{outcome:?}");
-        assert!(!err.contains("no update item"), "{outcome:?}");
         assert_eq!(outcome.out, "");
     }
     assert_eq!(server.requests(), Vec::<String>::new());
