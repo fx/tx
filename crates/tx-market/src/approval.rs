@@ -217,6 +217,7 @@ pub struct Used {
 pub struct Approved {
     pub capabilities: Capabilities,
     pub uses: BTreeMap<String, Used>,
+    pub web_uses: BTreeMap<String, Used>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -266,12 +267,14 @@ fn shape(capabilities: &Capabilities) -> Value {
     Value::Object(members)
 }
 
-fn entry(approved: &Approved) -> Value {
+fn entry(approved: &Approved) -> Map<String, Value> {
     let mut entry = Map::new();
     entry.insert("capabilities".to_owned(), shape(&approved.capabilities));
-    if !approved.uses.is_empty() {
-        let uses: Map<String, Value> = approved
-            .uses
+    for (key, uses) in [("uses", &approved.uses), ("webUses", &approved.web_uses)] {
+        if uses.is_empty() {
+            continue;
+        }
+        let uses: Map<String, Value> = uses
             .iter()
             .map(|(name, used)| {
                 let mut use_entry = Map::new();
@@ -283,9 +286,9 @@ fn entry(approved: &Approved) -> Value {
                 (name.clone(), Value::Object(use_entry))
             })
             .collect();
-        entry.insert("uses".to_owned(), Value::Object(uses));
+        entry.insert(key.to_owned(), Value::Object(uses));
     }
-    Value::Object(entry)
+    entry
 }
 
 fn used(value: &Value, field: &str) -> Result<Used, String> {
@@ -304,46 +307,90 @@ fn used(value: &Value, field: &str) -> Result<Used, String> {
     })
 }
 
+fn used_entries(value: &Value, field: &str) -> Result<BTreeMap<String, Used>, String> {
+    value
+        .as_object()
+        .ok_or_else(|| format!("{field}: must be an object"))?
+        .iter()
+        .map(|(name, value)| Ok((name.clone(), used(value, &format!("{field}.{name}"))?)))
+        .collect()
+}
+
+fn readable_entries(value: &Value) -> BTreeMap<String, Used> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), used(value, name).ok()?)))
+        .collect()
+}
+
 fn approved_entry(value: &Value, field: &str) -> Result<Approved, String> {
     let declared = capabilities(
         value.get("capabilities").unwrap_or(&Value::Null),
         &format!("{field}.capabilities"),
     )?;
-    let mut uses = BTreeMap::new();
-    if let Some(listed) = value.get("uses") {
-        let listed = listed
-            .as_object()
-            .ok_or_else(|| format!("{field}.uses: must be an object"))?;
-        for (name, value) in listed {
-            uses.insert(name.clone(), used(value, &format!("{field}.uses.{name}"))?);
-        }
-    }
+    let uses = match value.get("uses") {
+        Some(listed) => used_entries(listed, &format!("{field}.uses"))?,
+        None => BTreeMap::new(),
+    };
     Ok(Approved {
         capabilities: canonical(&declared),
         uses,
+        web_uses: value.get("webUses").map_or_default(readable_entries),
     })
 }
 
-fn entries(value: &Value, what: &str) -> Result<BTreeMap<String, Approved>, String> {
-    let plugins = value
+fn web_marker(value: &Value, field: &str) -> Result<bool, String> {
+    match value.get("web") {
+        Some(web) => web
+            .as_bool()
+            .ok_or_else(|| format!("{field}.web: must be a boolean")),
+        None => Ok(false),
+    }
+}
+
+fn asked_entry(plugin: &str, value: &Value) -> Result<Asked, String> {
+    let field = format!("plugins.{plugin}");
+    let web_only = web_marker(value, &field)?;
+    let web_uses = match value.get("webUses") {
+        Some(listed) => used_entries(listed, &format!("{field}.webUses"))?,
+        None => BTreeMap::new(),
+    };
+    let running = if web_only {
+        Approved::default()
+    } else {
+        approved_entry(value, &field)?
+    };
+    Ok(Asked {
+        plugin: plugin.to_owned(),
+        declared: running.capabilities,
+        new: None,
+        uses: restored(running.uses),
+        web: false,
+        web_uses: restored(web_uses),
+        web_only,
+    })
+}
+
+fn asked_entries(value: &Value) -> Result<Vec<Asked>, String> {
+    let plugins: BTreeMap<&String, &Value> = value
         .get("plugins")
         .and_then(Value::as_object)
-        .ok_or_else(|| format!("{what} carries no plugins object"))?;
-    let mut entries = BTreeMap::new();
-    for (name, entry) in plugins {
-        entries.insert(
-            name.clone(),
-            approved_entry(entry, &format!("plugins.{name}"))?,
-        );
-    }
-    Ok(entries)
+        .ok_or_else(|| "the approval carries no plugins object".to_owned())?
+        .iter()
+        .collect();
+    plugins
+        .into_iter()
+        .map(|(plugin, entry)| asked_entry(plugin, entry))
+        .collect()
 }
 
 fn listed(entries: &BTreeMap<String, Approved>) -> Value {
     Value::Object(
         entries
             .iter()
-            .map(|(name, approved)| (name.clone(), entry(approved)))
+            .map(|(name, approved)| (name.clone(), Value::Object(entry(approved))))
             .collect(),
     )
 }
@@ -414,6 +461,8 @@ pub struct Asked {
     pub new: Option<Capabilities>,
     pub uses: Vec<Shown>,
     pub web: bool,
+    pub web_uses: Vec<Shown>,
+    pub web_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,6 +472,7 @@ pub struct User {
     pub uses: String,
     pub provider: String,
     pub reach: Capabilities,
+    pub web: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -595,25 +645,30 @@ const SHARED: &str = "web: its browser module may share a page with other plugin
 fn describe(asked: &Asked, lines: &mut Vec<String>) {
     lines.push(format!("  {}", asked.plugin));
     capability_lines(&asked.declared, asked.new.as_ref(), "    ", lines);
-    for shown in &asked.uses {
+    let run = asked.uses.iter().map(|shown| ("uses", shown));
+    let web = asked
+        .web_uses
+        .iter()
+        .map(|shown| ("its browser module uses", shown));
+    for (uses, shown) in run.chain(web) {
         match &shown.provider {
             Ok(reached) => {
                 let new = if reached.new { NEW } else { "" };
                 if reached.reach.is_empty() {
                     lines.push(format!(
-                        "    uses {} {} of marketplace {}, which reaches nothing outside itself{new}",
+                        "    {uses} {} {} of marketplace {}, which reaches nothing outside itself{new}",
                         shown.name, shown.range, reached.marketplace
                     ));
                 } else {
                     lines.push(format!(
-                        "    uses {} {} of marketplace {}, which can reach:{new}",
+                        "    {uses} {} {} of marketplace {}, which can reach:{new}",
                         shown.name, shown.range, reached.marketplace
                     ));
                     capability_lines(&reached.reach, None, "      ", lines);
                 }
             }
             Err(reason) => lines.push(format!(
-                "    uses {} {}: unsatisfied, so it cannot be approved: {reason}",
+                "    {uses} {} {}: unsatisfied, so it cannot be approved: {reason}",
                 shown.name, shown.range
             )),
         }
@@ -633,6 +688,9 @@ fn user_value(user: &User) -> Value {
     value.insert("uses".to_owned(), Value::from(user.uses.clone()));
     value.insert("provider".to_owned(), Value::from(user.provider.clone()));
     value.insert("reach".to_owned(), shape(&user.reach));
+    if user.web {
+        value.insert("web".to_owned(), Value::Bool(true));
+    }
     Value::Object(value)
 }
 
@@ -646,33 +704,75 @@ fn user_from(value: &Value) -> Result<User, String> {
             .ok_or_else(|| format!("the approval names no {key} for a plugin that uses it"))
     };
     let reach = capabilities(value.get("reach").unwrap_or(&Value::Null), "users.reach")?;
+    let web = web_marker(value, "users")?;
     Ok(User {
         marketplace: text("marketplace")?,
         plugin: text("plugin")?,
         uses: text("uses")?,
         provider: text("provider")?,
         reach: canonical(&reach),
+        web,
     })
 }
 
+fn recorded(shown: &[Shown]) -> BTreeMap<String, Used> {
+    shown
+        .iter()
+        .filter_map(|shown| {
+            let reached = shown.provider.as_ref().ok()?;
+            Some((
+                shown.name.clone(),
+                Used {
+                    marketplace: reached.marketplace.clone(),
+                    reach: reached.reach.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn restored(uses: BTreeMap<String, Used>) -> Vec<Shown> {
+    uses.into_iter()
+        .map(|(name, used)| Shown {
+            name,
+            range: String::new(),
+            provider: Ok(Reached {
+                marketplace: used.marketplace,
+                reach: used.reach,
+                new: false,
+            }),
+        })
+        .collect()
+}
+
 impl Asked {
-    fn approved(&self) -> Approved {
-        Approved {
+    fn grant(&self, record: &mut Record) {
+        let approved = record.plugins.entry(self.plugin.clone()).or_default();
+        if !self.web_only {
+            approved.capabilities = self.declared.clone();
+            approved.uses = recorded(&self.uses);
+        }
+        approved.web_uses = recorded(&self.web_uses);
+    }
+
+    fn value(&self) -> Value {
+        let mut value = entry(&Approved {
             capabilities: self.declared.clone(),
-            uses: self
-                .uses
-                .iter()
-                .filter_map(|shown| {
-                    let reached = shown.provider.as_ref().ok()?;
-                    Some((
-                        shown.name.clone(),
-                        Used {
-                            marketplace: reached.marketplace.clone(),
-                            reach: reached.reach.clone(),
-                        },
-                    ))
-                })
-                .collect(),
+            uses: recorded(&self.uses),
+            web_uses: recorded(&self.web_uses),
+        });
+        if self.web_only {
+            value.retain(|key, _| key == "webUses");
+            value.insert("web".to_owned(), Value::Bool(true));
+        }
+        Value::Object(value)
+    }
+
+    fn label(&self) -> String {
+        if self.web_only {
+            format!("the browser module of {}", self.plugin)
+        } else {
+            self.plugin.clone()
         }
     }
 }
@@ -698,8 +798,13 @@ impl Request {
                     .to_owned(),
             );
             for user in &self.users {
+                let module = if user.web {
+                    "the browser module of "
+                } else {
+                    ""
+                };
                 lines.push(format!(
-                    "  {} of marketplace {}, through {}",
+                    "  {module}{} of marketplace {}, through {}",
                     user.plugin, user.marketplace, user.uses
                 ));
             }
@@ -709,9 +814,7 @@ impl Request {
 
     pub fn grant(&self, record: &mut Record) {
         for asked in &self.plugins {
-            record
-                .plugins
-                .insert(asked.plugin.clone(), asked.approved());
+            asked.grant(record);
         }
     }
 
@@ -733,7 +836,12 @@ impl Request {
                 .get_mut(&user.marketplace)
                 .and_then(|record| record.plugins.get_mut(&user.plugin))
             {
-                approved.uses.insert(
+                let uses = if user.web {
+                    &mut approved.web_uses
+                } else {
+                    &mut approved.uses
+                };
+                uses.insert(
                     user.uses.clone(),
                     Used {
                         marketplace: user.provider.clone(),
@@ -755,24 +863,27 @@ impl Request {
     pub fn names(&self) -> String {
         self.plugins
             .iter()
-            .map(|asked| asked.plugin.as_str())
+            .map(Asked::label)
             .collect::<Vec<_>>()
             .join(", ")
     }
 
     #[must_use]
     pub fn to_value(&self) -> Value {
-        let plugins: BTreeMap<String, Approved> = self
+        let plugins: BTreeMap<String, Value> = self
             .plugins
             .iter()
-            .map(|asked| (asked.plugin.clone(), asked.approved()))
+            .map(|asked| (asked.plugin.clone(), asked.value()))
             .collect();
         let mut value = Map::new();
         value.insert(
             "marketplace".to_owned(),
             Value::from(self.marketplace.clone()),
         );
-        value.insert("plugins".to_owned(), listed(&plugins));
+        value.insert(
+            "plugins".to_owned(),
+            Value::Object(plugins.into_iter().collect()),
+        );
         value.insert(
             "users".to_owned(),
             Value::Array(self.users.iter().map(user_value).collect()),
@@ -785,28 +896,7 @@ impl Request {
             .get("marketplace")
             .and_then(Value::as_str)
             .ok_or_else(|| "the approval names no marketplace".to_owned())?;
-        let plugins = entries(value, "the approval")?
-            .into_iter()
-            .map(|(plugin, approved)| Asked {
-                plugin,
-                declared: approved.capabilities,
-                new: None,
-                uses: approved
-                    .uses
-                    .into_iter()
-                    .map(|(name, used)| Shown {
-                        name,
-                        range: String::new(),
-                        provider: Ok(Reached {
-                            marketplace: used.marketplace,
-                            reach: used.reach,
-                            new: false,
-                        }),
-                    })
-                    .collect(),
-                web: false,
-            })
-            .collect();
+        let plugins = asked_entries(value)?;
         let users = match value.get("users") {
             None => Vec::new(),
             Some(listed) => listed

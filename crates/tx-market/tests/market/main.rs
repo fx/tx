@@ -6,6 +6,7 @@ mod configured;
 mod diamond;
 mod document;
 mod export;
+mod faces;
 mod git;
 mod home;
 mod install;
