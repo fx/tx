@@ -673,10 +673,31 @@ fn patterned(
     page: &mut Page<'_>,
     graphics: Graphics,
     pointer: &Pointer,
-    placed: &str,
+    images: &Images,
 ) -> Result<String, String> {
-    let [first, last] = corners(placed)
-        .ok_or_else(|| format!("the placeholder's area is not read from \"{placed}\""))?;
+    let missing = images
+        .placed
+        .iter()
+        .find(|placed| placed.starts_with("missing.png"))
+        .ok_or_else(|| String::from("no missing picture is placed"))?;
+    let area = corners(missing)
+        .ok_or_else(|| format!("the placeholder's area is not read from \"{missing}\""))?;
+    let started = Instant::now();
+    loop {
+        let shown = pattern(page, graphics, pointer, area);
+        if shown.is_ok() || started.elapsed() > Duration::from_secs(20) {
+            return shown;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn pattern(
+    page: &mut Page<'_>,
+    graphics: Graphics,
+    pointer: &Pointer,
+    [first, last]: [(u16, u16); 2],
+) -> Result<String, String> {
     let (left, top) = pointer.at(first.0, first.1);
     let (right, bottom) = pointer.at(last.0, last.1);
     let session = page.session.clone();
@@ -741,14 +762,12 @@ fn sizing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let waiting = page.images("the held picture to wait in a square", |images| {
         images.placed == before && pictured(images, &loading)
     });
-    let waiting = match waiting {
-        Ok(images) => images,
-        Err(error) => {
-            server.release(server::HELD);
-            return Err(error);
-        }
-    };
+    let checked = waiting.and_then(|images| {
+        let pattern = patterned(&mut page, graphics, &pointer, &images)?;
+        Ok((images, pattern))
+    });
     server.release(server::HELD);
+    let (waiting, pattern) = checked?;
     let after = natively_sized(deployment, screen.size, cell, true);
     let drawn = [
         "drawn",
@@ -761,18 +780,12 @@ fn sizing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let loaded = page.images("the held picture to settle in its proportions", |images| {
         images.placed == after && pictured(images, &drawn)
     })?;
-    let missing = loaded
-        .placed
-        .iter()
-        .find(|placed| placed.starts_with("missing.png"))
-        .ok_or_else(|| String::from("no missing picture is placed"))?;
-    let pattern = patterned(&mut page, graphics, &pointer, missing)?;
     page.close()?;
     Ok(vec![
         format!("a cell of {} by {} pixels", pointer.cell.0, pointer.cell.1),
         format!("while the picture loads: {}", waiting.placed.join("; ")),
-        format!("once it has loaded: {}", loaded.placed.join("; ")),
         pattern,
+        format!("once it has loaded: {}", loaded.placed.join("; ")),
     ])
 }
 
