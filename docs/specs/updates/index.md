@@ -6,7 +6,7 @@
 
 `tx update` is a host command on the desktop. The host owns both kinds of update item: installed marketplace checkouts, whose storage and manifests [Plugin System](../plugin-system/) owns, and the running `tx` executable, which is updated last. Plugins contribute no items to it; one the user approved for `marketplaces` may ask for a single marketplace to be updated, under [Plugin System: Reading Marketplaces](../plugin-system/index.md#reading-marketplaces). The web target has no updates: a web deployment is whatever its publisher deployed.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0058](../../changes/0058-add-updates.md) plans the work, [Change 0087](../../changes/0087-read-installed-marketplaces.md) validating a target before the checkout moves and keeping earlier commits, [Change 0089](../../changes/0089-update-a-marketplace-from-a-plugin.md) updates a plugin asks for, and [Change 0101](../../changes/0101-select-past-unknown-capabilities.md) selecting past a tip that declares what the running `tx` does not know.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0058](../../changes/0058-add-updates.md) plans the work, [Change 0087](../../changes/0087-read-installed-marketplaces.md) validating a target before the checkout moves and keeping earlier commits, [Change 0089](../../changes/0089-update-a-marketplace-from-a-plugin.md) updates a plugin asks for, [Change 0101](../../changes/0101-select-past-unknown-capabilities.md) selecting past a tip that declares what the running `tx` does not know, and [Change 0111](../../changes/0111-limit-an-update-to-the-named-items.md) gathering only the named items.
 
 ## Background
 
@@ -39,21 +39,23 @@ Related specs: [Architecture](../architecture/) owns the command line and the re
 - `tx update` MUST be a host command, under the name [Architecture: Command Line](../architecture/index.md#command-line) reserves for it. As that section requires of every host command, it MUST run without opening a window and MUST NOT require a display. `update` is the whole command: it has no subcommands.
 - The web target MUST NOT offer updating in any form, per [Architecture: Web Target](../architecture/index.md#web-target).
 - Update items are owned by the host. They MUST be exactly every installed marketplace, per [Marketplace Updates](#marketplace-updates), and the running executable, per [Executable Updates](#executable-updates). A plugin MUST NOT be able to add, remove, or change an update item; asking for one marketplace's update changes nothing about what the item does.
-- `tx update` MUST gather every update item, apply everything applicable, and report the outcome.
+- `tx update` MUST gather every update item in scope, apply everything applicable, and report the outcome.
 - `tx update --dry-run` MUST gather and report exactly what `tx update` would gather, and MUST NOT apply anything.
 - Gathering is identical in both modes and MAY contact a remote, because learning what is available is what gathering is. What it MUST NOT do — in either mode — is change anything installed: gathering MUST NOT move, replace, or delete a checkout or an executable, and MUST NOT record an approval. Bookkeeping a gather writes in order to answer the question, such as a repository's remote-tracking refs and the objects behind them, is not a change to anything installed.
-- `tx update` MUST accept optional positional arguments naming items to update. With none, every gathered item is in scope. With one or more, only items whose names match are in scope, and a name matching no gathered item MUST be reported as an error. Names are matched exactly; a name carried by more than one item selects every item that carries it, which is the case for a marketplace the user named `tx`.
-- Gathering and applying MUST both run in one fixed order: every installed marketplace, in marketplace name order, and then the executable, last. The executable is replaced last so that a failure replacing it leaves the marketplaces already updated, and a failed self-update cannot strand them. Replacing the executable does not affect the running process, which keeps executing the file it started from.
+- `tx update` MUST accept optional positional arguments naming items to update. With none, every item is in scope. With one or more, only items whose names match are in scope. Names are matched exactly; a name carried by more than one item selects every item that carries it, which is the case for a marketplace the user named `tx`.
+- An item that is not in scope MUST NOT be gathered, reported, or applied: with names given, the published version MUST NOT be looked up unless `tx` is one of them, and a marketplace that is not named MUST NOT be fetched. The state of such an item therefore cannot make the command exit non-zero.
+- A name that no item carries MUST be reported as an error and MUST make the command exit non-zero. The executable carries the name `tx` also when its published version cannot be looked up. Where the installed marketplaces cannot be read, which names they carry is unknown, so that failure MUST be reported and no name MUST be reported as carried by nothing.
+- Gathering and applying MUST both run in one fixed order: every marketplace in scope, in marketplace name order, and then the executable, last. The executable is replaced last so that a failure replacing it leaves the marketplaces already updated, and a failed self-update cannot strand them. Replacing the executable does not affect the running process, which keeps executing the file it started from.
 - Applying MUST be sequential. Two items MUST NOT be applied concurrently, because an update's output belongs to a user reading one thing at a time.
 - Applying one item MUST end in exactly one of three ways, and each MUST be reported: it was applied, nothing was applied, or applying it failed. Applying nothing is not a failure and MUST NOT change the exit code — it is the answer for an item that turned out to be current by the time it was asked, or that was declined for a reason needing no action from anyone. A refusal the user has to resolve MUST be a failure instead, so the command exits non-zero while something is outstanding.
 - Every gathered item MUST be reported with its name, its current version label, and either the version label it would move to or an indication that nothing is available. An item MAY carry one line of detail, which MUST be reported as it is.
 - An item that is already current MUST still be reported, so `tx update --dry-run` answers "is anything out of date" without the user having to interpret silence.
 - Version labels are opaque to the command's reporting and to selecting what is in scope, which MUST NOT parse, compare, or order them. Deciding whether something is out of date belongs to the rules for the kind of item it is: [Marketplace Updates](#marketplace-updates) for a marketplace, [Executable Updates](#executable-updates) for the executable.
-- A failure to gather one kind of item — the marketplaces as a whole, or the executable — MUST NOT prevent the other from being gathered, applied, or reported. It MUST be reported naming what could not be gathered, and MUST make the command exit non-zero.
+- A failure to gather one kind of item — the marketplaces as a whole, or the executable — MUST NOT prevent the other, where it is in scope, from being gathered, applied, or reported. It MUST be reported naming what could not be gathered, and MUST make the command exit non-zero. Failing to read the installed marketplaces is such a failure whatever is named, also when only `tx` is: a marketplace of that name may be among them.
 - An item gathered with a failure of its own MUST be reported as failed, MUST make the command exit non-zero, and MUST NOT be applied. Its siblings MUST be reported and applied normally: one unusable installation among several is not a reason to withhold the others, and it is exactly what a user runs an update to find out about.
 - A failure applying one item MUST NOT prevent the remaining items from being applied. Each failure MUST be reported against the item it belongs to and MUST make the command exit non-zero.
-- `tx update` MUST exit zero when every in-scope item either applied successfully or had nothing to apply, and non-zero when any gather or apply failed.
-- `tx update --dry-run` MUST exit zero when gathering succeeded, whether or not updates are available. An available update is not a failure, and a dry run that exits non-zero for one cannot be used to check anything. Gathering succeeded only when nothing failed to be gathered and no item came back carrying a failure; either one exits non-zero in a dry run exactly as it does in a real one.
+- `tx update` MUST exit zero when every in-scope item either applied successfully or had nothing to apply, and non-zero when any gather or apply failed or a name matched no item.
+- `tx update --dry-run` MUST exit zero when gathering succeeded, whether or not updates are available. An available update is not a failure, and a dry run that exits non-zero for one cannot be used to check anything. Gathering succeeded only when nothing failed to be gathered, no item came back carrying a failure, and every name matched an item; anything else exits non-zero in a dry run exactly as it does in a real one.
 - Results MUST go to standard output and failures to standard error, so a user can pipe one without losing the other.
 - `tx update` MUST be able to gather and apply while the things it manages are broken. What it reports MUST come from what it reads out of storage, never from a plugin having loaded or run, because updating is how a user fixes a marketplace whose current commit is refused. `tx update` MUST NOT load or run any plugin.
 
@@ -68,6 +70,12 @@ Related specs: [Architecture](../architecture/) owns the command line and the re
 - **GIVEN** three items are in scope and applying the first fails
 - **WHEN** `tx update` runs
 - **THEN** the remaining two are still applied, the failure is reported on standard error against the item that failed, and the command exits non-zero
+
+#### Scenario: A named marketplace without the release host
+
+- **GIVEN** installed marketplaces `alpha` and `tools`, where `tools` is out of date and neither the remote of `alpha` nor the release host can be reached
+- **WHEN** the user runs `tx update --dry-run tools` and then `tx update tools`
+- **THEN** neither the release host nor the remote of `alpha` is contacted, only `tools` is reported, the second command updates it, and both exit zero
 
 #### Scenario: Updating a broken marketplace
 
@@ -85,12 +93,12 @@ Related specs: [Architecture](../architecture/) owns the command line and the re
 
 Every installed marketplace is one update item. [Plugin System: Marketplace Management](../plugin-system/index.md#marketplace-management) owns marketplace storage, names, classification, and clone behavior, and [Plugin System: Marketplace Manifest](../plugin-system/index.md#marketplace-manifest) owns the manifest and its validation; this section owns only what updating one means.
 
-- Each installed marketplace MUST be gathered as one item named by its local marketplace name.
+- Each installed marketplace in scope MUST be gathered as one item named by its local marketplace name.
 - A cloned marketplace's version label MUST identify the commit its checkout holds, and MUST prefer a tag reachable from that commit when one exists, so a user reads `v1.4.0` rather than a bare hash where the marketplace publishes tags.
 - A referenced local marketplace MUST be reported as live and MUST NOT be fetched, moved, or modified. Its contents are whatever its directory holds when `tx` runs, so it has no version to compare and nothing to apply.
 - Gathering a cloned marketplace MUST contact its recorded remote to learn what is available, and MUST NOT modify the checkout: after gathering, the working tree and the checked-out commit MUST be exactly as they were. Updating remote-tracking state is not a modification of the checkout.
 - Gathering MUST resolve what the marketplace tracks: the remote's current default branch when it is not pinned, and its pinned ref when it is, per [Marketplace Versions and Pins](#marketplace-versions-and-pins). For an unpinned marketplace, [Compatible Marketplace Versions](#compatible-marketplace-versions) decides whether that branch's commit or one from its release history is the target.
-- Fetching is a network operation and is therefore non-interactive on the terms [Plugin System: Marketplace Management](../plugin-system/index.md#marketplace-management) requires of every operation against a remote, which that section owns and this bullet only points at. It matters more here than anywhere else: `tx update` walks every installed marketplace, so one credential or host-key prompt would stall the whole run over a transport the user was not asked about.
+- Fetching is a network operation and is therefore non-interactive on the terms [Plugin System: Marketplace Management](../plugin-system/index.md#marketplace-management) requires of every operation against a remote, which that section owns and this bullet only points at. It matters more here than anywhere else: `tx update` without names walks every installed marketplace, so one credential or host-key prompt would stall the whole run over a transport the user was not asked about.
 - A fetch MUST use the remote recorded in the checkout, exactly as it stands. The SSH retry that [Plugin System: Marketplace Management](../plugin-system/index.md#marketplace-management) requires of `marketplace add` MUST NOT be applied to a fetch: the recorded remote is the source the marketplace was successfully cloned from, so there is no second spelling of it to try.
 - The *commit installed* of a cloned marketplace is the one its checkout is at. An update changes it only to a commit it has validated. What a commit holds is what its hash names: a replacement ref in the clone MUST be ignored wherever `tx` selects, validates, checks out or reads a commit. A manifest that is a link inside the tree is the file it leads to, wherever `tx` reads one at a commit.
 - Applying MUST move the checkout to the resolved target commit and MUST NOT merge, rebase, or create a commit.
@@ -307,7 +315,7 @@ Reports describe a commit by the `version` its manifest declares when it declare
 
 ### Executable Updates
 
-The running `tx` executable is one update item, gathered and applied after every marketplace. A *release build* is an executable produced by the release process [Architecture: Continuous Integration](../architecture/index.md#continuous-integration) defines; an executable built any other way is a *development build*.
+The running `tx` executable is one update item, gathered and applied after every marketplace in scope. A *release build* is an executable produced by the release process [Architecture: Continuous Integration](../architecture/index.md#continuous-integration) defines; an executable built any other way is a *development build*.
 
 - The item MUST be named `tx` and its current version MUST be the version the running executable reports.
 - The published version MUST be determined from the project's own release publication, whose version is identical to the published package's by [Architecture: Platforms and Distribution](../architecture/index.md#platforms-and-distribution). One source of truth serves every installation shape.
@@ -407,7 +415,7 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 
 - Automatic checking is prohibited by [Never Automatic](#never-automatic), which owns the rule. It is not a feature left out, and adding one would require changing that requirement rather than writing code against it. A plugin approved for `marketplaces` chooses when it asks for an update, which the host cannot tell from the user asking; approving it is trusting it with that.
 - Rollback of a marketplace update is out of scope. An earlier commit that is still kept can be read, not run. A user reaches an older version by pinning to it; the only older version `tx` selects on its own is the one [Compatible Marketplace Versions](#compatible-marketplace-versions) selects when the running `tx` refuses the installed commit.
-- `tx update` gathers every item before applying any, and selects marketplace targets against the running `tx`. A run that also replaces the executable therefore selects marketplaces for the `tx` it started as, and the next run selects them for the `tx` it installed. This is tracked in [Open Questions](#open-questions) rather than solved.
+- `tx update` gathers every item in scope before applying any, and selects marketplace targets against the running `tx`. A run that also replaces the executable therefore selects marketplaces for the `tx` it started as, and the next run selects them for the `tx` it installed. This is tracked in [Open Questions](#open-questions) rather than solved.
 - Signing and provenance verification are out of scope for marketplaces. The executable's published checksum is an integrity check on a download, not a signature.
 - Updating one plugin inside a marketplace independently of the rest is out of scope. A marketplace is one Git checkout and moves as one.
 - The published executable exists for the platforms [Architecture: Platforms and Distribution](../architecture/index.md#platforms-and-distribution) names, and self-update reaches no further than those.
@@ -436,6 +444,7 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 - [Change 0087: Read Installed Marketplaces](../../changes/0087-read-installed-marketplaces.md)
 - [Change 0089: Update a Marketplace From a Plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md)
 - [Change 0101: Select Past Unknown Capabilities](../../changes/0101-select-past-unknown-capabilities.md)
+- [Change 0111: Limit an Update to the Named Items](../../changes/0111-limit-an-update-to-the-named-items.md)
 - [Git fast-forward merges](https://git-scm.com/docs/git-merge#_fast_forward_merge)
 - [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)
 
@@ -450,3 +459,4 @@ Moving an unpinned marketplace backwards is allowed for exactly one reason: the 
 | 2026-12-24 | A plugin approved for `marketplaces` may ask for one marketplace to be updated, by the same rules as `tx update` and touching nothing else; `tx` still checks for nothing itself; one update of a marketplace is applied at a time, and none reaches a submodule | [0089-update-a-marketplace-from-a-plugin](../../changes/0089-update-a-marketplace-from-a-plugin.md) |
 | 2026-12-25 | Selection reads `version`, `tx` and `versions` of the tip first, and judges a tip whose range leaves the running `tx` out on nothing else | [0101-select-past-unknown-capabilities](../../changes/0101-select-past-unknown-capabilities.md) |
 | 2026-12-26 | The report of what an update withholds says when only a plugin's browser module is | [0104-let-a-face-declare-its-own-uses](../../changes/0104-let-a-face-declare-its-own-uses.md) |
+| 2026-12-26 | Names limit what is gathered: no release lookup unless `tx` is named, and no fetch of a marketplace that is not; where the marketplaces cannot be read, that is the error and no name is reported as carried by nothing | [0111-limit-an-update-to-the-named-items](../../changes/0111-limit-an-update-to-the-named-items.md) |

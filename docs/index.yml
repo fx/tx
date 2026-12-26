@@ -884,3 +884,10 @@ changes:
     spec: web-faces
     status: complete
     depends_on: ["0060", "0087", "0097", "0104"]
+  - id: "0111"
+    name: limit-an-update-to-the-named-items
+    path: changes/0111-limit-an-update-to-the-named-items.md
+    description: Look up and fetch only what tx update is given by name, so an item that was not named cannot decide the exit code
+    spec: updates
+    status: complete
+    depends_on: ["0058"]

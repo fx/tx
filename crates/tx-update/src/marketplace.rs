@@ -219,10 +219,12 @@ pub fn gather<'a>(
     git: &'a dyn Git,
     environment: &'a Environment,
     running: &'a str,
+    names: &[String],
 ) -> Result<Vec<Box<dyn Item + 'a>>, String> {
     let (store, installed) = installed(environment)?;
     let claimed: Vec<_> = installed
         .into_iter()
+        .filter(|installed| names.is_empty() || names.contains(&installed.name))
         .map(|installed| {
             let claim = is_clone(&installed).then(|| Claim::of(&installed.path));
             (installed, claim)
