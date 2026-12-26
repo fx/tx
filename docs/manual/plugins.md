@@ -1793,12 +1793,13 @@ When a face cannot be loaded or drawn, its page says why, with the file and line
 
 ### Links and pages
 
-A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses, with [values that change elsewhere](#values-that-change-elsewhere), and with [plugins and commands](#plugins-and-commands):
+A plain `<a href>` is a link. A plain click on one to another address of the same plugin changes `args` with no page load, and the browser's back button works. A browser without the Navigation API loads the page instead. The module `tx:web` helps with addresses and the [state they keep](#keep-state-in-the-address), with [values that change elsewhere](#values-that-change-elsewhere), and with [plugins and commands](#plugins-and-commands):
 
 | Export | What it does |
 |---|---|
-| `href(args, plugin?)` | Gives the address of these arguments, in this plugin or another. |
-| `navigate(args, { plugin, replace }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. |
+| `href(args, { plugin, query }?)` | Gives the address of these arguments, in this plugin or another, with a [query](#keep-state-in-the-address) if you give one. The name of the plugin alone will do too: `href(args, "photos")`. |
+| `navigate(args, { plugin, query, replace, keepScroll }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. `keepScroll` leaves the page where it is scrolled to. |
+| `useQuery()` | Gives the [query](#keep-state-in-the-address) of the address, and keeps it current. |
 | `pages(routes)` | Makes a face of one component for each pattern. |
 | `useLive(source, deps)` | Keeps a value [current](#values-that-change-elsewhere). |
 | `events(stream, wanted?)` | Gives the [whole events](#values-that-change-elsewhere) of an event stream. `wanted` says which ones count. |
@@ -1837,6 +1838,71 @@ export default pages({ "": List, ":id": Item, "new": Create });
 A pattern is parts joined by `/`. A part is fixed text, or `:name` for one argument, which the component gets in `params`. A fixed part wins over a named one, whatever the order you write them in. `""` matches no arguments. When no pattern matches, the page says there is no such page.
 
 `href` gives an address that decodes to exactly its arguments. It throws for `.` and `..`, which browsers remove from an address, and for text that holds half of a surrogate pair.
+
+### Keep state in the address
+
+A filter, a sort order or an open tab kept in the query of the address is still there when the page is loaded again, and goes along with a link you send. `useQuery` reads the query, and `href` and `navigate` write one. This face narrows a list as you type, and keeps what you typed in the address, as in `/cities?find=ber`:
+
+```tsx
+import { useEffect, useState } from "react";
+import { navigate, useQuery } from "tx:web";
+
+const cities = ["Berlin", "Bern", "Bratislava", "Brno", "Bucharest"];
+
+const Cities = () => {
+  const query = useQuery();
+  const written = query.get("find") ?? "";
+  const [typed, setTyped] = useState({ text: written, over: query });
+  const text = typed.over === query ? typed.text : written;
+
+  useEffect(() => {
+    if (text === written) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      const next = new URLSearchParams(query);
+      if (text === "") {
+        next.delete("find");
+      } else {
+        next.set("find", text);
+      }
+      navigate([], { query: next, replace: true, keepScroll: true });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [text, written, query]);
+
+  return (
+    <main>
+      <input
+        aria-label="Find a city"
+        value={text}
+        onChange={({ target }) => setTyped({ text: target.value, over: query })}
+      />
+      <ul>
+        {cities
+          .filter((city) => city.toLowerCase().includes(text.toLowerCase()))
+          .map((city) => (
+            <li key={city}>{city}</li>
+          ))}
+      </ul>
+    </main>
+  );
+};
+
+export default Cities;
+```
+
+```json
+{ "name": "cities", "web": "cities.tsx" }
+```
+
+- **Reading.** `useQuery` gives a [`URLSearchParams`](https://developer.mozilla.org/en-US/docs/Web/API/URLSearchParams) in any component of the face. The component is drawn again when the query changes, through `navigate`, a followed link, back or forward. The object is the component's own and stays the same until the query changes, so it can be one of the `deps` of an effect.
+- **Writing.** `query` is a `URLSearchParams`, a `Map` or an array of pairs, such as `[["tag", "work/urgent"], ["tag", "home"]]`. It is the whole query of the new address, and without it the address has none. To change one part, copy the query you have with `new URLSearchParams(query)` and change the copy, as above. The order and repeated names are kept, and what you write is read back exactly. Half of a surrogate pair is refused, as in an argument.
+- **Links.** `<a href={href([], { query: [["tag", "work/urgent"]] })}>` leads to `?tag=work/urgent`. A link written by hand, such as `<a href="?tag=home">`, changes only the query. Following a link starts at the top of the page.
+- **Text that is typed.** Keep it in the component's own state and write the address when typing pauses. Browsers limit how often a page may change its address, and ignore or refuse what goes beyond that.
+- **Back and forward** change the query while the field holds text of its own. In the example that text counts only over the query it was typed over: any other query replaces it, and ends the timer that would write it over the new address. If the page has arguments, pass them on to `navigate`, and give the component that holds the field a `key` made of them, so that text typed for one page is not written to the next.
+- **Scroll and focus.** `keepScroll` leaves the scroll position alone, but the browser itself moves up when the new content is too short for it, as a list is that shows only "Loading". Keep the old content until the new has come. The field keeps the focus for as long as it stays mounted, so put it outside whatever is swapped for something else.
+- `keepScroll` with the address already shown does nothing. Without it, `navigate` to that address loads the page again.
 
 ### The global tx in a face
 

@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import { flushSync } from "react-dom";
 import { page } from "./page.ts";
 import { addressed } from "./path.ts";
@@ -5,7 +6,7 @@ import { addressed } from "./path.ts";
 const FRAGMENT = /#.*$/su;
 
 type Place = Pick<Location, "origin" | "pathname" | "href">;
-type Show = (args: readonly string[]) => void;
+type Show = (args: readonly string[], query: string) => void;
 
 interface Current {
   shown: string;
@@ -16,10 +17,14 @@ interface Current {
 
 const place: Current = { shown: "", show: () => undefined };
 
+const Queried = createContext("");
+
 const located = ({ href }: Place): string => href.replace(FRAGMENT, "");
 
+const here = (to: Place): boolean => located(to) === located(location);
+
 const inside = (to: Place): boolean => {
-  if (to.origin !== location.origin || located(to) === located(location)) {
+  if (to.origin !== location.origin || here(to)) {
     return false;
   }
   try {
@@ -32,7 +37,7 @@ const inside = (to: Place): boolean => {
 const update = (): void => {
   if (located(location) !== place.shown) {
     place.shown = located(location);
-    flushSync(() => place.show(addressed(location.pathname).args));
+    flushSync(() => place.show(addressed(location.pathname).args, location.search));
   }
 };
 
@@ -41,13 +46,17 @@ const arrive = (): void => {
   scrollTo({ top: 0, left: 0, behavior: "instant" });
 };
 
-const go = (to: Place, replace: boolean): void => {
+const go = (to: Place, replace: boolean, keepScroll: boolean): void => {
   if (replace) {
     history.replaceState(null, "", to.href);
   } else {
     history.pushState(null, "", to.href);
   }
-  arrive();
+  if (keepScroll) {
+    update();
+  } else {
+    arrive();
+  }
 };
 
 const remember = (event: MouseEvent): void => {
@@ -101,4 +110,4 @@ const follow = (show: Show): void => {
   }
 };
 
-export { follow, go, inside };
+export { follow, go, here, inside, Queried, update };

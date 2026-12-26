@@ -10,6 +10,7 @@ mod notes;
 mod origin;
 mod palette;
 mod problems;
+mod query;
 mod reasons;
 mod requests;
 mod scenarios;
@@ -129,6 +130,7 @@ impl Web {
             ),
             ("living", live::write_living(written, &open)?),
             ("choosing", palette::write_choosing(written)?),
+            ("querying", query::write_querying(repository, written)?),
             ("example", notes::write_example(repository, written)?),
         ] {
             added(executable, written, &marketplace, name)?;
@@ -408,6 +410,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         held::SCENARIOS,
         palette::SCENARIOS,
         launcher::SCENARIOS,
+        query::SCENARIOS,
         live::SCENARIOS,
         reasons::SCENARIOS,
         first::SCENARIOS,

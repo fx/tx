@@ -5,7 +5,7 @@ import { Check } from "./check.tsx";
 import { attend, subscribe } from "./events.ts";
 import { said } from "./failure.ts";
 import { end, renew } from "./life.ts";
-import { follow } from "./links.ts";
+import { follow, Queried } from "./links.ts";
 import { Notice } from "./notice.tsx";
 import { element, page } from "./page.ts";
 import { listen } from "./palette.tsx";
@@ -36,11 +36,13 @@ const mount = (module: Module): void => {
     return;
   }
   const Face = module.default as Required<Module>["default"];
-  follow((args) => {
+  follow((args, query) => {
     renew();
     root.render(
       <Boundary args={args}>
-        <Face args={args} />
+        <Queried value={query}>
+          <Face args={args} />
+        </Queried>
       </Boundary>,
     );
   });

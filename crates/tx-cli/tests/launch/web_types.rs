@@ -20,6 +20,7 @@ export const version: number = tx.version;
 export const address: number = href([]);
 export const state: number = useState("");
 export const element = <main className={1} />;
+export const queried: string = href([], { query: { tag: "work" } });
 "#;
 
 fn types(sandbox: &Sandbox, args: &[&str]) -> Ran {
@@ -32,14 +33,16 @@ fn printed(sandbox: &Sandbox, args: &[&str]) -> String {
     ran.out
 }
 
-fn configuration() -> String {
+fn block(heading: &str, language: &str) -> String {
     let manual = fs::read_to_string(standard().join("docs/manual/plugins.md")).expect("the manual");
     let (_, section) = manual
-        .split_once("\n### Type-check a face\n")
-        .expect("the section on checking a face");
-    let (_, rest) = section.split_once("```json\n").expect("its configuration");
-    let (configuration, _) = rest.split_once("```").expect("the end of it");
-    configuration.to_owned()
+        .split_once(&format!("\n{heading}\n"))
+        .expect("the section");
+    let (_, rest) = section
+        .split_once(&format!("```{language}\n"))
+        .expect("its first block");
+    let (block, _) = rest.split_once("```").expect("the end of it");
+    block.to_owned()
 }
 
 fn author(sandbox: &Sandbox, face: &str) {
@@ -48,7 +51,7 @@ fn author(sandbox: &Sandbox, face: &str) {
         &sandbox.path("author"),
         &[
             ("face.tsx", face),
-            ("tsconfig.json", &configuration()),
+            ("tsconfig.json", &block("### Type-check a face", "json")),
             ("types/face.d.ts", &declared),
         ],
     );
@@ -93,8 +96,16 @@ fn the_face_of_notes_type_checks_with_the_printed_declarations_alone() {
             "wrong.tsx(4,14): error TS2322",
             "wrong.tsx(5,14): error TS2322",
             "wrong.tsx(6,30): error TS2322",
+            "wrong.tsx(7,52): error TS2353",
         ],
     );
+}
+
+#[test]
+fn the_manuals_face_that_keeps_state_in_its_address_type_checks() {
+    let (sandbox, _) = Sandbox::with_web();
+    author(&sandbox, &block("### Keep state in the address", "tsx"));
+    passes(&sandbox);
 }
 
 #[test]

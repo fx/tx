@@ -863,3 +863,10 @@ changes:
     spec: theming
     status: complete
     depends_on: ["0055", "0097"]
+  - id: "0108"
+    name: keep-state-in-a-faces-address
+    path: changes/0108-keep-state-in-a-faces-address.md
+    description: Let a face read the query of its address with a hook that draws it again when the query changes, write one that stays readable through href and navigate, and keep the scroll position when it navigates
+    spec: web-faces
+    status: complete
+    depends_on: ["0097"]

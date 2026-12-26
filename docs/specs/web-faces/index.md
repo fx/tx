@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and `webUses` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses. [Change 0105](../../changes/0105-load-once-when-a-watch-opens.md) implemented `watchFirst` of `useLive`.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`. [Change 0104](../../changes/0104-let-a-face-declare-its-own-uses.md) implemented what holds back a face alone, for what only it uses. [Change 0105](../../changes/0105-load-once-when-a-watch-opens.md) implemented `watchFirst` of `useLive`. [Change 0108](../../changes/0108-keep-state-in-a-faces-address.md) implemented `useQuery`, the `query` of `href` and `navigate`, and `keepScroll`.
 
 ## Background
 
@@ -159,16 +159,26 @@ A face *uses* the plugins in its own plugin's `uses` and then those in its `webU
 ```ts
 type Args = readonly string[];
 type Routed = { readonly args: Args; readonly params: Readonly<Record<string, string>> };
+type Query = Iterable<readonly [name: string, value: string]>;
 
-/** The address of these arguments, in this plugin or another. */
-export function href(args: Args, plugin?: string): string;
+/** The address of these arguments, in this plugin or another. A string is the plugin's name. */
+export function href(args: Args, to?: string | { plugin?: string; query?: Query }): string;
 /** Go there, as following a link would. */
-export function navigate(args: Args, options?: { plugin?: string; replace?: boolean }): void;
+export function navigate(
+  args: Args,
+  options?: { plugin?: string; query?: Query; replace?: boolean; keepScroll?: boolean },
+): void;
+/** The query of the address. */
+export function useQuery(): URLSearchParams;
 /** A face made of one component for each pattern. */
 export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): ComponentType<{ readonly args: Args }>;
 ```
 
 - `href` MUST give an address that decodes to exactly its arguments, and `href` and `navigate` MUST throw for an argument no address can carry.
+- `query` is the whole query of the address: any iterable of pairs of a name and a value, such as a `URLSearchParams`, a `Map` or an array. `useQuery` at that address, and after loading it, MUST give exactly those pairs, in their order, repeated names and empty names and values included. With no pairs, or without `query`, the address MUST have no `?`. Half of a surrogate pair in a name or a value MUST make `href` and `navigate` throw, as in an argument, and nothing moves then.
+- An address with a query MUST stay readable. Each pair is written `name=value`, with the `=` also when one of them is empty, and pairs are joined by `&`. A space is written `+`. ASCII letters and digits, `- . _ ~ ! $ ( ) * , / : ; ? @` and, in a value, `=` MUST be written as they are. Everything else MUST be percent-encoded as UTF-8.
+- `useQuery` MUST work in any component below the face's own, whatever is between them, a `memo` and `pages` included. When the query changes within the plugin, by `navigate`, a followed link, back or forward, the component MUST be rendered again, with the new query in the same render as the new `args`. Each use of the hook MUST have an object of its own, and MUST get the same one until the query changes.
+- With `keepScroll: true`, `navigate` MUST leave the scroll position as it is, with `replace` and without. For the address already shown it MUST then neither load a page nor add an entry to the history. A face that has changed the address through `history` by itself, and was not rendered since, MUST be rendered. `keepScroll` has no effect when another plugin's page is loaded. Without it, `navigate` to the address already shown loads the page.
 - A pattern of `pages` is parts joined by `/`, each fixed text or `:name`, which stands for exactly one argument and gives it in `params`; `""` matches no arguments. Compared from the left, a fixed part MUST win over a named one, whatever the order they are written in. Two patterns that match the same arguments and differ only in names, or one that uses a name twice, MUST make `pages` throw, naming the patterns. When none matches, the page MUST say there is no such page.
 - A plain `<a href>` is a link. The shell MUST handle an unmodified primary click that nothing has prevented, on a link with no `target` or `download`, to another path or query of the same plugin, without loading a page. Every other link is the browser's, as is one in a closed shadow root or drawn in SVG. The shell does this when the browser is about to leave the page, through the Navigation API, so a face may stop or prevent the click first; a browser without that API loads the page. A new page MUST start at the top, and going back is left to the browser.
 
@@ -177,6 +187,18 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 - **GIVEN** a face made with `pages({ ":id": Item, "new": Create })`
 - **WHEN** the user follows `<a href={href(["new"])}>`
 - **THEN** `Create` is shown without a page load, and the browser's back button returns to what was shown
+
+#### Scenario: A filter in the address
+
+- **GIVEN** a face at `/plugin/list` whose component below a `memo` shows what `useQuery` gives
+- **WHEN** it calls `navigate(["list"], { query: [["tag", "work/urgent"], ["tag", "a&b"]] })`
+- **THEN** the address is `/plugin/list?tag=work/urgent&tag=a%26b`, the component shows both tags with no page load, and it shows them again when that address is loaded
+
+#### Scenario: Typing in a field that rewrites the address
+
+- **GIVEN** a face that is scrolled down, with a field whose every change calls `navigate` with a new `query`, `replace: true` and `keepScroll: true`
+- **WHEN** the user types in the middle of the field
+- **THEN** the address follows, the page stays where it was, and the focus and the caret stay in the field
 
 ### The Global `tx` in a Face
 
@@ -349,7 +371,7 @@ The global `tx`, the import map, the style sheets and the content policy of a pa
 
 ### Why Arguments Are the Path
 
-The [web target](../architecture/index.md#web-target) carries arguments in `arg` parameters because its page is one static file. Here a server answers every path, so an address can read as `/notes/42`, and the query is left to the face.
+The [web target](../architecture/index.md#web-target) carries arguments in `arg` parameters because its page is one static file. Here a server answers every path, so an address can read as `/notes/42`. That leaves the query free for the state of a face, such as a filter. The server passes over it, and `href`, `navigate` and `useQuery` write and read it in the page.
 
 ### Why the Host Name Is Checked
 
@@ -400,6 +422,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0103: Say Why Live Updates Are Off](../../changes/0103-say-why-live-updates-are-off.md)
 - [Change 0104: Let a Face Declare Its Own Uses](../../changes/0104-let-a-face-declare-its-own-uses.md)
 - [Change 0105: Load Once When a Watch Opens](../../changes/0105-load-once-when-a-watch-opens.md)
+- [Change 0108: Keep State in a Face's Address](../../changes/0108-keep-state-in-a-faces-address.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -417,3 +440,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-26 | `useLive` says why its watch is off, and `events` gives the whole events of an event stream | [0103-say-why-live-updates-are-off](../../changes/0103-say-why-live-updates-are-off.md) |
 | 2026-12-26 | With `watchFirst`, the first load of `useLive` waits until its watch has opened or failed, for at most 2 seconds | [0105-load-once-when-a-watch-opens](../../changes/0105-load-once-when-a-watch-opens.md) |
 | 2026-12-26 | The custom properties of the theme variables are their colours off the cursor bar | — |
+| 2026-12-26 | A face reads the query of its address with `useQuery` and writes one with `href` and `navigate`, which can keep the scroll position | [0108-keep-state-in-a-faces-address](../../changes/0108-keep-state-in-a-faces-address.md) |
