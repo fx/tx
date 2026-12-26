@@ -436,18 +436,19 @@ fn an_inherited_hue_follows_the_nearest_background() {
             text("e"),
             { "type": "text", "text": "f", "bg": "#121212" },
         ] },
+        { "type": "layer", "children": [{ "type": "text", "text": "g", "bg": "#121212" }] },
     ]);
     let container = json!({ "type": "row", "variable": "danger", "children": children });
     let on_bar = json!({ "type": "row", "variable": "cursor", "children": [container.clone()] });
     let red = HUED.hues.red;
     let dark = HUED.background;
     for (description, first) in [(on_bar, dark), (container, red)] {
-        let frame = themed(&description, 7, 1, &HUED);
-        assert_eq!(frame.text(), ["ab◐cdef"]);
-        let colours = (0..7)
+        let frame = themed(&description, 8, 1, &HUED);
+        assert_eq!(frame.text(), ["ab◐cdefg"]);
+        let colours = (0..8)
             .map(|column| ink(&frame, column, 0).fg)
             .collect::<Vec<_>>();
-        assert_eq!(colours, [first, red, red, red, dark, dark, red]);
+        assert_eq!(colours, [first, red, red, red, dark, dark, red, red]);
     }
 }
 
@@ -550,6 +551,86 @@ fn an_inverted_hue_fills_its_background_on_a_cursor_row_too() {
     assert_eq!(ink(&frame, 1, 0).fg, theme.foreground);
     assert_eq!(ink(&frame, 2, 0), inverted);
     assert_eq!(ink(&frame, 3, 1), inverted);
+}
+
+#[test]
+fn a_hue_on_the_canvas_passes_to_the_whole_screen() {
+    let mut theme = HUED;
+    theme.variables.content.hue = Some(Hue::Red);
+    let description = json!({ "type": "row", "children": [
+        text("a"),
+        { "type": "text", "text": "b", "bg": bar_colour() },
+    ] });
+    let frame = themed(&description, 2, 1, &theme);
+    assert_eq!(ink(&frame, 0, 0).fg, theme.hues.red);
+    assert_eq!(ink(&frame, 1, 0).fg, theme.background);
+}
+
+#[test]
+fn a_hue_on_chrome_is_drawn_for_the_background_it_is_on() {
+    let mut theme = HUED;
+    theme.variables.chrome.hue = Some(Hue::Blue);
+    for (variable, colour) in [("cursor", theme.background), ("content", theme.hues.blue)] {
+        let description = json!({ "type": "row", "variable": variable, "children": [
+            { "type": "box", "title": "t", "outline": true, "children": [] },
+            { "type": "rule", "vertical": true },
+        ] });
+        let frame = themed(&description, 6, 2, &theme);
+        assert_eq!(frame.text(), ["┌─t─┐│", "└───┘│"]);
+        for column in 0..6 {
+            assert_eq!(ink(&frame, column, 0).fg, colour, "{variable} {column}");
+        }
+        let lines = frame.lines().iter().map(|line| line.colour);
+        assert_eq!(lines.collect::<Vec<_>>(), [colour, colour]);
+        let edges = frame.edges().iter().map(|edge| edge.colour);
+        assert_eq!(edges.collect::<Vec<_>>(), [colour]);
+    }
+}
+
+#[test]
+fn the_bar_is_the_colour_the_theme_gives_the_cursor() {
+    let mut theme = HUED;
+    theme.variables.cursor.hue = Some(Hue::Cyan);
+    let description = json!({ "type": "row", "variable": "cursor", "children": [
+        { "type": "text", "text": "a", "variable": "danger" },
+        { "type": "text", "text": "b", "variable": "danger", "bg": bar_colour() },
+    ] });
+    let frame = themed(&description, 2, 1, &theme);
+    assert_eq!(ink(&frame, 0, 0).bg, Some(theme.hues.cyan));
+    assert_eq!(ink(&frame, 0, 0).fg, theme.background);
+    assert_eq!(ink(&frame, 1, 0).fg, theme.hues.red);
+}
+
+#[test]
+fn a_drawn_run_and_a_cover_are_drawn_for_the_background_they_are_on() {
+    let run = |id| json!({ "type": "probe", "id": id });
+    let description = json!({ "type": "col", "children": [
+        { "type": "row", "variable": "cursor", "children": [text("a"), run("bar")] },
+        run("canvas"),
+        { "type": "grid", "rows": [[{ "text": "g", "variable": "danger" }]] },
+    ] });
+    let root = validate(&description, &["probe"])
+        .expect("the description is valid")
+        .root;
+    let size = Size {
+        columns: 2,
+        rows: 3,
+    };
+    let cover = danger_run();
+    let frame = compose(
+        &root,
+        size,
+        &HUED,
+        &Plain,
+        &Proportions::default(),
+        Some(&cover),
+    );
+    assert_eq!(frame.text(), ["xx", "x", "g"]);
+    let red = HUED.paint(Variable::Danger, None);
+    assert_eq!(ink(&frame, 0, 0), red);
+    assert_eq!(ink(&frame, 1, 0), HUED.paint(Variable::Cursor, None));
+    assert_eq!(ink(&frame, 0, 1), red);
+    assert_eq!(ink(&frame, 0, 2), red);
 }
 
 #[test]
@@ -753,11 +834,20 @@ struct Plain;
 
 impl Nodes for Plain {
     fn measure(&self, _: &Interactive) -> (u32, u32) {
-        (0, 0)
+        (1, 1)
     }
 
     fn draw(&self, _: &Interactive, _: u32, _: u32) -> Drawing {
-        Drawing::default()
+        danger_run()
+    }
+}
+
+fn danger_run() -> Drawing {
+    Drawing {
+        rows: vec![vec![Run {
+            text: String::from("x"),
+            variable: Variable::Danger,
+        }]],
     }
 }
 
