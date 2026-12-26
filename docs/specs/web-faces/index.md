@@ -230,9 +230,11 @@ export function pages(routes: Readonly<Record<string, ComponentType<Routed>>>): 
 
 #### Scenario: A face is newer than web
 
-- **GIVEN** a face that imports from `tx:web` a name the running `web` does not offer
+- **GIVEN** a face that imports from `tx:web` a name the running `web` does not offer, with no newer `web` installed
 - **WHEN** its page is opened
 - **THEN** the page shows the browser's message, and says to run `tx update` and start `tx web` again
+- **WHEN** a newer `web` is then installed and the page is loaded again
+- **THEN** the page shows the browser's message, and says only that `web` was updated and that `tx web` has to be started again
 
 ### Requests to Other Origins
 
