@@ -296,7 +296,6 @@ fn image(
     placement: &Placement,
     state: Option<&State<Shown>>,
     metrics: Metrics,
-    theme: &Theme,
 ) -> Option<AnyElement> {
     let visible = placement.visible;
     let outer = div()
@@ -335,7 +334,7 @@ fn image(
                 outer
                     .flex()
                     .flex_col()
-                    .text_color(rgb(theme.paint(Variable::Muted, None).fg.rgb()))
+                    .text_color(rgb(placement.placeholder.rgb()))
                     .children(rows)
                     .into_any_element(),
             )
@@ -343,12 +342,7 @@ fn image(
     }
 }
 
-pub fn elements(
-    frame: &Frame,
-    images: &Cache<Shown>,
-    metrics: Metrics,
-    theme: &Theme,
-) -> Vec<AnyElement> {
+pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<AnyElement> {
     let mut elements: Vec<AnyElement> = frame
         .areas()
         .iter()
@@ -357,12 +351,7 @@ pub fn elements(
     elements.extend(frame.lines().iter().flat_map(|line| lines(line, metrics)));
     elements.extend(runs(frame).into_iter().map(|run| text(run, metrics)));
     elements.extend(frame.images().iter().filter_map(|placement| {
-        image(
-            placement,
-            images.get(&request(placement, metrics)),
-            metrics,
-            theme,
-        )
+        image(placement, images.get(&request(placement, metrics)), metrics)
     }));
     elements.extend(frame.edges().iter().flat_map(|edge| edges(edge, metrics)));
     elements
@@ -394,6 +383,7 @@ mod tests {
             area,
             visible: area,
             sized,
+            placeholder: Theme::DEFAULT.dim,
         };
         let svg = Source::Svg(String::from("<svg/>"));
         assert_eq!(

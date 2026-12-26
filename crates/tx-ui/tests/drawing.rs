@@ -276,6 +276,7 @@ fn an_image_stays_on_top() {
             area: rect(0, 0, 6, 2),
             visible: rect(0, 0, 6, 2),
             sized: true,
+            placeholder: THEME.dim,
         }]
     );
     assert_eq!(&frame.text()[0][..10], "over──");

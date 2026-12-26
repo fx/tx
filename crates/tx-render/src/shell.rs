@@ -618,7 +618,7 @@ impl Render for Shell {
             .collect();
         self.load(&requests, cx);
         self.cell = Some(cell);
-        let mut elements = draw::elements(&frame, &self.images, metrics, &THEME);
+        let mut elements = draw::elements(&frame, &self.images, metrics);
         let highlighted = self.pointer.highlight(&frame);
         let selected = self.pointer.selected(frame.size());
         let destinations = self.pointer.show(&frame);

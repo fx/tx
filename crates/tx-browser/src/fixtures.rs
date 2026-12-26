@@ -799,6 +799,7 @@ tx.mount({
       {
         type: "row",
         gap: 1,
+        variable: "cursor",
         children: [
           { type: "image", src: "missing.png", width: 10 },
           { type: "image", src: "missing.png" },
