@@ -11,16 +11,28 @@ let updated = "";
 let imports: readonly string[] = [];
 let code = "";
 
+const member = (value: unknown, name: string): unknown => {
+  if (typeof value === "object" && value !== null) {
+    return Reflect.get(value, name);
+  }
+  return undefined;
+};
+
+const modulesHeld = (marketplace: InstalledMarketplace): string[] => {
+  const listed = member(marketplace, "withheldWeb");
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.map((entry: unknown) => String(member(entry, "plugin")));
+};
+
 const state = (marketplace: InstalledMarketplace): string => {
   if (marketplace.problem !== undefined) {
     return marketplace.problem;
   }
   return [
     { text: "withheld", names: marketplace.withheld },
-    {
-      text: "browser modules held",
-      names: marketplace.withheldWeb.map(({ plugin }) => plugin),
-    },
+    { text: "browser modules held", names: modulesHeld(marketplace) },
   ]
     .filter(({ names }) => names.length > 0)
     .map(({ text, names }) => `${text}: ${names.join(", ")}`)
@@ -59,13 +71,6 @@ const shelves = (): Node[] => {
   return marketplaces.map(described);
 };
 
-const member = (value: unknown, name: string): unknown => {
-  if (typeof value === "object" && value !== null) {
-    return Reflect.get(value, name);
-  }
-  return undefined;
-};
-
 const plain = (path: string): string =>
   path
     .split("/")
@@ -73,8 +78,8 @@ const plain = (path: string): string =>
     .join("/");
 
 const modules = (marketplace: InstalledMarketplace): MarketplaceFile[] => {
-  const { name, commit, manifest, withheld, withheldWeb } = marketplace;
-  const held = [...withheld, ...withheldWeb.map(({ plugin }) => plugin)];
+  const { name, commit, manifest, withheld } = marketplace;
+  const held = [...withheld, ...modulesHeld(marketplace)];
   const plugins = member(manifest, "plugins");
   if (!Array.isArray(plugins)) {
     return [];

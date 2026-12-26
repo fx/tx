@@ -537,6 +537,7 @@ impl Library for Stock {
                 { "name": "gone", "web": "gone.ts" }
             ] } }),
             json!({ "name": "broken", "live": false, "withheld": [], "withheldWeb": [], "problem": "it is broken" }),
+            json!({ "name": "older", "live": true, "withheld": ["notes"], "manifest": { "plugins": [{ "name": "types", "web": "types.ts" }] } }),
         ];
         Ok(names
             .iter()
@@ -750,6 +751,24 @@ fn the_demonstration_lists_the_installed_marketplaces_and_shows_their_modules() 
         text.contains("no plugin declares a browser module"),
         "{text}"
     );
+}
+
+#[test]
+fn the_demonstration_reads_a_list_that_tells_of_no_held_browser_modules() {
+    let (mut session, woken) = listing(&[Some(&["older"])]);
+    arrive(&mut session, &woken, "the list is answered");
+    assert_eq!(session.failure(), None);
+    let text = session.frame().text();
+    assert!(
+        text[1].starts_with("│> older live withheld: notes "),
+        "{text:?}"
+    );
+    keys(&mut session, &["m"]);
+    while session.frame().text().join("\n").contains("compiling") {
+        arrive(&mut session, &woken, "the module is answered");
+    }
+    let text = session.frame().text().join("\n");
+    assert!(text.contains("─older/types.ts─"), "{text}");
 }
 
 #[test]
