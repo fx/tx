@@ -14,10 +14,11 @@ use std::{
 use tempfile::TempDir;
 use tx_plugin::{Cause, Desktop, Failure, Limits, Plugin, Position, SHORTEST_SLEEP, block_on};
 use tx_ui::{
-    Aim, Appearance, Approval, Arrival, CELL, Clock, Directory, Fingerprint, First, Frame, Glyph,
-    Home, Hue, Inbox, Input, KEYS, Launch, Message, Modifier, Modifiers, Opening, Pacer, Pointed,
-    Press, Reserved, Session, Sessions, Size, Source, Start, Steady, Theme, Update, Variable,
-    Waited, Waiting, diagnostic, layout, press, serve, unclaimed, unclaimed_on_the_web, width,
+    Aim, Appearance, Approval, Arrival, CELL, Clock, Color, Directory, Fingerprint, First, Frame,
+    Glyph, Home, Hue, Inbox, Ink, Input, KEYS, Launch, Message, Modifier, Modifiers, Opening,
+    Pacer, Pointed, Press, Reserved, Session, Sessions, Size, Source, Start, Steady, Theme, Update,
+    Variable, Waited, Waiting, diagnostic, layout, press, serve, unclaimed, unclaimed_on_the_web,
+    width,
 };
 
 const SIZE: Size = Size {
@@ -1034,6 +1035,126 @@ tx.mount({ view: () => { views += 1; return { type: "col", children: [{ type: "t
     assert_eq!(session.due(), Some(Duration::from_millis(1000)));
 }
 
+fn styled(row: &str, node: &str) -> Session<Desktop> {
+    let session = Market::new(&format!(
+        "tx.mount({{ view: () => ({{ type: \"row\", {row} children: [{{ id: \"n\", focus: true, keyHints: false, {node} }}] }}) as unknown as Node }});\n"
+    ))
+    .open_tall(&Manual::default());
+    assert_eq!(session.failure(), None);
+    session
+}
+
+const SELECT: &str = r#"type: "select", request: { message: "Pick", multiple: true, options: [
+  { label: "one", value: 1, dialog: { message: "More", options: [{ label: "two", value: 2 }] } },
+  { label: "three", value: 3 },
+] }"#;
+
+const GRID_SELECT: &str = r#"type: "grid-select", request: { message: "Pick", rows: [
+  { cells: ["a", "b"], value: 1 },
+  { cells: ["c", "d"], value: 2 },
+] }"#;
+
+const INPUT: &str = r#"type: "input", request: { message: "Name" }"#;
+
+const ON_THE_BAR: [(&str, &str); 4] = [
+    (r#"variable: "cursor","#, ""),
+    ("", r#"variable: "cursor","#),
+    ("", r##"bg: "#d4d4d4","##),
+    (r##"bg: "#d4d4d4","##, r#"variable: "danger","#),
+];
+
+const BAR: Option<Ink> = Some(Ink {
+    fg: Theme::DEFAULT.background,
+    bg: Some(Theme::DEFAULT.foreground),
+    bold: false,
+});
+
+const EXCHANGED: Option<Ink> = Some(Ink {
+    fg: Theme::DEFAULT.foreground,
+    bg: Some(Theme::DEFAULT.background),
+    bold: false,
+});
+
+#[test]
+fn the_active_row_of_a_select_on_the_bar_is_the_bar_with_its_colours_exchanged() {
+    for (row, style) in ON_THE_BAR {
+        let mut session = styled(row, &format!("{style} {SELECT}"));
+        assert_eq!(
+            shown(&session)[1..3],
+            ["║ □ one   ▸ ║", "║ □ three   ║"],
+            "{row} {style}"
+        );
+        for (active, other) in [(1, 2), (2, 1)] {
+            let frame = session.frame();
+            assert_eq!(
+                inks(frame, active, 2..=10),
+                vec![EXCHANGED; 9],
+                "{row} {style}, row {active}"
+            );
+            assert_eq!(
+                inks(frame, other, 0..=12),
+                vec![BAR; 13],
+                "{row} {style}, row {other}"
+            );
+            for edge in [0..=1, 11..=12] {
+                assert_eq!(
+                    inks(frame, active, edge),
+                    vec![BAR; 2],
+                    "{row} {style}, row {active}"
+                );
+            }
+            keys(&mut session, &["down"]);
+        }
+    }
+}
+
+#[test]
+fn the_active_row_of_a_grid_select_on_the_bar_is_exchanged_too() {
+    let session = styled(r#"variable: "cursor","#, GRID_SELECT);
+    assert_eq!(shown(&session)[1..3], ["║ a  b   ║", "║ c  d   ║"]);
+    assert_eq!(inks(session.frame(), 1, 2..=7), vec![EXCHANGED; 6]);
+    assert_eq!(inks(session.frame(), 2, 2..=7), vec![BAR; 6]);
+}
+
+#[test]
+fn the_active_row_of_a_select_off_the_bar_is_the_bar() {
+    for (row, style, beneath) in [
+        ("", "", None),
+        ("", r##"bg: "#202020","##, Color::parse("#202020")),
+        (
+            r#"variable: "cursor","#,
+            r##"bg: "#202020","##,
+            Color::parse("#202020"),
+        ),
+    ] {
+        let session = styled(row, &format!("{style} {SELECT}"));
+        let frame = session.frame();
+        let theme = Theme::DEFAULT;
+        assert_eq!(inks(frame, 1, 2..=10), vec![BAR; 9]);
+        assert_eq!(
+            inks(frame, 2, 4..=10),
+            vec![Some(theme.paint(Variable::Content, beneath)); 7]
+        );
+        assert_eq!(
+            inks(frame, 2, 2..=3),
+            vec![Some(theme.paint(Variable::Marker, beneath)); 2]
+        );
+    }
+}
+
+#[test]
+fn the_caret_of_an_input_and_of_a_filter_is_dark_on_the_bar() {
+    for (row, style) in ON_THE_BAR {
+        let session = styled(row, &format!("{style} {INPUT}"));
+        assert_eq!(shown(&session)[1], "│ █      │");
+        assert_eq!(inks(session.frame(), 1, 2..=2), [BAR], "{row} {style}");
+        let mut session = styled(row, &format!("{style} {SELECT}"));
+        presses(&mut session, &typed("e"));
+        assert_eq!(shown(&session)[3], "╚═ › e█ ════╝");
+        assert_eq!(inks(session.frame(), 3, 6..=6), [BAR], "{row} {style}");
+    }
+}
+
 const ASKING: &str = r#"let said = "nothing";
 tx.mount({
   view: () => ({ type: "col", children: [
@@ -1277,11 +1398,7 @@ fn drawn(lines: &[&str], size: Size) -> Vec<Vec<Glyph>> {
         .collect()
 }
 
-fn inks(
-    frame: &Frame,
-    row: u16,
-    columns: std::ops::RangeInclusive<u16>,
-) -> Vec<Option<tx_ui::Ink>> {
+fn inks(frame: &Frame, row: u16, columns: std::ops::RangeInclusive<u16>) -> Vec<Option<Ink>> {
     columns
         .map(|column| frame.cell(column, row).map(|cell| cell.ink))
         .collect()

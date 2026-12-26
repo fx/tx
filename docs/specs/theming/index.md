@@ -93,7 +93,7 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 - What takes its colour from an inverted variable, named or inherited, MUST be drawn on every other background in the theme's background colour or in the variable's own colour, whichever has the higher contrast ratio with that background as WCAG 2 defines it, and in the theme's background colour where the two are equal. So text that inherits `cursor` is light on a dark background of its own and dark on a light one. The cursor bar's own text is always in the theme's background colour, whatever lies beneath the bar.
 - `chrome` MUST name every part a surface draws around its content: frame edges, corners, titles, dividers, key hints, prompts, overflow counts, and the address lines the host shows for links under [UI: Links](../ui/index.md#links).
 - `content` MUST name a surface's own text: an option label, a grid cell, and text the user has entered.
-- `cursor` MUST name the bar marking the active row.
+- `cursor` MUST name the bar marking the active row. Where a select or grid select that a screen embeds draws its active row on a background that already has the colour of the bar, that row MUST have the bar's two colours exchanged: the theme's background colour as its background, and its text in the colour of the bar. Nothing else that names `cursor` is exchanged.
 - `marker` MUST name a glyph that annotates a row rather than belonging to it, such as the one saying a row leads somewhere.
 - `muted` and `strong` MUST name content de-emphasized and emphasized relative to `content`, carrying no further meaning.
 - `positive`, `caution`, and `danger` MUST name content whose state is good, needs attention, and is bad, and MUST NOT be given any meaning beyond that.
@@ -116,6 +116,12 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 - **GIVEN** a row drawn as `cursor` that holds two text nodes naming no variable, the first with the `bg` `#202020` and the second with the `bg` `#c0c0c0`
 - **WHEN** the row is drawn with the default theme
 - **THEN** the first text is drawn in the colour of the bar and the second in the theme's background colour, each on its own background
+
+#### Scenario: A select on the cursor bar shows its active row
+
+- **GIVEN** a row drawn as `cursor` that holds a select with two options
+- **WHEN** the row is drawn with the default theme
+- **THEN** the active option is drawn in the colour of the bar on the theme's background colour, and the other option in the theme's background colour on the bar
 
 #### Scenario: Every variable on the cursor bar is legible
 
@@ -336,4 +342,4 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 | 2026-12-26 | A hue on the cursor bar is drawn in the background colour | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
 | 2026-12-26 | The default theme draws `positive`, `caution` and `danger` in green, yellow and red that stay apart with colour vision deficiency | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
 | 2026-12-26 | Every variable is drawn in the background colour on the cursor bar, inverted or not, and not only one with a hue | — |
-| 2026-12-26 | Text of an inverted variable is drawn in the better of two colours on a background other than the bar's | — |
+| 2026-12-26 | Text of an inverted variable is drawn in the better of two colours on a background other than the bar's, and the active row of a select on the bar has the bar's colours exchanged | — |

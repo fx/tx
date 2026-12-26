@@ -810,29 +810,22 @@ fn an_explicit_background_in_the_colour_beneath_still_clears_and_hides() {
 #[test]
 fn a_drawn_run_with_a_background_in_the_colour_beneath_still_hides_an_outline() {
     let description = json!({ "type": "layer", "bg": "#d4d4d4", "children": [
-        { "type": "col", "outline": true, "children": [text("wxyz")] },
-        { "type": "probe", "id": "p" },
+        { "type": "col", "outline": true, "children": [text("uvwxyz")] },
+        { "type": "grid", "rows": [[{ "text": "a" }, { "text": "bcd", "variable": "cursor" }]] },
     ] });
-    let frame = composed(
-        &description,
-        Size {
-            columns: 10,
-            rows: 2,
-        },
-        None,
-    );
-    assert_eq!(frame.text(), ["abcd", ""]);
+    let frame = frame(&description, 10, 2);
+    assert_eq!(frame.text(), ["a  bcd", ""]);
     assert_eq!(
         frame.areas()[1],
         Area {
-            rect: rect(1, 0, 3, 1),
+            rect: rect(3, 0, 3, 1),
             colour: THEME.foreground,
             corners: Corners::SQUARE,
         }
     );
     assert_eq!(
         frame.edges()[0].shown,
-        [rect(0, 0, 1, 1), rect(4, 0, 6, 1), rect(0, 1, 10, 1)]
+        [rect(0, 0, 3, 1), rect(6, 0, 4, 1), rect(0, 1, 10, 1)]
     );
 }
 
