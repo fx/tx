@@ -48,7 +48,11 @@ fn a_face_that_is_not_served_says_why() {
             "Marketplace ahead, which offers early, has a problem: ",
         ),
         ("secret", 403, "tx marketplace approve vault"),
-        ("needy", 403, "tx marketplace list"),
+        (
+            "needy",
+            403,
+            "<p>needy cannot run: it uses absent ^1.0.0, but no installed plugin is named absent; install a marketplace whose absent provides a version in ^1.0.0.</p>",
+        ),
         ("alone", 501, "alone asks to be kept apart"),
         ("near", 501, "alone asks to be kept apart"),
         ("far", 501, "alone asks to be kept apart"),
@@ -74,6 +78,122 @@ fn a_face_that_is_not_served_says_why() {
         let target = format!("/-/m/{marketplace}/{commit}/face.ts");
         assert_eq!(web.get(&target).status, status, "{target}");
     }
+}
+
+struct Notes {
+    web: Web,
+}
+
+impl Notes {
+    fn new(sandbox: Sandbox) -> Self {
+        sandbox.cloned(
+            "tools",
+            r#"{"name": "notes", "web": "face.ts", "uses": {"widgets": "^2.0.0"}}"#,
+            FACE,
+        );
+        sandbox.approved("tools");
+        Self {
+            web: Web::local(sandbox),
+        }
+    }
+
+    fn library(sandbox: &Sandbox, range: &str, version: &str, capabilities: &str) {
+        let manifest = format!(
+            r#"{{"tx": "{range}", "plugins": [{{"name": "widgets", "web": "face.ts", "provides": {{"version": "{version}"}}, "capabilities": {capabilities}}}]}}"#
+        );
+        committed(&sandbox.raw_marketplace("library", &manifest, FACE));
+    }
+
+    fn becomes(&self, range: &str, version: &str, capabilities: &str) {
+        Self::library(&self.web.sandbox, range, version, capabilities);
+    }
+
+    fn says(&self, line: &str, approve: Option<&str>) -> String {
+        let reply = self
+            .web
+            .until("/notes", |reply| reply.text().contains(line));
+        assert_eq!(reply.status, 403, "{reply:?}");
+        let text = reply.text();
+        let named: Vec<&str> = text
+            .split("tx marketplace approve ")
+            .skip(1)
+            .filter_map(|rest| rest.split(['<', '`']).next())
+            .collect();
+        assert_eq!(named, Vec::from_iter(approve), "{text}");
+        text
+    }
+
+    fn waits(&self) {
+        let text = self.says(
+            "<p>notes is withheld. tx marketplace list says why.</p>",
+            Some("tools"),
+        );
+        let remedy = "<p>To approve it, run tx marketplace approve tools</p>";
+        assert!(text.contains(remedy), "{text}");
+    }
+
+    fn waits_for_library(&self) {
+        self.says(
+            "<p>notes cannot run: it uses widgets ^2.0.0, but plugin widgets of marketplace library is withheld until approved; open widgets or run `tx marketplace approve library` to approve it.</p>",
+            Some("library"),
+        );
+    }
+
+    fn served(&self) {
+        self.web.until("/notes", |reply| reply.status == 200);
+    }
+}
+
+#[test]
+fn a_face_whose_provider_is_not_to_be_had_names_what_leads_to_it_being_served() {
+    let (sandbox, _) = Sandbox::with_web();
+    let notes = Notes::new(sandbox);
+    notes.says(
+        "<p>notes cannot run: it uses widgets ^2.0.0, but no installed plugin is named widgets; install a marketplace whose widgets provides a version in ^2.0.0.</p>",
+        None,
+    );
+    notes.becomes("*", "2.0.0", "{}");
+    notes.waits();
+    notes.web.sandbox.approved("tools");
+    notes.served();
+
+    notes.becomes("^99.0.0", "2.0.0", "{}");
+    notes.says(
+        &format!(
+            "<p>notes cannot run: it uses widgets ^2.0.0, but plugin widgets is refused: marketplace library requires tx ^99.0.0, but this is tx {}; run `tx update` for a tx it supports, pin a compatible version with `tx marketplace pin library &#60;ref&#62;`, or set TX_IGNORE_COMPATIBILITY=1 to load it anyway.</p>",
+            env!("CARGO_PKG_VERSION")
+        ),
+        None,
+    );
+    notes.becomes("*", "2.0.0", "{}");
+    notes.served();
+
+    notes.becomes("*", "1.0.0", "{}");
+    notes.says(
+        "<p>notes cannot run: it uses widgets ^2.0.0, but plugin widgets of marketplace library provides 1.0.0; update marketplace library, or install a marketplace whose widgets provides a version in ^2.0.0.</p>",
+        None,
+    );
+    notes.becomes("*", "2.0.0", "{}");
+    notes.served();
+    assert_eq!(notes.web.stopped(), "");
+}
+
+#[test]
+fn a_face_whose_provider_asks_for_more_names_each_approval_until_it_is_served() {
+    let (sandbox, _) = Sandbox::with_web();
+    let notes = Notes::new(sandbox);
+    notes.becomes("*", "2.0.0", r#"{"fetch": true}"#);
+    notes.waits();
+    notes.web.sandbox.approved("tools");
+    notes.waits_for_library();
+    notes.web.sandbox.approved("library");
+    notes.served();
+
+    notes.becomes("*", "2.0.0", r#"{"fetch": true, "storage": true}"#);
+    notes.waits_for_library();
+    notes.web.sandbox.approved("library");
+    notes.served();
+    assert_eq!(notes.web.stopped(), "");
 }
 
 #[test]

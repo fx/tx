@@ -118,6 +118,7 @@ fn a_clone_is_listed_as_committed_and_withheld_as_checked_out() {
             "commit": commit,
             "manifest": serde_json::from_str::<Value>(committed).expect("JSON"),
             "withheld": withheld,
+            "blocked": [],
             "withheldWeb": [],
         })
     };
@@ -185,7 +186,7 @@ fn every_marketplace_is_listed_whatever_its_state() {
     fs::write(marketplaces.join("stray"), "a file").expect("a stray file");
     fs::create_dir(marketplaces.join("plain")).expect("a directory that is no checkout");
     let parsed: Value = serde_json::from_str(&notes).expect("JSON");
-    let broken = |name: &str, live: bool, problem: &str| json!({ "name": name, "live": live, "withheld": [], "withheldWeb": [], "problem": problem });
+    let broken = |name: &str, live: bool, problem: &str| json!({ "name": name, "live": live, "withheld": [], "blocked": [], "withheldWeb": [], "problem": problem });
     let all = list(&sandbox, &SystemGit).expect("a list");
     assert_eq!(
         all,
@@ -194,9 +195,9 @@ fn every_marketplace_is_listed_whatever_its_state() {
             broken("gone", true, "the directory it refers to no longer exists"),
             broken("hidden", true, ".tx/config.json does not resolve to a file"),
             broken("invalid", true, ".tx/config.json is not valid JSON"),
-            { "name": "later", "live": true, "manifest": serde_json::from_str::<Value>(&later).expect("JSON"), "withheld": [], "withheldWeb": [], "problem": all[4]["problem"] },
-            { "name": "linked", "live": true, "withheld": [], "withheldWeb": [], "problem": ".tx/config.json does not resolve to a file" },
-            { "name": "live", "live": true, "manifest": parsed, "withheld": [], "withheldWeb": [] },
+            { "name": "later", "live": true, "manifest": serde_json::from_str::<Value>(&later).expect("JSON"), "withheld": [], "blocked": [], "withheldWeb": [], "problem": all[4]["problem"] },
+            { "name": "linked", "live": true, "withheld": [], "blocked": [], "withheldWeb": [], "problem": ".tx/config.json does not resolve to a file" },
+            { "name": "live", "live": true, "manifest": parsed, "withheld": [], "blocked": [], "withheldWeb": [] },
             broken("looping", true, "the directory it refers to cannot be inspected"),
             broken("outside", true, ".tx/config.json resolves outside the marketplace"),
             broken("plain", false, "Git finds no commit installed"),
@@ -220,19 +221,92 @@ fn a_plugin_is_withheld_for_each_reason_it_would_not_run_and_a_hidden_one_is_not
     sandbox.directory("work/beta", &files(&plugins));
     let outcome = sandbox.run(&["add", "beta"]);
     assert_eq!(outcome.code, 0, "{outcome:?}");
+    let beta = listed(&sandbox, "beta");
+    assert_eq!(beta["withheld"], json!(["asks", "lacks", "rests"]));
     assert_eq!(
-        listed(&sandbox, "beta")["withheld"],
-        json!(["asks", "lacks", "rests"])
+        beta["blocked"],
+        json!([
+            { "plugin": "lacks", "problem": "it uses nobody ^1.0.0, but no installed plugin is named nobody; install a marketplace whose nobody provides a version in ^1.0.0" },
+            { "plugin": "rests", "problem": "it uses asks ^1.0.0, but plugin asks of marketplace beta provides nothing to other plugins; install a marketplace whose asks provides a version in ^1.0.0" },
+        ])
     );
     let record = sandbox.path("data/tx/approvals/alpha.json");
     fs::create_dir_all(record.parent().expect("a parent")).expect("a directory");
     fs::write(&record, "secret").expect("a record nobody can read");
     let alpha = listed(&sandbox, "alpha");
     assert_eq!(alpha["withheld"], json!(["notes"]));
+    assert_eq!(
+        alpha["blocked"],
+        json!([{ "plugin": "notes", "problem": "the approvals of marketplace alpha cannot be read" }])
+    );
     assert!(alpha.get("problem").is_none(), "{alpha}");
     let all = list(&sandbox, &SystemGit).expect("a list").to_string();
     let root = sandbox.path("data").display().to_string();
     assert!(!all.contains("secret") && !all.contains(&root), "{all}");
+}
+
+#[test]
+fn a_plugin_is_blocked_with_its_reason_only_once_its_own_approval_is_given() {
+    let sandbox = Sandbox::new();
+    let entry = "plugins/notes/index.ts";
+    let declared =
+        |name: &str, fields: &str| format!(r#"{{"name": "{name}", "entry": "{entry}"{fields}}}"#);
+    let uses = |name: &str, range: &str| format!(r#", "uses": {{"{name}": "{range}"}}"#);
+    let exec = r#", "capabilities": {"exec": ["git"]}"#;
+    let provides = r#", "provides": {"version": "1.0.0"}"#;
+    let hidden = declared("hidden", "");
+    let widgets = declared("widgets", &format!("{provides}{exec}"));
+    refer(&sandbox, "alpha", &files(&manifest(&hidden)));
+    refer(&sandbox, "kit", &files(&manifest(&widgets)));
+    let record = sandbox.path("data/tx/approvals/kit.json");
+    fs::remove_file(&record).expect("the approval is withdrawn");
+    let later = manifest(&declared("late", provides)).replacen('{', r#"{"tx": ">=99", "#, 1);
+    refer(&sandbox, "later", &files(&later));
+    let plugins = [
+        declared("both", &format!("{}{exec}", uses("nobody", "^1.0.0"))),
+        declared("early", &uses("late", "^1.0.0")),
+        declared("hidden", &uses("nobody", "^1.0.0")),
+        declared("loop", &format!("{}{provides}", uses("ring", "^1.0.0"))),
+        declared("old", &uses("widgets", "^2.0.0")),
+        declared("ring", &format!("{}{provides}", uses("loop", "^1.0.0"))),
+        declared("waits", &uses("widgets", "^1.0.0")),
+    ]
+    .join(",");
+    sandbox.directory("work/beta", &files(&manifest(&plugins)));
+    let outcome = sandbox.run(&["add", "beta"]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    let beta = |member: &str| listed(&sandbox, "beta")[member].clone();
+    let withheld = json!(["both", "early", "loop", "old", "ring", "waits"]);
+    let refused = listed(&sandbox, "later")["problem"].clone();
+    let refused = refused.as_str().expect("a problem");
+    let early = json!({ "plugin": "early", "problem": format!("it uses late ^1.0.0, but plugin late is refused: {refused}") });
+    let looping = json!({ "plugin": "loop", "problem": "it uses ring ^1.0.0, but ring is part of a cycle of plugins that use each other (ring -> loop -> ring); remove the cycle from the manifests" });
+    let old = json!({ "plugin": "old", "problem": "it uses widgets ^2.0.0, but plugin widgets of marketplace kit provides 1.0.0; update marketplace kit, or install a marketplace whose widgets provides a version in ^2.0.0" });
+    let ring = json!({ "plugin": "ring", "problem": "it uses loop ^1.0.0, but loop is part of a cycle of plugins that use each other (loop -> ring -> loop); remove the cycle from the manifests" });
+    assert_eq!(beta("withheld"), withheld);
+    assert_eq!(beta("blocked"), json!([early, looping, old, ring]));
+
+    let approved = sandbox.run(&["approve", "beta", "--approve"]);
+    assert_eq!(approved.code, 0, "{approved:?}");
+    let both = json!({ "plugin": "both", "problem": "it uses nobody ^1.0.0, but no installed plugin is named nobody; install a marketplace whose nobody provides a version in ^1.0.0" });
+    let waits = json!({ "plugin": "waits", "problem": "it uses widgets ^1.0.0, but plugin widgets of marketplace kit is withheld until approved; open widgets or run `tx marketplace approve kit` to approve it" });
+    assert_eq!(beta("withheld"), withheld);
+    assert_eq!(
+        beta("blocked"),
+        json!([both, early, looping, old, ring, waits])
+    );
+
+    fs::write(&record, "secret").expect("a record nobody can read");
+    assert_eq!(
+        beta("blocked")[5],
+        json!({ "plugin": "waits", "problem": "it uses widgets ^1.0.0, but plugin widgets of marketplace kit cannot run: the approvals of marketplace kit cannot be read" })
+    );
+    let all = list(&sandbox, &SystemGit).expect("a list").to_string();
+    for place in ["data", "work"] {
+        let root = sandbox.path(place).display().to_string();
+        assert!(!all.contains(&root), "{all}");
+    }
+    assert!(!all.contains("secret"), "{all}");
 }
 
 #[test]
@@ -329,7 +403,7 @@ fn a_clone_whose_manifest_cannot_be_told_says_why() {
     let commit = moved(&sandbox, &[]);
     assert_eq!(
         listed(&sandbox, "tools"),
-        json!({ "name": "tools", "live": false, "commit": commit, "withheld": [], "withheldWeb": [], "problem": ".tx/config.json does not resolve to a file" })
+        json!({ "name": "tools", "live": false, "commit": commit, "withheld": [], "blocked": [], "withheldWeb": [], "problem": ".tx/config.json does not resolve to a file" })
     );
     fs::remove_file(author.join(MANIFEST)).expect("removed");
     moved(&sandbox, &[(MANIFEST, "{")]);

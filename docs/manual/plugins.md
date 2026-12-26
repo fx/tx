@@ -1316,6 +1316,7 @@ tx.command(async (): Promise<number> => {
 | `commit` | The full hash of the commit installed; absent for a live one |
 | `manifest` | Its `.tx/config.json` as parsed, with members `tx` does not define; absent when it cannot be read. For a clone it is the one committed |
 | `withheld` | The names of its plugins that would not run now, for want of approval or because something they use cannot run. A plugin hidden by another of the same name is not listed |
+| `blocked` | Those in `withheld` that do not wait for their own approval, each a `plugin` and the `problem` that keeps it from running. A plugin that waits for its own approval is not listed, whatever else is missing too: approve it first. A `tx` up to 3.10.0 does not give it |
 | `withheldWeb` | Its other plugins whose [browser module](#browser-modules) should not be served now, each a `plugin` and the `problem`. There is no `problem` while the module's own approval is missing, whatever else is missing too: approve it first. A `tx` up to 3.7.0 does not give it |
 | `problem` | Why it is refused or broken, when it is |
 
@@ -1724,7 +1725,7 @@ tx web
 - Ctrl+K, or ⌘K on a Mac, opens a palette in every face. It lists the [commands](#plugins-and-commands) of the open face, and then all plugins with a face. Type to narrow both, move with Up and Down, press Enter or click to choose, and Escape to close it. It works in a face that failed too. A face that uses the key itself keeps it.
 - An approval, a removal or an update counts within 2 seconds, with no restart. Only a new version of `web` itself needs `tx web` to be started again.
 - The open page of a face goes on with the version it was loaded with. After an update of its plugin, or of a plugin whose face it uses, it shows a notice with a button that loads it again, and so it does when one of them is no longer served. It never loads itself again, so nothing you typed is lost. A hidden page shows the notice when you come back to it. Edits in a local directory are not announced.
-- A plugin that is withheld, refused or asks for `sandbox` has a page that says so instead of its face.
+- A plugin that is withheld, refused or asks for `sandbox` has a page that says so instead of its face. When the plugin cannot run because something in its `uses` is missing, too old, refused or not approved, the page gives the reason and the remedy. It names `tx marketplace approve` only where an approval is what is missing. A `tx` up to 3.10.0 does not give the reason, so there the page points to `tx marketplace list`.
 - So has a plugin whose face alone is held back, because something in its [`webUses`](#share-components) is missing or not approved. The page says what is missing, or which `tx marketplace approve` to run, and that `tx <plugin>` is not affected when the plugin has an `entry`.
 
 ### Write a face

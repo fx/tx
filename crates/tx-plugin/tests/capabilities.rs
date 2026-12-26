@@ -212,8 +212,8 @@ struct Stock;
 impl Library for Stock {
     fn list(&self) -> Result<Value, String> {
         Ok(json!([
-            { "name": "tools", "live": false, "commit": "c", "manifest": { "plugins": [{ "name": "notes" }], "title": null }, "withheld": ["notes"], "withheldWeb": [{ "plugin": "board", "problem": "q" }] },
-            { "name": "work", "live": true, "withheld": [], "withheldWeb": [], "problem": "p" }
+            { "name": "tools", "live": false, "commit": "c", "manifest": { "plugins": [{ "name": "notes" }], "title": null }, "withheld": ["notes", "todo"], "blocked": [{ "plugin": "todo", "problem": "r" }], "withheldWeb": [{ "plugin": "board", "problem": "q" }] },
+            { "name": "work", "live": true, "withheld": [], "blocked": [], "withheldWeb": [], "problem": "p" }
         ]))
     }
 

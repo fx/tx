@@ -8,6 +8,7 @@ const titles = async (): Promise<string[]> => {
       String(marketplace.live),
       marketplace.commit ?? "",
       ...marketplace.withheld,
+      ...marketplace.blocked.map(({ plugin, problem }: BlockedPlugin) => `${plugin}: ${problem}`),
       ...marketplace.withheldWeb.map(({ plugin, problem }) => `${plugin}: ${problem ?? ""}`),
       marketplace.problem ?? "",
     ].join(" "),

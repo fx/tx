@@ -320,7 +320,7 @@ fn a_provider_that_widens_stops_its_users_until_one_approval_covers_both() {
     ));
     assert_eq!(
         blocked(admit(&offerings, "notes", &read)),
-        "plugin notes of marketplace notes cannot run: it uses github ^1.0.0, but plugin github of marketplace tools is withheld until approved; open github to approve it"
+        "plugin notes of marketplace notes cannot run: it uses github ^1.0.0, but plugin github of marketplace tools is withheld until approved; open github or run `tx marketplace approve tools` to approve it"
     );
     let request = Graph::new(&offerings, &read).request("tools");
     let text = request.text();
@@ -763,7 +763,7 @@ fn approving_a_user_of_a_withheld_or_blocked_provider_records_only_what_was_show
     );
     assert_eq!(
         blocked(admit(&offerings, "notes", &read)),
-        "plugin notes of marketplace notes cannot run: it uses github ^1.0.0, but plugin github of marketplace tools is withheld until approved; open github to approve it"
+        "plugin notes of marketplace notes cannot run: it uses github ^1.0.0, but plugin github of marketplace tools is withheld until approved; open github or run `tx marketplace approve tools` to approve it"
     );
     assert_eq!(
         blocked(admit(&offerings, "other", &read)),
