@@ -46,7 +46,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
 ];
 
 impl Face<'_> {
-    fn tells(&mut self, act: &str, wanted: [&str; 3], reason: &str) -> Result<(), String> {
+    pub fn tells(&mut self, act: &str, wanted: [&str; 3], reason: &str) -> Result<(), String> {
         self.step(act, wanted)?;
         self.holds("reason()", &json!(reason))
             .map_err(|error| format!("after {act}: {error}"))

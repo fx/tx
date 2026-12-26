@@ -1959,8 +1959,9 @@ export default Room;
 { "name": "room", "web": "room.tsx", "capabilities": { "fetch": ["https://api.example.com"] } }
 ```
 
-- `load` gives the value. It is called when the component appears, when you call `reload`, when `deps` change and when the page is shown again. One load runs at a time for the current `deps`, and one more follows if anything asked meanwhile.
-- `watch` is optional. It gives a stream, and each item of its `body` means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. When `watch` fails, or the stream breaks or ends, `useLive` calls `watch` again after 1 second, then 2, up to 30.
+- `load` gives the value. It is called when the component appears, when you call `reload`, when `deps` change and when the page is shown again, unless `watchFirst` makes it wait. One load runs at a time for the current `deps`, and one more follows if anything asked meanwhile.
+- `watch` is optional. It gives a stream, and each item of its `body` means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. A component that appears therefore loads twice, which `watchFirst` can save. When `watch` fails, or the stream breaks or ends, `useLive` calls `watch` again after 1 second, then 2, up to 30.
+- `watchFirst: true` saves the second load, which counts when `load` makes several requests. The first load then waits until the stream has opened or `watch` has failed, for at most 2 seconds. If the stream opens at the first try within that time, `load` is called once when the component appears, when `deps` change and when the page is shown again, and still no change is missed. If the first try fails or takes longer, `load` is called then, and again when a stream opens later, because changes in between were not seen. The first content comes later by the time of the wait. So leave it out for a server that sends no headers before its first event: its stream seems not to open, and the page waits the 2 seconds and may still load twice. `reload` loads at once and ends the wait. In a layout effect it may come before the hook has started, and is then part of the load that waits.
 - `events` turns a [streamed response](#streamed-responses) that is an [event stream](https://html.spec.whatwg.org/multipage/server-sent-events.html) into one whose items are whole events, however they were cut into pieces. The second argument says which ones count, and without it all do. An event has a `type`, which is `"message"` when the server names none, and `data`. As in browsers, a comment is no event, and neither is one without a `data` line. When the status is not 200, `events` closes the stream and throws.
 - `watch` can also give a streamed response as it is. Each piece that arrives is then an item, so a comment that only keeps the connection open loads everything again, and one change may load twice.
 - For a stream of another kind, let `watch` give `{ body, close }`: `body` from an async generator that reads the response and yields only when to load again, and `close` of the response itself, which also ends a generator that waits for a silent server.
@@ -1972,7 +1973,7 @@ export default Room;
 - `useLive` closes the stream when the page is hidden, the component goes or `deps` change. It calls `watch` again when the page is shown again and for the new `deps`. If you open streams yourself, call `close()` on each one you no longer read.
 - A browser opens only six connections to a plain-HTTP server, over all its tabs. Each shown page holds one, and one more for each `watch`. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
 
-Each call of `useLive` with a `watch` opens a stream of its own. When several components follow the same service, call it once, with a `load` that gives what all of them need, and pass the result down in a context:
+Each call of `useLive` with a `watch` opens a stream of its own. When several components follow the same service, call it once, with a `load` that gives what all of them need, and pass the result down in a context. This `load` makes two requests, so `watchFirst` keeps them from being made twice when the stream opens at the first try within 2 seconds:
 
 ```tsx
 import { createContext, use } from "react";
@@ -2013,7 +2014,7 @@ const Problem = () => {
 };
 
 const Board = () => {
-  const live = useLive({ load, watch }, []);
+  const live = useLive({ load, watch, watchFirst: true }, []);
   return (
     <Shared value={live}>
       <Problem />
