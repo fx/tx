@@ -22,7 +22,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests, run in a browser against `tx web` as those of [0097](./0097-serve-web-faces.md) are. Coverage does not count TypeScript, so this list names what MUST be tested.
 - A name missing from `tx:web`, from React, and from `tx:web` in a module loaded lazily while the face is drawn: the advice is absent before the check of what is installed has answered, there after it, and there when the check cannot be asked for.
 - The messages of Firefox and WebKit, thrown by a face as they are worded there: advice for a module of the shell and for a module that is not named.
-- No advice for a name missing from the face's own file or from a provider, for a `SyntaxError` of the face's own, and for one that only quotes such a message. A test that finds none MUST look after the check has answered.
+- No advice for a name missing from the face's own file or from a provider, for a `SyntaxError` of the face's own, and for one that only quotes such a message or goes on after it. A test that finds none MUST look after the check has answered.
 - Only the sentence that `web` was updated, once it was.
 - The `version` in the manifest and the digest of the printed declarations MUST be those a test records, and the test's message MUST say what to do.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
@@ -48,7 +48,7 @@ The page already asks the server whether `web` was updated. It shows nothing bel
 ### Decisions
 
 - **Explain the failure, do not declare a version.** Rejected: a face that says which `web` it needs, for the reasons in [Web Faces: Why a Face Does Not Declare Which `web` It Needs](../specs/web-faces/index.md#why-a-face-does-not-declare-which-web-it-needs).
-- **One conditional text.** It is true for a misspelled name, and in WebKit for a name missing from any other module. Rejected: saying outright that `web` is too old, which the page cannot know.
+- **One conditional text.** It is true for a misspelled name, and in WebKit for a name missing from any other module, because its condition is about the import: a module of the face's own may lack a name that React does have. Rejected: saying outright that `web` is too old, which the page cannot know.
 - **Compare the message's wording.** The browser gives nothing else to go by. If a browser words it differently, only the advice is lost. Rejected: following the face's imports on the server to find the name, which would need a parser for what each module exports.
 - **A recorded pair of version and digest.** Rejected: a rule in writing alone, which had not kept the version right. The digest changes with any edit of the declarations, a comment included, and whoever edits them decides whether the `version` rises.
 - **No entry in `versions`.** The range is unchanged, so an entry for the earlier commit would serve no `tx`.

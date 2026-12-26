@@ -5,18 +5,20 @@ use std::{
 
 use serde_json::json;
 
-use super::{Context, Web, added, fixtures, launcher, scenarios::Scenario};
+use super::{Context, Face, Web, added, fixtures, launcher, scenarios::Scenario};
 use crate::fixtures::write;
 
 const UPDATED: &str = "web was updated. Stop tx web and start it again.";
-const NEEDED: &str = "If this name is one of tx:web or React, the web that is running does not offer it. A newer web may: run tx update, then stop tx web and start it again. If that does not help, the name may be misspelled.";
-const HELD: &str = "{ const { fetch } = globalThis; globalThis.fetch = (...given) => new Promise((resolve) => { globalThis.release = async () => { const checked = await (await fetch(...given)).json(); resolve({ json: async () => checked }); await new Promise((done) => { setTimeout(done, 100); }); return checked.updated; }; }); }";
+const NEEDED: &str = "If this import is from tx:web or React, the web that is running does not offer that name. A newer web may: run tx update, then stop tx web and start it again. If that does not help, the name may be misspelled.";
+const HELD: &str = "{ const { fetch } = globalThis; globalThis.fetch = (...given) => new Promise((resolve) => { globalThis.release = async () => { const checked = await (await fetch(...given)).json(); resolve({ json: async () => ({ ...checked, problem: { problem: \"answered\" } }) }); return checked.updated; }; }); }";
 const OFFLINE: &str = "globalThis.fetch = () => { globalThis.asked = true; return Promise.reject(new Error(\"offline\")); };";
 const UNLOADED: &str = "This page cannot be loaded.";
 const UNFETCHED: &str = "TypeError: Failed to fetch dynamically imported module: http://";
 const UNDRAWN: &str = "This page failed while it was drawn.";
 const UNOFFERED: &str =
     "SyntaxError: The requested module 'tx:web' does not provide an export named 'useLater'";
+const UNHOOKED: &str =
+    "SyntaxError: The requested module 'react' does not provide an export named 'useLater'";
 const THROWN: &[(&str, &str, bool)] = &[
     (
         "shell",
@@ -54,6 +56,16 @@ const THROWN: &[(&str, &str, bool)] = &[
         "In line 1: The requested module 'tx:web' does not provide an export named 'useLater'",
         false,
     ),
+    (
+        "continued",
+        "The requested module 'tx:web' does not provide an export named 'useLater' is an example",
+        false,
+    ),
+    (
+        "nested",
+        "Importing binding name 'part' failed: Importing binding name 'useLater' is not found.",
+        false,
+    ),
 ];
 const UNRESOLVED: &str = "TypeError: Failed to resolve module specifier \"lodash\"";
 
@@ -69,6 +81,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "an import that tx:web or React does not offer is shown with what to do, once the check has answered",
         lacking,
+    ),
+    (
+        "that advice is shown when the check cannot be asked for",
+        unanswered,
     ),
     (
         "a missing export is recognised in the words of other browsers, and nothing else is taken for one",
@@ -105,7 +121,7 @@ pub fn write_faulty(root: &Path) -> Result<PathBuf, String> {
     ] });
     let texts: BTreeMap<_, _> = THROWN.iter().map(|(name, text, _)| (name, text)).collect();
     let thrown = format!(
-        "const texts = {};\nexport default ({{ args: [name] }}) => {{ throw new SyntaxError(texts[name]); }};\n",
+        "const texts = {};\nthrow new SyntaxError(texts[location.pathname.split(\"/\").at(-1)]);\n",
         json!(texts)
     );
     for (name, text) in [
@@ -178,65 +194,86 @@ fn unasked(address: &str, shown: &str, parts: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+fn held<'a>(
+    context: &'a mut Context<'_>,
+    address: &str,
+    begins: &str,
+) -> Result<(Face<'a>, String), String> {
+    let mut face = context.prepared(address, &[HELD])?;
+    face.becomes("typeof globalThis.release", &json!("function"))?;
+    let shown = face.evaluate(fixtures::SHOWN)?;
+    let shown = shown.as_str().unwrap_or_default();
+    if !shown.starts_with(begins) {
+        return Err(format!(
+            "{address} does not show {begins:?} at once: {shown}"
+        ));
+    }
+    unasked(address, shown, &[])?;
+    face.is("release()", &json!(false))?;
+    Ok((face, shown.to_owned()))
+}
+
 fn advises(
     context: &mut Context<'_>,
     address: &str,
-    [text, message]: [&str; 2],
+    message: &str,
     needed: bool,
 ) -> Result<(), String> {
-    let mut face = context.prepared(address, &[HELD])?;
-    face.becomes("typeof globalThis.release", &json!("function"))?;
-    let before = face.evaluate(fixtures::SHOWN)?;
-    let before = before.as_str().unwrap_or_default();
-    if !before.starts_with(text) || !before.contains(message) {
-        return Err(format!(
-            "{address} does not show {text:?} and {message:?} at once: {before}"
-        ));
-    }
-    unasked(address, before, &[])?;
-    face.is("release()", &json!(false))?;
-    let after = face.evaluate(fixtures::SHOWN)?;
-    let after = after.as_str().unwrap_or_default();
-    let wanted = if needed {
-        format!("{before}\n\n{NEEDED}")
+    let failed = format!("{UNLOADED}\n\n{message}");
+    let (mut face, _) = held(context, address, &failed)?;
+    let advice = if needed {
+        format!("\n\n{NEEDED}")
     } else {
-        before.to_owned()
+        String::new()
     };
-    if after != wanted {
-        return Err(format!("{address} shows {after:?}, not {wanted:?}"));
-    }
+    face.shows(&format!("{failed}\nanswered{advice}"))?;
     face.close()
 }
 
 fn lacking(context: &mut Context<'_>) -> Result<(), String> {
-    for (address, text, message, needed) in [
-        ("/lacking", UNLOADED, UNOFFERED, true),
-        (
-            "/hooked",
-            UNLOADED,
-            "SyntaxError: The requested module 'react' does not provide an export named 'useLater'",
-            true,
-        ),
-        ("/lazy", UNDRAWN, UNOFFERED, true),
+    for (address, message, needed) in [
+        ("/lacking", UNOFFERED, true),
+        ("/hooked", UNHOOKED, true),
         (
             "/exportless",
-            UNLOADED,
             "SyntaxError: The requested module './library.ts' does not provide an export named 'gone'",
             false,
         ),
     ] {
-        advises(context, address, [text, message], needed)?;
+        advises(context, address, message, needed)?;
     }
-    let mut face = context.prepared("/lacking", &[OFFLINE])?;
-    face.shows(&format!("{UNLOADED}\n\n{UNOFFERED}\n\n{NEEDED}"))?;
+    let (mut face, failed) = held(context, "/lazy", &format!("{UNDRAWN}\n\n{UNOFFERED}\n"))?;
+    face.shows(&format!("{failed}\n\n{NEEDED}"))?;
+    face.close()
+}
+
+fn unanswered(context: &mut Context<'_>) -> Result<(), String> {
+    for (address, message) in [("/lacking", UNOFFERED), ("/hooked", UNHOOKED)] {
+        let mut face = context.prepared(address, &[OFFLINE])?;
+        face.shows(&format!("{UNLOADED}\n\n{message}\n\n{NEEDED}"))?;
+        face.holds("globalThis.asked", &json!(true))?;
+        face.close()?;
+    }
+    let mut face = context.prepared("/lazy", &[OFFLINE])?;
+    face.until(fixtures::SHOWN, |shown| {
+        shown.as_str().is_some_and(|shown| {
+            shown.starts_with(&format!("{UNDRAWN}\n\n{UNOFFERED}\n"))
+                && shown.ends_with(&format!("\n\n{NEEDED}"))
+        })
+    })?;
+    face.holds("globalThis.asked", &json!(true))?;
     face.close()
 }
 
 fn worded(context: &mut Context<'_>) -> Result<(), String> {
     for (name, message, needed) in THROWN {
         let address = format!("/thrown/{name}");
-        let message = format!("SyntaxError: {message}\n");
-        advises(context, &address, [UNDRAWN, &message], *needed)?;
+        advises(
+            context,
+            &address,
+            &format!("SyntaxError: {message}"),
+            *needed,
+        )?;
     }
     Ok(())
 }

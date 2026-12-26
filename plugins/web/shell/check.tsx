@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { page } from "./page.ts";
 
 const NEEDED =
-  "If this name is one of tx:web or React, the web that is running does not offer it. A newer web may: run tx update, then stop tx web and start it again. If that does not help, the name may be misspelled.";
+  "If this import is from tx:web or React, the web that is running does not offer that name. A newer web may: run tx update, then stop tx web and start it again. If that does not help, the name may be misspelled.";
 const UPDATED = "web was updated. Stop tx web and start it again.";
 
 interface Problem {
