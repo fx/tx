@@ -20,6 +20,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         asked,
     ),
     (
+        "useLive with watchFirst takes a reload from a layout effect, when mounted and when the deps change, as part of the load that waits",
+        eager,
+    ),
+    (
         "useLive drops the wait of watchFirst when the page or an Activity is hidden, the component goes or deps change",
         dropped,
     ),
@@ -132,6 +136,24 @@ fn asked(context: &mut Context<'_>) -> Result<(), String> {
         face.quiet()?;
     }
     Ok(())
+}
+
+fn eager(context: &mut Context<'_>) -> Result<(), String> {
+    let mut face = living(context)?;
+    face.step(
+        "set({ mounted: true, watched: true, eager: true, source: { watchFirst: true } })",
+        ["- -", "", "a0"],
+    )?;
+    face.waits(&[2000])?;
+    face.step("watch().open()", ["- -", "a", "a0"])?;
+    face.waits(&[])?;
+    face.step("load().resolve(1)", ["1 -", "a", "a0"])?;
+    face.step("set({ id: \"b\" })", ["- -", "a", "a1 b0"])?;
+    face.waits(&[2000])?;
+    face.step("watch().open()", ["- -", "ab", "a1 b0"])?;
+    face.waits(&[])?;
+    face.step("load().resolve(2)", ["2 -", "ab", "a1 b0"])?;
+    face.quiet()
 }
 
 fn dropped(context: &mut Context<'_>) -> Result<(), String> {
