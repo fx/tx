@@ -24,7 +24,7 @@ specs:
     status: active
   - name: theming
     path: specs/theming/
-    description: Named appearance variables, the highlights laid over the screen, the default greyscale Norton Commander theme and its canvas colours, and colour enablement for printed output.
+    description: Named appearance variables, the highlights laid over the screen, the default Norton Commander theme, greyscale but for the colours of state, and its canvas colours, and colour enablement for printed output.
     status: active
   - name: ui
     path: specs/ui/
@@ -861,5 +861,5 @@ changes:
     path: changes/0107-draw-state-in-colour.md
     description: Draw positive, caution and danger in green, yellow and red that stay apart for people with colour vision deficiency, and in the dark background colour on the cursor bar, while everything else stays greyscale
     spec: theming
-    status: draft
+    status: complete
     depends_on: ["0055", "0097"]

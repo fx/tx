@@ -4,9 +4,9 @@
 
 Theming is the one place `tx` decides what its interface looks like. A theme is a set of named appearance variables — roles such as chrome, content, and the cursor bar — together with the colours of the canvas they are drawn on and the highlights the host lays over it in answer to the pointer. Everything the host draws MUST ask the theme for a role rather than name an appearance itself, and a plugin names a role on a node and leaves what it looks like to the theme.
 
-The default theme is the greyscale Norton Commander palette: a dark canvas, light text, and no hue.
+The default theme is the greyscale Norton Commander palette, a dark canvas with light text, and one exception to it: content whose state is good, needs attention or is bad is drawn in green, yellow or red.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the appearance of the address lines. [Change 0107](../../changes/0107-draw-state-in-colour.md) has so far implemented how a hue is drawn on the cursor bar; its last part, hues for the three states in the default theme, is still to come.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the appearance of the address lines. [Change 0107](../../changes/0107-draw-state-in-colour.md) gives state its colours and says how a hue is drawn on the cursor bar.
 
 ## Background
 
@@ -87,7 +87,7 @@ type Theme = {
 
 The variables are semantic roles, not appearances. A caller names what a piece of text *is*; the theme decides what it looks like.
 
-- An appearance MUST assert only what it carries: an absent `dim`, `bold`, or `inverse` MUST mean that attribute is not applied, and an absent `hue` MUST mean the text is drawn in the default foreground. An absent field is never an unresolved or inherited value, which is what lets the default theme resolve every variable while using no hue at all.
+- An appearance MUST assert only what it carries: an absent `dim`, `bold`, or `inverse` MUST mean that attribute is not applied, and an absent `hue` MUST mean the text is drawn in the default foreground. An absent field is never an unresolved or inherited value, which is what lets the default theme resolve every variable while giving a hue only to state.
 - In the application, an appearance MUST be drawn from the theme's canvas: text with no hue in the default foreground colour and text with a hue in the colour the theme gives that hue; `dim` in the theme's dimmed colour; `bold` in the bold face of the bundled font; `inverse` with foreground and background exchanged.
 - What takes its colour from a variable that has a hue and is not inverted MUST be drawn in the theme's background colour where the background it is drawn on is the colour of the cursor bar, and in its hue everywhere else, because a hue chosen for a dark canvas is not legible on a bar as light as normal text. The background that counts is the nearest one: the node's own, or else that of its closest ancestor that has one. This MUST hold also for a node that inherits the variable from an ancestor, so each node is drawn for the background it is on and not for the one its ancestor is on. An explicit foreground, the node's own or an inherited one, is drawn as it is.
 - `chrome` MUST name every part a surface draws around its content: frame edges, corners, titles, dividers, key hints, prompts, overflow counts, and the address lines the host shows for links under [UI: Links](../ui/index.md#links).
@@ -127,17 +127,19 @@ A highlight is what the host lays over part of a screen to answer the pointer. I
 
 ### Default Theme
 
-- The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` and `positive` and `caution` and `danger` in the default foreground, `strong` bold, and `cursor` inverted.
-- The default theme MUST resolve no hue for any variable or highlight, so a `tx` that changes nothing draws only its foreground and background, their dimmed and bold forms, their inversion, and those beneath a highlight.
+- The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` in the default foreground, `strong` bold, and `cursor` inverted. State is the one exception: `positive` MUST be drawn in the hue `green`, `caution` in `yellow` and `danger` in `red`.
+- The default theme MUST resolve no hue for any other variable or for a highlight, so a `tx` whose content marks no state draws only its foreground and background, their dimmed and bold forms, their inversion, and those beneath a highlight.
+- The colours of the three states MUST be distinguishable from each other, from the default foreground and from the dimmed colour, for normal vision and for simulated protanopia, deuteranopia and tritanopia, as [Default Theme Colours](#default-theme-colours) measures it on the colours themselves, without a highlight. Through the hover highlight alone and through the selection highlight alone, the three MUST stay distinguishable from each other by the same measure.
+- The colours of the three states MUST have a contrast ratio of at least 4.5:1 against the background, and MUST keep it through the hover highlight.
 - Every highlight of the default theme MUST be its dimmed colour, at an opacity that leaves text in the default foreground legible through it.
 - The default theme's canvas MUST be greyscale too: a dark background, a light foreground, and a dimmed colour between them, none carrying a hue. Dimmed text MUST remain legible against the background.
 - The default theme MUST still give every named hue a colour, so a theme or a variable that later uses one has a defined result.
 
-#### Scenario: Nothing shipped carries a hue
+#### Scenario: Only state carries a hue
 
 - **GIVEN** the default theme
 - **WHEN** a diagnostic, a select, and a grid naming `positive`, `caution`, and `danger` are drawn
-- **THEN** every cell on screen is the background, the foreground, the dimmed colour, or the inversion of one of them
+- **THEN** the cells naming the three states are drawn in green, yellow and red, and every other cell on screen is the background, the foreground, the dimmed colour, or the inversion of one of them
 
 ### Colour Enablement
 
@@ -210,9 +212,9 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 | Foreground | `#d4d4d4` |
 | Dimmed | `#8a8a8a` |
 | `black` | `#3a3a3a` |
-| `red` | `#e06c75` |
-| `green` | `#98c379` |
-| `yellow` | `#e5c07b` |
+| `red` | `#fb5c3d` |
+| `green` | `#6ed892` |
+| `yellow` | `#f7d710` |
 | `blue` | `#61afef` |
 | `magenta` | `#c678dd` |
 | `cyan` | `#56b6c2` |
@@ -221,18 +223,40 @@ The default theme's canvas is three greys and its hues are a palette chosen to s
 
 `black` is a dark grey rather than the background itself, so a theme or a variable that later names it still draws something visible.
 
+`red`, `green` and `yellow` mark state, so they are chosen to stay apart for people with colour vision deficiency. The measure is CIE76, the distance between two colours in CIELAB under D65, after each colour is simulated in linear RGB with the matrices of [Machado et al. (2009)](https://doi.org/10.1109/TVCG.2009.113) at full severity. The distances are taken on the colours themselves, without a highlight, and each of the three MUST be at least 20 from the other two, from the foreground and from the dimmed colour. The smallest distances are:
+
+| Vision | Among the three | From the foreground and the dimmed colour |
+|--------|-----------------|-------------------------------------------|
+| Normal | 73 | 53 |
+| Protanopia | 30 | 32 |
+| Deuteranopia | 35 | 23 |
+| Tritanopia | 60 | 24 |
+
+A highlight is translucent, so it brings all colours beneath it closer together. The three states MUST still be at least 20 from each other through the hover highlight alone and through the selection highlight alone. The smallest distances among the three are:
+
+| Vision | Hover | Selection |
+|--------|-------|-----------|
+| Normal | 66 | 58 |
+| Protanopia | 26 | 22 |
+| Deuteranopia | 30 | 24 |
+| Tritanopia | 56 | 47 |
+
+A highlight also brings state closer to normal text, and there the limit of 20 does not apply. The smallest distance from the foreground and the dimmed colour is 19.6 through the hover highlight and 15.9 through the selection highlight, both between `green` and the foreground for deuteranopia. That is accepted, because a highlight tints everything beneath it alike and is laid only on what the user points at or has selected.
+
+Against the background, `green` has a contrast ratio of about 10.6:1, `yellow` 13.1:1 and `red` 6.0:1. On the cursor bar, which is as light as normal text, they would have 1.2:1, 1.0:1 and 2.1:1, so state is drawn there in the background colour, at about 12.6:1. A second, darker set for the bar would not help: a dark yellow is hard to tell from a dark red or a dark green. The state of the row under the cursor is therefore not shown by colour, and a plugin should say it in words as well.
+
 | Highlight | Colour | Opacity | Over the background |
 |-----------|--------|---------|---------------------|
 | `hover` | `#8a8a8a` | 0.15 | `#242424` |
 | `selection` | `#8a8a8a` | 0.3 | `#363636` |
 
-A highlight tints the text beneath it as much as the background, so on the background, text in the default foreground keeps a contrast ratio of about 9.4:1 through the hover highlight and about 6.5:1 through the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and its dimmed text stays above 3:1 while the selection, which the user made and clears with any key, is shown. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
+A highlight tints the text beneath it as much as the background, so on the background, text in the default foreground keeps a contrast ratio of about 9.4:1 through the hover highlight and about 6.5:1 through the selection highlight; dimmed text keeps about 4.5:1 and 3.5:1. Through each of the two alone, `green` keeps about 8.0:1 and 5.6:1, `yellow` 9.7:1 and 6.6:1, `red` 4.7:1 and 3.5:1, and text in the background colour on the cursor bar 9.4:1 and 6.5:1. The selection is the stronger of the two so that it reads as chosen rather than pointed at, and through it alone dimmed and red text stay above 3:1 while the selection, which the user made and clears with any key, is shown. The hover highlight can lie over a selection too. Through both at once `red` has about 2.8:1, dimmed text 2.9:1, `green` 4.3:1, and `yellow`, text in the default foreground and text in the background colour on the cursor bar 4.9:1. That is accepted, because it lasts only while the pointer rests on a selected click target. The highlights take the dimmed colour rather than the foreground so that they stay visible over the inverted cursor bar, whose background is the foreground.
 
 ### Why Roles Rather Than a Palette
 
 A palette exposed to plugins is a palette plugins embed. Naming `red` in a plugin makes the colour a fact about that plugin, and a later decision to restyle `tx`, to offer a light theme, or to drop hue entirely then has to be made once per plugin. Naming `danger` leaves every one of those decisions with the theme.
 
-It is also what makes the greyscale default honest rather than a restriction. That no hue is drawn is a property of one theme rather than a prohibition written into a layout rule, and it can stay the default indefinitely without freezing every other surface to it.
+It is also what keeps the look a decision of the theme rather than a restriction. That everything but state is greyscale is a property of one theme rather than a prohibition written into a layout rule. The three states show what that is worth: the default theme drew them as normal text at first, and giving them colours took no change to any plugin that names them.
 
 A plugin can still set explicit colours on its own nodes, because a chart or a brand mark has colours that mean nothing as a role. Those are the plugin's, they do not follow the theme, and a plugin that uses them for state gives up what the variables would have given it.
 
@@ -262,7 +286,6 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 ## Open Questions
 
 - Whether a user SHOULD be able to select or adjust a theme through [Config](../config/) is undecided. It is the obvious eventual want and the only route to a different look; nothing here forecloses it.
-- Whether `positive`, `caution`, and `danger` SHOULD carry hues in the default theme is undecided. They are hueless so the default stays greyscale throughout. `tx` owns its palette, so the default could distinguish state by colour; whether that is still the Norton Commander look is the question.
 - Whether a reduced-motion or high-contrast preference SHOULD be resolved by the theme, given both are accessibility decisions about appearance, is undecided.
 - Whether `strong` and `muted` earn their place, or whether they collapse into `content`, is undecided; the grid's header and summary are their first users.
 - Whether a variable a description names but this spec does not define SHOULD be a plugin failure rather than drawn as `content` is undecided. Drawing it as `content` favours a plugin written for a later `tx`; failing favours a plugin with a typing mistake. The published declarations already make the mistake a type error for an author who checks.
@@ -285,6 +308,7 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 - [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [Change 0107: Draw State in Colour](../../changes/0107-draw-state-in-colour.md)
 - [NO_COLOR](https://no-color.org/)
+- [A Physiologically-based Model for Simulation of Color Vision Deficiency](https://doi.org/10.1109/TVCG.2009.113)
 
 ## Changelog
 
@@ -297,3 +321,4 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 | 2026-12-14 | `chrome` names the address lines the host shows for links | [0069-open-links-on-nodes](../../changes/0069-open-links-on-nodes.md) |
 | 2026-12-25 | The page of a web face carries a copy of the default theme's canvas colours; the host still offers no way to read a theme | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
 | 2026-12-26 | A hue on the cursor bar is drawn in the background colour | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
+| 2026-12-26 | The default theme draws `positive`, `caution` and `danger` in green, yellow and red that stay apart with colour vision deficiency | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
