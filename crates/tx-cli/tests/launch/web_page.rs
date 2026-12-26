@@ -8,7 +8,7 @@ use crate::{
     web_events::Events,
 };
 
-const PAGE: &str = "<script type=\"application/json\" id=\"tx-page\">";
+pub const PAGE: &str = "<script type=\"application/json\" id=\"tx-page\">";
 
 #[test]
 fn the_page_offers_react_and_the_faces_its_plugin_uses_and_lists_their_style_sheets() {

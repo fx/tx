@@ -298,7 +298,7 @@ Plugins that only the browser module uses go in `webUses`, beside `web`:
 
 While `widgets` is missing, outside the range or not approved, the browser module of `notes` is held back and its command goes on. Had it been in `uses`, both would stop. `tx marketplace list` says when a browser module is held back, and why. What `uses` names counts for the browser module too, so a name goes in one of the two; use `uses` when the command or screen calls the plugin as well.
 
-`webUses` needs a `tx` later than 3.7.0. An earlier one ignores it and goes on running the command from the same commit. In 3.4 to 3.7 the page of such a face says that its import is not offered. To keep the face as it was for those versions, raise the manifest's [`tx` range](#take-part-as-a-marketplace-publisher) and name the last commit without `webUses` in `versions`. Naming the plugin in `uses` as well is not a way around it: `tx` refuses that manifest.
+`webUses` needs a `tx` later than 3.7.0. An earlier one ignores it and goes on running the command from the same commit. The page [`tx web`](#serve-faces) has for the face there says that it needs a later `tx`. A `web` installed before it knew `webUses` ignores the key too: it serves the face with only what `uses` reaches, and says that an import is not offered where the face imports anything else. To keep the face as it was for those versions, raise the manifest's [`tx` range](#take-part-as-a-marketplace-publisher) and name the last commit without `webUses` in `versions`. Naming the plugin in `uses` as well is not a way around it: `tx` refuses that manifest.
 
 A `tx` from before browser modules refuses a whole manifest that has a plugin with no `entry`, and ignores `web` beside one. Once you declare such a plugin, set the manifest's [`tx` range](#take-part-as-a-marketplace-publisher) to begin at the first version you know runs it, so that an older `tx` says what it needs instead.
 
@@ -1719,6 +1719,7 @@ tx web
 - An approval, a removal or an update counts within 2 seconds, with no restart. Only a new version of `web` itself needs `tx web` to be started again.
 - The open page of a face goes on with the version it was loaded with. After an update of its plugin, or of a plugin whose face it uses, it shows a notice with a button that loads it again, and so it does when one of them is no longer served. It never loads itself again, so nothing you typed is lost. A hidden page shows the notice when you come back to it. Edits in a local directory are not announced.
 - A plugin that is withheld, refused or asks for `sandbox` has a page that says so instead of its face.
+- So has a plugin whose face alone is held back, because something in its [`webUses`](#share-components) is missing or not approved. The page says what is missing, or which `tx marketplace approve` to run, and that `tx <plugin>` is not affected when the plugin has an `entry`.
 
 ### Write a face
 
@@ -1779,7 +1780,7 @@ tx marketplace add ./my-faces
 A local directory is served as it is on disk: edit a file and load the page again.
 
 - **Arguments.** `args` holds the parts of the address after the plugin's name, decoded. Arguments prove nothing about who opened the page, so show what they name rather than act on it.
-- **Imports.** A face may import `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client`, `tx:web`, the [faces of plugins it uses](#share-components), and files of its own marketplace by relative path with their extension. Any other library has to be a file in your marketplace.
+- **Imports.** A face may import `react`, `react/jsx-runtime`, `react-dom`, `react-dom/client`, `tx:web`, the [faces of plugins it names in `uses` or `webUses`](#share-components), and files of its own marketplace by relative path with their extension. Any other library has to be a file in your marketplace.
 - **Styles.** The page links the sheets in `styles` before it shows the face. It adds no layout or reset. It sets the colours of the [default theme](#theming) as custom properties: `--tx-background`, `--tx-foreground` and one for each theme variable, such as `--tx-muted`.
 - **Other files.** Pictures, fonts and JSON of your marketplace can be loaded too: `new URL("./logo.svg", import.meta.url).href` is the address of a file beside the module. Pictures from other origins need the [`images`](#pictures-from-the-network) capability. Scripts and requests can go to no other origin.
 - **Exports.** Do not export the name `then`. The page loads the module with a dynamic import, which would take it for a promise.
@@ -2026,10 +2027,15 @@ export const Badge = ({ text }: { readonly text: string }) => <b className="badg
 }
 ```
 
-A plugin that `uses` it imports the module as `tx:widgets`:
+A plugin names it in `webUses` when only its face needs it, and the face imports the module as `tx:widgets`:
 
 ```json
-{ "name": "board", "web": "board/face.tsx", "uses": { "widgets": "^1.0.0" } }
+{
+  "name": "board",
+  "entry": "board/index.ts",
+  "web": "board/face.tsx",
+  "webUses": { "widgets": "^1.0.0" }
+}
 ```
 
 ```tsx
@@ -2041,6 +2047,8 @@ export default Board;
 ```
 
 The page has one React and one copy of each module, so hooks and context work across plugins. The style sheets of `widgets` apply before those of `board`. Both plugins' code runs in one page and shares everything in it.
+
+While `widgets` is missing or not approved, the page of `board` says so, and `tx board`, if it offers a command or screen, is not affected. A need only the face has goes in `webUses` even when `board` has no `entry`: with `uses`, a plugin that uses `board` would wait for `widgets` as well. `uses` is for what the command or screen calls too. It is also the only one of the two that a `tx` up to 3.7.0 knows, at that price.
 
 `widgets` is listed with the faces all the same. Since its module has no default export, its page says that `widgets` offers modules only, so it has no page to show.
 

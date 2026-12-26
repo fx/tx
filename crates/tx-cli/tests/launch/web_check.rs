@@ -8,7 +8,7 @@ use crate::{
 };
 
 const PROVIDES: &str = r#""provides": {"version": "1.0.0"}"#;
-const FACE: &str = r#"{"name": "notes", "web": "notes/face.tsx", "uses": {"widgets": "^1.0.0", "tool": "^1.0.0"}}"#;
+const FACE: &str = r#"{"name": "notes", "web": "notes/face.tsx", "uses": {"widgets": "^1.0.0", "tool": "^1.0.0"}, "webUses": {"lamp": "^1.0.0"}}"#;
 
 fn checked(web: &Web, plugin: &str) -> (Reply, Value) {
     let reply = web.get(&format!("/-/check/{plugin}"));
@@ -29,6 +29,7 @@ fn library(sandbox: &Sandbox) {
         r#"{{"name": "base", "web": "base/base.ts", {PROVIDES}}},
            {{"name": "widgets", "web": "widgets.ts", "uses": {{"base": "^1.0.0"}}, {PROVIDES}}},
            {{"name": "tool", "entry": "tool.ts", {PROVIDES}}},
+           {{"name": "lamp", "entry": "tool.ts", {PROVIDES}}},
            {{"name": "spare", "web": "spare.ts", {PROVIDES}}},
            {{"name": "faulty", "web": "faulty.ts", {PROVIDES}}}"#
     );
@@ -125,7 +126,7 @@ const PROBLEMS: &[Case] = &[
         MODULE,
         1,
         8,
-        "the page does not offer \"tx:spare\"; declare spare in the uses of notes",
+        "the page does not offer \"tx:spare\"; declare spare in the uses or webUses of notes",
     ),
     (
         "import \"tx:tool\";\n",
@@ -133,6 +134,13 @@ const PROBLEMS: &[Case] = &[
         1,
         8,
         "the page does not offer \"tx:tool\", because tool has no face",
+    ),
+    (
+        "import \"tx:lamp\";\n",
+        MODULE,
+        1,
+        8,
+        "the page does not offer \"tx:lamp\", because lamp has no face",
     ),
     (
         "import \"tx:notes\";\n",

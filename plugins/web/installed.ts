@@ -19,6 +19,7 @@ interface Plugin {
   readonly sandbox: boolean;
   readonly home: boolean;
   readonly uses: readonly string[];
+  readonly webUses: boolean;
   readonly images: readonly string[];
   readonly capabilities: readonly string[];
   readonly fetch: true | readonly string[];
@@ -87,6 +88,7 @@ const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
   listed(member(marketplace.manifest, "plugins"))
     .map((plugin): Plugin => {
       const web = member(plugin, "web");
+      const webUses = member(plugin, "webUses");
       const capabilities = member(plugin, "capabilities") ?? {};
       return {
         name: text(member(plugin, "name")),
@@ -98,7 +100,8 @@ const declared = (marketplace: InstalledMarketplace): readonly Plugin[] =>
         types: normalised(text(member(web, "types"))),
         sandbox: member(web, "sandbox") === true,
         home: member(plugin, "home") === true,
-        uses: Object.keys(member(plugin, "uses") ?? {}),
+        uses: [member(plugin, "uses"), webUses].flatMap((uses) => Object.keys(uses ?? {})),
+        webUses: webUses !== undefined,
         images: origins(member(capabilities, "images")),
         capabilities: Object.keys(capabilities),
         fetch: reached(member(capabilities, "fetch")),
@@ -183,6 +186,44 @@ const unknown = ({ unread }: Installed, name: string, has: string): readonly str
   ...unread.map((broken) => `Marketplace ${broken.name} may offer it: ${broken.problem}`),
 ];
 
+const withheld = ({ name, entry, marketplace }: Plugin): readonly string[] | undefined => {
+  const remedy = `run tx marketplace approve ${marketplace.name}`;
+  if (marketplace.withheld.includes(name)) {
+    return [`${name} is withheld. tx marketplace list says why.`, `To approve it, ${remedy}`];
+  }
+  const held = listed(member(marketplace, "withheldWeb")).find(
+    (one) => member(one, "plugin") === name,
+  );
+  if (held === undefined) {
+    return undefined;
+  }
+  const unaffected = [`This does not affect tx ${name}.`].filter(() => entry !== "");
+  const problem = member(held, "problem");
+  if (problem === undefined) {
+    return [
+      `The face of ${name} is withheld. tx marketplace list says why.`,
+      ...unaffected,
+      `To approve the face, ${remedy}`,
+    ];
+  }
+  return [`The face of ${name} cannot be served: ${text(problem)}.`, ...unaffected];
+};
+
+const unsupported = (
+  { name, marketplace }: Plugin,
+  used: readonly Plugin[],
+): string | undefined => {
+  const apart = used.find(({ sandbox }) => sandbox);
+  if (apart !== undefined) {
+    return `${apart.name} asks to be kept apart from other plugins, which this server cannot do.`;
+  }
+  const declaring = used.find(({ webUses }) => webUses);
+  if (declaring !== undefined && member(marketplace, "withheldWeb") === undefined) {
+    return `The face of ${name} needs a tx later than ${tx.version}: ${declaring.name} declares webUses, which this one does not know.`;
+  }
+  return undefined;
+};
+
 const state = (installed: Installed, name: string): State => {
   const plugin = installed.plugins.get(name);
   if (plugin === undefined || plugin.module === "") {
@@ -193,20 +234,14 @@ const state = (installed: Installed, name: string): State => {
     const line = `Marketplace ${marketplace.name}, which offers ${name}, has a problem: ${marketplace.problem}`;
     return { status: STATUS.broken, lines: [line] };
   }
-  if (marketplace.withheld.includes(name)) {
-    return {
-      status: STATUS.withheld,
-      lines: [
-        `${name} is withheld. tx marketplace list says why.`,
-        `To approve it, run tx marketplace approve ${marketplace.name}`,
-      ],
-    };
+  const why = withheld(plugin);
+  if (why !== undefined) {
+    return { status: STATUS.withheld, lines: why };
   }
   const used = chain(installed.plugins, name, new Set());
-  const apart = used.find(({ sandbox }) => sandbox);
-  if (apart !== undefined) {
-    const line = `${apart.name} asks to be kept apart from other plugins, which this server cannot do.`;
-    return { status: STATUS.apart, lines: [line] };
+  const lacking = unsupported(plugin, used);
+  if (lacking !== undefined) {
+    return { status: STATUS.unsupported, lines: [lacking] };
   }
   const images = used.flatMap((user) => user.images);
   if (allowing(images, UNHASHED).length > LONGEST) {
