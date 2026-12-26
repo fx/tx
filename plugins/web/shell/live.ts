@@ -90,7 +90,7 @@ const following = (watch: () => Promise<Watched>, { ask, note }: Follower): Foll
   return { open, close };
 };
 
-export const living = <T>(source: Source<T>): Turn<T> => {
+const living = <T>(source: Source<T>): Turn<T> => {
   const { watch } = source;
   let state: State<T> = { value: undefined, error: undefined, watchError: undefined };
   let tell = (): void => undefined;
@@ -162,3 +162,5 @@ export const living = <T>(source: Source<T>): Turn<T> => {
   };
   return { ask, hold, start, state: () => state };
 };
+
+export { drop, living };

@@ -83,7 +83,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
 
 const FACE: &str = r#"import { Activity, startTransition, Suspense, use, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { useLive } from "tx:web";
+import { events, useLive } from "tx:web";
 type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible"; eager?: boolean; deps?: unknown[]; until?: Promise<void> };
 let landed = Promise.withResolvers<void>();
 let begun = Promise.withResolvers<void>();
@@ -127,6 +127,27 @@ const watching = (id: string) => () => {
   watches.push(stub(id));
   throwing();
   return watches.at(-1)?.promise;
+};
+const feed = () => {
+  let give = (_: string) => {};
+  const made = { closed: 0, give: (text: string) => give(text), end: () => {}, fail: (_: unknown) => {} };
+  const body = new ReadableStream({ start: (controller) => {
+    give = (text) => controller.enqueue({ text });
+    made.end = () => controller.close();
+    made.fail = (error) => controller.error(error);
+  } });
+  const stream = { status: 200, headers: {}, body, close: () => { made.closed += 1; } };
+  return Object.assign(made, { stream: stream as never as FetchStream });
+};
+const read = async (texts: string[], wanted?: Parameters<typeof events>[1]) => {
+  const { give, end, stream } = feed();
+  texts.forEach(give);
+  end();
+  const found: string[][] = [];
+  for await (const event of events(stream, wanted).body) {
+    found.push([event.type, event.data, String(Object.isFrozen(event))]);
+  }
+  return found;
 };
 const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   const own = { load: loading(id), ...(watched && { watch: watching(id) }), ...source };
@@ -180,6 +201,9 @@ Object.assign(globalThis, {
   begun: () => begun.promise,
   renders,
   reasons,
+  events,
+  feed,
+  read,
   reason: () => document.querySelector<HTMLElement>("i")?.title,
   ending: () => { ending = true; },
   acting: (next: () => void) => { act = next; },
@@ -573,16 +597,20 @@ fn ended(context: &mut Context<'_>) -> Result<(), String> {
 }
 
 fn silent(context: &mut Context<'_>) -> Result<(), String> {
+    released(context, "/silent/live", "tx.fetch")
+}
+
+pub fn released(context: &mut Context<'_>, path: &str, watch: &str) -> Result<(), String> {
     let origin = context.web.open.clone();
     for (name, leave) in [
         ("concealed", "conceal(true)"),
         ("unmounted", "set({ mounted: false })"),
         ("changed", "set({ id: \"b\", mounted: true })"),
     ] {
-        let target = format!("/silent/live/{name}");
+        let target = format!("{path}/{name}");
         let mut face = living(context)?;
         face.evaluate(&format!(
-            "set({{ mounted: true, source: {{ load: () => Promise.resolve(globalThis.count = (globalThis.count ?? 0) + 1), watch: () => tx.fetch({{ url: `${{at}}{target}`, stream: true }}) }} }})"
+            "set({{ mounted: true, source: {{ load: () => Promise.resolve(globalThis.count = (globalThis.count ?? 0) + 1), watch: () => ({watch})({{ url: `${{at}}{target}`, stream: true }}) }} }})"
         ))?;
         face.until("globalThis.count", |count| {
             count.as_u64().is_some_and(|count| count > 1)

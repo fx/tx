@@ -1797,6 +1797,7 @@ A plain `<a href>` is a link. A plain click on one to another address of the sam
 | `navigate(args, { plugin, replace }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. |
 | `pages(routes)` | Makes a face of one component for each pattern. |
 | `useLive(source, deps)` | Keeps a value [current](#values-that-change-elsewhere). |
+| `events(stream, wanted?)` | Gives the [whole events](#values-that-change-elsewhere) of an event stream. `wanted` says which ones count. |
 | `usePlugins()` | Lists the [installed plugins](#plugins-and-commands), and keeps the list current. Needs `plugins`. |
 | `useCommands(commands)` | Offers [commands](#plugins-and-commands) in the palette. |
 
@@ -1916,7 +1917,7 @@ export default Titles;
 The hook `useLive` of `tx:web` shows a value a service holds and loads it again when it may have changed:
 
 ```tsx
-import { useLive } from "tx:web";
+import { events, useLive } from "tx:web";
 
 const at = "https://api.example.com/rooms";
 
@@ -1930,11 +1931,7 @@ const messages = async (room: string): Promise<readonly string[]> => {
 
 const changes = async (room: string) => {
   const stream = await tx.fetch({ url: `${at}/${room}/events`, stream: true });
-  if (stream.status !== 200) {
-    stream.close();
-    throw new Error(`the service answered with status ${stream.status}`);
-  }
-  return stream;
+  return events(stream, ({ type }) => type === "message");
 };
 
 const Room = ({ args }: { readonly args: readonly string[] }) => {
@@ -1963,14 +1960,75 @@ export default Room;
 ```
 
 - `load` gives the value. It is called when the component appears, when you call `reload`, when `deps` change and when the page is shown again. One load runs at a time for the current `deps`, and one more follows if anything asked meanwhile.
-- `watch` is optional. It gives a stream, such as a [streamed response](#streamed-responses), and each piece that arrives means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. When `watch` fails, or the stream breaks or ends, `useLive` calls `watch` again after 1 second, then 2, up to 30.
-- A service that refuses the stream answers all the same, with another status. Look at `status` in `watch`, as above, and close the stream and throw when it is not 200. Otherwise it counts as a stream that has opened, and `watchError` does not tell that it was refused.
+- `watch` is optional. It gives a stream, and each item of its `body` means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. When `watch` fails, or the stream breaks or ends, `useLive` calls `watch` again after 1 second, then 2, up to 30.
+- `events` turns a [streamed response](#streamed-responses) that is an [event stream](https://html.spec.whatwg.org/multipage/server-sent-events.html) into one whose items are whole events, however they were cut into pieces. The second argument says which ones count, and without it all do. An event has a `type`, which is `"message"` when the server names none, and `data`. As in browsers, a comment is no event, and neither is one without a `data` line. When the status is not 200, `events` closes the stream and throws.
+- `watch` can also give a streamed response as it is. Each piece that arrives is then an item, so a comment that only keeps the connection open loads everything again, and one change may load twice.
+- For a stream of another kind, let `watch` give `{ body, close }`: `body` from an async generator that reads the response and yields only when to load again, and `close` of the response itself, which also ends a generator that waits for a silent server.
+- Without `events`, look at the `status` of the response in `watch`, and close the stream and throw when it is not 200. `useLive` does not look at it: a service that refuses the stream would count as a stream that has opened, and `watchError` would not tell that it was refused.
 - `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success.
 - `watchError` says why live updates are off, while `load` may still succeed. It is set when `watch` fails and when the stream breaks or ends, because changes are then missed until the next one has opened. It stays while that is tried and while the page is hidden, and is `undefined` once a stream has opened.
 - `value`, `error` and `watchError` start again as `undefined` when `deps` change.
 - List in `deps` every value `load` and `watch` use, as for `useEffect`. An array or object made anew in each render is a change every time, so list strings and numbers.
 - `useLive` closes the stream when the page is hidden, the component goes or `deps` change. It calls `watch` again when the page is shown again and for the new `deps`. If you open streams yourself, call `close()` on each one you no longer read.
 - A browser opens only six connections to a plain-HTTP server, over all its tabs. Each shown page holds one, and one more for each `watch`. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
+
+Each call of `useLive` with a `watch` opens a stream of its own. When several components follow the same service, call it once, with a `load` that gives what all of them need, and pass the result down in a context:
+
+```tsx
+import { createContext, use } from "react";
+import { events, type Live, useLive } from "tx:web";
+
+const at = "https://api.example.com";
+
+interface Office {
+  readonly rooms: readonly string[];
+  readonly people: readonly string[];
+}
+
+const names = async (what: string): Promise<readonly string[]> => {
+  const { status, text } = await tx.fetch({ url: `${at}/${what}` });
+  if (status !== 200) {
+    throw new Error(`the service answered with status ${status}`);
+  }
+  return JSON.parse(text) as readonly string[];
+};
+
+const load = async (): Promise<Office> => {
+  const [rooms, people] = await Promise.all([names("rooms"), names("people")]);
+  return { rooms, people };
+};
+
+const watch = async () => events(await tx.fetch({ url: `${at}/events`, stream: true }));
+
+const Shared = createContext<Live<Office> | undefined>(undefined);
+
+const Rooms = () => <p>Rooms: {use(Shared)?.value?.rooms.join(", ")}</p>;
+
+const People = () => <p>People: {use(Shared)?.value?.people.join(", ")}</p>;
+
+const Problem = () => {
+  const live = use(Shared);
+  const reason = live?.error ?? live?.watchError;
+  return reason === undefined ? null : <p>{String(reason)}</p>;
+};
+
+const Board = () => {
+  const live = useLive({ load, watch }, []);
+  return (
+    <Shared value={live}>
+      <Problem />
+      <Rooms />
+      <People />
+    </Shared>
+  );
+};
+
+export default Board;
+```
+
+```json
+{ "name": "office", "web": "office.tsx", "capabilities": { "fetch": ["https://api.example.com"] } }
+```
 
 ### Plugins and commands
 

@@ -840,7 +840,7 @@ changes:
     path: changes/0103-say-why-live-updates-are-off.md
     description: Give faces the reason why the watch of useLive is off while its loads still succeed, and a function that gives the whole events of an event stream, so a comment or an event that does not matter loads nothing
     spec: web-faces
-    status: draft
+    status: complete
     depends_on: ["0099"]
   - id: "0104"
     name: let-a-face-declare-its-own-uses

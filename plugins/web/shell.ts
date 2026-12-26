@@ -10,6 +10,7 @@ const MODULES = [
   "commands.ts",
   "events.ts",
   "failure.ts",
+  "feed.ts",
   "fetch.ts",
   "indexed.ts",
   "life.ts",
