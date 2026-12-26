@@ -50,9 +50,9 @@ const useLive: typeof Declared.useLive = (source, deps) => {
     latest.current = turn;
     return turn.hold();
   }, [turn]);
-  const { value, error } = useSyncExternalStore(turn.start, turn.state);
+  const { value, error, watchError } = useSyncExternalStore(turn.start, turn.state);
   const reload = useCallback(() => latest.current.ask(), []);
-  return { value, error, reload };
+  return { value, error, watchError, reload };
 };
 
 const usePlugins: typeof Declared.usePlugins = () => {
