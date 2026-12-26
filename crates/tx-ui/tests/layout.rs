@@ -42,6 +42,19 @@ fn paint(variable: Variable, beneath: Option<Color>) -> Ink {
     THEME.paint(variable, beneath)
 }
 
+const COLOURS: [(&str, Color); 10] = [
+    ("chrome", THEME.dim),
+    ("content", THEME.foreground),
+    ("cursor", THEME.foreground),
+    ("marker", THEME.dim),
+    ("muted", THEME.dim),
+    ("strong", THEME.foreground),
+    ("positive", THEME.hues.green),
+    ("caution", THEME.hues.yellow),
+    ("danger", THEME.hues.red),
+    ("sparkle", THEME.foreground),
+];
+
 #[test]
 fn text_draws_line_by_line_and_is_cut_off_at_the_edge() {
     assert_eq!(
@@ -338,7 +351,7 @@ fn a_node_variable_takes_precedence_over_its_container_style() {
     assert_eq!(
         ink(&frame, 0, 1),
         Ink {
-            fg: color("#020202"),
+            fg: THEME.background,
             bg: Some(THEME.foreground),
             bold: false,
         }
@@ -367,40 +380,103 @@ fn an_inverted_container_fills_the_cells_it_has() {
 }
 
 #[test]
-fn a_hue_on_a_cursor_row_is_drawn_in_the_background_colour() {
-    let description = json!({
-        "type": "row",
-        "variable": "cursor",
-        "children": [
-            { "type": "text", "text": "a", "variable": "danger" },
-            { "type": "rule", "vertical": true, "variable": "danger" },
-            { "type": "box", "title": "t", "variable": "danger", "children": [text("b")] },
-            { "type": "spinner", "variable": "danger" },
-            { "type": "grid", "rows": [[{ "text": "c", "variable": "danger" }]] },
-            { "type": "text", "text": "d", "variable": "danger", "bg": "#000000" },
-        ],
-    });
-    let frame = frame(&description, 10, 3);
-    assert_eq!(frame.text(), ["a│┌─t─┐◐cd", " ││b  │", " │└───┘"]);
-    let bar = THEME.paint(Variable::Cursor, None);
-    for column in 0..9 {
-        assert_eq!(ink(&frame, column, 0), bar, "column {column}");
-    }
-    assert_eq!(ink(&frame, 3, 1), bar);
-    assert!(
-        frame
-            .lines()
-            .iter()
-            .all(|line| line.colour == THEME.background)
-    );
-    assert_eq!(
-        ink(&frame, 9, 0),
-        Ink {
-            fg: THEME.hues.red,
-            bg: Some(color("#000000")),
-            bold: false,
+fn every_variable_on_a_cursor_row_is_drawn_in_the_background_colour() {
+    for (name, colour) in COLOURS {
+        let description = json!({
+            "type": "row",
+            "variable": "cursor",
+            "children": [
+                { "type": "text", "text": "a", "variable": name },
+                { "type": "rule", "vertical": true, "variable": name },
+                { "type": "box", "title": "t", "outline": true, "variable": name, "children": [text("b")] },
+                { "type": "spinner", "variable": name },
+                { "type": "grid", "rows": [[{ "text": "c", "variable": name }]] },
+                { "type": "row", "variable": name, "children": [
+                    text("d"),
+                    { "type": "text", "text": "e", "bg": "#202020" },
+                ] },
+                { "type": "text", "text": "f", "variable": name, "bg": "#202020" },
+            ],
+        });
+        let frame = frame(&description, 12, 3);
+        assert_eq!(frame.text(), ["a│┌─t─┐◐cdef", " ││b  │", " │└───┘"]);
+        let bar = Ink {
+            bold: name == "strong",
+            ..THEME.paint(Variable::Cursor, None)
+        };
+        for column in 0..10 {
+            assert_eq!(ink(&frame, column, 0), bar, "{name}, column {column}");
         }
+        assert_eq!(ink(&frame, 3, 1), bar, "{name}");
+        let lines = frame.lines().iter().map(|line| line.colour);
+        let edges = frame.edges().iter().map(|edge| edge.colour);
+        assert!(
+            lines.chain(edges).all(|drawn| drawn == THEME.background),
+            "{name}"
+        );
+        let own = Ink {
+            fg: colour,
+            bg: Some(color("#202020")),
+            ..bar
+        };
+        assert_eq!(ink(&frame, 11, 0), own, "{name}");
+        assert_eq!(ink(&frame, 10, 0), own, "{name}, inherited");
+    }
+}
+
+#[test]
+fn a_node_with_the_colour_of_the_bar_is_dark_outside_a_cursor_row() {
+    let bar = bar_colour();
+    let plain = json!({ "type": "text", "text": "a", "bg": bar });
+    for (name, _) in COLOURS {
+        let description = json!({ "type": "row", "children": [
+            plain,
+            { "type": "text", "text": "b", "variable": name, "bg": bar },
+            { "type": "row", "variable": name, "children": [plain] },
+        ] });
+        let frame = frame(&description, 3, 1);
+        for column in 0..3 {
+            let drawn = ink(&frame, column, 0);
+            assert_eq!(drawn.fg, THEME.background, "{name}, column {column}");
+            assert_eq!(drawn.bg, Some(THEME.foreground), "{name}, column {column}");
+        }
+    }
+}
+
+#[test]
+fn an_inherited_cursor_is_dark_on_every_background_in_the_colour_of_the_bar() {
+    let bar = bar_colour();
+    let description = json!({ "type": "row", "variable": "cursor", "children": [
+        { "type": "col", "variable": "cursor", "bg": "#202020", "children": [
+            { "type": "text", "text": "a", "bg": bar },
+            text("b"),
+        ] },
+    ] });
+    let frame = frame(&description, 1, 2);
+    let drawn = [ink(&frame, 0, 0), ink(&frame, 0, 1)];
+    assert_eq!(
+        drawn.map(|ink| (ink.fg, ink.bg)),
+        [
+            (THEME.background, Some(THEME.foreground)),
+            (THEME.foreground, Some(color("#202020"))),
+        ]
     );
+}
+
+#[test]
+fn a_cursor_row_is_dark_over_any_background() {
+    for beneath in ["#c0c0c0", "#202020"] {
+        let description = json!({ "type": "col", "bg": beneath, "children": [
+            { "type": "row", "variable": "cursor", "children": [
+                text("a"),
+                { "type": "text", "text": "b", "variable": "cursor" },
+            ] },
+        ] });
+        let frame = frame(&description, 2, 1);
+        let bar = paint(Variable::Cursor, None);
+        assert_eq!(ink(&frame, 0, 0), bar, "{beneath}");
+        assert_eq!(ink(&frame, 1, 0), bar, "{beneath}, nested");
+    }
 }
 
 #[test]
@@ -502,8 +578,8 @@ fn a_nested_variable_replaces_an_inherited_hue() {
             THEME.hues.yellow,
             THEME.background,
             THEME.dim,
-            THEME.dim,
-            THEME.foreground,
+            THEME.background,
+            THEME.background,
         ]
     );
 }

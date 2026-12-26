@@ -141,7 +141,7 @@ A face *uses* the plugins in its own plugin's `uses` and then those in its `webU
 | Property | Value |
 |---|---|
 | `--tx-background`, `--tx-foreground` | The canvas |
-| `--tx-<variable>`, for each of the [theme variables](../theming/index.md#theme-variables) | The colour text of that variable is drawn in, `strong` without its weight; for `cursor`, the colour of the bar |
+| `--tx-<variable>`, for each of the [theme variables](../theming/index.md#theme-variables) | The colour text of that variable is drawn in off the cursor bar, `strong` without its weight; for `cursor`, the colour of the bar |
 
 - A provider's style sheet SHOULD NOT set these on the root element.
 
@@ -416,3 +416,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-26 | A face also has the providers its plugin's `webUses` names, and is held back alone, with the reason and the remedy, while one of them is missing or not approved | [0104-let-a-face-declare-its-own-uses](../../changes/0104-let-a-face-declare-its-own-uses.md) |
 | 2026-12-26 | `useLive` says why its watch is off, and `events` gives the whole events of an event stream | [0103-say-why-live-updates-are-off](../../changes/0103-say-why-live-updates-are-off.md) |
 | 2026-12-26 | With `watchFirst`, the first load of `useLive` waits until its watch has opened or failed, for at most 2 seconds | [0105-load-once-when-a-watch-opens](../../changes/0105-load-once-when-a-watch-opens.md) |
+| 2026-12-26 | The custom properties of the theme variables are their colours off the cursor bar | — |
