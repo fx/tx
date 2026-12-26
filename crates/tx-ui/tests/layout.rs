@@ -359,6 +359,72 @@ fn a_node_variable_takes_precedence_over_its_container_style() {
     );
 }
 
+fn placeholders(frame: &Frame) -> Vec<Color> {
+    frame
+        .images()
+        .iter()
+        .map(|placement| placement.placeholder)
+        .collect()
+}
+
+fn image() -> Value {
+    json!({ "type": "image", "src": "a.png", "width": 4, "height": 2 })
+}
+
+#[test]
+fn a_placeholder_is_muted_on_the_nearest_background() {
+    let bar = bar_colour();
+    for (description, colour) in [
+        (image(), THEME.dim),
+        (
+            json!({ "type": "row", "bg": "#202020", "children": [image()] }),
+            THEME.dim,
+        ),
+        (
+            json!({ "type": "row", "variable": "cursor", "children": [image()] }),
+            THEME.background,
+        ),
+        (
+            json!({ "type": "row", "bg": bar, "fg": "#010101", "children": [image()] }),
+            THEME.background,
+        ),
+        (
+            json!({ "type": "row", "variable": "cursor", "children": [
+                { "type": "col", "bg": "#202020", "children": [image()] },
+            ] }),
+            THEME.dim,
+        ),
+    ] {
+        let drawn = placeholders(&frame(&description, 6, 2));
+        assert_eq!(drawn, [colour], "{description}");
+    }
+}
+
+#[test]
+fn a_placeholder_keeps_its_colour_in_the_parts_a_dialog_leaves() {
+    let description = json!({ "type": "row", "variable": "cursor", "children": [image()] });
+    let root = validate(&description, &[])
+        .expect("the description is valid")
+        .root;
+    let frame = compose(
+        &root,
+        Size {
+            columns: 4,
+            rows: 2,
+        },
+        &THEME,
+        &Plain,
+        &Proportions::default(),
+        Some(&danger_run()),
+    );
+    let visible = frame.images().iter().map(|placement| placement.visible);
+    assert_eq!(
+        visible.collect::<Vec<_>>(),
+        [rect(1, 0, 3, 1), rect(0, 1, 4, 1)]
+    );
+    assert_eq!(placeholders(&frame), [THEME.background; 2]);
+}
+
 #[test]
 fn an_inverted_container_fills_the_cells_it_has() {
     let description = json!({
@@ -815,6 +881,7 @@ fn images_occupy_their_declared_cells_and_record_what_is_visible() {
                     height: 2
                 },
                 sized: true,
+                placeholder: THEME.dim,
             },
             Placement {
                 source: Source::Asset(String::from("a.png")),
@@ -831,6 +898,7 @@ fn images_occupy_their_declared_cells_and_record_what_is_visible() {
                     height: 2
                 },
                 sized: true,
+                placeholder: THEME.dim,
             },
         ]
     );
@@ -1014,6 +1082,7 @@ fn placed(area: Rect, visible: &[Rect]) -> Vec<Placement> {
             area,
             visible: *visible,
             sized: true,
+            placeholder: THEME.dim,
         })
         .collect()
 }

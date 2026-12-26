@@ -116,6 +116,7 @@ pub struct Placement {
     pub area: Rect,
     pub visible: Rect,
     pub sized: bool,
+    pub placeholder: Color,
 }
 
 impl Placement {
