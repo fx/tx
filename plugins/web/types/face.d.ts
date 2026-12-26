@@ -85,6 +85,7 @@ declare module "tx:web" {
   export interface Live<T> {
     readonly value: T | undefined;
     readonly error: unknown;
+    readonly watchError: unknown;
     readonly reload: () => void;
   }
 
