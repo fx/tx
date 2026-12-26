@@ -11,7 +11,7 @@ const STATUS = {
   unparsable: 422,
   lengthy: 431,
   failed: 500,
-  apart: 501,
+  unsupported: 501,
   unreached: 502,
   broken: 503,
 } as const;

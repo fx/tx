@@ -52,7 +52,7 @@ const resolved = (specifier: string, { marketplace, at, path }: Module): string 
   return parts.join("/");
 };
 
-const unoffered = (specifier: string, { name, uses }: Plugin): string => {
+const unoffered = (specifier: string, { name, uses, webUses }: Plugin): string => {
   const provider = specifier.slice(OWN.length);
   if (!specifier.startsWith(OWN)) {
     return `the page does not offer "${specifier}"`;
@@ -62,6 +62,9 @@ const unoffered = (specifier: string, { name, uses }: Plugin): string => {
   }
   if (uses.includes(provider)) {
     return `the page does not offer "${specifier}", because ${provider} has no face`;
+  }
+  if (webUses) {
+    return `the page does not offer "${specifier}"; declare ${provider} in the uses or webUses of ${name}`;
   }
   return `the page does not offer "${specifier}"; declare ${provider} in the uses of ${name}`;
 };
