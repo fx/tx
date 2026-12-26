@@ -43,6 +43,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         "useLive with watchFirst loads once for events, whether the stream is refused or opens",
         streamed,
     ),
+    (
+        "useLive opens the watch it began with, with and without watchFirst, when its source changes while an Activity hides its component",
+        kept,
+    ),
 ];
 
 fn waiting<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
@@ -247,4 +251,40 @@ fn streamed(context: &mut Context<'_>) -> Result<(), String> {
     face.step("fed.give(\": still here\\n\\n\")", ["1 -", "a", ""])?;
     face.step("fed.give(\"data: a\\n\\n\")", ["1 -", "aa", ""])?;
     face.quiet()
+}
+
+fn kept(context: &mut Context<'_>) -> Result<(), String> {
+    for (first, change) in [
+        (false, "delete own.watch"),
+        (false, "own.watch = () => Promise.reject(\"other\")"),
+        (true, "delete own.watch"),
+        (true, "own.watch = () => Promise.reject(\"other\")"),
+        (true, "own.watchFirst = false"),
+    ] {
+        let [mounted, opened, shown, reopened] = if first {
+            ["- -", "1 -", "1 -", "2 -"]
+        } else {
+            ["1 -", "2 -", "3 -", "4 -"]
+        };
+        let wait: &[u32] = if first { &[2000] } else { &[] };
+        let mut face = living(context)?;
+        face.step(
+            &format!(
+                "globalThis.count = 0; set({{ mounted: true, watched: true, source: {{ watchFirst: {first}, async load() {{ globalThis.own = this; count += 1; return count; }} }} }})"
+            ),
+            [mounted, "", "a0"],
+        )?;
+        face.step("watch().open()", [opened, "", "a0"])?;
+        face.step(
+            &format!("set({{ mode: \"hidden\" }}); {change}"),
+            ["none", "", "a1"],
+        )?;
+        face.tells("set({ mode: \"visible\" })", [shown, "", "a1 a0"], "-")
+            .and_then(|()| face.waits(wait))
+            .map_err(|error| format!("with watchFirst {first}, after {change}: {error}"))?;
+        face.step("watch().open()", [reopened, "", "a1 a0"])?;
+        face.waits(&[])?;
+        face.quiet()?;
+    }
+    Ok(())
 }

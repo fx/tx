@@ -12,6 +12,11 @@ interface Source<T> {
   readonly watchFirst?: boolean;
 }
 
+interface Watch {
+  readonly call: (() => Promise<Watched>) | undefined;
+  readonly first: boolean;
+}
+
 interface Turn<T> {
   readonly ask: () => void;
   readonly hold: () => () => void;
@@ -118,19 +123,18 @@ const waiting = (over: () => void): Patience => {
   return { begin, end };
 };
 
-const attending = <T>(
-  source: Source<T>,
+const attending = (
+  { call, first }: Watch,
   { ask, note }: Asker,
   patience: Patience,
 ): (() => void) => {
-  const { watch, watchFirst } = source;
-  const patient = watch !== undefined && watchFirst === true;
+  const patient = call !== undefined && first;
   const failed = (): void => {
     if (patience.end()) {
       ask();
     }
   };
-  const follower = watch && following(() => watch.call(source), { ask, note, failed });
+  const follower = call && following(call, { ask, note, failed });
   const begin = (): void => {
     if (shown()) {
       if (patient) {
@@ -160,6 +164,8 @@ const attending = <T>(
 };
 
 const living = <T>(source: Source<T>): Turn<T> => {
+  const { watch, watchFirst } = source;
+  const own: Watch = { call: watch && (() => watch.call(source)), first: watchFirst === true };
   let state: State<T> = { value: undefined, error: undefined, watchError: undefined };
   let tell = (): void => undefined;
   let [started, held, running, again] = [false, false, false, false];
@@ -210,7 +216,7 @@ const living = <T>(source: Source<T>): Turn<T> => {
   };
   const start = (changed: () => void): (() => void) => {
     [tell, started] = [changed, true];
-    const leave = attending(source, { ask, note }, patience);
+    const leave = attending(own, { ask, note }, patience);
     return () => {
       [started, again] = [false, false];
       leave();
