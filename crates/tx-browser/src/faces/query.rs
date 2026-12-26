@@ -38,15 +38,15 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         kept,
     ),
     (
-        "navigate with keepScroll to the address shown does nothing, and without it loads the page",
+        "navigate with keepScroll to the address shown changes no history and draws nothing, and without it loads the page",
         still,
     ),
     (
-        "navigate with keepScroll draws a face that changed the address by itself, with no load and no history entry",
+        "navigate with keepScroll draws a face that changed the address by itself once, and changes no history",
         caught,
     ),
     (
-        "navigate with keepScroll to another plugin loads its page",
+        "navigate with keepScroll to another plugin loads its page, also when the face has put its address in place",
         led,
     ),
     (
@@ -65,6 +65,9 @@ const READ: &str = "[\"still\", \"below\"].map((name) => JSON.parse(document.que
 const FIELD: &str = "(({ id, value, selectionStart }) => [id, value, selectionStart, scrollY])(document.activeElement)";
 const FOUND: &str =
     "[document.querySelector(\"input\")?.value, document.querySelectorAll(\"li\").length]";
+const WATCH: &str = "globalThis.events = []; globalThis.drawn = seen.inner.length; navigation.addEventListener(\"navigate\", ({ navigationType }) => events.push(navigationType))";
+const WATCHED: &str =
+    "[events, history.state, seen.inner.length - drawn, scrollY, history.length - entries, stayed]";
 const FIND: &str = "document.querySelector(\"input\")?.focus()";
 
 const QUERIED: &str = r#"import { memo } from "react";
@@ -108,27 +111,40 @@ const Routes = pages({ "": Page, ":one": Page });
 export default ({ args }: { args: readonly string[] }) => <><Still /><Routes args={args} /></>;
 "#;
 
-fn exemplified(repository: &Path) -> Result<String, String> {
+fn exemplified(repository: &Path) -> Result<(String, Value), String> {
     let manual = repository.join("docs/manual/plugins.md");
     let text = fs::read_to_string(&manual)
         .map_err(|error| format!("cannot read {}: {error}", manual.display()))?;
-    text.split_once("\n### Keep state in the address\n")
-        .and_then(|(_, section)| section.split_once("```tsx\n"))
-        .and_then(|(_, rest)| rest.split_once("```"))
-        .map(|(example, _)| example.to_owned())
-        .ok_or_else(|| String::from("the manual has no example of state in the address"))
+    let (_, rest) = text
+        .split_once("\n### Keep state in the address\n")
+        .ok_or("the manual has no section about state in the address")?;
+    let section = rest.split("\n### ").next().unwrap_or(rest);
+    let block = |language: &str| {
+        section
+            .split_once(&format!("```{language}\n"))
+            .and_then(|(_, rest)| rest.split_once("```"))
+            .map(|(example, _)| example)
+            .ok_or_else(|| format!("the manual has no {language} example of state in the address"))
+    };
+    let entry = serde_json::from_str(block("json")?)
+        .map_err(|error| format!("the manual's entry of state in the address: {error}"))?;
+    Ok((block("tsx")?.to_owned(), entry))
 }
 
 pub fn write_querying(repository: &Path, root: &Path) -> Result<PathBuf, String> {
     let querying = root.join("querying");
+    let (example, entry) = exemplified(repository)?;
+    let module = entry["web"]
+        .as_str()
+        .ok_or("the manual's entry of state in the address names no module")?;
     let declared = json!({ "plugins": [
         { "name": "queried", "web": "queried.tsx" },
-        { "name": "cities", "web": "cities.tsx" },
+        entry,
     ] });
     for (name, text) in [
         (".tx/config.json", declared.to_string().as_str()),
         ("queried.tsx", QUERIED),
-        ("cities.tsx", &exemplified(repository)?),
+        (module, example.as_str()),
     ] {
         write(&querying.join(name), text.as_bytes())?;
     }
@@ -375,12 +391,13 @@ fn kept(context: &mut Context<'_>) -> Result<(), String> {
 
 fn still(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = queried(context, "?q=1")?;
-    face.evaluate("scrollTo(0, 1500); globalThis.drawn = seen.inner.length")?;
+    face.evaluate("scrollTo(0, 1500); history.replaceState({ mark: 1 }, \"\")")?;
+    face.evaluate(WATCH)?;
     for replace in [false, true] {
-        face.evaluate(&format!(
-            "navigate([], {{ query: [[\"q\", \"1\"]], keepScroll: true, replace: {replace} }})"
-        ))?;
-        face.is("new Promise((resolve) => setTimeout(() => resolve([stayed, seen.inner.length - drawn, scrollY, history.length - entries]), 200))", &json!([true, 0, 1500, 0]))?;
+        face.is(
+            &format!("(navigate([], {{ query: [[\"q\", \"1\"]], keepScroll: true, replace: {replace} }}), {WATCHED})"),
+            &json!([[], { "mark": 1 }, 0, 1500, 0, true]),
+        )?;
     }
     face.evaluate("navigate([], { query: [[\"q\", \"1\"]] })")?;
     face.becomes("typeof stayed", &json!("undefined"))?;
@@ -390,14 +407,15 @@ fn still(context: &mut Context<'_>) -> Result<(), String> {
 
 fn caught(context: &mut Context<'_>) -> Result<(), String> {
     let mut face = queried(context, "?q=1")?;
-    face.evaluate("scrollTo(0, 1500); history.replaceState(null, \"\", \"?q=own\")")?;
+    face.evaluate("scrollTo(0, 1500); history.replaceState({ mark: 1 }, \"\", \"?q=own\")")?;
     face.reads(&json!([["q", "1"]]))?;
-    face.evaluate("navigate([], { query: [[\"q\", \"own\"]], keepScroll: true })")?;
-    face.reads(&json!([["q", "own"]]))?;
+    face.evaluate(WATCH)?;
     face.is(
-        &format!("[{AT}, scrollY, history.length - entries, stayed]"),
-        &json!(["/queried?q=own", 1500, 0, true]),
+        &format!("(navigate([], {{ query: [[\"q\", \"own\"]], keepScroll: true }}), {WATCHED})"),
+        &json!([[], { "mark": 1 }, 1, 1500, 0, true]),
     )?;
+    face.reads(&json!([["q", "own"]]))?;
+    face.is(AT, &json!("/queried?q=own"))?;
     face.quiet()
 }
 
@@ -407,6 +425,14 @@ fn led(context: &mut Context<'_>) -> Result<(), String> {
         "navigate([\"x\"], { plugin: \"mirror\", query: [[\"tag\", \"a/b\"]], keepScroll: true })",
     )?;
     face.shows("[\"x\"]?tag=a/b")?;
+    face.is(
+        "[document.title, typeof stayed]",
+        &json!(["mirror", "undefined"]),
+    )?;
+    face.quiet()?;
+    let mut face = queried(context, "")?;
+    face.evaluate("history.replaceState(null, \"\", \"/mirror/x\"); navigate([\"x\"], { plugin: \"mirror\", keepScroll: true })")?;
+    face.shows("[\"x\"]")?;
     face.is(
         "[document.title, typeof stayed]",
         &json!(["mirror", "undefined"]),
@@ -463,9 +489,19 @@ fn paused(context: &mut Context<'_>) -> Result<(), String> {
     face.evaluate("history.back()")?;
     face.becomes(FOUND, &json!(["brat", 1]))?;
     face.is("waits()", &json!([]))?;
+    face.types("i")?;
+    face.is(
+        &format!("[{FOUND}, waits()]"),
+        &json!([["brati", 1], [300]]),
+    )?;
     face.evaluate("history.forward()")?;
     face.becomes(FOUND, &json!(["x", 0]))?;
     face.is("waits()", &json!([]))?;
+    face.evaluate("advance(300)")?;
+    face.is(
+        &format!("[{AT}, {FOUND}]"),
+        &json!(["/cities?find=x", ["x", 0]]),
+    )?;
     face.evaluate("document.activeElement.select()")?;
     face.evaluate("document.execCommand(\"delete\")")?;
     face.becomes(FOUND, &json!(["", 5]))?;

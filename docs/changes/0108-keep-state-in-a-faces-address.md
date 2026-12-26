@@ -25,7 +25,7 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - Round trips, after `navigate` and after loading the address: every ASCII character, `=`, `+`, `&`, `%` and `#` in names and values, an empty name, an empty value, repeated names and their order, a leading `?`, text that is not ASCII. The exact text of addresses; no `?` without pairs.
 - A `URLSearchParams`, a `Map`, an array and an iterator as `query`; the plugin as a string, as an option and as `""`; half of a surrogate pair in a name and in a value, for `href` and `navigate`, with the address unmoved.
 - Drawing again through `navigate`, a followed link, back and forward, below a `memo` and below `pages`; the same object when only the arguments change, a new one when the query changes, and one component's change to its object not seen by another.
-- `keepScroll` with a new entry and with `replace`; the top without it and for a link; back to the earlier position; the address already shown, with and without it; a face that changed the address by itself; another plugin's page.
+- `keepScroll` with a new entry and with `replace`; the top without it and for a link; back to the earlier position; the address already shown, with and without it; a face that changed the address by itself; another plugin's page, also when the face has already put its address in place.
 - Key presses in the middle of a field that rewrites the address at each change: the text, the scroll position, the focus and the caret.
 - The manual's example MUST be type-checked and run as it is printed, with its pause, and with back and forward while text is not yet written.
 - The existing tests of addresses and links MUST pass with what they assert unchanged.
@@ -49,7 +49,7 @@ The shell renders the face inside a React context that holds the text of the que
 
 `href` percent-encodes each name and value as `encodeURIComponent` does. It then writes back the characters that need no escape in a query, writes a space as `+`, and escapes `'`, which browsers escape in a query themselves. `[`, `]`, `{`, `}`, `|`, `\`, `^` and the backtick stay escaped, because RFC 3986 does not allow them in a query.
 
-With `keepScroll`, `navigate` leaves out the step that goes to the top. For the address already shown, it only draws the face if that address has not been drawn yet.
+With `keepScroll`, `navigate` leaves out the step that goes to the top, for an address of the same plugin. The browser itself may still move the page when the new content is too short for the position. For the address already shown, it only draws the face, and only if that address has not been drawn yet. For an address of another plugin the page is loaded and the option has no effect.
 
 ### Decisions
 
@@ -58,7 +58,7 @@ With `keepScroll`, `navigate` leaves out the step that goes to the top. For the 
 - **An object for each component, the same until the query changes.** `URLSearchParams` can be changed, so a shared one would let one component change what another reads. A new one in each render could not be among the `deps` of an effect.
 - **An exact refusal.** Half of a surrogate pair is refused, as in an argument, because the browser would replace it and the face would read back something else.
 - **`keepScroll` is asked for.** Rejected: implying it by `replace`. A face that replaces an address with that of another page, as after creating an item, wants that page's top, and faces written before rely on it.
-- **With `keepScroll`, the address already shown does nothing.** A field may write the text it already wrote, and a page load would then lose the focus and what was typed. Without `keepScroll`, `navigate` loads the page as before, since faces may use that to load it again.
+- **With `keepScroll`, the address already shown is not loaded again.** A field may write the text it already wrote, and a page load would then lose the focus and what was typed. Without `keepScroll`, `navigate` loads the page as before, since faces may use that to load it again.
 - **The second parameter of `href` is widened.** It stays the plugin's name or becomes an object, so no call changes. Accepted: a wrapper typed `typeof href` that takes its second parameter for a string no longer type-checks and has to be changed. Rejected: a third parameter, which would need `undefined` in the second place for most calls.
 - **Spellings are not made equal.** `?tag=a%2Fb` and `?tag=a/b` read the same but are two addresses, as they are for the browser. `navigate` from one to the other therefore changes the address.
 

@@ -1798,7 +1798,7 @@ A plain `<a href>` is a link. A plain click on one to another address of the sam
 | Export | What it does |
 |---|---|
 | `href(args, { plugin, query }?)` | Gives the address of these arguments, in this plugin or another, with a [query](#keep-state-in-the-address) if you give one. The name of the plugin alone will do too: `href(args, "photos")`. |
-| `navigate(args, { plugin, query, replace, keepScroll }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. `keepScroll` leaves the page where it is scrolled to. |
+| `navigate(args, { plugin, query, replace, keepScroll }?)` | Goes there, as a followed link would. `replace` leaves no entry in the history. `keepScroll` leaves out the step that goes to the top, for an address of [the same plugin](#keep-state-in-the-address). |
 | `useQuery()` | Gives the [query](#keep-state-in-the-address) of the address, and keeps it current. |
 | `pages(routes)` | Makes a face of one component for each pattern. |
 | `useLive(source, deps)` | Keeps a value [current](#values-that-change-elsewhere). |
@@ -1901,8 +1901,9 @@ export default Cities;
 - **Links.** `<a href={href([], { query: [["tag", "work/urgent"]] })}>` leads to `?tag=work/urgent`. A link written by hand, such as `<a href="?tag=home">`, changes only the query. Following a link starts at the top of the page.
 - **Text that is typed.** Keep it in the component's own state and write the address when typing pauses. Browsers limit how often a page may change its address, and ignore or refuse what goes beyond that.
 - **Back and forward** change the query while the field holds text of its own. In the example that text counts only over the query it was typed over: any other query replaces it, and ends the timer that would write it over the new address. If the page has arguments, pass them on to `navigate`, and give the component that holds the field a `key` made of them, so that text typed for one page is not written to the next.
-- **Scroll and focus.** `keepScroll` leaves the scroll position alone, but the browser itself moves up when the new content is too short for it, as a list is that shows only "Loading". Keep the old content until the new has come. The field keeps the focus for as long as it stays mounted, so put it outside whatever is swapped for something else.
-- `keepScroll` with the address already shown does nothing. Without it, `navigate` to that address loads the page again.
+- **Scroll and focus.** `keepScroll` leaves out the step that goes to the top, for an address of the same plugin. The browser itself may still move the page when the new content is too short for the position, as a list is that shows only "Loading". Keep the old content until the new has come. The field keeps the focus for as long as it stays mounted, so put it outside whatever is swapped for something else.
+- **The address already shown.** With `keepScroll`, `navigate` to it loads no page and adds no entry to the history, and draws the face only if the face changed the address through `history` by itself and was not drawn since. Without `keepScroll`, it loads the page again.
+- **Another plugin's address.** `navigate` loads the page, and `keepScroll` has no effect.
 
 ### The global tx in a face
 

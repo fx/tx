@@ -35,7 +35,7 @@ const navigate: typeof Declared.navigate = (
   { plugin = page.plugin, query, replace = false, keepScroll = false } = {},
 ) => {
   const to = new URL(address(args, plugin, query), location.href);
-  if (keepScroll && here(to)) {
+  if (keepScroll && plugin === page.plugin && here(to)) {
     update();
   } else if (inside(to)) {
     go(to, replace, keepScroll);
