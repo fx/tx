@@ -9,14 +9,17 @@ import {
 } from "react";
 import { offer, type Slot } from "./commands.ts";
 import { subscribe } from "./events.ts";
+import { feeding } from "./feed.ts";
 import { go, inside } from "./links.ts";
-import { living } from "./live.ts";
+import { drop, living } from "./live.ts";
 import { Notice } from "./notice.tsx";
 import { page } from "./page.ts";
 import { address } from "./path.ts";
 import { plugins } from "./plugins.ts";
 import { demand } from "./refusal.ts";
 import { compiled, matched } from "./routes.ts";
+
+const OK = 200;
 
 const href: typeof Declared.href = (args, plugin = page.plugin) => address(args, plugin);
 
@@ -55,6 +58,14 @@ const useLive: typeof Declared.useLive = (source, deps) => {
   return { value, error, watchError, reload };
 };
 
+const events: typeof Declared.events = (stream, wanted = () => true) => {
+  if (stream.status !== OK) {
+    drop(stream);
+    throw new Error(`The stream was answered with status ${stream.status}.`);
+  }
+  return feeding(stream, wanted);
+};
+
 const usePlugins: typeof Declared.usePlugins = () => {
   demand("plugins");
   return useSyncExternalStore(subscribe, plugins);
@@ -70,4 +81,4 @@ const useCommands: typeof Declared.useCommands = (commands) => {
   useLayoutEffect(() => slot.current?.replace(commands), [commands]);
 };
 
-export { href, navigate, pages, useCommands, useLive, usePlugins };
+export { events, href, navigate, pages, useCommands, useLive, usePlugins };
