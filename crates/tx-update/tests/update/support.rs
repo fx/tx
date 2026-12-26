@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env,
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -458,23 +458,48 @@ impl Git for Failing {
     }
 }
 
-#[derive(Default)]
-pub struct Recording(RefCell<BTreeSet<PathBuf>>);
+pub struct Recording<'a> {
+    server: &'a Server,
+    directories: RefCell<Vec<PathBuf>>,
+    lookups: RefCell<Vec<usize>>,
+}
 
-impl Recording {
+impl<'a> Recording<'a> {
+    pub fn new(server: &'a Server) -> Self {
+        Self {
+            server,
+            directories: RefCell::default(),
+            lookups: RefCell::default(),
+        }
+    }
+
     pub fn directories(&self) -> Vec<PathBuf> {
-        self.0.borrow().iter().cloned().collect()
+        self.directories.borrow().clone()
+    }
+
+    pub fn lookups_at_each_fetch(&self) -> Vec<usize> {
+        self.lookups.borrow().clone()
+    }
+
+    fn record(&self, directory: &Path, arguments: &[&OsStr]) {
+        let mut directories = self.directories.borrow_mut();
+        directories.push(directory.to_owned());
+        directories.dedup();
+        if arguments[0] == "fetch" {
+            let lookups = self.server.requests().len();
+            self.lookups.borrow_mut().push(lookups);
+        }
     }
 }
 
-impl Git for Recording {
+impl Git for Recording<'_> {
     fn run(
         &self,
         directory: &Path,
         arguments: &[&OsStr],
         environment: &Environment,
     ) -> io::Result<Output> {
-        self.0.borrow_mut().insert(directory.to_owned());
+        self.record(directory, arguments);
         SystemGit.run(directory, arguments, environment)
     }
 
@@ -485,7 +510,7 @@ impl Git for Recording {
         environment: &Environment,
         lock: &File,
     ) -> io::Result<Output> {
-        self.0.borrow_mut().insert(directory.to_owned());
+        self.record(directory, arguments);
         SystemGit.carry(directory, arguments, environment, lock)
     }
 }
