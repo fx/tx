@@ -88,8 +88,9 @@ type Theme = {
 The variables are semantic roles, not appearances. A caller names what a piece of text *is*; the theme decides what it looks like.
 
 - An appearance MUST assert only what it carries: an absent `dim`, `bold`, or `inverse` MUST mean that attribute is not applied, and an absent `hue` MUST mean the text is drawn in the default foreground. An absent field is never an unresolved or inherited value, which is what lets the default theme resolve every variable while giving a hue only to state.
-- In the application, an appearance MUST be drawn from the theme's canvas: text with no hue in the default foreground colour and text with a hue in the colour the theme gives that hue, except on the cursor bar as the next rule states; `dim` in the theme's dimmed colour; `bold` in the bold face of the bundled font; `inverse` with foreground and background exchanged.
-- What takes its colour from a variable that has a hue and is not inverted MUST be drawn in the theme's background colour where the background it is drawn on is the colour of the cursor bar, and in its hue everywhere else, because a hue chosen for a dark canvas is not legible on a bar as light as normal text. The background that counts is the nearest one: the node's own, or else that of its closest ancestor that has one. This MUST hold also for a node that inherits the variable from an ancestor, so each node is drawn for the background it is on and not for the one its ancestor is on. An explicit foreground, the node's own or an inherited one, is drawn as it is.
+- In the application, an appearance MUST be drawn from the theme's canvas: text with no hue in the default foreground colour, text with a hue in the colour the theme gives that hue, and `dim` in the theme's dimmed colour, all three except on the cursor bar; `bold` in the bold face of the bundled font; `inverse` with foreground and background exchanged. The next two rules say how text is drawn on the cursor bar and what an inverted variable draws its text in.
+- What takes its colour from a variable that is not inverted MUST be drawn in the theme's background colour where the background it is drawn on is the colour of the cursor bar, and in the variable's own colour everywhere else. The bar is as light as normal text, and neither normal text, dimmed text nor a hue is legible on it, because all are chosen for a dark canvas. The background that counts is the nearest one: the node's own, or else that of its closest ancestor that has one. This MUST hold also for a node that inherits the variable from an ancestor, so each node is drawn for the background it is on and not for the one its ancestor is on. An explicit foreground, the node's own or an inherited one, is drawn as it is.
+- What names an inverted variable MUST draw its text in the colour of the background beneath it, or in the theme's background colour where there is none or where that colour is the one the text is drawn on: the node's own background, or else the variable's fill.
 - `chrome` MUST name every part a surface draws around its content: frame edges, corners, titles, dividers, key hints, prompts, overflow counts, and the address lines the host shows for links under [UI: Links](../ui/index.md#links).
 - `content` MUST name a surface's own text: an option label, a grid cell, and text the user has entered.
 - `cursor` MUST name the bar marking the active row.
@@ -110,6 +111,12 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 - **WHEN** the row is drawn
 - **THEN** the first text is drawn in the theme's background colour on the bar, as the row's own text is, and the second in the hue of `danger`
 
+#### Scenario: Every variable on the cursor bar is legible
+
+- **GIVEN** a row drawn as `cursor` that holds three text nodes naming `content`, `muted` and `cursor`, and a column naming `muted` with a text node that has a dark background of its own
+- **WHEN** the row is drawn with the default theme
+- **THEN** the first three texts are drawn in the theme's background colour on the bar, and the last in the dimmed colour on its own background
+
 ### Highlights
 
 A highlight is what the host lays over part of a screen to answer the pointer. It is not a variable: it has no meaning a plugin could give its own content, and a plugin can neither name one nor draw one.
@@ -127,7 +134,7 @@ A highlight is what the host lays over part of a screen to answer the pointer. I
 
 ### Default Theme
 
-- The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` in the default foreground, `strong` bold, and `cursor` inverted. State is the one exception: `positive` MUST be drawn in the hue `green`, `caution` in `yellow` and `danger` in `red`, except on the cursor bar, as [Theme Variables](#theme-variables) states.
+- The default theme MUST be the greyscale presentation [Dialogs: Presentation](../dialogs/index.md#presentation) describes: `chrome`, `muted`, and `marker` dimmed, `content` in the default foreground, `strong` bold, and `cursor` inverted. State is the one exception: `positive` MUST be drawn in the hue `green`, `caution` in `yellow` and `danger` in `red`. On the cursor bar every variable is drawn in the background colour instead, as [Theme Variables](#theme-variables) states, and `strong` MUST stay bold there.
 - The default theme MUST resolve no hue for any other variable or for a highlight, so a `tx` whose content marks no state draws only its foreground and background, their dimmed and bold forms, their inversion, and those beneath a highlight.
 - The colours of the three states MUST be distinguishable from each other, from the default foreground and from the dimmed colour, for normal vision and for simulated protanopia, deuteranopia and tritanopia, as [Default Theme Colours](#default-theme-colours) measures it on the colours themselves, without a highlight. Through the hover highlight alone and through the selection highlight alone, the three MUST stay distinguishable from each other by the same measure.
 - The colours of the three states MUST have a contrast ratio of at least 4.5:1 against the background, and MUST keep it through the hover highlight.
@@ -243,7 +250,7 @@ A highlight is translucent, so it brings all colours beneath it closer together.
 
 A highlight also brings state closer to normal text, and there the limit of 20 does not apply. The smallest distance from the foreground and the dimmed colour is 19.6 through the hover highlight and 15.9 through the selection highlight, both between `green` and the foreground for deuteranopia. That is accepted, because a highlight tints everything beneath it alike and is laid only on what the user points at or has selected.
 
-Against the background, `green` has a contrast ratio of about 10.6:1, `yellow` 13.1:1 and `red` 6.0:1. On the cursor bar, which is as light as normal text, they would have 1.2:1, 1.0:1 and 2.1:1, so state is drawn there in the background colour, at about 12.6:1. A second, darker set for the bar would not help: a dark yellow is hard to tell from a dark red or a dark green. The state of the row under the cursor is therefore not shown by colour, and a plugin should say it in words as well.
+Against the background, `green` has a contrast ratio of about 10.6:1, `yellow` 13.1:1 and `red` 6.0:1. On the cursor bar, which is as light as normal text, they would have 1.2:1, 1.0:1 and 2.1:1, normal text 1.0:1 and dimmed text 2.3:1, so every variable is drawn there in the background colour, at about 12.6:1. A second, darker set for the bar would not help: a dark yellow is hard to tell from a dark red or a dark green. The state of the row under the cursor is therefore not shown by colour, and a plugin should say it in words as well. Dimming is not shown there either.
 
 | Highlight | Colour | Opacity | Over the background |
 |-----------|--------|---------|---------------------|
@@ -322,3 +329,4 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 | 2026-12-25 | The page of a web face carries a copy of the default theme's canvas colours; the host still offers no way to read a theme | [0097-serve-web-faces](../../changes/0097-serve-web-faces.md) |
 | 2026-12-26 | A hue on the cursor bar is drawn in the background colour | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
 | 2026-12-26 | The default theme draws `positive`, `caution` and `danger` in green, yellow and red that stay apart with colour vision deficiency | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
+| 2026-12-26 | Every variable is drawn in the background colour on the cursor bar, not only one with a hue, and an inverted variable never draws its text in the colour it is on | — |

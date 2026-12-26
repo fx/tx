@@ -385,7 +385,30 @@ fn a_hue_is_drawn_in_the_colour_the_theme_gives_it() {
 }
 
 #[test]
-fn only_a_hue_takes_the_background_colour_on_the_cursor_bar() {
+fn every_variable_is_legible_on_the_cursor_bar() {
+    let bar = THEME.paint(Variable::Cursor, None).bg;
+    let other = Color::parse("#202020");
+    for variable in Variable::ALL {
+        let ink = THEME.paint(variable, bar);
+        let name = variable.name();
+        assert_eq!(ink.fg, THEME.background, "{name}");
+        assert!(
+            ink.bg.is_some_and(|bg| contrast(ink.fg, bg) >= 4.5),
+            "{name}"
+        );
+        assert_eq!(ink.bold, variable == Variable::Strong, "{name}");
+        if !THEME.inverts(variable) {
+            let elsewhere = Ink {
+                bg: other,
+                ..THEME.paint(variable, None)
+            };
+            assert_eq!(THEME.paint(variable, other), elsewhere, "{name}");
+        }
+    }
+}
+
+#[test]
+fn only_the_colour_of_an_inverted_cursor_is_the_bar() {
     let mut theme = THEME;
     theme.variables.strong = Appearance {
         hue: Some(Hue::Yellow),
@@ -393,14 +416,6 @@ fn only_a_hue_takes_the_background_colour_on_the_cursor_bar() {
         ..Appearance::default()
     };
     let bar = theme.paint(Variable::Cursor, None).bg;
-    let drawn = |variable, beneath| theme.paint(variable, beneath).fg;
-    let other = Color::parse("#202020");
-    for variable in STATES {
-        assert_eq!(drawn(variable, bar), theme.background);
-        assert_eq!(drawn(variable, other), drawn(variable, None));
-    }
-    assert_eq!(drawn(Variable::Muted, bar), theme.dim);
-    assert_eq!(drawn(Variable::Content, bar), theme.foreground);
     assert_eq!(
         theme.paint(Variable::Strong, bar),
         Ink {
@@ -411,6 +426,7 @@ fn only_a_hue_takes_the_background_colour_on_the_cursor_bar() {
     );
     theme.variables.cursor.inverse = false;
     assert_eq!(theme.paint(Variable::Danger, bar).fg, theme.hues.red);
+    assert_eq!(theme.paint(Variable::Muted, bar).fg, theme.dim);
 }
 
 #[test]
@@ -420,7 +436,7 @@ fn resolution_takes_the_variable_then_the_explicit_members() {
         bg: Color::parse("#020202"),
         bold: true,
     };
-    let inherited = Tone { ink, hue: None };
+    let inherited = Tone { ink, colour: None };
     assert_eq!(THEME.resolve(inherited, &Style::default()), inherited);
     let unknown = Style {
         variable: Some(String::from("sparkle")),
