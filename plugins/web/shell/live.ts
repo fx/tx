@@ -2,7 +2,7 @@ import type { Live, Watched } from "tx:web";
 import { retrying } from "./retry.ts";
 import { shown, watching } from "./shown.ts";
 
-type State<T> = Pick<Live<T>, "value" | "error">;
+type State<T> = Omit<Live<T>, "reload">;
 
 interface Source<T> {
   readonly load: () => Promise<T>;
@@ -20,6 +20,11 @@ interface Attempt {
   watched?: Watched;
 }
 
+interface Follower {
+  readonly ask: () => void;
+  readonly note: (reason: unknown) => void;
+}
+
 interface Following {
   readonly open: () => void;
   readonly close: () => void;
@@ -33,7 +38,7 @@ const drop = (watched: Watched | undefined): void => {
   }
 };
 
-const following = (watch: () => Promise<Watched>, ask: () => void): Following => {
+const following = (watch: () => Promise<Watched>, { ask, note }: Follower): Following => {
   let current: Attempt | undefined;
   const close = (): void => {
     const watched = current?.watched;
@@ -49,6 +54,7 @@ const following = (watch: () => Promise<Watched>, ask: () => void): Following =>
     }
     own.watched = watched;
     retry.opened();
+    note(undefined);
     const asked = (): boolean => {
       if (current === own) {
         ask();
@@ -70,14 +76,15 @@ const following = (watch: () => Promise<Watched>, ask: () => void): Following =>
     retry.stopped();
     const own: Attempt = {};
     current = own;
-    const over = (): void => {
+    const over = (reason: unknown = new Error("The watch ended.")): void => {
       if (current === own) {
         current = undefined;
+        note(reason);
         retry.failed();
         drop(own.watched);
       }
     };
-    follow(own).then(over, over);
+    follow(own).then(() => over(), over);
   };
   const retry = retrying(open);
   return { open, close };
@@ -85,15 +92,23 @@ const following = (watch: () => Promise<Watched>, ask: () => void): Following =>
 
 export const living = <T>(source: Source<T>): Turn<T> => {
   const { watch } = source;
-  let state: State<T> = { value: undefined, error: undefined };
+  let state: State<T> = { value: undefined, error: undefined, watchError: undefined };
   let tell = (): void => undefined;
   let [started, held, running, again] = [false, false, false, false];
-  const show = (next: State<T>): void => {
+  const show = (next: Partial<State<T>>): void => {
     if (started && held) {
-      state = next;
+      state = { ...state, ...next };
       tell();
     } else {
       again = started;
+    }
+  };
+  const note = (watchError: unknown): void => {
+    if (state.watchError !== watchError) {
+      state = { ...state, watchError };
+      if (held) {
+        tell();
+      }
     }
   };
   const run = async (): Promise<void> => {
@@ -101,7 +116,7 @@ export const living = <T>(source: Source<T>): Turn<T> => {
     try {
       show({ value: await source.load(), error: undefined });
     } catch (error) {
-      show({ value: state.value, error });
+      show({ error });
     }
     running = false;
     proceed();
@@ -117,6 +132,7 @@ export const living = <T>(source: Source<T>): Turn<T> => {
   };
   const hold = (): (() => void) => {
     held = true;
+    tell();
     proceed();
     return () => {
       held = false;
@@ -124,7 +140,7 @@ export const living = <T>(source: Source<T>): Turn<T> => {
   };
   const start = (changed: () => void): (() => void) => {
     [tell, started] = [changed, true];
-    const follower = watch && following(() => watch.call(source), ask);
+    const follower = watch && following(() => watch.call(source), { ask, note });
     const look = (): void => {
       if (shown()) {
         follower?.open();

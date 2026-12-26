@@ -9,6 +9,16 @@ use std::{
 use super::{PATIENCE, STEP};
 
 const HEAD: &[u8] = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+const LIMITED: &[u8] = b"HTTP/1.1 429 Too Many Requests\r\ntransfer-encoding: chunked\r\n\r\n";
+const PAUSED: &[&[u8]] = &[b"caf\xc3", b"\xa9", b" au", b""];
+const PIECES: &[&[u8]] = &[
+    b"\xef\xbb\xbf: ping\n\n",
+    b"event: other\ndata: x\n\n: ping\n\n",
+    b"data: ch",
+    b"anged\r",
+    b"\n\r",
+    b"\n: ping\n\n",
+];
 const LARGE: usize = 60_000;
 
 #[derive(Clone, Debug, Default)]
@@ -138,15 +148,26 @@ impl Origin {
         })
     }
 
-    fn paced(&self, stream: &mut TcpStream) -> Result<(), String> {
+    fn paced(
+        &self,
+        stream: &mut TcpStream,
+        pieces: &[&[u8]],
+        address: impl Fn(usize) -> String,
+    ) -> Result<(), String> {
         let sent = |result: io::Result<()>| result.map_err(|error| error.to_string());
         sent(stream.write_all(HEAD))?;
-        for (step, bytes) in [&b"caf\xc3"[..], b"\xa9", b" au", b""].iter().enumerate() {
-            let target = format!("/step/{step}");
+        for (step, bytes) in pieces.iter().enumerate() {
+            let target = address(step);
             self.until(&target, |origin| !origin.asked(&target).is_empty())?;
             sent(chunk(stream, bytes))?;
         }
         Ok(())
+    }
+
+    fn left(&self, stream: &mut TcpStream, target: &str) -> io::Result<()> {
+        let ended = stream.read(&mut [0]);
+        self.with(|seen| seen.closed.push(target.to_owned()));
+        ended.map(drop)
     }
 
     fn answered(&self, mut stream: TcpStream) -> Result<(), String> {
@@ -163,7 +184,11 @@ impl Origin {
             "/bytes" => whole(stream, "200 OK", b"\xef\xbb\xbfa\0\xff\xe2\x82"),
             "/large" => whole(stream, "200 OK", "\u{20ac}".repeat(LARGE).as_bytes()),
             "/dropped" => Ok(()),
-            "/paced" => return self.paced(stream),
+            "/paced" => return self.paced(stream, PAUSED, |step| format!("/step/{step}")),
+            "/pieces" => {
+                self.paced(stream, PIECES, |step| format!("/next{target}/{step}"))?;
+                self.left(stream, target)
+            }
             "/cut" => {
                 let part = stream.write_all(HEAD).and_then(|()| chunk(stream, b"part"));
                 if target == "/cut?late" {
@@ -182,9 +207,13 @@ impl Origin {
             }
             path if path.starts_with("/silent") => {
                 let opened = stream.write_all(HEAD).and_then(|()| chunk(stream, b"part"));
-                let ended = stream.read(&mut [0]);
-                self.with(|seen| seen.closed.push(target.to_owned()));
-                opened.and(ended.map(drop))
+                opened.and(self.left(stream, target))
+            }
+            "/limited" => {
+                let opened = stream
+                    .write_all(LIMITED)
+                    .and_then(|()| chunk(stream, b"part"));
+                opened.and(self.left(stream, target))
             }
             _ => whole(stream, "200 OK", b""),
         };

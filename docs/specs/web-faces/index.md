@@ -6,7 +6,7 @@ A *face* is a plugin's [browser module](../plugin-system/index.md#browser-module
 
 `web` is part of the *standard marketplace*, which this repository is: a few ordinary plugins that make a new installation useful, among them a launcher. This spec owns that marketplace, the server, its addresses and pages, and what a face can count on. Plugin System owns the manifest's `web` and the capabilities the server uses.
 
-**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`.
+**Status.** [Change 0095](../../changes/0095-ship-a-standard-marketplace.md) implemented the marketplace and its launcher, without its face, and [Change 0096](../../changes/0096-vendor-react.md) the React it carries. [Change 0097](../../changes/0097-serve-web-faces.md) implemented the server, its addresses and pages, `tx:web`, the global `tx` and what is shown when a face fails, and put `web` in the manifest. [Change 0098](../../changes/0098-relay-requests-of-web-faces.md) implemented the relay, credentials, and `tx.fetch` and `tx.storage` in a face. [Change 0099](../../changes/0099-keep-open-pages-current.md) implemented what keeps an open page current, `useLive` and updating on a push. [Change 0100](../../changes/0100-find-and-write-faces.md) implemented the launcher's face, the palette, `usePlugins` and `useCommands`, the example `notes`, and `tx web types`. [Change 0103](../../changes/0103-say-why-live-updates-are-off.md) implemented `watchError` of `useLive`, and `events`.
 
 ## Background
 
@@ -219,22 +219,40 @@ A page may connect only to its own server. The server sends a face's requests on
 
 ### Showing What Changes Elsewhere
 
-- `tx:web` MUST offer the hook `useLive`:
+- `tx:web` MUST offer the hook `useLive`, and `events`, which makes a `watch` of an event stream:
 
 ```ts
 /** What tx.fetch with stream: true resolves with is one. */
 type Watched = { readonly body: AsyncIterable<unknown>; close(): void };
-type Live<T> = { readonly value: T | undefined; readonly error: unknown; readonly reload: () => void };
+type Live<T> = {
+  readonly value: T | undefined;
+  readonly error: unknown;
+  readonly watchError: unknown;
+  readonly reload: () => void;
+};
+type ServerEvent = { readonly type: string; readonly data: string };
+type Events = Watched & { readonly body: AsyncIterable<ServerEvent> };
 
 export function useLive<T>(
   source: { load: () => Promise<T>; watch?: () => Promise<Watched> },
   deps: readonly unknown[],
 ): Live<T>;
+
+/** An event `wanted` is false for is not given; without it, all are. */
+export function events(stream: FetchStream, wanted?: (event: ServerEvent) => boolean): Events;
 ```
 
 - `load` MUST be called when the component mounts, when `reload` is called, when `deps` change, when the page is shown again, when `watch` has opened, and for each item of its `body`, whose content is not looked at. One load MUST run at a time for the current `deps`, and one more after it when anything asked meanwhile.
-- `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
+- `value` MUST stay while a later load runs or fails. `error` is why the last load failed, and `undefined` once one succeeds. When `deps` change, both and `watchError` MUST start again as `undefined`, and what was asked with the earlier ones MUST be dropped.
 - When `watch` is given, then whenever the component is mounted and the page is shown, one MUST be open, opening or waiting to be tried again for the current `deps`, so it is called again when the page is shown again or `deps` change; otherwise there MUST be none. One that is no longer wanted MUST be closed at once, or as soon as it has opened. When a wanted one ends or fails, `watch` MUST be called again after 1 second, doubling to 30 seconds and starting over once one has stayed open that long.
+- `watchError` MUST be `undefined` until a wanted `watch` rejects, throws, breaks or ends, and then the reason, or an `Error` that says the watch ended when there is none. It MUST stay, through each try and while the page is hidden, until a later failure replaces it, a `watch` has opened, or `deps` change. Closing one that is no longer wanted MUST NOT change it. It MUST NOT cause or prevent a load, and `error` and `watchError` MUST NOT affect each other.
+- `events` MUST give the events of the stream as the HTML standard [interprets an event stream](https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation), wherever the stream is cut into pieces, and each as soon as the line that finishes it has ended. Comments, events with no `data` line, one unfinished at the end, and the fields `id` and `retry` are not given. When the status is not 200, it MUST close the stream and throw an error that names the status. When `wanted` throws, `body` MUST fail with that. `close` MUST be the stream's own.
+
+#### Scenario: A service that refuses the stream
+
+- **GIVEN** a face whose `load` succeeds and whose `watch` gives `events` of a response with status 429
+- **WHEN** the face is open
+- **THEN** `value` is what `load` gave, `watchError` names the status, and it is `undefined` again once a later try has opened
 
 ### Keeping a Page Current
 
@@ -355,6 +373,7 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 - [Change 0099: Keep Open Pages Current](../../changes/0099-keep-open-pages-current.md)
 - [Change 0100: Find and Write Faces](../../changes/0100-find-and-write-faces.md)
 - [Change 0101: Select Past Unknown Capabilities](../../changes/0101-select-past-unknown-capabilities.md)
+- [Change 0103: Say Why Live Updates Are Off](../../changes/0103-say-why-live-updates-are-off.md)
 - [React](https://react.dev/)
 
 ## Changelog
@@ -368,3 +387,4 @@ There is no sign-in. Whoever can reach the address can open every face and read 
 | 2026-12-25 | A shown page learns what is installed and offers to load again after an update; `useLive`; a push can update a marketplace | [0099-keep-open-pages-current](../../changes/0099-keep-open-pages-current.md) |
 | 2026-12-25 | The launcher's face, a palette with commands from the open face, declarations for authors, and the example `notes` | [0100-find-and-write-faces](../../changes/0100-find-and-write-faces.md) |
 | 2026-12-25 | A `tx` later than 3.5.0 is offered the earlier commit even if the newest manifest declares a capability it does not know | [0101-select-past-unknown-capabilities](../../changes/0101-select-past-unknown-capabilities.md) |
+| 2026-12-26 | `useLive` says why its watch is off, and `events` gives the whole events of an event stream | [0103-say-why-live-updates-are-off](../../changes/0103-say-why-live-updates-are-off.md) |

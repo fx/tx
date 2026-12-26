@@ -85,6 +85,7 @@ declare module "tx:web" {
   export interface Live<T> {
     readonly value: T | undefined;
     readonly error: unknown;
+    readonly watchError: unknown;
     readonly reload: () => void;
   }
 
@@ -92,6 +93,17 @@ declare module "tx:web" {
     source: { readonly load: () => Promise<T>; readonly watch?: () => Promise<Watched> },
     deps: readonly unknown[],
   ): Live<T>;
+
+  export interface ServerEvent {
+    readonly type: string;
+    readonly data: string;
+  }
+
+  export interface Events extends Watched {
+    readonly body: AsyncIterable<ServerEvent>;
+  }
+
+  export function events(stream: FetchStream, wanted?: (event: ServerEvent) => boolean): Events;
 
   export interface Plugin extends PluginInfo {
     readonly face: boolean;

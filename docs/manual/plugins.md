@@ -1898,7 +1898,7 @@ export default Titles;
 The hook `useLive` of `tx:web` shows a value a service holds and loads it again when it may have changed:
 
 ```tsx
-import { useLive } from "tx:web";
+import { events, useLive } from "tx:web";
 
 const at = "https://api.example.com/rooms";
 
@@ -1910,18 +1910,21 @@ const messages = async (room: string): Promise<readonly string[]> => {
   return JSON.parse(text) as readonly string[];
 };
 
+const changes = async (room: string) => {
+  const stream = await tx.fetch({ url: `${at}/${room}/events`, stream: true });
+  return events(stream, ({ type }) => type === "message");
+};
+
 const Room = ({ args }: { readonly args: readonly string[] }) => {
   const room = encodeURIComponent(args[0] ?? "lobby");
-  const { value, error, reload } = useLive(
-    {
-      load: () => messages(room),
-      watch: () => tx.fetch({ url: `${at}/${room}/events`, stream: true }),
-    },
+  const { value, error, watchError, reload } = useLive(
+    { load: () => messages(room), watch: () => changes(room) },
     [room],
   );
   return (
     <main>
       {error !== undefined && <p>{String(error)}</p>}
+      {watchError !== undefined && <p>Live updates are off: {String(watchError)}</p>}
       {value === undefined ? <p>Loading</p> : <ul>{value.map((text) => <li key={text}>{text}</li>)}</ul>}
       <button type="button" onClick={reload}>
         Load again
@@ -1938,11 +1941,74 @@ export default Room;
 ```
 
 - `load` gives the value. It is called when the component appears, when you call `reload`, when `deps` change and when the page is shown again. One load runs at a time for the current `deps`, and one more follows if anything asked meanwhile.
-- `watch` is optional. It gives a stream, such as a [streamed response](#streamed-responses), and each piece that arrives means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. A stream that ends or fails is opened again after 1 second, then 2, up to 30.
-- `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success. Both start again as `undefined` when `deps` change.
+- `watch` is optional. It gives a stream, and each item of its `body` means "load again"; what it says is not looked at. `load` is also called once the stream has opened, so no change is missed. A stream that ends or fails is opened again after 1 second, then 2, up to 30.
+- `events` turns a [streamed response](#streamed-responses) that is an [event stream](https://html.spec.whatwg.org/multipage/server-sent-events.html) into one whose items are whole events, however they were cut into pieces. The second argument says which ones count, and without it all do. An event has a `type`, which is `"message"` when the server names none, and `data`. As in browsers, a comment is no event, and neither is one without a `data` line. When the status is not 200, `events` closes the stream and throws.
+- A streamed response can be given as it is. Each piece that arrives is then an item, so a comment that only keeps the connection open loads everything again, and one change may load twice.
+- For a stream of another kind, give `{ body, close }`: `body` from an async generator that reads the response and yields only when to load again, and `close` of the response itself, which also ends a generator that waits for a silent server.
+- `value` stays while a later load runs or fails. `error` says why the last load failed, and is `undefined` after a success.
+- `watchError` says why live updates are off, while `load` may still succeed. It is set when `watch` fails and when the stream breaks or ends, because changes are then missed until the next one has opened. It stays while that is tried and while the page is hidden, and is `undefined` once a stream has opened.
+- `value`, `error` and `watchError` start again as `undefined` when `deps` change.
 - List in `deps` every value `load` and `watch` use, as for `useEffect`. An array or object made anew in each render is a change every time, so list strings and numbers.
 - The stream is closed when the page is hidden, the component goes or `deps` change, and opened again when it is wanted. If you open streams yourself, call `close()` on each one you no longer read.
 - A browser opens only six connections to a plain-HTTP server, over all its tabs. Each shown page holds one, and one more for each `watch`. With none left, pages wait and load nothing. A proxy that offers HTTP/2 lifts this.
+
+Each call of `useLive` opens a stream of its own. When several components follow the same service, call it once, with a `load` that gives what all of them need, and pass the result down in a context:
+
+```tsx
+import { createContext, use } from "react";
+import { events, type Live, useLive } from "tx:web";
+
+const at = "https://api.example.com";
+
+interface Office {
+  readonly rooms: readonly string[];
+  readonly people: readonly string[];
+}
+
+const names = async (what: string): Promise<readonly string[]> => {
+  const { status, text } = await tx.fetch({ url: `${at}/${what}` });
+  if (status !== 200) {
+    throw new Error(`the service answered with status ${status}`);
+  }
+  return JSON.parse(text) as readonly string[];
+};
+
+const load = async (): Promise<Office> => {
+  const [rooms, people] = await Promise.all([names("rooms"), names("people")]);
+  return { rooms, people };
+};
+
+const watch = async () => events(await tx.fetch({ url: `${at}/events`, stream: true }));
+
+const Shared = createContext<Live<Office> | undefined>(undefined);
+
+const Rooms = () => <p>Rooms: {use(Shared)?.value?.rooms.join(", ")}</p>;
+
+const People = () => <p>People: {use(Shared)?.value?.people.join(", ")}</p>;
+
+const Problem = () => {
+  const live = use(Shared);
+  const reason = live?.error ?? live?.watchError;
+  return reason === undefined ? null : <p>{String(reason)}</p>;
+};
+
+const Board = () => {
+  const live = useLive({ load, watch }, []);
+  return (
+    <Shared value={live}>
+      <Problem />
+      <Rooms />
+      <People />
+    </Shared>
+  );
+};
+
+export default Board;
+```
+
+```json
+{ "name": "office", "web": "office.tsx", "capabilities": { "fetch": ["https://api.example.com"] } }
+```
 
 ### Plugins and commands
 

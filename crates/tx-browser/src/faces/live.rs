@@ -79,13 +79,14 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
 
 const FACE: &str = r#"import { Activity, startTransition, Suspense, use, useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { useLive } from "tx:web";
+import { events, useLive } from "tx:web";
 type Given = { id: string; mounted: boolean; watched: boolean; source?: object; mode?: "hidden" | "visible"; eager?: boolean; deps?: unknown[]; until?: Promise<void> };
 let landed = Promise.withResolvers<void>();
 let begun = Promise.withResolvers<void>();
 const loads: (PromiseWithResolvers<unknown> & { id: string })[] = [];
 const watches: ReturnType<typeof stub>[] = [];
 const renders: unknown[][] = [];
+const reasons: [string, string][] = [];
 let thrown = "";
 let act = () => {};
 const throwing = () => {
@@ -115,10 +116,31 @@ const watching = (id: string) => () => {
   throwing();
   return watches.at(-1)?.promise;
 };
+const feed = () => {
+  let give = (_: string) => {};
+  const made = { closed: 0, give: (text: string) => give(text), end: () => {} };
+  const body = new ReadableStream({ start: (controller) => {
+    give = (text) => controller.enqueue({ text });
+    made.end = () => controller.close();
+  } });
+  const stream = { status: 200, headers: {}, body, close: () => { made.closed += 1; } };
+  return Object.assign(made, { stream: stream as never as FetchStream });
+};
+const read = async (texts: string[], wanted?: Parameters<typeof events>[1]) => {
+  const { give, end, stream } = feed();
+  texts.forEach(give);
+  end();
+  const found: string[][] = [];
+  for await (const event of events(stream, wanted).body) {
+    found.push([event.type, event.data, String(Object.isFrozen(event))]);
+  }
+  return found;
+};
 const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   const own = { load: loading(id), ...(watched && { watch: watching(id) }), ...source };
-  const { value = "-", error = "-", reload } = useLive(own as never, deps);
+  const { value = "-", error = "-", watchError = "-", reload } = useLive(own as never, deps);
   renders.push([id, value, String(error)]);
+  reasons.push([id, String(watchError)]);
   Object.assign(globalThis, { reload });
   useLayoutEffect(() => {
     if (eager) {
@@ -127,11 +149,14 @@ const Probe = ({ id, watched, source, eager, deps = [id] }: Given) => {
   }, [id, eager, reload]);
   useLayoutEffect(() => landed.resolve(), [id]);
   useEffect(() => begun.resolve(), [id]);
-  return <>{String(value)} {String(error)}</>;
+  return <>{String(value)} {String(error)}<i title={String(watchError)} /></>;
 };
 const Wait = ({ until }: Pick<Given, "until">) => {
-  if (until) {
-    use(until);
+  const [own, pause] = useState<Given["until"]>();
+  Object.assign(globalThis, { pause: (next: Given["until"]) => flushSync(() => pause(next)) });
+  const waited = until ?? own;
+  if (waited) {
+    use(waited);
   }
   return null;
 };
@@ -162,6 +187,11 @@ Object.assign(globalThis, {
   watch: (index = -1) => watches.at(index),
   begun: () => begun.promise,
   renders,
+  reasons,
+  events,
+  feed,
+  read,
+  reason: () => document.querySelector<HTMLElement>("i")?.title,
   acting: (next: () => void) => { act = next; },
   throwing: (message: string) => { thrown = message; },
   report: async () => {
@@ -188,7 +218,7 @@ pub fn write_living(root: &Path, origin: &Origin) -> Result<PathBuf, String> {
 }
 
 impl Face<'_> {
-    fn step(&mut self, act: &str, wanted: [&str; 3]) -> Result<(), String> {
+    pub fn step(&mut self, act: &str, wanted: [&str; 3]) -> Result<(), String> {
         self.holds(
             &format!("(async () => {{ {act}; return report(); }})()"),
             &json!(wanted),
@@ -196,25 +226,25 @@ impl Face<'_> {
         .map_err(|error| format!("after {act}: {error}"))
     }
 
-    fn waits(&mut self, wanted: &[u32]) -> Result<(), String> {
+    pub fn waits(&mut self, wanted: &[u32]) -> Result<(), String> {
         self.holds("waits()", &json!(wanted))
     }
 }
 
-fn living<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+pub fn living<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
     let mut face = context.prepared("/living", &[CONCEALABLE, CLOCK])?;
     face.shows("none")?;
     Ok(face)
 }
 
-fn following<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+pub fn following<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
     let mut face = living(context)?;
     face.step("set({ mounted: true, watched: true })", ["- -", "a", "a0"])?;
     face.step("load().resolve(1)", ["1 -", "a", "a0"])?;
     Ok(face)
 }
 
-fn open<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
+pub fn open<'a>(context: &'a mut Context<'_>) -> Result<Face<'a>, String> {
     let mut face = following(context)?;
     face.step("watch().open()", ["1 -", "aa", "a0"])?;
     face.step("load().resolve(2)", ["2 -", "aa", "a0"])?;
@@ -512,16 +542,20 @@ fn ended(context: &mut Context<'_>) -> Result<(), String> {
 }
 
 fn silent(context: &mut Context<'_>) -> Result<(), String> {
+    released(context, "/silent/live", "tx.fetch")
+}
+
+pub fn released(context: &mut Context<'_>, path: &str, watch: &str) -> Result<(), String> {
     let origin = context.web.open.clone();
     for (name, leave) in [
         ("concealed", "conceal(true)"),
         ("unmounted", "set({ mounted: false })"),
         ("changed", "set({ id: \"b\", mounted: true })"),
     ] {
-        let target = format!("/silent/live/{name}");
+        let target = format!("{path}/{name}");
         let mut face = living(context)?;
         face.evaluate(&format!(
-            "set({{ mounted: true, source: {{ load: () => Promise.resolve(globalThis.count = (globalThis.count ?? 0) + 1), watch: () => tx.fetch({{ url: `${{at}}{target}`, stream: true }}) }} }})"
+            "set({{ mounted: true, source: {{ load: () => Promise.resolve(globalThis.count = (globalThis.count ?? 0) + 1), watch: () => ({watch})({{ url: `${{at}}{target}`, stream: true }}) }} }})"
         ))?;
         face.until("globalThis.count", |count| {
             count.as_u64().is_some_and(|count| count > 1)
