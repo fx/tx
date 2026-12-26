@@ -583,7 +583,7 @@ mod tests {
     use crate::{
         Clock, Delivery, Identity, Stopping,
         chunk::{CHUNK_BOUND, HELD_CHUNKS},
-        exchange::{Accepted, Form, Opening, Place, Said},
+        exchange::{Accepted, Form, HEAD_BOUND, Opening, Place, Said},
         flow::{Arrival, Flow},
         gzip::{PRESSED_BOUND, noise},
         perform::Post,
@@ -1252,6 +1252,35 @@ mod tests {
             expected.push((Flow::Over, Ok(left)));
             assert_eq!(told, expected);
         }
+    }
+
+    #[test]
+    fn a_client_that_left_behind_as_much_as_is_read_ahead_is_sent_its_answer() {
+        let (post, arrivals) = Post::detached();
+        let (_phase, watched) = watch::channel(Phase::Open);
+        let porter = porter(post, watched);
+        run(async {
+            let request = "GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n";
+            let further = "x".repeat(HEAD_BOUND);
+            let (mut client, wire) = wired(format!("{request}{further}")).await;
+            client.shutdown(Shutdown::Write).expect("it stops sending");
+            let mut conversing = Box::pin(porter.converse(&wire));
+            while wire.stream().peek(&mut [0]).await.expect("what is left") > 0 {
+                let polled = poll_fn(|context| Poll::Ready(conversing.as_mut().poll(context)));
+                assert!(polled.await.is_pending());
+            }
+            let request = asked(&arrivals, Flow::Request).await;
+            let accepted = accepted(&porter, request.completion.id);
+            accepted.said.send(empty()).expect("it is answered");
+            assert_eq!(conversing.await, b"");
+            drop(wire);
+            let mut sent = String::new();
+            client.read_to_string(&mut sent).expect("the answer");
+            assert!(sent.starts_with("HTTP/1.1 200 OK\r\n"), "{sent}");
+            let over = asked(&arrivals, Flow::Over).await;
+            let how = over.completion.outcome.expect("how it ended").value;
+            assert_eq!(how, json!(["over", "sent"]));
+        });
     }
 
     #[test]
