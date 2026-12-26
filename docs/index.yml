@@ -870,3 +870,10 @@ changes:
     spec: web-faces
     status: complete
     depends_on: ["0097"]
+  - id: "0109"
+    name: name-a-web-that-is-too-old
+    path: changes/0109-name-a-web-that-is-too-old.md
+    description: Say on the page of a face that imports what the running web does not offer how to get a newer web, and raise the standard marketplace's version with what web gives a face
+    spec: web-faces
+    status: complete
+    depends_on: ["0095", "0097", "0100"]
