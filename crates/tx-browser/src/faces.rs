@@ -1,6 +1,7 @@
 mod current;
 mod fixtures;
 mod globals;
+mod held;
 mod launcher;
 mod live;
 mod notes;
@@ -401,6 +402,7 @@ pub fn check(executable: &Path, browser: &Path, repository: &Path) -> Result<usi
         globals::SCENARIOS,
         problems::SCENARIOS,
         current::SCENARIOS,
+        held::SCENARIOS,
         palette::SCENARIOS,
         launcher::SCENARIOS,
         live::SCENARIOS,

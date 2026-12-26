@@ -155,11 +155,11 @@ pub fn describe(web: &Web, name: &str, text: &str) -> Result<(), String> {
 }
 
 impl Face<'_> {
-    fn notified(&mut self) -> Result<(), String> {
+    pub fn notified(&mut self) -> Result<(), String> {
         self.becomes(NOTICE, &json!(SAID))
     }
 
-    fn unnotified(&mut self) -> Result<(), String> {
+    pub fn unnotified(&mut self) -> Result<(), String> {
         self.becomes(NOTICE, &Value::Null)
     }
 
