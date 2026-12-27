@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.11.1](https://github.com/fx/tx/compare/v3.11.0...v3.11.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **update:** look up only the named items ([#256](https://github.com/fx/tx/issues/256)) ([ecba76e](https://github.com/fx/tx/commit/ecba76e505751a19899c1fd5814f57ff8f193c3a))
+
 ## [3.11.0](https://github.com/fx/tx/compare/v3.10.0...v3.11.0) (2026-12-26)
 
 
