@@ -469,7 +469,7 @@ impl Pointer {
     }
 
     #[must_use]
-    pub fn highlight<'a>(&self, frame: &'a Frame) -> Option<&'a Target> {
+    pub fn target<'a>(&self, frame: &'a Frame) -> Option<&'a Target> {
         if self.held || self.dragging() {
             return None;
         }
@@ -477,14 +477,16 @@ impl Pointer {
     }
 
     #[must_use]
+    pub fn highlight<'a>(&self, frame: &'a Frame) -> Option<&'a Target> {
+        self.target(frame).filter(|target| target.highlight)
+    }
+
+    #[must_use]
     pub fn destinations(&self, frame: &Frame) -> Destinations {
         if self.held || self.dragging() {
             return Destinations::default();
         }
-        let pointed = self
-            .at
-            .and_then(|at| frame.target(at))
-            .and_then(|target| target.href.as_deref());
+        let pointed = self.target(frame).and_then(|target| target.href.as_deref());
         destinations(frame.size(), self.at, pointed, frame.focus())
     }
 

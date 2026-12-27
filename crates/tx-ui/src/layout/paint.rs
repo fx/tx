@@ -497,6 +497,7 @@ impl Painter<'_> {
             self.targets.push(Target {
                 click: style.click.clone(),
                 href: style.href.clone(),
+                highlight: style.highlight != Some(false),
                 area: visible,
                 corners,
             });
