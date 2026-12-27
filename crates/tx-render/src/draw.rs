@@ -15,6 +15,7 @@ use crate::Cell;
 const PLACEHOLDER: &str = "░";
 const ROUNDING: f32 = 0.4;
 const INSET: f32 = 1.0 / 16.0;
+const LONGEST: u32 = 65_535;
 
 #[derive(Clone, Copy)]
 pub struct Metrics {
@@ -44,16 +45,18 @@ impl Metrics {
     }
 
     fn width(self, rect: Rect) -> Pixels {
-        self.left(rect.right()) - self.left(rect.x)
+        self.left(rect.x.saturating_add(rect.width.min(LONGEST))) - self.left(rect.x)
     }
 
     fn height(self, rect: Rect) -> Pixels {
-        self.top(rect.bottom()) - self.top(rect.y)
+        self.top(rect.y.saturating_add(rect.height.min(LONGEST))) - self.top(rect.y)
     }
 }
 
 fn units(cells: u32) -> f32 {
-    f32::from(u16::try_from(cells).unwrap_or(u16::MAX))
+    let [high, low] = [cells >> 16, cells & 0xffff]
+        .map(|half| f32::from(u16::try_from(half).unwrap_or(u16::MAX)));
+    high * 65_536.0 + low
 }
 
 #[derive(Debug, PartialEq)]
@@ -331,8 +334,12 @@ fn drawn(placement: &Placement, metrics: Metrics) -> Bounds<Pixels> {
     Bounds {
         origin: point(metrics.left(area.x), metrics.top(area.y)),
         size: size(
-            metrics.left(area.width).min(metrics.width(area)),
-            metrics.top(area.height).min(metrics.height(area)),
+            metrics
+                .left(area.width.min(LONGEST))
+                .min(metrics.width(area)),
+            metrics
+                .top(area.height.min(LONGEST))
+                .min(metrics.height(area)),
         ),
     }
 }
@@ -492,7 +499,10 @@ mod tests {
         Theme, layout,
     };
 
-    use super::{Metrics, Run, Shown, drawn, elements, mask, patch, request, runs, units, within};
+    use super::{
+        LONGEST, Metrics, Run, Shown, count, drawn, elements, mask, patch, request, runs, units,
+        within,
+    };
     use crate::Cell;
 
     #[test]
@@ -673,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_fitted_inside_its_cells_and_never_past_the_size_it_was_made_for() {
+    fn the_box_a_picture_is_fitted_into_is_inside_its_cells_and_no_larger_than_it_was_made_for() {
         for scale in SCALES {
             let metrics = metrics(scale);
             let made = |cells: u32, length: f32| device(px(units(cells) * length), metrics);
@@ -711,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_shrinks_by_a_pixel_only_where_its_cells_are_one_short() {
+    fn the_box_a_picture_is_fitted_into_is_a_pixel_smaller_only_where_its_cells_are_one_short() {
         let sides = |area: Rect, scale: f32| {
             let metrics = metrics(scale);
             let whole = drawn(&cut(area, Vec::new()), metrics);
@@ -721,6 +731,73 @@ mod tests {
         assert_eq!(sides(rect(34, 1, 20, 10), 1.0), [168.0, 200.0]);
         assert_eq!(sides(rect(0, 0, 20, 1), 1.33), [224.0, 27.0]);
         assert_eq!(sides(rect(0, 1, 20, 1), 1.33), [224.0, 26.0]);
+    }
+
+    #[test]
+    fn a_span_that_ends_past_the_largest_count_keeps_its_whole_length() {
+        let image = |width: u32, height: u32| Node {
+            sizing: Sizing {
+                width: Some(width),
+                height: Some(height),
+                ..Sizing::default()
+            },
+            ..Node::new(Content::Image(Source::Svg(String::from("<svg/>"))))
+        };
+        let screen = Size {
+            columns: 90,
+            rows: 30,
+        };
+        for scale in SCALES {
+            let metrics = metrics(scale);
+            for at in [1_usize, 10, 29] {
+                let start_at = count(at);
+                for cells in [
+                    LONGEST - start_at,
+                    LONGEST - start_at + 1,
+                    LONGEST,
+                    70_000,
+                    u32::MAX,
+                ] {
+                    let wide = Node::new(Content::Row {
+                        gap: 0,
+                        children: vec![Node::text(" ".repeat(at)), image(cells, 3)],
+                    });
+                    let tall = Node::col(vec![Node::text("\n".repeat(at - 1)), image(3, cells)]);
+                    for (node, across) in [(wide, true), (tall, false)] {
+                        let frame = layout(&node, screen, &Theme::DEFAULT);
+                        let placement = &frame.images()[0];
+                        let area = placement.area;
+                        let whole = drawn(placement, metrics);
+                        let (start, length, box_length, span, cell) = if across {
+                            (
+                                area.x,
+                                area.width,
+                                whole.size.width,
+                                metrics.width(area),
+                                metrics.cell.width,
+                            )
+                        } else {
+                            (
+                                area.y,
+                                area.height,
+                                whole.size.height,
+                                metrics.height(area),
+                                metrics.cell.height,
+                            )
+                        };
+                        assert_eq!((start, length), (start_at, cells));
+                        let wanted = units(cells.min(LONGEST)) * cell * scale;
+                        for found in [box_length, span] {
+                            let found = f32::from(found) * scale;
+                            assert!(
+                                (found - wanted).abs() < 1.5,
+                                "{area} at {scale}: {found}, not {wanted}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
