@@ -2,7 +2,7 @@
 
 ## Summary
 
-A click target can set `highlight: false`, and then the host draws no hover highlight while the pointer is over it. Its clicks, the pointing cursor and its `hover` events stay, so a plugin can draw feedback of its own. Implements the amended [UI: Pointer Input](../specs/ui/index.md#pointer-input) and [Theming: Highlights](../specs/theming/index.md#highlights).
+A click target can set `highlight: false`, and then the host draws no hover highlight while it is the topmost target under the pointer. Its clicks, the pointing cursor and its `hover` events stay, so a plugin can draw feedback of its own. Implements the amended [UI: Pointer Input](../specs/ui/index.md#pointer-input) and [Theming: Highlights](../specs/theming/index.md#highlights).
 
 **Spec:** [UI](../specs/ui/)
 **Status:** complete
