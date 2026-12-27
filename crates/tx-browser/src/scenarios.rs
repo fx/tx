@@ -1,5 +1,6 @@
 mod audio;
 mod browse;
+mod edges;
 mod links;
 mod pictures;
 mod react;
@@ -60,6 +61,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "rules, layers, rounding, outlines and padding draw the cells and shapes the desktop draws",
         drawn,
+    ),
+    (
+        "an outline and a frame show every edge in one line at each column and width, also beside a later background that covers part of them",
+        edges::edged,
     ),
     (
         "an image given one axis, the other or neither occupies a square until its picture loads and then the cells its proportions give, as on the desktop, and a missing picture shows its placeholder over a square, dark on the cursor bar",

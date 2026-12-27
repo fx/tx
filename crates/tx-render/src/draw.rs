@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{
     AnyElement, Div, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, div,
@@ -27,6 +27,10 @@ impl Metrics {
 
     fn top(self, cells: u32) -> Pixels {
         px(units(cells) * self.cell.height)
+    }
+
+    fn snapped(self, length: Pixels) -> Pixels {
+        px((f32::from(length) * self.scale - 0.5).ceil() / self.scale)
     }
 }
 
@@ -193,17 +197,62 @@ pub fn selected(cells: Rect, metrics: Metrics, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-fn within(rect: Rect, shown: Rect, metrics: Metrics) -> (Pixels, Pixels) {
-    (
-        -metrics.left(shown.x.saturating_sub(rect.x)),
-        -metrics.top(shown.y.saturating_sub(rect.y)),
-    )
+#[derive(Debug, PartialEq)]
+struct Span {
+    start: Pixels,
+    length: Pixels,
+    offset: Pixels,
 }
 
-fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
-    let (left, top) = within(line.rect, shown, metrics);
-    let half = px(metrics.cell.width / 2.0);
-    let middle = px(metrics.cell.height / 2.0);
+fn span(whole: Range<u32>, shown: Range<u32>, at: impl Fn(u32) -> Pixels) -> Span {
+    let origin = at(whole.start);
+    let far = if shown.end == whole.end {
+        origin + at(whole.end.saturating_sub(whole.start))
+    } else {
+        at(shown.end)
+    };
+    let start = at(shown.start);
+    Span {
+        start,
+        length: far - start,
+        offset: origin - start,
+    }
+}
+
+fn across(rect: Rect, shown: Rect, metrics: Metrics) -> Span {
+    span(rect.x..rect.right(), shown.x..shown.right(), |cells| {
+        metrics.snapped(metrics.left(cells))
+    })
+}
+
+fn down(rect: Rect, shown: Rect, metrics: Metrics) -> Span {
+    span(rect.y..rect.bottom(), shown.y..shown.bottom(), |cells| {
+        metrics.snapped(metrics.top(cells))
+    })
+}
+
+fn piece(
+    rect: Rect,
+    shown: Rect,
+    metrics: Metrics,
+    shape: impl FnOnce(Pixels, Pixels) -> Div,
+) -> AnyElement {
+    let across = across(rect, shown, metrics);
+    let down = down(rect, shown, metrics);
+    div()
+        .absolute()
+        .left(across.start)
+        .top(down.start)
+        .w(across.length)
+        .h(down.length)
+        .overflow_hidden()
+        .child(shape(across.offset, down.offset))
+        .into_any_element()
+}
+
+fn stroke(line: &Line, left: Pixels, top: Pixels, metrics: Metrics) -> Div {
+    let half = metrics.snapped(px(metrics.cell.width / 2.0));
+    let middle = metrics.snapped(px(metrics.cell.height / 2.0));
     let colour = rgb(line.colour.rgb());
     let drawn = div().absolute();
     match line.stroke {
@@ -235,32 +284,28 @@ fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
 
 fn lines(line: &Line, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
     line.shown.iter().map(move |shown| {
-        placed(metrics, *shown)
-            .overflow_hidden()
-            .child(stroke(line, *shown, metrics))
-            .into_any_element()
+        piece(line.rect, *shown, metrics, |left, top| {
+            stroke(line, left, top, metrics)
+        })
     })
 }
 
 fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
     edge.shown.iter().map(move |shown| {
-        let (left, top) = within(edge.rect, *shown, metrics);
-        let outline = rounded(
-            div()
-                .absolute()
-                .left(left)
-                .top(top)
-                .w(metrics.left(edge.rect.width))
-                .h(metrics.top(edge.rect.height))
-                .border_1()
-                .border_color(rgb(edge.colour.rgb())),
-            edge.corners,
-            radius(edge.rect.height, metrics),
-        );
-        placed(metrics, *shown)
-            .overflow_hidden()
-            .child(outline)
-            .into_any_element()
+        piece(edge.rect, *shown, metrics, |left, top| {
+            rounded(
+                div()
+                    .absolute()
+                    .left(left)
+                    .top(top)
+                    .w(metrics.left(edge.rect.width))
+                    .h(metrics.top(edge.rect.height))
+                    .border_1()
+                    .border_color(rgb(edge.colour.rgb())),
+                edge.corners,
+                radius(edge.rect.height, metrics),
+            )
+        })
     })
 }
 
@@ -359,11 +404,14 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
+    use gpui::{Pixels, px};
     use tx_ui::{
         Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
     };
 
-    use super::{Metrics, Run, request, runs};
+    use super::{Metrics, Run, Span, across, down, request, runs, units};
     use crate::Cell;
 
     #[test]
@@ -399,6 +447,67 @@ mod tests {
             request(&placement(png.clone(), false), metrics),
             request(&placement(png, true), metrics)
         );
+    }
+
+    fn device(length: Pixels, scale: f32) -> f32 {
+        (f32::from(length) * scale - 0.5).ceil()
+    }
+
+    fn joined(whole: Range<u32>, pieces: [Span; 2], cut: u32, length: f32, scale: f32) {
+        let at = |cells: u32| device(px(units(cells) * length), scale);
+        let what = format!("{whole:?} cut at {cut}, {length}, {scale}");
+        let start = at(whole.start);
+        let [first, last] = pieces.map(|piece| {
+            let near = device(piece.start, scale);
+            assert_eq!(
+                near + device(piece.offset, scale),
+                start,
+                "{what}: {piece:?} holds the shape at its place"
+            );
+            (near, near + device(piece.length, scale))
+        });
+        assert_eq!(first, (start, at(cut)), "{what}: the first piece");
+        assert_eq!(
+            last,
+            (at(cut), start + at(whole.end - whole.start)),
+            "{what}: the last piece"
+        );
+    }
+
+    #[test]
+    fn a_shape_is_cut_inside_on_the_grid_and_keeps_its_own_ends() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (width, height) in [(8.43, 20.0), (7.5, 17.3), (9.0, 21.0), (8.4, 19.9)] {
+                let metrics = Metrics {
+                    cell: Cell { width, height },
+                    scale,
+                };
+                for (at, cells) in (0..100).flat_map(|at| (2..24).map(move |cells| (at, cells))) {
+                    let square = |at: u32, cells: u32| Rect {
+                        x: at,
+                        y: at,
+                        width: cells,
+                        height: cells,
+                    };
+                    let whole = square(at, cells);
+                    for cut in 1..cells {
+                        let pieces = [square(at, cut), square(at + cut, cells - cut)];
+                        for (length, span) in [
+                            (width, across as fn(Rect, Rect, Metrics) -> Span),
+                            (height, down),
+                        ] {
+                            joined(
+                                at..at + cells,
+                                pieces.map(|piece| span(whole, piece, metrics)),
+                                at + cut,
+                                length,
+                                scale,
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
