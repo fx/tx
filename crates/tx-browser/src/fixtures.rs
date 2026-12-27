@@ -830,6 +830,7 @@ const LIB: &str = "export const label = \"board\";\n";
 
 pub const DRAWN: &str = "drawn/index.ts";
 const EDGED: &str = "edged/index.ts";
+const SEATED: &str = "seated/index.ts";
 pub const SIZING: &str = "sizing/index.ts";
 pub const HELD_SIZE: (u32, u32) = (84, 60);
 
@@ -960,6 +961,26 @@ tx.mount({
       },
       { type: "text", text: "edged" },
     ],
+  }),
+});
+"##;
+
+const SEATED_PLUGIN: &str = r##"const seated = (from: number): Node => ({
+  type: "row",
+  children: Array.from({ length: 8 }, (_, index): Node => ({
+    type: "row",
+    width: 11,
+    children: [
+      { type: "text", text: "", width: 1 },
+      { type: "row", bg: "#334155", outline: "#7dd3fc", width: from + (index % 4), height: 2, children: [] },
+    ],
+  })),
+});
+tx.mount({
+  view: () => ({
+    type: "col",
+    gap: 1,
+    children: [{ type: "text", text: "seated" }, ...[2, 4, 6].map(seated)],
   }),
 });
 "##;
@@ -1633,6 +1654,7 @@ fn listed() -> Value {
         { "name": "board", "entry": "board/index.ts" },
         { "name": "drawn", "entry": DRAWN },
         { "name": "edged", "entry": EDGED },
+        { "name": "seated", "entry": SEATED },
         { "name": "sizing", "entry": SIZING },
         { "name": "crash", "entry": "crash/index.ts" },
         { "name": "separated", "entry": "separated/index.ts" },
@@ -1726,13 +1748,14 @@ impl Deployment {
             demo: repository.join("plugins/demo"),
         };
         let fixtures = deployment.marketplace(MARKETPLACE);
-        let files: [(&str, Vec<u8>); 29] = [
+        let files: [(&str, Vec<u8>); 30] = [
             (".tx/config.json", listed().to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
             ("board/red.png", red()?),
             (DRAWN, DRAWN_PLUGIN.into()),
             (EDGED, EDGED_PLUGIN.into()),
+            (SEATED, SEATED_PLUGIN.into()),
             ("drawn/red.png", red()?),
             (SIZING, SIZED.into()),
             ("sizing/held.png", held()?),

@@ -4,6 +4,7 @@ mod edges;
 mod links;
 mod pictures;
 mod react;
+mod seated;
 mod stopping;
 
 use std::{
@@ -65,6 +66,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "an outline and a frame show every edge in one line at each column and width, also beside a later background that covers part of them",
         edges::edged,
+    ),
+    (
+        "an outline lies on the outermost pixels of its node's own background at each column and width and at several device scales",
+        seated::seated,
     ),
     (
         "an image given one axis, the other or neither occupies a square until its picture loads and then the cells its proportions give, as on the desktop, and a missing picture shows its placeholder over a square, dark on the cursor bar",
