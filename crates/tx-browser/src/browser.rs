@@ -218,6 +218,16 @@ impl Browser {
     }
 
     pub fn open(&mut self, url: &str, height: u32, prepared: &[&str]) -> Result<String, String> {
+        self.scaled(url, height, 1.0, prepared)
+    }
+
+    pub fn scaled(
+        &mut self,
+        url: &str,
+        height: u32,
+        scale: f64,
+        prepared: &[&str],
+    ) -> Result<String, String> {
         let target = self.call(
             None,
             "Target.createTarget",
@@ -245,7 +255,7 @@ impl Browser {
         self.call(
             page,
             "Emulation.setDeviceMetricsOverride",
-            &json!({ "width": WIDTH, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+            &json!({ "width": WIDTH, "height": height, "deviceScaleFactor": scale, "mobile": false }),
         )?;
         if self.graphics == Graphics::WebGl2 {
             self.call(

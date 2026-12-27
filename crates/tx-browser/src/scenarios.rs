@@ -179,6 +179,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         pictures::framed,
     ),
     (
+        "a panel drawn after pictures, one of them missing, hides them where it covers them and nowhere else, to the pixel and at several columns, widths and device scales, a picture inside the panel is drawn, and closing the panel shows every picture again at once without another request",
+        pictures::covered,
+    ),
+    (
         "F8 calls the stop handler of the plugin on screen and starts it afresh once the handler's write has landed",
         stopping::reloaded,
     ),

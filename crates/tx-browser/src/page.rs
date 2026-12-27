@@ -17,6 +17,8 @@ const POINTER: &str = "JSON.stringify({ pointer: typeof globalThis.txPointer ===
 const BETWEEN_CLICKS: Duration = Duration::from_millis(200);
 const HOLD_CLOCK: &str =
     "window.txNow = Date.now; window.txHeld = Date.now(); Date.now = () => window.txHeld; 0";
+const WITHOUT_DEVICE_BOXES: &str =
+    "delete ResizeObserverEntry.prototype.devicePixelContentBoxSize;";
 const RELEASE_CLOCK: &str = "Date.now = window.txNow; 0";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +168,20 @@ impl<'a> Page<'a> {
         scripts: &[&str],
     ) -> Result<Self, String> {
         let session = browser.open(url, height, scripts)?;
+        Self::started(browser, session)
+    }
+
+    pub fn scaled(
+        browser: &'a mut Browser,
+        url: &str,
+        height: u32,
+        scale: f64,
+    ) -> Result<Self, String> {
+        let session = browser.scaled(url, height, scale, &[WITHOUT_DEVICE_BOXES])?;
+        Self::started(browser, session)
+    }
+
+    fn started(browser: &'a mut Browser, session: String) -> Result<Self, String> {
         let mut page = Self { browser, session };
         let backend = format!(
             "Browser graphics initialized successfully with {}",
