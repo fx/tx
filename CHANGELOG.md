@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.12.0](https://github.com/fx/tx/compare/v3.11.1...v3.12.0) (2026-12-27)
+
+
+### Features
+
+* **ui:** let a click target turn off the hover highlight ([#258](https://github.com/fx/tx/issues/258)) ([04b1c3b](https://github.com/fx/tx/commit/04b1c3b497fea5f2b731a33fcfd5d19a547bd718))
+
 ## [3.11.1](https://github.com/fx/tx/compare/v3.11.0...v3.11.1) (2026-12-26)
 
 
