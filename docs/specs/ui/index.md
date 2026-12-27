@@ -153,7 +153,7 @@ type Style = {
   outline?: boolean | Color;
   /** Report a click on the node as an event with this id. */
   click?: string;
-  /** Draw no hover highlight over this click target, when false. */
+  /** When false, no hover highlight is drawn while this is the topmost click target under the pointer. */
   highlight?: boolean;
   /** Report the pointer entering and leaving the node as events with this id. */
   hover?: string;
@@ -189,7 +189,7 @@ type RuleNode = Style & Sizing & { type: "rule"; vertical?: boolean };
 type SpinnerNode = Style & Sizing & { type: "spinner" };
 type ImageNode = Sizing & {
   type: "image";
-  /** Draw no hover highlight over the image, when false and it is a link. */
+  /** When false, no hover highlight is drawn while the image is a link and the topmost click target under the pointer. */
   highlight?: boolean;
   /** Make the image a link to this address, as on Style. Owned by Links below. */
   href?: string;
@@ -538,7 +538,7 @@ A node with `href` is a link. The host opens its address — a web address in th
 
 - The host MUST accept as an address only a string that the [WHATWG URL Standard](https://url.spec.whatwg.org/) parses as an absolute URL whose scheme is `http`, `https` or `mailto`, that carries no username and no password, and whose serialisation is no longer than the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets for one address. Any other `href` makes the description invalid under [Description](#description). The check MUST accept and refuse the same strings on every target.
 - What the host shows and opens MUST be the address's serialisation under that standard, not the string the plugin wrote, so that the address shown is exactly the address opened.
-- A link is a click target under [Pointer Input](#pointer-input): the pointing cursor is shown over it, and the hover highlight too unless it sets `highlight: false`, and a click is taken only by the topmost target under the pointer, whether that target is a link, a node with `click`, or both.
+- A link is a click target under [Pointer Input](#pointer-input): the pointing cursor and the hover highlight are shown for it, and `highlight: false` applies to it, as that section states, and a click is taken only by the topmost target under the pointer, whether that target is a link, a node with `click`, or both.
 - The first click of a run on a link that is the topmost target MUST open its address; a second or third click in quick succession opens nothing more. When the link also sets `click`, each click is also delivered as Pointer Input states, and the address is opened whatever the plugin does in answer.
 - A click on a link is answered in order with keys, pastes and other pointer events, as Pointer Input requires. As the button is pressed, the host MUST remember the full serialised address of the link the pointer line, below, is then showing, or that it shows none. When the click is answered, the host MUST open the address of the topmost link at the cell clicked if, and only if, that link's full serialised address equals the one remembered; otherwise it opens nothing. A click on a link while the pointer line shows nothing therefore opens nothing, though the link is still a click target and a `click` it sets is still delivered.
 - Opening a link MUST NOT run the plugin, ask it for a description, or tell it anything; only the `click` event of a link that also sets `click` reaches it. On the web the plugin's worker takes no part: the page opens the address.
@@ -1055,7 +1055,7 @@ Delivering every press and movement with its cell would hand plugins a stream of
 
 ### Why a Target Can Turn Its Highlight Off
 
-The highlight shows which target a click would reach. It suits a row or a tab, but over a large clickable area it tints everything the area holds. `highlight: false` leaves it out there, and the plugin can show feedback of its own when `hover` tells it that the pointer entered: an outline, a background, or another variable. The host offers no other look for the highlight, because the theme alone decides how a highlight looks. A target beneath stays unlit too, because lighting it would point at a target the click does not reach. The choice is not inherited, so a small button inside a large quiet area still lights up.
+The highlight shows which target a click would reach. It suits a row or a tab, but over a large clickable area it tints everything the area holds. With `highlight: false` none is drawn while that area is the topmost target under the pointer, and the plugin can show feedback of its own when `hover` tells it that the pointer entered: an outline, a background, or another variable. The host offers no other look for the highlight, because the theme alone decides how a highlight looks. A target beneath stays unlit too, because lighting it would point at a target the click does not reach. The choice is not inherited, so a small button inside a large quiet area still lights up.
 
 ### Why Enter and Leave Always Alternate
 
@@ -1217,4 +1217,4 @@ The prototype bundled DejaVu Sans Mono in regular and bold. Which font ships is 
 | 2026-12-24 | Asynchronous results already waiting are delivered before the next description is asked for, at most 16 milliseconds after the first of them plus the round under way and at most another 16 milliseconds of looking through what is waiting, unless input is found waiting, which goes first; a key, paste or pointer event found waiting is handled before a description only a result asked for | [0091-deliver-waiting-results-before-asking-again](../../changes/0091-deliver-waiting-results-before-asking-again.md) |
 | 2026-12-24 | A description whose object `view` returns again, frozen throughout, is kept without its members being read again, and a result after which nothing on screen can have changed draws no frame | [0092-reuse-an-unchanged-view](../../changes/0092-reuse-an-unchanged-view.md) |
 | 2026-12-26 | The placeholder of an image is drawn as `muted` on the nearest background around the image | — |
-| 2026-12-27 | A click target turns its hover highlight off with `highlight: false`, and then none is drawn over a target beneath it either; an image takes `highlight` too | [0112-turn-off-the-hover-highlight](../../changes/0112-turn-off-the-hover-highlight.md) |
+| 2026-12-27 | While a click target with `highlight: false` is the topmost one under the pointer, no hover highlight is drawn, over it or over a target beneath it; an image takes `highlight` too | [0112-turn-off-the-hover-highlight](../../changes/0112-turn-off-the-hover-highlight.md) |

@@ -133,7 +133,7 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 
 A highlight is what the host lays over part of a screen to answer the pointer. It is not a variable: it has no meaning a plugin could give its own content, and a plugin can neither name one nor draw one.
 
-- The theme's `hover` highlight MUST be what the host lays over the click target under the pointer, unless that target turns it off, under [UI: Pointer Input](../ui/index.md#pointer-input).
+- The theme's `hover` highlight MUST be what the host lays over the topmost click target under the pointer, unless that target turns it off, under [UI: Pointer Input](../ui/index.md#pointer-input).
 - The theme's `selection` highlight MUST be what the host lays over selected cells, under [UI: Selection and Copying](../ui/index.md#selection-and-copying).
 - A highlight MUST be drawn as its colour laid over its area at its opacity, over everything beneath it — backgrounds, lines, text and images — so all of it shows through, tinted. Where it sits among the layers of a screen is [UI: Drawing](../ui/index.md#drawing)'s.
 - A highlight MUST appear only where the host lays it. No `variable`, style member or node makes a plugin's own content look highlighted by the theme's highlight, and a plugin cannot read a highlight's colour.
@@ -344,4 +344,4 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 | 2026-12-26 | The default theme draws `positive`, `caution` and `danger` in green, yellow and red that stay apart with colour vision deficiency | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
 | 2026-12-26 | Every variable is drawn in the background colour on the cursor bar, inverted or not, and not only one with a hue | — |
 | 2026-12-26 | Text of an inverted variable is drawn in the better of two colours on a background other than the bar's, and the active row of a select or grid select on a background in the bar's colour has the bar's two colours exchanged | — |
-| 2026-12-27 | The hover highlight is laid over the click target under the pointer unless that target turns it off | [0112-turn-off-the-hover-highlight](../../changes/0112-turn-off-the-hover-highlight.md) |
+| 2026-12-27 | The hover highlight is laid over the topmost click target under the pointer unless that target turns it off | [0112-turn-off-the-hover-highlight](../../changes/0112-turn-off-the-hover-highlight.md) |
