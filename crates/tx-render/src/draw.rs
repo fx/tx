@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Div, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, div,
-    img, prelude::*, px, rgb, rgba,
+    AnyElement, Bounds, ContentMask, Div, FontWeight, ObjectFit, Pixels, RenderImage, SharedString,
+    canvas, div, point, prelude::*, px, rgb, rgba, size,
 };
 use tx_ui::{
     AddressLine, Area, Cache, Color, Corner, Corners, Edge, Frame, Glyph, Line, Ornament, Picture,
@@ -13,6 +13,7 @@ use crate::Cell;
 
 const PLACEHOLDER: &str = "░";
 const ROUNDING: f32 = 0.4;
+const INSET: f32 = 1.0 / 16.0;
 
 #[derive(Clone, Copy)]
 pub struct Metrics {
@@ -316,53 +317,102 @@ pub fn picture(picture: Picture) -> Option<Arc<RenderImage>> {
         .map(|buffer| Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
-fn image(
-    placement: &Placement,
-    state: Option<&State<Shown>>,
-    metrics: Metrics,
-) -> Option<AnyElement> {
-    let visible = placement.visible;
-    let outer = div()
-        .absolute()
-        .left(metrics.left(visible.x))
-        .top(metrics.top(visible.y))
-        .w(metrics.left(visible.width))
-        .h(metrics.top(visible.height))
-        .overflow_hidden();
-    match state? {
-        State::Loading | State::Ready(None) => None,
-        State::Ready(Some(picture)) => {
-            let area = placement.area;
-            let inner = div()
-                .absolute()
-                .left(-metrics.left(visible.x.saturating_sub(area.x)))
-                .top(-metrics.top(visible.y.saturating_sub(area.y)))
-                .w(metrics.left(area.width))
-                .h(metrics.top(area.height))
-                .child(
-                    img(ImageSource::Render(Arc::clone(picture)))
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                );
-            Some(outer.child(inner).into_any_element())
-        }
-        State::Failed => {
-            let width = usize::try_from(visible.width).unwrap_or(0);
-            let rows = (0..visible.height).map(|_| {
-                div()
-                    .h(px(metrics.cell.height))
-                    .whitespace_nowrap()
-                    .child(SharedString::from(PLACEHOLDER.repeat(width)))
-            });
-            Some(
-                outer
-                    .flex()
-                    .flex_col()
-                    .text_color(rgb(placement.placeholder.rgb()))
-                    .children(rows)
-                    .into_any_element(),
+fn drawn(placement: &Placement, metrics: Metrics) -> Bounds<Pixels> {
+    let area = placement.area;
+    Bounds {
+        origin: point(metrics.left(area.x), metrics.top(area.y)),
+        size: size(metrics.left(area.width), metrics.top(area.height)),
+    }
+}
+
+fn pieces(placement: &Placement, metrics: Metrics) -> Vec<Bounds<Pixels>> {
+    placement
+        .shown
+        .iter()
+        .map(|shown| {
+            Bounds::from_corners(
+                point(metrics.left(shown.x), metrics.top(shown.y)),
+                point(metrics.left(shown.right()), metrics.top(shown.bottom())),
             )
-        }
+        })
+        .collect()
+}
+
+fn mask(piece: Bounds<Pixels>, metrics: Metrics) -> ContentMask<Pixels> {
+    ContentMask {
+        bounds: piece.dilate(px(-INSET / metrics.scale)),
+    }
+}
+
+fn pictured(placement: &Placement, picture: &Arc<RenderImage>, metrics: Metrics) -> AnyElement {
+    let whole = drawn(placement, metrics);
+    let masks: Vec<ContentMask<Pixels>> = pieces(placement, metrics)
+        .into_iter()
+        .map(|piece| mask(piece, metrics))
+        .collect();
+    let picture = Arc::clone(picture);
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let fitted = ObjectFit::Contain.get_bounds(bounds, picture.size(0));
+            for mask in masks {
+                window.with_content_mask(Some(mask), |window| {
+                    drop(window.paint_image(
+                        bounds,
+                        fitted,
+                        gpui::Corners::default(),
+                        Arc::clone(&picture),
+                        0,
+                        false,
+                    ));
+                });
+            }
+        },
+    )
+    .absolute()
+    .left(whole.left())
+    .top(whole.top())
+    .w(whole.size.width)
+    .h(whole.size.height)
+    .into_any_element()
+}
+
+fn missing(placement: &Placement, piece: Bounds<Pixels>, metrics: Metrics) -> AnyElement {
+    let visible = placement.visible;
+    let width = usize::try_from(visible.width).unwrap_or(0);
+    let rows = (0..visible.height).map(|_| {
+        div()
+            .h(px(metrics.cell.height))
+            .whitespace_nowrap()
+            .child(SharedString::from(PLACEHOLDER.repeat(width)))
+    });
+    let pattern = div()
+        .absolute()
+        .left(metrics.left(visible.x) - piece.left())
+        .top(metrics.top(visible.y) - piece.top())
+        .flex()
+        .flex_col()
+        .text_color(rgb(placement.placeholder.rgb()))
+        .children(rows);
+    div()
+        .absolute()
+        .left(piece.left())
+        .top(piece.top())
+        .w(piece.size.width)
+        .h(piece.size.height)
+        .overflow_hidden()
+        .child(pattern)
+        .into_any_element()
+}
+
+fn image(placement: &Placement, state: Option<&State<Shown>>, metrics: Metrics) -> Vec<AnyElement> {
+    match state {
+        Some(State::Ready(Some(picture))) => vec![pictured(placement, picture, metrics)],
+        Some(State::Failed) => pieces(placement, metrics)
+            .into_iter()
+            .map(|piece| missing(placement, piece, metrics))
+            .collect(),
+        Some(State::Loading | State::Ready(None)) | None => Vec::new(),
     }
 }
 
@@ -374,20 +424,23 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
         .collect();
     elements.extend(frame.lines().iter().flat_map(|line| lines(line, metrics)));
     elements.extend(runs(frame).into_iter().map(|run| text(run, metrics)));
-    elements.extend(frame.images().iter().filter_map(|placement| {
-        image(placement, images.get(&request(placement, metrics)), metrics)
-    }));
+    elements.extend(
+        frame.images().iter().flat_map(|placement| {
+            image(placement, images.get(&request(placement, metrics)), metrics)
+        }),
+    );
     elements.extend(frame.edges().iter().flat_map(|edge| edges(edge, metrics)));
     elements
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui::{px, size};
     use tx_ui::{
         Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
     };
 
-    use super::{Metrics, Run, request, runs, within};
+    use super::{Metrics, Run, drawn, mask, pieces, request, runs, within};
     use crate::Cell;
 
     #[test]
@@ -406,6 +459,7 @@ mod tests {
             source,
             area,
             visible: area,
+            shown: vec![area],
             sized,
             placeholder: Theme::DEFAULT.dim,
         };
@@ -467,6 +521,140 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn sides(placement: &Placement, metrics: Metrics) -> Vec<[f32; 4]> {
+        pieces(placement, metrics)
+            .into_iter()
+            .map(|piece| {
+                let bounds = mask(piece, metrics).bounds;
+                [
+                    (f32::from(bounds.left()) * metrics.scale).floor(),
+                    (f32::from(bounds.top()) * metrics.scale).floor(),
+                    (f32::from(bounds.right()) * metrics.scale).ceil(),
+                    (f32::from(bounds.bottom()) * metrics.scale).ceil(),
+                ]
+            })
+            .collect()
+    }
+
+    fn cut(area: Rect, shown: Vec<Rect>) -> Placement {
+        Placement {
+            source: Source::Asset(String::from("a.png")),
+            area,
+            visible: area,
+            shown,
+            sized: true,
+            placeholder: Theme::DEFAULT.dim,
+        }
+    }
+
+    #[test]
+    fn no_piece_of_a_picture_reaches_past_the_edges_of_its_cells() {
+        for scale in SCALES {
+            let metrics = metrics(scale);
+            for x in 0..200 {
+                for width in 1..60 {
+                    let area = rect(x, x % 7, width, 3);
+                    let cells = [
+                        metrics.left(x),
+                        metrics.top(area.y),
+                        metrics.left(area.right()),
+                        metrics.top(area.bottom()),
+                    ]
+                    .map(|edge| device(edge, metrics));
+                    let placement = cut(area, vec![area]);
+                    assert_eq!(sides(&placement, metrics), [cells], "{area} at {scale}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_a_pixel_wider_than_its_cells_is_clipped_at_their_edge() {
+        let metrics = metrics(1.0);
+        let area = rect(34, 1, 20, 10);
+        let placement = cut(area, vec![area]);
+        assert_eq!(device(drawn(&placement, metrics).right(), metrics), 456.0);
+        assert_eq!(device(metrics.left(54), metrics), 455.0);
+        assert_eq!(sides(&placement, metrics), [[287.0, 20.0, 455.0, 220.0]]);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_drawn_size_at_every_column() {
+        let metrics = metrics(1.0);
+        for x in 0..200 {
+            let whole = drawn(&cut(rect(x, 0, 20, 10), Vec::new()), metrics);
+            assert_eq!(whole.left(), metrics.left(x), "{x}");
+            assert_eq!(whole.size, size(px(169.0), px(200.0)), "{x}");
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_cut_picture_meet_the_panel_and_each_other_to_the_pixel() {
+        for scale in SCALES {
+            let metrics = metrics(scale);
+            for x in 0..120 {
+                for width in 3..40 {
+                    let area = rect(x, 1, width, 5);
+                    let hole = rect(x + 1 + width % 2, 2, width - 2 - width % 2, 2);
+                    if hole.width == 0 {
+                        continue;
+                    }
+                    let left = rect(x, 2, hole.x - x, 2);
+                    let right = rect(hole.right(), 2, area.right() - hole.right(), 2);
+                    let placement = cut(
+                        area,
+                        vec![rect(x, 1, width, 1), left, right, rect(x, 4, width, 2)],
+                    );
+                    let far = [metrics.left(area.right()), metrics.top(area.bottom())]
+                        .map(|edge| device(edge, metrics));
+                    let panel = [
+                        metrics.left(hole.x),
+                        metrics.top(hole.y),
+                        metrics.left(hole.x) + metrics.width(hole),
+                        metrics.top(hole.y) + metrics.height(hole),
+                    ]
+                    .map(|edge| device(edge, metrics));
+                    let near = [metrics.left(x), metrics.top(1)].map(|edge| device(edge, metrics));
+                    assert_eq!(
+                        sides(&placement, metrics),
+                        [
+                            [near[0], near[1], far[0], panel[1]],
+                            [near[0], panel[1], panel[0], panel[3]],
+                            [panel[2], panel[1], far[0], panel[3]],
+                            [near[0], panel[3], far[0], far[1]],
+                        ],
+                        "{area} at {scale}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_a_container_cuts_off_ends_at_the_container_s_edge() {
+        for scale in SCALES {
+            let metrics = metrics(scale);
+            for x in 0..120 {
+                let shown = rect(x, 1, 5, 2);
+                let placement = cut(rect(x, 1, 9, 4), vec![shown]);
+                let edges = [
+                    metrics.left(x),
+                    metrics.top(1),
+                    metrics.left(x + 5),
+                    metrics.top(3),
+                ]
+                .map(|edge| device(edge, metrics));
+                assert_eq!(sides(&placement, metrics), [edges], "{x} at {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_picture_has_no_pieces() {
+        let placement = cut(rect(3, 1, 5, 2), Vec::new());
+        assert_eq!(pieces(&placement, metrics(1.0)), []);
     }
 
     #[test]

@@ -30,11 +30,14 @@ fn plugin(nodes: &str) -> String {
     format!(
         r#"let showing = true;
 let views = 0;
+let panelled = false;
 tx.mount({{
   view: () => {{
     views += 1;
     const shown = showing ? {nodes} : [];
-    return {{ type: "col", children: [...shown, {{ type: "text", text: `views ${{views}}` }}] }} as unknown as Node;
+    const panel = panelled ? [{{ type: "col", variable: "cursor", children: [] }}] : [];
+    const screen = {{ type: "col", children: [...shown, {{ type: "text", text: `views ${{views}}` }}] }};
+    return {{ type: "layer", children: [screen, ...panel] }} as unknown as Node;
   }},
   key: (key: Key) => {{
     if (key.key === "h") {{
@@ -42,6 +45,9 @@ tx.mount({{
     }}
     if (key.key === "s") {{
       showing = true;
+    }}
+    if (key.key === "p") {{
+      panelled = !panelled;
     }}
   }},
 }});
@@ -283,6 +289,41 @@ fn a_picture_is_fetched_once_with_nothing_but_get_and_sized_by_its_arrival() {
     for absent in ["cookie", "authorization", "referer", "origin"] {
         assert_eq!(received[0].header(absent), None, "{absent}");
     }
+}
+
+#[test]
+fn pictures_under_a_panel_keep_their_requests_their_pixels_and_their_share() {
+    let loopback = started();
+    let big = png(2048, 2048);
+    let mut nodes = Vec::new();
+    for n in 1..=9 {
+        let path = format!("/big{n}.png");
+        loopback.answer(&path, Answer::body(big.clone()));
+        nodes.push(image(&loopback.url(0, &path), ", width: 250, height: 105"));
+    }
+    let nodes = format!(r#"[{{ type: "layer", children: [{}] }}]"#, nodes.join(", "));
+    let mut screen = Screen::new(&loopback, &nodes, listed(&[loopback.origin(0)]));
+    let hidden = |screen: &Screen| {
+        screen
+            .session
+            .frame()
+            .images()
+            .iter()
+            .map(|placement| placement.shown.is_empty())
+            .collect::<Vec<_>>()
+    };
+    screen.press("p");
+    assert_eq!(hidden(&screen), [true; 9]);
+    screen.settle();
+    let drawn = [["drawn"; 8].as_slice(), &["placeholder"]].concat();
+    assert_eq!(screen.states(), drawn);
+    for covered in [false, true, false] {
+        screen.press("p");
+        assert_eq!(hidden(&screen), [covered; 9]);
+        assert!(!screen.loader.remote().busy());
+        assert_eq!(screen.states(), drawn);
+    }
+    assert_eq!(loopback.received().len(), 9);
 }
 
 #[test]

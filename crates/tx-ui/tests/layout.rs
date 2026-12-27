@@ -417,12 +417,12 @@ fn a_placeholder_keeps_its_colour_in_the_parts_a_dialog_leaves() {
         &Proportions::default(),
         Some(&danger_run()),
     );
-    let visible = frame.images().iter().map(|placement| placement.visible);
+    let shown = frame.images().iter().map(|placement| &placement.shown);
     assert_eq!(
-        visible.collect::<Vec<_>>(),
-        [rect(1, 0, 3, 1), rect(0, 1, 4, 1)]
+        shown.collect::<Vec<_>>(),
+        [&[rect(1, 0, 3, 1), rect(0, 1, 4, 1)]]
     );
-    assert_eq!(placeholders(&frame), [THEME.background; 2]);
+    assert_eq!(placeholders(&frame), [THEME.background]);
 }
 
 #[test]
@@ -880,6 +880,7 @@ fn images_occupy_their_declared_cells_and_record_what_is_visible() {
                     width: 4,
                     height: 2
                 },
+                shown: vec![rect(0, 1, 4, 2)],
                 sized: true,
                 placeholder: THEME.dim,
             },
@@ -897,6 +898,7 @@ fn images_occupy_their_declared_cells_and_record_what_is_visible() {
                     width: 3,
                     height: 2
                 },
+                shown: vec![rect(5, 1, 3, 2)],
                 sized: true,
                 placeholder: THEME.dim,
             },
@@ -1074,17 +1076,15 @@ fn under_cover(image: Rect) -> Frame {
     )
 }
 
-fn placed(area: Rect, visible: &[Rect]) -> Vec<Placement> {
-    visible
-        .iter()
-        .map(|visible| Placement {
-            source: Source::Asset(String::from("a.png")),
-            area,
-            visible: *visible,
-            sized: true,
-            placeholder: THEME.dim,
-        })
-        .collect()
+fn placed(area: Rect, shown: &[Rect]) -> [Placement; 1] {
+    [Placement {
+        source: Source::Asset(String::from("a.png")),
+        area,
+        visible: area,
+        shown: shown.to_vec(),
+        sized: true,
+        placeholder: THEME.dim,
+    }]
 }
 
 fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
@@ -1099,9 +1099,10 @@ fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
 #[test]
 fn a_dialog_hides_the_parts_of_images_it_draws_over() {
     let drawn = ["┌──┐", "│ab│", "└──┘", "", ""];
-    let entirely = under_cover(rect(1, 0, 2, 3));
+    let beneath = rect(1, 0, 2, 3);
+    let entirely = under_cover(beneath);
     assert_eq!(entirely.text(), drawn);
-    assert_eq!(entirely.images(), []);
+    assert_eq!(entirely.images(), placed(beneath, &[]));
     let area = rect(2, 1, 5, 3);
     let partly = under_cover(area);
     assert_eq!(partly.text(), drawn);

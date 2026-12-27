@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::{
     Area, Cell, Corners, Drawing, Edge, Frame, Glyph, Line, Nodes, Ornament, Placement, Rect,
     Region, Scene, Size, Stroke, Target, Undrawn,
@@ -99,14 +101,15 @@ fn spans(cells: impl IntoIterator<Item = (u32, u32)>) -> Vec<Rect> {
         }
     }
     let mut merged: Vec<Rect> = Vec::new();
+    let mut ends: HashMap<(u32, u32, u32), usize> = HashMap::new();
     for run in runs {
-        match merged
-            .iter_mut()
-            .find(|above| above.x == run.x && above.width == run.width && above.bottom() == run.y)
-        {
+        let above = ends.remove(&(run.x, run.width, run.y));
+        let index = above.unwrap_or(merged.len());
+        match merged.get_mut(index) {
             Some(above) => above.height += 1,
             None => merged.push(run),
         }
+        ends.insert((run.x, run.width, run.bottom()), index);
     }
     merged
 }
@@ -125,7 +128,7 @@ struct Painter<'a> {
     rows: u32,
     slots: Vec<Slot>,
     order: u32,
-    images: Vec<Placement>,
+    images: Vec<(Placement, u32)>,
     areas: Vec<Area>,
     lines: Vec<Line>,
     edges: Vec<(Edge, u32)>,
@@ -433,13 +436,15 @@ impl Painter<'_> {
             Content::Image(source) => {
                 let visible = clip.visible(rect);
                 if !visible.is_empty() {
-                    self.images.push(Placement {
+                    let placement = Placement {
                         source: source.clone(),
                         area: rect,
                         visible,
+                        shown: Vec::new(),
                         sized: measure::sized(node.sizing, source, self.scene),
                         placeholder: self.theme.paint(Variable::Muted, ink.bg).fg,
-                    });
+                    };
+                    self.images.push((placement, order));
                 }
             }
             Content::Grid(grid) => {
@@ -551,11 +556,8 @@ impl Painter<'_> {
         )
     }
 
-    fn outlined(&self, edge: &Edge, order: u32) -> Vec<Rect> {
-        spans(
-            ring(edge.rect)
-                .filter(|&(x, y)| self.slot(x, y).is_some_and(|slot| slot.painted <= order)),
-        )
+    fn uncovered(&self, cells: impl Iterator<Item = (u32, u32)>, order: u32) -> Vec<Rect> {
+        spans(cells.filter(|&(x, y)| self.slot(x, y).is_some_and(|slot| slot.painted <= order)))
     }
 
     fn finish(self, size: Size) -> Frame {
@@ -573,15 +575,23 @@ impl Painter<'_> {
             .edges
             .iter()
             .map(|(edge, order)| Edge {
-                shown: self.outlined(edge, *order),
+                shown: self.uncovered(ring(edge.rect), *order),
                 ..edge.clone()
             })
             .filter(|edge| !edge.shown.is_empty())
             .collect();
+        let images = self
+            .images
+            .iter()
+            .map(|(placement, order)| Placement {
+                shown: self.uncovered(cells(placement.visible), *order),
+                ..placement.clone()
+            })
+            .collect();
         Frame {
             size,
             cells: self.slots.into_iter().map(|slot| slot.cell).collect(),
-            images: self.images,
+            images,
             areas: self.areas,
             lines,
             edges,
@@ -656,11 +666,6 @@ pub fn compose(
     painter.place(node, rect, clip, theme.tone(Variable::Content, None));
     if let Some(cover) = cover {
         painter.cover(cover, canvas);
-        painter.images = painter
-            .images
-            .iter()
-            .flat_map(|placement| uncovered(placement, cover, columns))
-            .collect();
     }
     painter.finish(size)
 }
@@ -675,35 +680,4 @@ fn covered(cover: &Drawing, y: u32, columns: u32) -> u32 {
                 .fold(0, u32::saturating_add)
                 .min(columns)
         })
-}
-
-fn uncovered(placement: &Placement, cover: &Drawing, columns: u32) -> Vec<Placement> {
-    let visible = placement.visible;
-    let mut pieces: Vec<Placement> = Vec::new();
-    for y in visible.y..visible.bottom() {
-        let x = covered(cover, y, columns).max(visible.x);
-        if x >= visible.right() {
-            continue;
-        }
-        if let Some(last) = pieces.last_mut()
-            && last.visible.x == x
-            && last.visible.bottom() == y
-        {
-            last.visible.height += 1;
-            continue;
-        }
-        pieces.push(Placement {
-            source: placement.source.clone(),
-            area: placement.area,
-            sized: placement.sized,
-            placeholder: placement.placeholder,
-            visible: Rect {
-                x,
-                y,
-                width: visible.right() - x,
-                height: 1,
-            },
-        });
-    }
-    pieces
 }

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use tx_ui::{
     Area, Color, Corner, Corners, Drawing, Edge, Frame, Glyph, Ink, Interactive, Line, Nodes,
     Ornament, Placement, Proportions, Rect, Run, Size, Source, Stroke, Theme, Variable, compose,
-    layout, validate,
+    layout, requested, validate,
 };
 
 const THEME: Theme = Theme::DEFAULT;
@@ -275,6 +275,7 @@ fn an_image_stays_on_top() {
             source: Source::Svg(String::from("<svg/>")),
             area: rect(0, 0, 6, 2),
             visible: rect(0, 0, 6, 2),
+            shown: vec![rect(0, 0, 6, 2)],
             sized: true,
             placeholder: THEME.dim,
         }]
@@ -830,6 +831,183 @@ fn a_drawn_run_with_a_background_in_the_colour_beneath_still_hides_an_outline() 
     );
 }
 
+fn image(width: u32, height: u32) -> Value {
+    json!({ "type": "image", "src": "a.png", "width": width, "height": height })
+}
+
+fn panel(place: Rect, children: &[Value]) -> Value {
+    json!({ "type": "row", "children": [
+        { "type": "text", "text": "", "width": place.x },
+        { "type": "col", "children": [
+            { "type": "text", "text": "", "height": place.y },
+            {
+                "type": "layer", "bg": "#205020", "children": children,
+                "width": place.width, "height": place.height,
+            },
+        ] },
+    ] })
+}
+
+fn layered(children: &[Value]) -> Frame {
+    frame(&json!({ "type": "layer", "children": children }), 12, 6)
+}
+
+fn shown(frame: &Frame) -> Vec<Vec<Rect>> {
+    frame
+        .images()
+        .iter()
+        .map(|placement| placement.shown.clone())
+        .collect()
+}
+
+#[test]
+fn a_later_background_hides_every_image_drawn_before_it_and_none_drawn_after_it() {
+    let frame = layered(&[
+        image(6, 3),
+        image(4, 2),
+        panel(rect(0, 0, 8, 5), &[image(3, 2)]),
+        image(2, 1),
+    ]);
+    assert_eq!(
+        shown(&frame),
+        [
+            vec![],
+            vec![],
+            vec![rect(0, 0, 3, 2)],
+            vec![rect(0, 0, 2, 1)],
+        ]
+    );
+    assert_eq!(
+        frame.placements(),
+        [
+            "a.png 0,0 6x3 visible 0,0 6x3 shown nowhere settled",
+            "a.png 0,0 4x2 visible 0,0 4x2 shown nowhere settled",
+            "a.png 0,0 3x2 visible 0,0 3x2 settled",
+            "a.png 0,0 2x1 visible 0,0 2x1 settled",
+        ]
+    );
+}
+
+#[test]
+fn a_hidden_image_is_requested_as_one_that_is_shown() {
+    let request = |frame: &Frame| {
+        frame
+            .images()
+            .iter()
+            .map(|placement| requested(placement, 8.0, 20.0, 1.0))
+            .collect::<Vec<_>>()
+    };
+    let hidden = layered(&[image(6, 3), panel(rect(0, 0, 8, 5), &[])]);
+    assert_eq!(shown(&hidden), [[]]);
+    assert_eq!(request(&hidden), request(&layered(&[image(6, 3)])));
+    assert_eq!(request(&hidden).len(), 1);
+}
+
+#[test]
+fn a_later_background_cuts_an_image_only_where_it_covers_it() {
+    for (place, left) in [
+        (rect(0, 0, 2, 2), vec![rect(2, 0, 4, 2), rect(0, 2, 6, 2)]),
+        (
+            rect(2, 1, 2, 2),
+            vec![
+                rect(0, 0, 6, 1),
+                rect(0, 1, 2, 2),
+                rect(4, 1, 2, 2),
+                rect(0, 3, 6, 1),
+            ],
+        ),
+        (rect(4, 0, 8, 6), vec![rect(0, 0, 4, 4)]),
+        (rect(6, 0, 2, 4), vec![rect(0, 0, 6, 4)]),
+    ] {
+        let frame = layered(&[image(6, 4), panel(place, &[])]);
+        assert_eq!(frame.areas()[0].rect, place);
+        assert_eq!(shown(&frame), [left], "{place}");
+        assert_eq!(frame.images()[0].visible, rect(0, 0, 6, 4), "{place}");
+    }
+    let holed = layered(&[image(6, 4), panel(rect(4, 0, 8, 1), &[])]);
+    assert_eq!(
+        holed.placements(),
+        ["a.png 0,0 6x4 visible 0,0 6x4 shown 0,0 4x1; 0,1 6x3 settled"]
+    );
+}
+
+#[test]
+fn an_image_a_container_cuts_off_is_cut_again_by_a_later_background() {
+    let frame = layered(&[
+        json!({ "type": "col", "width": 5, "height": 3, "children": [image(8, 4)] }),
+        panel(rect(3, 0, 9, 1), &[]),
+    ]);
+    assert_eq!(frame.images()[0].visible, rect(0, 0, 5, 3));
+    assert_eq!(shown(&frame), [[rect(0, 0, 3, 1), rect(0, 1, 5, 2)]]);
+}
+
+#[test]
+fn many_small_backgrounds_leave_an_image_between_them() {
+    let mut children = vec![image(4, 3)];
+    for (x, y) in [(1, 0), (3, 0), (0, 1), (2, 1), (1, 2), (3, 2)] {
+        children.push(panel(rect(x, y, 1, 1), &[]));
+    }
+    assert_eq!(
+        shown(&layered(&children)),
+        [[
+            rect(0, 0, 1, 1),
+            rect(2, 0, 1, 1),
+            rect(1, 1, 1, 1),
+            rect(3, 1, 1, 1),
+            rect(0, 2, 1, 1),
+            rect(2, 2, 1, 1),
+        ]]
+    );
+}
+
+#[test]
+fn what_paints_no_background_leaves_an_image_whole() {
+    let frame = layered(&[
+        image(6, 3),
+        text("over"),
+        json!({ "type": "box", "outline": true, "children": [{ "type": "rule" }] }),
+    ]);
+    assert_eq!(shown(&frame), [[rect(0, 0, 6, 3)]]);
+}
+
+#[test]
+fn an_image_is_drawn_over_the_background_of_its_own_container() {
+    let frame = layered(&[json!({ "type": "col", "bg": "#205020", "children": [
+        { "type": "row", "bg": "#502020", "children": [image(6, 3)] },
+        { "type": "row", "bg": "#202050", "children": [text("below")] },
+    ] })]);
+    assert_eq!(shown(&frame), [[rect(0, 0, 6, 3)]]);
+}
+
+#[test]
+fn a_drawn_run_with_a_background_of_its_own_hides_an_image_beneath_it() {
+    let frame = layered(&[
+        image(6, 2),
+        json!({ "type": "grid", "rows": [
+            [{ "text": "a" }, { "text": "bcd", "variable": "cursor" }],
+        ] }),
+    ]);
+    assert_eq!(frame.text()[0], "a  bcd");
+    assert_eq!(shown(&frame), [[rect(0, 0, 3, 1), rect(0, 1, 6, 1)]]);
+}
+
+#[test]
+fn a_spinner_turns_over_an_image_only_where_a_background_hides_the_image() {
+    let spinner = json!({ "type": "spinner" });
+    let above = layered(&[
+        image(6, 2),
+        panel(rect(1, 0, 2, 1), std::slice::from_ref(&spinner)),
+    ]);
+    assert!(above.spins());
+    let beneath = layered(&[
+        panel(rect(1, 0, 2, 1), std::slice::from_ref(&spinner)),
+        image(6, 2),
+    ]);
+    assert!(!beneath.spins());
+    let beside = layered(&[image(6, 2), spinner, panel(rect(1, 0, 2, 1), &[])]);
+    assert!(!beside.spins());
+}
+
 fn dialog(rows: &[&str]) -> Drawing {
     Drawing {
         rows: rows
@@ -862,12 +1040,7 @@ fn a_dialog_hides_an_image_and_an_outline_beneath_it() {
         frame.edges()[0].shown,
         [rect(2, 0, 8, 1), rect(9, 1, 1, 1), rect(0, 2, 10, 1)]
     );
-    let visible: Vec<Rect> = frame
-        .images()
-        .iter()
-        .map(|placement| placement.visible)
-        .collect();
-    assert_eq!(visible, [rect(2, 0, 4, 2), rect(0, 2, 6, 1)]);
+    assert_eq!(shown(&frame), [[rect(2, 0, 4, 2), rect(0, 2, 6, 1)]]);
     assert_eq!(
         frame.areas()[1],
         Area {
