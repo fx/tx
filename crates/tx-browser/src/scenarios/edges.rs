@@ -6,7 +6,7 @@ use std::{
 
 use image::RgbaImage;
 
-use super::{Context, exactly, named};
+use super::{Context, exactly};
 use crate::{
     browser::Graphics,
     page::{Page, Screen},
@@ -17,7 +17,7 @@ const HEIGHT: u32 = 860;
 const OUTLINE: [u8; 3] = [0x7d, 0xd3, 0xfc];
 const FRAME: [u8; 3] = [0x00, 0xff, 0x00];
 const OUTLINES: usize = 42;
-const FRAMES: usize = 32;
+const FRAMES: usize = 34;
 const PATIENCE: Duration = Duration::from_secs(5);
 const STEP: Duration = Duration::from_millis(50);
 
@@ -105,7 +105,7 @@ fn pixel(length: f64) -> u32 {
 
 fn column(x: u32, width: f64) -> u32 {
     (0..=WIDTH)
-        .find(|cell| f64::from(cell + 1) * width > f64::from(x))
+        .find(|cell| pixel(f64::from(cell + 1) * width) > x)
         .unwrap_or(WIDTH)
 }
 
@@ -114,13 +114,13 @@ impl Shape {
         self.shown.iter().any(|piece| piece.hold(x, y))
     }
 
-    fn rows(&self, height: f64) -> RangeInclusive<u32> {
-        let (inset, tall) = match self.kind {
-            Kind::Outline => (0.0, self.rect.height),
-            Kind::Frame => (0.5, self.rect.height - 1),
+    fn span(&self, start: u32, cells: u32, length: f64) -> RangeInclusive<u32> {
+        let (inset, cells) = match self.kind {
+            Kind::Outline => (0, cells),
+            Kind::Frame => (pixel(length / 2.0), cells - 1),
         };
-        let top = pixel((f64::from(self.rect.y) + inset) * height);
-        top..=top + pixel(f64::from(tall) * height) - 1
+        let near = pixel(f64::from(start) * length) + inset;
+        near..=near + pixel(f64::from(cells) * length) - 1
     }
 
     fn lit(&self, shot: &RgbaImage, columns: RangeInclusive<u32>, y: u32) -> Vec<u32> {
@@ -133,20 +133,18 @@ impl Shape {
     }
 
     fn faults(&self, shot: &RgbaImage, cell: (f64, f64)) -> Option<String> {
-        let rows = self.rows(cell.1);
-        let around = pixel(f64::from(self.rect.x) * cell.0).saturating_sub(2)
-            ..=pixel(f64::from(self.rect.x + self.rect.width) * cell.0) + 2;
-        let span = self.lit(shot, around.clone(), *rows.end());
-        let (Some(left), Some(right)) = (span.first().copied(), span.last().copied()) else {
-            return Some(format!("{} has no bottom edge", self.name()));
-        };
+        let rows = self.span(self.rect.y, self.rect.height, cell.1);
+        let columns = self.span(self.rect.x, self.rect.width, cell.0);
+        let (left, right) = columns.clone().into_inner();
+        let around = left.saturating_sub(4)..=right + 4;
         let wrong: Vec<String> = rows
             .clone()
             .filter_map(|y| {
                 let lit = self.lit(shot, around.clone(), y);
                 let row = column(y, cell.1);
                 let edge = y == *rows.start() || y == *rows.end();
-                let wanted: Vec<u32> = (left..=right)
+                let wanted: Vec<u32> = columns
+                    .clone()
                     .filter(|x| edge || *x == left || *x == right)
                     .filter(|x| {
                         let seen = match *x {
@@ -157,16 +155,7 @@ impl Shape {
                         self.shown(seen, row)
                     })
                     .collect();
-                let apart = lit
-                    .iter()
-                    .filter(|x| !wanted.contains(x))
-                    .chain(wanted.iter().filter(|x| !lit.contains(x)));
-                let cut = |x: u32| {
-                    edge && self.shown(column(x.saturating_sub(1), cell.0), row)
-                        != self.shown(column(x + 1, cell.0), row)
-                };
-                let apart: Vec<u32> = apart.copied().filter(|x| !cut(*x)).collect();
-                (!apart.is_empty()).then(|| {
+                (lit != wanted).then(|| {
                     format!(
                         "row {y} is drawn at {:?}..{:?}, not {:?}..{:?}",
                         lit.first(),
@@ -244,23 +233,13 @@ fn counted(shapes: &[Shape], kind: Kind, wanted: usize) -> Result<(), String> {
 }
 
 fn help(context: &mut Context<'_>) -> Result<bool, String> {
-    let url = context.server.address("?plugin=demo");
+    let url = context.server.address("?plugin=demo&arg=pointer");
     let mut page = Page::open(context.browser, &url, HEIGHT)?;
-    page.shows("describe a screen as a tree of nodes")?;
+    page.shows("point here, click, or press h")?;
     page.resize(WIDTH, HEIGHT)?;
-    page.click()?;
-    let tab = named("Tab", "Tab", 9, "tab");
-    let mut screen = page.until_screen("a wider screen", |screen| screen.size.columns > 100)?;
-    while !screen.shows("j/k choose enter open") {
-        let before = screen.text.clone();
-        page.key(&tab.down)?;
-        screen = page.until_screen("the next screen", |screen| screen.text != before)?;
-        if screen.shows("describe a screen as a tree of nodes") {
-            return Err(String::from(
-                "the demonstration has no screen with the help box",
-            ));
-        }
-    }
+    let screen = page.until_screen("a wider screen with the help box", |screen| {
+        screen.size.columns > 100 && screen.shows("point here, click, or press h")
+    })?;
     let row = screen
         .text
         .iter()

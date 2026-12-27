@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{
     AnyElement, Div, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, div,
@@ -204,31 +204,31 @@ struct Span {
     offset: Pixels,
 }
 
-fn span(origin: Pixels, near: Pixels, far: Pixels, metrics: Metrics) -> Span {
-    let [origin, near, far] = [origin, near, far].map(|length| metrics.snapped(length));
+fn span(whole: Range<u32>, shown: Range<u32>, at: impl Fn(u32) -> Pixels) -> Span {
+    let origin = at(whole.start);
+    let far = if shown.end == whole.end {
+        origin + at(whole.end.saturating_sub(whole.start))
+    } else {
+        at(shown.end)
+    };
+    let start = at(shown.start);
     Span {
-        start: origin + near,
-        length: far - near,
-        offset: -near,
+        start,
+        length: far - start,
+        offset: origin - start,
     }
 }
 
 fn across(rect: Rect, shown: Rect, metrics: Metrics) -> Span {
-    span(
-        metrics.left(rect.x),
-        metrics.left(shown.x.saturating_sub(rect.x)),
-        metrics.left(shown.right().saturating_sub(rect.x)),
-        metrics,
-    )
+    span(rect.x..rect.right(), shown.x..shown.right(), |cells| {
+        metrics.snapped(metrics.left(cells))
+    })
 }
 
 fn down(rect: Rect, shown: Rect, metrics: Metrics) -> Span {
-    span(
-        metrics.top(rect.y),
-        metrics.top(shown.y.saturating_sub(rect.y)),
-        metrics.top(shown.bottom().saturating_sub(rect.y)),
-        metrics,
-    )
+    span(rect.y..rect.bottom(), shown.y..shown.bottom(), |cells| {
+        metrics.snapped(metrics.top(cells))
+    })
 }
 
 fn piece(
@@ -404,12 +404,14 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
 
 #[cfg(test)]
 mod tests {
-    use gpui::Pixels;
+    use std::ops::Range;
+
+    use gpui::{Pixels, px};
     use tx_ui::{
         Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
     };
 
-    use super::{Metrics, Run, Span, across, down, request, runs};
+    use super::{Metrics, Run, Span, across, down, request, runs, units};
     use crate::Cell;
 
     #[test]
@@ -451,28 +453,29 @@ mod tests {
         (f32::from(length) * scale - 0.5).ceil()
     }
 
-    fn joined(whole: (Pixels, Pixels), pieces: [Span; 2], scale: f32, what: &str) {
-        let [start, length] = [whole.0, whole.1].map(|length| device(length, scale));
-        let mut end = start;
-        for piece in pieces {
+    fn joined(whole: Range<u32>, pieces: [Span; 2], cut: u32, length: f32, scale: f32) {
+        let at = |cells: u32| device(px(units(cells) * length), scale);
+        let what = format!("{whole:?} cut at {cut}, {length}, {scale}");
+        let start = at(whole.start);
+        let [first, last] = pieces.map(|piece| {
             let near = device(piece.start, scale);
-            assert_eq!(near, end, "{what}: the pieces meet");
             assert_eq!(
                 near + device(piece.offset, scale),
                 start,
-                "{what}: {piece:?}"
+                "{what}: {piece:?} holds the shape at its place"
             );
-            end = near + device(piece.length, scale);
-        }
+            (near, near + device(piece.length, scale))
+        });
+        assert_eq!(first, (start, at(cut)), "{what}: the first piece");
         assert_eq!(
-            end,
-            start + length,
-            "{what}: the last piece ends with the shape"
+            last,
+            (at(cut), start + at(whole.end - whole.start)),
+            "{what}: the last piece"
         );
     }
 
     #[test]
-    fn the_pieces_of_a_shape_lie_on_the_device_pixels_of_the_whole_shape() {
+    fn a_shape_is_cut_inside_on_the_grid_and_keeps_its_own_ends() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             for (width, height) in [(8.43, 20.0), (7.5, 17.3), (9.0, 21.0), (8.4, 19.9)] {
                 let metrics = Metrics {
@@ -480,38 +483,27 @@ mod tests {
                     scale,
                 };
                 for (at, cells) in (0..100).flat_map(|at| (2..24).map(move |cells| (at, cells))) {
-                    let whole = Rect {
+                    let square = |at: u32, cells: u32| Rect {
                         x: at,
                         y: at,
                         width: cells,
                         height: cells,
                     };
+                    let whole = square(at, cells);
                     for cut in 1..cells {
-                        let first = Rect {
-                            width: cut,
-                            height: cut,
-                            ..whole
-                        };
-                        let last = Rect {
-                            x: at + cut,
-                            y: at + cut,
-                            width: cells - cut,
-                            height: cells - cut,
-                        };
-                        let what =
-                            format!("{cells} at {at} cut at {cut}, {width}x{height}, {scale}");
-                        joined(
-                            (metrics.left(at), metrics.left(cells)),
-                            [first, last].map(|piece| across(whole, piece, metrics)),
-                            scale,
-                            &what,
-                        );
-                        joined(
-                            (metrics.top(at), metrics.top(cells)),
-                            [first, last].map(|piece| down(whole, piece, metrics)),
-                            scale,
-                            &what,
-                        );
+                        let pieces = [square(at, cut), square(at + cut, cells - cut)];
+                        for (length, span) in [
+                            (width, across as fn(Rect, Rect, Metrics) -> Span),
+                            (height, down),
+                        ] {
+                            joined(
+                                at..at + cells,
+                                pieces.map(|piece| span(whole, piece, metrics)),
+                                at + cut,
+                                length,
+                                scale,
+                            );
+                        }
                     }
                 }
             }

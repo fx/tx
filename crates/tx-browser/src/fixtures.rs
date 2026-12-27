@@ -865,6 +865,10 @@ const EDGED_PLUGIN: &str = r##"const spread = (nodes: Node[]): Node => ({
 });
 const outlined = (width: number): Node => ({ type: "row", width, height: 4, outline: "#7dd3fc", children: [] });
 const framed = (width: number): Node => ({ type: "box", width, height: 4, fg: "#00ff00", children: [] });
+const titled = (left: number, width: number, title: string): Node => ({
+  type: "row",
+  children: [{ type: "text", text: "", width: left }, { type: "box", width, height: 4, fg: "#00ff00", title, children: [] }],
+});
 const widths = (from: number, count: number): number[] => Array.from({ length: count }, (_, index) => from + (index % 5));
 const covered = (node: Node, width: number, index: number): Node => ({
   type: "layer",
@@ -897,12 +901,14 @@ tx.mount({
       ...[3, 5].map((from) => spread(widths(from, 10).map(framed))),
       spread(widths(4, 10).map((width, index) => covered(outlined(width), width, index))),
       spread(widths(4, 10).map((width, index) => covered(framed(width), width, index))),
-      spread([
-        outlined(8),
-        outlined(9),
-        framed(8),
-        framed(9),
-      ]),
+      {
+        type: "row",
+        children: [
+          titled(1, 12, "''''''"),
+          spread([outlined(8), outlined(9), framed(8), framed(9)]),
+          titled(2, 13, "'''''''"),
+        ],
+      },
       { type: "text", text: "edged" },
     ],
   }),
