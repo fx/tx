@@ -685,14 +685,24 @@ const at = (x: number, y: number, node: Node): Node => ({
 });
 const panel = (x: number, y: number, width: number, height: number, children: Node[] = []): Node =>
   at(x, y, { type: "layer", bg: "#205020", width, height, children });
+const full = panel(0, 1, 90, 14, [at(3, 2, image(17, 8))]);
 const panels = new Map<string, Node>([
   ["a", panel(5, 2, 20, 4)],
   ["b", panel(16, 4, 62, 3)],
   ["d", panel(41, 4, 7, 5)],
   ["e", panel(0, 1, 48, 1)],
   ["g", panel(54, 2, 6, 6)],
-  ["f", panel(0, 1, 90, 14, [at(3, 2, image(17, 8))])],
+  ["h", panel(81, 4, 11, 2)],
+  ["f", full],
+  ["r", full],
 ]);
+const beneath = [
+  at(1, 1, image(11, 5)),
+  at(15, 2, image(17, 8)),
+  at(34, 1, image(20, 10)),
+  at(63, 3, image(9, 4)),
+  at(74, 3, image(12, 4, "gone")),
+];
 let open = "";
 tx.mount({
   view: (): Node => {
@@ -701,11 +711,7 @@ tx.mount({
       type: "layer",
       children: [
         { type: "text", text: "covered" },
-        at(1, 1, image(11, 5)),
-        at(15, 2, image(17, 8)),
-        at(34, 1, image(20, 10)),
-        at(63, 3, image(9, 4)),
-        at(74, 3, image(12, 4, "gone")),
+        ...(open === "r" ? [] : beneath),
         ...(shown === undefined ? [] : [shown]),
       ],
     };

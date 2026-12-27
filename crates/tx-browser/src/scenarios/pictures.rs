@@ -408,7 +408,7 @@ pub fn framed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 }
 
 const PANEL: [u8; 3] = [0x20, 0x50, 0x20];
-const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
+const SCALES: [f64; 4] = [1.0, 1.2, 1.25, 1.5];
 const PLACES: [Place; 5] = [
     (1, 1, 11, 5),
     (15, 2, 17, 8),
@@ -418,11 +418,12 @@ const PLACES: [Place; 5] = [
 ];
 const UNCOVERED: [&str; 5] = ["drawn", "drawn", "drawn", "drawn", "placeholder"];
 const COVERED: [&str; 6] = ["drawn", "drawn", "drawn", "drawn", "placeholder", "drawn"];
-const PANELS: [(&str, Place); 4] = [
+const PANELS: [(&str, Place); 5] = [
     ("a", (5, 2, 20, 4)),
     ("b", (16, 4, 62, 3)),
     ("d", (41, 4, 7, 5)),
     ("e", (0, 1, 48, 1)),
+    ("h", (81, 4, 11, 2)),
 ];
 const FLUSH: (&str, Place) = ("g", (54, 2, 6, 6));
 const FULL: Place = (0, 1, 90, 14);
@@ -549,32 +550,33 @@ fn compared(page: &mut Page<'_>, raster: Raster) -> Result<usize, String> {
             "{spilt} pixels of a picture are drawn past its last cell"
         ));
     }
+    fully(page, raster, &before)?;
+    Ok(hidden)
+}
+
+fn fully(page: &mut Page<'_>, raster: Raster, before: &RgbaImage) -> Result<(), String> {
+    let least = raster.drawn(before, PLACES[1]) / 2;
     panelled(page, "f", FULL)?;
     let what = format!("the panel over every picture at scale {}", raster.scale);
-    settled(page, &what, |after| {
-        let inside = raster.drawn(&after, INSIDE);
-        if inside < raster.drawn(&before, PLACES[1]) / 2 {
-            return Err(format!(
-                "only {inside} pixels of the picture in the panel are drawn"
-            ));
+    let covered = settled(page, &what, |shot| {
+        let beneath = raster.drawn(&shot, PLACES[2]);
+        let inside = raster.drawn(&shot, INSIDE);
+        if beneath == 0 && inside > least {
+            Ok(shot)
+        } else {
+            Err(format!(
+                "{beneath} pixels of a picture beneath the panel are drawn, and {inside} of the picture in it"
+            ))
         }
-        let (x, y, width, height) = INSIDE;
-        let around = (x - 1, y - 1, width + 2, height + 2);
-        differs(&before, &after, |at| {
-            if raster.holds(around, at) {
-                let pixel = after.get_pixel(at.0, at.1);
-                Some([pixel[0], pixel[1], pixel[2]])
-            } else {
-                raster.holds(FULL, at).then_some(PANEL)
-            }
-        })
-        .map_or(Ok(()), Err)
     })?;
     page.key(&letter("c").down)?;
     settled(page, "the pictures once the panel closed", |after| {
-        differs(&before, &after, |_| None).map_or(Ok(()), Err)
+        differs(before, &after, |_| None).map_or(Ok(()), Err)
     })?;
-    Ok(hidden)
+    panelled(page, "r", FULL)?;
+    settled(page, "the panel with nothing beneath it", |alone| {
+        differs(&alone, &covered, |_| None).map_or(Ok(()), Err)
+    })
 }
 
 fn reopened(page: &mut Page<'_>) -> Result<(), String> {
@@ -620,7 +622,7 @@ pub fn covered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         if graphics == Graphics::WebGl2 {
             let hidden = compared(&mut page, Raster { cell, scale })?;
             notes.push(format!(
-                "at scale {scale}, four panels hid {hidden} pixels of the pictures and changed none outside themselves"
+                "at scale {scale}, five panels hid {hidden} pixels of the pictures and changed none outside themselves"
             ));
         }
         requested_once(pictures, &["/pattern.png", "/gone.png"])?;
