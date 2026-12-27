@@ -120,7 +120,7 @@ impl Shape {
             Kind::Frame => (pixel(length / 2.0), cells - 1),
         };
         let near = pixel(f64::from(start) * length) + inset;
-        near..=near + pixel(f64::from(cells) * length) - 1
+        near..=pixel(f64::from(start + cells) * length) + inset - 1
     }
 
     fn lit(&self, shot: &RgbaImage, columns: RangeInclusive<u32>, y: u32) -> Vec<u32> {
