@@ -898,3 +898,10 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0062", "0069"]
+  - id: "0113"
+    name: let-a-background-hide-images
+    path: changes/0113-let-a-background-hide-images.md
+    description: Let the background of a later node, and a dialog, hide the images beneath it, so a panel laid over a screen covers its pictures too
+    spec: ui
+    status: complete
+    depends_on: ["0061", "0072"]
