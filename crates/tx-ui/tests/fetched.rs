@@ -292,7 +292,7 @@ fn a_picture_is_fetched_once_with_nothing_but_get_and_sized_by_its_arrival() {
 }
 
 #[test]
-fn pictures_under_a_panel_keep_their_requests_their_pixels_and_their_share() {
+fn covering_pictures_changes_nothing_about_their_requests_their_pixels_or_their_share() {
     let loopback = started();
     let big = png(2048, 2048);
     let mut nodes = Vec::new();
