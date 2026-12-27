@@ -222,8 +222,20 @@ fn within(rect: Rect, shown: Rect, metrics: Metrics) -> (Pixels, Pixels) {
     )
 }
 
-fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
-    let (left, top) = within(line.rect, shown, metrics);
+fn piece(
+    rect: Rect,
+    shown: Rect,
+    metrics: Metrics,
+    shape: impl FnOnce(Pixels, Pixels) -> Div,
+) -> AnyElement {
+    let (left, top) = within(rect, shown, metrics);
+    placed(metrics, shown)
+        .overflow_hidden()
+        .child(shape(left, top))
+        .into_any_element()
+}
+
+fn stroke(line: &Line, left: Pixels, top: Pixels, metrics: Metrics) -> Div {
     let (half, middle) = (metrics.half(), metrics.middle());
     let colour = rgb(line.colour.rgb());
     let drawn = div().absolute();
@@ -261,32 +273,28 @@ fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
 
 fn lines(line: &Line, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
     line.shown.iter().map(move |shown| {
-        placed(metrics, *shown)
-            .overflow_hidden()
-            .child(stroke(line, *shown, metrics))
-            .into_any_element()
+        piece(line.rect, *shown, metrics, |left, top| {
+            stroke(line, left, top, metrics)
+        })
     })
 }
 
 fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
     edge.shown.iter().map(move |shown| {
-        let (left, top) = within(edge.rect, *shown, metrics);
-        let outline = rounded(
-            div()
-                .absolute()
-                .left(left)
-                .top(top)
-                .w(metrics.width(edge.rect))
-                .h(metrics.height(edge.rect))
-                .border_1()
-                .border_color(rgb(edge.colour.rgb())),
-            edge.corners,
-            radius(edge.rect.height, metrics),
-        );
-        placed(metrics, *shown)
-            .overflow_hidden()
-            .child(outline)
-            .into_any_element()
+        piece(edge.rect, *shown, metrics, |left, top| {
+            rounded(
+                div()
+                    .absolute()
+                    .left(left)
+                    .top(top)
+                    .w(metrics.width(edge.rect))
+                    .h(metrics.height(edge.rect))
+                    .border_1()
+                    .border_color(rgb(edge.colour.rgb())),
+                edge.corners,
+                radius(edge.rect.height, metrics),
+            )
+        })
     })
 }
 
@@ -553,6 +561,55 @@ mod tests {
                     [metrics.half(), metrics.middle()].map(|length| device(length, metrics)),
                     "{cell} at {scale}"
                 );
+            }
+        }
+    }
+
+    fn spans(whole: Rect, shown: Rect, metrics: Metrics) -> [[f32; 3]; 2] {
+        let (left, top) = within(whole, shown, metrics);
+        [
+            [metrics.left(shown.x), metrics.width(shown), left],
+            [metrics.top(shown.y), metrics.height(shown), top],
+        ]
+        .map(|[start, length, offset]| {
+            let near = device(start, metrics);
+            [
+                near,
+                near + device(length, metrics),
+                near + device(offset, metrics),
+            ]
+        })
+    }
+
+    #[test]
+    fn the_pieces_of_a_cut_shape_join_on_the_grid_and_hold_the_shape_in_place() {
+        let square = |at: u32, cells: u32| rect(at, at, cells, cells);
+        for scale in SCALES {
+            for (width, height) in [(8.43, 20.0), (7.5, 17.3), (9.0, 21.0), (8.4, 19.9)] {
+                let metrics = Metrics {
+                    cell: Cell { width, height },
+                    scale,
+                };
+                let edge = |cell: u32| {
+                    [metrics.left(cell), metrics.top(cell)].map(|edge| device(edge, metrics))
+                };
+                for (at, cells) in (0..100).flat_map(|at| (2..24).map(move |cells| (at, cells))) {
+                    let whole = square(at, cells);
+                    let (start, end) = (edge(at), edge(at + cells));
+                    for cut in 1..cells {
+                        let middle = edge(at + cut);
+                        let first = spans(whole, square(at, cut), metrics);
+                        let last = spans(whole, square(at + cut, cells - cut), metrics);
+                        for axis in [0, 1] {
+                            let (start, middle, end) = (start[axis], middle[axis], end[axis]);
+                            assert_eq!(
+                                [first[axis], last[axis]],
+                                [[start, middle, start], [middle, end, start]],
+                                "{whole} cut at {cut}, {width} by {height} at {scale}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
