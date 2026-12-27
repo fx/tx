@@ -179,7 +179,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         pictures::framed,
     ),
     (
-        "a panel drawn after pictures, one of them missing, hides them where it covers them and nowhere else, to the pixel and at several columns, widths and device scales, a picture inside the panel is drawn, and closing the panel shows every picture again at once without another request",
+        "a panel drawn after pictures, one of them missing, hides them where it covers them and nowhere else, to the pixel and at several columns, widths and device scales, a picture inside the panel is drawn, a picture narrower than its cells is drawn whole with the background beneath beside it, and closing the panel shows every picture again without another request",
         pictures::covered,
     ),
     (

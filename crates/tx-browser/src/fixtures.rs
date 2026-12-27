@@ -702,6 +702,7 @@ const beneath = [
   at(34, 1, image(20, 10)),
   at(63, 3, image(9, 4)),
   at(74, 3, image(12, 4, "gone")),
+  at(1, 8, { type: "layer", bg: "#503010", children: [image(12, 6, "narrow")] }),
 ];
 let open = "";
 tx.mount({

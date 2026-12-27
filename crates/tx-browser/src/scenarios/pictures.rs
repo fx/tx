@@ -416,8 +416,33 @@ const PLACES: [Place; 5] = [
     (63, 3, 9, 4),
     (74, 3, 12, 4),
 ];
-const UNCOVERED: [&str; 5] = ["drawn", "drawn", "drawn", "drawn", "placeholder"];
-const COVERED: [&str; 6] = ["drawn", "drawn", "drawn", "drawn", "placeholder", "drawn"];
+const UNCOVERED: [&str; 6] = ["drawn", "drawn", "drawn", "drawn", "placeholder", "drawn"];
+const COVERED: [&str; 7] = [
+    "drawn",
+    "drawn",
+    "drawn",
+    "drawn",
+    "placeholder",
+    "drawn",
+    "drawn",
+];
+const BODY: [u8; 3] = [0x30, 0x60, 0xc0];
+const FOOT: [u8; 3] = [0xe0, 0x30, 0x20];
+const BENEATH: [u8; 3] = [0x50, 0x30, 0x10];
+const NARROW: [(&str, Place, [u8; 3]); 4] = [
+    ("the bottom edge of the narrow picture", (6, 13, 2, 1), FOOT),
+    ("the top of the narrow picture", (6, 8, 2, 3), BODY),
+    (
+        "the margin left of the narrow picture",
+        (1, 8, 4, 6),
+        BENEATH,
+    ),
+    (
+        "the margin right of the narrow picture",
+        (9, 8, 4, 6),
+        BENEATH,
+    ),
+];
 const PANELS: [(&str, Place); 5] = [
     ("a", (5, 2, 20, 4)),
     ("b", (16, 4, 62, 3)),
@@ -442,6 +467,17 @@ fn blocks() -> Result<Vec<u8>, String> {
     Ok(bytes.into_inner())
 }
 
+fn narrow() -> Result<Vec<u8>, String> {
+    let mut bytes = Cursor::new(Vec::new());
+    RgbaImage::from_fn(100, 400, |_, y| {
+        let [red, green, blue] = if y < 300 { BODY } else { FOOT };
+        Rgba([red, green, blue, 255])
+    })
+    .write_to(&mut bytes, ImageFormat::Png)
+    .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
 #[derive(Clone, Copy)]
 struct Raster {
     cell: (f64, f64),
@@ -456,6 +492,14 @@ impl Raster {
             && x < edge(left + width, self.cell.0)
             && y >= edge(top, self.cell.1)
             && y < edge(top + height, self.cell.1)
+    }
+
+    fn filled(self, shot: &RgbaImage, place: Place, colour: [u8; 3]) -> Result<(), String> {
+        shot.enumerate_pixels()
+            .find(|&(x, y, pixel)| self.holds(place, (x, y)) && !exactly(*pixel, colour))
+            .map_or(Ok(()), |(x, y, pixel)| {
+                Err(format!("the pixel at {x},{y} is {pixel:?}, not {colour:?}"))
+            })
     }
 
     fn drawn(self, shot: &RgbaImage, place: Place) -> usize {
@@ -529,6 +573,10 @@ fn covering(
 }
 
 fn compared(page: &mut Page<'_>, raster: Raster) -> Result<usize, String> {
+    for (what, place, colour) in NARROW {
+        let what = format!("{what} at scale {}", raster.scale);
+        settled(page, &what, |shot| raster.filled(&shot, place, colour))?;
+    }
     let before = settled(page, "the uncovered pictures", |shot| {
         PLACES
             .iter()
@@ -582,7 +630,7 @@ fn fully(page: &mut Page<'_>, raster: Raster, before: &RgbaImage) -> Result<(), 
 fn reopened(page: &mut Page<'_>) -> Result<(), String> {
     let uncovered = shown(
         page,
-        "the four pictures to draw and the missing one to fail",
+        "the five pictures to draw and the missing one to fail",
         &UNCOVERED,
     )?;
     panelled(page, "f", FULL)?;
@@ -599,7 +647,7 @@ fn reopened(page: &mut Page<'_>) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "the uncovered pictures were not drawn at once: {again:?}"
+            "the uncovered pictures are not as they were: {again:?}"
         ))
     }
 }
@@ -613,6 +661,7 @@ pub fn covered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     for scale in SCALES {
         pictures.reset();
         pictures.answer("/pattern.png", Answer::body(blocks()?));
+        pictures.answer("/narrow.png", Answer::body(narrow()?));
         pictures.answer("/gone.png", Answer::status(404));
         let mut page = Page::scaled(context.browser, &url, HEIGHT, scale)?;
         approved(&mut page, "covered")?;
@@ -622,10 +671,10 @@ pub fn covered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         if graphics == Graphics::WebGl2 {
             let hidden = compared(&mut page, Raster { cell, scale })?;
             notes.push(format!(
-                "at scale {scale}, five panels hid {hidden} pixels of the pictures and changed none outside themselves"
+                "at scale {scale}, five panels hid {hidden} pixels of the pictures and changed none outside themselves, and a narrow picture was drawn whole with what lies beneath beside it"
             ));
         }
-        requested_once(pictures, &["/pattern.png", "/gone.png"])?;
+        requested_once(pictures, &["/pattern.png", "/narrow.png", "/gone.png"])?;
         page.close()?;
     }
     if graphics == Graphics::WebGpu {
