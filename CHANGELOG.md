@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.13.0](https://github.com/fx/tx/compare/v3.12.0...v3.13.0) (2026-12-27)
+
+
+### Features
+
+* **ui:** let a later background hide the images beneath it ([#262](https://github.com/fx/tx/issues/262)) ([9238749](https://github.com/fx/tx/commit/9238749d29643a1ef32fae5b4749c0cb6c99e10a))
+
+
+### Bug Fixes
+
+* **render:** draw every edge of an outline in one line ([#260](https://github.com/fx/tx/issues/260)) ([bbacd8c](https://github.com/fx/tx/commit/bbacd8c26f20e89270dae071a696bbb10634907a))
+
 ## [3.12.0](https://github.com/fx/tx/compare/v3.11.1...v3.12.0) (2026-12-27)
 
 
