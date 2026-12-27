@@ -32,7 +32,7 @@ fn nodes() -> Vec<Sides> {
 }
 
 fn edge(cells: u32, length: f64) -> u32 {
-    (0..)
+    (0..=u32::from(u16::MAX))
         .find(|pixel| f64::from(*pixel) >= f64::from(cells) * length - 0.5)
         .unwrap_or_default()
 }
