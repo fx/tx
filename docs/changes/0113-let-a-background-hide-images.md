@@ -38,7 +38,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 [UI: Drawing](../specs/ui/index.md#drawing) and [UI: Images](../specs/ui/index.md#images) own the behavior this change implements. What implementing them requires of this change:
 
-- An image nothing covers MUST look as it did, with two exceptions: nothing of it is drawn past the edges of its cells, and a picture narrower than its cells is fitted inside them whole, where it was drawn at their full width with its bottom cut off.
+- An image nothing covers MUST look as it did, except that its picture is now always fitted whole inside its cells: it is up to a device pixel smaller where they span one less than it was drawn over, and a picture narrower than its cells is no longer drawn at their full width with its bottom cut off.
 - Which cells an image is shown in MUST be decided in `tx-ui`, so it is the same on the desktop and on the web.
 - A dialog MUST hide images by the same rule as a background, and the separate cut MUST go.
 - `docs/manual/plugins.md` MUST say what hides an image and what does not.
@@ -47,7 +47,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 Each cell records when its background was last painted, which already decides where an outline shows. An image now records its place in the same order, and is shown in the cells of its visible area whose background is not newer. Those cells are kept as rectangles beside the visible area, which keeps its meaning and still decides loading, links and the drawing budget.
 
-The renderer draws the whole picture once for each rectangle, always at the same position and size, through a clip that shows only that rectangle. Of a placeholder it draws only the rows and columns of the pattern in and next to the rectangle, so the work follows the cells shown. A cell is rarely a whole number of device pixels wide, so every cell edge is rounded once and every width is the difference of two edges. Two rectangles that share an edge, and a background that ends at it, then meet on the same pixel. Frames, outlines and backgrounds therefore end at the rounded edge of their last cell, which can be a device pixel from where they ended before. A picture keeps the size it is drawn at, which can be a device pixel more than its cells span where they lie; that pixel is clipped, so a panel that starts at an image's edge shows none of the image.
+The renderer draws the whole picture once for each rectangle, always at the same position and size, through a clip that shows only that rectangle. Of a placeholder it draws only the rows and columns of the pattern in and next to the rectangle, so the work follows the cells shown. A cell is rarely a whole number of device pixels wide, so every cell edge is rounded once and every width is the difference of two edges. Two rectangles that share an edge, and a background that ends at it, then meet on the same pixel. Backgrounds and outlines therefore end at the rounded edge of their last cell, and the line of a frame, which runs through the middle of its cells, is placed from the same edges; each can end a device pixel from where it ended before. A picture is made for the rounded size of its cells, which can be a device pixel more than they span where they lie. There it is drawn a pixel smaller, and everywhere else at the size it was made for, so all of it is inside its cells. An image with no cell left to show adds nothing to draw.
 
 ### Decisions
 

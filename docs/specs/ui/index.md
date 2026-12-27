@@ -1051,7 +1051,7 @@ How the rules answer the combinations a reader will ask about:
 | Later background | Earlier image, loaded or a placeholder | The picture or placeholder is clipped away in those cells, a rounded corner's whole cell included, and the rest of it stays where it is |
 | Image, loaded or a placeholder | Earlier background, or text or a line, earlier or later | The picture or placeholder is drawn over it; it shows through transparent pixels and in the margins a picture leaves in its cells |
 | Image, loading | Anything | Nothing is drawn for it; what is beneath shows |
-| Later image | Earlier image | The later is drawn over the earlier, which shows through its transparent pixels and in the margins its picture leaves |
+| Later image, loaded or a placeholder | Earlier image, loaded or a placeholder | The later picture or placeholder is drawn over the earlier, which shows through its transparent pixels and in the margins a picture leaves in its cells |
 | Outline | Image | The outline is drawn over the image |
 | Dialog | Anything of the screen | The dialog hides it in every cell it draws in |
 | Hover or selection highlight | Anything | Laid over it at the highlight's opacity |
