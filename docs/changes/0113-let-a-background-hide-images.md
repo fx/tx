@@ -37,7 +37,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 [UI: Drawing](../specs/ui/index.md#drawing) and [UI: Images](../specs/ui/index.md#images) own the behavior this change implements. What implementing them requires of this change:
 
-- An image nothing covers MUST look as it did, except that nothing of it is drawn past the edges of its cells.
+- An image nothing covers MUST look as it did, with two exceptions: nothing of it is drawn past the edges of its cells, and a picture narrower than its cells is fitted inside them whole, where it was drawn at their full width with its bottom cut off.
 - Which cells an image is shown in MUST be decided in `tx-ui`, so it is the same on the desktop and on the web.
 - A dialog MUST hide images by the same rule as a background, and the separate cut MUST go.
 - `docs/manual/plugins.md` MUST say what hides an image and what does not.
@@ -46,13 +46,13 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 Each cell records when its background was last painted, which already decides where an outline shows. An image now records its place in the same order, and is shown in the cells of its visible area whose background is not newer. Those cells are kept as rectangles beside the visible area, which keeps its meaning and still decides loading, links and the drawing budget.
 
-The renderer draws the whole picture once for each rectangle, always at the same position and size, through a clip that shows only that rectangle. A cell is rarely a whole number of device pixels wide, so every cell edge is rounded once and every width is the difference of two edges. Two rectangles that share an edge, and a background that ends at it, then meet on the same pixel. A picture keeps the size it is drawn at, which can be a device pixel more than its cells span where they lie; that pixel is clipped, so a panel that starts at an image's edge shows none of the image.
+The renderer draws the whole picture once for each rectangle, always at the same position and size, through a clip that shows only that rectangle. Of a placeholder it draws only the rows and columns of the pattern in and next to the rectangle, so the work follows the cells shown. A cell is rarely a whole number of device pixels wide, so every cell edge is rounded once and every width is the difference of two edges. Two rectangles that share an edge, and a background that ends at it, then meet on the same pixel. A picture keeps the size it is drawn at, which can be a device pixel more than its cells span where they lie; that pixel is clipped, so a panel that starts at an image's edge shows none of the image.
 
 ### Decisions
 
 - **Only a background hides an image.** Text covers no more than the strokes of its characters. Rejected: hiding the image under every cell a later node writes to, which would punch holes into a picture that has a caption over it.
 - **Whole cells.** At a rounded corner of a later background the image is cut from the corner's whole cell. Rejected: cutting along the curve, which the clip of the UI framework cannot do.
-- **A hidden image stays loaded.** It keeps its picture, its request and its share of the drawing budget. Rejected: releasing it, which would load it again, or leave it blank for a moment, each time a panel closes.
+- **A hidden image still counts as visible.** It has the request, the picture and the share of the drawing budget it would have with nothing over it. Rejected: releasing them, after which a picture that was drawn could be loaded again, or be blank for a moment, each time a panel closes.
 - **One rule for dialogs too.** A dialog paints a background into each of its cells, so the same test hides the images beneath it.
 - **A spinner in a panel turns.** A spinner beneath an image does not ask for redraws. One in a cell the image is not shown in does.
 
