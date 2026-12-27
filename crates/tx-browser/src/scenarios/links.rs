@@ -5,7 +5,7 @@ use std::{
 
 use tx_ui::shortened;
 
-use super::{Context, RED_PIXELS, displays, letter, named, red};
+use super::{Context, RED_PIXELS, displays, letter, named, red, unlit_over};
 use crate::{
     browser::{Browser, Graphics, HEIGHT, WIDTH},
     fixtures,
@@ -288,6 +288,28 @@ fn clicks(linked: &mut Linked<'_>, pointer: &Pointer, rows: u64) -> Result<Vec<S
         "a mail address, recorded and not passed on",
         &[String::from(MAIL)],
     )?);
+    Ok(notes)
+}
+
+fn unlit(linked: &mut Linked<'_>, pointer: &Pointer, rows: u64) -> Result<Vec<String>, String> {
+    let mut notes = Vec::new();
+    for (name, at) in [
+        ("quiet/text", pointer.at(1, 9)),
+        ("quiet/picture", pointer.at(20, 5)),
+    ] {
+        let address = linked.address(name);
+        linked.page.mouse("mouseMoved", at, 0)?;
+        linked.lines(
+            &format!("the pointer line for {name}"),
+            &[(rows - 1, address.clone())],
+        )?;
+        unlit_over(&mut linked.page, name)?;
+        linked.click(at, 1)?;
+        notes.push(linked.opened(
+            &format!("{name}, unlit under the pointing cursor"),
+            &[address],
+        )?);
+    }
     Ok(notes)
 }
 
@@ -584,6 +606,7 @@ fn followed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let (columns, rows) = (u64::from(screen.size.columns), u64::from(screen.size.rows));
     let pointer = linked.page.pointer("the pointer probe", |_| true)?;
     let mut notes = clicks(&mut linked, &pointer, rows)?;
+    notes.extend(unlit(&mut linked, &pointer, rows)?);
     notes.extend(placed(&mut linked, &pointer, (columns, rows))?);
     notes.push(within(&mut linked, &pointer, rows)?);
     notes.extend(ahead(&mut linked, &pointer, (columns, rows))?);

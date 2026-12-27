@@ -82,7 +82,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         pointed,
     ),
     (
-        "a link opens from a click or Enter only as its address line showed it, once for a double click, by the topmost target, from an image drawn or not, as a provided node, on narrow and one-row screens, never typed ahead, under a dialog, from a focused select, without a user activation or as a refused href, and a mail address is recorded and not passed on, in a new page with no opener and no referrer, before a slow click handler returns, with its lines redrawn as the pointer moves them",
+        "a link opens from a click or Enter only as its address line showed it, once for a double click, by the topmost target, from an image drawn or not, from a text or an image that turns its highlight off and stays unlit under the pointing cursor, as a provided node, on narrow and one-row screens, never typed ahead, under a dialog, from a focused select, without a user activation or as a refused href, and a mail address is recorded and not passed on, in a new page with no opener and no referrer, before a slow click handler returns, with its lines redrawn as the pointer moves them",
         links::links,
     ),
     (
@@ -1331,15 +1331,19 @@ fn wheeling(
     ])
 }
 
+fn unlit_over(page: &mut Page<'_>, id: &str) -> Result<Pointer, String> {
+    page.pointer(
+        &format!("the pointing cursor and no highlight over {id}"),
+        |pointer| pointer.highlight.is_none() && pointer.cursor == "pointer",
+    )
+}
+
 fn unlit(page: &mut Page<'_>, pointer: &Pointer, away: (f64, f64)) -> Result<String, String> {
     let [quiet, nested, beneath] = [2, 9, 40].map(|column| pointer.at(column, 4));
     page.mouse("mouseMoved", away, 0)?;
     unpointed(page, "no highlight beside the targets")?;
     page.mouse("mouseMoved", quiet, 0)?;
-    page.pointer(
-        "the pointing cursor and no highlight over quiet",
-        |pointer| pointer.highlight.is_none() && pointer.cursor == "pointer",
-    )?;
+    unlit_over(page, "quiet")?;
     page.clicked(quiet, 1)?;
     page.shows("seen 15 wheel:listx3 click:quietx1")?;
     hovering(page, nested, "nested")?;
