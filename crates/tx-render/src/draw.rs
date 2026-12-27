@@ -28,6 +28,10 @@ impl Metrics {
     fn top(self, cells: u32) -> Pixels {
         px(units(cells) * self.cell.height)
     }
+
+    fn snapped(self, length: Pixels) -> Pixels {
+        px((f32::from(length) * self.scale - 0.5).ceil() / self.scale)
+    }
 }
 
 fn units(cells: u32) -> f32 {
@@ -193,17 +197,62 @@ pub fn selected(cells: Rect, metrics: Metrics, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-fn within(rect: Rect, shown: Rect, metrics: Metrics) -> (Pixels, Pixels) {
-    (
-        -metrics.left(shown.x.saturating_sub(rect.x)),
-        -metrics.top(shown.y.saturating_sub(rect.y)),
+#[derive(Debug, PartialEq)]
+struct Span {
+    start: Pixels,
+    length: Pixels,
+    offset: Pixels,
+}
+
+fn span(origin: Pixels, near: Pixels, far: Pixels, metrics: Metrics) -> Span {
+    let [origin, near, far] = [origin, near, far].map(|length| metrics.snapped(length));
+    Span {
+        start: origin + near,
+        length: far - near,
+        offset: -near,
+    }
+}
+
+fn across(rect: Rect, shown: Rect, metrics: Metrics) -> Span {
+    span(
+        metrics.left(rect.x),
+        metrics.left(shown.x.saturating_sub(rect.x)),
+        metrics.left(shown.right().saturating_sub(rect.x)),
+        metrics,
     )
 }
 
-fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
-    let (left, top) = within(line.rect, shown, metrics);
-    let half = px(metrics.cell.width / 2.0);
-    let middle = px(metrics.cell.height / 2.0);
+fn down(rect: Rect, shown: Rect, metrics: Metrics) -> Span {
+    span(
+        metrics.top(rect.y),
+        metrics.top(shown.y.saturating_sub(rect.y)),
+        metrics.top(shown.bottom().saturating_sub(rect.y)),
+        metrics,
+    )
+}
+
+fn piece(
+    rect: Rect,
+    shown: Rect,
+    metrics: Metrics,
+    shape: impl FnOnce(Pixels, Pixels) -> Div,
+) -> AnyElement {
+    let across = across(rect, shown, metrics);
+    let down = down(rect, shown, metrics);
+    div()
+        .absolute()
+        .left(across.start)
+        .top(down.start)
+        .w(across.length)
+        .h(down.length)
+        .overflow_hidden()
+        .child(shape(across.offset, down.offset))
+        .into_any_element()
+}
+
+fn stroke(line: &Line, left: Pixels, top: Pixels, metrics: Metrics) -> Div {
+    let half = metrics.snapped(px(metrics.cell.width / 2.0));
+    let middle = metrics.snapped(px(metrics.cell.height / 2.0));
     let colour = rgb(line.colour.rgb());
     let drawn = div().absolute();
     match line.stroke {
@@ -235,32 +284,28 @@ fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
 
 fn lines(line: &Line, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
     line.shown.iter().map(move |shown| {
-        placed(metrics, *shown)
-            .overflow_hidden()
-            .child(stroke(line, *shown, metrics))
-            .into_any_element()
+        piece(line.rect, *shown, metrics, |left, top| {
+            stroke(line, left, top, metrics)
+        })
     })
 }
 
 fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
     edge.shown.iter().map(move |shown| {
-        let (left, top) = within(edge.rect, *shown, metrics);
-        let outline = rounded(
-            div()
-                .absolute()
-                .left(left)
-                .top(top)
-                .w(metrics.left(edge.rect.width))
-                .h(metrics.top(edge.rect.height))
-                .border_1()
-                .border_color(rgb(edge.colour.rgb())),
-            edge.corners,
-            radius(edge.rect.height, metrics),
-        );
-        placed(metrics, *shown)
-            .overflow_hidden()
-            .child(outline)
-            .into_any_element()
+        piece(edge.rect, *shown, metrics, |left, top| {
+            rounded(
+                div()
+                    .absolute()
+                    .left(left)
+                    .top(top)
+                    .w(metrics.left(edge.rect.width))
+                    .h(metrics.top(edge.rect.height))
+                    .border_1()
+                    .border_color(rgb(edge.colour.rgb())),
+                edge.corners,
+                radius(edge.rect.height, metrics),
+            )
+        })
     })
 }
 
@@ -359,11 +404,12 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
 
 #[cfg(test)]
 mod tests {
+    use gpui::Pixels;
     use tx_ui::{
         Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
     };
 
-    use super::{Metrics, Run, request, runs};
+    use super::{Metrics, Run, Span, across, down, request, runs};
     use crate::Cell;
 
     #[test]
@@ -399,6 +445,77 @@ mod tests {
             request(&placement(png.clone(), false), metrics),
             request(&placement(png, true), metrics)
         );
+    }
+
+    fn device(length: Pixels, scale: f32) -> f32 {
+        (f32::from(length) * scale - 0.5).ceil()
+    }
+
+    fn joined(whole: (Pixels, Pixels), pieces: [Span; 2], scale: f32, what: &str) {
+        let [start, length] = [whole.0, whole.1].map(|length| device(length, scale));
+        let mut end = start;
+        for piece in pieces {
+            let near = device(piece.start, scale);
+            assert_eq!(near, end, "{what}: the pieces meet");
+            assert_eq!(
+                near + device(piece.offset, scale),
+                start,
+                "{what}: {piece:?}"
+            );
+            end = near + device(piece.length, scale);
+        }
+        assert_eq!(
+            end,
+            start + length,
+            "{what}: the last piece ends with the shape"
+        );
+    }
+
+    #[test]
+    fn the_pieces_of_a_shape_lie_on_the_device_pixels_of_the_whole_shape() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (width, height) in [(8.43, 20.0), (7.5, 17.3), (9.0, 21.0), (8.4, 19.9)] {
+                let metrics = Metrics {
+                    cell: Cell { width, height },
+                    scale,
+                };
+                for (at, cells) in (0..100).flat_map(|at| (2..24).map(move |cells| (at, cells))) {
+                    let whole = Rect {
+                        x: at,
+                        y: at,
+                        width: cells,
+                        height: cells,
+                    };
+                    for cut in 1..cells {
+                        let first = Rect {
+                            width: cut,
+                            height: cut,
+                            ..whole
+                        };
+                        let last = Rect {
+                            x: at + cut,
+                            y: at + cut,
+                            width: cells - cut,
+                            height: cells - cut,
+                        };
+                        let what =
+                            format!("{cells} at {at} cut at {cut}, {width}x{height}, {scale}");
+                        joined(
+                            (metrics.left(at), metrics.left(cells)),
+                            [first, last].map(|piece| across(whole, piece, metrics)),
+                            scale,
+                            &what,
+                        );
+                        joined(
+                            (metrics.top(at), metrics.top(cells)),
+                            [first, last].map(|piece| down(whole, piece, metrics)),
+                            scale,
+                            &what,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

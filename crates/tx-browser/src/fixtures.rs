@@ -780,6 +780,7 @@ tx.mount({
 const LIB: &str = "export const label = \"board\";\n";
 
 pub const DRAWN: &str = "drawn/index.ts";
+const EDGED: &str = "edged/index.ts";
 pub const SIZING: &str = "sizing/index.ts";
 pub const HELD_SIZE: (u32, u32) = (84, 60);
 
@@ -849,6 +850,60 @@ const DRAWN_PLUGIN: &str = r##"tx.mount({
       },
       { type: "layer", children: [{ type: "text", text: "中文" }, { type: "row", padX: 1, children: [{ type: "text", text: "y" }] }] },
       { type: "text", text: "drawn", outline: false, round: false },
+    ],
+  }),
+});
+"##;
+
+const EDGED_PLUGIN: &str = r##"const spread = (nodes: Node[]): Node => ({
+  type: "row",
+  children: nodes.map((node): Node => ({
+    type: "row",
+    width: 10,
+    children: [{ type: "text", text: "", width: 1 }, node],
+  })),
+});
+const outlined = (width: number): Node => ({ type: "row", width, height: 4, outline: "#7dd3fc", children: [] });
+const framed = (width: number): Node => ({ type: "box", width, height: 4, fg: "#00ff00", children: [] });
+const widths = (from: number, count: number): number[] => Array.from({ length: count }, (_, index) => from + (index % 5));
+const covered = (node: Node, width: number, index: number): Node => ({
+  type: "layer",
+  width,
+  height: 4,
+  children: [
+    node,
+    {
+      type: "row",
+      children: [
+        { type: "text", text: "", width: index % 3 },
+        { type: "row", bg: "#334155", width: 2 + (index % 2), height: 2, children: [] },
+      ],
+    },
+    {
+      type: "col",
+      children: [
+        { type: "text", text: "", height: 2 },
+        { type: "row", bg: "#334155", height: index % 2, children: [] },
+      ],
+    },
+  ],
+});
+tx.mount({
+  view: () => ({
+    type: "col",
+    gap: 1,
+    children: [
+      ...[3, 4, 5].map((from) => spread(widths(from, 10).map(outlined))),
+      ...[3, 5].map((from) => spread(widths(from, 10).map(framed))),
+      spread(widths(4, 10).map((width, index) => covered(outlined(width), width, index))),
+      spread(widths(4, 10).map((width, index) => covered(framed(width), width, index))),
+      spread([
+        outlined(8),
+        outlined(9),
+        framed(8),
+        framed(9),
+      ]),
+      { type: "text", text: "edged" },
     ],
   }),
 });
@@ -1522,6 +1577,7 @@ fn listed() -> Value {
     json!({ "plugins": [
         { "name": "board", "entry": "board/index.ts" },
         { "name": "drawn", "entry": DRAWN },
+        { "name": "edged", "entry": EDGED },
         { "name": "sizing", "entry": SIZING },
         { "name": "crash", "entry": "crash/index.ts" },
         { "name": "separated", "entry": "separated/index.ts" },
@@ -1615,12 +1671,13 @@ impl Deployment {
             demo: repository.join("plugins/demo"),
         };
         let fixtures = deployment.marketplace(MARKETPLACE);
-        let files: [(&str, Vec<u8>); 28] = [
+        let files: [(&str, Vec<u8>); 29] = [
             (".tx/config.json", listed().to_string().into_bytes()),
             ("board/index.ts", BOARD.into()),
             ("board/lib.ts", LIB.into()),
             ("board/red.png", red()?),
             (DRAWN, DRAWN_PLUGIN.into()),
+            (EDGED, EDGED_PLUGIN.into()),
             ("drawn/red.png", red()?),
             (SIZING, SIZED.into()),
             ("sizing/held.png", held()?),
