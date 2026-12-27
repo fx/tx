@@ -23,7 +23,8 @@ This change MUST satisfy the project's standing testing rules (see [Architecture
 - New observable behavior MUST have automated tests; the web target MUST be tested through the built bundle in a real browser engine.
 - An image under a later background MUST be tested covered entirely, covered partly, and drawn after the background; and with text that has no background, in a container that has one, under a run of cells that has one, and under a dialog.
 - That a cut picture has no gap, overlap or shift MUST be tested at several columns, widths and display scales, and in the pixels of a real browser.
-- A remote picture under a panel MUST be tested to keep its request, its pixels and its share of the drawing budget.
+- That covering a remote picture changes nothing about its request, its pixels or its share of the drawing budget MUST be tested.
+- That a picture narrower than its cells is drawn whole, with what lies beneath it showing beside it, MUST be tested in the pixels of a real browser.
 - Line and function coverage MUST be 100% for code that does not depend on a window, a GPU or a browser; every exclusion MUST be listed in configuration with its reason.
 - Source MUST carry no comments, MUST be formatted, and MUST pass its compiler and linter with every diagnostic an error. An exception MUST take the form [Architecture: Linting and Comments](../specs/architecture/index.md#linting-and-comments) allows, and a pull request that adds one MUST say so in its description.
 - A review finding that a lint rule can express MUST be closed by adding the rule in the pull request that fixes it, along with the fix for every instance the rule reports.
@@ -52,7 +53,7 @@ The renderer draws the whole picture once for each rectangle, always at the same
 
 - **Only a background hides an image.** Text covers no more than the strokes of its characters. Rejected: hiding the image under every cell a later node writes to, which would punch holes into a picture that has a caption over it.
 - **Whole cells.** At a rounded corner of a later background the image is cut from the corner's whole cell. Rejected: cutting along the curve, which the clip of the UI framework cannot do.
-- **A hidden image still counts as visible.** It has the request, the picture and the share of the drawing budget it would have with nothing over it. Rejected: releasing them, after which a picture that was drawn could be loaded again, or be blank for a moment, each time a panel closes.
+- **A hidden image still counts as visible.** Covering it changes nothing about its request, its picture or its share of the drawing budget. Rejected: releasing them, after which closing a panel could start the request or the drawing again.
 - **One rule for dialogs too.** A dialog paints a background into each of its cells, so the same test hides the images beneath it.
 - **A spinner in a panel turns.** A spinner beneath an image does not ask for redraws. One in a cell the image is not shown in does.
 
