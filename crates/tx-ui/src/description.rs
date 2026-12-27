@@ -66,6 +66,7 @@ pub struct Style {
     pub click: Option<String>,
     pub hover: Option<String>,
     pub wheel: Option<String>,
+    pub highlight: Option<bool>,
     pub href: Option<String>,
     pub focus: bool,
 }
@@ -329,6 +330,7 @@ impl<'a> Members<'a> {
             )));
         }
         Ok(Style {
+            highlight: self.boolean("highlight")?,
             href,
             focus,
             ..Style::default()
@@ -336,13 +338,19 @@ impl<'a> Members<'a> {
     }
 
     fn decorated(&self) -> Result<Style, Invalid> {
-        let Style { href, focus, .. } = self.link()?;
+        let Style {
+            highlight,
+            href,
+            focus,
+            ..
+        } = self.link()?;
         Ok(Style {
             round: self.boolean("round")?.unwrap_or(false),
             outline: self.outline()?,
             click: self.named("click")?,
             hover: self.named("hover")?,
             wheel: self.named("wheel")?,
+            highlight,
             href,
             focus,
             ..self.style()?
@@ -763,14 +771,14 @@ mod tests {
     #[test]
     fn decoration_is_read_on_styled_nodes_only() {
         let description = validate(
-            &json!({ "type": "probe", "id": "a", "round": true, "outline": true, "click": "a", "hover": 1, "wheel": 1 }),
+            &json!({ "type": "probe", "id": "a", "round": true, "outline": true, "click": "a", "highlight": 1, "hover": 1, "wheel": 1 }),
             &["probe"],
         )
         .expect("the description is valid");
         assert_eq!(description.root.style, Style::default());
         assert_eq!(
             valid(
-                &json!({ "type": "grid", "rows": [["a"]], "outline": 1, "click": "", "wheel": "" })
+                &json!({ "type": "grid", "rows": [["a"]], "outline": 1, "click": "", "highlight": 1, "wheel": "" })
             )
             .style,
             Style::default()
@@ -848,6 +856,34 @@ mod tests {
                 },
                 "{node}"
             );
+        }
+    }
+
+    #[test]
+    fn a_highlight_is_read_as_written_on_every_styled_node_and_on_an_image() {
+        for node in [
+            json!({ "type": "text", "text": "a" }),
+            json!({ "type": "row", "children": [] }),
+            json!({ "type": "col", "children": [] }),
+            json!({ "type": "box", "children": [] }),
+            json!({ "type": "layer", "children": [] }),
+            json!({ "type": "rule" }),
+            json!({ "type": "spinner" }),
+            json!({ "type": "image", "svg": "<svg/>" }),
+        ] {
+            assert_eq!(valid(&node).style.highlight, None, "{node}");
+            for highlight in [true, false] {
+                let mut written = node.clone();
+                written["highlight"] = json!(highlight);
+                assert_eq!(
+                    valid(&written).style,
+                    Style {
+                        highlight: Some(highlight),
+                        ..Style::default()
+                    },
+                    "{written}"
+                );
+            }
         }
     }
 
@@ -1111,6 +1147,14 @@ mod tests {
             (
                 json!({ "type": "col", "children": [], "wheel": 3 }),
                 "root has wheel a number, not a non-empty string",
+            ),
+            (
+                json!({ "type": "text", "text": "", "highlight": 1 }),
+                "root has highlight a number, not a boolean",
+            ),
+            (
+                json!({ "type": "image", "svg": "<svg/>", "highlight": 1 }),
+                "root has highlight a number, not a boolean",
             ),
         ];
         for (description, reason) in cases {

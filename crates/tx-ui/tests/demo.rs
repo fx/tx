@@ -1121,7 +1121,7 @@ fn the_demonstration_plugin_s_pointer_screen_lays_out_its_targets_and_region() {
             "│ ──────────────────────────────────────────────────────── │",
             "│ opened none                                       clear  │",
             "│ ┌─help─────────────────────────────────────────────────┐ │",
-            "│ │point here, or press h                                │ │",
+            "│ │point here, click, or press h                         │ │",
             "│ │                                                      │ │",
             "│ └──────────────────────────────────────────────────────┘ │",
             "│ heard -                                                  │",
@@ -1171,6 +1171,16 @@ fn the_demonstration_plugin_s_pointer_screen_lays_out_its_targets_and_region() {
                     height: 1,
                 },
                 Corners::ROUND
+            ),
+            (
+                "help",
+                Rect {
+                    x: 2,
+                    y: 6,
+                    width: 56,
+                    height: 4,
+                },
+                Corners::default()
             ),
         ]
     );
@@ -1225,11 +1235,27 @@ fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
         session.frame().text()[3],
         "│ > gamma                                             pin  │"
     );
+    assert!(pointer.highlight(session.frame()).is_some());
+    assert_eq!(session.frame().edges(), []);
     pointed(&mut session, &mut pointer, 30, 7, 1);
     assert_eq!(
         session.frame().text()[10],
-        "│ heard enter help                                         │"
+        "│ heard click help x1                                      │"
     );
+    assert_eq!(
+        session.frame().text()[7],
+        "│ │point here, click, or press h                         │ │"
+    );
+    assert!(pointer.target(session.frame()).is_some());
+    assert_eq!(pointer.highlight(session.frame()), None);
+    let outlined: Vec<String> = session
+        .frame()
+        .edges()
+        .iter()
+        .map(|edge| edge.rect.to_string())
+        .collect();
+    assert_eq!(outlined, ["2,6 56x4"]);
+    pointed(&mut session, &mut pointer, 30, 7, 1);
     assert_eq!(
         session.frame().text()[7],
         "│ │click a row to choose it, double click to open it     │ │"
@@ -1239,9 +1265,10 @@ fn the_demonstration_plugin_s_pointer_screen_answers_clicks_and_hovering() {
         session.frame().text()[10],
         "│ heard click clear x1                                     │"
     );
+    assert_eq!(session.frame().edges(), []);
     assert_eq!(
         session.frame().text()[7],
-        "│ │point here, or press h                                │ │"
+        "│ │point here, click, or press h                         │ │"
     );
     assert_eq!(
         session.frame().text()[1],
@@ -1502,7 +1529,7 @@ fn the_demonstration_plugin_s_pointer_screen_does_by_key_what_the_pointer_does()
     );
     assert_eq!(
         text[7],
-        "│ │point here, or press h                                │ │"
+        "│ │point here, click, or press h                         │ │"
     );
 }
 

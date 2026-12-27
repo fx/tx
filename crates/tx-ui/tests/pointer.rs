@@ -336,6 +336,7 @@ fn targets_and_regions_are_recorded_in_paint_order_with_their_visible_areas() {
     let target = |id: &str, area, corners| Target {
         click: Some(id.to_owned()),
         href: None,
+        highlight: true,
         area,
         corners,
     };
@@ -480,6 +481,61 @@ fn a_press_that_moves_to_another_cell_is_never_a_click_and_hides_the_highlight()
     pointer.lifted();
     assert!(pointer.highlight(&shown).is_some());
     assert_eq!(pointer.released(Some(&shown), primary(at, 1)), None);
+}
+
+fn pointing_at(shown: &Frame, at: Spot) -> [Option<String>; 2] {
+    let mut pointer = Pointer::default();
+    pointer.moved(Some(at));
+    [pointer.target(shown), pointer.highlight(shown)]
+        .map(|target| target.and_then(|target| target.click.clone()))
+}
+
+fn both(id: &str) -> [Option<String>; 2] {
+    [Some(id.to_owned()), Some(id.to_owned())]
+}
+
+fn unlit(id: &str) -> [Option<String>; 2] {
+    [Some(id.to_owned()), None]
+}
+
+#[test]
+fn a_target_that_turns_its_highlight_off_lights_nothing_and_a_target_nested_in_it_lights_as_usual()
+{
+    let shown = frame(
+        &json!({ "type": "col", "children": [
+            { "type": "layer", "height": 1, "children": [
+                { "type": "text", "text": "beneath it", "click": "beneath" },
+                { "type": "row", "width": 8, "click": "quiet", "highlight": false, "children": [
+                    { "type": "text", "text": "abc", "click": "nested" },
+                ] },
+            ] },
+            { "type": "text", "text": "asked", "click": "asked", "highlight": true },
+            { "type": "text", "text": "plain", "highlight": true },
+        ] }),
+        SIZE,
+    );
+    assert_eq!(pointing_at(&shown, spot(5, 0)), unlit("quiet"));
+    assert_eq!(pointing_at(&shown, spot(1, 0)), both("nested"));
+    assert_eq!(pointing_at(&shown, spot(9, 0)), both("beneath"));
+    assert_eq!(pointing_at(&shown, spot(1, 1)), both("asked"));
+    assert_eq!(pointing_at(&shown, spot(1, 2)), [None, None]);
+}
+
+#[test]
+fn a_new_description_turns_the_highlight_off_and_on_under_a_still_pointer() {
+    let shown = |highlight: bool| {
+        frame(
+            &json!({ "type": "text", "text": "open", "click": "open", "highlight": highlight }),
+            SIZE,
+        )
+    };
+    let mut pointer = Pointer::default();
+    pointer.moved(Some(spot(1, 0)));
+    for highlight in [true, false, true] {
+        let frame = shown(highlight);
+        assert!(pointer.target(&frame).is_some());
+        assert_eq!(pointer.highlight(&frame).is_some(), highlight);
+    }
 }
 
 #[test]
@@ -628,6 +684,22 @@ fn the_topmost_target_alone_takes_the_click() {
     assert_eq!(driven.seen(), "3 click:rowx1 click:pillx1");
     assert_eq!(line(&driven.session, 2), " pill");
     assert_eq!(driven.delivered, [DELIVERED; 3]);
+}
+
+#[test]
+fn a_target_without_a_highlight_still_hears_clicks_and_the_pointer_entering_and_leaving() {
+    let source = SCREEN.replace(
+        "click: \"row\",",
+        "click: \"row\",\n        highlight: false,",
+    );
+    let mut driven = Driven::new(&source);
+    driven.moved(Some(spot(20, 0)));
+    assert_eq!(driven.seen(), "1 enter:menu");
+    assert_eq!(driven.pointer.highlight(driven.session.frame()), None);
+    driven.clicked(spot(20, 0), 1);
+    assert_eq!(driven.seen(), "2 enter:menu click:rowx1");
+    driven.moved(Some(spot(20, 5)));
+    assert_eq!(driven.seen(), "3 click:rowx1 leave:menu");
 }
 
 #[test]

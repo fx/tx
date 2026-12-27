@@ -24,6 +24,7 @@ interface Style {
   round?: boolean;
   outline?: boolean | Color;
   click?: string;
+  highlight?: boolean;
   hover?: string;
   wheel?: string;
   href?: string;
@@ -54,7 +55,7 @@ type AssetPath = string;
 type ApprovedImageAddress = `https://${string}`;
 
 type ImageNode = Sizing &
-  Pick<Style, "href" | "focus"> & { type: "image" } & (
+  Pick<Style, "highlight" | "href" | "focus"> & { type: "image" } & (
     | { svg: string }
     | { src: AssetPath | ApprovedImageAddress }
   );

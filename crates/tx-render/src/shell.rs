@@ -257,11 +257,19 @@ impl Shell {
         cell.spot(f32::from(position.x), f32::from(position.y), grid)
     }
 
-    fn highlighted(&self) -> Option<Target> {
+    fn targeted(&self) -> Option<Target> {
         self.frame
             .as_ref()
-            .and_then(|frame| self.pointer.highlight(frame))
+            .and_then(|frame| self.pointer.target(frame))
             .cloned()
+    }
+
+    fn cursor(&self, frame: &Frame) -> CursorStyle {
+        if self.pointer.target(frame).is_some() {
+            CursorStyle::PointingHand
+        } else {
+            CursorStyle::Arrow
+        }
     }
 
     fn pointing(
@@ -283,7 +291,7 @@ impl Shell {
         if self.stopping.asked() {
             return;
         }
-        let before = (self.highlighted(), self.pointer.selection());
+        let before = (self.targeted(), self.pointer.selection());
         if lifted {
             self.pointer.lifted();
         }
@@ -293,7 +301,7 @@ impl Shell {
             .frame
             .as_ref()
             .is_some_and(|frame| self.pointer.outdated(frame));
-        if outdated || (self.highlighted(), self.pointer.selection()) != before {
+        if outdated || (self.targeted(), self.pointer.selection()) != before {
             cx.notify();
         }
     }
@@ -647,11 +655,7 @@ impl Render for Shell {
                 .map(|line| draw::address(line, metrics, &THEME)),
         );
         elements.extend(target::pasting(&self.focus, cx.entity()));
-        let cursor = if highlighted.is_some() {
-            CursorStyle::PointingHand
-        } else {
-            CursorStyle::Arrow
-        };
+        let cursor = self.cursor(&frame);
         self.frame = Some(frame);
         if mem::take(&mut self.answered) {
             let next = self.pacer.presented();

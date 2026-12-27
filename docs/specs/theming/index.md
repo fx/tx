@@ -6,7 +6,7 @@ Theming is the one place `tx` decides what its interface looks like. A theme is 
 
 The default theme is the greyscale Norton Commander palette, a dark canvas with light text, and one exception to it: content whose state is good, needs attention or is bad is drawn in green, yellow or red.
 
-**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the appearance of the address lines. [Change 0107](../../changes/0107-draw-state-in-colour.md) gives state its colours and says how a hue is drawn on the cursor bar.
+**Status.** This spec describes `tx` 3.0.0, which is not yet implemented. [Change 0055](../../changes/0055-theme-the-application.md) plans the work; [Change 0062](../../changes/0062-deliver-pointer-events.md) the hover highlight, and [Change 0063](../../changes/0063-select-and-copy-text.md) the selection highlight, and [Change 0069](../../changes/0069-open-links-on-nodes.md) the appearance of the address lines. [Change 0107](../../changes/0107-draw-state-in-colour.md) gives state its colours and says how a hue is drawn on the cursor bar. [Change 0112](../../changes/0112-turn-off-the-hover-highlight.md) lets a click target turn its hover highlight off.
 
 ## Background
 
@@ -133,14 +133,14 @@ The variables are semantic roles, not appearances. A caller names what a piece o
 
 A highlight is what the host lays over part of a screen to answer the pointer. It is not a variable: it has no meaning a plugin could give its own content, and a plugin can neither name one nor draw one.
 
-- The theme's `hover` highlight MUST be what the host lays over the click target under the pointer, under [UI: Pointer Input](../ui/index.md#pointer-input).
+- The theme's `hover` highlight MUST be what the host lays over the topmost click target under the pointer, unless that target turns it off, under [UI: Pointer Input](../ui/index.md#pointer-input).
 - The theme's `selection` highlight MUST be what the host lays over selected cells, under [UI: Selection and Copying](../ui/index.md#selection-and-copying).
 - A highlight MUST be drawn as its colour laid over its area at its opacity, over everything beneath it — backgrounds, lines, text and images — so all of it shows through, tinted. Where it sits among the layers of a screen is [UI: Drawing](../ui/index.md#drawing)'s.
 - A highlight MUST appear only where the host lays it. No `variable`, style member or node makes a plugin's own content look highlighted by the theme's highlight, and a plugin cannot read a highlight's colour.
 
 #### Scenario: A highlight leaves the plugin's colours showing
 
-- **GIVEN** a click target with its own background colour, text in an explicit foreground colour, and an image
+- **GIVEN** a click target that leaves its highlight on, with its own background colour, text in an explicit foreground colour, and an image
 - **WHEN** the pointer moves over it
 - **THEN** the hover highlight is laid over the whole target, and its background, its text and its image all show through it, each tinted by the highlight's colour at its opacity
 
@@ -326,6 +326,7 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 - [Change 0069: Open Links on Nodes](../../changes/0069-open-links-on-nodes.md)
 - [Change 0097: Serve Web Faces](../../changes/0097-serve-web-faces.md)
 - [Change 0107: Draw State in Colour](../../changes/0107-draw-state-in-colour.md)
+- [Change 0112: Turn Off the Hover Highlight](../../changes/0112-turn-off-the-hover-highlight.md)
 - [NO_COLOR](https://no-color.org/)
 - [A Physiologically-based Model for Simulation of Color Vision Deficiency](https://doi.org/10.1109/TVCG.2009.113)
 
@@ -343,3 +344,4 @@ A face draws with the browser's own styles, so it cannot name a role and leave t
 | 2026-12-26 | The default theme draws `positive`, `caution` and `danger` in green, yellow and red that stay apart with colour vision deficiency | [0107-draw-state-in-colour](../../changes/0107-draw-state-in-colour.md) |
 | 2026-12-26 | Every variable is drawn in the background colour on the cursor bar, inverted or not, and not only one with a hue | — |
 | 2026-12-26 | Text of an inverted variable is drawn in the better of two colours on a background other than the bar's, and the active row of a select or grid select on a background in the bar's colour has the bar's two colours exchanged | — |
+| 2026-12-27 | The hover highlight is laid over the topmost click target under the pointer unless that target turns it off | [0112-turn-off-the-hover-highlight](../../changes/0112-turn-off-the-hover-highlight.md) |

@@ -82,11 +82,13 @@ const views: Record<string, () => Node[]> = {
       children: [
         { type: "image", src: "red.png", width: 8, height: 2, href: to("picture"), focus: focused === "picture" },
         { type: "image", src: "missing.png", width: 8, height: 2, href: to("placeholder") },
+        { type: "image", src: "missing.png", width: 8, height: 2, href: to("quiet/picture"), highlight: false },
       ],
     },
     { type: "text", text: "mail", href: "mailto:links@example.com", focus: focused === "mail" },
     { type: "text", text: "long", href: to(`long/${"a".repeat(120)}`) },
     status(),
+    { type: "text", text: "quiet", href: to("quiet/text"), highlight: false },
     { type: "col", grow: true, children: [] },
     link("low", "low"),
   ],
@@ -884,6 +886,22 @@ tx.mount({
       { type: "text", text: inside ? "inside zone" : "outside zone", hover: "zone", width: 12 },
       { type: "text", text: `seen ${seen.length} ${seen.slice(-2).join(" ")}` },
       { type: "text", text: `note ${note}` },
+      {
+        type: "row",
+        click: "beneath",
+        children: [
+          {
+            type: "row",
+            click: "quiet",
+            highlight: false,
+            children: [
+              { type: "text", text: " quiet " },
+              { type: "text", text: " nested ", click: "nested" },
+            ],
+          },
+          { type: "text", text: " beneath", grow: true },
+        ],
+      },
     ],
   }),
   key: (key: Key) => {

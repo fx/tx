@@ -262,6 +262,7 @@ pub struct Spot {
 pub struct Target {
     pub click: Option<String>,
     pub href: Option<String>,
+    pub highlight: bool,
     pub area: Rect,
     pub corners: Corners,
 }

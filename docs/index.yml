@@ -891,3 +891,10 @@ changes:
     spec: updates
     status: complete
     depends_on: ["0058"]
+  - id: "0112"
+    name: turn-off-the-hover-highlight
+    path: changes/0112-turn-off-the-hover-highlight.md
+    description: Let a click target, links and images included, turn off the hover highlight, so a large clickable area does not light up entirely
+    spec: ui
+    status: complete
+    depends_on: ["0062", "0069"]

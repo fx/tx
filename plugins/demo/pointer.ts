@@ -4,6 +4,7 @@ const pinned = new Set<number>();
 let chosen = 0;
 let opened = "none";
 let helping = false;
+let pointed = false;
 let heard = "-";
 
 const pin = (index: number): TextNode => {
@@ -32,14 +33,14 @@ const item = (name: string, index: number): RowNode => {
   };
 };
 
-const help = (): Node[] => {
+const advice = (): Node[] => {
   if (helping) {
     return [
       { type: "text", text: "click a row to choose it, double click to open it" },
       { type: "text", text: "pin pins a row, clear starts again, the wheel chooses" },
     ];
   }
-  return [{ type: "text", text: "point here, or press h", variable: "muted" }];
+  return [{ type: "text", text: "point here, click, or press h", variable: "muted" }];
 };
 
 const choose = (index: number): void => {
@@ -69,6 +70,10 @@ const clear = (): void => {
   chosen = 0;
 };
 
+const help = (): void => {
+  helping = !helping;
+};
+
 const clicked = (id: string, count: number): void => {
   const [kind, at] = id.split(":");
   const index = Number(at);
@@ -82,6 +87,9 @@ const clicked = (id: string, count: number): void => {
   }
   if (kind === "clear") {
     clear();
+  }
+  if (kind === "help") {
+    help();
   }
 };
 
@@ -102,7 +110,16 @@ export const pointerView = (): Node[] => [
           { type: "text", text: " clear ", bg: "#374151", round: true, click: "clear" },
         ],
       },
-      { type: "box", title: "help", hover: "help", height: 4, children: help() },
+      {
+        type: "box",
+        title: "help",
+        hover: "help",
+        click: "help",
+        highlight: false,
+        outline: pointed && "#7dd3fc",
+        height: 4,
+        children: advice(),
+      },
       { type: "text", text: `heard ${heard}`, variable: "muted" },
     ],
   },
@@ -130,7 +147,7 @@ export const pointerKey = (pressed: Key): void => {
     clear();
   }
   if (pressed.key === "h") {
-    helping = !helping;
+    help();
   }
 };
 
@@ -142,10 +159,12 @@ export const pointerEvent = (happened: NodeEvent): void => {
   if (happened.type === "enter") {
     heard = `enter ${happened.id}`;
     helping = true;
+    pointed = true;
   }
   if (happened.type === "leave") {
     heard = `leave ${happened.id}`;
     helping = false;
+    pointed = false;
   }
   if (happened.type === "wheel") {
     heard = `wheel ${happened.id} ${happened.rows}`;

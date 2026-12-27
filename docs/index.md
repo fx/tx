@@ -82,6 +82,7 @@
 | 0109 | [Name a web That Is Too Old](changes/0109-name-a-web-that-is-too-old.md) | [Web Faces](specs/web-faces/) | complete | 0095, 0097, 0100 |
 | 0110 | [Say Why a Face Is Held Back](changes/0110-say-why-a-face-is-held-back.md) | [Web Faces](specs/web-faces/) | complete | 0060, 0087, 0097, 0104 |
 | 0111 | [Limit an Update to the Named Items](changes/0111-limit-an-update-to-the-named-items.md) | [Updates](specs/updates/) | complete | 0058 |
+| 0112 | [Turn Off the Hover Highlight](changes/0112-turn-off-the-hover-highlight.md) | [UI](specs/ui/) | complete | 0062, 0069 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

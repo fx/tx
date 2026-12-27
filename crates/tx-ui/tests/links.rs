@@ -395,6 +395,28 @@ fn clicking_an_image_opens_its_full_size_version_whatever_its_picture_shows() {
 }
 
 #[test]
+fn a_link_and_an_image_without_a_highlight_still_show_their_address_and_open() {
+    for node in [
+        r#"type: "text", text: "harbour""#,
+        r#"type: "image", src: "thumbs/harbour.png", width: 8, height: 4"#,
+    ] {
+        let view = format!(
+            r#"{{ type: "col", children: [{{ {node}, href: "{HARBOUR}", highlight: false }}] }}"#
+        );
+        let mut driven = Driven::new(&view, SIZE);
+        driven.moved(spot(1, 0));
+        assert_eq!(
+            driven.pointer.highlight(driven.session.frame()),
+            None,
+            "{node}"
+        );
+        assert_eq!(driven.lines(), line(9, HARBOUR));
+        driven.click(spot(1, 0), 1);
+        assert_eq!(driven.opened, [HARBOUR]);
+    }
+}
+
+#[test]
 fn an_image_link_sized_by_its_proportions_is_a_link_over_the_cells_its_picture_gives() {
     let view = format!(
         r#"{{ type: "col", children: [{{ type: "image", src: "thumbs/harbour.png", width: 8, href: "{HARBOUR}" }}, status()] }}"#

@@ -449,7 +449,7 @@ You can rely on this, on the desktop and on the web:
 
 ### The description
 
-A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, an `outline` that is neither a boolean nor a colour, a `click`, `hover` or `wheel` that is not a non-empty string, an `href` that is not an address `tx` opens, or a `focus` that is not a boolean, or is `true` on a node that cannot take focus, fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
+A description is plain data: objects, arrays, strings, numbers and booleans. It is validated as a whole before anything is drawn; a node of an unknown type, a missing or mistyped member, a size, gap or padding that is not a whole number of cells, a colour that is not `#rrggbb`, an `outline` that is neither a boolean nor a colour, a `click`, `hover` or `wheel` that is not a non-empty string, an `href` that is not an address `tx` opens, a `highlight` that is not a boolean, or a `focus` that is not a boolean, or is `true` on a node that cannot take focus, fails the plugin with the path to the offending node, and nothing of it is drawn. Members `tx` does not define on a node's type are ignored, so `pad` on a text node does nothing.
 
 | Node | Members | Draws |
 |---|---|---|
@@ -460,7 +460,7 @@ A description is plain data: objects, arrays, strings, numbers and booleans. It 
 | `layer` | `children` | Every child at the layer's top-left corner, each drawn over the ones before it. A later child hides an earlier one wherever it draws, and the earlier one shows wherever it draws nothing. |
 | `rule` | `vertical?` | A line through the middle of its space: across, one cell tall, or down, one cell wide, when `vertical` is `true`. Its length is what its parent gives it, so a rule in a column spans the column. Drawn in the `chrome` variable unless it sets its own. |
 | `spinner` | | An activity indicator in one cell, which `tx` turns through `◐`, `◓`, `◑` and `◒` without running your plugin. See [Animation](#animation). |
-| `image` | `svg` or `src`, `width?`, `height?`, `href?`, `focus?` | A picture scaled to fit its cells, proportions kept. See [Images](#images) for how it is sized. |
+| `image` | `svg` or `src`, `width?`, `height?`, `href?`, `focus?`, `highlight?` | A picture scaled to fit its cells, proportions kept. See [Images](#images) for how it is sized. |
 | `select`, `input` | `id`, `request`, `focus?`, `keyHints?` | A host-drawn dialog. See [Select and input](#select-and-input). |
 | `grid`, `grid-select` | See [Grids and printing](#grids-and-printing) | Aligned cells, static or driven. |
 
@@ -473,7 +473,7 @@ Every node accepts sizing: `width` and `height` fix its size in cells, cut off i
 - `round: true` rounds the corners of what the node draws around itself: a box's frame together with its background, or the background of any other node, which is a pill when it is one row tall.
 - `outline` draws a line along the node's edges that takes no space and changes no cell: `true` draws it in the `chrome` variable's colour, a `#rrggbb` colour in that colour. A node drawn later hides it only where that node draws a background of its own.
 
-`round: false` and `outline: false` draw what leaving the member out draws. The same nodes accept `click`, `hover` and `wheel`, which make them answer the [pointer](#pointer), and `href` and `focus`, which make them [links](#links).
+`round: false` and `outline: false` draw what leaving the member out draws. The same nodes accept `click`, `hover` and `wheel`, which make them answer the [pointer](#pointer), `highlight`, which when `false` keeps `tx` from drawing its highlight over the node while it is the click target under the pointer, and `href` and `focus`, which make them [links](#links).
 
 Frames, rules and backgrounds are drawn as continuous shapes, so they join without seams and can be rounded, but the screen is still laid out in cells: every cell a frame or a rule passes through holds its box-drawing character, and that is what tests and the comparison between the desktop and the web read. Images and outlines are drawn above the cells: an image stays over everything beneath it, including text that comes later in the description, and the cells under it keep their content.
 
@@ -559,12 +559,56 @@ type NodeEvent =
 - **Clicks.** Pressing and releasing the primary button in one cell over a click target delivers `{ id, type: "click", count }` to `event`. `count` is the platform's own count of clicks in quick succession at that place, so a double click delivers a click with `count: 1` and then one with `count: 2`. Only the topmost target under the pointer hears a click: a node drawn later is above one drawn earlier, so a button inside a clickable row hears the click and the row does not. A press that moves to another cell before it is released is no click: it [selects](#selecting-and-copying).
 - **Hovering.** When the topmost region under the pointer changes, `event` receives `{ id, type: "leave" }` for the region left and then `{ id, type: "enter" }` for the region entered. Moving between nodes with the same `hover` delivers nothing, and the pointer leaving the window leaves its region. For each id, `enter` and `leave` alternate, beginning with `enter`.
 - **The wheel.** Turning the wheel or scrolling a trackpad over a wheel region delivers `{ id, type: "wheel", rows }`: `rows` is a whole number, never zero, positive when the wheel turns down, towards the end of your content, and negative when it turns up. Add it to the first row you show and clamp the result; `tx` scrolls nothing for you. The topmost wheel region under the pointer hears it, whichever node is focused, and nodes drawn over it that set no `wheel` do not hide it, so a list of clickable rows needs `wheel` only on its container. Less than a row is kept and added to the next turn, until the wheel turns over another region or the other way. Turns that arrive while your plugin is still answering are added into one event, so your content stops when the hand does. How many rows one notch is depends on the platform.
-- **What is shown.** Over a click target, `tx` shows the platform's pointing cursor and draws the theme's hover highlight over the topmost target's visible area, rounded when that node sets `round`. A hover or wheel region draws nothing of its own; draw what entering it reveals yourself.
+- **What is shown.** Over a click target, `tx` shows the platform's pointing cursor and draws the theme's hover highlight over the topmost target's visible area, rounded when that node sets `round`. `highlight: false` on that target turns the highlight off, as [below](#a-target-without-the-highlight). A hover or wheel region draws nothing of its own; draw what entering it reveals yourself.
 - **When nothing is delivered.** While a dialog from `tx.select`, `tx.input` or `tx.grid.select` is open, while the approval screen is shown, and to a screen that is not shown or has failed, the pointer delivers nothing, shows no highlight and no pointing cursor, and moving it changes no region. The first movement after that delivers the `leave` and `enter` that bring the region up to date; the wheel turned meanwhile is lost.
 - **Order.** Keys and pointer events arrive in the order they happened, each answered and drawn before the next, waiting turns of the wheel over one region counting as one.
 - **Not a key press.** A pointer event is neither a key you pressed nor an event such a key caused, so `tx.clipboard.write`, `tx.plugins.open` and `tx.browse` are refused while `event` answers a `click`, an `enter`, a `leave` or a `wheel`.
 
 The keyboard must still operate everything, so give every click target, hover region and wheel region a key that does the same thing; `tx` cannot know what a click means and does not check. `plugins/demo/pointer.ts` pairs each target and region with a key.
+
+#### A target without the highlight
+
+The highlight tints the target's whole area. That suits a row or a tab, but a large clickable area lights up entirely. Set `highlight: false` on such a target, and draw feedback of your own from `hover` if you want any:
+
+```ts
+let over = false;
+let open = false;
+
+const toggle = (): void => {
+  open = !open;
+};
+
+tx.mount({
+  view: (): Node => ({
+    type: "box",
+    title: "preview",
+    click: "preview",
+    hover: "preview",
+    highlight: false,
+    outline: over && "#7dd3fc",
+    children: [{ type: "text", text: open ? "press p or click to close" : "press p or click to open" }],
+  }),
+  key: (pressed: Key): void => {
+    if (pressed.key === "p") {
+      toggle();
+    }
+  },
+  event: (happened: NodeEvent): void => {
+    if (happened.type === "click") {
+      toggle();
+    }
+    if (happened.type === "enter" || happened.type === "leave") {
+      over = happened.type === "enter";
+    }
+  },
+});
+```
+
+- Only the highlight goes: the pointing cursor, clicks and `hover` work as before. `highlight: true` is the same as leaving it out.
+- While such a target is the topmost one under the pointer, nothing lights up, also no target beneath it.
+- It applies only to the node that sets it. A click target inside it lights up as usual.
+- On a node that is not a click target it does nothing.
+- There is no other look to choose: the theme decides how the highlight looks.
 
 ### Links
 
@@ -581,9 +625,9 @@ A `text`, `row`, `col`, `box`, `layer`, `rule`, `spinner` or `image` node with `
 - **Long addresses.** An address too long for its line keeps its leading part whole — the scheme, host and port, or for `mailto` everything before the first `?` — and loses the end of the rest, marked with `…`: `https://docs.example.com/guid…`. When even the leading part does not fit, the line shows `…` and the end of the leading part, and nothing after it: `…om.attacker.example`. The end of a host is what says whose it is, so no part of a host is ever shown as if it were the whole of it.
 - **Narrow and short screens.** A line needs 16 cells for the address: the pointer line is not shown on a screen narrower than 16 cells, and the focus line, which also needs the six cells of `Enter `, on one narrower than 22. When the pointer is on a row of both the bottom and the top pair — on a screen of two rows, or on the middle row of three — only the pointer line is shown. On a screen of one row the line takes that row and covers the link the pointer is over; the click still reaches the link.
 - **Only what was shown opens.** As the button or Enter is pressed, `tx` remembers the full address its line was showing, or that it showed none. When the press is answered, in order with your keys and events, the link — the topmost at the clicked cell, or the one then focused — opens only if its full address is the one remembered. A click or Enter where no line was shown, on a narrow screen say, opens nothing, though a `click` the link sets is still delivered; and Enter typed before the focus line caught up with a key that moved focus opens nothing, even between two addresses whose lines read alike. Press it again once the line shows the new address.
-- **Clicks.** A link is a click target: the pointing cursor, the highlight and the topmost rule of [Pointer](#pointer) apply to it. Only the first click of a run opens, so a double click opens one page. A node may set both `href` and `click`: the first click opens the address, and every click is also delivered as a `click` event with its count, which lets you mark a link as followed. A link inside a clickable row opens and the row hears nothing; a clickable node inside a link hears the click and the link opens nothing. Modifiers held with a click make no difference.
+- **Clicks.** A link is a click target: the pointing cursor, the highlight, `highlight: false` and the topmost rule of [Pointer](#pointer) apply to it. Only the first click of a run opens, so a double click opens one page. A node may set both `href` and `click`: the first click opens the address, and every click is also delivered as a `click` event with its count, which lets you mark a link as followed. A link inside a clickable row opens and the row hears nothing; a clickable node inside a link hears the click and the link opens nothing. Modifiers held with a click make no difference.
 - **Focus and Enter.** `focus: true` on a link focuses it, under the rule that at most one node is focused, and the focus line shows it. Move focus between links by describing another node as focused, with whatever keys suit your screen; `plugins/demo/links.ts` uses J and K. A focused link consumes Enter pressed with no modifier and opens its address; every other key passes on to `key`. A dialog from `tx.select`, `tx.input` or `tx.grid.select` takes Enter first, as it takes every key. `focus: true` without `href` on a node that takes style, or on an image, fails the description.
-- **Images.** An image takes `href` and `focus`, and no other style member, so a thumbnail can open its full-size picture. Its link covers the image's visible cells whatever its picture shows — still loading, drawn, or the placeholder — and it is ordered among click targets by its place in the description like every other node, not lifted above them because its picture is drawn above the cells: a node later in the description takes a click on the cells it shares with the image.
+- **Images.** An image takes `href`, `focus` and `highlight`, and no other style member, so a thumbnail can open its full-size picture. With `highlight: false` its link is not highlighted, so the picture is not tinted while that link is the topmost target under the pointer. An image takes no `hover`, so to draw feedback of your own, put it in a container that does. Its link covers the image's visible cells whatever its picture shows — still loading, drawn, or the placeholder — and it is ordered among click targets by its place in the description like every other node, not lifted above them because its picture is drawn above the cells: a node later in the description takes a click on the cells it shares with the image.
 - **Ignored on interactive and grid nodes.** `href` on a `select`, `input`, `grid` or `grid-select` node is ignored, as every member a type does not define is: the node is no link, and keeps its own focus and Enter.
 - **Links from another plugin.** A link in nodes another plugin returned through [provides and uses](#provided-capabilities) opens like any other, running neither plugin.
 - **On the web.** The page opens the address in a new tab with no opener and no referrer, so the opened page gets no handle on `tx` and is not told where the link was. It does so only within your click or key press: if the browser holds no user activation for it, nothing opens.
