@@ -115,6 +115,7 @@ pub struct Placement {
     pub source: Source,
     pub area: Rect,
     pub visible: Rect,
+    pub shown: Vec<Rect>,
     pub sized: bool,
     pub placeholder: Color,
 }
@@ -122,7 +123,7 @@ pub struct Placement {
 impl Placement {
     #[must_use]
     pub fn covers(&self, spot: Spot) -> bool {
-        self.visible.holds(spot)
+        self.shown.iter().any(|shown| shown.holds(spot))
     }
 }
 
@@ -370,8 +371,13 @@ impl Frame {
                 } else {
                     "provisional"
                 };
+                let shown = match placement.shown.as_slice() {
+                    [] => String::from(" shown nowhere"),
+                    [whole] if *whole == placement.visible => String::new(),
+                    pieces => format!(" shown {}", listed(pieces)),
+                };
                 format!(
-                    "{source} {} visible {} {settled}",
+                    "{source} {} visible {}{shown} {settled}",
                     placement.area, placement.visible
                 )
             })

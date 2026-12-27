@@ -7,8 +7,9 @@ use std::{
 use image::{ImageFormat, Rgba, RgbaImage};
 use tx_loopback::{Answer, Loopback, Pace};
 
-use super::{Context, TALL, displays, function, letter, open, pictured};
+use super::{BACKGROUND, Context, TALL, displays, exactly, function, letter, open, pictured};
 use crate::{
+    browser::Graphics,
     fixtures::{self, Origins},
     page::{Images, Page},
 };
@@ -404,4 +405,352 @@ pub fn framed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     Ok(vec![String::from(
         "a picture in nodes another plugin returned drew under the screen plugin's images",
     )])
+}
+
+const PANEL: [u8; 3] = [0x20, 0x50, 0x20];
+const SCALES: [f64; 5] = [1.0, 1.2, 1.25, 1.33, 1.5];
+const CELL: (f64, f64) = (8.43, 20.0);
+const WHOLE: u32 = 500;
+const RINGED: Place = (34, 16, 20, 1);
+const PLACES: [Place; 5] = [
+    (1, 1, 11, 5),
+    (15, 2, 17, 8),
+    (34, 1, 20, 10),
+    (63, 3, 9, 4),
+    (74, 3, 12, 4),
+];
+const UNCOVERED: [&str; 7] = [
+    "drawn",
+    "drawn",
+    "drawn",
+    "drawn",
+    "placeholder",
+    "drawn",
+    "drawn",
+];
+const COVERED: [&str; 8] = [
+    "drawn",
+    "drawn",
+    "drawn",
+    "drawn",
+    "placeholder",
+    "drawn",
+    "drawn",
+    "drawn",
+];
+const BODY: [u8; 3] = [0x30, 0x60, 0xc0];
+const FOOT: [u8; 3] = [0xe0, 0x30, 0x20];
+const BENEATH: [u8; 3] = [0x50, 0x30, 0x10];
+const NARROW: [(&str, Place, [u8; 3]); 4] = [
+    ("the bottom edge of the narrow picture", (6, 13, 2, 1), FOOT),
+    ("the top of the narrow picture", (6, 8, 2, 3), BODY),
+    (
+        "the margin left of the narrow picture",
+        (1, 8, 4, 6),
+        BENEATH,
+    ),
+    (
+        "the margin right of the narrow picture",
+        (9, 8, 4, 6),
+        BENEATH,
+    ),
+];
+const PANELS: [(&str, Place); 5] = [
+    ("a", (5, 2, 20, 4)),
+    ("b", (16, 4, 62, 3)),
+    ("d", (41, 4, 7, 5)),
+    ("e", (0, 1, 48, 1)),
+    ("h", (81, 4, 11, 2)),
+];
+const FLUSH: (&str, Place) = ("g", (54, 2, 6, 6));
+const FULL: Place = (0, 1, 90, 14);
+const INSIDE: Place = (3, 3, 17, 8);
+
+type Place = (u16, u16, u16, u16);
+
+fn blocks() -> Result<Vec<u8>, String> {
+    let level = |place: u32, step: u32| u8::try_from(place / 20 * step % 256).unwrap_or(0);
+    let mut bytes = Cursor::new(Vec::new());
+    RgbaImage::from_fn(400, 440, |x, y| {
+        Rgba([level(x, 67), level(y, 91), 255, 255])
+    })
+    .write_to(&mut bytes, ImageFormat::Png)
+    .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
+fn narrow() -> Result<Vec<u8>, String> {
+    let mut bytes = Cursor::new(Vec::new());
+    RgbaImage::from_fn(100, 400, |_, y| {
+        let [red, green, blue] = if y < 300 { BODY } else { FOOT };
+        Rgba([red, green, blue, 255])
+    })
+    .write_to(&mut bytes, ImageFormat::Png)
+    .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
+fn ringed(scale: f64) -> Result<Vec<u8>, String> {
+    let side = |cells: u16, length: f64| {
+        let wanted = f64::from(cells) * length * scale;
+        (1..=1000)
+            .find(|side| f64::from(*side) >= wanted - 0.5)
+            .unwrap_or(1)
+    };
+    let (width, height) = (side(RINGED.2, CELL.0), side(RINGED.3, CELL.1));
+    let mut bytes = Cursor::new(Vec::new());
+    RgbaImage::from_fn(width, height, |x, y| {
+        let ring = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+        let [red, green, blue] = if ring { FOOT } else { BODY };
+        Rgba([red, green, blue, 255])
+    })
+    .write_to(&mut bytes, ImageFormat::Png)
+    .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
+#[derive(Clone, Copy)]
+struct Raster {
+    cell: (f64, f64),
+    scale: f64,
+}
+
+impl Raster {
+    fn holds(self, (left, top, width, height): Place, (x, y): (u32, u32)) -> bool {
+        let edge = |cells: u16, length: f64| (f64::from(cells) * length * self.scale - 0.5).ceil();
+        let (x, y) = (f64::from(x), f64::from(y));
+        x >= edge(left, self.cell.0)
+            && x < edge(left + width, self.cell.0)
+            && y >= edge(top, self.cell.1)
+            && y < edge(top + height, self.cell.1)
+    }
+
+    fn enclosed(self, shot: &RgbaImage, place: Place) -> Result<(), String> {
+        let lit: Vec<(u32, u32)> = shot
+            .enumerate_pixels()
+            .filter(|&(x, y, pixel)| self.holds(place, (x, y)) && !exactly(*pixel, BACKGROUND))
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        let columns = lit.iter().map(|(x, _)| *x);
+        let rows = lit.iter().map(|(_, y)| *y);
+        let (Some(left), Some(right), Some(top), Some(bottom)) = (
+            columns.clone().min(),
+            columns.max(),
+            rows.clone().min(),
+            rows.max(),
+        ) else {
+            return Err(String::from("the picture is not on screen"));
+        };
+        let (across, down) = (left.midpoint(right), top.midpoint(bottom));
+        for (side, x, y) in [
+            ("first column", left, down),
+            ("last column", right, down),
+            ("first row", across, top),
+            ("last row", across, bottom),
+        ] {
+            let pixel = shot.get_pixel(x, y);
+            if pixel[0] <= pixel[2] {
+                return Err(format!(
+                    "the picture's {side} is not drawn: the pixel at {x},{y} is {pixel:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn filled(self, shot: &RgbaImage, place: Place, colour: [u8; 3]) -> Result<(), String> {
+        shot.enumerate_pixels()
+            .find(|&(x, y, pixel)| self.holds(place, (x, y)) && !exactly(*pixel, colour))
+            .map_or(Ok(()), |(x, y, pixel)| {
+                Err(format!("the pixel at {x},{y} is {pixel:?}, not {colour:?}"))
+            })
+    }
+
+    fn drawn(self, shot: &RgbaImage, place: Place) -> usize {
+        shot.enumerate_pixels()
+            .filter(|&(x, y, pixel)| {
+                self.holds(place, (x, y)) && !exactly(*pixel, BACKGROUND) && !exactly(*pixel, PANEL)
+            })
+            .count()
+    }
+}
+
+fn differs(
+    before: &RgbaImage,
+    after: &RgbaImage,
+    painted: impl Fn((u32, u32)) -> Option<[u8; 3]>,
+) -> Option<String> {
+    if before.dimensions() != after.dimensions() {
+        return Some(String::from("the two screenshots differ in size"));
+    }
+    before
+        .enumerate_pixels()
+        .zip(after.pixels())
+        .find_map(|((x, y, old), new)| {
+            let wanted = painted((x, y)).unwrap_or([old[0], old[1], old[2]]);
+            (!exactly(*new, wanted))
+                .then(|| format!("the pixel at {x},{y} is {new:?}, not {wanted:?}"))
+        })
+}
+
+fn settled<T>(
+    page: &mut Page<'_>,
+    what: &str,
+    judge: impl Fn(RgbaImage) -> Result<T, String>,
+) -> Result<T, String> {
+    let started = Instant::now();
+    loop {
+        let session = page.session.clone();
+        let judged = judge(page.browser.screenshot(&session)?);
+        if judged.is_ok() || started.elapsed() > PATIENCE {
+            return judged.map_err(|error| format!("{what}: {error}"));
+        }
+        thread::sleep(STEP);
+    }
+}
+
+fn panelled(page: &mut Page<'_>, key: &'static str, place: Place) -> Result<(), String> {
+    page.key(&letter(key).down)?;
+    let (x, y, width, height) = place;
+    let shape = format!("background {x},{y} {width}x{height} 205020");
+    page.until_screen(&format!("the panel at {x},{y}"), |screen| {
+        screen.shapes.contains(&shape)
+    })
+    .map(drop)
+}
+
+fn covering(
+    page: &mut Page<'_>,
+    raster: Raster,
+    before: &RgbaImage,
+    (key, place): (&'static str, Place),
+) -> Result<usize, String> {
+    panelled(page, key, place)?;
+    let what = format!("the panel at {place:?} at scale {}", raster.scale);
+    settled(page, &what, |after| {
+        differs(before, &after, |at| {
+            raster.holds(place, at).then_some(PANEL)
+        })
+        .map_or(Ok(()), Err)
+    })?;
+    Ok(raster.drawn(before, place))
+}
+
+fn compared(page: &mut Page<'_>, raster: Raster) -> Result<usize, String> {
+    for (what, place, colour) in NARROW {
+        let what = format!("{what} at scale {}", raster.scale);
+        settled(page, &what, |shot| raster.filled(&shot, place, colour))?;
+    }
+    let what = format!("the ringed picture at scale {}", raster.scale);
+    settled(page, &what, |shot| raster.enclosed(&shot, RINGED))?;
+    let before = settled(page, "the uncovered pictures", |shot| {
+        PLACES
+            .iter()
+            .all(|place| raster.drawn(&shot, *place) > 0)
+            .then_some(shot)
+            .ok_or_else(|| String::from("a picture is not on screen"))
+    })?;
+    let mut hidden = 0;
+    for panel in PANELS {
+        let beneath = covering(page, raster, &before, panel)?;
+        if beneath == 0 {
+            return Err(format!("the panel at {:?} covers no picture", panel.1));
+        }
+        hidden += beneath;
+    }
+    let spilt = covering(page, raster, &before, FLUSH)?;
+    if spilt > 0 {
+        return Err(format!(
+            "{spilt} pixels of a picture are drawn past its last cell"
+        ));
+    }
+    fully(page, raster, &before)?;
+    Ok(hidden)
+}
+
+fn fully(page: &mut Page<'_>, raster: Raster, before: &RgbaImage) -> Result<(), String> {
+    let least = raster.drawn(before, PLACES[1]) / 2;
+    panelled(page, "f", FULL)?;
+    let what = format!("the panel over every picture at scale {}", raster.scale);
+    let covered = settled(page, &what, |shot| {
+        let beneath = raster.drawn(&shot, PLACES[2]);
+        let inside = raster.drawn(&shot, INSIDE);
+        if beneath == 0 && inside > least {
+            Ok(shot)
+        } else {
+            Err(format!(
+                "{beneath} pixels of a picture beneath the panel are drawn, and {inside} of the picture in it"
+            ))
+        }
+    })?;
+    page.key(&letter("c").down)?;
+    settled(page, "the pictures once the panel closed", |after| {
+        differs(before, &after, |_| None).map_or(Ok(()), Err)
+    })?;
+    panelled(page, "r", FULL)?;
+    settled(page, "the panel with nothing beneath it", |alone| {
+        differs(&alone, &covered, |_| None).map_or(Ok(()), Err)
+    })
+}
+
+fn reopened(page: &mut Page<'_>) -> Result<(), String> {
+    let uncovered = shown(
+        page,
+        "the six pictures to draw and the missing one to fail",
+        &UNCOVERED,
+    )?;
+    panelled(page, "f", FULL)?;
+    shown(
+        page,
+        "the hidden pictures to stay loaded beside the one in the panel",
+        &COVERED,
+    )?;
+    page.key(&letter("c").down)?;
+    let again = page.images("the pictures to be uncovered", |images| {
+        images.placed == uncovered.placed
+    })?;
+    if again == uncovered {
+        Ok(())
+    } else {
+        Err(format!(
+            "the uncovered pictures are not as they were: {again:?}"
+        ))
+    }
+}
+
+pub fn covered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
+    deployed(context)?;
+    let pictures = context.pictures;
+    let graphics = context.browser.graphics;
+    let url = context.server.address("?plugin=covered");
+    let mut notes = Vec::new();
+    for scale in SCALES {
+        pictures.reset();
+        pictures.answer("/pattern.png", Answer::body(blocks()?));
+        pictures.answer("/narrow.png", Answer::body(narrow()?));
+        pictures.answer("/ringed.png", Answer::body(ringed(scale)?));
+        pictures.answer("/gone.png", Answer::status(404));
+        let mut page = Page::scaled(context.browser, &url, WHOLE, scale)?;
+        approved(&mut page, "covered")?;
+        page.click()?;
+        reopened(&mut page)?;
+        let cell = page.pointer("the cell's size", |_| true)?.cell;
+        if graphics == Graphics::WebGl2 {
+            let hidden = compared(&mut page, Raster { cell, scale })?;
+            notes.push(format!(
+                "at scale {scale}, five panels hid {hidden} pixels of the pictures and changed none outside themselves, a narrow picture was drawn whole with what lies beneath beside it, and a picture's first and last rows and columns were drawn"
+            ));
+        }
+        requested_once(
+            pictures,
+            &["/pattern.png", "/narrow.png", "/ringed.png", "/gone.png"],
+        )?;
+        page.close()?;
+    }
+    if graphics == Graphics::WebGpu {
+        notes.push(String::from(
+            "the headless screenshot of a WebGPU canvas is blank; the cut pictures are checked in pixels under WebGL 2",
+        ));
+    }
+    Ok(notes)
 }

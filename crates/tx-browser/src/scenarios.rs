@@ -4,6 +4,7 @@ mod edges;
 mod links;
 mod pictures;
 mod react;
+mod seated;
 mod stopping;
 
 use std::{
@@ -65,6 +66,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "an outline and a frame show every edge in one line at each column and width, also beside a later background that covers part of them",
         edges::edged,
+    ),
+    (
+        "an outline lies on the outermost pixels of its node's own background at each column and width and at several device scales",
+        seated::seated,
     ),
     (
         "an image given one axis, the other or neither occupies a square until its picture loads and then the cells its proportions give, as on the desktop, and a missing picture shows its placeholder over a square, dark on the cursor bar",
@@ -182,6 +187,10 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
     (
         "a remote picture in nodes another plugin returns is judged and drawn by the screen's plugin",
         pictures::framed,
+    ),
+    (
+        "a panel drawn after pictures, one of them missing, hides them where it covers them and nowhere else, to the pixel and at several columns, widths and device scales, a picture inside the panel is drawn, a picture narrower than its cells is drawn whole with the background beneath beside it, and closing the panel shows every picture again without another request",
+        pictures::covered,
     ),
     (
         "F8 calls the stop handler of the plugin on screen and starts it afresh once the handler's write has landed",

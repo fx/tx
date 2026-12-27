@@ -83,6 +83,7 @@
 | 0110 | [Say Why a Face Is Held Back](changes/0110-say-why-a-face-is-held-back.md) | [Web Faces](specs/web-faces/) | complete | 0060, 0087, 0097, 0104 |
 | 0111 | [Limit an Update to the Named Items](changes/0111-limit-an-update-to-the-named-items.md) | [Updates](specs/updates/) | complete | 0058 |
 | 0112 | [Turn Off the Hover Highlight](changes/0112-turn-off-the-hover-highlight.md) | [UI](specs/ui/) | complete | 0062, 0069 |
+| 0113 | [Let a Background Hide Images](changes/0113-let-a-background-hide-images.md) | [UI](specs/ui/) | complete | 0061, 0072 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>
