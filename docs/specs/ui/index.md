@@ -781,7 +781,7 @@ The user selects with the primary button on any screen — a plugin's, a dialog 
 - Once known, a source's proportions MUST be kept for as long as the plugin runs, up to the bound [Plugin System: Initial Limits](../plugin-system/index.md#initial-limits) sets, so that an image that leaves the screen and comes back is laid out with them at once.
 - The picture MUST be drawn scaled to fit inside the cells the image occupies, with its proportions kept.
 - How large a picture is, and whether it has loaded, MUST NOT be told to the plugin: it is asked for a new description, and for nothing else.
-- The visible part of an image is the part of its area inside its containers and the screen. A background or a dialog drawn over an image, under [Drawing](#drawing), does not change what is visible of it: one hidden that way entirely is still a visible image.
+- The visible part of an image is the part of its area inside its containers and the screen. A background or a dialog drawn over an image, under [Drawing](#drawing), does not change what is visible of it: one hidden that way entirely is still a visible image. Where this section and [Remote Images](#remote-images) say that an image, its picture or its placeholder is drawn or shown, they say what is drawn for the image; how much of that appears on the screen is what [Drawing](#drawing) states.
 - An image MUST be loaded only while some part of it is visible. One cut off entirely is not loaded, and keeps the size it has until it is.
 - `svg` supplies vector markup inline. It MUST be drawn without access to anything outside the markup itself: an external reference inside it MUST NOT be fetched.
 - `src` names a file by a path relative to the plugin's entry, or an `https` address under [Remote Images](#remote-images). A path MUST resolve inside the plugin's marketplace after symbolic links are resolved; an absolute path, any other string with a scheme, or a path that leaves the marketplace MUST be refused, and MUST NOT be read or requested.
@@ -971,7 +971,7 @@ A plugin approved for `images` can show pictures from the network by naming thei
 
 - **GIVEN** a plugin approved for `images` on `https://img.example.com`, whose screen shows one image, of `https://img.example.com/cat.png`, with its picture drawn, and whose `key` handler lays a panel with a background over the whole image on one key and removes it on another
 - **WHEN** the user presses the two keys, on the desktop and in a browser
-- **THEN** nothing of the image is drawn while the panel is open, its picture is drawn once the panel is removed, and the server receives no further request
+- **THEN** nothing of the image appears on the screen while the panel is open, its picture appears there once the panel is removed, and the server receives no further request
 
 #### Scenario: A server that does not allow the page
 
