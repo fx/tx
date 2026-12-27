@@ -884,6 +884,22 @@ tx.mount({
       { type: "text", text: inside ? "inside zone" : "outside zone", hover: "zone", width: 12 },
       { type: "text", text: `seen ${seen.length} ${seen.slice(-2).join(" ")}` },
       { type: "text", text: `note ${note}` },
+      {
+        type: "row",
+        click: "beneath",
+        children: [
+          {
+            type: "row",
+            click: "quiet",
+            highlight: false,
+            children: [
+              { type: "text", text: " quiet " },
+              { type: "text", text: " nested ", click: "nested" },
+            ],
+          },
+          { type: "text", text: " beneath", grow: true },
+        ],
+      },
     ],
   }),
   key: (key: Key) => {

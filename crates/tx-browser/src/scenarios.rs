@@ -78,7 +78,7 @@ pub const SCENARIOS: &[(&str, Scenario)] = &[
         dialogs,
     ),
     (
-        "the pointer clicks, double-clicks and hovers and the wheel turns through the nodes that ask, under the pointing cursor and the highlight, the wheel in whole rows, never during approval or a dialog, and never as a key press",
+        "the pointer clicks, double-clicks and hovers and the wheel turns through the nodes that ask, under the pointing cursor and the highlight, which a target that turns it off goes without, the wheel in whole rows, never during approval or a dialog, and never as a key press",
         pointed,
     ),
     (
@@ -1331,6 +1331,26 @@ fn wheeling(
     ])
 }
 
+fn unlit(page: &mut Page<'_>, pointer: &Pointer, away: (f64, f64)) -> Result<String, String> {
+    let [quiet, nested, beneath] = [2, 9, 40].map(|column| pointer.at(column, 4));
+    page.mouse("mouseMoved", away, 0)?;
+    unpointed(page, "no highlight beside the targets")?;
+    page.mouse("mouseMoved", quiet, 0)?;
+    page.pointer(
+        "the pointing cursor and no highlight over quiet",
+        |pointer| pointer.highlight.is_none() && pointer.cursor == "pointer",
+    )?;
+    page.clicked(quiet, 1)?;
+    page.shows("seen 15 wheel:listx3 click:quietx1")?;
+    hovering(page, nested, "nested")?;
+    hovering(page, beneath, "beneath")?;
+    page.mouse("mouseMoved", away, 0)?;
+    unpointed(page, "no highlight beside the targets")?;
+    Ok(String::from(
+        "a target that turns its highlight off lit neither itself nor the target beneath it, kept the pointing cursor and took its click, and the target nested in it lit",
+    ))
+}
+
 fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
     let graphics = context.browser.graphics;
     let mut page = open(context, "?plugin=pointed", HEIGHT)?;
@@ -1429,6 +1449,7 @@ fn pointing(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         "nothing delivered while tx.select was open, and the first movement after it left the zone",
     ));
     notes.extend(wheeling(&mut page, [inner, row, away])?);
+    notes.push(unlit(&mut page, &pointer, away)?);
     page.close()?;
     Ok(notes)
 }
