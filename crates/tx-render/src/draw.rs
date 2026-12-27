@@ -471,7 +471,11 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
         .collect();
     elements.extend(frame.lines().iter().flat_map(|line| lines(line, metrics)));
     elements.extend(runs(frame).into_iter().map(|run| text(run, metrics)));
-    elements.extend(frame.images().iter().filter_map(|placement| {
+    let shown = frame
+        .images()
+        .iter()
+        .filter(|placement| !placement.shown.is_empty());
+    elements.extend(shown.filter_map(|placement| {
         image(placement, images.get(&request(placement, metrics)), metrics)
     }));
     elements.extend(frame.edges().iter().flat_map(|edge| edges(edge, metrics)));
@@ -480,12 +484,15 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
 
 #[cfg(test)]
 mod tests {
-    use gpui::{point, px};
+    use std::sync::Arc;
+
+    use gpui::{RenderImage, point, px};
     use tx_ui::{
-        Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
+        Cache, Color, Content, Node, Placement, Rect, Request, Size, Sizing, Source, State, Style,
+        Theme, layout,
     };
 
-    use super::{Metrics, Run, drawn, mask, patch, request, runs, units, within};
+    use super::{Metrics, Run, Shown, drawn, elements, mask, patch, request, runs, units, within};
     use crate::Cell;
 
     #[test]
@@ -714,6 +721,60 @@ mod tests {
         assert_eq!(sides(rect(34, 1, 20, 10), 1.0), [168.0, 200.0]);
         assert_eq!(sides(rect(0, 0, 20, 1), 1.33), [224.0, 27.0]);
         assert_eq!(sides(rect(0, 1, 20, 1), 1.33), [224.0, 26.0]);
+    }
+
+    #[test]
+    fn an_image_hidden_whole_adds_nothing_to_draw() {
+        let metrics = metrics(1.0);
+        let sized = |node: Node, width: u32| Node {
+            sizing: Sizing {
+                width: Some(width),
+                height: Some(2),
+                ..Sizing::default()
+            },
+            ..node
+        };
+        let source = Source::Svg(String::from("<svg/>"));
+        let pixels = image::RgbaImage::new(1, 1);
+        let picture = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+        let panel = |width: u32| {
+            sized(
+                Node::new(Content::Row {
+                    gap: 0,
+                    children: Vec::new(),
+                }),
+                width,
+            )
+            .styled(Style {
+                bg: Some(Color::new(0, 0xff, 0)),
+                ..Style::default()
+            })
+        };
+        let count = |state: State<Shown>, width: u32| {
+            let image = sized(Node::new(Content::Image(source.clone())), 6);
+            let frame = layout(
+                &Node::new(Content::Layer {
+                    children: vec![image, panel(width)],
+                }),
+                Size {
+                    columns: 10,
+                    rows: 3,
+                },
+                &Theme::DEFAULT,
+            );
+            let wanted = request(&frame.images()[0], metrics);
+            let mut images = Cache::default();
+            images.want(std::slice::from_ref(&wanted));
+            images.put(&wanted, state);
+            elements(&frame, &images, metrics).len()
+        };
+        for (covered, elements) in [(5, 2), (6, 1)] {
+            assert_eq!(count(State::Failed, covered), elements);
+            assert_eq!(
+                count(State::Ready(Some(Arc::clone(&picture))), covered),
+                elements
+            );
+        }
     }
 
     #[test]
