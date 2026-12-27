@@ -21,12 +21,32 @@ pub struct Metrics {
 }
 
 impl Metrics {
+    fn snapped(self, length: f32) -> Pixels {
+        px((length * self.scale - 0.5).ceil() / self.scale)
+    }
+
+    fn half(self) -> Pixels {
+        self.snapped(self.cell.width / 2.0)
+    }
+
+    fn middle(self) -> Pixels {
+        self.snapped(self.cell.height / 2.0)
+    }
+
     fn left(self, cells: u32) -> Pixels {
-        px(units(cells) * self.cell.width)
+        self.snapped(units(cells) * self.cell.width)
     }
 
     fn top(self, cells: u32) -> Pixels {
-        px(units(cells) * self.cell.height)
+        self.snapped(units(cells) * self.cell.height)
+    }
+
+    fn width(self, rect: Rect) -> Pixels {
+        self.left(rect.right()) - self.left(rect.x)
+    }
+
+    fn height(self, rect: Rect) -> Pixels {
+        self.top(rect.bottom()) - self.top(rect.y)
     }
 }
 
@@ -119,8 +139,8 @@ fn placed(metrics: Metrics, rect: Rect) -> Div {
         .absolute()
         .left(metrics.left(rect.x))
         .top(metrics.top(rect.y))
-        .w(metrics.left(rect.width))
-        .h(metrics.top(rect.height))
+        .w(metrics.width(rect))
+        .h(metrics.height(rect))
 }
 
 fn rounded(element: Div, corners: Corners, radius: Pixels) -> Div {
@@ -195,24 +215,28 @@ pub fn selected(cells: Rect, metrics: Metrics, theme: &Theme) -> AnyElement {
 
 fn within(rect: Rect, shown: Rect, metrics: Metrics) -> (Pixels, Pixels) {
     (
-        -metrics.left(shown.x.saturating_sub(rect.x)),
-        -metrics.top(shown.y.saturating_sub(rect.y)),
+        metrics.left(rect.x) - metrics.left(shown.x),
+        metrics.top(rect.y) - metrics.top(shown.y),
     )
 }
 
 fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
     let (left, top) = within(line.rect, shown, metrics);
-    let half = px(metrics.cell.width / 2.0);
-    let middle = px(metrics.cell.height / 2.0);
+    let (half, middle) = (metrics.half(), metrics.middle());
     let colour = rgb(line.colour.rgb());
     let drawn = div().absolute();
+    let joined = Rect {
+        width: line.rect.width.saturating_sub(1),
+        height: line.rect.height.saturating_sub(1),
+        ..line.rect
+    };
     match line.stroke {
         Stroke::Frame => rounded(
             drawn
                 .left(left + half)
                 .top(top + middle)
-                .w(metrics.left(line.rect.width.saturating_sub(1)))
-                .h(metrics.top(line.rect.height.saturating_sub(1)))
+                .w(metrics.width(joined))
+                .h(metrics.height(joined))
                 .border_1()
                 .border_color(colour),
             line.corners,
@@ -221,14 +245,14 @@ fn stroke(line: &Line, shown: Rect, metrics: Metrics) -> Div {
         Stroke::Across => drawn
             .left(left)
             .top(top + middle)
-            .w(metrics.left(line.rect.width))
+            .w(metrics.width(line.rect))
             .h(px(1.0))
             .bg(colour),
         Stroke::Down => drawn
             .left(left + half)
             .top(top)
             .w(px(1.0))
-            .h(metrics.top(line.rect.height))
+            .h(metrics.height(line.rect))
             .bg(colour),
     }
 }
@@ -250,8 +274,8 @@ fn edges(edge: &Edge, metrics: Metrics) -> impl Iterator<Item = AnyElement> {
                 .absolute()
                 .left(left)
                 .top(top)
-                .w(metrics.left(edge.rect.width))
-                .h(metrics.top(edge.rect.height))
+                .w(metrics.width(edge.rect))
+                .h(metrics.height(edge.rect))
                 .border_1()
                 .border_color(rgb(edge.colour.rgb())),
             edge.corners,
@@ -363,7 +387,7 @@ mod tests {
         Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
     };
 
-    use super::{Metrics, Run, request, runs};
+    use super::{Metrics, Run, request, runs, within};
     use crate::Cell;
 
     #[test]
@@ -399,6 +423,50 @@ mod tests {
             request(&placement(png.clone(), false), metrics),
             request(&placement(png, true), metrics)
         );
+    }
+
+    const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+    fn metrics(scale: f32) -> Metrics {
+        Metrics {
+            cell: Cell::new(Some(8.43), 14.0, 20.0),
+            scale,
+        }
+    }
+
+    fn device(length: gpui::Pixels, metrics: Metrics) -> f32 {
+        let device = f32::from(length) * metrics.scale;
+        (device.abs() - 0.5).ceil().copysign(device)
+    }
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn every_piece_of_a_line_draws_it_through_the_same_device_pixels() {
+        let whole = rect(0, 0, 90, 90);
+        for scale in SCALES {
+            let metrics = metrics(scale);
+            for cell in 0..90 {
+                let (left, top) = within(whole, rect(cell, cell, 1, 1), metrics);
+                let across = device(left + metrics.half(), metrics);
+                let down = device(top + metrics.middle(), metrics);
+                assert_eq!(
+                    [
+                        across + device(metrics.left(cell), metrics),
+                        down + device(metrics.top(cell), metrics),
+                    ],
+                    [metrics.half(), metrics.middle()].map(|length| device(length, metrics)),
+                    "{cell} at {scale}"
+                );
+            }
+        }
     }
 
     #[test]
