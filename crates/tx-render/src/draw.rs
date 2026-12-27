@@ -330,7 +330,10 @@ fn drawn(placement: &Placement, metrics: Metrics) -> Bounds<Pixels> {
     let area = placement.area;
     Bounds {
         origin: point(metrics.left(area.x), metrics.top(area.y)),
-        size: size(metrics.left(area.width), metrics.top(area.height)),
+        size: size(
+            metrics.left(area.width).min(metrics.width(area)),
+            metrics.top(area.height).min(metrics.height(area)),
+        ),
     }
 }
 
@@ -477,12 +480,12 @@ pub fn elements(frame: &Frame, images: &Cache<Shown>, metrics: Metrics) -> Vec<A
 
 #[cfg(test)]
 mod tests {
-    use gpui::{px, size};
+    use gpui::{point, px};
     use tx_ui::{
         Color, Content, Node, Placement, Rect, Request, Size, Source, Style, Theme, layout,
     };
 
-    use super::{Metrics, Run, drawn, mask, patch, request, runs, within};
+    use super::{Metrics, Run, drawn, mask, patch, request, runs, units, within};
     use crate::Cell;
 
     #[test]
@@ -521,7 +524,7 @@ mod tests {
         );
     }
 
-    const SCALES: [f32; 5] = [1.0, 1.2, 1.25, 1.5, 2.0];
+    const SCALES: [f32; 6] = [1.0, 1.2, 1.25, 1.33, 1.5, 2.0];
 
     fn metrics(scale: f32) -> Metrics {
         Metrics {
@@ -663,23 +666,54 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_a_pixel_wider_than_its_cells_is_clipped_at_their_edge() {
-        let metrics = metrics(1.0);
-        let area = rect(34, 1, 20, 10);
-        let placement = cut(area, vec![area]);
-        assert_eq!(device(drawn(&placement, metrics).right(), metrics), 456.0);
-        assert_eq!(device(metrics.left(54), metrics), 455.0);
-        assert_eq!(sides(&placement, metrics), [[287.0, 20.0, 455.0, 220.0]]);
+    fn a_picture_is_fitted_inside_its_cells_and_never_past_the_size_it_was_made_for() {
+        for scale in SCALES {
+            let metrics = metrics(scale);
+            let made = |cells: u32, length: f32| device(px(units(cells) * length), metrics);
+            for at in 0..200 {
+                for cells in 1..60 {
+                    let area = rect(at, at, cells, cells);
+                    let whole = drawn(&cut(area, Vec::new()), metrics);
+                    assert_eq!(
+                        whole.origin,
+                        point(metrics.left(at), metrics.top(at)),
+                        "{area}"
+                    );
+                    let span = |near: u32, far: u32, edge: fn(Metrics, u32) -> gpui::Pixels| {
+                        device(edge(metrics, far), metrics) - device(edge(metrics, near), metrics)
+                    };
+                    assert_eq!(
+                        [whole.size.width, whole.size.height].map(|side| device(side, metrics)),
+                        [
+                            made(cells, metrics.cell.width).min(span(
+                                at,
+                                area.right(),
+                                Metrics::left
+                            )),
+                            made(cells, metrics.cell.height).min(span(
+                                at,
+                                area.bottom(),
+                                Metrics::top
+                            )),
+                        ],
+                        "{area} at {scale}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
-    fn a_picture_keeps_its_drawn_size_at_every_column() {
-        let metrics = metrics(1.0);
-        for x in 0..200 {
-            let whole = drawn(&cut(rect(x, 0, 20, 10), Vec::new()), metrics);
-            assert_eq!(whole.left(), metrics.left(x), "{x}");
-            assert_eq!(whole.size, size(px(169.0), px(200.0)), "{x}");
-        }
+    fn a_picture_shrinks_by_a_pixel_only_where_its_cells_are_one_short() {
+        let sides = |area: Rect, scale: f32| {
+            let metrics = metrics(scale);
+            let whole = drawn(&cut(area, Vec::new()), metrics);
+            [whole.size.width, whole.size.height].map(|side| device(side, metrics))
+        };
+        assert_eq!(sides(rect(33, 1, 20, 10), 1.0), [169.0, 200.0]);
+        assert_eq!(sides(rect(34, 1, 20, 10), 1.0), [168.0, 200.0]);
+        assert_eq!(sides(rect(0, 0, 20, 1), 1.33), [224.0, 27.0]);
+        assert_eq!(sides(rect(0, 1, 20, 1), 1.33), [224.0, 26.0]);
     }
 
     #[test]

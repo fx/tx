@@ -9,7 +9,7 @@ use tx_loopback::{Answer, Loopback, Pace};
 
 use super::{BACKGROUND, Context, TALL, displays, exactly, function, letter, open, pictured};
 use crate::{
-    browser::{Graphics, HEIGHT},
+    browser::Graphics,
     fixtures::{self, Origins},
     page::{Images, Page},
 };
@@ -408,7 +408,10 @@ pub fn framed(context: &mut Context<'_>) -> Result<Vec<String>, String> {
 }
 
 const PANEL: [u8; 3] = [0x20, 0x50, 0x20];
-const SCALES: [f64; 4] = [1.0, 1.2, 1.25, 1.5];
+const SCALES: [f64; 5] = [1.0, 1.2, 1.25, 1.33, 1.5];
+const CELL: (f64, f64) = (8.43, 20.0);
+const WHOLE: u32 = 500;
+const RINGED: Place = (34, 16, 20, 1);
 const PLACES: [Place; 5] = [
     (1, 1, 11, 5),
     (15, 2, 17, 8),
@@ -416,13 +419,22 @@ const PLACES: [Place; 5] = [
     (63, 3, 9, 4),
     (74, 3, 12, 4),
 ];
-const UNCOVERED: [&str; 6] = ["drawn", "drawn", "drawn", "drawn", "placeholder", "drawn"];
-const COVERED: [&str; 7] = [
+const UNCOVERED: [&str; 7] = [
     "drawn",
     "drawn",
     "drawn",
     "drawn",
     "placeholder",
+    "drawn",
+    "drawn",
+];
+const COVERED: [&str; 8] = [
+    "drawn",
+    "drawn",
+    "drawn",
+    "drawn",
+    "placeholder",
+    "drawn",
     "drawn",
     "drawn",
 ];
@@ -478,6 +490,25 @@ fn narrow() -> Result<Vec<u8>, String> {
     Ok(bytes.into_inner())
 }
 
+fn ringed(scale: f64) -> Result<Vec<u8>, String> {
+    let side = |cells: u16, length: f64| {
+        let wanted = f64::from(cells) * length * scale;
+        (1..=1000)
+            .find(|side| f64::from(*side) >= wanted - 0.5)
+            .unwrap_or(1)
+    };
+    let (width, height) = (side(RINGED.2, CELL.0), side(RINGED.3, CELL.1));
+    let mut bytes = Cursor::new(Vec::new());
+    RgbaImage::from_fn(width, height, |x, y| {
+        let ring = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+        let [red, green, blue] = if ring { FOOT } else { BODY };
+        Rgba([red, green, blue, 255])
+    })
+    .write_to(&mut bytes, ImageFormat::Png)
+    .map_err(|error| error.to_string())?;
+    Ok(bytes.into_inner())
+}
+
 #[derive(Clone, Copy)]
 struct Raster {
     cell: (f64, f64),
@@ -492,6 +523,39 @@ impl Raster {
             && x < edge(left + width, self.cell.0)
             && y >= edge(top, self.cell.1)
             && y < edge(top + height, self.cell.1)
+    }
+
+    fn enclosed(self, shot: &RgbaImage, place: Place) -> Result<(), String> {
+        let lit: Vec<(u32, u32)> = shot
+            .enumerate_pixels()
+            .filter(|&(x, y, pixel)| self.holds(place, (x, y)) && !exactly(*pixel, BACKGROUND))
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        let columns = lit.iter().map(|(x, _)| *x);
+        let rows = lit.iter().map(|(_, y)| *y);
+        let (Some(left), Some(right), Some(top), Some(bottom)) = (
+            columns.clone().min(),
+            columns.max(),
+            rows.clone().min(),
+            rows.max(),
+        ) else {
+            return Err(String::from("the picture is not on screen"));
+        };
+        let (across, down) = (left.midpoint(right), top.midpoint(bottom));
+        for (side, x, y) in [
+            ("first column", left, down),
+            ("last column", right, down),
+            ("first row", across, top),
+            ("last row", across, bottom),
+        ] {
+            let pixel = shot.get_pixel(x, y);
+            if pixel[0] <= pixel[2] {
+                return Err(format!(
+                    "the picture's {side} is not drawn: the pixel at {x},{y} is {pixel:?}"
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn filled(self, shot: &RgbaImage, place: Place, colour: [u8; 3]) -> Result<(), String> {
@@ -577,6 +641,8 @@ fn compared(page: &mut Page<'_>, raster: Raster) -> Result<usize, String> {
         let what = format!("{what} at scale {}", raster.scale);
         settled(page, &what, |shot| raster.filled(&shot, place, colour))?;
     }
+    let what = format!("the ringed picture at scale {}", raster.scale);
+    settled(page, &what, |shot| raster.enclosed(&shot, RINGED))?;
     let before = settled(page, "the uncovered pictures", |shot| {
         PLACES
             .iter()
@@ -630,7 +696,7 @@ fn fully(page: &mut Page<'_>, raster: Raster, before: &RgbaImage) -> Result<(), 
 fn reopened(page: &mut Page<'_>) -> Result<(), String> {
     let uncovered = shown(
         page,
-        "the five pictures to draw and the missing one to fail",
+        "the six pictures to draw and the missing one to fail",
         &UNCOVERED,
     )?;
     panelled(page, "f", FULL)?;
@@ -662,8 +728,9 @@ pub fn covered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         pictures.reset();
         pictures.answer("/pattern.png", Answer::body(blocks()?));
         pictures.answer("/narrow.png", Answer::body(narrow()?));
+        pictures.answer("/ringed.png", Answer::body(ringed(scale)?));
         pictures.answer("/gone.png", Answer::status(404));
-        let mut page = Page::scaled(context.browser, &url, HEIGHT, scale)?;
+        let mut page = Page::scaled(context.browser, &url, WHOLE, scale)?;
         approved(&mut page, "covered")?;
         page.click()?;
         reopened(&mut page)?;
@@ -671,10 +738,13 @@ pub fn covered(context: &mut Context<'_>) -> Result<Vec<String>, String> {
         if graphics == Graphics::WebGl2 {
             let hidden = compared(&mut page, Raster { cell, scale })?;
             notes.push(format!(
-                "at scale {scale}, five panels hid {hidden} pixels of the pictures and changed none outside themselves, and a narrow picture was drawn whole with what lies beneath beside it"
+                "at scale {scale}, five panels hid {hidden} pixels of the pictures and changed none outside themselves, a narrow picture was drawn whole with what lies beneath beside it, and a picture's first and last rows and columns were drawn"
             ));
         }
-        requested_once(pictures, &["/pattern.png", "/narrow.png", "/gone.png"])?;
+        requested_once(
+            pictures,
+            &["/pattern.png", "/narrow.png", "/ringed.png", "/gone.png"],
+        )?;
         page.close()?;
     }
     if graphics == Graphics::WebGpu {

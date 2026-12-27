@@ -713,6 +713,7 @@ tx.mount({
       children: [
         { type: "text", text: "covered" },
         ...(open === "r" ? [] : beneath),
+        at(34, 16, image(20, 1, "ringed")),
         ...(shown === undefined ? [] : [shown]),
       ],
     };
