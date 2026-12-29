@@ -233,7 +233,9 @@ pub(crate) async fn process(
 
 #[cfg(test)]
 mod tests {
-    use super::{Gate, Sizes, large_total, large_value, pending, process, stored, written};
+    use super::{
+        Gate, Sizes, large_total, large_value, long_key, pending, process, stored, written,
+    };
     use crate::{Grant, Target, block_on};
 
     #[test]
@@ -247,6 +249,7 @@ mod tests {
         };
         assert_eq!(written(2, value).expect("a full value")(held), Ok(()));
         assert_eq!(written(2, value + 1).err(), Some(large_value(value + 1)));
+        assert_eq!(written(81, value).err(), Some(long_key(81)));
         assert_eq!(
             written(3, value).expect("a full value")(held),
             Err(large_total(total + 1))
