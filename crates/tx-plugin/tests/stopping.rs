@@ -1006,12 +1006,22 @@ fn a_reload_leaves_another_plugins_run_alone() {
 #[test]
 fn a_write_refused_while_stopping_changes_nothing() {
     let world = world();
-    let plugin = world.plugin(
+    let mut plugin = world.plugin(
         "notes",
         &screen(
-            "async () => { for (const [key, value] of [[\"draft\".padEnd(81), \"x\"], [\"broken\", \"y\"], [\"note\", \"new\"]]) { try { await tx.storage.write(key, value); } catch (error) { await tx.storage.write(`${key.trimEnd()}-refused`, true); } } }",
+            "async () => { for (const [key, value] of [[\"draft\", \"x\".repeat(1024 * 1024 - 1)], [\"broken\", \"y\"], [\"note\", \"new\"]]) { try { await tx.storage.write(key, value); } catch (error) { await tx.storage.write(`${key}-refused`, true); } } }",
         ),
     );
+    plugin.grant.storage_bounds.value = 1024 * 1024;
+    world
+        .log
+        .values
+        .lock()
+        .expect("storage is available")
+        .insert(
+            (String::from("tools/notes"), String::from("draft")),
+            String::from("\"old\""),
+        );
     let unapproved = Plugin {
         grant: Grant::default(),
         ..world.plugin(
@@ -1032,7 +1042,10 @@ fn a_write_refused_while_stopping_changes_nothing() {
     let _unapproved = world.start(&unapproved);
     world.stopping.quit(None);
     assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
-    assert_eq!(world.stored("notes", &format!("{:81}", "draft")), None);
+    assert_eq!(
+        world.stored("notes", "draft"),
+        Some(String::from("\"old\""))
+    );
     assert_eq!(world.stored("notes", "broken"), None);
     assert_eq!(world.stored("notes", "note"), Some(String::from("\"new\"")));
     assert_eq!(
