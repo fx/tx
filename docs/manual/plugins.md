@@ -755,9 +755,9 @@ These are the current limits; they may be tuned.
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised; a larger paste is dropped |
 | One stored key | 80 bytes of UTF-8 |
-| One stored value | 4 MiB, as stored |
+| One stored value | 128 MiB, as stored |
 | Keys one plugin stores | 10,000 |
-| Everything one plugin stores | 64 MiB, its keys and its values as stored |
+| Everything one plugin stores | 512 MiB, its keys and its values as stored |
 | One image file | 8 MiB |
 | One file read from a marketplace | 8 MiB |
 | One remote image | An address of 2,048 characters, and 8 MiB received |
@@ -1035,7 +1035,9 @@ interface Storage {
 
 `read` resolves with the stored value or `undefined`. `write` replaces the value under the key. `remove` deletes it and resolves whether or not it existed. `list` resolves with every key the plugin has a value under, sorted by Unicode code point, or with only the keys that begin with `prefix` when you give one; an empty prefix lists every key. A key is any string, compared exactly, except that a key or prefix holding an unpaired UTF-16 surrogate makes the call reject without reading, listing or changing anything, since it has no UTF-8 form. A value must be plain data JSON represents exactly — `null`, booleans, finite numbers, strings, and arrays and plain objects of these — and anything else (`undefined`, a function, a class instance, `NaN`, a structure that contains itself) makes `write` reject without changing anything.
 
-One plugin may hold 10,000 keys of at most 80 bytes of UTF-8 each, a value of at most 4 MiB, and 64 MiB in all, measured as the length of every key and every value as stored, added up ([Bounds and failures](#bounds-and-failures)). A write that would pass any of these rejects without changing anything; a removal always succeeds, so a plugin over a bound can always shrink back under it. `tx` stores a value as compact JSON, so a value it wrote counts as its compact JSON and a value you wrote by hand counts as you wrote it. A write is measured as if it had already replaced the value under its key.
+One plugin may hold 10,000 keys of at most 80 bytes of UTF-8 each, a value of at most 128 MiB, and 512 MiB in all, measured as the length of every key and every value as stored, added up ([Bounds and failures](#bounds-and-failures)). A write that would pass any of these rejects without changing anything; a removal always succeeds, so a plugin over a bound can always shrink back under it. `tx` stores a value as compact JSON, so a value it wrote counts as its compact JSON and a value you wrote by hand counts as you wrote it. A write is measured as if it had already replaced the value under its key.
+
+The storage bounds are fixed. Reading or writing a value can take several times its stored size in memory. For example, on the desktop, a plugin with a [memory bound](#memory-and-response-bounds) of 512 MiB could read or write a 128 MiB JSON string in isolation. Many small objects or another copy of the document in memory can take more. Test with your own data. A large operation can pause the screen or run past the [time allowed for stopping](#stopping), so save as you go. A disk or browser quota can also run out before the storage bound.
 
 Each plugin has its own storage, keyed by its marketplace's name and its own name. It cannot see another plugin's values, in its own marketplace or another, nor anything of `tx`'s. The values are the same for its screen and its command. On the desktop they live in the [data directory](#the-data-directory) under `storage/<marketplace>/<plugin>`, one file per key holding that key's value as JSON, where you may read and edit them. A key's file is named by the key escaped, followed by `.json`: every byte of the key's UTF-8 that is not an ASCII letter, an ASCII digit, `-` or `_` is written as `%` and two uppercase hexadecimal digits. So `settings` is `settings.json`, `chat/2026-12-14` is `chat%2F2026-12-14.json`, and the empty key is `.json`:
 
@@ -2922,7 +2924,7 @@ tx.command((invocation: Invocation): number => {
 | `registrations<Config>("@fx/tx/config")` | `tx.storage`, after declaring `"storage": true` and its approval. |
 | `define(key, isValid)` | None. Validate what you read in your own code. |
 | `read(key)`, `write(key, value)` | `tx.storage.read(key)`, `tx.storage.write(key, value)`, plus `tx.storage.remove(key)` and `tx.storage.list(prefix?)`. Values are JSON plain data, one file per key. |
-| One document shared by every plugin's keys, at the top level | One file per key under `storage/<marketplace>/<plugin>` in the data directory, and a plugin can reach only its own; `config.json` holds only what `tx` keeps. At most 64 MiB per plugin. |
+| One document shared by every plugin's keys, at the top level | One file per key under `storage/<marketplace>/<plugin>` in the data directory, and a plugin can reach only its own; `config.json` holds only what `tx` keeps. At most 512 MiB per plugin. |
 
 ### Theme and theme overrides
 

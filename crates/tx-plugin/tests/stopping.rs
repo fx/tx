@@ -1009,7 +1009,7 @@ fn a_write_refused_while_stopping_changes_nothing() {
     let plugin = world.plugin(
         "notes",
         &screen(
-            "async () => { for (const [key, value] of [[\"draft\", \"x\".repeat(4 * 1024 * 1024)], [\"broken\", \"y\"], [\"note\", \"new\"]]) { try { await tx.storage.write(key, value); } catch (error) { await tx.storage.write(`${key}-refused`, true); } } }",
+            "async () => { for (const [key, value] of [[\"draft\".padEnd(81), \"x\"], [\"broken\", \"y\"], [\"note\", \"new\"]]) { try { await tx.storage.write(key, value); } catch (error) { await tx.storage.write(`${key.trimEnd()}-refused`, true); } } }",
         ),
     );
     let unapproved = Plugin {
@@ -1032,7 +1032,7 @@ fn a_write_refused_while_stopping_changes_nothing() {
     let _unapproved = world.start(&unapproved);
     world.stopping.quit(None);
     assert_eq!(world.settle(Some(&plugin)), Halted::Quit);
-    assert_eq!(world.stored("notes", "draft"), None);
+    assert_eq!(world.stored("notes", &format!("{:81}", "draft")), None);
     assert_eq!(world.stored("notes", "broken"), None);
     assert_eq!(world.stored("notes", "note"), Some(String::from("\"new\"")));
     assert_eq!(

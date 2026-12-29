@@ -905,3 +905,10 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0061", "0072"]
+  - id: "0114"
+    name: raise-plugin-storage-bounds
+    path: changes/0114-raise-plugin-storage-bounds.md
+    description: Allow a plugin to keep a 128 MiB document under one key and up to 512 MiB of keys and values in all
+    spec: config
+    status: complete
+    depends_on: ["0064"]

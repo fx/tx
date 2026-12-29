@@ -1800,7 +1800,7 @@ These are starting values, most of them taken from the prototype. They are desig
 | One clipboard write | 1 MiB |
 | One paste delivered to a screen | 1 MiB, in UTF-8 once normalised, per [UI: Paste](../ui/index.md#paste) |
 | One link address | 2,048 characters of its serialisation, per [UI: Links](../ui/index.md#links) |
-| Values one plugin stores | A key of 80 bytes, a value of 4 MiB, 10,000 keys and 64 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
+| Values one plugin stores | A key of 80 bytes, a value of 128 MiB, 10,000 keys and 512 MiB in all, per [Config: The Bounds](../config/index.md#the-bounds) |
 | One asset | 8 MiB |
 | One file read from a marketplace | 8 MiB |
 | One `fetch` response | 4 MiB, unless the plugin declares `response` under [Capabilities](#capabilities), from 1 to 256 MiB and at most a quarter of its memory bound |
@@ -1981,3 +1981,4 @@ A version pin is kept with its checkout, so it lives and dies with the marketpla
 | 2026-12-26 | Approving a widened provider records for the plugins that use it only what the request showed, for `uses` as for `webUses` | — |
 | 2026-12-26 | Once a request's body has ended, the host looks whether the client has left before it takes up an answer, and sends nothing to one that has | — |
 | 2026-12-26 | `tx.marketplaces.list()` tells in `blocked` why a plugin that does not wait for its own approval would not run; the reason names the command that approves a withheld provider | [0110-say-why-a-face-is-held-back](../../changes/0110-say-why-a-face-is-held-back.md) |
+| 2026-12-29 | Raise the storage bounds to 128 MiB for one value and 512 MiB for one plugin's keys and values together | [0114-raise-plugin-storage-bounds](../../changes/0114-raise-plugin-storage-bounds.md) |

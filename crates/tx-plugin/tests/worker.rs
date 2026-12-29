@@ -22,10 +22,7 @@ use tx_plugin::{
     Origins, Plugin, PluginInfo, Position, Posted, Reply, Script, Settlement, SpawnRequest, Target,
     block_on, listing, oversized_clipboard, unentered,
 };
-use tx_plugin::{
-    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
-    stored,
-};
+use tx_plugin::{Admit, KEYS_BOUND, Shelf, Shelving, Sizes, long_key, many_keys, stored};
 use url::Url;
 
 const VERSION: &str = "3.0.0-test";
@@ -4077,7 +4074,7 @@ fn on_the_web_a_browser_without_indexed_db_refuses_every_storage_call() {
 }
 
 #[test]
-fn on_the_web_a_bad_key_prefix_or_value_is_refused_before_indexed_db_is_looked_for() {
+fn on_the_web_a_bad_key_or_prefix_is_refused_before_indexed_db_is_looked_for() {
     let mut page = storing("tools/notes");
     *page.kept.absent.borrow_mut() = Some(String::from(
         "this browser offers no IndexedDB to keep values in",
@@ -4102,10 +4099,6 @@ fn on_the_web_a_bad_key_prefix_or_value_is_refused_before_indexed_db_is_looked_f
     assert_eq!(
         page.store(&json!(["write", "k".repeat(81), 1])),
         json!({ "error": long_key(81) })
-    );
-    assert_eq!(
-        page.store(&json!(["write", "k", "x".repeat(VALUE_BOUND)])),
-        json!({ "error": large_value(VALUE_BOUND + 2) })
     );
     assert!(page.kept.is_empty());
 }

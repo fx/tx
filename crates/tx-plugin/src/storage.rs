@@ -6,9 +6,9 @@ use tx_json::{Name, Object, minified};
 use crate::capability::{Delivery, Gate, Outcome, unprovided};
 
 pub const KEY_BOUND: usize = 80;
-pub const VALUE_BOUND: usize = 4 * 1024 * 1024;
+pub const VALUE_BOUND: usize = 128 * 1024 * 1024;
 pub const KEYS_BOUND: usize = 10_000;
-pub const TOTAL_BOUND: u64 = 64 * 1024 * 1024;
+pub const TOTAL_BOUND: u64 = 512 * 1024 * 1024;
 
 const MALFORMED: &str = "the plugin's storage request is malformed";
 
@@ -133,14 +133,13 @@ pub fn admit(key: usize, value: usize, sizes: Sizes) -> Result<(), String> {
     Ok(())
 }
 
-fn written(key: &str, value: &str) -> Result<Admit, String> {
-    if key.len() > KEY_BOUND {
-        return Err(long_key(key.len()));
+fn written(key: usize, value: usize) -> Result<Admit, String> {
+    if key > KEY_BOUND {
+        return Err(long_key(key));
     }
-    if value.len() > VALUE_BOUND {
-        return Err(large_value(value.len()));
+    if value > VALUE_BOUND {
+        return Err(large_value(value));
     }
-    let (key, value) = (key.len(), value.len());
     Ok(Box::new(move |sizes| admit(key, value, sizes)))
 }
 
@@ -158,7 +157,7 @@ fn validated(json: &str) -> Result<Request, String> {
         Stored::Read(key) => Request::Read(whole(member, &key, "key")?),
         Stored::Write(key, value) => {
             let key = whole(member, &key, "key")?;
-            let admit = written(&key, &value)?;
+            let admit = written(key.len(), value.len())?;
             Request::Write(key, value, admit)
         }
         Stored::Remove(key) => Request::Remove(whole(member, &key, "key")?),
@@ -216,5 +215,27 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
             keys.dedup();
             Ok(Delivery::value(json!(keys)))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sizes, large_total, large_value, written};
+
+    #[test]
+    fn a_full_value_fits_if_there_is_room_for_its_key_too() {
+        let value = 128 * 1024 * 1024;
+        let total = 512 * 1024 * 1024;
+        let held = Sizes {
+            keys: 3,
+            total: total - 128 * 1024 * 1024 - 2,
+            replaced: None,
+        };
+        assert_eq!(written(2, value).expect("a full value")(held), Ok(()));
+        assert_eq!(written(2, value + 1).err(), Some(large_value(value + 1)));
+        assert_eq!(
+            written(3, value).expect("a full value")(held),
+            Err(large_total(total + 1))
+        );
     }
 }
