@@ -281,7 +281,7 @@ const report = (label: string, work: Promise<string>): Promise<void> =>
       shown = `${label}: ${String(error)}`;
     },
   );
-const full = (): string => "\\".repeat(64 * 1024 * 1024 - 1);
+const full = (): string => "x".repeat(128 * 1024 * 1024 - 2);
 const keys = (listed: readonly string[]): string => (listed.length === 0 ? "none" : listed.join(","));
 tx.mount({
   view: () => ({ type: "col", children: (shown.match(/.{1,40}/gu) ?? []).map((text) => ({ type: "text", text })) }),
