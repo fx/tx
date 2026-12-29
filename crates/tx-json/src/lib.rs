@@ -87,10 +87,19 @@ impl<'a> Scan<'a> {
 
     fn string(&mut self) {
         self.at += 1;
-        while let Some(byte) = self.byte().filter(|byte| *byte != b'"') {
-            self.at += if byte == b'\\' { 2 } else { 1 };
+        while let Some(end) = self.text[self.at..].find('"') {
+            let before = &self.text[self.at..self.at + end];
+            self.at += end + 1;
+            let slashes = before
+                .bytes()
+                .rev()
+                .take_while(|&byte| byte == b'\\')
+                .count();
+            if slashes.is_multiple_of(2) {
+                return;
+            }
         }
-        self.at += 1;
+        self.at = self.text.len();
     }
 
     fn nested(&mut self) {
@@ -248,28 +257,22 @@ impl Object {
     }
 }
 
-fn quoted(chars: &mut impl Iterator<Item = char>, into: &mut String) {
-    into.push('"');
-    let mut escaped = false;
-    for next in chars.by_ref() {
-        into.push(next);
-        if next == '"' && !escaped {
-            break;
-        }
-        escaped = next == '\\' && !escaped;
-    }
-}
-
 #[must_use]
 pub fn minified(raw: &str) -> String {
+    let mut scan = Scan { text: raw, at: 0 };
+    let mut from = 0;
     let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(next) = chars.next() {
-        match next {
-            '"' => quoted(&mut chars, &mut out),
-            ' ' | '\t' | '\n' | '\r' => {}
-            _ => out.push(next),
+    while let Some(byte) = scan.byte() {
+        match byte {
+            b'"' => scan.string(),
+            b' ' | b'\t' | b'\n' | b'\r' => {
+                out.push_str(scan.since(from));
+                scan.space();
+                from = scan.at;
+            }
+            _ => scan.at += 1,
         }
     }
+    out.push_str(scan.since(from));
     out
 }

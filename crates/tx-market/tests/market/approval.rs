@@ -1022,3 +1022,64 @@ fn a_browser_module_is_shown_beside_what_needs_approval_and_never_recorded() {
         expected
     );
 }
+
+#[test]
+fn storage_bounds_keep_legacy_approval_and_mark_each_increase() {
+    let legacy = parsed(&declaring(r#"{"storage": true}"#));
+    let mut record = Record::default();
+    request("tools", &legacy, &Record::default()).grant(&mut record);
+    let text = record.to_text();
+    assert_eq!(Record::parse(text.as_bytes()), Ok(record.clone()));
+    assert_eq!(standing(&legacy, 0, &record), Standing::Granted);
+    for storage in ["{}", r#"{"value": 1, "total": 2}"#] {
+        let manifest = parsed(&declaring(&format!(r#"{{"storage": {storage}}}"#)));
+        assert_eq!(standing(&manifest, 0, &record), Standing::Granted);
+        assert!(request("tools", &manifest, &record).is_empty());
+    }
+    let raised = parsed(&declaring(r#"{"storage": {"value": 128, "total": 256}}"#));
+    assert_eq!(standing(&raised, 0, &record), Standing::Withheld);
+    let asked = request("tools", &raised, &record);
+    assert!(
+        asked
+            .text()
+            .contains(&"    storage value: up to 128 MiB (new)".to_owned())
+    );
+    assert!(
+        asked
+            .text()
+            .contains(&"    storage total: up to 256 MiB (new)".to_owned())
+    );
+    asked.grant(&mut record);
+    assert_eq!(
+        Record::parse(record.to_text().as_bytes()),
+        Ok(record.clone())
+    );
+    assert_eq!(standing(&raised, 0, &record), Standing::Granted);
+    let higher = parsed(&declaring(r#"{"storage": {"value": 128, "total": 512}}"#));
+    assert_eq!(standing(&higher, 0, &record), Standing::Withheld);
+    let text = request("tools", &higher, &record).text();
+    assert!(text.contains(&"    storage value: up to 128 MiB".to_owned()));
+    assert!(text.contains(&"    storage total: up to 512 MiB (new)".to_owned()));
+}
+
+#[test]
+fn storage_bounds_validate_the_effective_pair_and_each_member() {
+    for (storage, field) in [
+        ("false", "capabilities.storage:"),
+        ("1", "capabilities.storage:"),
+        (r#"{"other": 1}"#, "capabilities.storage.other:"),
+        (r#"{"value": 0}"#, "capabilities.storage.value:"),
+        (
+            r#"{"value": 129, "total": 512}"#,
+            "capabilities.storage.value:",
+        ),
+        (r#"{"total": 513}"#, "capabilities.storage.total:"),
+        (r#"{"value": 1.5}"#, "capabilities.storage.value:"),
+        (r#"{"value": 64}"#, "capabilities.storage.value:"),
+        (r#"{"total": 4}"#, "capabilities.storage.value:"),
+    ] {
+        let input = declaring(&format!(r#"{{"storage": {storage}}}"#));
+        let error = Manifest::parse(input.as_bytes()).expect_err("invalid storage bounds");
+        assert!(error.to_string().contains(field), "{storage}: {error}");
+    }
+}

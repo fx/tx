@@ -19,6 +19,7 @@ interface Pending {
 }
 
 interface Link {
+  readonly decode: Makers["decode"];
   readonly ask: Ask;
   readonly copier: Copier;
   readonly pending: Map<number, Pending>;
@@ -198,6 +199,9 @@ const delivered = (link: Link, answer: Answer, kind: string): unknown => {
   if (link.library.tells(kind)) {
     return link.library.told(json);
   }
+  if (kind === "storage" && bytes !== undefined && link.decode !== undefined) {
+    return intrinsic.parse(link.decode(bytes));
+  }
   const value: unknown = intrinsic.parse(json);
   if (kind === "stream") {
     return link.fetching.opened(answer.id, value as object);
@@ -265,6 +269,7 @@ export const connect = (request: Ask, copier: Copier, makers: Makers): Connectio
   const fetching = makers.fetching(telling);
   const link: Link = {
     ask: request,
+    decode: makers.decode,
     copier,
     pending: new Map(),
     fetch: makers.sending(asking, genuine),

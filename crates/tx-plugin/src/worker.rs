@@ -105,8 +105,22 @@ impl Posted {
     }
 }
 
-fn asked(header: &str, bytes: Option<Vec<u8>>) -> Option<Asked> {
-    let header = serde_json::from_str::<Value>(header).ok()?;
+fn asked(mut header: String, bytes: Option<Vec<u8>>) -> Option<Asked> {
+    if let Some(rest) = header.strip_prefix("storage\n") {
+        let (id, body) = rest.split_once('\n')?;
+        if bytes.is_some() || body.is_empty() {
+            return None;
+        }
+        let id = serde_json::from_str::<u32>(id).ok()?;
+        header.replace_range(..header.len() - body.len(), "");
+        return Some(Asked {
+            id,
+            kind: String::from("storage"),
+            json: header,
+            bytes: None,
+        });
+    }
+    let header = serde_json::from_str::<Value>(&header).ok()?;
     let [id, kind, json] = header.as_array()?.as_slice() else {
         return None;
     };
@@ -490,15 +504,15 @@ impl Script {
     }
 
     #[must_use]
-    pub fn asked(header: &str, bytes: Option<Vec<u8>>) -> Answer {
-        asked(header, bytes).map_or_else(|| Answer::Failed(misunderstood()), Answer::Asked)
+    pub fn asked(header: impl Into<String>, bytes: Option<Vec<u8>>) -> Answer {
+        asked(header.into(), bytes).map_or_else(|| Answer::Failed(misunderstood()), Answer::Asked)
     }
 
     #[must_use]
     pub fn received(&self, posted: Posted, source: &str) -> Answer {
         match posted {
             Posted::Text(text) => self.answer(&text, source),
-            Posted::Request { header, bytes } => Self::asked(&header, bytes),
+            Posted::Request { header, bytes } => Self::asked(header, bytes),
             Posted::Unreadable => Answer::Failed(misunderstood()),
         }
     }

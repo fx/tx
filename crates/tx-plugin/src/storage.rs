@@ -6,9 +6,26 @@ use tx_json::{Name, Object, minified};
 use crate::capability::{Delivery, Gate, Outcome, unprovided};
 
 pub const KEY_BOUND: usize = 80;
-pub const VALUE_BOUND: usize = 4 * 1024 * 1024;
+const DEFAULT_VALUE: u32 = 4 * 1024 * 1024;
+pub const VALUE_BOUND: usize = DEFAULT_VALUE as usize;
 pub const KEYS_BOUND: usize = 10_000;
-pub const TOTAL_BOUND: u64 = 64 * 1024 * 1024;
+const DEFAULT_TOTAL: u32 = 64 * 1024 * 1024;
+pub const TOTAL_BOUND: u64 = DEFAULT_TOTAL as u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorageBounds {
+    pub value: u32,
+    pub total: u32,
+}
+
+impl Default for StorageBounds {
+    fn default() -> Self {
+        Self {
+            value: DEFAULT_VALUE,
+            total: DEFAULT_TOTAL,
+        }
+    }
+}
 
 const MALFORMED: &str = "the plugin's storage request is malformed";
 
@@ -38,7 +55,7 @@ pub trait Shelf {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Stored {
+pub(crate) enum Stored {
     Read(Name),
     Write(Name, String),
     Remove(Name),
@@ -73,7 +90,13 @@ fn parse(json: &str) -> Result<Stored, String> {
 
 #[must_use]
 pub fn alters(json: &str) -> bool {
-    matches!(parse(json), Ok(Stored::Write(..) | Stored::Remove(_)))
+    pending(json).0
+}
+
+pub(crate) fn pending(json: &str) -> (bool, Result<Stored, String>) {
+    let parsed = parse(json);
+    let alters = matches!(parsed, Ok(Stored::Write(..) | Stored::Remove(_)));
+    (alters, parsed)
 }
 
 fn whole(member: &str, name: &Name, what: &str) -> Result<String, String> {
@@ -98,9 +121,9 @@ pub fn long_key(length: usize) -> String {
 }
 
 #[must_use]
-pub fn large_value(length: usize) -> String {
+pub fn large_value(length: usize, bound: usize) -> String {
     format!(
-        "tx.storage.write is refused: a value is at most {VALUE_BOUND} bytes of JSON, and this one is {length}"
+        "tx.storage.write is refused: a value is at most {bound} bytes of JSON, and this one is {length}"
     )
 }
 
@@ -112,13 +135,13 @@ pub fn many_keys() -> String {
 }
 
 #[must_use]
-pub fn large_total(total: u64) -> String {
+pub fn large_total(total: u64, bound: u64) -> String {
     format!(
-        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than the {TOTAL_BOUND} bytes it may hold"
+        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than the {bound} bytes it may hold"
     )
 }
 
-pub fn admit(key: usize, value: usize, sizes: Sizes) -> Result<(), String> {
+pub fn admit(key: usize, value: usize, bound: u64, sizes: Sizes) -> Result<(), String> {
     let record = length(key).saturating_add(length(value));
     let total = sizes
         .total
@@ -127,21 +150,24 @@ pub fn admit(key: usize, value: usize, sizes: Sizes) -> Result<(), String> {
     if sizes.replaced.is_none() && sizes.keys >= KEYS_BOUND {
         return Err(many_keys());
     }
-    if total > TOTAL_BOUND {
-        return Err(large_total(total));
+    if total > bound {
+        return Err(large_total(total, bound));
     }
     Ok(())
 }
 
-fn written(key: &str, value: &str) -> Result<Admit, String> {
-    if key.len() > KEY_BOUND {
-        return Err(long_key(key.len()));
+fn written(
+    key: usize,
+    value: usize,
+    (value_bound, total_bound): (usize, u64),
+) -> Result<Admit, String> {
+    if key > KEY_BOUND {
+        return Err(long_key(key));
     }
-    if value.len() > VALUE_BOUND {
-        return Err(large_value(value.len()));
+    if value > value_bound {
+        return Err(large_value(value, value_bound));
     }
-    let (key, value) = (key.len(), value.len());
-    Ok(Box::new(move |sizes| admit(key, value, sizes)))
+    Ok(Box::new(move |sizes| admit(key, value, total_bound, sizes)))
 }
 
 enum Request {
@@ -151,14 +177,13 @@ enum Request {
     List(String),
 }
 
-fn validated(json: &str) -> Result<Request, String> {
-    let request = parse(json)?;
+fn validated(request: Stored, bounds: (usize, u64)) -> Result<Request, String> {
     let member = request.member();
     Ok(match request {
         Stored::Read(key) => Request::Read(whole(member, &key, "key")?),
         Stored::Write(key, value) => {
             let key = whole(member, &key, "key")?;
-            let admit = written(&key, &value)?;
+            let admit = written(key.len(), value.len(), bounds)?;
             Request::Write(key, value, admit)
         }
         Stored::Remove(key) => Request::Remove(whole(member, &key, "key")?),
@@ -170,8 +195,17 @@ fn validated(json: &str) -> Result<Request, String> {
 }
 
 pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
+    process(gate, shelf, || parse(json)).await
+}
+
+pub(crate) async fn process(
+    gate: &Gate,
+    shelf: Option<&dyn Shelf>,
+    request: impl FnOnce() -> Result<Stored, String>,
+) -> Outcome {
     let scope = gate.storage()?;
-    let request = validated(json)?;
+    let bounds = gate.storage_bounds();
+    let request = validated(request()?, (bounds.value as usize, u64::from(bounds.total)))?;
     let Some(shelf) = shelf else {
         return Err(unprovided("storage", ""));
     };
@@ -184,8 +218,9 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
                 .read(scope, &key)
                 .await
                 .map_err(|message| failed(&message))?;
-            Ok(Delivery::value(
-                text.map_or_else(|| json!({}), |text| json!({ "text": text })),
+            Ok(text.map_or_else(
+                || Delivery::value(json!({})),
+                |text| gate.stored_value(text),
             ))
         }
         Request::Write(key, value, admit) => {
@@ -216,5 +251,64 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
             keys.dedup();
             Ok(Delivery::value(json!(keys)))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Gate, Sizes, large_total, large_value, long_key, pending, process, stored, written,
+    };
+    use crate::{Grant, Target, block_on};
+
+    #[test]
+    fn a_full_value_fits_if_there_is_room_for_its_key_too() {
+        let value = 128 * 1024 * 1024;
+        let total = 512 * 1024 * 1024;
+        let held = Sizes {
+            keys: 3,
+            total: total - 128 * 1024 * 1024 - 2,
+            replaced: None,
+        };
+        assert_eq!(
+            written(2, value, (value, total)).expect("a full value")(held),
+            Ok(())
+        );
+        assert_eq!(
+            written(2, value + 1, (value, total)).err(),
+            Some(large_value(value + 1, value))
+        );
+        assert_eq!(written(81, value, (value, total)).err(), Some(long_key(81)));
+        assert_eq!(
+            written(3, value, (value, total)).expect("a full value")(held),
+            Err(large_total(total + 1, total))
+        );
+    }
+
+    #[test]
+    fn a_pending_write_is_counted_even_when_its_key_will_be_refused() {
+        let gate = Gate::new(
+            Grant {
+                storage: Some(String::from("tools/notes")),
+                ..Grant::default()
+            },
+            Target::Web,
+        );
+        let (counted, request) = pending(r#"{"op":"write","key":"\ud800","value":1}"#);
+        assert!(counted);
+        assert_eq!(
+            block_on(process(&gate, None, || request)),
+            Err(String::from(
+                "tx.storage.write is refused: the key contains an unpaired UTF-16 surrogate"
+            ))
+        );
+        let malformed = r#"{"op":"write","key":"k","value":"open}"#;
+        let (counted, _) = pending(malformed);
+        assert!(!counted);
+        let denied = Gate::new(Grant::default(), Target::Web);
+        assert_eq!(
+            block_on(stored(&denied, None, malformed)),
+            Err(denied.storage().expect_err("no approval"))
+        );
     }
 }

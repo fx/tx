@@ -18,6 +18,7 @@ type Receiver = (
 ) => Listening;
 
 interface Makers {
+  readonly decode?: (bytes: Uint8Array) => string;
   readonly sending: (asking: Asking, genuine: Genuine) => Fetch;
   readonly fetching: (notify: Telling) => Fetching;
   readonly listening: Receiver;

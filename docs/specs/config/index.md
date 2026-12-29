@@ -228,8 +228,8 @@ type Storage = {
 
 #### Scenario: The same plugin on the web
 
-- **GIVEN** a plugin approved for `storage` in a web deployment
-- **WHEN** it writes a value of 3 MiB, the page is reloaded, and it reads the key and lists its keys
+- **GIVEN** a plugin in a web deployment approved for `storage` with a 128 MiB per-value bound
+- **WHEN** it writes a string of 4 MiB plus one byte, the page is reloaded, and it reads the key and lists its keys
 - **THEN** it reads the value it wrote, the listing holds the key, and nothing was sent to any server to store it
 
 ## Design
@@ -283,11 +283,13 @@ A plugin that talks to a service needs somewhere to keep the key the service gav
 | Bound | Value | Why |
 |---|---|---|
 | One key | 80 bytes of UTF-8, a key with an unpaired surrogate having no UTF-8 form and being refused | Escaped, a byte becomes at most three, so the longest file name is 240 bytes and `.json`, inside the 255-byte limit common Linux file systems put on one name |
-| One value | 4 MiB | The size of the largest `fetch` response under the default bound, so a plugin can keep what it fetched at that bound; a value is read into the plugin whole, and even parsed it stays well inside the default 64 MiB of plugin memory |
-| Keys of one plugin | 10,000 | A listing of every key then holds at most 800,000 bytes of keys in UTF-8, a fraction of the 4 MiB one value may hold, and a directory that size is quick to read. Like a read, a listing is a result of the host, which the 1 MiB bound on a call between plugins does not cover |
-| All values of one plugin | 64 MiB | Sixty-four times the earlier bound and room for thousands of values of ordinary size, while a runaway plugin still cannot fill a disk or exhaust a browser's quota for the origin |
+| One value | 4 MiB by default, up to 128 MiB | A plugin can save a large document under one key and replace it in one write. Reading and writing still need room in plugin memory for the value and its copies |
+| Keys of one plugin | 10,000 | A listing of every key then holds at most 800,000 bytes of keys in UTF-8, and a directory that size is quick to read. Like a read, a listing is a result of the host, which the 1 MiB bound on a call between plugins does not cover |
+| All keys and values of one plugin | 64 MiB by default, up to 512 MiB | Room for three full-sized values with their keys and space left for smaller records. Available disk space or a browser quota may be lower |
 
-A key is measured as its length in UTF-8 bytes, and a value as its length as stored. The host stores a value as compact JSON, so a value the host wrote counts as its compact JSON, and a value a user wrote by hand counts as the user wrote it. All values of a plugin are measured as the sum of every key's length and every value's length. A write is measured as if it had already replaced the value under its key. A removal is never refused, so a plugin over a bound — after a hand edit, for instance — can always shrink back under it. Two processes writing at once may together take a plugin past a bound; the bounds guard against a runaway plugin, not an accounting error. They hold on the web as on the desktop, are design values rather than contract, and may be tuned. [Change 0064](../../changes/0064-move-plugin-storage-out-of-the-document.md) set them, replacing the 1 MiB bound on a plugin's whole entry that [Change 0054](../../changes/0054-add-plugin-storage.md) set when every value lived in the document.
+A manifest MAY declare per-plugin value and total bounds in whole MiB under `capabilities.storage` as [Plugin System: Capabilities](../plugin-system/index.md#capabilities) defines. The effective value bound MUST be strictly less than the effective total. Each write MUST use the bounds in the running plugin’s grant and a refusal MUST name the bound in force. A reduction MUST leave existing data readable, listable and removable.
+
+A key is measured as its length in UTF-8 bytes, and a value as its length as stored. The host stores a value as compact JSON, so a value the host wrote counts as its compact JSON, and a value a user wrote by hand counts as the user wrote it. All values of a plugin are measured as the sum of every key's length and every value's length. A write is measured as if it had already replaced the value under its key. A removal is never refused, so a plugin over a bound — after a hand edit, for instance — can always shrink back under it. Two processes writing at once may together take a plugin past a bound; the bounds guard against a runaway plugin, not an accounting error. They hold on the web as on the desktop, are design values rather than contract, and may be tuned. [Change 0114](../../changes/0114-raise-plugin-storage-bounds.md) made the value and total bounds configurable and retained the defaults set by [Change 0064](../../changes/0064-move-plugin-storage-out-of-the-document.md), which replaced the 1 MiB bound on a plugin's whole entry that [Change 0054](../../changes/0054-add-plugin-storage.md) set when every value lived in the document.
 
 ## Constraints
 
@@ -329,3 +331,4 @@ A key is measured as its length in UTF-8 bytes, and a value as its length as sto
 | 2026-12-13 | Set the per-plugin size bound to 1 MiB | [0054-add-plugin-storage](../../changes/0054-add-plugin-storage.md) |
 | 2026-12-14 | Plugin values move out of `config.json` into a storage directory of one file per key on the desktop and into IndexedDB on the web; add `list`; bound a key to 80 bytes, a value to 4 MiB, a plugin to 10,000 keys and 64 MiB; values are unencrypted and a plugin may keep a credential among them; removing a marketplace moves its values aside first and deletes them last, and a later removal deletes only what a completed removal left; a key with an unpaired surrogate is refused; resolve whether a plugin can list its keys and whether there is a capability for secrets | [0064-move-plugin-storage-out-of-the-document](../../changes/0064-move-plugin-storage-out-of-the-document.md) |
 | 2026-12-15 | A write or removal replaces the key's value whole, so a process that ends while one is performed leaves the previous value or the new one, on both targets | [0074-give-plugins-a-stop-notice](../../changes/0074-give-plugins-a-stop-notice.md) |
+| 2026-12-29 | Make plugin storage bounds configurable with ceilings of 128 MiB per value and 512 MiB total | [0114-raise-plugin-storage-bounds](../../changes/0114-raise-plugin-storage-bounds.md) |

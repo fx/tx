@@ -22,10 +22,7 @@ use tx_plugin::{
     Origins, Plugin, PluginInfo, Position, Posted, Reply, Script, Settlement, SpawnRequest, Target,
     block_on, listing, oversized_clipboard, unentered,
 };
-use tx_plugin::{
-    Admit, KEYS_BOUND, Shelf, Shelving, Sizes, VALUE_BOUND, large_value, long_key, many_keys,
-    stored,
-};
+use tx_plugin::{Admit, KEYS_BOUND, Shelf, Shelving, Sizes, long_key, many_keys, stored};
 use url::Url;
 
 const VERSION: &str = "3.0.0-test";
@@ -47,6 +44,10 @@ const HARNESS: &str = r#"(() => {
     slots[kinds[kind]] = listener;
   };
   globalThis.postMessage = (message) => send(message);
+  const decode = globalThis.decodeUtf8;
+  globalThis.TextDecoder = class {
+    decode(bytes) { return decode(bytes); }
+  };
   const parse = globalThis.parseUrl;
   globalThis.URL = class {
     constructor(text) {
@@ -447,6 +448,13 @@ impl Page {
             ctx.globals()
                 .set("parseUrl", parser)
                 .expect("the parser is installed");
+            let decode = Function::new(ctx.clone(), |bytes: TypedArray<u8>| {
+                String::from_utf8(cloned(&bytes).expect("the bytes")).expect("UTF-8")
+            })
+            .expect("a UTF-8 decoder");
+            ctx.globals()
+                .set("decodeUtf8", decode)
+                .expect("the decoder is installed");
             let harness: Object = ctx.eval(HARNESS).expect("the harness installs");
             let _: () = ctx.eval(setup).expect("the setup runs");
             Persistent::save(&ctx, harness)
@@ -3885,6 +3893,32 @@ fn on_the_web_storage_is_asked_of_the_page_in_the_desktop_s_form() {
 }
 
 #[test]
+fn the_worker_parses_stored_json_from_utf8_bytes_without_another_round_of_escaping() {
+    let mut page = storing("tools/notes");
+    let text = r#""\\\"🍏""#;
+    page.kept.put("tools/notes", "key", text);
+    let delivery = block_on(stored(
+        &page.gate,
+        Some(&*page.kept),
+        r#"{"op":"read","key":"key"}"#,
+    ))
+    .expect("the stored text");
+    assert_eq!(delivery.bytes.as_deref(), Some(text.as_bytes()));
+    assert_eq!(delivery.value, Value::Null);
+    assert_eq!(
+        page.store(&json!(["read", "key"])),
+        json!({ "ok": { "value": "\\\"🍏" } })
+    );
+    page.kept.put("tools/notes", "key", "\u{feff}null");
+    assert!(page.store(&json!(["read", "key"]))["error"].is_string());
+    page.kept.put("tools/notes", "key", "null");
+    assert_eq!(
+        page.store(&json!(["read", "key"])),
+        json!({ "ok": { "value": null } })
+    );
+}
+
+#[test]
 fn on_the_web_keys_are_listed_sorted_by_code_point_and_by_prefix() {
     let mut page = storing("tools/notes");
     for key in ["chat/2", "chat/10", "settings", "\u{fffd}", "\u{1f600}"] {
@@ -4077,7 +4111,7 @@ fn on_the_web_a_browser_without_indexed_db_refuses_every_storage_call() {
 }
 
 #[test]
-fn on_the_web_a_bad_key_prefix_or_value_is_refused_before_indexed_db_is_looked_for() {
+fn on_the_web_a_bad_key_or_prefix_is_refused_before_indexed_db_is_looked_for() {
     let mut page = storing("tools/notes");
     *page.kept.absent.borrow_mut() = Some(String::from(
         "this browser offers no IndexedDB to keep values in",
@@ -4102,10 +4136,6 @@ fn on_the_web_a_bad_key_prefix_or_value_is_refused_before_indexed_db_is_looked_f
     assert_eq!(
         page.store(&json!(["write", "k".repeat(81), 1])),
         json!({ "error": long_key(81) })
-    );
-    assert_eq!(
-        page.store(&json!(["write", "k", "x".repeat(VALUE_BOUND)])),
-        json!({ "error": large_value(VALUE_BOUND + 2) })
     );
     assert!(page.kept.is_empty());
 }
@@ -6387,4 +6417,56 @@ fn a_provider_without_an_entry_refuses_first_while_its_user_evaluates_and_leaves
             ]),
         ]
     );
+}
+
+#[test]
+fn the_worker_sends_the_storage_request_as_json_once() {
+    let mut page = storing("tools/notes");
+    let order = json!({ "store": ["write", "draft\n7", "é\n\"line\"\\"] });
+    let request = Script::request(
+        Offer::Screen,
+        "key",
+        &[json!({ "key": order.to_string() })],
+        &page.gate.verdicts(Moment::default(), &page.names),
+    );
+    let sent = page.unanswered(&request);
+    let body = r#"{"op":"write","key":"draft\n7","value":"é\n\"line\"\\"}"#;
+    assert_eq!(
+        sent[0],
+        Posted::Request {
+            header: format!("storage\n1\n{body}"),
+            bytes: None,
+        }
+    );
+    assert_eq!(
+        page.script.received(sent[0].clone(), SOURCE),
+        Answer::Asked(Asked {
+            id: 1,
+            kind: String::from("storage"),
+            json: body.to_owned(),
+            bytes: None,
+        })
+    );
+}
+
+#[test]
+fn a_storage_header_needs_an_id_and_body_and_takes_no_bytes() {
+    for header in [
+        "storage\n7",
+        "storage\n7\n",
+        "storage\n\n{}",
+        "storage\n-1\n{}",
+        "storage\n4294967296\n{}",
+        "storage\n7x\n{}",
+        "storageX\n7\n{}",
+    ] {
+        assert!(
+            matches!(Script::asked(header, None), Answer::Failed(_)),
+            "{header}"
+        );
+    }
+    assert!(matches!(
+        Script::asked("storage\n7\n{}", Some(vec![1])),
+        Answer::Failed(_)
+    ));
 }

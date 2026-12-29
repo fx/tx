@@ -2561,6 +2561,16 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     let server = context.server;
     let mut page = open(context, "?plugin=granted", TALL)?;
     displays(&mut page, "granted needs your approval", origin)?;
+    displays(
+        &mut page,
+        "granted needs your approval",
+        "storage value: up to 128 MiB",
+    )?;
+    displays(
+        &mut page,
+        "granted needs your approval",
+        "storage total: up to 512 MiB",
+    )?;
     page.evaluate("document.cookie = \"tx-session=1; path=/\"")?;
     let ambient = page.evaluate(&format!(
         "fetch(\"{}\").then((response) => response.text())",
@@ -2619,7 +2629,19 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     page.key(&letter("s").down)?;
     let reloaded = displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
     page.key(&letter("g").down)?;
-    let big = displays(&mut page, "big:", "big: 3145728 characters")?;
+    let big = displays(&mut page, "big:", "big: 4194305 characters")?;
+    if page.browser.graphics == Graphics::WebGl2 {
+        page.key(&letter("j").down)?;
+        displays(&mut page, "full:", "full: saved")?;
+        page.key(&letter("k").down)?;
+        displays(
+            &mut page,
+            "over:",
+            "a value is at most 134217728 bytes of JSON, and this one is 134217729",
+        )?;
+        page.key(&letter("h").down)?;
+        displays(&mut page, "back:", "back: intact")?;
+    }
     page.key(&letter("l").down)?;
     let listed = displays(&mut page, "listed:", "listed: big,key")?;
     let kept = kept(&mut page)?;

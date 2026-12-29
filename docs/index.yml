@@ -905,3 +905,10 @@ changes:
     spec: ui
     status: complete
     depends_on: ["0061", "0072"]
+  - id: "0114"
+    name: raise-plugin-storage-bounds
+    path: changes/0114-raise-plugin-storage-bounds.md
+    description: Let plugins declare storage bounds up to 128 MiB for a value and 512 MiB total
+    spec: config
+    status: complete
+    depends_on: ["0064"]

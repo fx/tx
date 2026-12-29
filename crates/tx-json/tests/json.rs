@@ -153,3 +153,16 @@ fn an_object_of_many_members_is_parsed_and_rewritten_in_linear_time() {
     assert_eq!(object.len(), 100_000 + 100_000_usize.div_ceil(7));
     assert!(rewritten.starts_with("{\"k0\":\"last\",\"k1\":1,"));
 }
+
+#[test]
+fn a_quote_ends_a_string_only_after_an_even_number_of_backslashes() {
+    let source = r#"{ "a\\\" b" : [ "é\\\" ] 中", "😀\\\\" ], "tail": 1 }"#;
+    let compact = r#"{"a\\\" b":["é\\\" ] 中","😀\\\\"],"tail":1}"#;
+    let object = Object::parse(source).expect("JSON").expect("an object");
+    assert_eq!(object.get(&Name::of("tail")), Some("1"));
+    assert_eq!(object.compact(), compact);
+    assert_eq!(minified(source), compact);
+    let open = r#""é\" still open "#;
+    assert_eq!(minified(open), open);
+    assert!(Object::parse(&format!("{{\"key\":{open}}}")).is_err());
+}

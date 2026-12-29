@@ -953,11 +953,15 @@ fn an_address_a_used_plugin_listens_on_counts_toward_what_its_user_reaches() {
 fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
     let user = parsed(r#"{"name": "user", "entry": "u.ts", "uses": {"provider": "^1.0.0"}}"#);
     let narrow = parsed(
-        r#"{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"]}}"#,
+        r#"{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"], "storage": true}}"#,
     );
     let raised = parsed(
-        r#"{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"], "memory": 512, "response": 64}}"#,
+        r#"{"name": "provider", "entry": "p.ts", "provides": {"version": "1.0.0"}, "capabilities": {"exec": ["git"], "storage": {"value": 128, "total": 512}, "memory": 512, "response": 64}}"#,
     );
+    let reach = Capabilities {
+        storage: true,
+        ..exec("git")
+    };
     let records = std::collections::BTreeMap::from([
         (
             String::from("apps"),
@@ -965,13 +969,13 @@ fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
                 "user",
                 approved(
                     Capabilities::default(),
-                    &[("provider", "base", exec("git"))],
+                    &[("provider", "base", reach.clone())],
                 ),
             )]),
         ),
         (
             String::from("base"),
-            record(&[("provider", approved(exec("git"), &[]))]),
+            record(&[("provider", approved(reach, &[]))]),
         ),
     ]);
     let read = |name: &str| Ok(records.get(name).cloned().unwrap_or_default());
@@ -990,9 +994,12 @@ fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
         [
             "Marketplace base declares access that needs your approval:",
             "  provider",
+            "    storage: keep values between runs",
             "    exec: run these programs from PATH; each runs with your permissions and environment",
             "      git",
             "    memory: up to 512 MiB (new)",
+            "    storage value: up to 128 MiB (new)",
+            "    storage total: up to 512 MiB (new)",
             "    response: fetch responses up to 64 MiB (new)",
         ]
     );
@@ -1013,6 +1020,8 @@ fn a_provider_that_raises_its_bounds_does_not_widen_what_its_users_reach() {
     };
     assert_eq!(granted.uses[0].1.capabilities.memory, Some(512));
     assert_eq!(granted.uses[0].1.capabilities.response, Some(64));
+    assert_eq!(granted.uses[0].1.capabilities.storage_value, Some(128));
+    assert_eq!(granted.uses[0].1.capabilities.storage_total, Some(512));
 }
 
 #[test]

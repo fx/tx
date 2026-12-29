@@ -4,14 +4,15 @@ use std::{
     fs, future,
     rc::Rc,
     sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     Admit, Desktop, DesktopIsolate, Ending, Gate, Grant, Invocation, KEY_BOUND, KEYS_BOUND, Limits,
-    Offer, Plugin, Reply, Shelf, Shelving, Sizes, Streams, TOTAL_BOUND, Target, Terminal,
-    VALUE_BOUND, admit, alters, block_on, large_total, large_value, long_key, many_keys, stored,
+    Offer, Plugin, Reply, Shelf, Shelving, Sizes, StorageBounds, Streams, TOTAL_BOUND, Target,
+    Terminal, admit, alters, block_on, large_total, large_value, long_key, many_keys, stored,
 };
 
 const SCREEN: &str = r#"
@@ -36,6 +37,7 @@ const act = (order: any): Promise<unknown> => {
   }
   if (order.write !== undefined) return tx.storage.write(order.write[0], order.write[1]).then((done) => done === undefined ? "written" : done);
   if (order.special !== undefined) return tx.storage.write("kept", special[order.special]()).then(() => "written");
+  if (order.length !== undefined) return tx.storage.read(order.length).then((value: any) => value.length);
   if (order.fill !== undefined) return tx.storage.write(order.key ?? "kept", "x".repeat(order.fill)).then(() => "written");
   if (order.remove !== undefined) return tx.storage.remove(order.remove).then((done) => done === undefined ? "removed" : done);
   if (order.list !== undefined) {
@@ -165,10 +167,14 @@ impl Shelf for Memory {
     }
 
     fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
-        answered(
-            self.working()
-                .map(|()| self.held(scope).and_then(|held| held.get(key).cloned())),
-        )
+        answered(self.working().map(|()| {
+            self.scopes
+                .lock()
+                .expect("the scopes")
+                .get(scope)
+                .and_then(|held| held.get(key))
+                .cloned()
+        }))
     }
 
     fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
@@ -211,10 +217,14 @@ fn granted(scope: &str) -> Grant {
 
 impl Rig {
     fn new(grant: Grant, shelf: Option<&Arc<Memory>>) -> Self {
+        Self::with_limits(grant, shelf, Limits::default())
+    }
+
+    fn with_limits(grant: Grant, shelf: Option<&Arc<Memory>>, limits: Limits) -> Self {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), SCREEN).expect("the entry is written");
         let (wake, woken) = mpsc::channel();
-        let mut engine = Desktop::new("3.0.0-test", Limits::default()).serving(
+        let mut engine = Desktop::new("3.0.0-test", limits).serving(
             Some(Arc::new(move || {
                 let _ = wake.send(());
             })),
@@ -548,7 +558,7 @@ fn a_value_json_cannot_represent_is_rejected_and_the_stored_value_is_kept() {
 }
 
 #[test]
-fn a_key_or_a_value_past_its_bound_is_refused_without_changing_anything() {
+fn a_key_past_its_bound_is_refused_without_changing_anything() {
     let shelf = Arc::new(Memory::default());
     let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
     rig.act(&json!({ "write": ["history", "before"] }));
@@ -568,16 +578,9 @@ fn a_key_or_a_value_past_its_bound_is_refused_without_changing_anything() {
         error(&long_key(KEY_BOUND + 2), "Error")
     );
     assert_eq!(
-        rig.act(&json!({ "fill": VALUE_BOUND - 2, "key": "history" })),
-        ok(&json!("written"))
+        shelf.held("tools/notes"),
+        Some(texts(&[("history", "\"before\""), (&longest, "1")]))
     );
-    let full = shelf.held("tools/notes");
-    assert_eq!(
-        rig.act(&json!({ "fill": VALUE_BOUND - 1, "key": "history" })),
-        error(&large_value(VALUE_BOUND + 1), "Error")
-    );
-    assert_eq!(shelf.held("tools/notes"), full);
-    assert_eq!(shelf.held("tools/notes").map(|held| held.len()), Some(2));
 }
 
 #[test]
@@ -613,7 +616,7 @@ fn the_number_of_keys_and_the_total_are_bounded_and_a_removal_never_refused() {
     );
     assert_eq!(
         rig.act(&json!({ "write": ["abcd", 12] })),
-        error(&large_total(TOTAL_BOUND + 1), "Error")
+        error(&large_total(TOTAL_BOUND + 1, TOTAL_BOUND), "Error")
     );
     shelf.reports(Some(Sizes {
         keys: 1,
@@ -630,24 +633,28 @@ fn the_number_of_keys_and_the_total_are_bounded_and_a_removal_never_refused() {
 
 #[test]
 fn a_write_is_measured_as_replacing_the_value_under_its_key() {
-    assert_eq!(admit(4, 6, Sizes::default()), Ok(()));
+    assert_eq!(admit(4, 6, TOTAL_BOUND, Sizes::default()), Ok(()));
     let full = Sizes {
         keys: 2,
         total: TOTAL_BOUND,
         replaced: Some(10),
     };
-    assert_eq!(admit(4, 6, full), Ok(()));
-    assert_eq!(admit(4, 7, full), Err(large_total(TOTAL_BOUND + 1)));
+    assert_eq!(admit(4, 6, TOTAL_BOUND, full), Ok(()));
+    assert_eq!(
+        admit(4, 7, TOTAL_BOUND, full),
+        Err(large_total(TOTAL_BOUND + 1, TOTAL_BOUND))
+    );
     let crowded = Sizes {
         keys: KEYS_BOUND,
         total: 0,
         replaced: None,
     };
-    assert_eq!(admit(1, 1, crowded), Err(many_keys()));
+    assert_eq!(admit(1, 1, TOTAL_BOUND, crowded), Err(many_keys()));
     assert_eq!(
         admit(
             1,
             1,
+            TOTAL_BOUND,
             Sizes {
                 keys: KEYS_BOUND - 1,
                 ..crowded
@@ -656,8 +663,8 @@ fn a_write_is_measured_as_replacing_the_value_under_its_key() {
         Ok(())
     );
     assert_eq!(
-        admit(usize::MAX, usize::MAX, Sizes::default()),
-        Err(large_total(u64::MAX))
+        admit(usize::MAX, usize::MAX, TOTAL_BOUND, Sizes::default()),
+        Err(large_total(u64::MAX, TOTAL_BOUND))
     );
 }
 
@@ -771,7 +778,7 @@ fn a_key_or_prefix_with_an_unpaired_surrogate_is_refused_before_the_store() {
 }
 
 #[test]
-fn a_bad_key_prefix_or_value_is_refused_before_the_store_is_looked_for() {
+fn a_bad_key_or_prefix_is_refused_before_the_store_is_looked_for() {
     let shelf = Arc::new(Memory::default());
     *shelf.absent.lock().expect("the switch") = Some(String::from(
         "this browser offers no IndexedDB to keep values in",
@@ -797,10 +804,6 @@ fn a_bad_key_prefix_or_value_is_refused_before_the_store_is_looked_for() {
         assert_eq!(
             rig.act(&json!({ "write": ["k".repeat(KEY_BOUND + 1), 1] })),
             error(&long_key(KEY_BOUND + 1), "Error")
-        );
-        assert_eq!(
-            rig.act(&json!({ "fill": VALUE_BOUND - 1, "key": "history" })),
-            error(&large_value(VALUE_BOUND + 1), "Error")
         );
     }
     assert_eq!(shelf.calls(), 0);
@@ -871,4 +874,108 @@ fn only_a_write_or_a_removal_alters_what_is_stored() {
     assert!(!alters(r#"{"op":"read","key":"draft"}"#));
     assert!(!alters(r#"{"op":"list"}"#));
     assert!(!alters(r#"{"op":"write"}"#));
+}
+
+#[test]
+fn a_later_run_reads_an_old_value_and_can_grow_it_past_four_mib() {
+    let shelf = Arc::new(Memory::default());
+    let length = 4 * 1024 * 1024 - 2;
+    shelf.seed(
+        "tools/notes",
+        "history",
+        &format!("\"{}\"", "x".repeat(length)),
+    );
+    let mut rig = Rig::new(
+        Grant {
+            storage_bounds: StorageBounds {
+                value: 8 * 1024 * 1024,
+                ..StorageBounds::default()
+            },
+            ..granted("tools/notes")
+        },
+        Some(&shelf),
+    );
+    assert_eq!(rig.act(&json!({ "length": "history" })), ok(&json!(length)));
+    assert_eq!(
+        rig.act(&json!({ "fill": length + 1, "key": "history" })),
+        ok(&json!("written"))
+    );
+    assert_eq!(
+        rig.act(&json!({ "length": "history" })),
+        ok(&json!(length + 1))
+    );
+}
+
+#[test]
+fn a_full_value_survives_a_replacement_one_byte_over_the_bound() {
+    let bound = 128 * 1024 * 1024;
+    let shelf = Arc::new(Memory::default());
+    let grant = Grant {
+        storage_bounds: StorageBounds {
+            value: 128 * 1024 * 1024,
+            total: 512 * 1024 * 1024,
+        },
+        memory: Some(512 * 1024 * 1024),
+        ..granted("tools/notes")
+    };
+    let limits = Limits {
+        time: Duration::from_secs(60),
+        ..Limits::default()
+    };
+    let mut rig = Rig::with_limits(grant, Some(&shelf), limits);
+    assert_eq!(
+        rig.act(&json!({ "fill": bound - 2 })),
+        ok(&json!("written"))
+    );
+    assert_eq!(
+        rig.act(&json!({ "fill": bound - 1 })),
+        error(&large_value(bound + 1, bound), "Error")
+    );
+    assert_eq!(rig.act(&json!({ "length": "kept" })), ok(&json!(bound - 2)));
+}
+
+#[test]
+fn a_lower_storage_bound_changes_writes_but_keeps_existing_data_accessible() {
+    let shelf = Arc::new(Memory::default());
+    shelf.seed(
+        "tools/notes",
+        "history",
+        &format!("\"{}\"", "x".repeat(1024 * 1024)),
+    );
+    let grant = Grant {
+        storage_bounds: StorageBounds {
+            value: 1024 * 1024,
+            total: 2 * 1024 * 1024,
+        },
+        ..granted("tools/notes")
+    };
+    let mut rig = Rig::new(grant, Some(&shelf));
+    assert_eq!(
+        rig.act(&json!({ "length": "history" })),
+        ok(&json!(1024 * 1024))
+    );
+    assert_eq!(rig.act(&json!({ "list": true })), keys(&["history"]));
+    assert_eq!(
+        rig.act(&json!({ "fill": 1024 * 1024 - 1 })),
+        error(&large_value(1024 * 1024 + 1, 1024 * 1024), "Error")
+    );
+    shelf.reports(Some(Sizes {
+        keys: 1,
+        total: 2 * 1024 * 1024,
+        replaced: None,
+    }));
+    assert_eq!(
+        rig.act(&json!({ "write": ["k", 1] })),
+        error(&large_total(2 * 1024 * 1024 + 2, 2 * 1024 * 1024), "Error")
+    );
+    assert_eq!(
+        rig.act(&json!({ "remove": "history" })),
+        ok(&json!("removed"))
+    );
+
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    assert_eq!(
+        rig.act(&json!({ "fill": 4 * 1024 * 1024 - 1 })),
+        error(&large_value(4 * 1024 * 1024 + 1, 4 * 1024 * 1024), "Error")
+    );
 }
