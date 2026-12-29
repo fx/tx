@@ -30,6 +30,8 @@ Follow [Architecture: Development Conventions](../specs/architecture/index.md#de
 
 The targets share the checks in `tx-plugin`. The host checks the length of the key in UTF-8 and the length of the compact JSON before asking the store to measure the keys and values that would remain after replacement. Existing files and IndexedDB entries need no conversion.
 
+The shared JSON scanner finds quotes in whole strings and counts preceding backslashes to distinguish escaped quotes. It copies whole spans between runs of whitespace outside strings. On the web the worker sends the storage request as JSON after a short header, avoiding a second round of escaping. The page parses the request once, using it both to count writes and removals a stop must wait for and to perform the operation.
+
 ### Decisions
 
 - **A fixed total of 512 MiB.** Three maximum-sized values fit with their keys and leave space for smaller records. Four such values with distinct keys would exceed the total.
@@ -42,7 +44,9 @@ The targets share the checks in `tx-plugin`. The host checks the length of the k
 
 ## Tasks
 
-- [x] Raise the shared bounds in `tx-plugin`, test admission, replacement and existing data, check both targets, and update both specs and the plugin guide.
+- [x] Raise the shared bounds in `tx-plugin`, test the limits and existing data, and update both specs and the plugin guide.
+  - [x] Scan large JSON strings in spans and preserve escaped quotes.
+  - [x] Send the JSON once, reuse the parsed request on the web, and test a value larger than 4 MiB through a reload.
 
 ## Open Questions
 

@@ -294,7 +294,7 @@ tx.mount({
     if (key.key === "s") return report("stored", tx.storage.read("key").then((value) => value === undefined ? "absent" : JSON.stringify(value)));
     if (key.key === "w") return report("wrote", tx.storage.write("key", { kept: "value" }).then(() => "written"));
     if (key.key === "v") return report("wrote", tx.storage.write("key", "twin").then(() => "twin"));
-    if (key.key === "b") return report("wrote", tx.storage.write("big", "x".repeat(3 * 1024 * 1024)).then(() => "big"));
+    if (key.key === "b") return report("wrote", tx.storage.write("big", "x".repeat(4 * 1024 * 1024 + 1)).then(() => "big"));
     if (key.key === "g") return report("big", tx.storage.read("big").then((value) => typeof value === "string" ? `${value.length} characters` : "absent"));
     if (key.key === "l") return report("listed", tx.storage.list().then(keys));
     if (key.key === "p") return report("prefixed", tx.storage.list("b").then(keys));

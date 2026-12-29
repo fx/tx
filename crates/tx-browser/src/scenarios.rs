@@ -2619,7 +2619,7 @@ fn granted(context: &mut Context<'_>, origin: &str) -> Result<Vec<String>, Strin
     page.key(&letter("s").down)?;
     let reloaded = displays(&mut page, "stored:", r#"stored: {"kept":"value"}"#)?;
     page.key(&letter("g").down)?;
-    let big = displays(&mut page, "big:", "big: 3145728 characters")?;
+    let big = displays(&mut page, "big:", "big: 4194305 characters")?;
     page.key(&letter("l").down)?;
     let listed = displays(&mut page, "listed:", "listed: big,key")?;
     let kept = kept(&mut page)?;

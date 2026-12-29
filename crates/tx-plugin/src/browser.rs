@@ -33,7 +33,7 @@ use crate::{
     output::{Output, Respond},
     sleep::{Clock, Sleeps},
     stop::{Stop, stopped},
-    storage::{Shelf, alters, stored},
+    storage::{self, Shelf},
     worker::misunderstood,
 };
 
@@ -939,10 +939,11 @@ impl Page {
                 let notify = self.notify.clone();
                 let writes = Rc::clone(&self.writes);
                 let id = asked.id;
-                let counted = usize::from(alters(&asked.json));
+                let (alters, request) = storage::pending(&asked.json);
+                let counted = usize::from(alters);
                 writes.set(writes.get() + counted);
                 spawn_local(async move {
-                    let outcome = stored(&gate, store.as_deref(), &asked.json).await;
+                    let outcome = storage::process(&gate, store.as_deref(), || request).await;
                     writes.set(writes.get().saturating_sub(counted));
                     completed(&completions, Completion { id, outcome }, notify.as_ref());
                 });

@@ -43,7 +43,11 @@ const asker =
       state.browsed = true;
     }
     if (refused === undefined && !used && kind !== "opening") {
-      channel.request(intrinsic.stringify(intrinsic.orphan([id, kind, json], null)), bytes);
+      if (kind === "storage") {
+        channel.request(`storage\n${id}\n${json}`, bytes);
+      } else {
+        channel.request(intrinsic.stringify(intrinsic.orphan([id, kind, json], null)), bytes);
+      }
     }
     return refused;
   };

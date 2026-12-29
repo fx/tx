@@ -229,7 +229,7 @@ type Storage = {
 #### Scenario: The same plugin on the web
 
 - **GIVEN** a plugin approved for `storage` in a web deployment
-- **WHEN** it writes a value of 3 MiB, the page is reloaded, and it reads the key and lists its keys
+- **WHEN** it writes a string of 4 MiB plus one byte, the page is reloaded, and it reads the key and lists its keys
 - **THEN** it reads the value it wrote, the listing holds the key, and nothing was sent to any server to store it
 
 ## Design

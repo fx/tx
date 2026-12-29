@@ -38,7 +38,7 @@ pub trait Shelf {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Stored {
+pub(crate) enum Stored {
     Read(Name),
     Write(Name, String),
     Remove(Name),
@@ -73,7 +73,13 @@ fn parse(json: &str) -> Result<Stored, String> {
 
 #[must_use]
 pub fn alters(json: &str) -> bool {
-    matches!(parse(json), Ok(Stored::Write(..) | Stored::Remove(_)))
+    pending(json).0
+}
+
+pub(crate) fn pending(json: &str) -> (bool, Result<Stored, String>) {
+    let parsed = parse(json);
+    let alters = matches!(parsed, Ok(Stored::Write(..) | Stored::Remove(_)));
+    (alters, parsed)
 }
 
 fn whole(member: &str, name: &Name, what: &str) -> Result<String, String> {
@@ -150,8 +156,7 @@ enum Request {
     List(String),
 }
 
-fn validated(json: &str) -> Result<Request, String> {
-    let request = parse(json)?;
+fn validated(request: Stored) -> Result<Request, String> {
     let member = request.member();
     Ok(match request {
         Stored::Read(key) => Request::Read(whole(member, &key, "key")?),
@@ -169,8 +174,16 @@ fn validated(json: &str) -> Result<Request, String> {
 }
 
 pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outcome {
+    process(gate, shelf, || parse(json)).await
+}
+
+pub(crate) async fn process(
+    gate: &Gate,
+    shelf: Option<&dyn Shelf>,
+    request: impl FnOnce() -> Result<Stored, String>,
+) -> Outcome {
     let scope = gate.storage()?;
-    let request = validated(json)?;
+    let request = validated(request()?)?;
     let Some(shelf) = shelf else {
         return Err(unprovided("storage", ""));
     };
@@ -220,7 +233,8 @@ pub async fn stored(gate: &Gate, shelf: Option<&dyn Shelf>, json: &str) -> Outco
 
 #[cfg(test)]
 mod tests {
-    use super::{Sizes, large_total, large_value, written};
+    use super::{Gate, Sizes, large_total, large_value, pending, process, stored, written};
+    use crate::{Grant, Target, block_on};
 
     #[test]
     fn a_full_value_fits_if_there_is_room_for_its_key_too() {
@@ -236,6 +250,33 @@ mod tests {
         assert_eq!(
             written(3, value).expect("a full value")(held),
             Err(large_total(total + 1))
+        );
+    }
+
+    #[test]
+    fn a_pending_write_is_counted_even_when_its_key_will_be_refused() {
+        let gate = Gate::new(
+            Grant {
+                storage: Some(String::from("tools/notes")),
+                ..Grant::default()
+            },
+            Target::Web,
+        );
+        let (counted, request) = pending(r#"{"op":"write","key":"\ud800","value":1}"#);
+        assert!(counted);
+        assert_eq!(
+            block_on(process(&gate, None, || request)),
+            Err(String::from(
+                "tx.storage.write is refused: the key contains an unpaired UTF-16 surrogate"
+            ))
+        );
+        let malformed = r#"{"op":"write","key":"k","value":"open}"#;
+        let (counted, _) = pending(malformed);
+        assert!(!counted);
+        let denied = Gate::new(Grant::default(), Target::Web);
+        assert_eq!(
+            block_on(stored(&denied, None, malformed)),
+            Err(denied.storage().expect_err("no approval"))
         );
     }
 }

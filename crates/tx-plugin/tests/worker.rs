@@ -6381,3 +6381,55 @@ fn a_provider_without_an_entry_refuses_first_while_its_user_evaluates_and_leaves
         ]
     );
 }
+
+#[test]
+fn the_worker_sends_the_storage_request_as_json_once() {
+    let mut page = storing("tools/notes");
+    let order = json!({ "store": ["write", "draft\n7", "é\n\"line\"\\"] });
+    let request = Script::request(
+        Offer::Screen,
+        "key",
+        &[json!({ "key": order.to_string() })],
+        &page.gate.verdicts(Moment::default(), &page.names),
+    );
+    let sent = page.unanswered(&request);
+    let body = r#"{"op":"write","key":"draft\n7","value":"é\n\"line\"\\"}"#;
+    assert_eq!(
+        sent[0],
+        Posted::Request {
+            header: format!("storage\n1\n{body}"),
+            bytes: None,
+        }
+    );
+    assert_eq!(
+        page.script.received(sent[0].clone(), SOURCE),
+        Answer::Asked(Asked {
+            id: 1,
+            kind: String::from("storage"),
+            json: body.to_owned(),
+            bytes: None,
+        })
+    );
+}
+
+#[test]
+fn a_storage_header_needs_an_id_and_body_and_takes_no_bytes() {
+    for header in [
+        "storage\n7",
+        "storage\n7\n",
+        "storage\n\n{}",
+        "storage\n-1\n{}",
+        "storage\n4294967296\n{}",
+        "storage\n7x\n{}",
+        "storageX\n7\n{}",
+    ] {
+        assert!(
+            matches!(Script::asked(header, None), Answer::Failed(_)),
+            "{header}"
+        );
+    }
+    assert!(matches!(
+        Script::asked("storage\n7\n{}", Some(vec![1])),
+        Answer::Failed(_)
+    ));
+}
