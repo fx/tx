@@ -22,6 +22,10 @@ pub const MEMORY_DEFAULT: u64 = 64;
 pub const MEMORY_CEILING: u64 = 1024;
 pub const RESPONSE_DEFAULT: u64 = 4;
 pub const RESPONSE_CEILING: u64 = 256;
+pub const STORAGE_VALUE_DEFAULT: u64 = 4;
+pub const STORAGE_TOTAL_DEFAULT: u64 = 64;
+const STORAGE_VALUE_CEILING: u64 = 128;
+const STORAGE_TOTAL_CEILING: u64 = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
@@ -87,6 +91,8 @@ pub struct Capabilities {
     pub clipboard: bool,
     pub browse: bool,
     pub storage: bool,
+    pub storage_value: Option<u64>,
+    pub storage_total: Option<u64>,
     pub fetch: Origins,
     pub listen: Origins,
     pub images: Origins,
@@ -363,6 +369,39 @@ fn mebibytes(value: &Value, field: &str, ceiling: u64) -> Check<u64> {
         .ok_or_else(|| format!("{field}: must be a whole number of MiB from 1 to {ceiling}"))
 }
 
+fn storage(value: &Value, field: &str, capabilities: &mut Capabilities) -> Check<()> {
+    if value == &Value::Bool(true) {
+        capabilities.storage = true;
+        return Ok(());
+    }
+    let members = value
+        .as_object()
+        .ok_or_else(|| format!("{field}: must be true or an object"))?;
+    for (name, member) in members {
+        let field = format!("{field}.{name}");
+        match name.as_str() {
+            "value" => {
+                capabilities.storage_value =
+                    Some(mebibytes(member, &field, STORAGE_VALUE_CEILING)?);
+            }
+            "total" => {
+                capabilities.storage_total =
+                    Some(mebibytes(member, &field, STORAGE_TOTAL_CEILING)?);
+            }
+            _ => return Err(format!("{field}: is not a storage bound this tx knows")),
+        }
+    }
+    let total = capabilities.storage_total.unwrap_or(STORAGE_TOTAL_DEFAULT);
+    let limit = capabilities.storage_value.unwrap_or(STORAGE_VALUE_DEFAULT);
+    if limit >= total {
+        return Err(format!(
+            "{field}.value: must be less than {field}.total ({total} MiB) so the key also fits"
+        ));
+    }
+    capabilities.storage = true;
+    Ok(())
+}
+
 pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
     let members = value
         .as_object()
@@ -373,7 +412,7 @@ pub(crate) fn capabilities(value: &Value, field: &str) -> Check<Capabilities> {
         match name.as_str() {
             "clipboard" => capabilities.clipboard = flag(member, &field)?,
             "browse" => capabilities.browse = flag(member, &field)?,
-            "storage" => capabilities.storage = flag(member, &field)?,
+            "storage" => storage(member, &field, &mut capabilities)?,
             "audio" => capabilities.audio = flag(member, &field)?,
             "plugins" => capabilities.plugins = flag(member, &field)?,
             "marketplaces" => capabilities.marketplaces = flag(member, &field)?,

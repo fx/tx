@@ -6,9 +6,26 @@ use tx_json::{Name, Object, minified};
 use crate::capability::{Delivery, Gate, Outcome, unprovided};
 
 pub const KEY_BOUND: usize = 80;
-pub const VALUE_BOUND: usize = 128 * 1024 * 1024;
+const DEFAULT_VALUE: u32 = 4 * 1024 * 1024;
+pub const VALUE_BOUND: usize = DEFAULT_VALUE as usize;
 pub const KEYS_BOUND: usize = 10_000;
-pub const TOTAL_BOUND: u64 = 512 * 1024 * 1024;
+const DEFAULT_TOTAL: u32 = 64 * 1024 * 1024;
+pub const TOTAL_BOUND: u64 = DEFAULT_TOTAL as u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorageBounds {
+    pub value: u32,
+    pub total: u32,
+}
+
+impl Default for StorageBounds {
+    fn default() -> Self {
+        Self {
+            value: DEFAULT_VALUE,
+            total: DEFAULT_TOTAL,
+        }
+    }
+}
 
 const MALFORMED: &str = "the plugin's storage request is malformed";
 
@@ -104,9 +121,9 @@ pub fn long_key(length: usize) -> String {
 }
 
 #[must_use]
-pub fn large_value(length: usize) -> String {
+pub fn large_value(length: usize, bound: usize) -> String {
     format!(
-        "tx.storage.write is refused: a value is at most {VALUE_BOUND} bytes of JSON, and this one is {length}"
+        "tx.storage.write is refused: a value is at most {bound} bytes of JSON, and this one is {length}"
     )
 }
 
@@ -118,13 +135,13 @@ pub fn many_keys() -> String {
 }
 
 #[must_use]
-pub fn large_total(total: u64) -> String {
+pub fn large_total(total: u64, bound: u64) -> String {
     format!(
-        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than the {TOTAL_BOUND} bytes it may hold"
+        "tx.storage.write is refused: the plugin's keys and values would come to {total} bytes, more than the {bound} bytes it may hold"
     )
 }
 
-pub fn admit(key: usize, value: usize, sizes: Sizes) -> Result<(), String> {
+pub fn admit(key: usize, value: usize, bound: u64, sizes: Sizes) -> Result<(), String> {
     let record = length(key).saturating_add(length(value));
     let total = sizes
         .total
@@ -133,20 +150,24 @@ pub fn admit(key: usize, value: usize, sizes: Sizes) -> Result<(), String> {
     if sizes.replaced.is_none() && sizes.keys >= KEYS_BOUND {
         return Err(many_keys());
     }
-    if total > TOTAL_BOUND {
-        return Err(large_total(total));
+    if total > bound {
+        return Err(large_total(total, bound));
     }
     Ok(())
 }
 
-fn written(key: usize, value: usize) -> Result<Admit, String> {
+fn written(
+    key: usize,
+    value: usize,
+    (value_bound, total_bound): (usize, u64),
+) -> Result<Admit, String> {
     if key > KEY_BOUND {
         return Err(long_key(key));
     }
-    if value > VALUE_BOUND {
-        return Err(large_value(value));
+    if value > value_bound {
+        return Err(large_value(value, value_bound));
     }
-    Ok(Box::new(move |sizes| admit(key, value, sizes)))
+    Ok(Box::new(move |sizes| admit(key, value, total_bound, sizes)))
 }
 
 enum Request {
@@ -156,13 +177,13 @@ enum Request {
     List(String),
 }
 
-fn validated(request: Stored) -> Result<Request, String> {
+fn validated(request: Stored, bounds: (usize, u64)) -> Result<Request, String> {
     let member = request.member();
     Ok(match request {
         Stored::Read(key) => Request::Read(whole(member, &key, "key")?),
         Stored::Write(key, value) => {
             let key = whole(member, &key, "key")?;
-            let admit = written(key.len(), value.len())?;
+            let admit = written(key.len(), value.len(), bounds)?;
             Request::Write(key, value, admit)
         }
         Stored::Remove(key) => Request::Remove(whole(member, &key, "key")?),
@@ -183,7 +204,8 @@ pub(crate) async fn process(
     request: impl FnOnce() -> Result<Stored, String>,
 ) -> Outcome {
     let scope = gate.storage()?;
-    let request = validated(request()?)?;
+    let bounds = gate.storage_bounds();
+    let request = validated(request()?, (bounds.value as usize, u64::from(bounds.total)))?;
     let Some(shelf) = shelf else {
         return Err(unprovided("storage", ""));
     };
@@ -196,8 +218,9 @@ pub(crate) async fn process(
                 .read(scope, &key)
                 .await
                 .map_err(|message| failed(&message))?;
-            Ok(Delivery::value(
-                text.map_or_else(|| json!({}), |text| json!({ "text": text })),
+            Ok(text.map_or_else(
+                || Delivery::value(json!({})),
+                |text| gate.stored_value(text),
             ))
         }
         Request::Write(key, value, admit) => {
@@ -247,12 +270,18 @@ mod tests {
             total: total - 128 * 1024 * 1024 - 2,
             replaced: None,
         };
-        assert_eq!(written(2, value).expect("a full value")(held), Ok(()));
-        assert_eq!(written(2, value + 1).err(), Some(large_value(value + 1)));
-        assert_eq!(written(81, value).err(), Some(long_key(81)));
         assert_eq!(
-            written(3, value).expect("a full value")(held),
-            Err(large_total(total + 1))
+            written(2, value, (value, total)).expect("a full value")(held),
+            Ok(())
+        );
+        assert_eq!(
+            written(2, value + 1, (value, total)).err(),
+            Some(large_value(value + 1, value))
+        );
+        assert_eq!(written(81, value, (value, total)).err(), Some(long_key(81)));
+        assert_eq!(
+            written(3, value, (value, total)).expect("a full value")(held),
+            Err(large_total(total + 1, total))
         );
     }
 

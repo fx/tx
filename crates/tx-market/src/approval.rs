@@ -4,7 +4,10 @@ use serde_json::{Map, Value};
 
 use crate::{
     launch::{Found, Offering, Resolution, resolve},
-    manifest::{Capabilities, MEMORY_DEFAULT, Origins, RESPONSE_DEFAULT, address, capabilities},
+    manifest::{
+        Capabilities, MEMORY_DEFAULT, Origins, RESPONSE_DEFAULT, STORAGE_TOTAL_DEFAULT,
+        STORAGE_VALUE_DEFAULT, address, capabilities,
+    },
     name::is_name,
     provided::{Granted, Graph},
 };
@@ -119,6 +122,8 @@ pub fn canonical(declared: &Capabilities) -> Capabilities {
         clipboard: declared.clipboard,
         browse: declared.browse,
         storage: declared.storage,
+        storage_value: declared.storage_value,
+        storage_total: declared.storage_total,
         fetch: canonical_origins(&declared.fetch),
         listen: canonical_addresses(&declared.listen),
         images: canonical_origins(&declared.images),
@@ -139,6 +144,16 @@ pub fn beyond(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
         clipboard: declared.clipboard && !approved.clipboard,
         browse: declared.browse && !approved.browse,
         storage: declared.storage && !approved.storage,
+        storage_value: bound_beyond(
+            declared.storage_value,
+            approved.storage_value,
+            STORAGE_VALUE_DEFAULT,
+        ),
+        storage_total: bound_beyond(
+            declared.storage_total,
+            approved.storage_total,
+            STORAGE_TOTAL_DEFAULT,
+        ),
         fetch: origins_beyond(declared.fetch, &approved.fetch),
         listen: origins_beyond(declared.listen, &approved.listen),
         images: origins_beyond(declared.images, &approved.images),
@@ -171,6 +186,8 @@ pub fn union(one: &Capabilities, other: &Capabilities) -> Capabilities {
         clipboard: one.clipboard || other.clipboard,
         browse: one.browse || other.browse,
         storage: one.storage || other.storage,
+        storage_value: one.storage_value.max(other.storage_value),
+        storage_total: one.storage_total.max(other.storage_total),
         fetch,
         listen,
         images,
@@ -191,6 +208,16 @@ pub fn within(declared: &Capabilities, approved: &Capabilities) -> Capabilities 
         clipboard: declared.clipboard && approved.clipboard,
         browse: declared.browse && approved.browse,
         storage: declared.storage && approved.storage,
+        storage_value: bound_within(
+            declared.storage_value,
+            approved.storage_value,
+            STORAGE_VALUE_DEFAULT,
+        ),
+        storage_total: bound_within(
+            declared.storage_total,
+            approved.storage_total,
+            STORAGE_TOTAL_DEFAULT,
+        ),
         fetch: origins_within(declared.fetch, approved.fetch),
         listen: origins_within(declared.listen, approved.listen),
         images: origins_within(declared.images, approved.images),
@@ -234,7 +261,12 @@ fn shape(capabilities: &Capabilities) -> Value {
     };
     flag("clipboard", capabilities.clipboard);
     flag("browse", capabilities.browse);
-    flag("storage", capabilities.storage);
+    flag(
+        "storage",
+        capabilities.storage
+            && capabilities.storage_value.is_none()
+            && capabilities.storage_total.is_none(),
+    );
     flag("audio", capabilities.audio);
     flag("plugins", capabilities.plugins);
     flag("marketplaces", capabilities.marketplaces);
@@ -263,6 +295,16 @@ fn shape(capabilities: &Capabilities) -> Value {
         if let Some(bound) = bound {
             members.insert(name.to_owned(), Value::from(bound));
         }
+    }
+    if capabilities.storage_value.is_some() || capabilities.storage_total.is_some() {
+        let bounds = [
+            ("value", capabilities.storage_value),
+            ("total", capabilities.storage_total),
+        ]
+        .into_iter()
+        .filter_map(|(name, bound)| bound.map(|bound| (name.to_owned(), Value::from(bound))))
+        .collect();
+        members.insert("storage".to_owned(), Value::Object(bounds));
     }
     Value::Object(members)
 }
@@ -537,6 +579,32 @@ fn origin_lines(
     }
 }
 
+fn storage_bound_lines(
+    declared: &Capabilities,
+    new: Option<&Capabilities>,
+    indent: &str,
+    lines: &mut Vec<String>,
+) {
+    for (field, bound, default, new) in [
+        (
+            "value",
+            declared.storage_value,
+            STORAGE_VALUE_DEFAULT,
+            marker(new, |new| new.storage_value.is_some()),
+        ),
+        (
+            "total",
+            declared.storage_total,
+            STORAGE_TOTAL_DEFAULT,
+            marker(new, |new| new.storage_total.is_some()),
+        ),
+    ] {
+        if let Some(bound) = bound.filter(|bound| *bound > default) {
+            lines.push(format!("{indent}storage {field}: up to {bound} MiB{new}"));
+        }
+    }
+}
+
 fn capability_lines(
     declared: &Capabilities,
     new: Option<&Capabilities>,
@@ -629,6 +697,7 @@ fn capability_lines(
             marker(new, |new| new.memory.is_some())
         ));
     }
+    storage_bound_lines(declared, new, indent, lines);
     if let Some(response) = declared
         .response
         .filter(|response| *response > RESPONSE_DEFAULT)

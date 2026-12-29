@@ -84,7 +84,7 @@
 | 0111 | [Limit an Update to the Named Items](changes/0111-limit-an-update-to-the-named-items.md) | [Updates](specs/updates/) | complete | 0058 |
 | 0112 | [Turn Off the Hover Highlight](changes/0112-turn-off-the-hover-highlight.md) | [UI](specs/ui/) | complete | 0062, 0069 |
 | 0113 | [Let a Background Hide Images](changes/0113-let-a-background-hide-images.md) | [UI](specs/ui/) | complete | 0061, 0072 |
-| 0114 | [Raise Plugin Storage Bounds](changes/0114-raise-plugin-storage-bounds.md) | [Config](specs/config/) | complete | 0064 |
+| 0114 | [Configure Plugin Storage Bounds](changes/0114-raise-plugin-storage-bounds.md) | [Config](specs/config/) | complete | 0064 |
 
 <details>
 <summary>Archived history: 0001–0046 (tx 1 and 2)</summary>

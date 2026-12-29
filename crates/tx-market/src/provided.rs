@@ -128,6 +128,8 @@ impl<'a> Assessment<'a> {
         Capabilities {
             memory: None,
             response: None,
+            storage_value: None,
+            storage_total: None,
             ..effective
         }
     }

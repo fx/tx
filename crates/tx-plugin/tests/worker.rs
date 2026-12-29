@@ -44,6 +44,10 @@ const HARNESS: &str = r#"(() => {
     slots[kinds[kind]] = listener;
   };
   globalThis.postMessage = (message) => send(message);
+  const decode = globalThis.decodeUtf8;
+  globalThis.TextDecoder = class {
+    decode(bytes) { return decode(bytes); }
+  };
   const parse = globalThis.parseUrl;
   globalThis.URL = class {
     constructor(text) {
@@ -444,6 +448,13 @@ impl Page {
             ctx.globals()
                 .set("parseUrl", parser)
                 .expect("the parser is installed");
+            let decode = Function::new(ctx.clone(), |bytes: TypedArray<u8>| {
+                String::from_utf8(cloned(&bytes).expect("the bytes")).expect("UTF-8")
+            })
+            .expect("a UTF-8 decoder");
+            ctx.globals()
+                .set("decodeUtf8", decode)
+                .expect("the decoder is installed");
             let harness: Object = ctx.eval(HARNESS).expect("the harness installs");
             let _: () = ctx.eval(setup).expect("the setup runs");
             Persistent::save(&ctx, harness)
@@ -3878,6 +3889,32 @@ fn on_the_web_storage_is_asked_of_the_page_in_the_desktop_s_form() {
     assert_eq!(
         page.store(&json!(["read", "key"])),
         json!({ "ok": { "absent": true } })
+    );
+}
+
+#[test]
+fn the_worker_parses_stored_json_from_utf8_bytes_without_another_round_of_escaping() {
+    let mut page = storing("tools/notes");
+    let text = r#""\\\"🍏""#;
+    page.kept.put("tools/notes", "key", text);
+    let delivery = block_on(stored(
+        &page.gate,
+        Some(&*page.kept),
+        r#"{"op":"read","key":"key"}"#,
+    ))
+    .expect("the stored text");
+    assert_eq!(delivery.bytes.as_deref(), Some(text.as_bytes()));
+    assert_eq!(delivery.value, Value::Null);
+    assert_eq!(
+        page.store(&json!(["read", "key"])),
+        json!({ "ok": { "value": "\\\"🍏" } })
+    );
+    page.kept.put("tools/notes", "key", "\u{feff}null");
+    assert!(page.store(&json!(["read", "key"]))["error"].is_string());
+    page.kept.put("tools/notes", "key", "null");
+    assert_eq!(
+        page.store(&json!(["read", "key"])),
+        json!({ "ok": { "value": null } })
     );
 }
 

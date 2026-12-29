@@ -49,6 +49,7 @@ pub struct Grant {
     pub clipboard: bool,
     pub browse: bool,
     pub storage: Option<String>,
+    pub storage_bounds: crate::StorageBounds,
     pub fetch: Origins,
     pub listen: Origins,
     pub images: Origins,
@@ -411,6 +412,20 @@ impl Gate {
             return Err(browsed_again());
         }
         Ok(serialised)
+    }
+
+    pub(crate) fn stored_value(&self, text: String) -> Delivery {
+        match self.target {
+            Target::Desktop => Delivery::value(json!({ "text": text })),
+            Target::Web => Delivery {
+                value: Value::Null,
+                bytes: Some(text.into_bytes()),
+            },
+        }
+    }
+
+    pub(crate) fn storage_bounds(&self) -> crate::StorageBounds {
+        self.grant.storage_bounds
     }
 
     pub fn storage(&self) -> Result<&str, String> {

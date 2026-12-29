@@ -72,12 +72,21 @@ fn bytes(mebibytes: u64) -> u64 {
 
 #[must_use]
 pub fn grant(capabilities: &Capabilities, marketplace: &str, plugin: &str) -> Grant {
+    let defaults = tx_plugin::StorageBounds::default();
     Grant {
         clipboard: capabilities.clipboard,
         browse: capabilities.browse,
         storage: capabilities
             .storage
             .then(|| format!("{marketplace}/{plugin}")),
+        storage_bounds: tx_plugin::StorageBounds {
+            value: capabilities.storage_value.map_or(defaults.value, |limit| {
+                u32::try_from(bytes(limit)).unwrap_or(u32::MAX)
+            }),
+            total: capabilities.storage_total.map_or(defaults.total, |limit| {
+                u32::try_from(bytes(limit)).unwrap_or(u32::MAX)
+            }),
+        },
         fetch: granted(&capabilities.fetch),
         listen: granted(&capabilities.listen),
         images: granted(&capabilities.images),

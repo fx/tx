@@ -312,6 +312,8 @@ fn capabilities_are_validated_for_shape() {
             clipboard: true,
             browse: true,
             storage: true,
+            storage_value: None,
+            storage_total: None,
             fetch: among([
                 "https://api.example.com",
                 "http://[::1]:8080",
@@ -332,10 +334,6 @@ fn capabilities_are_validated_for_shape() {
         (
             r#"{"clipboard": false}"#,
             "plugins[0].capabilities.clipboard: must be true",
-        ),
-        (
-            r#"{"storage": 1}"#,
-            "plugins[0].capabilities.storage: must be true",
         ),
         (
             r#"{"plugins": null}"#,

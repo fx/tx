@@ -4,14 +4,15 @@ use std::{
     fs, future,
     rc::Rc,
     sync::{Arc, Mutex, mpsc},
+    time::Duration,
 };
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tx_plugin::{
     Admit, Desktop, DesktopIsolate, Ending, Gate, Grant, Invocation, KEY_BOUND, KEYS_BOUND, Limits,
-    Offer, Plugin, Reply, Shelf, Shelving, Sizes, Streams, TOTAL_BOUND, Target, Terminal, admit,
-    alters, block_on, large_total, long_key, many_keys, stored,
+    Offer, Plugin, Reply, Shelf, Shelving, Sizes, StorageBounds, Streams, TOTAL_BOUND, Target,
+    Terminal, admit, alters, block_on, large_total, large_value, long_key, many_keys, stored,
 };
 
 const SCREEN: &str = r#"
@@ -166,10 +167,14 @@ impl Shelf for Memory {
     }
 
     fn read(&self, scope: &str, key: &str) -> Shelving<Option<String>> {
-        answered(
-            self.working()
-                .map(|()| self.held(scope).and_then(|held| held.get(key).cloned())),
-        )
+        answered(self.working().map(|()| {
+            self.scopes
+                .lock()
+                .expect("the scopes")
+                .get(scope)
+                .and_then(|held| held.get(key))
+                .cloned()
+        }))
     }
 
     fn write(&self, scope: &str, key: &str, value: &str, admit: Admit) -> Shelving<()> {
@@ -212,10 +217,14 @@ fn granted(scope: &str) -> Grant {
 
 impl Rig {
     fn new(grant: Grant, shelf: Option<&Arc<Memory>>) -> Self {
+        Self::with_limits(grant, shelf, Limits::default())
+    }
+
+    fn with_limits(grant: Grant, shelf: Option<&Arc<Memory>>, limits: Limits) -> Self {
         let market = tempfile::tempdir().expect("a temporary directory");
         fs::write(market.path().join("index.ts"), SCREEN).expect("the entry is written");
         let (wake, woken) = mpsc::channel();
-        let mut engine = Desktop::new("3.0.0-test", Limits::default()).serving(
+        let mut engine = Desktop::new("3.0.0-test", limits).serving(
             Some(Arc::new(move || {
                 let _ = wake.send(());
             })),
@@ -607,7 +616,7 @@ fn the_number_of_keys_and_the_total_are_bounded_and_a_removal_never_refused() {
     );
     assert_eq!(
         rig.act(&json!({ "write": ["abcd", 12] })),
-        error(&large_total(TOTAL_BOUND + 1), "Error")
+        error(&large_total(TOTAL_BOUND + 1, TOTAL_BOUND), "Error")
     );
     shelf.reports(Some(Sizes {
         keys: 1,
@@ -624,24 +633,28 @@ fn the_number_of_keys_and_the_total_are_bounded_and_a_removal_never_refused() {
 
 #[test]
 fn a_write_is_measured_as_replacing_the_value_under_its_key() {
-    assert_eq!(admit(4, 6, Sizes::default()), Ok(()));
+    assert_eq!(admit(4, 6, TOTAL_BOUND, Sizes::default()), Ok(()));
     let full = Sizes {
         keys: 2,
         total: TOTAL_BOUND,
         replaced: Some(10),
     };
-    assert_eq!(admit(4, 6, full), Ok(()));
-    assert_eq!(admit(4, 7, full), Err(large_total(TOTAL_BOUND + 1)));
+    assert_eq!(admit(4, 6, TOTAL_BOUND, full), Ok(()));
+    assert_eq!(
+        admit(4, 7, TOTAL_BOUND, full),
+        Err(large_total(TOTAL_BOUND + 1, TOTAL_BOUND))
+    );
     let crowded = Sizes {
         keys: KEYS_BOUND,
         total: 0,
         replaced: None,
     };
-    assert_eq!(admit(1, 1, crowded), Err(many_keys()));
+    assert_eq!(admit(1, 1, TOTAL_BOUND, crowded), Err(many_keys()));
     assert_eq!(
         admit(
             1,
             1,
+            TOTAL_BOUND,
             Sizes {
                 keys: KEYS_BOUND - 1,
                 ..crowded
@@ -650,8 +663,8 @@ fn a_write_is_measured_as_replacing_the_value_under_its_key() {
         Ok(())
     );
     assert_eq!(
-        admit(usize::MAX, usize::MAX, Sizes::default()),
-        Err(large_total(u64::MAX))
+        admit(usize::MAX, usize::MAX, TOTAL_BOUND, Sizes::default()),
+        Err(large_total(u64::MAX, TOTAL_BOUND))
     );
 }
 
@@ -872,7 +885,16 @@ fn a_later_run_reads_an_old_value_and_can_grow_it_past_four_mib() {
         "history",
         &format!("\"{}\"", "x".repeat(length)),
     );
-    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    let mut rig = Rig::new(
+        Grant {
+            storage_bounds: StorageBounds {
+                value: 8 * 1024 * 1024,
+                ..StorageBounds::default()
+            },
+            ..granted("tools/notes")
+        },
+        Some(&shelf),
+    );
     assert_eq!(rig.act(&json!({ "length": "history" })), ok(&json!(length)));
     assert_eq!(
         rig.act(&json!({ "fill": length + 1, "key": "history" })),
@@ -881,5 +903,79 @@ fn a_later_run_reads_an_old_value_and_can_grow_it_past_four_mib() {
     assert_eq!(
         rig.act(&json!({ "length": "history" })),
         ok(&json!(length + 1))
+    );
+}
+
+#[test]
+fn a_full_value_survives_a_replacement_one_byte_over_the_bound() {
+    let bound = 128 * 1024 * 1024;
+    let shelf = Arc::new(Memory::default());
+    let grant = Grant {
+        storage_bounds: StorageBounds {
+            value: 128 * 1024 * 1024,
+            total: 512 * 1024 * 1024,
+        },
+        memory: Some(512 * 1024 * 1024),
+        ..granted("tools/notes")
+    };
+    let limits = Limits {
+        time: Duration::from_secs(60),
+        ..Limits::default()
+    };
+    let mut rig = Rig::with_limits(grant, Some(&shelf), limits);
+    assert_eq!(
+        rig.act(&json!({ "fill": bound - 2 })),
+        ok(&json!("written"))
+    );
+    assert_eq!(
+        rig.act(&json!({ "fill": bound - 1 })),
+        error(&large_value(bound + 1, bound), "Error")
+    );
+    assert_eq!(rig.act(&json!({ "length": "kept" })), ok(&json!(bound - 2)));
+}
+
+#[test]
+fn a_lower_storage_bound_changes_writes_but_keeps_existing_data_accessible() {
+    let shelf = Arc::new(Memory::default());
+    shelf.seed(
+        "tools/notes",
+        "history",
+        &format!("\"{}\"", "x".repeat(1024 * 1024)),
+    );
+    let grant = Grant {
+        storage_bounds: StorageBounds {
+            value: 1024 * 1024,
+            total: 2 * 1024 * 1024,
+        },
+        ..granted("tools/notes")
+    };
+    let mut rig = Rig::new(grant, Some(&shelf));
+    assert_eq!(
+        rig.act(&json!({ "length": "history" })),
+        ok(&json!(1024 * 1024))
+    );
+    assert_eq!(rig.act(&json!({ "list": true })), keys(&["history"]));
+    assert_eq!(
+        rig.act(&json!({ "fill": 1024 * 1024 - 1 })),
+        error(&large_value(1024 * 1024 + 1, 1024 * 1024), "Error")
+    );
+    shelf.reports(Some(Sizes {
+        keys: 1,
+        total: 2 * 1024 * 1024,
+        replaced: None,
+    }));
+    assert_eq!(
+        rig.act(&json!({ "write": ["k", 1] })),
+        error(&large_total(2 * 1024 * 1024 + 2, 2 * 1024 * 1024), "Error")
+    );
+    assert_eq!(
+        rig.act(&json!({ "remove": "history" })),
+        ok(&json!("removed"))
+    );
+
+    let mut rig = Rig::new(granted("tools/notes"), Some(&shelf));
+    assert_eq!(
+        rig.act(&json!({ "fill": 4 * 1024 * 1024 - 1 })),
+        error(&large_value(4 * 1024 * 1024 + 1, 4 * 1024 * 1024), "Error")
     );
 }
