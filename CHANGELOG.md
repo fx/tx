@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.0](https://github.com/fx/tx/compare/v3.13.0...v3.14.0) (2026-12-29)
+
+
+### Features
+
+* **storage:** let plugins declare storage bounds ([#264](https://github.com/fx/tx/issues/264)) ([247fe34](https://github.com/fx/tx/commit/247fe34ce61e9b7bb20d79102f09c4351418ae35))
+
 ## [3.13.0](https://github.com/fx/tx/compare/v3.12.0...v3.13.0) (2026-12-27)
 
 
